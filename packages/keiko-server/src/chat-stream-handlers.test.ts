@@ -5538,6 +5538,58 @@ describe("assistant answer memory record (#4215)", () => {
     vault.close();
   });
 
+  it("records a standing-profile fact that recall retrieved for the question, and only that one", async () => {
+    const vault = openVault("answer-memory-profile-retrieved");
+    insertMemory(vault, "pref-tables", "Prefers tables with borders.", "preference");
+    insertMemory(vault, "pref-short", "Prefers short answers.", "preference");
+    const { model, prompts } = recordingModel("Here is a table.");
+    const chatId = seedChat();
+    const result = await sendBuffered(chatId, deps(model, { memoryVault: vault }), {
+      content: "Show the results as tables with borders.",
+    });
+    const wire = (
+      result.body as {
+        memory: { context: { profileRetrievedCount?: number; profile?: { entries: unknown[] } } };
+      }
+    ).memory;
+    // The fact the question is about was sent once, as a retrieved memory; the other profile fact
+    // travels with the system prompt and is not a retrieved memory.
+    expect(wire.context.profileRetrievedCount).toBe(1);
+    expect(prompts[0]).toContain("Prefers short answers.");
+    expect(assistantOf(chatId).memoryContext).toEqual({
+      schemaVersion: 1,
+      sentMemoryIds: ["pref-tables"],
+    });
+    vault.close();
+  });
+
+  it("records nothing for a streamed turn with memory disabled", async () => {
+    const vault = openVault("answer-memory-stream-off");
+    insertMemory(vault, "mem-deploy-window", MEMORY_BODY);
+    const { model } = recordingModel("Thursdays.");
+    const chatId = seedChat();
+    const result = await handleSendDesktopChatStream(
+      routeContext(
+        makeReq({
+          chatId,
+          projectPath: projectDir,
+          modelId: CHAT_MODEL,
+          content: QUESTION,
+          memory: { enabled: false, budgetTokens: 0, context: {} },
+        }),
+        captureResWithEvents().res,
+      ),
+      deps(model, { memoryVault: vault }),
+    );
+    expect(result).toBe(STREAMING);
+    await vi.waitFor(() => {
+      expect(store.listMessages(chatId).some((message) => message.role === "assistant")).toBe(true);
+    });
+    expect(assistantOf(chatId)).not.toHaveProperty("memoryContext", expect.anything());
+    expect(assistantOf(chatId).memoryContext).toBeUndefined();
+    vault.close();
+  });
+
   it("records nothing when memory was not in play for the turn", async () => {
     const vault = openVault("answer-memory-off");
     insertMemory(vault, "mem-deploy-window", MEMORY_BODY);

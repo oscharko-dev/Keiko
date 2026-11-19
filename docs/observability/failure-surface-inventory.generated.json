@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "9a02ff1d9649013f2fed837b6fb37e0c4a236645618646ba04c5fc467b6139b2"
+    "catalogDigest": "0d0dc6bd1ffcc343149def798101468e6a3cfda9db4d93add1f962eb194ad297"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 720,
-    "proofCount": 743,
-    "resolvedProofCount": 743,
+    "operationCount": 721,
+    "proofCount": 744,
+    "resolvedProofCount": 744,
     "failureClassCount": 411,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -193,6 +193,7 @@
         "skills.workflow.attached",
         "sse.run-events.resume",
         "sse.stream.closed",
+        "store.grounded-memory.purged",
         "store.journey-outcomes.migration",
         "store.opened",
         "support.report.ui.completed",
@@ -3323,6 +3324,7 @@
     "store.encryption-migrated.scope": [
       "packages/keiko-local-knowledge/src/store-content-encryption.test.ts"
     ],
+    "store.grounded-memory.purged.count": ["packages/keiko-server/src/store/messages.test.ts"],
     "store.journey-outcomes.migration.count": [
       "packages/keiko-server/src/store/journeyOutcomeMigration.test.ts"
     ],

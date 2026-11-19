@@ -51846,20 +51846,54 @@
       "lifecycleOperations": {
         "start": [],
         "state": [],
-        "end": ["store.journey-outcomes.migration"],
+        "end": ["store.grounded-memory.purged", "store.journey-outcomes.migration"],
         "failure": [],
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "store.grounded-memory.purged",
+          "mode": "none"
+        },
         {
           "op": "store.journey-outcomes.migration",
           "mode": "none"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["store.journey-outcomes.migration"],
+      "resourceSignals": ["store.grounded-memory.purged", "store.journey-outcomes.migration"],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "store.grounded-memory.purged",
+          "owner": "keiko-server",
+          "category": "setup",
+          "lifecycle": "end",
+          "causal": "none",
+          "analyzerProjection": "capability",
+          "safeContextFields": [
+            {
+              "name": "purgedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "storeSchemaVersion",
+              "type": "integer",
+              "dataClass": "safe-version",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state", "safe-version"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["store.grounded-memory.purged.count"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "store.journey-outcomes.migration",
           "owner": "keiko-server",

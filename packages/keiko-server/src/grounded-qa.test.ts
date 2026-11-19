@@ -4483,7 +4483,10 @@ describe("handleGroundedAsk", () => {
     expect(replayAnswer.userMessageId).toBe(firstAnswer.userMessageId);
     expect(replayAnswer.assistantMessageId).toBe(firstAnswer.assistantMessageId);
     expect(replayAnswer.citations).toEqual(firstAnswer.citations);
-    expect(replayAnswer.memory).toEqual(firstAnswer.memory);
+    // A replay is rebuilt from the stored answer, which keeps no memory text (#4215): the live turn
+    // carried the memory result, the replay carries none and names the sent ids on the message.
+    expect(firstAnswer.memory).toBeDefined();
+    expect(replayAnswer.memory).toBeUndefined();
     expect(runnerCalls).toBe(1);
     expect(store.listMessages(chatId)).toHaveLength(2);
 

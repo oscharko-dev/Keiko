@@ -334,3 +334,68 @@ it("records nothing for a grounded answer asked without memory (#4215)", async (
   const assistant = deps.store.listMessages(chatId).find((message) => message.role === "assistant");
   expect(assistant?.memoryContext).toBeUndefined();
 });
+
+it("records no id for a grounded refusal that dispatched no model request (#4215)", async () => {
+  const calls: GatewayCallRequest[] = [];
+  const { deps, root, chatId } = fixture(calls);
+  // No memory is left to retrieve and the folders hold no evidence: the answer is the fixed
+  // no-evidence reply and no synthesis request is sent, so nothing was sent as memory either.
+  deps.memoryVault?.deleteMemories([
+    {
+      id: "memory-source-preference" as MemoryId,
+      options: { tombstone: true, forgetterSurface: "test", nowMs: Date.now() },
+    },
+  ]);
+  const result = await handleGroundedAsk(
+    memoryRoute(root, chatId, "What colour is the sky above the lighthouse?"),
+    deps.config === undefined
+      ? deps
+      : { ...deps, config: { ...deps.config, groundedAnswers: { ownAssessment: "disabled" } } },
+  );
+  expect(result.status, JSON.stringify(result.body)).toBe(200);
+  expect(calls).toHaveLength(0);
+  const assistant = deps.store.listMessages(chatId).find((message) => message.role === "assistant");
+  expect(assistant?.memoryContext).toEqual({ schemaVersion: 1, sentMemoryIds: [] });
+});
+
+it("stores no assistant answer, and so no record, for a clarification (#4215)", async () => {
+  const calls: GatewayCallRequest[] = [];
+  const { deps, root, chatId } = fixture(calls);
+  const [first] = deps.store.findChatById(chatId)?.connectedScopes ?? [];
+  if (first === undefined) throw new Error("missing scope fixture");
+  deps.store.updateChat(chatId, { connectedScopes: [first] });
+  const { ClarificationNeededError } = await import("./grounded-orchestrator.js");
+  const result = await handleGroundedAsk(
+    memoryRoute(root, chatId, "Which package manager should I use for installs?"),
+    deps,
+    () => {
+      throw new ClarificationNeededError({
+        reason: "no-anchors",
+        suggestedQuestions: ["Which file?"],
+        minimumAnchorCount: 1,
+      });
+    },
+  );
+  expect(result.status).toBe(400);
+  expect(deps.store.listMessages(chatId).some((message) => message.role === "assistant")).toBe(
+    false,
+  );
+});
+
+it("keeps memory text out of the stored grounded answer while the live response carries it (#4215)", async () => {
+  const calls: GatewayCallRequest[] = [];
+  const { deps, root, chatId } = fixture(calls);
+  const result = await handleGroundedAsk(
+    memoryRoute(root, chatId, "Which package manager should I use for installs?"),
+    deps,
+  );
+  expect(result.status, JSON.stringify(result.body)).toBe(200);
+  expect(JSON.stringify((result.body as GroundedAnswer).memory)).toContain(MEMORY);
+  const assistant = deps.store.listMessages(chatId).find((message) => message.role === "assistant");
+  expect(assistant?.groundedAnswer).toBeDefined();
+  expect(assistant?.groundedAnswer).not.toHaveProperty("memory");
+  const storedGrounded = JSON.stringify(assistant?.groundedAnswer);
+  expect(storedGrounded).not.toContain("bodyExcerpt");
+  expect(storedGrounded).not.toContain("Relevant memories");
+  expect(assistant?.memoryContext?.sentMemoryIds).toEqual(["memory-source-preference"]);
+});

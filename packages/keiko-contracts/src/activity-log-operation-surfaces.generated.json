@@ -658,6 +658,7 @@
   "sse.stream.closed": "bff",
   "store.encryption-checkpoint-degraded": "memory-knowledge",
   "store.encryption-migrated": "memory-knowledge",
+  "store.grounded-memory.purged": "bff",
   "store.journey-outcomes.migration": "bff",
   "store.opened": "bff",
   "support.incident.created": "lifecycle-crash",

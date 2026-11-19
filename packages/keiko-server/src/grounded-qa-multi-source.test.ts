@@ -71,6 +71,7 @@ import {
   type MultiSourceAnswerer,
 } from "./grounded-qa-multi-source.js";
 import { buildGroundedAnswerContextPackSummary } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { groundedAnswerMemoryContext } from "./answer-memory-context.js";
 import {
   groundedSynthesisAttemptUsage,
   normalizeGroundedAnswerPayload,
@@ -2825,6 +2826,7 @@ describe("multi-source bounded citation repair", () => {
     readonly promptTokens?: number;
     readonly completionTokens?: number;
     readonly gatewayConfig?: UiHandlerDeps["gatewayConfig"];
+    readonly answerContent?: string;
   }
 
   interface RepairProof {
@@ -2932,6 +2934,7 @@ describe("multi-source bounded citation repair", () => {
       chat,
       scopes,
       content: "How does the implementation work?",
+      ...(controls.answerContent === undefined ? {} : { answerContent: controls.answerContent }),
       modelId: CHAT_MODEL,
       contextProfile: undefined,
       deps,
@@ -3087,6 +3090,35 @@ describe("multi-source bounded citation repair", () => {
     } finally {
       await configured.dispose?.();
     }
+  });
+
+  it("records the memory of the prompt that produced the repaired answer (#4215)", async () => {
+    const block = "# Relevant memories\n- MEMORY-BLOCK-IN-QUESTION";
+    const { calls, answer } = await repairAsk(
+      "The implementation works [source:2|src/beta.ts:1-5].",
+      "The implementation works.",
+      { answerContent: `How does the implementation work?\n\n${block}` },
+    );
+    // Both the original synthesis and the citation repair carried the block...
+    expect(calls).toHaveLength(2);
+    for (const call of calls)
+      expect(call.messages.map((message) => message.content).join("\n")).toContain(
+        "MEMORY-BLOCK-IN-QUESTION",
+      );
+    // ...and the final answer reports the prompt that produced it, so the stored record names them.
+    expect(answer.promptContext).toBeDefined();
+    const memory = {
+      context: {
+        enabled: true,
+        text: block,
+        memories: [{ memoryId: "mem-repair" }],
+        budget: { tokens: 1, used: 1 },
+      },
+      actions: [],
+    } as unknown as Parameters<typeof groundedAnswerMemoryContext>[0];
+    expect(
+      groundedAnswerMemoryContext(memory, answer.promptContext !== undefined)?.sentMemoryIds,
+    ).toEqual(["mem-repair"]);
   });
 
   it("preserves a failed repair's body-free error frames and cause chain", async () => {

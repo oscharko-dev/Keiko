@@ -46081,6 +46081,42 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "store.grounded-memory.purged",
+    category: "setup",
+    owner: "keiko-server",
+    emitter: "store.groundedMemoryPurge.purgeStoredGroundedMemory",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      purgedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      storeSchemaVersion: {
+        type: "integer",
+        dataClass: "safe-version",
+        required: true,
+      },
+    },
+    causal: "none",
+    lifecycle: "end",
+    analyzerProjection: "capability",
+    failureClasses: ["ui-store-migration"],
+    proofIds: ["store.grounded-memory.purged.count"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "store.journey-outcomes.migration",
     category: "setup",
     owner: "keiko-server",

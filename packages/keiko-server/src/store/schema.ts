@@ -5,6 +5,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ServerLogSink } from "../observability/index.js";
 import { migrateJourneyOutcomeProjection } from "./journeyOutcomeMigration.js";
+import { purgeStoredGroundedMemory } from "./groundedMemoryPurge.js";
 import {
   CHAT_DOCUMENT_HISTORY_SEARCH_SCHEMA,
   CHAT_HISTORY_SEARCH_SCHEMA,
@@ -3586,6 +3587,11 @@ export const MIGRATIONS: readonly Migration[] = [
     // #4215: the retrieved memories SENT to the model for an assistant answer, as ids only. Absent
     // on rows written before this version: no information, never "no memory". No memory text.
     sql: `ALTER TABLE chat_messages ADD COLUMN memory_context_json TEXT;`,
+    // The same release stops storing a grounded answer's memory result (text and candidate bodies);
+    // remove what older rows already hold.
+    apply: (db, activityLog): void => {
+      purgeStoredGroundedMemory(db, activityLog);
+    },
   },
 ];
 
