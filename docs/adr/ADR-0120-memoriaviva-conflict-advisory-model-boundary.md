@@ -118,10 +118,11 @@ fail-closed sensitivity rule and a new default-off environment flag.
    "invalid-response" | "budget-exceeded"`); only a `"suggested"` outcome populates the wire field,
    every other outcome leaves it `undefined` — a byte-identical-shape degrade — and is logged
    server-side, never surfaced as a job-level error.
-10. **UI never pre-selects.** `MemoryConsolidation.tsx` renders the suggestion, when present,
-    visually distinct from and without pre-selecting `ConflictResolutionControl`'s own action. The
-    human reviewer's existing accept/reject/resolve-conflict actions are unchanged in every
-    respect; this ADR does not touch the "3+ member clusters always require operator review" rule.
+10. **No UI consumer (amended by #4214).** The MemoriaViva window no longer has a consolidation or
+    review view (`MemoryConsolidation.tsx` was removed), so nothing renders the suggestion. The
+    server-side enrichment and its bounds are unchanged; a future surface that shows it must render
+    it visually distinct from, and without pre-selecting, any resolve-conflict action. This ADR does
+    not touch the "3+ member clusters always require operator review" rule.
 
 ## Consequences
 

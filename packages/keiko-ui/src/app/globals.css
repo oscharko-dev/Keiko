@@ -12967,6 +12967,8 @@ html[data-keiko-gateway-setup-open="true"] {
 
 .mc-evidence {
   margin: 0;
+  word-break: normal;
+  overflow-wrap: anywhere;
   padding: 8px 12px;
   border-left: 2px solid var(--border-subtle);
   font-size: 12px;
@@ -17454,10 +17456,6 @@ button.figma-view-preview {
 .lk-btn[aria-disabled="true"]:hover {
   filter: none;
 }
-/* Scroll container for /memoriaviva/consolidation — html,body clip overflow
-   globally; result cards below the fold were unreachable (same pattern as
-   .lkd-content / .mc-detail). */
-
 /* ==== uiux-fix F009: chat window — scroll-log focus, composer growth, grounded panel ==== */
 /* C078: the message log is a scrollable region; with text-only bubbles it has no
    focusable children, so it needs an explicit tab stop (axe scrollable-region-focusable).
@@ -18261,16 +18259,6 @@ button.figma-view-preview {
   flex: none;
 }
 
-/* ==== uiux-fix F035: memoriaviva review-queue body clamp + detail link (C024) ==== */
-
-/* C024 — review-queue rows ask for an accept/reject decision but the body was
-   hard-truncated to one line by .mc-row-body's nowrap. In queue rows the body
-   may wrap up to 3 lines; the full text stays reachable via the row's
-   "View details" link. */
-
-/* C024 — in-row route to the full memory (review-queue rows are not links,
-   unlike the list). --accent-text keeps light-theme contrast >= 4.5:1. */
-
 /* ==== uiux-fix F044: file-preview perf, error retry ==== */
 /* C217 — FilePreview renders every line eagerly (live: 9k-line file -> 77k spans,
    ~32ms layout per scroll step). content-visibility lets the engine skip layout/
@@ -19022,9 +19010,7 @@ button.figma-view-preview {
   }
 }
 
-/* ==== uiux-fix F034: consolidation id-links + light connection graphics ==== */
-/* C240 — consolidation results rendered raw memory ids as plain text; each id
-   now links to /memoriaviva/detail (pattern: .mc-row-detail-link). */
+/* ==== uiux-fix F034: light connection graphics ==== */
 /* C010 — connection lines/dots/particles and port rings used raw --accent
    (#4eba87): ~2.1–2.4:1 on the light bg/card, under the 3:1 of WCAG 1.4.11 for
    meaningful graphics (the edge IS the relationship, Epic #532). --accent-text

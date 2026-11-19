@@ -1274,12 +1274,6 @@ describe("uiux-fix F010 — scope pressure badge styling and focus visibility", 
     expect(css).toContain('[data-theme="light"] .cmp-budget-badge-low');
   });
 
-  it("styles the MemoriaViva request settings moved out of the chat window", () => {
-    expect(css).toContain(".memoria-window .mv-settings");
-    expect(css).toContain(".memoria-window .mv-setting-budget");
-    expect(css).toContain(".memoria-window .mv-budget-control input");
-  });
-
   it("styles the connector pill modifier distinctly from folder pills (C326)", () => {
     expect(css).toContain(".scope-pill--connector");
   });
@@ -1594,13 +1588,13 @@ describe("uiux-fix A11Y — pointer vs keyboard focus modality", () => {
 
   it("keeps modal dialog fields keyboard-only and pointer-neutral", () => {
     const keyboardBlock = cssBlock(
-      ':root[data-input-modality="keyboard"] .mc-dialog-textarea:focus,\n:root[data-input-modality="keyboard"] .mc-dialog-input:focus,\n:root[data-input-modality="keyboard"] .mc-dialog-select:focus',
+      ':root[data-input-modality="keyboard"] .mc-dialog-textarea:focus',
     );
     expect(keyboardBlock).toContain("border-color: var(--accent)");
     expect(keyboardBlock).toContain("box-shadow: 0 0 0 2px var(--accent-glow)");
 
     const pointerBlock = cssBlock(
-      ':root[data-input-modality="pointer"] .mc-dialog-textarea:focus,\n:root[data-input-modality="pointer"] .mc-dialog-input:focus,\n:root[data-input-modality="pointer"] .mc-dialog-select:focus',
+      ':root[data-input-modality="pointer"] .mc-dialog-textarea:focus',
     );
     expect(pointerBlock).toContain("outline: none;");
     expect(pointerBlock).not.toContain("outline: none !important");
@@ -3542,8 +3536,8 @@ describe("Issue #1295 — high-traffic product-surface token migration", () => {
   it("uses the standards-based emergency-wrap pair on every long-content surface", (): void => {
     for (const selector of [
       ".chat-msg-bubble",
-      ".mc-meta-value",
       ".mc-body-text",
+      ".mc-evidence",
       ".sm-root",
       ".repo-ref-link",
     ]) {
