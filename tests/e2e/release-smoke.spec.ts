@@ -1064,8 +1064,9 @@ test("memory and local-knowledge navigation surfaces load without client errors 
   await page.getByRole("button", { name: "MemoriaViva" }).click();
   const memoriaWindow = page.getByRole("region", { name: "MemoriaViva" });
   await expect(memoriaWindow.getByRole("heading", { name: "MemoriaViva" })).toBeVisible();
-  await page.getByRole("button", { name: "Review queue" }).click();
-  await expect(memoriaWindow.getByRole("heading", { name: "Review queue" })).toBeVisible();
+  // #4214: the window is one plain list with a Journal; the review queue is retired.
+  await memoriaWindow.getByRole("button", { name: "Journal", exact: true }).click();
+  await expect(memoriaWindow.getByRole("heading", { name: "Memory Journal" })).toBeVisible();
 
   await page.goto("/");
   await page.getByRole("button", { name: "Local Knowledge" }).click();

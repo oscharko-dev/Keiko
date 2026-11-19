@@ -210,8 +210,9 @@ async function captureAndOpenJournal(
   );
   await expect(row).toHaveAttribute("data-memory-id", memoryId ?? "");
   // #4206: a routine fact is used at once in every mode. Nothing waits for review, and the row
-  // names no mode, because no approval was asked for.
-  await expect(row.getByText("Auto-captured")).toBeVisible();
+  // names no mode, because no approval was asked for. #4214: it is not marked as unused either.
+  await expect(row.getByText(/Keiko does not use this/)).toHaveCount(0);
+  await expect(row.getByRole("button", { name: "Keep" })).toHaveCount(0);
   await expect(row.getByText("Awaiting review")).toHaveCount(0);
   await expect(row.getByText("Ask for approval")).toHaveCount(0);
   await expect(row.getByText(/^Why: /)).toBeVisible();
@@ -227,20 +228,6 @@ async function captureAndOpenJournal(
     refusedRow.getByText("Capture refused by policy. No content was retained."),
   ).toBeVisible();
   return { memoryId: memoryId ?? "", memoryWindow, row };
-}
-
-async function keepCapture(
-  context: JournalJourneyContext,
-  memoryId: string,
-  row: Locator,
-): Promise<void> {
-  const keep = row.getByRole("button", { name: "Keep" });
-  await keep.click();
-  await expect(keep).toHaveAttribute("aria-pressed", "true");
-  await expect(row.getByText("Kept")).toBeVisible();
-  await expect
-    .poll(async () => retrieveMemoryIds(context.request, context.chat, context.projectPath))
-    .toContain(memoryId);
 }
 
 async function exerciseFailedForget(
@@ -317,7 +304,7 @@ test.afterEach(() => {
 
 test.use({ viewport: { width: 1440, height: 1000 } });
 
-test("disabled capture stays empty; secret input stays absent; a captured fact is newest, legible and in use at once; Keep acknowledges it; failed Forget is closed; successful Forget removes it from Journal and retrieval @smoke", async ({
+test("disabled capture stays empty; secret input stays absent; a captured fact is newest, legible and in use at once; failed Forget is closed; successful Forget removes it from Journal and retrieval @smoke", async ({
   page,
   request,
 }) => {
@@ -331,7 +318,6 @@ test("disabled capture stays empty; secret input stays absent; a captured fact i
   const context = { page, request, chatWindow, chat, projectPath, since };
   await exerciseDeniedCaptures(context);
   const { memoryId, memoryWindow, row } = await captureAndOpenJournal(context);
-  await keepCapture(context, memoryId, row);
   const forget = await exerciseFailedForget(context, memoryWindow, row, memoryId);
   await completeForget(context, memoryWindow, forget, memoryId);
 });
