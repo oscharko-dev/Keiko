@@ -1356,7 +1356,12 @@ the grounded `chat.response.message` also count the standing profile and recall 
 `profileEntryCount`, `profileTokens`, `profileDroppedCount`, `profileRetrievedCount` (profile
 facts the question was about, sent once with recall), `retrievedMemoryCount` and
 `belowFloorMemoryCount`, never a fact
-([MemoriaViva standing profile](docs/memory/memoria-viva-standing-profile.md)).
+([MemoriaViva standing profile](docs/memory/memoria-viva-standing-profile.md)). They also carry
+`sentMemoryCount` (#4215): the retrieved memories whose text is in the prompt that was actually
+sent (`chat.context.selected`, from the assembled prompt) and the count of the record persisted on
+the assistant message (`chat.response.message`); a retrieved memory that prompt fitting dropped, or
+a path that sent no memory block, is not counted. The record itself is `memoryContext` on the stored
+assistant message: ids only, absent meaning "no information".
 
 Gateway admission additionally records `imageCount`, optional `documentCount`, the selected
 `imageAccounting` rule, `imageReserveTokens`, `localPromptTokens`, `fallbackPromptTokens`, and,

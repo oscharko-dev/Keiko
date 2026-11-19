@@ -23,6 +23,7 @@ import type {
   ChatDraft,
   ChatDraftUpdate,
   ChatMessage,
+  ChatMessageMemoryContext,
   ChatTurnState,
   CreateChatOptions,
   GroundedAnswer,
@@ -273,6 +274,11 @@ export interface UiStore {
     answer: GroundedAnswer,
     previewCitations?: readonly StoredPdfCitationPreviewCitation[],
   ) => ChatMessage;
+  /** Replaces the record of retrieved memories sent for an assistant answer (#4215). */
+  readonly attachMessageMemoryContext: (
+    id: string,
+    memoryContext: ChatMessageMemoryContext | undefined,
+  ) => ChatMessage;
   readonly findGroundedPreviewCitations: (
     id: string,
   ) => readonly StoredPdfCitationPreviewCitation[] | undefined;
@@ -280,6 +286,7 @@ export interface UiStore {
     id: string,
     content: string,
     timestamp: number,
+    memoryContext?: ChatMessageMemoryContext,
   ) => ChatMessage;
 
   readonly readMemoryAutonomyPolicy: () => MemoryAutonomyPolicyRecord | undefined;

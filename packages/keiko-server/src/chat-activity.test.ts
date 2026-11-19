@@ -298,6 +298,82 @@ describe("chat-activity.ts Activity Log proofs (#3532)", () => {
     expect(line).not.toContain("private");
   });
 
+  it("chat.response.message — counts the persisted sent memory ids and never names them (#4215)", () => {
+    const sink = captureServerLog();
+    const response = {
+      status: 200,
+      body: {
+        messages: [
+          {
+            id: "assistant-with-memory",
+            role: "assistant",
+            content: "private answer",
+            memoryContext: {
+              schemaVersion: 1,
+              sentMemoryIds: ["mem-secret-id-1", "mem-secret-id-2"],
+            },
+          },
+          { id: "assistant-no-record", role: "assistant", content: "private answer" },
+          {
+            id: "assistant-bad-record",
+            role: "assistant",
+            content: "private answer",
+            memoryContext: { schemaVersion: 1, sentMemoryIds: [], bodyExcerpt: "private memory" },
+          },
+        ],
+      },
+    };
+    logChatResponse(response, "chat-request");
+    const lines = sink.events.map((event) => formatActivityLogProofLine(event));
+    expect(expectActivityLogProof("chat.response.message.causality", lines[0] ?? "")).toMatchObject(
+      { correlationId: "assistant-with-memory", sentMemoryCount: 2 },
+    );
+    expect(lines[1]).not.toContain("sentMemoryCount");
+    expect(lines[2]).not.toContain("sentMemoryCount");
+    for (const line of lines) {
+      expect(line).not.toContain("mem-secret-id");
+      expect(line).not.toContain("private");
+    }
+  });
+
+  it("chat.context.selected — counts the memories the assembled prompt sent (#4215)", () => {
+    const sink = captureServerLog();
+    const entry = {
+      memoryId: "mem-sent-1",
+      bodyExcerpt: "Quarterly deployment window opens on Thursdays.",
+      inclusionReason: "semantic",
+      sourceKind: "explicit-user-instruction" as const,
+      sensitivity: "public" as const,
+      confidence: 1,
+      status: "accepted" as const,
+      capturedAt: 1,
+    };
+    const assembly = selectGatewayPromptAssembly({
+      historyPrefix: [],
+      historyTurnCount: 0,
+      request: { content: "When does the window open?", discussionMode: undefined },
+      profile: DEFAULT_CONTEXT_PROFILE,
+      memoryEntries: [entry],
+      documentContext: [],
+      redactionSecrets: [],
+    });
+    if (assembly === undefined) throw new Error("Missing fixture assembly");
+    logChatContextSelection("sent-memory-proof", assembly, 0, undefined, {
+      context: {
+        enabled: true,
+        text: "",
+        memories: [entry],
+        budget: { tokens: 1_200, used: 10 },
+      },
+      actions: [],
+    });
+    const line = formatActivityLogProofLine(sink.events[0] ?? {});
+    const persisted = expectActivityLogProof("chat.context.selected.budget", line);
+    expect(persisted).toMatchObject({ retrievedMemoryCount: 1, sentMemoryCount: 1 });
+    expect(line).not.toContain("mem-sent-1");
+    expect(line).not.toContain("Thursdays");
+  });
+
   it.each([8, 128])("links valid assistant identities at the %i-character boundary", (length) => {
     const sink = captureServerLog();
     const id = "a".repeat(length);

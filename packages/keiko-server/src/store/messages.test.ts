@@ -1444,3 +1444,138 @@ describe("listMessages", () => {
     expect(store.countMessages("nope")).toBe(0);
   });
 });
+
+describe("assistant memory context (#4215)", () => {
+  const sent = { schemaVersion: 1, sentMemoryIds: ["mem-1", "mem-2"] } as const;
+  const draft = (
+    overrides: Partial<Parameters<UiStore["createMessage"]>[0]> = {},
+  ): Parameters<UiStore["createMessage"]>[0] => ({
+    chatId,
+    role: "assistant" as const,
+    content: "Answer.",
+    timestamp: 400,
+    runId: undefined,
+    workflowId: undefined,
+    workflowStatus: undefined,
+    shortResult: undefined,
+    taskType: undefined,
+    ...overrides,
+  });
+
+  function tamperMemoryContextJson(dbPath: string, messageId: string, raw: string | null): void {
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.prepare("UPDATE chat_messages SET memory_context_json = ? WHERE id = ?").run(
+        raw,
+        messageId,
+      );
+    } finally {
+      db.close();
+    }
+  }
+
+  it("stores ids with the assistant message and keeps them across a real database reopen", () => {
+    const fixture = createOnDiskStoreFixture();
+    const message = fixture.store.createMessage(
+      draft({ chatId: fixture.chatId, memoryContext: sent }),
+    );
+    expect(message.memoryContext).toEqual(sent);
+    fixture.store.close();
+    const reopened = createNodeUiStore(fixture.dbPath);
+    try {
+      expect(reopened.findMessageById(message.id)?.memoryContext).toEqual(sent);
+      expect(reopened.listMessages(fixture.chatId)[0]?.memoryContext).toEqual(sent);
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it("reads a message without the field as no information, not as no memory", () => {
+    const message = store.createMessage(draft());
+    expect(message.memoryContext).toBeUndefined();
+    expect(store.findMessageById(message.id)?.memoryContext).toBeUndefined();
+  });
+
+  it("keeps an empty record distinct from an absent one", () => {
+    const empty = { schemaVersion: 1, sentMemoryIds: [] } as const;
+    const message = store.createMessage(draft({ memoryContext: empty }));
+    expect(store.findMessageById(message.id)?.memoryContext).toEqual(empty);
+  });
+
+  it.each([
+    ["a user message", { role: "user" as const }],
+    ["a record with text", { memoryContext: { schemaVersion: 1, sentMemoryIds: [], text: "x" } }],
+    ["duplicate ids", { memoryContext: { schemaVersion: 1, sentMemoryIds: ["a", "a"] } }],
+    ["a wrong version", { memoryContext: { schemaVersion: 2, sentMemoryIds: [] } }],
+  ])("refuses %s", (_label, override) => {
+    expect(() =>
+      store.createMessage(
+        draft({ memoryContext: sent, ...override } as unknown as Parameters<
+          UiStore["createMessage"]
+        >[0]),
+      ),
+    ).toThrow(UiStoreError);
+  });
+
+  it("replaces the record with attachMessageMemoryContext and can clear it", () => {
+    const message = store.createMessage(draft());
+    expect(store.attachMessageMemoryContext(message.id, sent).memoryContext).toEqual(sent);
+    expect(store.findMessageById(message.id)?.memoryContext).toEqual(sent);
+    expect(store.attachMessageMemoryContext(message.id, undefined).memoryContext).toBeUndefined();
+    expect(() => store.attachMessageMemoryContext("missing", sent)).toThrow(UiStoreError);
+  });
+
+  it("commits the record of a staged canonical assistant with its turn", () => {
+    const admitted = store.admitChatTurn(
+      "turn-4215",
+      draft({ role: "user", content: "Question?", timestamp: 410, memoryContext: undefined }),
+    );
+    if (admitted.kind !== "admitted") throw new TypeError("expected admission");
+    const staged = store.createTurnAssistant(
+      admitted.userMessage.id,
+      draft({ timestamp: 411, memoryContext: { schemaVersion: 1, sentMemoryIds: ["mem-1"] } }),
+    );
+    expect(staged.memoryContext?.sentMemoryIds).toEqual(["mem-1"]);
+    expect(store.attachMessageMemoryContext(staged.id, sent).memoryContext).toEqual(sent);
+    const completion = store.completeChatTurn(chatId, "turn-4215", "Question?", staged.id);
+    expect(completion.kind).toBe("completed");
+    expect(store.findMessageById(staged.id)?.memoryContext).toEqual(sent);
+  });
+
+  it("gives a regenerated version its own record and never carries the old one over", () => {
+    const message = store.createMessage(draft({ memoryContext: sent }));
+    const own = { schemaVersion: 1, sentMemoryIds: ["mem-3"] } as const;
+    expect(
+      store.createAssistantResponseVersion(message.id, "Second.", 401, own).memoryContext,
+    ).toEqual(own);
+    expect(
+      store.createAssistantResponseVersion(message.id, "Third.", 402).memoryContext,
+    ).toBeUndefined();
+  });
+
+  it("logs a content-free diagnostic and drops a corrupted stored record", () => {
+    const fixture = createOnDiskStoreFixture();
+    const message = fixture.store.createMessage(
+      draft({ chatId: fixture.chatId, memoryContext: sent }),
+    );
+    tamperMemoryContextJson(
+      fixture.dbPath,
+      message.id,
+      '{"schemaVersion":1,"sentMemoryIds":["canary',
+    );
+    const records: ServerDiagnosticRecord[] = [];
+    const spy = vi
+      .spyOn(defaultServerDiagnosticSink, "record")
+      .mockImplementation((record) => records.push(record));
+    try {
+      expect(fixture.store.findMessageById(message.id)?.memoryContext).toBeUndefined();
+      expect(fixture.store.findMessageById(message.id)?.content).toBe("Answer.");
+    } finally {
+      spy.mockRestore();
+      fixture.store.close();
+    }
+    expect(records.length).toBeGreaterThan(0);
+    expect(records[0]?.message).toBe("memory-context-row-dropped");
+    expect(JSON.stringify(records)).not.toContain("canary");
+  });
+});

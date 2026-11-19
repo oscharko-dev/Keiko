@@ -295,3 +295,42 @@ it("tells a grounded answer that a refused remember request was not stored (#421
     CONVERSATION_REMEMBER_REFUSED_NOTICE,
   );
 });
+
+it("records the retrieved memory a grounded answer sent, ids only (#4215)", async () => {
+  const calls: GatewayCallRequest[] = [];
+  const { deps, root, chatId } = fixture(calls);
+  const result = await handleGroundedAsk(
+    memoryRoute(root, chatId, "Which package manager should I use for installs?"),
+    deps,
+  );
+  expect(result.status, JSON.stringify(result.body)).toBe(200);
+  // The block really was in the dispatched synthesis prompt...
+  expect(calls.flatMap((request) => request.messages.map((message) => message.content))).toEqual(
+    expect.arrayContaining([expect.stringContaining(MEMORY)]),
+  );
+  // ...and the stored assistant answer names it by id, without its text.
+  const assistant = deps.store.listMessages(chatId).find((message) => message.role === "assistant");
+  expect(assistant?.memoryContext).toEqual({
+    schemaVersion: 1,
+    sentMemoryIds: ["memory-source-preference"],
+  });
+  expect(JSON.stringify(assistant?.memoryContext)).not.toContain(MEMORY);
+});
+
+it("records nothing for a grounded answer asked without memory (#4215)", async () => {
+  const calls: GatewayCallRequest[] = [];
+  const { deps, root, chatId } = fixture(calls);
+  const route = {
+    ...memoryRoute(root, chatId, "unused"),
+    req: mockRequest({
+      body: JSON.stringify({
+        chatId,
+        content: "Which package manager should I use for installs?",
+      }),
+    }),
+  };
+  const result = await handleGroundedAsk(route, deps);
+  expect(result.status, JSON.stringify(result.body)).toBe(200);
+  const assistant = deps.store.listMessages(chatId).find((message) => message.role === "assistant");
+  expect(assistant?.memoryContext).toBeUndefined();
+});

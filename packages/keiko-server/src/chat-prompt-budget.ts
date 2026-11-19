@@ -64,6 +64,11 @@ export interface GatewayPromptAssembly {
   readonly protectedSkill?: MarkdownSkillPromptUsage;
   readonly maxOutputTokens?: number;
   readonly messages: import("./conversation-gateway.js").GatewayConversationMessage[];
+  /**
+   * Ids of the retrieved memories rendered into this prompt's latest turn: the entries that
+   * survived lane fitting, taken from the very list the prompt text is built from (#4215).
+   */
+  readonly sentMemoryIds: readonly string[];
   readonly compaction: ConversationCompactionOutcome["compaction"];
   readonly diagnostics: import("@oscharko-dev/keiko-contracts").ContextAssemblyDiagnostics;
 }
@@ -486,6 +491,7 @@ function assembleGatewayPromptCandidate(
   }
   return {
     messages,
+    sentMemoryIds: input.memoryEntries.map((memory) => memory.memoryId),
     compaction: historyOutcome.compaction,
     ...(input.protectedSkill === undefined
       ? {}

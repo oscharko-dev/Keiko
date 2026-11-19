@@ -2286,6 +2286,38 @@ describe("memory handlers", () => {
     expect(JSON.stringify(tombstones)).not.toContain("DELETE-BODY-FINGERPRINT");
   });
 
+  it("resolves a deleted memory's id as gone without a body, the read an answer marker needs (#4215)", async () => {
+    const vault = makeVault();
+    vault.insertMemory(makeMemory("memory-marker-1", "MARKER-BODY-FINGERPRINT"));
+    const deps = makeDeps({ memoryVault: vault });
+    const read = (): ReturnType<typeof handleGetMemory> =>
+      handleGetMemory(makeCtx("/api/memory/memory-marker-1", {}, { id: "memory-marker-1" }), deps);
+
+    expect(read().status).toBe(200);
+    expect(JSON.stringify(read().body)).toContain("MARKER-BODY-FINGERPRINT");
+
+    const deleted = await handleDeleteMemory(
+      makeCtx(
+        "/api/memory/memory-marker-1",
+        { acknowledged: true, reason: "operator requested delete" },
+        { id: "memory-marker-1" },
+      ),
+      deps,
+    );
+    expect(deleted.status).toBe(200);
+
+    const gone = read();
+    expect(gone.status).toBe(404);
+    expect(asJson(gone).error).toEqual(expect.objectContaining({ code: "NOT_FOUND" }));
+    expect(JSON.stringify(gone.body)).not.toContain("MARKER-BODY-FINGERPRINT");
+    // The tombstone ledger keeps the id, never the text.
+    const tombstones = vault.listTombstonesByScope({ kind: "global" });
+    expect(tombstones.map((tombstone) => tombstone.memoryId)).toEqual([
+      memoryId("memory-marker-1"),
+    ]);
+    expect(JSON.stringify(tombstones)).not.toContain("MARKER-BODY-FINGERPRINT");
+  });
+
   it("selectively forgets memories by type while preserving pinned records", async () => {
     const vault = makeVault();
     vault.insertMemory(

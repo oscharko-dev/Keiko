@@ -89,6 +89,7 @@ import {
   isDesktopChatCreationRequestId,
   isConversationMemoryCaptureSurfaceWire,
   type ConversationMemoryCaptureSurfaceWire,
+  type ChatMessageMemoryContext,
   type ConversationMemoryActionWire,
   type ConversationMemoryRequestWire,
   type ConversationMemoryResultWire,
@@ -128,6 +129,7 @@ import {
   retrieveMemoryWithZeroBudget,
   semanticRetrievalGateForText,
 } from "./memory-retrieval-signals.js";
+import { answerMemoryContext } from "./answer-memory-context.js";
 import { memoriesUsedInAnswer } from "./memory-answer-use.js";
 import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
 import {
@@ -1283,6 +1285,7 @@ export function createAssistantMessage(
   content: string,
   modelId: string,
   userMessage: ChatMessage,
+  memoryContext?: ChatMessageMemoryContext,
 ): ChatMessage {
   assertUsableAssistantContent(content, modelId);
   return deps.store.createTurnAssistant(userMessage.id, {
@@ -1295,6 +1298,7 @@ export function createAssistantMessage(
     workflowStatus: undefined,
     shortResult: undefined,
     taskType: undefined,
+    ...(memoryContext === undefined ? {} : { memoryContext }),
   });
 }
 
@@ -3039,6 +3043,8 @@ async function finalizeAndRecordBufferedTurn(
     result,
     abortSignal,
     compaction.correlationId,
+    // The ids of the prompt that was actually sent, not of the retrieval result (#4215).
+    answerMemoryContext(memory, compaction.assembly.sentMemoryIds),
   );
   if (finalized.status === 200) {
     recordChatCompaction(deps, {
@@ -3054,6 +3060,16 @@ async function finalizeAndRecordBufferedTurn(
   return finalized;
 }
 
+function createBufferedAssistant(
+  deps: UiHandlerDeps,
+  turn: BufferedTurnContext,
+  userMessage: ChatMessage,
+  content: string,
+  sentMemory: ChatMessageMemoryContext | undefined,
+): ChatMessage {
+  return createAssistantMessage(deps, turn.request, content, turn.modelId, userMessage, sentMemory);
+}
+
 function commitBufferedTurn(
   deps: UiHandlerDeps,
   turn: BufferedTurnContext,
@@ -3066,14 +3082,15 @@ function commitBufferedTurn(
   },
   redactedContent: string,
   memoryActions: readonly ConversationMemoryActionWire[],
+  sentMemory: ChatMessageMemoryContext | undefined,
 ): RouteResult {
   const { request, chat, modelId, memoryContext } = turn;
-  const createdAssistant = createAssistantMessage(
+  const createdAssistant = createBufferedAssistant(
     deps,
-    request,
-    redactedContent,
-    modelId,
+    turn,
     result.userMessage,
+    redactedContent,
+    sentMemory,
   );
   const updatedChat = commitChatAfterTurn(deps, chat, request, modelId);
   const [userMessage, assistantMessage] = completeDesktopChatTurn(
@@ -3117,6 +3134,9 @@ async function finalizeBufferedTurn(
   },
   abortSignal: AbortSignal,
   correlationId: string | undefined,
+  // Which retrieved memories this turn's prompt carried; absent for a turn that built none (the
+  // Git change description sends no memory, so it records nothing).
+  sentMemory: ChatMessageMemoryContext | undefined,
 ): Promise<RouteResult> {
   const { request, modelId, memoryContext } = turn;
   // Issue #631 — redact the model's raw content before persisting and before returning it to the
@@ -3133,7 +3153,20 @@ async function finalizeBufferedTurn(
     failDesktopChatTurn(deps, request, "cancelled");
     return requestCancelledResult();
   }
-  return commitBufferedTurn(deps, turn, memory, result, redactedContent, memoryActions);
+  return commitBufferedTurn(deps, turn, memory, result, redactedContent, memoryActions, sentMemory);
+}
+
+// A description is written from the diff alone and its memory result is the disabled one: no
+// memory was retrieved or sent, so no record is written (R5, R10 of #4205).
+function finalizeDescription(
+  deps: UiHandlerDeps,
+  prepared: PreparedDesktopChatSend,
+  memory: ConversationMemoryResultWire,
+  turn: Parameters<typeof finalizeBufferedTurn>[3],
+  abortSignal: AbortSignal,
+  correlationId: string,
+): Promise<RouteResult> {
+  return finalizeBufferedTurn(deps, prepared, memory, turn, abortSignal, correlationId, undefined);
 }
 
 interface HeldChatDescription {
@@ -3388,7 +3421,7 @@ async function completeGitChangeDescriptionTurn(
     userMessage: admission.userMessage,
     response: descriptionTurnResponse(generated.artifact.markdown, generated.usage),
   };
-  const done = await finalizeBufferedTurn(deps, prepared, memory, turn, abortSignal, correlationId);
+  const done = await finalizeDescription(deps, prepared, memory, turn, abortSignal, correlationId);
   if (done.status !== 200) {
     held.service?.invalidate();
     updateChatDescriptionScope(deps, prepared.chat.id, scope, { status: "blocked" });
@@ -4755,6 +4788,7 @@ async function buildRegenerateContext(
   signal: AbortSignal,
 ): Promise<{
   readonly messages: readonly GatewayConversationMessage[];
+  readonly sentMemoryIds: readonly string[];
   readonly maxOutputTokens?: number;
 }> {
   const { modelId, turn, memoryRequest } = prepared;
@@ -4775,7 +4809,11 @@ async function buildRegenerateContext(
     turn.beforeAssistant,
     correlationId,
   );
-  return { messages: assembly.messages, ...gatewayAssemblyOutputAllocation(assembly) };
+  return {
+    messages: assembly.messages,
+    sentMemoryIds: assembly.sentMemoryIds,
+    ...gatewayAssemblyOutputAllocation(assembly),
+  };
 }
 
 function validateRegenerateCommit(
@@ -4807,6 +4845,7 @@ function commitRegeneratedChatTurn(
   prepared: PreparedDesktopChatRegenerate,
   memory: ConversationMemoryResultWire,
   response: NormalizedResponse,
+  sentMemoryIds: readonly string[],
 ): RouteResult {
   const { chat, modelId, memoryRequest } = prepared;
   const redactedContent = currentContentRedactor(deps)(response.content) as string;
@@ -4817,6 +4856,8 @@ function commitRegeneratedChatTurn(
     currentAssistant.id,
     redactedContent,
     Date.now(),
+    // The new version's own selection replaces the record of the answer it supersedes.
+    answerMemoryContext(memory, sentMemoryIds),
   );
   const updatedChat = commitChatAfterTurn(deps, chat, memoryRequest, modelId);
   return {
@@ -4838,15 +4879,17 @@ async function assembleAndCallRegeneration(
   memory: ConversationMemoryResultWire,
   signal: AbortSignal,
   correlationId: string | undefined,
+  observeSentMemory: (sentMemoryIds: readonly string[]) => void,
 ): Promise<NormalizedResponse | RouteResult> {
   const { modelId, executionAdmission } = prepared;
-  const { messages, maxOutputTokens } = await buildRegenerateContext(
+  const { messages, maxOutputTokens, sentMemoryIds } = await buildRegenerateContext(
     deps,
     prepared,
     memory,
     correlationId,
     signal,
   );
+  observeSentMemory(sentMemoryIds);
   if (requestSignalAborted(signal)) return requestCancelledResult();
   const model = bufferedModelAtProviderBoundary(
     deps,
@@ -4888,14 +4931,19 @@ async function persistRegeneratedChatTurn(
   });
   try {
     const memory = await resolveRegenerateMemory(deps, prepared, signal);
+    // The last attempt's prompt is the one that produced the answer (a retry re-plans the prompt).
+    let sentMemoryIds: readonly string[] = [];
     const response = await withAdoptedContextWindowRetry(
       deps,
       { modelId, surface: "chat-buffered", correlationId },
-      () => assembleAndCallRegeneration(deps, prepared, memory, signal, correlationId),
+      () =>
+        assembleAndCallRegeneration(deps, prepared, memory, signal, correlationId, (ids) => {
+          sentMemoryIds = ids;
+        }),
     );
     if (isRouteResult(response)) return response;
     if (requestSignalAborted(signal)) return requestCancelledResult();
-    return commitRegeneratedChatTurn(deps, prepared, memory, response);
+    return commitRegeneratedChatTurn(deps, prepared, memory, response, sentMemoryIds);
   } catch (error) {
     return signal.aborted
       ? requestCancelledResult()

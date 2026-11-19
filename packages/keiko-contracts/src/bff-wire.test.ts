@@ -6,6 +6,8 @@
 import { describe, expect, it } from "vitest";
 import { isDesktopChatStreamEvent } from "./desktop-chat-stream-wire.js";
 import {
+  CHAT_MESSAGE_MEMORY_CONTEXT_MAX_IDS,
+  isChatMessageMemoryContext,
   assertNeverFilesTreeEntryKind,
   buildGroundedAnswerContextPackSummary,
   groupConnectedContextOmissions,
@@ -1802,5 +1804,26 @@ describe("the answer fingerprint of a turn ending (#4355)", () => {
     expect(chatTurnEndAnswerFingerprint(text)).toMatch(/^\d+:[0-9a-f]{8}$/u);
     for (const other of [`${text} `, text.replace("time", "tame"), "", "Here is the real answer."])
       expect(chatTurnEndAnswerFingerprint(other)).not.toBe(chatTurnEndAnswerFingerprint(text));
+  });
+});
+
+describe("isChatMessageMemoryContext (#4215)", () => {
+  it("accepts a closed, body-free id record and refuses anything else", () => {
+    expect(isChatMessageMemoryContext({ schemaVersion: 1, sentMemoryIds: [] })).toBe(true);
+    expect(isChatMessageMemoryContext({ schemaVersion: 1, sentMemoryIds: ["a", "b"] })).toBe(true);
+    expect(isChatMessageMemoryContext({ schemaVersion: 1, sentMemoryIds: ["a", "a"] })).toBe(false);
+    expect(
+      isChatMessageMemoryContext({ schemaVersion: 1, sentMemoryIds: [], bodyExcerpt: "text" }),
+    ).toBe(false);
+    expect(isChatMessageMemoryContext({ schemaVersion: 1 })).toBe(false);
+    expect(isChatMessageMemoryContext(undefined)).toBe(false);
+    expect(
+      isChatMessageMemoryContext({
+        schemaVersion: 1,
+        sentMemoryIds: Array.from({ length: CHAT_MESSAGE_MEMORY_CONTEXT_MAX_IDS + 1 }, (_, i) =>
+          String(i),
+        ),
+      }),
+    ).toBe(false);
   });
 });

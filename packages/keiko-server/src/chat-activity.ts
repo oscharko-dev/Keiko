@@ -1,4 +1,7 @@
-import type { ConversationMemoryResultWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  isChatMessageMemoryContext,
+  type ConversationMemoryResultWire,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import { countGatewayPromptTokens } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import type { ContextProfile, ModelKind } from "@oscharko-dev/keiko-contracts";
 import type { SentGroundedPrompt } from "./grounded-prompt-context.js";
@@ -31,6 +34,8 @@ interface MemorySelectionLogFields {
   readonly profileRetrievedCount?: number;
   readonly retrievedMemoryCount?: number;
   readonly belowFloorMemoryCount?: number;
+  /** Retrieved memories whose text is in the prompt that was sent (#4215). */
+  readonly sentMemoryCount?: number;
 }
 
 const MEMORY_SELECTION_LOG_FIELDS = {
@@ -40,6 +45,7 @@ const MEMORY_SELECTION_LOG_FIELDS = {
   profileRetrievedCount: { type: "integer", dataClass: "count", required: false },
   retrievedMemoryCount: { type: "integer", dataClass: "count", required: false },
   belowFloorMemoryCount: { type: "integer", dataClass: "count", required: false },
+  sentMemoryCount: { type: "integer", dataClass: "count", required: false },
 } as const;
 
 export interface ChatResponseMemoryActivity extends MemorySelectionLogFields {
@@ -497,6 +503,7 @@ function selectedSkillLogFields(
 /** Counts of the memory an answer received; nothing when memory was off for the turn. */
 export function memorySelectionLogFields(
   memory: ConversationMemoryResultWire | undefined,
+  sentMemoryIds?: readonly string[],
 ): MemorySelectionLogFields {
   if (memory?.context.enabled !== true) return {};
   return {
@@ -504,6 +511,7 @@ export function memorySelectionLogFields(
     profileRetrievedCount: memory.context.profileRetrievedCount ?? 0,
     retrievedMemoryCount: memory.context.memories.length,
     belowFloorMemoryCount: memory.context.belowFloorCount ?? 0,
+    ...(sentMemoryIds === undefined ? {} : { sentMemoryCount: sentMemoryIds.length }),
   };
 }
 
@@ -541,7 +549,7 @@ export function logChatContextSelection(
         state: compacted ? "compacted" : "verbatim",
         ...historyMetrics,
         ...(historyDocumentCandidates === undefined ? {} : { historyDocumentCandidates }),
-        ...memorySelectionLogFields(memory),
+        ...memorySelectionLogFields(memory, assembly.sentMemoryIds),
         ...selectedSkillLogFields(assembly),
         tokensSaved: Math.max(0, tokensBefore - tokensAfter),
         promptTokens: diagnostics.totalEstimatedTokens,
@@ -629,14 +637,25 @@ export function logChatResponseMessages(body: unknown, correlationId: string | u
   const messages: readonly unknown[] = body.messages;
   for (const message of messages) {
     if (!isAssistantMessageIdentity(message)) continue;
-    logChatResponseMessage(message.id, correlationId);
+    logChatResponseMessage(message.id, correlationId, persistedSentMemoryActivity(message));
   }
+}
+
+// The count of the stored record itself, read from the message the response carries, so the line
+// reports what was persisted rather than what was selected (#4215). Absent: no record was written.
+function persistedSentMemoryActivity(
+  message: object,
+): Pick<MemorySelectionLogFields, "sentMemoryCount"> | undefined {
+  const record = "memoryContext" in message ? message.memoryContext : undefined;
+  return isChatMessageMemoryContext(record)
+    ? { sentMemoryCount: record.sentMemoryIds.length }
+    : undefined;
 }
 
 export function logChatResponseMessage(
   assistantMessageId: string,
   correlationId: string | undefined,
-  memory?: ChatResponseMemoryActivity,
+  memory?: ChatResponseMemoryActivity | Pick<MemorySelectionLogFields, "sentMemoryCount">,
 ): void {
   if (!isValidCorrelationId(assistantMessageId)) return;
   getServerLogger().info(

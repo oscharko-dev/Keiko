@@ -14,7 +14,7 @@ import {
   migrateWorkspaceRootObjectIdentities,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 80;
+export const SCHEMA_VERSION = 81;
 
 interface Migration {
   readonly version: number;
@@ -3580,6 +3580,12 @@ export const MIGRATIONS: readonly Migration[] = [
     // Include unmarked users: they are a consent barrier for learning, not rows to skip.
     sql: `CREATE INDEX idx_messages_user_chat_ts ON chat_messages(chat_id, timestamp)
       WHERE role = 'user';`,
+  },
+  {
+    version: 81,
+    // #4215: the retrieved memories SENT to the model for an assistant answer, as ids only. Absent
+    // on rows written before this version: no information, never "no memory". No memory text.
+    sql: `ALTER TABLE chat_messages ADD COLUMN memory_context_json TEXT;`,
   },
 ];
 

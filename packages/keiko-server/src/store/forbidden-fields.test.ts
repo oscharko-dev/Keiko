@@ -101,6 +101,8 @@ const ALLOWED_CHAT_MESSAGES_COLUMNS = new Set([
   // capture surface and autonomy mode. No text, provider or credential metadata.
   "memory_learning",
   "memory_learning_mode",
+  // V81 (#4215) records only the ids of the retrieved memories sent for an answer: no text.
+  "memory_context_json",
 ]);
 
 // V44 retains private per-chat composer text and its CAS revision, without provider metadata.

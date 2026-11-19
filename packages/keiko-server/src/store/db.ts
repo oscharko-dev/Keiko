@@ -104,6 +104,7 @@ import {
   findClientTurnOwner as sqlFindClientTurnOwner,
   findMessageById as sqlFindMessageById,
   attachGroundedAnswer as sqlAttachGroundedAnswer,
+  attachMessageMemoryContext as sqlAttachMessageMemoryContext,
   findGroundedPreviewCitations as sqlFindGroundedPreviewCitations,
   discardLegacyTurnUserMessage as sqlDiscardLegacyTurnUserMessage,
   insertMessage as sqlInsertMessage,
@@ -321,6 +322,7 @@ function stagedMessage(id: string, draft: NewChatMessage): ChatMessage {
     shortResult: draft.shortResult,
     taskType: draft.taskType,
     ...(draft.groundedAnswer === undefined ? {} : { groundedAnswer: draft.groundedAnswer }),
+    ...(draft.memoryContext === undefined ? {} : { memoryContext: draft.memoryContext }),
   };
 }
 
@@ -714,6 +716,23 @@ function attachGroundedAnswerRecord(
   return message;
 }
 
+function attachMessageMemoryContextRecord(
+  db: DatabaseSync,
+  staged: StagedTurnAssistants,
+  id: string,
+  memoryContext: Parameters<UiStore["attachMessageMemoryContext"]>[1],
+): ChatMessage {
+  const pending = staged.get(id);
+  if (pending === undefined) return sqlAttachMessageMemoryContext(db, id, memoryContext);
+  const { memoryContext: _replaced, ...rest } = pending.draft;
+  const draft: NewChatMessage = {
+    ...rest,
+    ...(memoryContext === undefined ? {} : { memoryContext }),
+  };
+  staged.set(id, { ...pending, message: stagedMessage(id, draft), draft });
+  return stagedMessage(id, draft);
+}
+
 function createMessageBatch(
   db: DatabaseSync,
   options: ResolvedFactoryOptions,
@@ -885,9 +904,15 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
         previewCitations,
         options.redactContentString,
       ),
+    attachMessageMemoryContext: (id: string, memoryContext): ChatMessage =>
+      attachMessageMemoryContextRecord(db, stagedTurnAssistants, id, memoryContext),
     findGroundedPreviewCitations: (id: string) => sqlFindGroundedPreviewCitations(db, id),
-    createAssistantResponseVersion: (id: string, content: string, timestamp: number): ChatMessage =>
-      sqlCreateAssistantResponseVersion(db, id, content, timestamp),
+    createAssistantResponseVersion: (
+      id: string,
+      content: string,
+      timestamp: number,
+      memoryContext,
+    ): ChatMessage => sqlCreateAssistantResponseVersion(db, id, content, timestamp, memoryContext),
     readMemoryAutonomyPolicy: () => sqlReadMemoryAutonomyPolicy(db),
     updateMemoryAutonomyPolicy: (mode, expectedRevision) =>
       sqlUpdateMemoryAutonomyPolicy(db, mode, expectedRevision),

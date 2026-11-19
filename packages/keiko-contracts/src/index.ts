@@ -2666,6 +2666,7 @@ export type {
   ChatRole,
   ChatTurnState,
   ChatAssistantResponseVersion,
+  ChatMessageMemoryContext,
   PurgeChatRequest,
   CreateChatOptions,
   UpdateProjectPatch,

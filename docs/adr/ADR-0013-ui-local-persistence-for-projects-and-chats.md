@@ -339,6 +339,16 @@ and archive recall applies the current content policy and credential floor withi
 budgets. Activity Log evidence contains candidate counts and prompt-token counts, never document
 names, IDs or text. The forward-only migration rebuilds the existing indexes transactionally.
 
+**Sent-memory record (#4215).** An assistant message may carry the ids of the retrieved memories that
+were sent to the model for that answer, in the additive nullable `memory_context_json` column
+(`{schemaVersion: 1, sentMemoryIds}`, at most 128 unique ids). No memory text is stored: the
+standing profile, which travels with every answer, is never listed, and the id resolves through the
+existing memory read, which answers 404 once the memory was deleted. An absent value means no
+information (an older message, or a turn without memory); an empty list means memory was in play and
+none was sent. A regenerated version replaces the record with its own selection. The id list is
+taken from the prompt that was built (the entries that survived lane fitting; for a grounded answer,
+the block placed in a dispatched synthesis request), never from the retrieval result.
+
 **WAL mode.** `PRAGMA journal_mode = WAL` is set once at DB open. WAL allows concurrent reads
 during a write and is the correct mode for a local single-writer, potentially multi-reader
 process (e.g. a future CLI command that reads the DB while `keiko ui` is running). WAL is

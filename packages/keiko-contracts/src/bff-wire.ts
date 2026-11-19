@@ -527,6 +527,38 @@ export interface ChatAssistantResponseVersion {
   readonly supersedesVersion?: number | undefined;
 }
 
+/** The most memory ids one answer record carries; retrieval returns far fewer. */
+export const CHAT_MESSAGE_MEMORY_CONTEXT_MAX_IDS = 128;
+const CHAT_MESSAGE_MEMORY_ID_MAX_CHARS = 200;
+
+/**
+ * The retrieved memories that were SENT to the model for one assistant answer (#4215): ids only,
+ * never memory text. The standing profile travels with every answer and is never listed here.
+ * An empty list means memory was in play and none of it was sent; an absent record means "no
+ * information" (a message that predates it, or a turn without memory), never "no memory".
+ */
+export interface ChatMessageMemoryContext {
+  readonly schemaVersion: 1;
+  readonly sentMemoryIds: readonly string[];
+}
+
+export function isChatMessageMemoryContext(value: unknown): value is ChatMessageMemoryContext {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const candidate = value as { readonly schemaVersion?: unknown; readonly sentMemoryIds?: unknown };
+  const ids = candidate.sentMemoryIds;
+  return (
+    candidate.schemaVersion === 1 &&
+    Array.isArray(ids) &&
+    ids.length <= CHAT_MESSAGE_MEMORY_CONTEXT_MAX_IDS &&
+    new Set(ids).size === ids.length &&
+    ids.every(
+      (id) =>
+        typeof id === "string" && id.length > 0 && id.length <= CHAT_MESSAGE_MEMORY_ID_MAX_CHARS,
+    ) &&
+    Object.keys(candidate).length === 2
+  );
+}
+
 /** A call/result pair stays attached to its canonical human turn during history selection. */
 export interface ChatToolExchange {
   readonly call: Pick<NormalizedToolCall, "id" | "name" | "arguments"> & {
@@ -812,6 +844,8 @@ export interface ChatMessage {
   readonly shortResult: string | undefined;
   readonly taskType: string | undefined;
   readonly groundedAnswer?: GroundedAnswer | undefined;
+  /** Assistant answers only: the retrieved memories sent to the model for this answer. */
+  readonly memoryContext?: ChatMessageMemoryContext | undefined;
 }
 
 export interface CreateChatOptions {
@@ -886,6 +920,7 @@ export interface NewChatMessage {
   readonly shortResult: string | undefined;
   readonly taskType: string | undefined;
   readonly groundedAnswer?: GroundedAnswer | undefined;
+  readonly memoryContext?: ChatMessageMemoryContext | undefined;
 }
 
 // Issue #66 — partial PATCH for a run-summary system message. Every field is independently

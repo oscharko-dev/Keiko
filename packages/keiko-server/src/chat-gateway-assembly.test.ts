@@ -444,6 +444,16 @@ describe("buildGatewayAssembly", () => {
     ).toBeLessThanOrEqual(profile.effectiveInputBudget);
     expect(latestUserTurn.match(/Included memory context:/g) ?? []).toHaveLength(1);
     expect(latestUserTurn).toContain("# Relevant memories");
+    // #4215: the ids of the sent set are the entries rendered into that very turn; a memory the
+    // lane budget left out is retrieved but must never be named as sent.
+    const rendered = [
+      ["mem-1", "memory-one"],
+      ["mem-2", "memory-two"],
+      ["mem-3", "memory-three"],
+    ].flatMap(([id, needle]) => (latestUserTurn.includes(needle ?? "") ? [id] : []));
+    expect(outcome.sentMemoryIds).toEqual(rendered);
+    expect(outcome.sentMemoryIds.length).toBeLessThan(3);
+    expect(outcome.sentMemoryIds).toContain("mem-1");
   });
 
   it("summarizes a single oversized prior history turn instead of failing the current prompt", () => {

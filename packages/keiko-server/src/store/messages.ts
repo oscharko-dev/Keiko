@@ -11,6 +11,10 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { validateKnowledgePodRetrievalActivity } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-retrieval-activity";
 import { deepRedactStrings } from "@oscharko-dev/keiko-security";
+import {
+  isChatMessageMemoryContext,
+  type ChatMessageMemoryContext,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import { contentFreeErrorClass, emitServerDiagnostic } from "../diagnostics-log.js";
 import type {
   ChatAssistantResponseVersion,
@@ -61,6 +65,7 @@ interface MessageRow {
   readonly assistant_response_versions_json: string | null;
   readonly tool_transcript_json: string | null;
   readonly document_context_json: string | null;
+  readonly memory_context_json: string | null;
 }
 
 const MAX_ASSISTANT_RESPONSE_VERSIONS = 50;
@@ -132,6 +137,34 @@ function parseGroundedAnswer(raw: string | null): GroundedAnswer | undefined {
   return parsed as GroundedAnswer;
 }
 
+// Absent on every row written before V81 and on turns without memory: no information. A stored
+// value that no longer validates is dropped with a content-free diagnostic, never shown as a
+// partial marker and never turned into a failed message read.
+function parseMemoryContext(row: MessageRow): ChatMessageMemoryContext | undefined {
+  if (row.memory_context_json === null) return undefined;
+  try {
+    const parsed = JSON.parse(row.memory_context_json) as unknown;
+    if (row.role === "assistant" && isChatMessageMemoryContext(parsed)) return parsed;
+    throw new TypeError("stored memory context is invalid");
+  } catch (error) {
+    emitServerDiagnostic(undefined, {
+      correlationId: randomUUID(),
+      timestamp: new Date().toISOString(),
+      operation: "store.messages.memory-context.read",
+      source: "store.messages.parse-memory-context",
+      errorClass: contentFreeErrorClass(error),
+      message: "memory-context-row-dropped",
+    });
+    return undefined;
+  }
+}
+
+function encodeMemoryContext(value: ChatMessageMemoryContext | undefined): string | null {
+  if (value === undefined) return null;
+  if (!isChatMessageMemoryContext(value)) throw invalidRequest("Invalid memoryContext.");
+  return JSON.stringify(value);
+}
+
 function parseGroundedPreviewCitations(
   raw: string | null,
 ): readonly StoredPdfCitationPreviewCitation[] | undefined {
@@ -183,6 +216,7 @@ function rowToMessage(db: DatabaseSync, row: MessageRow): ChatMessage {
     taskType: row.task_type ?? undefined,
     groundedAnswer,
     documentContext: decodeStoredDocumentContext(row.document_context_json, row.role),
+    memoryContext: parseMemoryContext(row),
     toolTranscript: history.transcript,
   };
   return projectChatToolMutationHistory(
@@ -195,7 +229,7 @@ function rowToMessage(db: DatabaseSync, row: MessageRow): ChatMessage {
 }
 
 const COLUMNS =
-  "id, chat_id, role, content, timestamp, run_id, workflow_id, workflow_status, short_result, task_type, grounded_answer_json, grounded_preview_citations_json, client_turn_id, client_turn_state, client_turn_content_digest, assistant_response_versions_json, tool_transcript_json, document_context_json";
+  "id, chat_id, role, content, timestamp, run_id, workflow_id, workflow_status, short_result, task_type, grounded_answer_json, grounded_preview_citations_json, client_turn_id, client_turn_state, client_turn_content_digest, assistant_response_versions_json, tool_transcript_json, document_context_json, memory_context_json";
 
 const SQL_LIST = `SELECT ${COLUMNS} FROM chat_messages WHERE chat_id = ? ORDER BY timestamp ASC, rowid ASC`;
 const SQL_LIST_LIMITED = `
@@ -241,14 +275,14 @@ const SQL_FIND_BY_CLIENT_TURN = `
 const SQL_CHAT_EXISTS = "SELECT 1 FROM chats WHERE id = ?";
 const SQL_VERSION_ASSISTANT_CONTENT = `
   UPDATE chat_messages
-  SET content = ?, timestamp = ?, assistant_response_versions_json = ?
+  SET content = ?, timestamp = ?, assistant_response_versions_json = ?, memory_context_json = ?
   WHERE id = ? AND role = 'assistant'
   RETURNING ${COLUMNS}
 `;
 const SQL_INSERT = `
 INSERT INTO chat_messages
-  (id, chat_id, role, content, timestamp, run_id, workflow_id, workflow_status, short_result, task_type, grounded_answer_json, grounded_preview_citations_json, client_turn_id, client_turn_state, client_turn_content_digest, document_context_json)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  (id, chat_id, role, content, timestamp, run_id, workflow_id, workflow_status, short_result, task_type, grounded_answer_json, grounded_preview_citations_json, client_turn_id, client_turn_state, client_turn_content_digest, document_context_json, memory_context_json)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING ${COLUMNS}
 `;
 
@@ -283,6 +317,9 @@ function validateRunSummaryScope(msg: NewChatMessage): void {
   }
   if (msg.groundedAnswer !== undefined && msg.role !== "assistant") {
     throw invalidRequest("Grounded answer metadata requires an assistant message.");
+  }
+  if (msg.memoryContext !== undefined && msg.role !== "assistant") {
+    throw invalidRequest("Memory context requires an assistant message.");
   }
 }
 
@@ -837,6 +874,7 @@ export function insertMessage(
       clientTurnState ?? null,
       clientTurnContentDigest ?? null,
       encodeStoredDocumentContext(msg.documentContext, msg.role, redactors.redactContentString),
+      encodeMemoryContext(msg.memoryContext),
     ) as unknown as MessageRow;
   return rowToMessage(db, row);
 }
@@ -860,6 +898,27 @@ export function attachGroundedAnswer(
       `,
     )
     .get(groundedAnswer, groundedPreviewCitations, id) as unknown as MessageRow | undefined;
+  if (row === undefined) throw notFound("Message");
+  return rowToMessage(db, row);
+}
+
+// Records which retrieved memories were sent for an answer that was persisted before that was
+// known (grounded answers learn it when the turn settles). Replaces any earlier record.
+export function attachMessageMemoryContext(
+  db: DatabaseSync,
+  id: string,
+  memoryContext: ChatMessageMemoryContext | undefined,
+): ChatMessage {
+  const row = db
+    .prepare(
+      `
+        UPDATE chat_messages
+        SET memory_context_json = ?
+        WHERE id = ? AND role = 'assistant'
+        RETURNING ${COLUMNS}
+      `,
+    )
+    .get(encodeMemoryContext(memoryContext), id) as unknown as MessageRow | undefined;
   if (row === undefined) throw notFound("Message");
   return rowToMessage(db, row);
 }
@@ -959,11 +1018,14 @@ function initialAssistantResponseVersion(row: MessageRow): ChatAssistantResponse
   return { version: 1, content: row.content, timestamp: row.timestamp };
 }
 
+// A regenerated version is a new answer with its own selection: the record of the version it
+// replaces never carries over, so `memoryContext` is written even when it is absent.
 export function createAssistantResponseVersion(
   db: DatabaseSync,
   id: string,
   content: string,
   timestamp: number,
+  memoryContext?: ChatMessageMemoryContext,
 ): ChatMessage {
   if (content.length === 0) throw invalidRequest("Content is required.");
   const current = db.prepare(SQL_FIND_BY_ID).get(id) as unknown as MessageRow | undefined;
@@ -990,7 +1052,13 @@ export function createAssistantResponseVersion(
   const versions = [...existing, next];
   const updated = db
     .prepare(SQL_VERSION_ASSISTANT_CONTENT)
-    .get(content, timestamp, JSON.stringify(versions), id) as unknown as MessageRow | undefined;
+    .get(
+      content,
+      timestamp,
+      JSON.stringify(versions),
+      encodeMemoryContext(memoryContext),
+      id,
+    ) as unknown as MessageRow | undefined;
   if (updated === undefined) throw notFound("Message");
   return rowToMessage(db, updated);
 }

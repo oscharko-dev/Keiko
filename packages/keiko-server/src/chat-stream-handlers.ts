@@ -21,6 +21,7 @@ import {
   withAdoptedContextWindowRetry,
   type ContextWindowAttempt,
 } from "./gateway-context-window.js";
+import { answerMemoryContext } from "./answer-memory-context.js";
 import { logChatResponseMessages } from "./chat-activity.js";
 // Desktop chat SSE streaming BFF route (#152). ADDITIVE to the buffered /api/desktop/chat path,
 // which stays byte-identical as the client's fallback. This handler reuses the buffered path's
@@ -300,6 +301,7 @@ async function persistStreamedTurn(
   userMessage: ChatMessage,
   signal: AbortSignal,
   correlationId: string,
+  sentMemoryIds: readonly string[],
 ): Promise<DesktopChatSendResponse | undefined> {
   const { request, chat, modelId, memoryContext } = prepared;
   const redactedContent = currentContentRedactor(deps)(turn.response.content) as string;
@@ -311,6 +313,7 @@ async function persistStreamedTurn(
     redactedContent,
     modelId,
     userMessage,
+    answerMemoryContext(memory, sentMemoryIds),
   );
   const updatedChat = commitChatAfterTurn(deps, chat, request, modelId);
   const [canonicalUser, assistantMessage] = completeDesktopChatTurn(
@@ -463,6 +466,7 @@ async function streamAndPersist(
     userMessage,
     controller.signal,
     ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
+    assembly.sentMemoryIds,
   );
   if (payload === undefined) {
     failCancelledStreamTurn(ctx, deps, request, true, controller.signal);

@@ -796,4 +796,37 @@ describe("runMigrations", () => {
       "USING COVERING INDEX idx_coding_runtime_predecessor",
     );
   });
+  it("v81 adds the nullable memory_context_json column and leaves older answers readable (#4215)", () => {
+    const db = openMem();
+    runMigrations(db);
+    rewindSchemaFixture(db, 80);
+    const columnsBefore = (
+      db.prepare("PRAGMA table_info(chat_messages)").all() as { name: string }[]
+    ).map((row) => row.name);
+    expect(columnsBefore).not.toContain("memory_context_json");
+    db.exec(
+      "INSERT INTO projects (path, name, favorite, created_at, last_opened_at) VALUES ('/p', 'p', 0, 1, 1)",
+    );
+    db.exec(
+      "INSERT INTO chats (id, project_path, title, selected_model, created_at, updated_at) VALUES ('c1', '/p', 't', 'm', 1, 1)",
+    );
+    db.exec(
+      "INSERT INTO chat_messages (id, chat_id, role, content, timestamp) VALUES ('a1', 'c1', 'assistant', 'old answer', 2)",
+    );
+
+    runMigrations(db);
+
+    expect(userVersion(db)).toBe(SCHEMA_VERSION);
+    const column = (
+      db.prepare("PRAGMA table_info(chat_messages)").all() as {
+        name: string;
+        notnull: number;
+        dflt_value: unknown;
+      }[]
+    ).find((row) => row.name === "memory_context_json");
+    expect(column).toMatchObject({ notnull: 0, dflt_value: null });
+    expect(
+      db.prepare("SELECT memory_context_json FROM chat_messages WHERE id = 'a1'").get(),
+    ).toEqual({ memory_context_json: null });
+  });
 });

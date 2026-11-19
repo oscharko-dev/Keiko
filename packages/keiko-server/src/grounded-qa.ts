@@ -149,6 +149,7 @@ import {
   buildGroundedAnswerContextPackSummary,
   MAX_DESKTOP_CHAT_INPUT_BYTES,
   MAX_DESKTOP_CHAT_INPUT_CHARS,
+  type ChatMessageMemoryContext,
   type ConversationMemoryResultWire,
   type GroundedAnswer,
   type GroundedAnswerContextPackSummary,
@@ -282,6 +283,7 @@ import {
   buildPackCitations,
   documentFormatForAtom,
 } from "./grounded-citation-projection.js";
+import { groundedAnswerMemoryContext } from "./answer-memory-context.js";
 import { persistGroundedExchange } from "./grounded-message-persistence.js";
 import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
 import {
@@ -3682,6 +3684,7 @@ function settleGroundedChatTurn(
   ) {
     deps.store.attachGroundedAnswer(result.body.assistantMessageId, result.body);
   }
+  persistGroundedSentMemory(prepared, deps, result.body);
   let completion;
   try {
     completion = deps.store.completeChatTurn(
@@ -3894,6 +3897,26 @@ function groundedAnswerWithMemoryUncertainty(
   };
 }
 
+// One derivation for what is persisted and what is logged, so the two cannot disagree (#4215).
+// `promptContext` is present exactly when a synthesis request was dispatched with a measured prompt.
+function groundedSentMemoryContext(
+  prepared: PreparedGroundedAsk,
+  body: GroundedAnswer,
+): ChatMessageMemoryContext | undefined {
+  return groundedAnswerMemoryContext(prepared.memory?.result, body.promptContext !== undefined);
+}
+
+function persistGroundedSentMemory(
+  prepared: PreparedGroundedAsk,
+  deps: UiHandlerDeps,
+  body: GroundedAnswer,
+): void {
+  const sentMemory = groundedSentMemoryContext(prepared, body);
+  if (sentMemory !== undefined) {
+    deps.store.attachMessageMemoryContext(body.assistantMessageId, sentMemory);
+  }
+}
+
 function finalGroundedMemoryActivity(
   prepared: PreparedGroundedAsk,
   body: GroundedAnswer,
@@ -3903,7 +3926,10 @@ function finalGroundedMemoryActivity(
   ).length;
   const requestedDisposition = markerCount > 0 ? "included" : "excluded";
   return {
-    ...memorySelectionLogFields(prepared.memory?.result),
+    ...memorySelectionLogFields(
+      prepared.memory?.result,
+      groundedSentMemoryContext(prepared, body)?.sentMemoryIds,
+    ),
     uncitedMemoryContextMarkerCount: markerCount,
     memoryContextDisposition:
       prepared.input.memory?.enabled !== true ? "not-requested" : requestedDisposition,

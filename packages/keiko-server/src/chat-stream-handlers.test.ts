@@ -50,7 +50,7 @@ import {
 } from "./chat-turn-identity.js";
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
 import { composeDiscussionDirectiveBlock } from "./discussion-prompt.js";
-import { STREAMING, type RouteContext } from "./routes.js";
+import { STREAMING, type RouteContext, type RouteResult } from "./routes.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { SSE_STALLED_READER_TIMEOUT_MS } from "./sse-write.js";
@@ -82,7 +82,7 @@ import type {
   MemoryUserId,
 } from "@oscharko-dev/keiko-contracts";
 import type { ConversationId, ProjectId, WorkspaceId } from "@oscharko-dev/keiko-contracts/memory";
-import type { GroundedAnswer } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { ChatMessage, GroundedAnswer } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { UNVERIFIED_GATEWAY } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
 import { initializeGitChangeDescriptionFixture } from "./gitChangeChatTestSupport.js";
 import { modelIdEvidence } from "./observability/model-id-evidence.js";
@@ -5393,4 +5393,275 @@ it("stops publishing fragments when the client disconnects between HTTP writes",
   expect(events.filter((entry) => entry.event === "token")).toHaveLength(1);
   expect(events.some((entry) => entry.event === "done")).toBe(false);
   expect(store.listMessages(chatId).map((message) => message.role)).toEqual(["user"]);
+});
+
+// #4215 — the record of which retrieved memories were SENT to the model for an answer.
+describe("assistant answer memory record (#4215)", () => {
+  const MEMORY_BODY = "The quarterly deployment window opens on Thursdays.";
+  const QUESTION = "When does the quarterly deployment window open?";
+  const MEMORY_REQUEST = { enabled: true, budgetTokens: 900, context: {} };
+
+  function openVault(name: string): MemoryVaultStore {
+    const memoryDir = join(tmp, name);
+    mkdirSync(memoryDir);
+    return createMemoryVault({ memoryDir, redactString: (value) => value });
+  }
+
+  function insertMemory(
+    vault: MemoryVaultStore,
+    id: string,
+    body: string,
+    type: "semantic-fact" | "preference" = "semantic-fact",
+  ): void {
+    const now = Date.now();
+    vault.insertMemory({
+      id: makeMemoryId(id),
+      schemaVersion: "1",
+      scope: { kind: "user", userId: makeMemoryUserId("local-operator") },
+      type,
+      body,
+      provenance: {
+        sourceKind: "explicit-user-instruction",
+        capturedAt: now,
+        confidence: 1,
+        sensitivity: "public",
+      },
+      validity: { validFrom: now },
+      status: "accepted",
+      pinned: false,
+      tags: [],
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  function recordingModel(answer: string): {
+    readonly model: ModelPort;
+    readonly prompts: string[];
+  } {
+    const prompts: string[] = [];
+    const model: ModelPort = {
+      call: (request) => {
+        prompts.push(JSON.stringify(request.messages));
+        return Promise.resolve(normalizedResponse(answer));
+      },
+      async *callStream(request: GatewayCallRequest): AsyncGenerator<GatewayStreamChunk> {
+        prompts.push(JSON.stringify(request.messages));
+        await Promise.resolve();
+        yield { type: "done", response: normalizedResponse(answer) };
+      },
+    };
+    return { model, prompts };
+  }
+
+  function assistantOf(chatId: string): ChatMessage {
+    const assistant = store.listMessages(chatId).find((message) => message.role === "assistant");
+    if (assistant === undefined) throw new TypeError("expected a persisted assistant answer");
+    return assistant;
+  }
+
+  async function sendBuffered(
+    chatId: string,
+    handlerDeps: UiHandlerDeps,
+    options: { readonly content?: string; readonly memory?: Record<string, unknown> } = {},
+  ): Promise<RouteResult> {
+    const result = await handleSendDesktopChat(
+      routeContext(
+        makeReq({
+          chatId,
+          projectPath: projectDir,
+          modelId: CHAT_MODEL,
+          content: options.content ?? QUESTION,
+          memory: options.memory ?? MEMORY_REQUEST,
+        }),
+        captureRes().res,
+      ),
+      handlerDeps,
+    );
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    return result;
+  }
+
+  async function sendStreamed(chatId: string, handlerDeps: UiHandlerDeps): Promise<void> {
+    const result = await handleSendDesktopChatStream(
+      routeContext(
+        makeReq({
+          chatId,
+          projectPath: projectDir,
+          modelId: CHAT_MODEL,
+          content: QUESTION,
+          memory: MEMORY_REQUEST,
+        }),
+        captureResWithEvents().res,
+      ),
+      handlerDeps,
+    );
+    expect(result).toBe(STREAMING);
+    await vi.waitFor(() => {
+      expect(store.listMessages(chatId).some((message) => message.role === "assistant")).toBe(true);
+    });
+  }
+
+  it("records the same ids for a buffered and a streamed answer to the same turn", async () => {
+    const vault = openVault("answer-memory-same-ids");
+    insertMemory(vault, "mem-deploy-window", MEMORY_BODY);
+    const { model, prompts } = recordingModel("Thursdays.");
+    const handlerDeps = deps(model, { memoryVault: vault });
+    const bufferedChat = seedChat();
+    const streamedChat = seedChat();
+
+    await sendBuffered(bufferedChat, handlerDeps);
+    await sendStreamed(streamedChat, handlerDeps);
+
+    const buffered = assistantOf(bufferedChat).memoryContext;
+    const streamed = assistantOf(streamedChat).memoryContext;
+    expect(buffered).toEqual({ schemaVersion: 1, sentMemoryIds: ["mem-deploy-window"] });
+    expect(streamed).toEqual(buffered);
+    // The record names what the prompt really carried, not merely what retrieval returned.
+    expect(prompts).toHaveLength(2);
+    for (const prompt of prompts) expect(prompt).toContain(MEMORY_BODY);
+    // Ids only: no memory text reaches the chat store.
+    expect(JSON.stringify(store.listMessages(streamedChat))).not.toContain(MEMORY_BODY);
+    vault.close();
+  });
+
+  it("records no retrieved id for an answer that had only the standing profile", async () => {
+    const vault = openVault("answer-memory-profile-only");
+    insertMemory(vault, "pref-tables", "Prefers tables with borders.", "preference");
+    const { model, prompts } = recordingModel("Four.");
+    const chatId = seedChat();
+    await sendBuffered(chatId, deps(model, { memoryVault: vault }), {
+      content: "What is two plus two?",
+    });
+    expect(prompts[0]).toContain("Prefers tables with borders.");
+    expect(assistantOf(chatId).memoryContext).toEqual({ schemaVersion: 1, sentMemoryIds: [] });
+    vault.close();
+  });
+
+  it("records nothing when memory was not in play for the turn", async () => {
+    const vault = openVault("answer-memory-off");
+    insertMemory(vault, "mem-deploy-window", MEMORY_BODY);
+    const chatId = seedChat();
+    await sendBuffered(chatId, deps(recordingModel("Thursdays.").model, { memoryVault: vault }), {
+      memory: { enabled: false, budgetTokens: 0, context: {} },
+    });
+    expect(assistantOf(chatId).memoryContext).toBeUndefined();
+    vault.close();
+  });
+
+  it("returns the stored record with the send response and the message list", async () => {
+    const vault = openVault("answer-memory-readback");
+    insertMemory(vault, "mem-deploy-window", MEMORY_BODY);
+    const chatId = seedChat();
+    const result = await sendBuffered(
+      chatId,
+      deps(recordingModel("Thursdays.").model, { memoryVault: vault }),
+    );
+    const messages = (result.body as { messages: readonly ChatMessage[] }).messages;
+    expect(messages.find((message) => message.role === "assistant")?.memoryContext).toEqual({
+      schemaVersion: 1,
+      sentMemoryIds: ["mem-deploy-window"],
+    });
+    expect(store.findMessageById(assistantOf(chatId).id)?.memoryContext?.sentMemoryIds).toEqual([
+      "mem-deploy-window",
+    ]);
+    vault.close();
+  });
+
+  it("records nothing for a Git change description, which neither retrieves nor sends memory", async () => {
+    const vault = openVault("answer-memory-git-description");
+    insertMemory(
+      vault,
+      "mem-description-style",
+      "The pull request description summary stays short.",
+    );
+    const chatId = seedChat();
+    const description = await initializeGitChangeDescriptionFixture(projectDir);
+    store.updateChat(chatId, { gitChangeScopes: [description.scope] });
+    const { model, prompts } = recordingModel("unused");
+    const result = await sendBuffered(
+      chatId,
+      {
+        ...deps(model),
+        ...description.deps,
+        memoryVault: vault,
+        codingRuntimeDeploymentCeiling: "autonomous-delivery",
+        mintDescriptionAuthority: vi.fn(),
+        gitChangeDescriptionAuthorityPort: {
+          current: (scope: unknown) => ({
+            scope,
+            effectiveMode: "governed-assist",
+            expiresAt: "9999-12-31T23:59:59.999Z",
+          }),
+        },
+      } as unknown as UiHandlerDeps,
+      {
+        content: "Refine the pull request description summary.",
+        memory: { ...MEMORY_REQUEST, mode: "supervised-coding" },
+      },
+    );
+    // The description is written from the diff alone: memory is neither retrieved nor sent (R10),
+    // so even a memory that matches the request leaves no record on the answer.
+    const memory = (result.body as { memory: { context: { enabled: boolean } } }).memory;
+    expect(memory.context.enabled).toBe(false);
+    expect(prompts.join("")).not.toContain("The pull request description summary stays short.");
+    expect(assistantOf(chatId).memoryContext).toBeUndefined();
+    vault.close();
+  });
+
+  it("records a regeneration's own selection and replaces the superseded record", async () => {
+    const vault = openVault("answer-memory-regeneration");
+    insertMemory(vault, "mem-deploy-window", MEMORY_BODY);
+    const handlerDeps = deps(recordingModel("Regenerated answer.").model, { memoryVault: vault });
+    const chatId = seedChat();
+    seedMessage(chatId, "user", QUESTION);
+    const stale = store.createMessage({
+      chatId,
+      role: "assistant",
+      content: "Stale answer.",
+      timestamp: Date.now() + 1,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+      memoryContext: { schemaVersion: 1, sentMemoryIds: ["mem-superseded"] },
+    });
+    const regenerate = async (memory: Record<string, unknown>): Promise<ChatMessage> => {
+      const result = await handleRegenerateDesktopChat(
+        routeContext(
+          makeReq({
+            chatId,
+            projectPath: projectDir,
+            modelId: CHAT_MODEL,
+            assistantMessageId: stale.id,
+            memory,
+          }),
+          captureRes().res,
+        ),
+        handlerDeps,
+      );
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      return assistantOf(chatId);
+    };
+
+    expect((await regenerate(MEMORY_REQUEST)).memoryContext).toEqual({
+      schemaVersion: 1,
+      sentMemoryIds: ["mem-deploy-window"],
+    });
+    vault.deleteMemories([
+      {
+        id: makeMemoryId("mem-deploy-window"),
+        options: { tombstone: true, forgetterSurface: "test", nowMs: Date.now() },
+      },
+    ]);
+    expect((await regenerate(MEMORY_REQUEST)).memoryContext).toEqual({
+      schemaVersion: 1,
+      sentMemoryIds: [],
+    });
+    expect(
+      (await regenerate({ enabled: false, budgetTokens: 0, context: {} })).memoryContext,
+    ).toBeUndefined();
+    vault.close();
+  });
 });

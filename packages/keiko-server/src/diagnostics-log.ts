@@ -878,6 +878,7 @@ const SERVER_DIAGNOSTIC_SUMMARIES = [
   "Network isolation probe failed; verification enforcement defaults to fail-closed.",
   "SSE stream destroyed because the client stopped draining.",
   "grounded-preview-citations-row-dropped",
+  "memory-context-row-dropped",
   "release-impact-bundled-catalog-corrupted",
   "memory-consolidation-scheduled-job-failed",
   "functional-workspace-read-not-found",
