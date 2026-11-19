@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "be680806e75a135e71e4618360dc0459b9dc64c39491a8307d5a77ec87d9d703",
+    "catalogDigest": "0ee3d91b6375cd77c5dc8721fd47950881f79d311d7d6930c60bed1f8ce7c2f2",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -2598,11 +2598,6 @@
             "dataClass": "count",
             "required": false
           },
-          "nearDuplicateDeferredCount": {
-            "type": "integer",
-            "dataClass": "count",
-            "required": false
-          },
           "tokensBefore": {
             "type": "integer",
             "dataClass": "count",
@@ -2673,10 +2668,10 @@
         "failureClasses": ["chat-turn"],
         "proofIds": ["chat.context.selected.budget"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/chat-activity.ts:233",
+        "registrationSite": "packages/keiko-server/src/chat-activity.ts:231",
         "emitterSites": [
-          "packages/keiko-server/src/chat-activity.ts:542",
-          "packages/keiko-server/src/chat-activity.ts:573"
+          "packages/keiko-server/src/chat-activity.ts:537",
+          "packages/keiko-server/src/chat-activity.ts:568"
         ]
       },
       {
@@ -3050,8 +3045,8 @@
           }
         },
         "proofIds": ["chat.creation.opened.line"],
-        "registrationSite": "packages/keiko-server/src/chat-activity.ts:122",
-        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:433"]
+        "registrationSite": "packages/keiko-server/src/chat-activity.ts:120",
+        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:431"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -3102,8 +3097,8 @@
           }
         },
         "proofIds": ["chat.creation.rejected.reason"],
-        "registrationSite": "packages/keiko-server/src/chat-activity.ts:106",
-        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:409"]
+        "registrationSite": "packages/keiko-server/src/chat-activity.ts:104",
+        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:407"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -3207,8 +3202,8 @@
         "failureClasses": ["chat-turn"],
         "proofIds": ["chat.grounded-tool-round.completed.schedule"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/chat-activity.ts:751",
-        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:785"]
+        "registrationSite": "packages/keiko-server/src/chat-activity.ts:746",
+        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:780"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -3308,8 +3303,8 @@
           }
         },
         "proofIds": ["chat.regeneration.rejected.reason"],
-        "registrationSite": "packages/keiko-server/src/chat-activity.ts:164",
-        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:466"]
+        "registrationSite": "packages/keiko-server/src/chat-activity.ts:162",
+        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:464"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -3507,11 +3502,6 @@
             "dataClass": "count",
             "required": false
           },
-          "nearDuplicateDeferredCount": {
-            "type": "integer",
-            "dataClass": "count",
-            "required": false
-          },
           "memoryContextDisposition": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -3525,8 +3515,8 @@
         "failureClasses": ["chat-turn"],
         "proofIds": ["chat.response.message.causality"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/chat-activity.ts:206",
-        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:648"]
+        "registrationSite": "packages/keiko-server/src/chat-activity.ts:204",
+        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:643"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -3835,8 +3825,8 @@
           }
         },
         "proofIds": ["chat.send.rejected.reason"],
-        "registrationSite": "packages/keiko-server/src/chat-activity.ts:148",
-        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:463"]
+        "registrationSite": "packages/keiko-server/src/chat-activity.ts:146",
+        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:461"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -4740,8 +4730,8 @@
         "failureClasses": ["chat-turn"],
         "proofIds": ["chat.turn.started.shape"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/chat-activity.ts:180",
-        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:476"]
+        "registrationSite": "packages/keiko-server/src/chat-activity.ts:178",
+        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:474"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28337,8 +28327,8 @@
         "failureClasses": ["git-change-description-apply"],
         "proofIds": ["git-change.chat.apply.outcome"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/chat-activity.ts:352",
-        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:740"]
+        "registrationSite": "packages/keiko-server/src/chat-activity.ts:350",
+        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:735"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28472,8 +28462,8 @@
         "failureClasses": ["git-change-description-target"],
         "proofIds": ["git-change.chat.description-target.denied.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/chat-activity.ts:327",
-        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:722"]
+        "registrationSite": "packages/keiko-server/src/chat-activity.ts:325",
+        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:717"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -40813,8 +40803,8 @@
         "failureClasses": ["pr-description-chat-authority"],
         "proofIds": ["pr-description.chat.turn.admitted.relationship"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/chat-activity.ts:281",
-        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:690"]
+        "registrationSite": "packages/keiko-server/src/chat-activity.ts:279",
+        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:685"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -40853,8 +40843,8 @@
         "failureClasses": ["pr-description-chat-authority"],
         "proofIds": ["pr-description.chat.turn.denied.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/chat-activity.ts:301",
-        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:699"]
+        "registrationSite": "packages/keiko-server/src/chat-activity.ts:299",
+        "emitterSites": ["packages/keiko-server/src/chat-activity.ts:694"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -70174,12 +70164,6 @@
                   "required": true
                 },
                 {
-                  "name": "nearDuplicateDeferredCount",
-                  "type": "integer",
-                  "dataClass": "count",
-                  "required": false
-                },
-                {
                   "name": "omittedSummaryCategories",
                   "type": "integer",
                   "dataClass": "count",
@@ -70406,12 +70390,6 @@
                   "name": "memoryContextDisposition",
                   "type": "string",
                   "dataClass": "closed-enum",
-                  "required": false
-                },
-                {
-                  "name": "nearDuplicateDeferredCount",
-                  "type": "integer",
-                  "dataClass": "count",
                   "required": false
                 },
                 {
@@ -122095,7 +122073,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1983",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1976",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -122799,7 +122777,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2384",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2377",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -122837,7 +122815,7 @@
     {
       "op": "chat.context.selected",
       "category": "gateway",
-      "site": "packages/keiko-server/src/chat-activity.ts:236",
+      "site": "packages/keiko-server/src/chat-activity.ts:234",
       "package": "keiko-server"
     },
     {
@@ -122873,13 +122851,13 @@
     {
       "op": "chat.creation.opened",
       "category": "gateway",
-      "site": "packages/keiko-server/src/chat-activity.ts:125",
+      "site": "packages/keiko-server/src/chat-activity.ts:123",
       "package": "keiko-server"
     },
     {
       "op": "chat.creation.rejected",
       "category": "unknown",
-      "site": "packages/keiko-server/src/chat-activity.ts:108",
+      "site": "packages/keiko-server/src/chat-activity.ts:106",
       "package": "keiko-server"
     },
     {
@@ -122891,13 +122869,13 @@
     {
       "op": "chat.grounded-tool-round.completed",
       "category": "gateway",
-      "site": "packages/keiko-server/src/chat-activity.ts:754",
+      "site": "packages/keiko-server/src/chat-activity.ts:749",
       "package": "keiko-server"
     },
     {
       "op": "chat.memory.auto-maintenance",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1438",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1435",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -122910,13 +122888,13 @@
     {
       "op": "chat.regeneration.rejected",
       "category": "unknown",
-      "site": "packages/keiko-server/src/chat-activity.ts:166",
+      "site": "packages/keiko-server/src/chat-activity.ts:164",
       "package": "keiko-server"
     },
     {
       "op": "chat.response.message",
       "category": "gateway",
-      "site": "packages/keiko-server/src/chat-activity.ts:209",
+      "site": "packages/keiko-server/src/chat-activity.ts:207",
       "package": "keiko-server"
     },
     {
@@ -122928,7 +122906,7 @@
     {
       "op": "chat.send.rejected",
       "category": "unknown",
-      "site": "packages/keiko-server/src/chat-activity.ts:150",
+      "site": "packages/keiko-server/src/chat-activity.ts:148",
       "package": "keiko-server"
     },
     {
@@ -123001,7 +122979,7 @@
     {
       "op": "chat.turn.started",
       "category": "gateway",
-      "site": "packages/keiko-server/src/chat-activity.ts:183",
+      "site": "packages/keiko-server/src/chat-activity.ts:181",
       "package": "keiko-server"
     },
     {
@@ -125095,7 +125073,7 @@
     {
       "op": "git-change.chat.apply",
       "category": "process",
-      "site": "packages/keiko-server/src/chat-activity.ts:355",
+      "site": "packages/keiko-server/src/chat-activity.ts:353",
       "package": "keiko-server"
     },
     {
@@ -125113,7 +125091,7 @@
     {
       "op": "git-change.chat.description-target.denied",
       "category": "security",
-      "site": "packages/keiko-server/src/chat-activity.ts:330",
+      "site": "packages/keiko-server/src/chat-activity.ts:328",
       "package": "keiko-server"
     },
     {
@@ -126229,14 +126207,14 @@
     {
       "op": "memory.retrieval.semantic-disabled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-retrieval-signals.ts:477",
+      "site": "packages/keiko-server/src/memory-retrieval-signals.ts:476",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "memory.retrieval.semantic-skipped",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-retrieval-signals.ts:293",
+      "site": "packages/keiko-server/src/memory-retrieval-signals.ts:292",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -126316,13 +126294,13 @@
     {
       "op": "pr-description.chat.turn.admitted",
       "category": "security",
-      "site": "packages/keiko-server/src/chat-activity.ts:284",
+      "site": "packages/keiko-server/src/chat-activity.ts:282",
       "package": "keiko-server"
     },
     {
       "op": "pr-description.chat.turn.denied",
       "category": "security",
-      "site": "packages/keiko-server/src/chat-activity.ts:304",
+      "site": "packages/keiko-server/src/chat-activity.ts:302",
       "package": "keiko-server"
     },
     {

@@ -5806,12 +5806,6 @@
               "required": true
             },
             {
-              "name": "nearDuplicateDeferredCount",
-              "type": "integer",
-              "dataClass": "count",
-              "required": false
-            },
-            {
               "name": "omittedSummaryCategories",
               "type": "integer",
               "dataClass": "count",
@@ -6038,12 +6032,6 @@
               "name": "memoryContextDisposition",
               "type": "string",
               "dataClass": "closed-enum",
-              "required": false
-            },
-            {
-              "name": "nearDuplicateDeferredCount",
-              "type": "integer",
-              "dataClass": "count",
               "required": false
             },
             {

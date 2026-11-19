@@ -2509,11 +2509,6 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
-      nearDuplicateDeferredCount: {
-        type: "integer",
-        dataClass: "count",
-        required: false,
-      },
       tokensBefore: {
         type: "integer",
         dataClass: "count",
@@ -3383,11 +3378,6 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       belowFloorMemoryCount: {
-        type: "integer",
-        dataClass: "count",
-        required: false,
-      },
-      nearDuplicateDeferredCount: {
         type: "integer",
         dataClass: "count",
         required: false,

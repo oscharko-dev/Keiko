@@ -124,18 +124,13 @@ The Git change description no longer retrieves memory (R10): it never sent what 
 `chat.context.selected` (Chat) and `chat.response.message` (grounded answer) carry the optional
 counts `profileEntryCount`, `profileTokens`, `profileDroppedCount` (entries dropped by the caps),
 `profileRetrievedCount` (profile facts sent with recall instead), `retrievedMemoryCount` and
-`belowFloorMemoryCount` and `nearDuplicateDeferredCount`. The wire memory context carries
-`profile {entries, tokens, droppedCount}`, `profileRetrievedCount`, `belowFloorCount` and
-`nearDuplicateDeferredCount`. The Chat
+`belowFloorMemoryCount`. The wire memory context carries
+`profile {entries, tokens, droppedCount}`, `profileRetrievedCount` and `belowFloorCount`. The Chat
 disclosure shows the profile entries Keiko selected as background for that answer separately from
 the memories retrieved for the question. Selection can take place even when grounded answering
 finishes without calling the model. The cap counter covers the candidates the selector examined.
 The retrieval count for profile members covers full entries moved out of the profile into recall.
-Recall defers a candidate behind all others only when its embedding is at or above a "says the
-same" cosine (default 0.98, or the embedding model's calibrated `semanticDedupThreshold`) to an
-earlier kept candidate; related memories below it keep their rank, and the check stops once the
-slots the answer can use are kept (the count above is that deferral, and is absent without
-embeddings). No fact text enters the Activity Log.
+No fact text enters the Activity Log.
 
 ## Open measurement
 

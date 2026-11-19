@@ -65,7 +65,6 @@ import { configuredEmbeddingProviders } from "./local-knowledge-handlers.js";
 import {
   bindMemoryQueryEmbedding,
   logMemoryEmbeddingProviderUnavailable,
-  memoryEmbeddingCalibrationFor,
   memoryEmbeddingProviderIdentity,
 } from "./memory-embedding.js";
 
@@ -524,52 +523,12 @@ export function conversationFusionMode(deps: UiHandlerDeps): RankingFusionMode {
 export interface ConversationRetrievalSignals {
   readonly semanticById?: ReadonlyMap<MemoryId, number> | undefined;
   readonly strengthById: ReadonlyMap<MemoryId, number>;
-  // Raw candidate vectors for the near-duplicate guard (#204, O-F3). Built from the SAME
-  // getEmbeddings call as semanticById (no extra IO, no egress — local vectors), so the guard works
-  // even when the query itself is not egress-safe. Empty when the vault has no embeddings.
-  readonly embeddingById: ReadonlyMap<MemoryId, Float32Array>;
-  // The embedding model's calibrated "says the same" cosine (the capture-time semantic dedup
-  // threshold), so capture and recall share one notion of a duplicate. Absent: retrieval's default.
-  readonly nearDuplicateCosine?: number;
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted === true) {
     throw new Error("memory retrieval aborted");
   }
-}
-
-interface EmbeddingSignals {
-  readonly embeddingById: ReadonlyMap<MemoryId, Float32Array>;
-  readonly nearDuplicateCosine?: number;
-}
-
-// A calibrated threshold of 0 would call every embedded candidate a repeat; retrieval refuses it, so
-// it is treated as not configured here and the retrieval default applies.
-function calibratedNearDuplicateCosine(
-  deps: UiHandlerDeps,
-  row: MemoryEmbeddingRow,
-): number | undefined {
-  const threshold = memoryEmbeddingCalibrationFor(deps.env, row).semanticDedupThreshold;
-  return threshold !== undefined && threshold > 0 ? threshold : undefined;
-}
-
-function collectEmbeddingSignals(
-  deps: UiHandlerDeps,
-  embeddings: ReadonlyMap<MemoryId, MemoryEmbeddingRow>,
-  signal?: AbortSignal,
-): EmbeddingSignals {
-  const embeddingById = new Map<MemoryId, Float32Array>();
-  let nearDuplicateCosine: number | undefined;
-  for (const [id, row] of embeddings) {
-    throwIfAborted(signal);
-    embeddingById.set(id, row.vector);
-    nearDuplicateCosine ??= calibratedNearDuplicateCosine(deps, row);
-  }
-  return {
-    embeddingById,
-    ...(nearDuplicateCosine !== undefined ? { nearDuplicateCosine } : {}),
-  };
 }
 
 function warnSemanticGate(
@@ -611,7 +570,6 @@ export async function buildConversationRetrievalSignals(
       ? vault.getEmbeddings(candidateIds)
       : new Map<MemoryId, MemoryEmbeddingRow>();
   throwIfAborted(signal);
-  const embeddingSignals = collectEmbeddingSignals(deps, embeddings, signal);
   const gate: SemanticRetrievalGate =
     semanticGate.allowed && !semanticGate.matchesQuery(queryText)
       ? { allowed: false, reason: "query-mismatch" }
@@ -623,10 +581,6 @@ export async function buildConversationRetrievalSignals(
       : undefined;
   return {
     strengthById,
-    embeddingById: embeddingSignals.embeddingById,
-    ...(embeddingSignals.nearDuplicateCosine !== undefined
-      ? { nearDuplicateCosine: embeddingSignals.nearDuplicateCosine }
-      : {}),
     ...(semanticById !== undefined ? { semanticById } : {}),
   };
 }

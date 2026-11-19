@@ -15,9 +15,9 @@
 // that does not distinguish records no longer hands out id-ordered ranks. The consequence is
 // intended and not neutral: where one signal separates records and the others tie, that signal now
 // decides. The reproductions are plain `it` now. The diversity stage that was the second cause (an MMR
-// reorder acting as a farthest-point selection; two further pins below) is replaced by the bounded
-// near-duplicate guard of diversity.ts: it defers only a candidate that says the same as an earlier
-// kept one. The controls prove the other inputs (semantic scores, floor, cap, budget) are sufficient.
+// reorder acting as a farthest-point selection; two further pins below) is removed: recall goes from
+// the relevance floor straight to the assembler. The controls prove the other inputs (semantic
+// scores, floor, cap, budget) are sufficient.
 //
 // Not reproducible hermetically: whether the real embedding gave the target the nearest vector.
 // The vectors below MODEL the situation; see the diagnosis report for what a live run must record.
@@ -29,7 +29,7 @@ import { describe, expect, it } from "vitest";
 import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
 
 import { buildRecord, memoryId, projectScope } from "./_support.js";
-import { cosineSimilarity } from "./diversity.js";
+import { cosineSimilarity } from "./similarity.js";
 import { rankMemories } from "./ranking.js";
 import { retrieveMemoryContext } from "./retrieve.js";
 import { DEFAULT_RANKING_WEIGHTS, type MemoryRetrievalRequest } from "./types.js";
@@ -195,7 +195,6 @@ function recall(
     queryText,
     nowMs: NOW,
     semanticById: store.semantic,
-    embeddingById: store.embeddings,
     fusion: "rrf",
     strictRelevanceFloor: true,
     maxIncluded: 6,
@@ -256,19 +255,8 @@ describe("recall among near-topic distractors (diagnosis mv/diag-recall-distract
       expect(recall(store, QUESTION_A_PLAIN)).toContain(idOfBody(store, TARGET_A_BODY));
     });
 
-    // Not rank fusion: with the target supplied, the sixth slot went to an unrelated filler record
-    // because the former MMR reorder preferred a vector far from the clustered near-topic records.
-    // A store without embeddings (no diversity stage at all) supplies the target plus five near-topic
-    // records and no filler; the guard must give the same answer.
-    it("control: supplies the target and no filler without embeddings", () => {
-      const store = storeA(0.35);
-      const supplied = recall(store, QUESTION_A_PLAIN, { embeddingById: new Map() });
-      expect(supplied).toContain(idOfBody(store, TARGET_A_BODY));
-      expect(fillerAmong(store, supplied)).toEqual([]);
-    });
-
-    // Pin for the diversity stage (#4228): with embeddings a filler must not take a slot.
-    it("supplies no filler among the six with the default near-duplicate guard", () => {
+    // Pin for the removed diversity stage (#4228): a filler must not take one of the six slots.
+    it("supplies no filler among the six without a diversity stage", () => {
       const store = storeA(0.35);
       expect(fillerAmong(store, recall(store, QUESTION_A_PLAIN))).toEqual([]);
     });
@@ -277,7 +265,7 @@ describe("recall among near-topic distractors (diagnosis mv/diag-recall-distract
     // the question (cosine about 0.96 to each other) lost one of them to the MMR penalty. They are
     // related, not the same: the guard defers only at or above its threshold (default 0.95), which
     // they sit below, so both are supplied.
-    it("supplies both of two mutually similar nearest records with the default near-duplicate guard", () => {
+    it("supplies both of two mutually similar nearest records without a diversity stage", () => {
       const store = storeA(0.35);
       const twins = [
         ["The audit review is in room Willow.", 1.0],

@@ -1290,8 +1290,6 @@ export interface ConversationMemoryContextWire {
   readonly profile?: ConversationStandingProfileWire;
   /** How many candidate memories the relevance floor held back for this question. */
   readonly belowFloorCount?: number;
-  /** Candidates moved behind all others because they said the same as an earlier retrieved one. */
-  readonly nearDuplicateDeferredCount?: number;
   /** Standing profile facts this question is about: sent once, with the retrieved memories. */
   readonly profileRetrievedCount?: number;
 }

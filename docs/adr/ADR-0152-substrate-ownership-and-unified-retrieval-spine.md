@@ -292,10 +292,30 @@ conditions into an empty successful result that suppresses candidates.
 > [ADR-0164](ADR-0164-one-bounded-in-memory-usearch-hnsw-runtime.md) D1.** `candidateIds` is the
 > tighten-only port shape anticipated above. Memory passes its already selected, authorized,
 > decrypted candidate IDs through the same service; its vault ownership, signal fusion, weights,
-> diversity stage, and final ranking remain unchanged. (The diversity stage was Maximal Marginal
-> Relevance then; #4228 replaced it by a bounded near-duplicate guard that defers only a candidate
-> saying the same as an earlier kept one, so this sentence no longer describes MMR.) Repository search is now durable-pod-only and the
+> MMR, and final ranking remain unchanged. Repository search is now durable-pod-only and the
 > retired per-request whole-file embedding/cache path has been deleted.
+>
+> **Amended (2026-11-19, #4228): the diversity stage (MMR) is removed.** Memory recall formerly
+> reordered the ranked candidates by Maximal Marginal Relevance (lambda 0.7) before the assembler;
+> that sentence named it "MMR". It is gone: the ranked list goes from the relevance floor straight to
+> the token-budgeted assembler, and the retrieval request no longer carries candidate vectors,
+> `embeddingById` or `mmrLambda` (an old `mmrLambda` key in `KEIKO_MEMORY_EMBEDDING_CALIBRATION` is
+> ignored like any unknown key; `semanticDedupThreshold` keeps its capture-only meaning). Two
+> reasons. First, rank-fused scores are compressed into a narrow band (top-1 minus top-30 about
+> 0.09) while the cosine penalty spans more, so after the first pick the reorder acted as a
+> farthest-point selection: an unrelated filler took a slot and of two facts a question needed
+> together (cosine 0.96) one fell to about rank 100 of 267; its cost was also cubic in the candidate
+> count (4096 dimensions: 40 candidates 33 ms, 80 candidates 253 ms, 160 candidates 2 s, 300
+> candidates 14.5 s, on the event loop of every chat turn). Second, replacing it by a threshold on
+> cosine cannot work: measured with qwen3-embedding-8b (4096 dimensions, raw sentence pairs), a
+> changed value of the same sentence scores 0.813 to 0.906 (n=8), a negation 0.823 to 0.886 (n=2),
+> a paraphrase 0.787 to 0.937 (n=5, cross-language 0.867 to 0.891), a literal restatement 0.939 to
+> 1.000 (n=4), sibling facts of one topic 0.594 to 0.740 and unrelated text 0.273 to 0.393. A
+> paraphrase and a contradicting value overlap completely, so a guard that catches paraphrases also
+> defers a changed value, which hides one of two accepted values from the model, and a guard that is
+> safe catches only literal restatements, which capture already merges. Recall therefore defers
+> nothing; near-duplicates are handled where the text is judged, at learning time (dedup,
+> supersession, novelty window).
 
 ### D4 — One server reranker facade absorbs orchestration without moving consumer ports
 

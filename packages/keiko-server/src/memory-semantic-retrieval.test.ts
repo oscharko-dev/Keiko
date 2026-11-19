@@ -925,11 +925,6 @@ describe("semantic memory retrieval (#204)", () => {
     const d = deps(
       {
         memoryVault: spiedVault,
-        env: {
-          KEIKO_MEMORY_EMBEDDING_CALIBRATION: JSON.stringify({
-            [EMBEDDING_MODEL]: { semanticDedupThreshold: 0.91 },
-          }),
-        },
       },
       true,
     );
@@ -947,45 +942,8 @@ describe("semantic memory retrieval (#204)", () => {
     );
 
     expect(signals.semanticById?.get("mem-product" as MemoryId)).toBe(1);
-    expect(signals.nearDuplicateCosine).toBe(0.91);
     expect(metadataCalls).toBe(1);
     expect(fullRecordCalls).toBe(0);
-    vault.close();
-  });
-
-  it.each([
-    ["a retired mmrLambda-only calibration", { mmrLambda: 0.61 }],
-    ["a zero dedup threshold", { semanticDedupThreshold: 0 }],
-  ])("passes no near-duplicate threshold for %s", async (_label, calibration) => {
-    const memoryDir = join(tmp, "vault-no-near-duplicate-threshold");
-    mkdirSync(memoryDir);
-    const vault = createMemoryVault({ memoryDir, redactString: (v) => v });
-    insertAccepted(vault, "mem-product", "The user is building a product named Keiko");
-    storeEmbedding(vault, "mem-product", "The user is building a product named Keiko");
-    const d = deps(
-      {
-        memoryVault: vault,
-        env: {
-          KEIKO_MEMORY_EMBEDDING_CALIBRATION: JSON.stringify({ [EMBEDDING_MODEL]: calibration }),
-        },
-      },
-      true,
-    );
-    const query = "Wie heißt mein Produkt";
-    const scope: MemoryScope = { kind: "user", userId: memoryUserId("local-operator") };
-    const gate = semanticRetrievalGateForText(d, query, {});
-
-    const signals = await buildConversationRetrievalSignals(
-      d,
-      vault,
-      query,
-      [scope],
-      Date.now(),
-      gate,
-    );
-
-    expect(signals.embeddingById.size).toBe(1);
-    expect(signals).not.toHaveProperty("nearDuplicateCosine");
     vault.close();
   });
 

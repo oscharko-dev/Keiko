@@ -921,10 +921,6 @@ async function runMemoryRetrieval(
       fusion: conversationFusionMode(ctx.deps),
       ...(signals.semanticById !== undefined ? { semanticById: signals.semanticById } : {}),
       ...(signals.strengthById.size > 0 ? { strengthById: signals.strengthById } : {}),
-      ...(signals.embeddingById.size > 0 ? { embeddingById: signals.embeddingById } : {}),
-      ...(signals.nearDuplicateCosine !== undefined
-        ? { nearDuplicateCosine: signals.nearDuplicateCosine }
-        : {}),
     },
     vaultAsQueryPort(vault),
   );
