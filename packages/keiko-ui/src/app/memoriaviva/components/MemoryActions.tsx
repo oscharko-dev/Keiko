@@ -17,8 +17,9 @@ import { useCallback, useState } from "react";
 import type { ReactNode } from "react";
 import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts";
 import { deleteMemory, pinMemory, unpinMemory } from "@/lib/memory-api";
+import { notifyMemoryVaultViewChange } from "@/lib/memory-vault-view-changes";
 
-import { formatError } from "./format-error";
+import { explainMemoryFailure, isChangedElsewhere } from "./memory-failure";
 import { EditMemoryDialog } from "./EditMemoryDialog";
 
 type BusyAction = "pin" | "unpin" | "delete" | "refresh" | null;
@@ -61,7 +62,9 @@ function PinToggleButton({
 
 function useMemoryActionRunner(
   contentPending: boolean,
+  recordId: string,
 ): readonly [BusyAction, string | null, (action: BusyAction, fn: () => Promise<void>) => void] {
+  const t = useTranslate();
   const [actionInFlight, setActionInFlight] = useState<BusyAction>(null);
   const [error, setError] = useState<string | null>(null);
   // The dialog's trigger stays mounted and focusable while the canonical record reloads.
@@ -75,13 +78,17 @@ function useMemoryActionRunner(
       setError(null);
       fn()
         .catch((err: unknown) => {
-          setError(formatError(err));
+          setError(explainMemoryFailure(err, action === "delete" ? "delete" : "pin", t));
+          // Changed elsewhere: show what is there now.
+          if (isChangedElsewhere(err)) {
+            notifyMemoryVaultViewChange({ kind: "updated", ids: [recordId] });
+          }
         })
         .finally(() => {
           setActionInFlight(null);
         });
     },
-    [busy],
+    [busy, recordId, t],
   );
   return [busy, error, run];
 }
@@ -95,7 +102,7 @@ export function MemoryActions({
   deleteImpl = deleteMemory,
 }: MemoryActionsProps): ReactNode {
   const t = useTranslate();
-  const [busy, error, run] = useMemoryActionRunner(contentPending);
+  const [busy, error, run] = useMemoryActionRunner(contentPending, record.id);
   const [showCorrect, setShowCorrect] = useState(false);
   const id = record.id as MemoryId;
   const unused = record.status === "proposed";

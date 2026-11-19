@@ -19,7 +19,7 @@ import type { MemoryRecord, MemoryId } from "@oscharko-dev/keiko-contracts";
 import { fetchMemory, type MemoryDetailResponse } from "@/lib/memory-api";
 import { subscribeMemoryVaultViewChanges } from "@/lib/memory-vault-view-changes";
 
-import { formatError } from "./format-error";
+import { explainMemoryFailure } from "./memory-failure";
 import { MemoryActions } from "./MemoryActions";
 import { learnedLabel } from "@/lib/memory-learned-label";
 import { sourceKindLabel } from "@/lib/memory-source-label";
@@ -241,12 +241,12 @@ export function MemoryDetail({
           setContentPending(false);
         }
       } catch (err) {
-        if (seq === requestSeqRef.current) setError(formatError(err));
+        if (seq === requestSeqRef.current) setError(explainMemoryFailure(err, "load", t));
       } finally {
         if (seq === requestSeqRef.current) setLoading(false);
       }
     },
-    [id, fetchMemoryImpl, showRemovedRecord],
+    [id, fetchMemoryImpl, showRemovedRecord, t],
   );
 
   useEffect(() => {

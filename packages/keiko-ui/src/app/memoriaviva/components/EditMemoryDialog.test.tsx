@@ -323,7 +323,8 @@ describe("EditMemoryDialog — interaction", () => {
     await user.click(screen.getByRole("button", { name: /^save$/i }));
     await waitFor(() => {
       expect(screen.getByRole("alert")).toBeInTheDocument();
-      expect(screen.getByText(/save failed/i)).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong. Try again.");
+      expect(screen.queryByText(/save failed/i)).toBeNull();
     });
   });
 });

@@ -12,7 +12,7 @@ import type { MemoryId } from "@oscharko-dev/keiko-contracts";
 import { fetchRecentCaptures, forgetMemory, type MemoryRecentCapture } from "@/lib/memory-api";
 
 import { MemoryListState, MemoryRowScaffold } from "./MemoryList";
-import { formatError } from "./format-error";
+import { explainMemoryFailure } from "./memory-failure";
 import { sourceKindLabel } from "@/lib/memory-source-label";
 import { subscribeMemoryVaultViewChanges } from "@/lib/memory-vault-view-changes";
 import styles from "./MemoryJournal.module.css";
@@ -371,7 +371,11 @@ function useJournalRows(
       })
       .catch((error: unknown) => {
         if (seq !== requestSeqRef.current) return;
-        setState((current) => ({ ...current, loading: false, error: formatError(error) }));
+        setState((current) => ({
+          ...current,
+          loading: false,
+          error: explainMemoryFailure(error, "load", t),
+        }));
       });
   }, [actionAnnouncements, fetchImpl, forgottenIds, setAnnouncement, t]);
   useEffect(load, [load]);
@@ -451,7 +455,9 @@ function useForgetAction(
           options.setRows((rows) => removeRow(rows, capture.memoryId));
           options.announceAction(options.t("memoria.journal.forgotten"));
         })
-        .catch(() => options.setActionError(options.t("memoria.journal.forgetError")))
+        .catch((error: unknown) =>
+          options.setActionError(explainMemoryFailure(error, "delete", options.t)),
+        )
         .finally(() => setBusyId(null));
     },
     [busyId, forgetImpl, forgottenIds, options, requestFocus],

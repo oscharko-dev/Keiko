@@ -257,7 +257,9 @@ describe("MemoryDetail — error state", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert")).toBeInTheDocument();
     });
-    expect(screen.getByText(/network timeout/i)).toBeInTheDocument();
+    // A plain sentence, never the server text or a code.
+    expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong. Try again.");
+    expect(screen.queryByText(/network timeout/i)).toBeNull();
   });
 
   it("renders a Retry button in the error state", async () => {

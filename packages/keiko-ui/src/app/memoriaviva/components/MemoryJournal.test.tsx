@@ -68,7 +68,7 @@ describe("MemoryJournal loading and ordering", () => {
       .mockResolvedValueOnce(response([capture]))
       .mockReturnValueOnce(reload.promise);
     renderJournal([], { fetchRecentCapturesImpl: load });
-    const keep = await screen.findByRole("button", { name: "Forget" });
+    const keep = await screen.findByRole("button", { name: "Delete" });
     await user.tab();
     await user.tab();
     expect(keep).toHaveFocus();
@@ -142,7 +142,7 @@ describe("MemoryJournal loading and ordering", () => {
         ]),
       );
     });
-    expect(screen.getByText("Forgotten")).toBeInTheDocument();
+    expect(screen.getByText("Deleted")).toBeInTheDocument();
     expect(screen.queryByText(capture.bodyExcerpt ?? "")).not.toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("3 recent captures loaded");
   });
@@ -158,7 +158,7 @@ describe("MemoryJournal loading and ordering", () => {
         fetchRecentCapturesImpl={vi.fn().mockRejectedValue(new Error("network unavailable"))}
       />,
     );
-    expect(await screen.findByRole("alert")).toHaveTextContent("network unavailable");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong. Try again.");
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
@@ -258,14 +258,10 @@ describe("MemoryJournal loading and ordering", () => {
   });
 
   it.each([
-    ["en", "Why: You asked Keiko to forget it.", "Source You asked Keiko to remember it"],
-    [
-      "de",
-      "Warum: Du hast Keiko gebeten, es zu vergessen.",
-      "Quelle Du hast Keiko gebeten, es zu merken",
-    ],
+    ["en", "Why: You deleted it.", "Source You asked Keiko to remember it"],
+    ["de", "Warum: Du hast es gelöscht.", "Quelle Du hast Keiko gebeten, es zu merken"],
   ] as const)(
-    "labels an explicit Forget and Capture correctly in %s",
+    "labels an explicit Delete and Capture correctly in %s",
     async (locale, reason, source) => {
       window.localStorage.setItem(I18N_STORAGE_KEY, locale);
       const saved = makeCapture("explicit", 100, {
@@ -322,7 +318,7 @@ describe("MemoryJournal without approval", () => {
     expect(row).toHaveClass("mc-row-unused");
     expect(within(row).getByText(/Keiko does not use this/)).toBeInTheDocument();
     expect(within(row).getAllByRole("button")).toHaveLength(1);
-    expect(within(row).getByRole("button", { name: "Forget" })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Delete" })).toBeInTheDocument();
     expect(within(row).queryByText("Accepted")).not.toBeInTheDocument();
   });
 
@@ -334,7 +330,7 @@ describe("MemoryJournal without approval", () => {
   });
 });
 
-describe("MemoryJournal Forget", () => {
+describe("MemoryJournal Delete", () => {
   it("forgets once, never resurrects the row, and focuses the next row", async () => {
     const user = userEvent.setup();
     const forgetImpl = vi
@@ -350,7 +346,7 @@ describe("MemoryJournal Forget", () => {
       />,
     );
     const first = (await screen.findAllByTestId("memory-journal-row"))[0]!;
-    await user.click(within(first).getByRole("button", { name: "Forget" }));
+    await user.click(within(first).getByRole("button", { name: "Delete" }));
 
     await waitFor(() => expect(screen.getAllByTestId("memory-journal-row")).toHaveLength(1));
     const next = screen.getByTestId("memory-journal-row");
@@ -395,16 +391,16 @@ describe("MemoryJournal Forget", () => {
     const [first, next] = await screen.findAllByTestId("memory-journal-row");
     const status = screen.getByRole("status");
     expect(status).toHaveTextContent("2 recent captures loaded");
-    await user.click(within(first!).getByRole("button", { name: "Forget" }));
+    await user.click(within(first!).getByRole("button", { name: "Delete" }));
 
-    expect(status).toHaveTextContent("Memory forgotten");
+    expect(status).toHaveTextContent("Entry deleted");
     expect(next).toHaveFocus();
     expect(load).toHaveBeenCalledTimes(2);
     await act(async () => reload.resolve(response([forgotten, retained])));
-    expect(screen.getByText("Forgotten", { exact: true })).toBeInTheDocument();
+    expect(screen.getByText("Deleted", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText(removed.bodyExcerpt ?? "")).not.toBeInTheDocument();
     expect(next).toHaveFocus();
-    expect(status).toHaveTextContent("Memory forgotten");
+    expect(status).toHaveTextContent("Entry deleted");
 
     await act(async () => {
       notifyMemoryVaultViewChange({ kind: "updated", ids: ["retain"] });
@@ -435,7 +431,7 @@ describe("MemoryJournal Forget", () => {
     renderJournal([toRemove, rejectedFirst, rejectedSecond], { forgetMemoryImpl: forgetImpl });
 
     const rows = await screen.findAllByTestId("memory-journal-row");
-    await user.click(within(rows[0]!).getByRole("button", { name: "Forget" }));
+    await user.click(within(rows[0]!).getByRole("button", { name: "Delete" }));
 
     await waitFor(() => expect(screen.getAllByTestId("memory-journal-row")).toHaveLength(2));
     const remaining = screen.getAllByTestId("memory-journal-row");
@@ -450,7 +446,7 @@ describe("MemoryJournal Forget", () => {
         .mockResolvedValue({ forgotten: true, memoryIds: ["only"], count: 1 }),
     });
     const row = await screen.findByTestId("memory-journal-row");
-    await user.click(within(row).getByRole("button", { name: "Forget" }));
+    await user.click(within(row).getByRole("button", { name: "Delete" }));
 
     expect(await screen.findByTestId("memory-journal-empty")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Memory Journal" })).toHaveFocus();
@@ -463,16 +459,17 @@ describe("MemoryJournal Forget", () => {
     });
     const forgetButton = within(await screen.findByTestId("memory-journal-row")).getByRole(
       "button",
-      { name: "Forget" },
+      { name: "Delete" },
     );
     await user.click(forgetButton);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The memory could not be forgotten. Retry the action.",
+      "This entry could not be deleted. Try again.",
     );
     expect(screen.getByTestId("memory-journal-row")).toBeInTheDocument();
     expect(forgetButton).toHaveFocus();
     expect(screen.getByRole("alert")).not.toHaveTextContent("raw backend detail");
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/\(|[A-Z]{4,}_[A-Z]+/);
   });
 });
 

@@ -4,6 +4,8 @@ import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { MemoryActions } from "./MemoryActions";
 import type { MemoryRecord, MemoryId } from "@oscharko-dev/keiko-contracts";
+import { ApiError } from "@/lib/api";
+import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
 
 function makeRecord(overrides: Partial<MemoryRecord> = {}): MemoryRecord {
   return {
@@ -84,8 +86,10 @@ describe("MemoryActions", () => {
     });
   });
 
-  it("keeps the record and shows the reason when a delete fails", async () => {
-    const deleteImpl = vi.fn().mockRejectedValue(new Error("vault locked"));
+  it("keeps the record and says in plain words that a delete failed", async () => {
+    const deleteImpl = vi
+      .fn()
+      .mockRejectedValue(new ApiError("GOVERNANCE_ERROR", "Selected memory is pinned", 403));
     const onRecordChange = vi.fn();
     const user = userEvent.setup();
     render(
@@ -98,8 +102,77 @@ describe("MemoryActions", () => {
 
     await user.click(screen.getByRole("button", { name: "Delete this memory" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(/vault locked/);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("This entry could not be deleted. Try again.");
+    expect(alert).not.toHaveTextContent(/GOVERNANCE_ERROR|pinned|\(/);
     expect(onRecordChange).not.toHaveBeenCalled();
+  });
+
+  it("says an entry was changed elsewhere and reloads it when a pin conflicts", async () => {
+    const pinImpl = vi.fn().mockRejectedValue(new ApiError("CONFLICT", "stale", 409));
+    const seen = vi.fn();
+    const { subscribeMemoryVaultViewChanges } = await import("@/lib/memory-vault-view-changes");
+    const unsubscribe = subscribeMemoryVaultViewChanges(seen);
+    const user = userEvent.setup();
+    try {
+      render(<MemoryActions record={makeRecord()} onRecordChange={vi.fn()} pinImpl={pinImpl} />);
+      await user.click(screen.getByRole("button", { name: /pin this memory/i }));
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("This entry was changed elsewhere. It has been reloaded.");
+      expect(alert).not.toHaveTextContent(/CONFLICT/);
+      expect(seen).toHaveBeenCalledWith({ kind: "updated", ids: ["mem-actions-1"] });
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("uses the generic sentence for a pin failure and keeps the code off screen", async () => {
+    const pinImpl = vi.fn().mockRejectedValue(new ApiError("INTERNAL", "HTTP 500", 500));
+    const user = userEvent.setup();
+    render(<MemoryActions record={makeRecord()} onRecordChange={vi.fn()} pinImpl={pinImpl} />);
+    await user.click(screen.getByRole("button", { name: /pin this memory/i }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Something went wrong. Try again.");
+    expect(alert).not.toHaveTextContent(/INTERNAL|500/);
+  });
+
+  it("explains a failed delete in German without a code", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const deleteImpl = vi.fn().mockRejectedValue(new ApiError("GOVERNANCE_ERROR", "x", 403));
+    const user = userEvent.setup();
+    try {
+      render(
+        <I18nProvider>
+          <MemoryActions record={makeRecord()} onRecordChange={vi.fn()} deleteImpl={deleteImpl} />
+        </I18nProvider>,
+      );
+      await user.click(await screen.findByRole("button", { name: "Diese Erinnerung löschen" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(
+        "Dieser Eintrag konnte nicht gelöscht werden. Versuche es noch einmal.",
+      );
+      expect(alert).not.toHaveTextContent(/GOVERNANCE_ERROR/);
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
+  it("offers Delete for a pinned entry and reports it gone when the delete succeeds", async () => {
+    const deleteImpl = vi.fn().mockResolvedValue({ deleted: true });
+    const onRecordChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <MemoryActions
+        record={makeRecord({ pinned: true })}
+        onRecordChange={onRecordChange}
+        deleteImpl={deleteImpl}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Delete this memory" }));
+    await waitFor(() => {
+      expect(deleteImpl).toHaveBeenCalledWith("mem-actions-1");
+      expect(onRecordChange).toHaveBeenCalledWith(null);
+    });
   });
 
   it("pins an unpinned memory", async () => {
