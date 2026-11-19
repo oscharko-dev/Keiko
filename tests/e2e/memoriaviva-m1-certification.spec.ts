@@ -284,7 +284,7 @@ async function sendMeasuredTurn(
 }
 
 // In Ask for approval the fact is in use without a click (#4206); forgetting it from the Journal
-// deletes it and leaves a content-free Forgotten entry in its place.
+// deletes it and leaves a content-free Deleted entry in its place.
 async function certifyGovernedJournal(
   context: CertificationContext,
   memoryId: string,
@@ -297,7 +297,7 @@ async function certifyGovernedJournal(
   await expect(row.getByText(/Keiko does not use this/)).toHaveCount(0);
   await expect(row.getByText("Awaiting review")).toHaveCount(0);
   await expect(row.getByText("Ask for approval")).toHaveCount(0);
-  await row.getByRole("button", { name: "Forget" }).click();
+  await row.getByRole("button", { name: "Delete" }).click();
   await expect
     .poll(async () => (await storedMemoryIds(context.request)).includes(memoryId))
     .toBe(false);

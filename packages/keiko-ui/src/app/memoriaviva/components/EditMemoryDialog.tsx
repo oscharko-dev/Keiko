@@ -18,7 +18,7 @@ import { editMemory } from "@/lib/memory-api";
 import { useDialogTabTrap } from "../../components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../../components/desktop/hooks/useModalInteractionLock";
 import { NATIVE_DIALOG_STYLE } from "../../components/desktop/native-element-styles";
-import { formatError } from "./format-error";
+import { explainMemoryFailure } from "./memory-failure";
 
 interface EditMemoryDialogProps {
   readonly record: MemoryRecord;
@@ -104,7 +104,7 @@ export function EditMemoryDialog({
       onSave(saved);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) setVersionConflict(true);
-      else setError(formatError(err));
+      else setError(explainMemoryFailure(err, "edit", t));
     } finally {
       setSaving(false);
     }

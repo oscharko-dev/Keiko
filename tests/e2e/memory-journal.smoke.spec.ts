@@ -211,6 +211,10 @@ async function captureAndOpenJournal(
   await expect(row).toHaveAttribute("data-memory-id", memoryId ?? "");
   // #4206: a routine fact is used at once in every mode. Nothing waits for review, and the row
   // names no mode, because no approval was asked for. #4214: it is not marked as unused either.
+  // The positive facts: the row is a kept entry (not unused) and offers Delete as its one action.
+  await expect(row).toHaveAttribute("data-unused", "false");
+  await expect(row.getByRole("button")).toHaveCount(1);
+  await expect(row.getByRole("button", { name: "Delete" })).toBeVisible();
   await expect(row.getByText(/Keiko does not use this/)).toHaveCount(0);
   await expect(row.getByRole("button", { name: "Keep" })).toHaveCount(0);
   await expect(row.getByText("Awaiting review")).toHaveCount(0);
@@ -245,13 +249,13 @@ async function exerciseFailedForget(
       body: JSON.stringify({ error: { code: "INTERNAL", message: "redacted" } }),
     });
   });
-  const forget = row.getByRole("button", { name: "Forget" });
+  const forget = row.getByRole("button", { name: "Delete" });
   // Safari/WebKit intentionally does not focus a button merely because a pointer clicked it.
   // Exercise the keyboard path so the focus-retention assertion is portable and still proves
   // that the failed operation leaves the initiating control active and reusable.
   await forget.focus();
   await forget.press("Enter");
-  await expect(memoryWindow.getByRole("alert")).toContainText("could not be forgotten");
+  await expect(memoryWindow.getByRole("alert")).toContainText("could not be deleted");
   await expect(row).toBeVisible();
   await expect(forget).toBeFocused();
   const failedForgetRows = memoryWindow.locator(
@@ -274,17 +278,15 @@ async function completeForget(
   const rows = memoryWindow.getByTestId("memory-journal-row");
   const forgotten = rows.and(memoryWindow.locator('[data-outcome="forgotten"]')).first();
   const refusal = rows.and(memoryWindow.locator('[data-outcome="rejected"]')).first();
-  await expect(forgotten.getByText("Forgotten", { exact: true })).toBeVisible();
-  await expect(
-    forgotten.getByText("You asked Keiko to forget a memory. It was deleted."),
-  ).toBeVisible();
+  await expect(forgotten.getByText("Deleted", { exact: true })).toBeVisible();
+  await expect(forgotten.getByText("You deleted an entry.")).toBeVisible();
   await expect(forgotten.getByRole("button")).toHaveCount(0);
   await expect(refusal.getByText("Refused", { exact: true })).toBeVisible();
   await expect(refusal).toBeFocused();
   await expect.poll(async () => rowCountSince(rows, context.since)).toBe(2);
   await expect(memoryWindow.locator(`[data-memory-id="${memoryId}"]`)).toHaveCount(0);
   await expect(memoryWindow.getByText(/deterministic release window/i)).toHaveCount(0);
-  await expect(memoryWindow.getByRole("status")).toHaveText("Memory forgotten");
+  await expect(memoryWindow.getByRole("status")).toHaveText("Entry deleted");
   const { captures } = await fetchRecent(context.request, context.since);
   expect(captures.map(({ outcome }) => outcome)).toEqual(["forgotten", "rejected"]);
   for (const decision of captures) {
@@ -304,7 +306,7 @@ test.afterEach(() => {
 
 test.use({ viewport: { width: 1440, height: 1000 } });
 
-test("disabled capture stays empty; secret input stays absent; a captured fact is newest, legible and in use at once; failed Forget is closed; successful Forget removes it from Journal and retrieval @smoke", async ({
+test("disabled capture stays empty; secret input stays absent; a captured fact is newest, legible and in use at once; failed Delete is closed; successful Delete removes it from Journal and retrieval @smoke", async ({
   page,
   request,
 }) => {

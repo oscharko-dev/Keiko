@@ -12936,6 +12936,28 @@ html[data-keiko-gateway-setup-open="true"] {
   flex: none;
 }
 
+.mc-more {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+}
+
+.mc-count {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.mc-earlier {
+  flex: none;
+}
+
+.mc-earlier .mc-list-scroll {
+  flex: none;
+  max-height: 40vh;
+}
+
 .mc-row-learned,
 .mc-row-source,
 .mc-row-note {
