@@ -450,16 +450,25 @@ turns memory on for a Chat that did not ask for it.
   regenerated Chat turns, grounded answers, the standing profile, coding runs' project memory
   (asked at every run start), the editor's coding-context memory provider (omission `denied`), the
   read-only workflow memory port and `POST /api/memory/context`. Nothing is captured or learned: a
-  turn is not marked, a learning pass consumes the marks of turns written while memory was on
-  without calling a model, so switching memory on again never learns them, the voice recap,
+  turn is not marked, the person's switching memory off consumes the marks of turns written while
+  memory was on synchronously and without a model call (a learning pass that runs while memory is
+  off does the same), so switching memory on again never learns them, the voice recap,
   `POST /api/memory/capture-from-conversation` and consolidation jobs refuse with 403
-  `MEMORY_DISABLED`. A person's own "remember" is refused with the closed outcome
+  `MEMORY_DISABLED`. Maintenance promotes no `proposed` record while memory is off, so a legacy
+  proposal cannot become usable when memory comes back on; the selection line records
+  `promotionHeld: memory-off`. A person's own "remember" is refused with the closed outcome
   `memory-off-operator` or `memory-off-person` (action `rejected`, `explicitStatement: true`), the
   answer is told memory is off instead of claiming it was saved, and
   `memory.switch.remember.refused` records the closed decider and surface. The Chat's own opt-out
   keeps its historical silence.
-- **What stays possible.** Viewing, correcting, forgetting and deleting existing memories, a pending
-  forget replayed by a pass, and deletion maintenance are not behind the switches (deletion rights).
+- **What stays possible.** Viewing, correcting, forgetting and deleting existing memories, an
+  explicit "Vergiss das" in a Chat (including the tombstone of a statement not yet learned), a
+  pending forget replayed by a pass, and the deleting parts of maintenance (archive, expiry,
+  forget, tombstone purge) are not behind the switches: forgetting is a deletion right in every
+  state. Only remember, capture, learning, recall and promotion stop.
+- **Fail closed.** The person's setting counts as off when its row cannot be read or holds an
+  invalid value. Health reports `person: "unreadable"`, the API adds `personUnreadable`, and one
+  diagnostic names the fault; the person's next decision repairs it.
 - **Health.** `GET /api/health` carries `memoryEnablement` (`operator`, `person`, `effective`,
   `decidedBy`, closed values) and `keiko status` prints it.
 

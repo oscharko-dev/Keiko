@@ -72,8 +72,8 @@ its explicit deployment ceiling or `governed-assist` for its mode and standing m
 explicitly configured `governed-assist` ceiling holds routine facts for review (#4206). Memory also
 has two central switches that only narrow: the operator's `KEIKO_MEMORY=off` (an invalid value
 fails closed to off) and the person's own switch (`/api/memory/enablement`); memory learns and
-recalls only when operator, person and Chat all allow it, while viewing, correcting and deleting
-stay possible (#4214, ADR-0146 D4e). See ADR-0124 D2 and ADR-0163 D7. A person's own clear "Merke dir" or "Vergiss das" in a Chat is
+recalls only when operator, person and Chat all allow it. Off stops recall, capture, learning and
+promotion; seeing, correcting, deleting and an explicit forget keep working (#4214, ADR-0146 D4e). See ADR-0124 D2 and ADR-0163 D7. A person's own clear "Merke dir" or "Vergiss das" in a Chat is
 their decision, not unattended learning: it acts at once in every mode, after the hard denials
 (ADR-0146 D4b). Routine private facts learned from natural conversation are used without approval in every mode
 (team and project facts keep the mode rule until project memory), and a correction replaces the old

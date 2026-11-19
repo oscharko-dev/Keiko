@@ -68,12 +68,15 @@ and `keiko status` show the effective state and which switch decided; the `GET /
 body adds the Chat's input when asked with `?chat=on` or `?chat=off`.
 
 While memory is off nothing is retrieved or sent to a model on any surface (Chat, grounded answers,
-regeneration, voice, coding runs, the editor's coding context, workflows, `POST /api/memory/context`)
-and nothing is learned: a person's own "remember" is refused with `memory-off-operator` or
-`memory-off-person` and the answer says memory is off. A learning pass that runs while memory is off
-only replays pending forgets and consumes the marks of turns written while memory was on, without
-calling a model, so those turns are never learned if memory is switched on again. People can still
-see, correct and delete what Keiko already knows.
+regeneration, voice, coding runs, the editor's coding context, workflows, `POST /api/memory/context`),
+nothing is learned and nothing is promoted: a person's own "remember" is refused with
+`memory-off-operator` or `memory-off-person` and the answer says memory is off, and maintenance
+(`POST /api/memory/maintenance` and the Chat's opportunistic pass) promotes no legacy `proposed`
+record (`promotionHeld: memory-off` on its selection line). Switching memory off consumes the marks
+of turns written while memory was on at once, without a model call, and a learning pass that runs
+while memory is off does the same, so those turns are never learned if memory is switched on again.
+Seeing, correcting, deleting and an explicit forget keep working, as do archive, expiry and
+purge. A person setting that cannot be read counts as off (`person: "unreadable"` in health).
 
 ## Foreground work wins
 
