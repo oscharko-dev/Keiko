@@ -713,6 +713,8 @@ describe("health handler", () => {
         status: "ok",
         version: SDK_VERSION,
         diagnostics: currentActivityLogReadiness(),
+        // #4214: the effective memory state; a deps graph without the switch reads as on.
+        memoryEnablement: { operator: "on", person: "on", effective: "on", decidedBy: "none" },
         instanceId: SERVER_INSTANCE_ID,
       },
     });

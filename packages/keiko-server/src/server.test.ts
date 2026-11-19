@@ -174,6 +174,8 @@ describe("GET /api/health", () => {
       status: "ok",
       version: SDK_VERSION,
       diagnostics: currentActivityLogReadiness(),
+      // #4214: the effective memory state; a server without the switch reads as on.
+      memoryEnablement: { operator: "on", person: "on", effective: "on", decidedBy: "none" },
     });
     expect(isServerInstanceId(instanceId)).toBe(true);
     expect(instanceId).toBe(SERVER_INSTANCE_ID);
