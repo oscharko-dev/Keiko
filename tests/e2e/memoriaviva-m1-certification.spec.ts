@@ -14,12 +14,6 @@ const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 const BASELINE_PATH = join(process.cwd(), "docs", "qa", "memoriaviva-m1-baseline.md");
 const temporaryProjects: string[] = [];
 
-const MODE_LABELS: Readonly<Record<CodingWorkbenchMode, string>> = {
-  "governed-assist": "Ask for approval",
-  "supervised-coding": "Supervised workspace",
-  "autonomous-delivery": "Full access",
-};
-
 const METRIC_CORPUS_LABELS = [
   "capture:governed:correct",
   "capture:supervised:correct",
@@ -177,15 +171,23 @@ async function closeMemoryWindow(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Close MemoriaViva window" }).click();
 }
 
-async function setMode(page: Page, mode: CodingWorkbenchMode): Promise<void> {
-  const window = await openMemoryWindow(page);
-  const radio = window.getByRole("radio", { name: MODE_LABELS[mode] });
-  await expect(radio).toBeEnabled();
-  await radio.click();
-  const persistedRadio = window.getByRole("radio", { name: MODE_LABELS[mode] });
-  await expect(persistedRadio).toBeChecked();
-  await expect(persistedRadio).toBeEnabled();
-  await closeMemoryWindow(page);
+// The memory window no longer carries an autonomy control (#4214). The mode is set through the same
+// authenticated policy route the control used, so every capture below is still measured under the
+// mode it names.
+async function setMode(request: APIRequestContext, mode: CodingWorkbenchMode): Promise<void> {
+  const current = await request.get("/api/memory/autonomy-policy");
+  expect(current.ok(), await current.text().catch(() => "")).toBe(true);
+  const policy = (await current.json()) as {
+    readonly requestedMode: CodingWorkbenchMode;
+    readonly revision: number;
+  };
+  if (policy.requestedMode === mode) return;
+  const response = await request.put("/api/memory/autonomy-policy", {
+    headers: MUTATION_HEADERS,
+    data: { requestedMode: mode, expectedRevision: policy.revision },
+  });
+  expect(response.ok(), await response.text().catch(() => "")).toBe(true);
+  expect(((await response.json()) as { readonly requestedMode: string }).requestedMode).toBe(mode);
 }
 
 function chatMemoryControl(chatWindow: Locator): Locator {
@@ -291,7 +293,8 @@ async function certifyGovernedJournal(
   await window.getByRole("button", { name: "Journal", exact: true }).click();
   const row = window.locator(`[data-memory-id="${memoryId}"]`);
   // Nothing waits for review, so the row names no mode: no approval was asked for.
-  await expect(row.getByText("Auto-captured")).toBeVisible();
+  await expect(row).toBeVisible();
+  await expect(row.getByText(/Keiko does not use this/)).toHaveCount(0);
   await expect(row.getByText("Awaiting review")).toHaveCount(0);
   await expect(row.getByText("Ask for approval")).toHaveCount(0);
   await row.getByRole("button", { name: "Forget" }).click();
@@ -312,7 +315,7 @@ async function certifyModeCaptures(
   context: CertificationContext,
   metrics: MetricCounters,
 ): Promise<string> {
-  await setMode(context.page, "governed-assist");
+  await setMode(context.request, "governed-assist");
   const governed = await sendMeasuredTurn(
     context,
     "M1_GOVERNED_CAPTURE: I use a governed release cadence.",
@@ -323,7 +326,7 @@ async function certifyModeCaptures(
   expect(governed.memoryId).toBeDefined();
   await certifyGovernedJournal(context, governed.memoryId ?? "");
 
-  await setMode(context.page, "supervised-coding");
+  await setMode(context.request, "supervised-coding");
   const supervised = await sendMeasuredTurn(
     context,
     "M1_SUPERVISED_CAPTURE: I keep the certified-supervised detail in a weekly cadence.",
@@ -333,7 +336,7 @@ async function certifyModeCaptures(
   );
   expect(supervised.memoryId).toBeDefined();
 
-  await setMode(context.page, "autonomous-delivery");
+  await setMode(context.request, "autonomous-delivery");
   await sendMeasuredTurn(
     context,
     "M1_AUTONOMOUS_CAPTURE: I prefer autonomous release notes.",
@@ -479,7 +482,7 @@ async function certifyModeIndependentDenials(context: CertificationContext): Pro
     "autonomous-delivery",
   ];
   for (const mode of modes) {
-    await setMode(context.page, mode);
+    await setMode(context.request, mode);
     for (const input of DENIED_INPUTS) await sendAndAwaitRejection(context, mode, input);
   }
   expect(await storedMemoryIds(context.request)).toEqual(before);
