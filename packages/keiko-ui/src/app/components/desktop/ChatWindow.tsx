@@ -5653,9 +5653,13 @@ function MemoryContextDetails({
   return (
     <>
       {memories.length > 0 ? (
+        // Up to 24 cards can arrive (the token budget decides); the group scrolls instead of
+        // pushing the answer out of view, and is focusable so keyboard users can scroll it.
         <section
-          className={styles.cmpMemoryContextGroup}
+          className={`${styles.cmpMemoryContextGroup} ${styles.cmpMemoryContextScroll}`}
           aria-label={t("chat.memory.retrievedHeading")}
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable region
+          tabIndex={0}
         >
           <h2>{t("chat.memory.retrievedHeading")}</h2>
           {profileRetrievedCount > 0 ? (

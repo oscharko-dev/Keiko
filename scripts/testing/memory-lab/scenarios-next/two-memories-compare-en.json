@@ -4,7 +4,7 @@
   "id": "two-memories-compare-en",
   "language": "en",
   "class": "two-memories",
-  "description": "Two facts about two different projects among eight near-topic facts about each; the question compares them. Limit: at most six memories are sent per question, ranked by word overlap, so near-topic facts about the same projects can crowd out the two that carry the answer. Failure means: needed-memory-missing names the project whose storage fact did not reach the model. Maintenance: no aged records, so on or off changes nothing; seeded distractors are younger than 94 days.",
+  "description": "Two facts about two different projects among eight near-topic facts about each; the question compares them. Limit: the token budget decides how many memories are sent per question (a cap of 24 bounds the count), ranked by word overlap, so near-topic facts about the same projects can crowd out the two that carry the answer. Failure means: needed-memory-missing names the project whose storage fact did not reach the model. Maintenance: no aged records, so on or off changes nothing; seeded distractors are younger than 94 days.",
   "seed": {
     "records": [
       {

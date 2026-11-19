@@ -16,10 +16,18 @@ import {
   PROFILE_EXCLUDED_MEMORY_TAG,
   STANDING_FACT_RETENTION_POLICY_KEY,
 } from "@oscharko-dev/keiko-contracts/runtime/memory";
-import { DEFAULT_STALE_CONFIDENCE_THRESHOLD } from "@oscharko-dev/keiko-memory-retrieval";
+import {
+  DEFAULT_BUDGET_TOKENS,
+  DEFAULT_STALE_CONFIDENCE_THRESHOLD,
+  estimateTokens,
+} from "@oscharko-dev/keiko-memory-retrieval";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 
-import { buildMemoryResult, type SendDesktopChatRequest } from "./chat-handlers.js";
+import {
+  buildMemoryResult,
+  CHAT_MAX_RETRIEVED_MEMORIES,
+  type SendDesktopChatRequest,
+} from "./chat-handlers.js";
 import { memorySelectionLogFields } from "./chat-activity.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
@@ -502,6 +510,76 @@ describe("Chat memory with the standing profile (#4228)", () => {
     const tight = await askWithBudget(30);
     expect(tight.context.memories).toEqual([]);
     expect(tight.context.profile?.entries[0]?.text).toBe(long);
+  });
+
+  describe("the token budget decides how many memories a Chat answer gets (#4228)", () => {
+    // Lab 2026-11-19: a fact answering the question ranked seventh behind near-identical
+    // neighbours and never reached the model, although six one-line memories use a tenth of the
+    // budget. Facts are semantic facts so the standing profile cannot carry them.
+    function storeWithKafkaFacts(count: number, body: (index: number) => string): MemoryVaultStore {
+      const store = vault();
+      for (let index = 0; index < count; index += 1) {
+        seed(store, {
+          id: `kafka-${String(index).padStart(3, "0")}`,
+          body: body(index),
+          type: "semantic-fact",
+          createdAt: NOW - 1_000 - index,
+        });
+      }
+      return store;
+    }
+
+    function askKafka(budgetTokens: number | undefined): SendDesktopChatRequest {
+      return {
+        content: "Wer nutzt Kafka im Projekt?",
+        memory: {
+          enabled: true,
+          context: {},
+          ...(budgetTokens === undefined ? {} : { budgetTokens }),
+        },
+      } as unknown as SendDesktopChatRequest;
+    }
+
+    const sentence = (index: number): string => `Team ${String(index)} nutzt Kafka im Projekt.`;
+
+    it("supplies more than six one-sentence memories within the default budget", async () => {
+      const store = storeWithKafkaFacts(30, sentence);
+      const { context } = await buildMemoryResult(askKafka(undefined), deps(store), ctx);
+      expect(context.memories.length).toBeGreaterThan(6);
+      expect(context.budget.tokens).toBe(DEFAULT_BUDGET_TOKENS);
+      expect(estimateTokens(context.text)).toBeLessThanOrEqual(DEFAULT_BUDGET_TOKENS);
+      expect(context.budget.used).toBeLessThanOrEqual(DEFAULT_BUDGET_TOKENS);
+    });
+
+    it("lets a small budget supply fewer, never above the budget", async () => {
+      const store = storeWithKafkaFacts(30, sentence);
+      const { context } = await buildMemoryResult(askKafka(60), deps(store), ctx);
+      expect(context.memories.length).toBeGreaterThan(0);
+      expect(context.memories.length).toBeLessThan(CHAT_MAX_RETRIEVED_MEMORIES);
+      expect(estimateTokens(context.text)).toBeLessThanOrEqual(60);
+    });
+
+    it("never supplies more than the safety bound, however small the memories", async () => {
+      const store = storeWithKafkaFacts(40, () => "Kafka");
+      const { context } = await buildMemoryResult(askKafka(undefined), deps(store), ctx);
+      expect(context.memories).toHaveLength(CHAT_MAX_RETRIEVED_MEMORIES);
+    });
+
+    it("does not let one paragraph-long memory block the short ones behind it", async () => {
+      const store = storeWithKafkaFacts(10, sentence);
+      seed(store, {
+        id: "kafka-long",
+        body: `Kafka ${"Betrieb und Konfiguration im Projekt wird ausführlich beschrieben. ".repeat(40)}`,
+        type: "semantic-fact",
+        createdAt: NOW - 500,
+      });
+      const { context } = await buildMemoryResult(askKafka(undefined), deps(store), ctx);
+      const ids = new Set(context.memories.map((memory) => memory.memoryId));
+      for (let index = 0; index < 10; index += 1) {
+        expect(ids.has(`kafka-${String(index).padStart(3, "0")}`)).toBe(true);
+      }
+      expect(estimateTokens(context.text)).toBeLessThanOrEqual(DEFAULT_BUDGET_TOKENS);
+    });
   });
 
   it("supplies nothing when memory is off for the Chat", async () => {

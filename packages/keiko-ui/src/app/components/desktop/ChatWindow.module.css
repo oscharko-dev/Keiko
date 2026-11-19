@@ -306,6 +306,13 @@
   min-width: 0;
 }
 
+.cmpMemoryContextScroll {
+  max-height: min(28rem, 55vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: 0.25rem;
+}
+
 .cmpMemoryContextGroup > h2 {
   margin: 0;
   color: var(--text-primary);

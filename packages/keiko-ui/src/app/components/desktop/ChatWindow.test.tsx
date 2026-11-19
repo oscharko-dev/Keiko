@@ -1563,6 +1563,43 @@ describe("ChatWindow memory disclosure", () => {
     expect(screen.getByText("Memories below the relevance threshold (3)")).toBeInTheDocument();
   });
 
+  it("shows every one of 24 retrieved memories in a keyboard-scrollable region", async () => {
+    const user = userEvent.setup();
+    const memories = Array.from({ length: 24 }, (_, index) => ({
+      memoryId: `mem-${String(index)}`,
+      bodyExcerpt: `Team ${String(index)} nutzt Kafka`,
+      inclusionReason: "lexical match",
+      sourceKind: "explicit-user-instruction" as const,
+      sensitivity: "public" as const,
+      confidence: 1,
+      status: "accepted" as const,
+      capturedAt: 1_700_000_000_000,
+    }));
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        latestMemory: {
+          context: {
+            enabled: true,
+            text: memories.map((memory) => `- ${memory.bodyExcerpt}`).join("\n"),
+            memories,
+            budget: { tokens: 1200, used: 480 },
+          },
+          actions: [],
+        },
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "24 memories included" }));
+
+    const retrieved = screen.getByRole("region", { name: "Memories retrieved for this question" });
+    expect(within(retrieved).getAllByRole("article")).toHaveLength(24);
+    expect(within(retrieved).getByText("Team 23 nutzt Kafka")).toBeInTheDocument();
+    // The long list scrolls inside the disclosure, and a keyboard user can reach it.
+    expect(retrieved).toHaveAttribute("tabindex", "0");
+    expect(retrieved.className).toContain("cmpMemoryContextScroll");
+  });
+
   it("keeps an explicitly activated chat enabled before its first response", async () => {
     const user = userEvent.setup();
     renderWindow(makeSession({ activeChat: makeChat(), memoryEnabled: true }));
