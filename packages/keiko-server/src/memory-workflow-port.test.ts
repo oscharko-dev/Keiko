@@ -250,4 +250,48 @@ describe("createWorkflowMemoryPort", () => {
     ]);
     vault.close();
   });
+
+  // #4214: the operator's and the person's memory switches reach a workflow through `isEnabled`,
+  // asked at every call so a switch that turns off mid-run takes effect at once.
+  it("retrieves nothing and audits nothing while memory is switched off, and resumes when it is on", async () => {
+    const { dir, vault } = createVault();
+    cleanup.push(dir);
+    insertProjectMemory(vault, "Project alpha uses pnpm for installs.");
+    const evidenceStore = createEvidenceStore();
+    const nowMs = 1_710_000_000_000;
+    let enabled = true;
+    const port = createWorkflowMemoryPort({
+      vault,
+      evidenceStore,
+      runId: runId("wr-switch"),
+      redactString: (value) => value,
+      now: () => nowMs,
+      isEnabled: () => enabled,
+    });
+    const scopes = [{ kind: "project", projectId: projectId("/repo") }] as const;
+
+    expect((await port.getContextForWorkflow(scopes, "pnpm installs", 2048)).text).toContain(
+      "pnpm",
+    );
+    expect(readAuditEvents(evidenceStore, nowMs)).toHaveLength(1);
+
+    enabled = false;
+    expect(await port.getContextForWorkflow(scopes, "pnpm installs", 2048)).toEqual({
+      text: "",
+      includedMemoryIds: [],
+    });
+    port.onMemoryUsed?.({
+      memoryIds: [memoryId("mem-project-1")],
+      scopes: [...scopes],
+      reason: "switch-test",
+    });
+    port.onMemoryOmitted?.({ memoryId: memoryId("mem-project-1"), reason: "switch-test" });
+    expect(readAuditEvents(evidenceStore, nowMs)).toHaveLength(1);
+
+    enabled = true;
+    expect((await port.getContextForWorkflow(scopes, "pnpm installs", 2048)).text).toContain(
+      "pnpm",
+    );
+    vault.close();
+  });
 });

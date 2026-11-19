@@ -46,6 +46,7 @@ import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
+import { memoryTurnEnabled } from "./memory-enablement.js";
 import { buildMemoryRecordFromProposal } from "./memory-record-builders.js";
 import type { MemoryLearningPosition } from "./store/chatMemoryLearning.js";
 import {
@@ -958,7 +959,7 @@ function activeSalienceVault(
   deps: UiHandlerDeps,
   request: SalienceTurnRequest,
 ): MemoryVaultStore | undefined {
-  return request.memory?.enabled === true ? deps.memoryVault : undefined;
+  return memoryTurnEnabled(deps, request.memory) ? deps.memoryVault : undefined;
 }
 
 interface SalienceCaptureInputs extends TurnSalienceInputs {

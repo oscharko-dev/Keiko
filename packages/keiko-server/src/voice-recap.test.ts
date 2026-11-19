@@ -225,6 +225,26 @@ describe("handleBuildVoiceRecap", () => {
     expect(result.status).toBe(409);
   });
 
+  // #4214: a recap writes memories, so it stops with the operator's and the person's switches.
+  it.each([
+    ["operator off", { memoryOperatorSwitch: "off" as const }, false],
+    ["operator invalid", { memoryOperatorSwitch: "invalid" as const }, false],
+    ["person off", {}, true],
+  ])("refuses a recap and stores nothing when %s", async (_name, extra, personOff) => {
+    const chat = createChat();
+    if (personOff) store.writeMemoryPersonSetting(false);
+    const result = await handleBuildVoiceRecap(
+      ctx(recapBody(chat, ["remember that I prefer dark mode"])),
+      { ...deps(), ...extra },
+    );
+    expect(result.status).toBe(403);
+    expect(result.body).toMatchObject({ error: { code: "MEMORY_DISABLED" } });
+    expect(proposedCount()).toBe(0);
+    expect(
+      vault.listMemoriesAcrossScopes(vault.listMemoryScopes(), { includeExpired: true }),
+    ).toEqual([]);
+  });
+
   it("is dormant with no side effect on empty committed spans (AC1)", async () => {
     const chat = createChat();
     const result = await handleBuildVoiceRecap(ctx(recapBody(chat, [])), deps());

@@ -50,6 +50,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/memory";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { currentAuditRedactString, type UiHandlerDeps } from "./deps.js";
+import { memoryOffRefusal } from "./memory-enablement.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import { errorBody } from "./routes.js";
 import { createMemoryTargetResolver } from "./memory-target-resolver.js";
@@ -299,6 +300,8 @@ export async function handleMemoryRetrieveContext(
 ): Promise<RouteResult> {
   const vault = resolveVault(deps);
   if (isRouteResult(vault)) return vault;
+  const memoryOff = memoryOffRefusal(deps, ctx.correlationId);
+  if (memoryOff !== undefined) return memoryOff;
   const outcome = await readJsonBody(ctx.req, ctx.correlationId);
   if (outcome.kind === "rejected") return outcome.response;
   const body = outcome.value;
@@ -416,6 +419,8 @@ export async function handleMemoryCaptureFromConversation(
 ): Promise<RouteResult> {
   const vault = resolveVault(deps);
   if (isRouteResult(vault)) return vault;
+  const memoryOff = memoryOffRefusal(deps, ctx.correlationId);
+  if (memoryOff !== undefined) return memoryOff;
   const outcome = await readJsonBody(ctx.req, ctx.correlationId);
   if (outcome.kind === "rejected") return outcome.response;
   const body = outcome.value;

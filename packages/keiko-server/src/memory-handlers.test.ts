@@ -3089,3 +3089,62 @@ describe("memory request response-shape isolation", () => {
     },
   );
 });
+
+// #4214: with memory switched off by the operator or the person, nothing is learned or recalled,
+// but a person can still see, correct and delete what Keiko already knows.
+describe("memory management with the memory switches off", () => {
+  const OFF: readonly (readonly [string, (deps: UiHandlerDeps) => UiHandlerDeps])[] = [
+    ["operator off", (deps): UiHandlerDeps => ({ ...deps, memoryOperatorSwitch: "off" })],
+    ["operator invalid", (deps): UiHandlerDeps => ({ ...deps, memoryOperatorSwitch: "invalid" })],
+    [
+      "person off",
+      (deps): UiHandlerDeps => {
+        deps.store.writeMemoryPersonSetting(false);
+        return deps;
+      },
+    ],
+  ];
+
+  it.each(OFF)("lists, reads, corrects, forgets and deletes when %s", async (_name, apply) => {
+    const vault = makeVault();
+    vault.insertMemory(makeMemory("off-view-1", "Prefers tables."));
+    vault.insertMemory(makeMemory("off-correct-1", "Prefers tabs."));
+    vault.insertMemory(makeMemory("off-delete-1", "Likes tea."));
+    vault.insertMemory(makeMemory("off-forget-1", "Uses Vim."));
+    const deps = apply(makeDeps({ memoryVault: vault }));
+
+    const listed = handleListMemories(makeCtx("/api/memory", {}), deps);
+    expect(listed.status).toBe(200);
+    expect(JSON.stringify(listed.body)).toContain("Prefers tables.");
+    const read = handleGetMemory(makeCtx("/api/memory/off-view-1", {}, { id: "off-view-1" }), deps);
+    expect(read.status).toBe(200);
+
+    const corrected = await handleCorrectMemory(
+      makeCtx(
+        "/api/memory/off-correct-1/correct",
+        { body: "Prefers spaces." },
+        { id: "off-correct-1" },
+      ),
+      deps,
+    );
+    expect(corrected.status).toBe(201);
+
+    const deleted = await handleDeleteMemory(
+      makeCtx(
+        "/api/memory/off-delete-1",
+        { acknowledged: true, reason: "person requested delete" },
+        { id: "off-delete-1" },
+      ),
+      deps,
+    );
+    expect(deleted.status).toBe(200);
+    expect(vault.getMemory(memoryId("off-delete-1"))).toBeUndefined();
+
+    const forgotten = await handleForgetMemory(
+      makeCtx("/api/memory/off-forget-1/forget", { acknowledged: true }, { id: "off-forget-1" }),
+      deps,
+    );
+    expect(forgotten.status).toBe(200);
+    expect(vault.getMemory(memoryId("off-forget-1"))?.status).not.toBe("accepted");
+  });
+});

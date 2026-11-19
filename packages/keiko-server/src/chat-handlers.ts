@@ -32,6 +32,7 @@ import {
 } from "./markdown-skill-selection-admission.js";
 import { markdownSkillCompactionReserve } from "./markdown-skill-prompt.js";
 import {
+  CONVERSATION_MEMORY_OFF_NOTICE,
   CONVERSATION_REMEMBER_REFUSED_NOTICE,
   conversationSystemPrompt,
   renderStandingProfileBlock,
@@ -92,6 +93,7 @@ import {
   type ConversationMemoryActionWire,
   type ConversationMemoryRequestWire,
   type ConversationMemoryResultWire,
+  type MemoryOffRejectionReason,
   type DesktopChatSendRequestWire,
   type DesktopChatSendResponse,
   CONVERSATION_IMAGE_DELIVERY_INTENT,
@@ -225,6 +227,12 @@ import {
   SENSITIVE_MEMORY_ACTION_BODY,
   SENSITIVE_MEMORY_REJECTION_REASON,
 } from "./memory-capture-policy.js";
+import {
+  memoryEffectivelyEnabled,
+  memoryOffDecider,
+  memoryTurnEnabled,
+} from "./memory-enablement.js";
+import { logMemoryRememberRefusedOff } from "./memory-enablement-log.js";
 import { isSuppressedByForgetTombstone } from "./memory-suppression.js";
 import { vaultAsQueryPort } from "./memory-conv-handlers.js";
 import {
@@ -1542,9 +1550,9 @@ export async function buildMemoryResult(
     return emptyMemoryResult(false);
   }
   const vault = deps.memoryVault;
-  if (vault === undefined || !memory.enabled) {
-    return emptyMemoryResult(memory.enabled);
-  }
+  if (vault === undefined || !memory.enabled) return emptyMemoryResult(memory.enabled);
+  // The operator's or the person's switch is off: nothing is retrieved, whatever the Chat asks (#4214).
+  if (!memoryEffectivelyEnabled(deps)) return emptyMemoryResult(false);
   const scopes = conversationMemoryScopes(context);
   const budgetTokens = memory.budgetTokens;
   if (budgetTokens === 0) {
@@ -1906,7 +1914,7 @@ export function rememberRequestRefused(
   deps: UiHandlerDeps,
   request: SendDesktopChatRequest,
 ): boolean {
-  if (request.memory?.enabled !== true || deps.memoryVault === undefined) return false;
+  if (!memoryTurnEnabled(deps, request.memory) || deps.memoryVault === undefined) return false;
   const projectPath = normalizeDesktopProjectPath(request.projectPath, deps);
   if (isRouteResult(projectPath)) return false;
   const context = resolveConversationMemoryContext(deps, projectPath, request.chatId);
@@ -1921,12 +1929,77 @@ export function rememberRequestRefusedIn(
   context: ConversationMemoryRuntimeContext,
 ): boolean {
   const vault = deps.memoryVault;
-  if (request.memory?.enabled !== true || vault === undefined) return false;
+  if (!memoryTurnEnabled(deps, request.memory) || vault === undefined) return false;
   const outcomes = turnCaptureOutcomes(request, vault, deps, context);
   return (
     outcomes.some((outcome) => asksToRemember(outcome)) &&
     !outcomes.some((outcome) => keepsRememberedStatement(outcome, vault))
   );
+}
+
+const MEMORY_OFF_REJECTION_REASON = {
+  operator: "memory-off-operator",
+  person: "memory-off-person",
+} as const satisfies Record<"operator" | "person", MemoryOffRejectionReason>;
+
+// A person's own "remember" while the operator or the person switched memory off (#4214). Only the
+// person's words decide, by the same pure extraction the answer already uses; the Chat's own
+// opt-out keeps its historical silence, because the person chose it for this conversation.
+function rememberRefusedWhileOff(
+  deps: UiHandlerDeps,
+  request: SendDesktopChatRequest,
+  context: ConversationMemoryRuntimeContext,
+): "operator" | "person" | undefined {
+  const decidedBy = memoryOffDecider(deps);
+  if (decidedBy === undefined || request.memory?.enabled !== true) return undefined;
+  const outcomes = extractCandidatesFromUserText(
+    request.content,
+    buildCaptureContext(context, request.clientTurnId),
+    memoryCapturePolicyForDeps(deps, { rememberScopeKind: "user" }),
+  );
+  return outcomes.some((outcome) => asksToRemember(outcome)) ? decidedBy : undefined;
+}
+
+// Nothing is stored; the closed outcome tells the Chat why, and the Activity Log records it.
+function rememberRefusedWhileOffActions(
+  request: SendDesktopChatRequest,
+  deps: UiHandlerDeps,
+  context: ConversationMemoryRuntimeContext,
+  correlationId: string,
+): readonly ConversationMemoryActionWire[] {
+  const decidedBy = rememberRefusedWhileOff(deps, request, context);
+  if (decidedBy === undefined) return [];
+  logMemoryRememberRefusedOff(
+    { decidedBy, surface: request.memory?.surface ?? "desktop" },
+    correlationId,
+  );
+  return [
+    { kind: "rejected", reason: MEMORY_OFF_REJECTION_REASON[decidedBy], explicitStatement: true },
+  ];
+}
+
+// What the answer is told about a person's own "remember" that was not kept, before it is written.
+export function rememberRefusalNoticeIn(
+  deps: UiHandlerDeps,
+  request: SendDesktopChatRequest,
+  context: ConversationMemoryRuntimeContext,
+): string | undefined {
+  if (rememberRefusedWhileOff(deps, request, context) !== undefined) {
+    return CONVERSATION_MEMORY_OFF_NOTICE;
+  }
+  return rememberRequestRefusedIn(deps, request, context)
+    ? CONVERSATION_REMEMBER_REFUSED_NOTICE
+    : undefined;
+}
+
+function rememberRefusalNotice(
+  deps: UiHandlerDeps,
+  request: SendDesktopChatRequest,
+): string | undefined {
+  const projectPath = normalizeDesktopProjectPath(request.projectPath, deps);
+  if (isRouteResult(projectPath)) return undefined;
+  const context = resolveConversationMemoryContext(deps, projectPath, request.chatId);
+  return isRouteResult(context) ? undefined : rememberRefusalNoticeIn(deps, request, context);
 }
 
 function captureMemoryActions(
@@ -1937,6 +2010,9 @@ function captureMemoryActions(
 ): Promise<readonly ConversationMemoryActionWire[]> {
   if (request.memory === undefined || !request.memory.enabled || deps.memoryVault === undefined) {
     return Promise.resolve([]);
+  }
+  if (!memoryEffectivelyEnabled(deps)) {
+    return Promise.resolve(rememberRefusedWhileOffActions(request, deps, context, correlationId));
   }
   const previousMessage = previousUserMessageReader(deps, request.content, context.conversationId);
   const outcomes = turnCaptureOutcomes(request, deps.memoryVault, deps, context, previousMessage);
@@ -2023,8 +2099,8 @@ function markTurnForLearning(
   sourceMessageId: string | undefined,
   correlationId: string,
 ): void {
-  if (request.memory?.enabled !== true || deps.memoryVault === undefined) return;
-  if (sourceMessageId === undefined) return;
+  if (request.memory === undefined || !memoryTurnEnabled(deps, request.memory)) return;
+  if (deps.memoryVault === undefined || sourceMessageId === undefined) return;
   memoryLearningRuntime(deps).noteTurn(
     {
       messageId: sourceMessageId,
@@ -2170,7 +2246,7 @@ function systemContextForTurn(
   const profileFacts = memory.context.profile?.entries.map((entry) => entry.text) ?? [];
   return joinSystemContext(
     renderStandingProfileBlock(profileFacts),
-    rememberRequestRefused(deps, request) ? CONVERSATION_REMEMBER_REFUSED_NOTICE : undefined,
+    rememberRefusalNotice(deps, request),
     snapshot.rehydratedContext,
   );
 }
@@ -4416,7 +4492,7 @@ function collectCanonicalTurnLocalMemoryActions(
   correlationId: string,
 ): Promise<readonly ConversationMemoryActionWire[]> {
   const vault = deps.memoryVault;
-  if (context === undefined || request.memory?.enabled !== true || vault === undefined) {
+  if (context === undefined || !memoryTurnEnabled(deps, request.memory) || vault === undefined) {
     return Promise.resolve([]);
   }
   return request.messages.reduce<Promise<ConversationMemoryActionWire[]>>(

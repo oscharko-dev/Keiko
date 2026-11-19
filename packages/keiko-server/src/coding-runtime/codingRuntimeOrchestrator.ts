@@ -4605,12 +4605,19 @@ export class CodingRuntimeOrchestrator {
     );
   }
 
+  // The run's own opt-out, narrowed by the operator's and the person's memory switches (#4214).
+  private projectMemoryAllowed(request: CodingWorkbenchRuntimeStartRequest): boolean {
+    return (
+      request.projectMemory?.enabled !== false && this.deps.projectMemory?.isEnabled?.() !== false
+    );
+  }
+
   private async projectMemoryInitialContext(
     request: CodingWorkbenchRuntimeStartRequest,
     active: ActiveWorkspaceView,
     runId: string,
   ): Promise<string | undefined> {
-    if (request.projectMemory?.enabled === false) {
+    if (!this.projectMemoryAllowed(request)) {
       recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "disabled");
       return undefined;
     }
@@ -4696,7 +4703,7 @@ export class CodingRuntimeOrchestrator {
       ...(request.runtimePreference ? { runtimePreference: request.runtimePreference } : {}),
       ...(request.modelId ? { modelId: request.modelId } : {}),
       ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
-      projectMemoryEnabled: request.projectMemory?.enabled ?? true,
+      projectMemoryEnabled: this.projectMemoryAllowed(request),
       ...agentField(request.agent),
       ...promptInputFields(request),
       ...jiraPodField(request.jiraPodId),

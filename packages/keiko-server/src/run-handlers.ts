@@ -50,6 +50,7 @@ import {
   type AgentRunGovernanceBinding,
 } from "./agent-run-governance.js";
 import { newReferenceId } from "./reference-id.js";
+import { memoryEffectivelyEnabled } from "./memory-enablement.js";
 
 const MAX_BODY_BYTES = 1_000_000;
 const AGGREGATE_RUN_EVENTS_SNAPSHOT_LIMIT = 128;
@@ -301,6 +302,7 @@ function buildEngineContext(
     registry: deps.registry,
     ...(governance === undefined ? {} : { governance }),
     markdownSkills: deps.store.markdownSkills,
+    memoryEnabled: (): boolean => memoryEffectivelyEnabled(deps),
     evidence: {
       store: deps.evidenceStore,
       env: deps.env,

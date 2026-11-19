@@ -47,10 +47,15 @@ export function createCodingRuntimeProjectMemoryPort(input: {
   readonly redactString: (input: string) => string;
   readonly customerIdentifierMatchers?: readonly RegExp[] | undefined;
   readonly now?: (() => number) | undefined;
+  /** Asked at every run start; false means memory is switched off and nothing is read (#4214). */
+  readonly isEnabled?: (() => boolean) | undefined;
 }): CodingRuntimeProjectMemoryPort {
   return {
+    ...(input.isEnabled === undefined ? {} : { isEnabled: input.isEnabled }),
     async getContextForRun(request): Promise<MemoryWorkflowContext> {
+      if (input.isEnabled?.() === false) return { text: "", includedMemoryIds: [] };
       const port = createWorkflowMemoryPort({
+        ...(input.isEnabled === undefined ? {} : { isEnabled: input.isEnabled }),
         vault: input.vault,
         evidenceStore: input.evidenceStore,
         runId: request.runId,

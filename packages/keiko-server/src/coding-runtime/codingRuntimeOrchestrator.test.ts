@@ -1459,6 +1459,61 @@ describe("CodingRuntimeOrchestrator", () => {
     });
   });
 
+  // #4214: the operator's and the person's memory switches reach the run through the port's own
+  // `isEnabled`, asked at every start, so a switch that turns off between runs takes effect.
+  it("does not read project memory while the memory switches are off, and reads it again when on", async () => {
+    const getContextForRun = vi
+      .fn<CodingRuntimeProjectMemoryPort["getContextForRun"]>()
+      .mockResolvedValue({ text: "Project fact.", includedMemoryIds: ["memory-1" as MemoryId] });
+    const captured = captureActivityLog();
+    const f = fixture(
+      undefined,
+      undefined,
+      [],
+      undefined,
+      captured.activityLog,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { getContextForRun, isEnabled: () => false },
+    );
+
+    await f.orchestrator.start(start);
+
+    expect(getContextForRun).not.toHaveBeenCalled();
+    expect(firstTaskDispatchRequest(f.taskDispatcher.dispatch.mock.calls)).not.toHaveProperty(
+      "initialContext",
+    );
+    expectProjectMemoryLog(captured.records, {
+      runId: "run-1",
+      outcome: "disabled",
+      includedMemoryCount: 0,
+    });
+  });
+
+  it("reads project memory when the switches allow it (control)", async () => {
+    const getContextForRun = vi
+      .fn<CodingRuntimeProjectMemoryPort["getContextForRun"]>()
+      .mockResolvedValue({ text: "Project fact.", includedMemoryIds: ["memory-1" as MemoryId] });
+    const f = fixture(
+      undefined,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { getContextForRun, isEnabled: () => true },
+    );
+    await f.orchestrator.start(start);
+    expect(getContextForRun).toHaveBeenCalledTimes(1);
+  });
+
   // ADR-0137 D1: the task workspace's own AGENTS.md leads the initial turn, ahead of the project
   // memory, on the same server-only initialContext field; the loader is asked last, with the byte
   // budget the intent and the other parts leave it, through the loader's own formula.

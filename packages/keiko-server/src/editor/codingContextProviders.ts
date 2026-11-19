@@ -67,6 +67,7 @@ import { handleGitBlame, handleGitStatus, handleGitStructuredDiff } from "../git
 import { openStoreForDeps } from "../local-knowledge-grounded-qa.js";
 import { vaultAsQueryPort } from "../memory-conv-handlers.js";
 import { memoryCapturePolicyForDeps } from "../memory-capture-policy.js";
+import { memoryEffectivelyEnabled } from "../memory-enablement.js";
 import {
   buildConversationRetrievalSignals,
   conversationFusionMode,
@@ -956,6 +957,10 @@ export async function runMemoryProvider(
   const vault = ctx.deps.memoryVault;
   if (vault === undefined) {
     return { excerpts: [], omission: omission("memory", "unavailable") };
+  }
+  // Memory switched off by the operator or the person (#4214): nothing is retrieved or sent.
+  if (!memoryEffectivelyEnabled(ctx.deps)) {
+    return { excerpts: [], omission: omission("memory", "denied") };
   }
   let result: ReturnType<typeof retrieveMemoryContext>;
   try {

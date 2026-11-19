@@ -9,7 +9,7 @@ import {
   parseClientTurnId,
   parseMemoryRequest,
   logChatRejection,
-  rememberRequestRefusedIn,
+  rememberRefusalNoticeIn,
   runPostCommitCanonicalTurnMemorySideEffects,
   type CanonicalTurnMemoryRequest,
   type ParsedConversationMemoryRequest,
@@ -268,7 +268,6 @@ import {
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
 import {
-  CONVERSATION_REMEMBER_REFUSED_NOTICE,
   renderConversationMemoryContextBlock,
   renderStandingProfileBlock,
 } from "./conversation-prompt.js";
@@ -3290,10 +3289,10 @@ function groundedMemoryBlocks(memory: ConversationMemoryResultWire): {
 function groundedAnswerContent(
   content: string,
   memory: ConversationMemoryResultWire,
-  rememberRefused: boolean,
+  rememberNotice: string | undefined,
 ): string {
   const { profile, recalled } = groundedMemoryBlocks(memory);
-  const notice = rememberRefused ? [CONVERSATION_REMEMBER_REFUSED_NOTICE] : [];
+  const notice = rememberNotice === undefined ? [] : [rememberNotice];
   const blocks = [...profile, ...notice, ...recalled];
   if (blocks.length === 0) return content;
   return ["User question:", content, "", blocks.join("\n\n")].join("\n");
@@ -3312,7 +3311,7 @@ function withPreparedGroundedMemory(
   prepared: PreparedGroundedAsk,
   context: ConversationMemoryRuntimeContext,
   result: ConversationMemoryResultWire,
-  rememberRefused: boolean,
+  rememberNotice: string | undefined,
 ): PreparedGroundedAsk {
   return {
     ...prepared,
@@ -3321,7 +3320,7 @@ function withPreparedGroundedMemory(
       answerContent: groundedAnswerContent(
         prepared.input.answerContent ?? prepared.input.content,
         result,
-        rememberRefused,
+        rememberNotice,
       ),
     },
     memory: {
@@ -3363,8 +3362,8 @@ async function prepareGroundedMemory(
       discussionMode: undefined,
     };
     const result = await buildMemoryResult(request, deps, context, prepared.signal);
-    const refused = rememberRequestRefusedIn(deps, request, context);
-    return withPreparedGroundedMemory(prepared, context, result, refused);
+    const notice = rememberRefusalNoticeIn(deps, request, context);
+    return withPreparedGroundedMemory(prepared, context, result, notice);
   } catch (error) {
     if (prepared.signal.aborted) return groundedCancelledResult();
     return groundedMemoryPreparationFailure(prepared, deps, error);

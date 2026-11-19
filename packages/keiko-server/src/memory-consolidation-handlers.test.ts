@@ -170,6 +170,36 @@ describe("memory consolidation job handlers", () => {
     expect(result.status).toBe(503);
   });
 
+  // #4214: consolidation writes merged memories, so it stops with the memory switches; applying a
+  // reviewed item stops too, whichever job it belongs to.
+  it.each([
+    ["operator off", { memoryOperatorSwitch: "off" as const }, false],
+    ["operator invalid", { memoryOperatorSwitch: "invalid" as const }, false],
+    ["person off", {}, true],
+  ])("refuses to create or apply a consolidation job when %s", async (_name, extra, personOff) => {
+    const deps = { ...makeDeps({ memoryVault: makeVault() }), ...extra };
+    if (personOff) deps.store.writeMemoryPersonSetting(false);
+    const create = await handleCreateConsolidationJob(
+      makeCtx("/api/memory/consolidation/jobs", {
+        scopes: [{ kind: "user", userId: "u-1" }],
+        settings: { maxClustersPerRun: 10 },
+      }),
+      deps,
+    );
+    expect(create.status).toBe(403);
+    expect(create.body).toMatchObject({ error: { code: "MEMORY_DISABLED" } });
+    const apply = await handleApplyConsolidationReviewItem(
+      makeCtx(
+        "/api/memory/consolidation/jobs/job-1/review-items/item-1/apply",
+        {},
+        { jobId: "job-1", itemId: "item-1" },
+      ),
+      deps,
+    );
+    expect(apply.status).toBe(403);
+    expect(apply.body).toMatchObject({ error: { code: "MEMORY_DISABLED" } });
+  });
+
   // #2902 w5-sse-counters: readJsonBody now consolidates onto the shared readBoundedRequestBody,
   // so an oversized body must still yield the shared reader's own 413 rejection shape.
   it("rejects an oversized body using the shared bounded-body reader", async () => {

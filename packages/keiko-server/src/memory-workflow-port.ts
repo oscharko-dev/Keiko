@@ -18,6 +18,9 @@ interface WorkflowMemoryPortOptions {
   readonly runId: string;
   readonly redactString: (input: string) => string;
   readonly now?: (() => number) | undefined;
+  // Asked on every call, so a switch that turns off during a run takes effect at once (#4214).
+  // Absent keeps the port always on.
+  readonly isEnabled?: (() => boolean) | undefined;
 }
 
 function buildRetrievedAudit(
@@ -154,6 +157,9 @@ function createWorkflowContextGetter(
     queryText?: string,
     budgetTokens?: number,
   ): Promise<MemoryWorkflowContext> => {
+    // Memory switched off by the operator or the person (#4214): nothing is retrieved or audited.
+    if (options.isEnabled?.() === false)
+      return Promise.resolve({ text: "", includedMemoryIds: [] });
     const result = retrieveMemoryContext(
       {
         scopes,
@@ -184,9 +190,11 @@ export function createWorkflowMemoryPort(options: WorkflowMemoryPortOptions): Me
   return {
     getContextForWorkflow: createWorkflowContextGetter(options, now, queryPort),
     onMemoryUsed(event): void {
+      if (options.isEnabled?.() === false) return;
       recordWorkflowUsedAudit(options, now, event);
     },
     onMemoryOmitted(event): void {
+      if (options.isEnabled?.() === false) return;
       recordWorkflowOmittedAudit(options, now, {
         memoryId: event.memoryId,
         reason: event.reason,

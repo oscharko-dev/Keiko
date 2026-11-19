@@ -22,7 +22,10 @@ import { buildRedactor, type UiHandlerDeps } from "./deps.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { createRunRegistry } from "./runs.js";
 import { handleGroundedAsk } from "./grounded-qa.js";
-import { CONVERSATION_REMEMBER_REFUSED_NOTICE } from "./conversation-prompt.js";
+import {
+  CONVERSATION_MEMORY_OFF_NOTICE,
+  CONVERSATION_REMEMBER_REFUSED_NOTICE,
+} from "./conversation-prompt.js";
 import type { RouteContext } from "./routes.js";
 import * as multiSourceQa from "./grounded-qa-multi-source.js";
 import { mockRequest, mockResponse } from "./_support.js";
@@ -274,6 +277,38 @@ it("forwards actual governed memory authority through the public plural handler 
       "connectedContext",
     );
 });
+
+// #4214: a grounded answer sends no memory and stores none while the operator's or the person's
+// switch is off, and a remember is answered with "memory is off", never with "stored".
+it.each([
+  ["on (control)", {}, false],
+  ["operator off", { memoryOperatorSwitch: "off" as const }, false],
+  ["operator invalid", { memoryOperatorSwitch: "invalid" as const }, false],
+  ["person off", {}, true],
+])(
+  "sends no memory and refuses a remember when the switches are %s",
+  async (name, extra, personOff) => {
+    const isOn = name.startsWith("on");
+    const sentFor = async (content: string): Promise<string> => {
+      const calls: GatewayCallRequest[] = [];
+      const { deps, root, chatId } = fixture(calls);
+      if (personOff) deps.store.writeMemoryPersonSetting(false);
+      const result = await handleGroundedAsk(memoryRoute(root, chatId, content), {
+        ...deps,
+        ...extra,
+      });
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      return calls
+        .flatMap((request) => request.messages.map((message) => message.content))
+        .join("\n");
+    };
+    const recalled = await sentFor("Which package manager should I use for installs?");
+    expect(recalled.includes(MEMORY)).toBe(isOn);
+    const remember = await sentFor("Merke dir: Ich bevorzuge kurze Antworten.");
+    expect(remember.includes(CONVERSATION_MEMORY_OFF_NOTICE)).toBe(!isOn);
+    expect(remember).not.toContain(CONVERSATION_REMEMBER_REFUSED_NOTICE);
+  },
+);
 
 it("tells a grounded answer that a refused remember request was not stored (#4213)", async () => {
   const sentFor = async (content: string): Promise<string> => {

@@ -10,7 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UI_HOST } from "./server.js";
 import { buildCspHeader } from "./csp.js";
 import { composeDiscussionDirectiveBlock } from "./discussion-prompt.js";
-import { CONVERSATION_REMEMBER_REFUSED_NOTICE } from "./conversation-prompt.js";
+import {
+  CONVERSATION_MEMORY_OFF_NOTICE,
+  CONVERSATION_REMEMBER_REFUSED_NOTICE,
+} from "./conversation-prompt.js";
+import type { DesktopChatSendResponse } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { conversationModelNotReadyResult } from "./conversation-readiness-admission.js";
 import {
   buildRedactor,
@@ -2127,6 +2131,80 @@ describe("desktop chat routes", () => {
     expect(store.listMessages(chat.id).map((message) => message.id)).toContain(assistant.id);
   });
 
+  // #4214: regeneration recalls memory only while both switches and the chat allow it.
+  it.each([
+    ["on (control)", {}, false, true],
+    ["operator off", { memoryOperatorSwitch: "off" as const }, false, false],
+    ["operator invalid", { memoryOperatorSwitch: "invalid" as const }, false, false],
+    ["person off", {}, true, false],
+  ])(
+    "regenerates with memory only when the switches are %s",
+    async (_name, extra, personOff, recalled) => {
+      const memoryDir = join(tmp, `memory-vault-regenerate-${String(Math.random()).slice(2)}`);
+      mkdirSync(memoryDir);
+      const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+      const now = Date.now();
+      memoryVault.insertMemory({
+        id: makeMemoryId("memory-regenerate-1"),
+        schemaVersion: "1",
+        scope: { kind: "user", userId: makeMemoryUserId("local-operator") },
+        type: "preference",
+        body: "I prefer zebra-striped tables for every report.",
+        provenance: {
+          sourceKind: "explicit-user-instruction",
+          capturedAt: now,
+          confidence: 1,
+          sensitivity: "public",
+        },
+        validity: { validFrom: now },
+        status: "accepted",
+        pinned: false,
+        tags: [],
+        createdAt: now,
+        updatedAt: now,
+      });
+      const handlerDeps = deps(fakeModel("replacement answer"), { memoryVault, ...extra });
+      if (personOff) handlerDeps.store.writeMemoryPersonSetting(false);
+      await restartWithDeps(handlerDeps);
+      const chat = store.createChat(projectDir, "t", CHAT_MODEL);
+      const message = (
+        role: "user" | "assistant",
+        content: string,
+        timestamp: number,
+      ): ChatMessage =>
+        store.createMessage({
+          chatId: chat.id,
+          role,
+          content,
+          timestamp,
+          runId: undefined,
+          workflowId: undefined,
+          workflowStatus: undefined,
+          shortResult: undefined,
+          taskType: undefined,
+        });
+      message("user", "Which zebra-striped tables do I prefer for a report?", 1);
+      const assistant = message("assistant", "stale answer", 2);
+
+      const res = await fetch(`${base()}/api/desktop/chat/regenerate`, {
+        method: "POST",
+        headers: POST_JSON_HEADERS,
+        body: JSON.stringify({
+          chatId: chat.id,
+          projectPath: projectDir,
+          modelId: CHAT_MODEL,
+          assistantMessageId: assistant.id,
+          memory: { enabled: true, context: {} },
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      const sent = JSON.stringify(seenRequests.map((request) => request.messages));
+      expect(sent.includes("zebra-striped tables for every report")).toBe(recalled);
+      memoryVault.close();
+    },
+  );
+
   // ADR-0173 D5: the regenerate path builds a fresh model.call site distinct from the send path
   // (chat-handlers.ts persistRegeneratedChatTurn) — it must thread the request correlation id too.
   it("threads the request correlation id into the regenerate model gateway call", async () => {
@@ -2625,6 +2703,76 @@ describe("desktop chat routes", () => {
     expect(ordinary).not.toContain(CONVERSATION_REMEMBER_REFUSED_NOTICE);
     memoryVault.close();
   });
+
+  // #4214: with the operator's or the person's switch off, a chat that asks for memory neither
+  // recalls nor stores, a person's own "remember" is refused with a closed outcome, and the answer
+  // is told that memory is off instead of claiming it was saved.
+  it.each([
+    ["operator off", { memoryOperatorSwitch: "off" as const }, false, "memory-off-operator"],
+    [
+      "operator invalid",
+      { memoryOperatorSwitch: "invalid" as const },
+      false,
+      "memory-off-operator",
+    ],
+    ["person off", {}, true, "memory-off-person"],
+  ])(
+    "recalls and stores nothing and refuses a remember when %s",
+    async (_name, extra, personOff, reason) => {
+      const memoryDir = join(
+        tmp,
+        `memory-vault-switch-${reason}-${String(Math.random()).slice(2)}`,
+      );
+      mkdirSync(memoryDir);
+      const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+      const handlerDeps = deps(fakeModel("memory response"), { memoryVault, ...extra });
+      if (personOff) handlerDeps.store.writeMemoryPersonSetting(false);
+      await restartWithDeps(handlerDeps);
+      const createRes = await fetch(`${base()}/api/desktop/chats`, {
+        method: "POST",
+        headers: POST_JSON_HEADERS,
+        body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
+      });
+      const created = (await createRes.json()) as { chat: { id: string } };
+      const send = async (
+        content: string,
+      ): Promise<{ readonly prompt: string; readonly body: DesktopChatSendResponse }> => {
+        const before = seenRequests.length;
+        const res = await fetch(`${base()}/api/desktop/chat`, {
+          method: "POST",
+          headers: POST_JSON_HEADERS,
+          body: JSON.stringify({
+            chatId: created.chat.id,
+            projectPath: projectDir,
+            modelId: CHAT_MODEL,
+            content,
+            memory: { enabled: true, context: {} },
+          }),
+        });
+        expect(res.status).toBe(200);
+        return {
+          body: (await res.json()) as DesktopChatSendResponse,
+          prompt: seenRequests
+            .slice(before)
+            .flatMap((request) => request.messages.map((message) => message.content))
+            .join("\n"),
+        };
+      };
+
+      const remember = await send("remember that I prefer tables for numbers");
+      expect(remember.body.memory?.actions).toEqual([
+        { kind: "rejected", reason, explicitStatement: true },
+      ]);
+      expect(remember.body.memory?.context.enabled).toBe(false);
+      expect(remember.prompt).toContain(CONVERSATION_MEMORY_OFF_NOTICE);
+      expect(listAllMemories(memoryVault, { includeExpired: true })).toEqual([]);
+
+      const ordinary = await send("What is the capital of France?");
+      expect(ordinary.body.memory?.actions).toEqual([]);
+      expect(ordinary.prompt).not.toContain(CONVERSATION_MEMORY_OFF_NOTICE);
+      memoryVault.close();
+    },
+  );
 
   it("threads deployment redaction literals into chat-intent memory rejection", async () => {
     const memoryDir = join(tmp, "memory-vault-customer-identifier");

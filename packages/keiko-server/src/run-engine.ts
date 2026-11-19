@@ -103,6 +103,9 @@ interface EngineContext {
   readonly evidence?: EvidencePersistContext | undefined;
   readonly toolArtifacts?: ToolResultArtifactWriter | undefined;
   readonly memoryVault?: MemoryVaultStore | undefined;
+  // Whether memory is on for this run's deployment and person (#4214); absent keeps it on. The
+  // workflow memory port is read-only and is handed to a workflow only while this holds.
+  readonly memoryEnabled?: (() => boolean) | undefined;
   readonly memoryAuditRedactString?: ((input: string) => string) | undefined;
   readonly verificationExecutor?:
     | ((
@@ -343,8 +346,10 @@ function dispatchWorkflowMemoryDeps(
   runId: string,
 ): { readonly memoryPort?: ReturnType<typeof createWorkflowMemoryPort> } {
   if (ctx.memoryVault === undefined || ctx.evidence === undefined) return {};
+  if (ctx.memoryEnabled?.() === false) return {};
   return {
     memoryPort: createWorkflowMemoryPort({
+      ...(ctx.memoryEnabled === undefined ? {} : { isEnabled: ctx.memoryEnabled }),
       vault: ctx.memoryVault,
       evidenceStore: ctx.evidence.store,
       runId,

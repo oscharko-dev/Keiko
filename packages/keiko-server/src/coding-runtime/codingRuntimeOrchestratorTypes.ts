@@ -99,6 +99,8 @@ export interface CodingRuntimeProjectMemoryRequest {
 }
 
 export interface CodingRuntimeProjectMemoryPort {
+  /** False while the operator or the person switched memory off (#4214); absent means on. */
+  readonly isEnabled?: (() => boolean) | undefined;
   readonly getContextForRun: (
     request: CodingRuntimeProjectMemoryRequest,
   ) => Promise<MemoryWorkflowContext>;

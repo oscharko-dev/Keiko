@@ -49,6 +49,7 @@ import {
   canonicalChatTurnMemorySemantics,
 } from "./chat-turn-identity.js";
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
+import { CONVERSATION_MEMORY_OFF_NOTICE } from "./conversation-prompt.js";
 import { composeDiscussionDirectiveBlock } from "./discussion-prompt.js";
 import { STREAMING, type RouteContext } from "./routes.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
@@ -2216,6 +2217,55 @@ describe("desktop chat SSE streaming handler", () => {
           ).kind,
         ).toBe("conflict");
       }
+      memoryVault.close();
+    },
+  );
+
+  // #4214: a streamed turn refuses a remember and tells the answer memory is off, with the closed
+  // outcome in the final event, whichever switch is off.
+  it.each([
+    ["operator off", { memoryOperatorSwitch: "off" as const }, false, "memory-off-operator"],
+    ["person off", {}, true, "memory-off-person"],
+  ])(
+    "refuses a streamed remember and stores nothing when %s",
+    async (_name, extra, personOff, reason) => {
+      const chatId = seedChat();
+      const memoryDir = join(tmp, `stream-memory-switch-${reason}`);
+      mkdirSync(memoryDir);
+      const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+      const prompts: string[] = [];
+      const model: ModelPort = {
+        call: () => Promise.resolve(normalizedResponse("unused")),
+        async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+          await Promise.resolve();
+          prompts.push(request.messages.map((message) => message.content).join("\n"));
+          yield { type: "done", response: normalizedResponse("streamed answer") };
+        },
+      };
+      const sharedDeps = deps(model, { memoryVault, ...extra });
+      if (personOff) sharedDeps.store.writeMemoryPersonSetting(false);
+      const captured = captureResWithEvents();
+      await handleSendDesktopChatStream(
+        routeContext(
+          makeReq({
+            chatId,
+            projectPath: projectDir,
+            content: "remember that I prefer zebra-striped tables",
+            memory: { enabled: true, context: {} },
+          }),
+          captured.res,
+        ),
+        sharedDeps,
+      );
+      const frames = captured.writes.join("");
+      expect(frames).toContain(`"reason":"${reason}"`);
+      expect(frames).toContain('"explicitStatement":true');
+      expect(prompts.join("\n")).toContain(CONVERSATION_MEMORY_OFF_NOTICE);
+      expect(
+        memoryVault.listMemoriesAcrossScopes(memoryVault.listMemoryScopes(), {
+          includeExpired: true,
+        }),
+      ).toEqual([]);
       memoryVault.close();
     },
   );

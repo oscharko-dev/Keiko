@@ -1177,6 +1177,98 @@ describe("handleMemoryCaptureFromConversation", () => {
   });
 });
 
+// #4214: the public context and capture routes stop with the memory switches, and say why.
+describe("conversation memory routes with the memory switches", () => {
+  const OFF: readonly (readonly [string, (deps: UiHandlerDeps) => UiHandlerDeps, string])[] = [
+    [
+      "operator off",
+      (deps): UiHandlerDeps => ({ ...deps, memoryOperatorSwitch: "off" }),
+      "Memory is switched off by the operator.",
+    ],
+    [
+      "operator invalid",
+      (deps): UiHandlerDeps => ({ ...deps, memoryOperatorSwitch: "invalid" }),
+      "Memory is switched off by the operator.",
+    ],
+    [
+      "person off",
+      (deps): UiHandlerDeps => {
+        deps.store.writeMemoryPersonSetting(false);
+        return deps;
+      },
+      "Memory is switched off.",
+    ],
+  ];
+
+  it("retrieves and captures while both switches allow it (control)", async () => {
+    const vault = makeVault();
+    insertAcceptedMemory(vault);
+    const deps = makeDeps({ memoryVault: vault, memoryOperatorSwitch: "on" });
+    const chat = registerChat(deps, "switch-control");
+    const context = await handleMemoryRetrieveContext(
+      makeCtx({
+        projectPath: chat.projectPath,
+        chatId: chat.chatId,
+        queryText: "TypeScript strict",
+      }),
+      deps,
+    );
+    expect(context.status).toBe(200);
+    const capture = await handleMemoryCaptureFromConversation(
+      makeCtx({
+        text: "remember that we deploy on Fridays",
+        context: { projectPath: chat.projectPath, chatId: chat.chatId },
+      }),
+      deps,
+    );
+    expect(capture.status).toBe(200);
+  });
+
+  it.each(OFF)(
+    "refuses /api/memory/context when %s, retrieving nothing",
+    async (_name, apply, message) => {
+      const vault = makeVault();
+      insertAcceptedMemory(vault);
+      const deps = apply(makeDeps({ memoryVault: vault }));
+      const chat = registerChat(deps, "switch-context");
+      const result = await handleMemoryRetrieveContext(
+        makeCtx({
+          projectPath: chat.projectPath,
+          chatId: chat.chatId,
+          queryText: "TypeScript strict",
+        }),
+        deps,
+      );
+      expect(result).toEqual({
+        status: 403,
+        body: { error: { code: "MEMORY_DISABLED", message } },
+      });
+    },
+  );
+
+  it.each(OFF)(
+    "refuses /api/memory/capture-from-conversation when %s, storing nothing",
+    async (_name, apply, message) => {
+      const vault = makeVault();
+      const deps = apply(makeDeps({ memoryVault: vault }));
+      const chat = registerChat(deps, "switch-capture");
+      const before = listAllMemories(vault, { includeExpired: true }).length;
+      const result = await handleMemoryCaptureFromConversation(
+        makeCtx({
+          text: "remember that we deploy on Fridays",
+          context: { projectPath: chat.projectPath, chatId: chat.chatId },
+        }),
+        deps,
+      );
+      expect(result).toEqual({
+        status: 403,
+        body: { error: { code: "MEMORY_DISABLED", message } },
+      });
+      expect(listAllMemories(vault, { includeExpired: true }).length).toBe(before);
+    },
+  );
+});
+
 describe("conversation memory request response-shape isolation", () => {
   it.each([200, 400, 413, 99999])(
     "validates caller status %i instead of echoing it",
