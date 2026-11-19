@@ -19,8 +19,10 @@ import {
   resolveMemoryOperatorSwitch,
 } from "./memory-enablement.js";
 import { API_ROUTES, STREAMING, type RouteContext } from "./routes.js";
-import { createInMemoryUiStore } from "./store/index.js";
+import { DatabaseSync } from "node:sqlite";
+import { buildUiStoreOverDatabase, createInMemoryUiStore, runMigrations } from "./store/index.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
+import { processServerLogSink } from "./process-log-sink.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -151,6 +153,149 @@ describe("memoryEnablement", () => {
     expect(isMemoryEnablementHealth(memoryEnablementHealth(deps()))).toBe(true);
     expect(isMemoryEnablementHealth({ ...health, effective: "on" })).toBe(false);
     expect(isMemoryEnablementHealth({ ...health, extra: 1 })).toBe(false);
+  });
+});
+
+// The person's switch only ever narrows: a row that cannot be read or holds an invalid value counts as
+// off, health and the API still answer, and one diagnostic names the fault with a correlation id.
+describe("an unreadable person setting", () => {
+  function corruptDeps(): { readonly handlerDeps: UiHandlerDeps; readonly records: unknown[] } {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const store = buildUiStoreOverDatabase(db);
+    db.exec("PRAGMA ignore_check_constraints = ON");
+    db.exec("INSERT INTO memory_person_setting (id, enabled) VALUES ('person', 7)");
+    const records: unknown[] = [];
+    return {
+      records,
+      handlerDeps: deps({
+        store,
+        diagnostics: {
+          record: (record): void => {
+            records.push(record);
+          },
+        },
+      }),
+    };
+  }
+
+  function throwingDeps(): { readonly handlerDeps: UiHandlerDeps; readonly records: unknown[] } {
+    const records: unknown[] = [];
+    const base = createInMemoryUiStore();
+    const store = {
+      ...base,
+      readMemoryPersonSetting: (): never => {
+        throw new Error("sqlite is unavailable");
+      },
+    };
+    return {
+      records,
+      handlerDeps: deps({
+        store,
+        diagnostics: {
+          record: (record): void => {
+            records.push(record);
+          },
+        },
+      }),
+    };
+  }
+
+  it.each([
+    ["a corrupt value", corruptDeps],
+    ["a read exception", throwingDeps],
+  ])("counts %s as off, reports it and keeps health and the API answering", async (_name, make) => {
+    const { handlerDeps, records } = make();
+    expect(memoryEnablement(handlerDeps)).toEqual({
+      operator: "on",
+      person: false,
+      personUnreadable: true,
+      effective: false,
+      decidedBy: "person",
+    });
+    expect(memoryEffectivelyEnabled(handlerDeps)).toBe(false);
+    const health = memoryEnablementHealth(handlerDeps);
+    expect(health).toEqual({
+      operator: "on",
+      person: "unreadable",
+      effective: "off",
+      decidedBy: "person",
+    });
+    expect(isMemoryEnablementHealth(health)).toBe(true);
+    expect(handleGetMemoryEnablement(context(), handlerDeps).status).toBe(200);
+    const route = API_ROUTES.find((candidate) => candidate.pattern === "/api/health");
+    const result = await route?.handler(context(), handlerDeps);
+    if (result === undefined || result === STREAMING) throw new TypeError("health response");
+    expect(result.status).toBe(200);
+    // One diagnostic however often it is read, carrying a correlation id and no error text.
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      operation: "memory.person-setting.read",
+      source: "memory-enablement.memoryPersonState",
+    });
+    expect((records[0] as { correlationId?: string }).correlationId?.length).toBeGreaterThan(0);
+    expect(JSON.stringify(records)).not.toContain("sqlite is unavailable");
+  });
+
+  it("is repaired by the person's next decision", async () => {
+    const { handlerDeps } = corruptDeps();
+    const result = await handlePutMemoryEnablement(
+      context(JSON.stringify({ enabled: true })),
+      handlerDeps,
+    );
+    expect(result.body).toMatchObject({ person: true, effective: true });
+    expect(memoryEnablement(handlerDeps)).not.toHaveProperty("personUnreadable");
+  });
+});
+
+// Fault injection for the `memory-switch` failure class: an unavailable Activity Log sink must never
+// change what a switch decides or turn a person's decision into a failure.
+describe("memory switch evidence with an unavailable Activity Log sink", () => {
+  function unavailableSink(): { readonly attempts: () => number } {
+    let attempts = 0;
+    setServerLogger(
+      createServerLogger({
+        sink: {
+          write: (): void => {
+            attempts += 1;
+            throw new Error("sink unavailable");
+          },
+        },
+        level: "info",
+      }),
+    );
+    return { attempts: () => attempts };
+  }
+
+  it("still resolves the operator switch at startup", () => {
+    const sink = unavailableSink();
+    expect(
+      resolveAndLogMemoryOperatorSwitch(
+        { KEIKO_MEMORY: "off" },
+        "corr-start",
+        processServerLogSink(),
+      ),
+    ).toBe("off");
+    expect(
+      resolveAndLogMemoryOperatorSwitch(
+        { KEIKO_MEMORY: "x" },
+        "corr-start",
+        processServerLogSink(),
+      ),
+    ).toBe("invalid");
+    expect(sink.attempts()).toBeGreaterThan(0);
+  });
+
+  it("still stores and applies the person's decision", async () => {
+    const sink = unavailableSink();
+    const handlerDeps = deps();
+    const off = await handlePutMemoryEnablement(
+      context(JSON.stringify({ enabled: false })),
+      handlerDeps,
+    );
+    expect(off).toMatchObject({ status: 200, body: { effective: false, decidedBy: "person" } });
+    expect(memoryEffectivelyEnabled(handlerDeps)).toBe(false);
+    expect(sink.attempts()).toBeGreaterThan(0);
   });
 });
 

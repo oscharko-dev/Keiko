@@ -12,7 +12,9 @@ import type {
   MemorySwitchDecider,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { MemoryEnablementHealth } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import { randomUUID } from "node:crypto";
 import type { UiHandlerDeps } from "./deps.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { logMemoryOperatorSwitchResolved } from "./memory-enablement-log.js";
 import type { ServerLogSink } from "./observability/index.js";
 import { errorBody } from "./route-error.js";
@@ -20,7 +22,10 @@ import type { RouteResult } from "./routes.js";
 
 export const KEIKO_MEMORY_ENV = "KEIKO_MEMORY";
 
-export type MemoryEnablementDeps = Pick<UiHandlerDeps, "memoryOperatorSwitch" | "store">;
+export type MemoryEnablementDeps = Pick<UiHandlerDeps, "memoryOperatorSwitch" | "store"> &
+  Partial<Pick<UiHandlerDeps, "diagnostics" | "redactor">>;
+
+export type MemoryPersonState = "on" | "off" | "unreadable";
 
 /**
  * The operator's central switch. Absent means on; `on` and `off` are read in any case; every other
@@ -50,9 +55,48 @@ function operatorState(deps: MemoryEnablementDeps): MemoryOperatorSwitchState {
   return deps.memoryOperatorSwitch ?? "on";
 }
 
-/** The person's own switch; a person who never decided has it on. */
-export function memoryPersonEnabled(deps: Pick<UiHandlerDeps, "store">): boolean {
-  return deps.store.readMemoryPersonSetting()?.enabled ?? true;
+// One diagnostic per store while its person setting stays unreadable, not one per Chat turn; a
+// good read re-arms it.
+const reportedUnreadable = new WeakSet();
+
+function reportUnreadable(deps: MemoryEnablementDeps, error: unknown): void {
+  if (deps.diagnostics === undefined || reportedUnreadable.has(deps.store)) return;
+  reportedUnreadable.add(deps.store);
+  emitServerDiagnostic(
+    deps.diagnostics,
+    serverDiagnosticFromError({
+      correlationId: randomUUID(),
+      operation: "memory.person-setting.read",
+      source: "memory-enablement.memoryPersonState",
+      error,
+      redact: (summary): string =>
+        deps.redactor === undefined ? summary : String(deps.redactor(summary)),
+    }),
+  );
+}
+
+/**
+ * The person's own switch. A person who never decided has it on. A row that cannot be read, or holds
+ * an invalid value, counts as off, the narrowing direction, and is reported once (#4214).
+ */
+export function memoryPersonState(deps: MemoryEnablementDeps): MemoryPersonState {
+  try {
+    const record = deps.store.readMemoryPersonSetting();
+    if (record?.invalid === true) {
+      reportUnreadable(deps, Object.assign(new Error("invalid"), { name: "InvalidPersonSetting" }));
+      return "unreadable";
+    }
+    reportedUnreadable.delete(deps.store);
+    return record?.enabled === false ? "off" : "on";
+  } catch (error) {
+    reportUnreadable(deps, error);
+    return "unreadable";
+  }
+}
+
+/** Whether the person's switch allows memory; unreadable counts as off. */
+export function memoryPersonEnabled(deps: MemoryEnablementDeps): boolean {
+  return memoryPersonState(deps) === "on";
 }
 
 function decider(
@@ -68,11 +112,13 @@ function decider(
 /** The three inputs, the effective state and who decided; `chat` only when the caller names it. */
 export function memoryEnablement(deps: MemoryEnablementDeps, chat?: boolean): MemoryEnablementWire {
   const operator = operatorState(deps);
-  const person = memoryPersonEnabled(deps);
+  const personState = memoryPersonState(deps);
+  const person = personState === "on";
   const decidedBy = decider(operator === "on", person, chat);
   return {
     operator,
     person,
+    ...(personState === "unreadable" ? { personUnreadable: true as const } : {}),
     ...(chat === undefined ? {} : { chat }),
     effective: decidedBy === "none",
     decidedBy,
@@ -88,6 +134,14 @@ export function memoryEffectivelyEnabled(deps: MemoryEnablementDeps): boolean {
 export function memoryOffDecider(deps: MemoryEnablementDeps): "operator" | "person" | undefined {
   if (operatorState(deps) !== "on") return "operator";
   return memoryPersonEnabled(deps) ? undefined : "person";
+}
+
+/** Why maintenance holds promotion back: memory is switched off by the operator or the person. */
+export type MemoryPromotionHeld = "memory-off";
+
+/** Promotion makes a record usable, so it waits while memory is off; deletions still run. */
+export function memoryPromotionHeld(deps: MemoryEnablementDeps): MemoryPromotionHeld | undefined {
+  return memoryEffectivelyEnabled(deps) ? undefined : "memory-off";
 }
 
 /** Whether this turn's own request and both central switches allow memory. */
@@ -124,7 +178,7 @@ export function memoryEnablementHealth(deps: MemoryEnablementDeps): MemoryEnable
   const wire = memoryEnablement(deps);
   return {
     operator: wire.operator,
-    person: wire.person ? "on" : "off",
+    person: wire.personUnreadable === true ? "unreadable" : wire.person ? "on" : "off",
     effective: wire.effective ? "on" : "off",
     decidedBy:
       wire.decidedBy === "operator" || wire.decidedBy === "person" ? wire.decidedBy : "none",

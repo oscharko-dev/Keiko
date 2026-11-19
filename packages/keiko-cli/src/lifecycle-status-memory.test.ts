@@ -95,8 +95,21 @@ describe("keiko status reports whether memory is on", () => {
     expect(out).toContain("Memory: off (switched off by the person).");
   });
 
+  it("says an unreadable person setting keeps memory off", async () => {
+    const out = await status({
+      operator: "on",
+      person: "unreadable",
+      effective: "off",
+      decidedBy: "person",
+    });
+    expect(out).toContain(
+      "Memory: off (the person's memory setting could not be read, so memory stays off).",
+    );
+  });
+
   it.each([
     undefined,
+    { operator: "on", person: "unreadable", effective: "on", decidedBy: "none" },
     "on",
     {},
     { operator: "on", person: "on", effective: "on" },

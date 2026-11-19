@@ -1783,6 +1783,9 @@ function memoryStatusLine(health: HealthProbeResult): string {
   const memory = health.memoryEnablement;
   if (memory === undefined) return "";
   if (memory.effective === "on") return "Memory: on.\n";
+  if (memory.person === "unreadable") {
+    return "Memory: off (the person's memory setting could not be read, so memory stays off).\n";
+  }
   if (memory.decidedBy === "person") return "Memory: off (switched off by the person).\n";
   return memory.operator === "invalid"
     ? "Memory: off (KEIKO_MEMORY has an unrecognized value, so memory stays off).\n"

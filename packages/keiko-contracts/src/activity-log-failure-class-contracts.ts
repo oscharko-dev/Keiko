@@ -8371,7 +8371,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProofOperations: ["memory.maintenance.candidates.selected"],
     requiredReplayProofIds: [],
     requiredResourceOperations: ["memory.maintenance.candidates.selected"],
-    requiredEvidenceClasses: ["completeness-state", "count", "loss-state"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
     requiredFrameOperations: [],
     requiredCauseOperations: [],
   },

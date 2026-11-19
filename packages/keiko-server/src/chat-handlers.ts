@@ -120,6 +120,7 @@ import {
   maybeRunAutoMaintenance,
   memoryMaintenanceAuditSink,
   memorySemanticizationMultipliers,
+  promotionHeldOption,
   resolveMaintenanceAutonomyMode,
   resolveMemoryRetentionPolicy,
   type AutoMaintenanceState,
@@ -1434,6 +1435,7 @@ export function maybeRunChatAutoMaintenance(
     enabled: true,
     correlationId,
     autonomyMode: resolveMaintenanceAutonomyMode(deps, correlationId),
+    ...promotionHeldOption(deps),
     ...(multipliers !== undefined ? { decayHalfLifeMultiplierByType: multipliers } : {}),
     ...(retentionPolicy !== undefined ? { retentionPolicy } : {}),
     onFailure: (error): void => {
@@ -1963,12 +1965,11 @@ function rememberRefusedWhileOff(
 // Nothing is stored; the closed outcome tells the Chat why, and the Activity Log records it.
 function rememberRefusedWhileOffActions(
   request: SendDesktopChatRequest,
-  deps: UiHandlerDeps,
-  context: ConversationMemoryRuntimeContext,
+  outcomes: readonly CaptureOutcome[],
+  decidedBy: "operator" | "person",
   correlationId: string,
 ): readonly ConversationMemoryActionWire[] {
-  const decidedBy = rememberRefusedWhileOff(deps, request, context);
-  if (decidedBy === undefined) return [];
+  if (!outcomes.some((outcome) => asksToRemember(outcome))) return [];
   logMemoryRememberRefusedOff(
     { decidedBy, surface: request.memory?.surface ?? "desktop" },
     correlationId,
@@ -1976,6 +1977,15 @@ function rememberRefusedWhileOffActions(
   return [
     { kind: "rejected", reason: MEMORY_OFF_REJECTION_REASON[decidedBy], explicitStatement: true },
   ];
+}
+
+// While memory is off only a person's forget acts: forgetting is a deletion right in every state
+// (ADR-0146 D4b). Remember, capture and learning are refused (#4214).
+function forgetOutcomesOnly(outcomes: readonly CaptureOutcome[]): readonly CaptureOutcome[] {
+  return outcomes.filter(
+    (outcome) =>
+      outcome.kind === "forget" || (outcome.kind === "rejected" && outcome.statement === "forget"),
+  );
 }
 
 // What the answer is told about a person's own "remember" that was not kept, before it is written.
@@ -2002,28 +2012,29 @@ function rememberRefusalNotice(
   return isRouteResult(context) ? undefined : rememberRefusalNoticeIn(deps, request, context);
 }
 
-function captureMemoryActions(
+async function captureMemoryActions(
   request: SendDesktopChatRequest,
   deps: UiHandlerDeps,
   context: ConversationMemoryRuntimeContext,
   correlationId: string,
 ): Promise<readonly ConversationMemoryActionWire[]> {
   if (request.memory === undefined || !request.memory.enabled || deps.memoryVault === undefined) {
-    return Promise.resolve([]);
-  }
-  if (!memoryEffectivelyEnabled(deps)) {
-    return Promise.resolve(rememberRefusedWhileOffActions(request, deps, context, correlationId));
+    return [];
   }
   const previousMessage = previousUserMessageReader(deps, request.content, context.conversationId);
   const outcomes = turnCaptureOutcomes(request, deps.memoryVault, deps, context, previousMessage);
   recordForgetNotStored(request.content, outcomes, correlationId);
-  const mode = resolveMemoryCaptureAutonomyMode(deps, request.memory.mode);
-  const surface = request.memory.surface ?? "desktop";
-  return captureActionsFromOutcomes(
-    outcomes,
+  const decidedBy = memoryOffDecider(deps);
+  const refusal =
+    decidedBy === undefined
+      ? []
+      : rememberRefusedWhileOffActions(request, outcomes, decidedBy, correlationId);
+  const acting = decidedBy === undefined ? outcomes : forgetOutcomesOnly(outcomes);
+  const actions = await captureActionsFromOutcomes(
+    acting,
     deps,
-    mode,
-    surface,
+    resolveMemoryCaptureAutonomyMode(deps, request.memory.mode),
+    request.memory.surface ?? "desktop",
     request.clientTurnId !== undefined,
     {
       scopes: conversationMemoryScopes(context),
@@ -2031,6 +2042,7 @@ function captureMemoryActions(
       correlationId,
     },
   );
+  return [...refusal, ...actions];
 }
 
 export async function collectMemoryActions(
@@ -4476,7 +4488,7 @@ function canonicalMessageMemoryActions(
   );
   recordForgetNotStored(message.content, outcomes, correlationId);
   return captureActionsFromOutcomes(
-    outcomes,
+    memoryEffectivelyEnabled(deps) ? outcomes : forgetOutcomesOnly(outcomes),
     deps,
     resolveMemoryCaptureAutonomyMode(deps, request.memory?.mode),
     request.memory?.surface ?? "desktop",
@@ -4492,7 +4504,7 @@ function collectCanonicalTurnLocalMemoryActions(
   correlationId: string,
 ): Promise<readonly ConversationMemoryActionWire[]> {
   const vault = deps.memoryVault;
-  if (context === undefined || !memoryTurnEnabled(deps, request.memory) || vault === undefined) {
+  if (context === undefined || request.memory?.enabled !== true || vault === undefined) {
     return Promise.resolve([]);
   }
   return request.messages.reduce<Promise<ConversationMemoryActionWire[]>>(

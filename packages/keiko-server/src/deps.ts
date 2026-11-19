@@ -5477,6 +5477,7 @@ function createUiCodingRuntimeProjectMemory(
       memoryEffectivelyEnabled({
         memoryOperatorSwitch: args.memoryOperatorSwitch,
         store: args.bundle.uiStore,
+        diagnostics: args.options.diagnostics,
       }),
   });
 }

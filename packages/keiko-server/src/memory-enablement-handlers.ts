@@ -54,7 +54,7 @@ export async function handlePutMemoryEnablement(
     const correlationId = correlationIdOrUnknown(ctx.correlationId);
     logMemoryPersonSwitchChanged({ previous, current: parsed.enabled }, correlationId);
     // Turns marked while memory was on are consumed now, never learned if the switch comes back on.
-    if (!parsed.enabled) void memoryLearningRuntime(deps).memoryTurnedOff(correlationId);
+    if (!parsed.enabled) memoryLearningRuntime(deps).memoryTurnedOff(correlationId);
   }
   return { status: 200, body: memoryEnablement(deps) };
 }

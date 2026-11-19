@@ -38492,6 +38492,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      promotionHeld: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["memory-off"],
+      },
     },
     causal: "correlation",
     lifecycle: "state",

@@ -85,6 +85,8 @@ export { CHAT_GIT_CHANGE_DESCRIPTION_STATUSES } from "@oscharko-dev/keiko-contra
 /** The person's own memory switch (#4214). Absent in the store means the person never decided. */
 export interface MemoryPersonSettingRecord {
   readonly enabled: boolean;
+  /** The stored value was neither 0 nor 1; `enabled` is false so the narrowing direction holds. */
+  readonly invalid?: true;
 }
 
 export interface MemoryAutonomyPolicyRecord {

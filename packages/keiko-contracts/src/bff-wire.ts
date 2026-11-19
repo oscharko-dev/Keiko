@@ -1216,6 +1216,8 @@ export function isMemorySwitchDecider(value: unknown): value is MemorySwitchDeci
 export interface MemoryEnablementWire {
   readonly operator: MemoryOperatorSwitchState;
   readonly person: boolean;
+  /** True when the person's setting could not be read; `person` is then false (fail closed). */
+  readonly personUnreadable?: true;
   /** The Chat's own opt-out, present only when the caller named it. */
   readonly chat?: boolean | undefined;
   readonly effective: boolean;

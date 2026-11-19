@@ -37,7 +37,11 @@ import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
+import { Readable } from "node:stream";
+import { runSerializedChatTurn } from "./chat-turn-serializer.js";
+import { handlePutMemoryEnablement } from "./memory-enablement-handlers.js";
 import { disposeMemoryLearningRuntime, memoryLearningRuntime } from "./memory-learning.js";
+import type { RouteContext } from "./routes.js";
 import { captureSalientFromTurn, learnStoredTurn } from "./memory-salience.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
@@ -326,6 +330,89 @@ describe("capture (explicit remember) and its refusal", () => {
   });
 });
 
+// Forgetting is a deletion right and acts in every state (ADR-0146 D4b); only remember, capture and
+// learning are refused while memory is off.
+describe("an explicit forget with the memory switches off", () => {
+  function forgetFixture(): {
+    readonly fx: Fixture;
+    readonly context: ConversationMemoryRuntimeContext;
+    readonly statement: string;
+  } {
+    const fx = fixture();
+    const chat = chatOf(fx);
+    const context = { ...fx.context, conversationId: chat.chatId as ConversationId };
+    const turn = writeTurn(fx, chat, "I use Vim.");
+    return { fx, context, statement: turn.userId };
+  }
+
+  function sourceFact(context: ConversationMemoryRuntimeContext, messageId: string): MemoryRecord {
+    return {
+      schemaVersion: "1",
+      id: "switch-source-fact" as MemoryRecord["id"],
+      type: "semantic-fact",
+      status: "accepted",
+      scope: { kind: "user", userId: context.userId },
+      body: "I use Vim.",
+      payload: { kind: "string-list", items: ["I use Vim."] },
+      provenance: {
+        sourceKind: "system-default",
+        sourceConversationId: context.conversationId,
+        sourceMessageIds: [messageId],
+        evidenceSpan: "I use Vim.",
+        capturedAt: 100,
+        confidence: 0.9,
+        sensitivity: "public",
+      },
+      validity: { validFrom: 100 },
+      createdAt: 100,
+      updatedAt: 100,
+      tags: [],
+      pinned: false,
+    };
+  }
+
+  it.each(OFF_CASES)("forgets a stored fact and writes its tombstone when $name", async (off) => {
+    const { fx, context, statement } = forgetFixture();
+    const fact = sourceFact(context, statement);
+    fx.vault.insertMemory(fact);
+    const actions = await collectMemoryActions(
+      off.apply(fx.deps),
+      request("Please forget that."),
+      context,
+    );
+    expect(actions).toEqual([
+      { kind: "forget", memoryId: fact.id, requiresConfirmation: false, forgotten: true },
+    ]);
+    expect(fx.vault.getMemory(fact.id)).toBeUndefined();
+    expect(fx.vault.listTombstonesByScope(fact.scope)).toHaveLength(1);
+  });
+
+  it.each(OFF_CASES)(
+    "records a tombstone for a statement not yet learned when $name",
+    async (off) => {
+      const { fx, context } = forgetFixture();
+      const actions = await collectMemoryActions(
+        off.apply(fx.deps),
+        request("Please forget that."),
+        context,
+      );
+      expect(actions).toEqual([
+        expect.objectContaining({ kind: "forget", forgotten: true, requiresConfirmation: false }),
+      ]);
+      expect(fx.vault.listTombstonesByScope({ kind: "user", userId: context.userId })).toHaveLength(
+        1,
+      );
+    },
+  );
+
+  it.each(OFF_CASES)("still refuses a remember in the same state when $name", async (off) => {
+    const { fx, context } = forgetFixture();
+    const actions = await collectMemoryActions(off.apply(fx.deps), request(REMEMBER), context);
+    expect(actions).toEqual([{ kind: "rejected", reason: off.reason, explicitStatement: true }]);
+    expect(stored({ ...fx, context })).toEqual([]);
+  });
+});
+
 describe("learning from natural conversation", () => {
   it("learns a stated fact while both switches allow it (control)", async () => {
     const fx = fixture();
@@ -494,8 +581,23 @@ describe("background learning passes", () => {
     },
   );
 
-  it("consumes the marks as soon as the person switches memory off", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  // The PUT consumes the marks itself, synchronously, with no model call and without waiting for a
+  // pass: not while a pass runs, not while Chat work is in flight, not across a quick off-on flip.
+  async function putEnabled(fx: Fixture, enabled: boolean): Promise<void> {
+    const result = await handlePutMemoryEnablement(
+      {
+        correlationId: "corr-flip",
+        req: Readable.from([Buffer.from(JSON.stringify({ enabled }))]) as RouteContext["req"],
+        res: {} as RouteContext["res"],
+        params: {},
+        url: new URL("http://127.0.0.1/api/memory/enablement"),
+      },
+      fx.deps,
+    );
+    expect(result.status).toBe(200);
+  }
+
+  it("consumes the marks synchronously when the person switches memory off", async () => {
     const fx = fixture();
     const chat = chatOf(fx);
     const turn = writeTurn(fx, chat, "Ich bevorzuge Tabellen");
@@ -503,9 +605,45 @@ describe("background learning passes", () => {
       { messageId: turn.userId, surface: "desktop" },
       turn.assistantId,
     );
-    fx.deps.store.writeMemoryPersonSetting(false);
-    await memoryLearningRuntime(fx.deps).memoryTurnedOff("corr-off");
+    await putEnabled(fx, false);
     expect(fx.deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
     expect(fx.model.calls()).toBe(0);
+  });
+
+  it("consumes the marks even while Chat work is in flight", async () => {
+    const fx = fixture();
+    const chat = chatOf(fx);
+    const turn = writeTurn(fx, chat, "Ich bevorzuge Tabellen");
+    memoryLearningRuntime(fx.deps).noteTurn(
+      { messageId: turn.userId, surface: "desktop" },
+      turn.assistantId,
+    );
+    await runSerializedChatTurn(fx.deps, chat.chatId, new AbortController().signal, async () => {
+      await putEnabled(fx, false);
+      expect(fx.deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+    });
+    expect(fx.model.calls()).toBe(0);
+  });
+
+  it("never learns turns marked before a quick off-on flip", async () => {
+    const fx = fixture();
+    const chat = chatOf(fx);
+    const turn = writeTurn(fx, chat, "Ich bevorzuge Tabellen");
+    memoryLearningRuntime(fx.deps).noteTurn(
+      { messageId: turn.userId, surface: "desktop" },
+      turn.assistantId,
+    );
+    await putEnabled(fx, false);
+    await putEnabled(fx, true);
+    await memoryLearningRuntime(fx.deps).runPass("startup", undefined);
+    expect(fx.model.calls()).toBe(0);
+    expect(stored(fx)).toEqual([]);
+    // A turn written after the flip is learned as usual.
+    const next = writeTurn(fx, chat, "Ich bevorzuge Listen");
+    memoryLearningRuntime(fx.deps).noteTurn(
+      { messageId: next.userId, surface: "desktop" },
+      next.assistantId,
+    );
+    expect(pendingMarks(fx, chat)).toEqual(["desktop"]);
   });
 });

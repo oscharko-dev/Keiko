@@ -2904,7 +2904,7 @@ export function isMemoryReadinessSnapshot(value: unknown): value is MemoryReadin
  */
 export interface MemoryEnablementHealth {
   readonly operator: "on" | "off" | "invalid";
-  readonly person: "on" | "off";
+  readonly person: "on" | "off" | "unreadable";
   readonly effective: "on" | "off";
   readonly decidedBy: "operator" | "person" | "none";
 }
@@ -2913,17 +2913,24 @@ function isOnOff(candidate: unknown): boolean {
   return candidate === "on" || candidate === "off";
 }
 
+function isPersonState(candidate: unknown): boolean {
+  return isOnOff(candidate) || candidate === "unreadable";
+}
+
 // The result must be what the inputs say: the operator first, then the person.
 function memoryDecidedBy(operator: unknown, person: unknown): "operator" | "person" | "none" {
   if (operator !== "on") return "operator";
-  return person === "off" ? "person" : "none";
+  return person === "on" ? "none" : "person";
 }
 
 export function isMemoryEnablementHealth(value: unknown): value is MemoryEnablementHealth {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const health = value as Record<string, unknown>;
   if (Object.keys(health).length !== 4) return false;
-  if (!(health.operator === "invalid" || isOnOff(health.operator)) || !isOnOff(health.person)) {
+  if (
+    !(health.operator === "invalid" || isOnOff(health.operator)) ||
+    !isPersonState(health.person)
+  ) {
     return false;
   }
   const expected = memoryDecidedBy(health.operator, health.person);

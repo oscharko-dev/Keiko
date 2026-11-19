@@ -58,6 +58,7 @@ import {
   memoryUnattendedAcceptanceAllowed,
   resolveMemoryMaintenanceAutonomyMode,
 } from "./memory-capture-policy.js";
+import { memoryPromotionHeld, type MemoryPromotionHeld } from "./memory-enablement.js";
 import {
   applyMemoryRetention,
   type MemoryRetentionDecision,
@@ -75,6 +76,13 @@ const MEMORY_MAINTENANCE_CANDIDATES_SELECTED_OPERATION = defineActivityLogOperat
     promotionCandidateCount: { type: "integer", dataClass: "count", required: true },
     promotionSkippedCount: { type: "integer", dataClass: "count", required: false },
     consolidationCandidateCount: { type: "integer", dataClass: "count", required: true },
+    // Present only when promotion was held back because memory is switched off (#4214).
+    promotionHeld: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["memory-off"],
+    },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -89,12 +97,18 @@ function logMaintenanceCandidateSelection(
   promotionCandidateCount: number,
   consolidationCandidateCount: number,
   promotionSkippedCount: number,
+  promotionHeld?: MemoryPromotionHeld,
 ): void {
   getServerLogger().debug(() =>
     activityLogEvent(
       MEMORY_MAINTENANCE_CANDIDATES_SELECTED_OPERATION,
       { correlationId },
-      { promotionCandidateCount, consolidationCandidateCount, promotionSkippedCount },
+      {
+        promotionCandidateCount,
+        consolidationCandidateCount,
+        promotionSkippedCount,
+        ...(promotionHeld === undefined ? {} : { promotionHeld }),
+      },
     ),
   );
 }
@@ -459,6 +473,10 @@ export interface RunMaintenanceOptions {
   // fail-open default `resolveMaintenanceAutonomyMode`/`reportRetentionPolicyFailure` already use,
   // so an existing caller that supplies no id keeps compiling and logging unchanged.
   readonly correlationId?: string;
+  // Promotion is held back while the operator's or the person's memory switch is off, so a legacy
+  // `proposed` record cannot become usable once memory is on again (#4214). Archive, expire, forget
+  // and purge are deletions and still run.
+  readonly promotionHeld?: MemoryPromotionHeld;
 }
 
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -542,6 +560,12 @@ function runPromotionPhase(
 // Split out of `runMemoryMaintenance` solely to keep that function's cyclomatic complexity at the
 // AGENTS.md ceiling: the `??` fallback here is one branch this pass's own control flow does not
 // need to carry.
+function promotionRuns(options: RunMaintenanceOptions | undefined): boolean {
+  return (
+    options?.promotionHeld === undefined && memoryUnattendedAcceptanceAllowed(options?.autonomyMode)
+  );
+}
+
 function resolveRunCorrelationId(options: RunMaintenanceOptions | undefined): string {
   return options?.correlationId ?? randomUUID();
 }
@@ -567,7 +591,7 @@ export function runMemoryMaintenance(
   // promotion is unattended ACCEPTANCE, so it runs only where the resolved autonomy mode admits it.
   // In "Ask for approval" the pass still archives, expires and forgets — none of those accept
   // anything on the human's behalf — but nothing is promoted (0.3.0 audit P0, #2802).
-  const promotion = memoryUnattendedAcceptanceAllowed(options?.autonomyMode)
+  const promotion = promotionRuns(options)
     ? runPromotionPhase(vault, auditSink, nowMs, planPolicy, counts, scopes)
     : { candidateCount: 0, skippedCount: 0 };
   // Phase 2 — consolidate live reviewable records: link safe near-duplicate metadata and surface
@@ -582,6 +606,7 @@ export function runMemoryMaintenance(
     promotion.candidateCount,
     reviewable.length,
     promotion.skippedCount,
+    options?.promotionHeld,
   );
   runConsolidationPass(vault, nowMs, reviewable, counts, correlationId);
   // Phase 3 — archive / forget on the post-consolidation snapshot. The access stats feed the
@@ -643,6 +668,7 @@ export interface MaybeRunAutoMaintenanceOptions {
   // keeps the flat single half-life. Resolve from the env via `memorySemanticizationMultipliers`.
   readonly decayHalfLifeMultiplierByType?: Partial<Record<MemoryType, number>>;
   readonly retentionPolicy?: MemoryRetentionPolicy;
+  readonly promotionHeld?: MemoryPromotionHeld;
   readonly onFailure?: ((error: unknown) => void) | undefined;
   // Forwarded verbatim to the pass as its activity-log correlationId (see `RunMaintenanceOptions`).
   // Absent mints a fresh one inside `runMemoryMaintenance`, so an existing caller keeps compiling
@@ -679,6 +705,7 @@ export function maybeRunAutoMaintenance(
       nowMs: options.nowMs,
       ...(options.correlationId !== undefined ? { correlationId: options.correlationId } : {}),
       ...(options.autonomyMode !== undefined ? { autonomyMode: options.autonomyMode } : {}),
+      ...(options.promotionHeld !== undefined ? { promotionHeld: options.promotionHeld } : {}),
       ...(options.decayHalfLifeMultiplierByType !== undefined
         ? { decayHalfLifeMultiplierByType: options.decayHalfLifeMultiplierByType }
         : {}),
@@ -789,6 +816,13 @@ function manualRetentionPolicy(
   }
 }
 
+export function promotionHeldOption(deps: UiHandlerDeps): {
+  readonly promotionHeld?: MemoryPromotionHeld;
+} {
+  const promotionHeld = memoryPromotionHeld(deps);
+  return promotionHeld === undefined ? {} : { promotionHeld };
+}
+
 export function handleRunMaintenance(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   const vault = resolveVault(deps);
   if (isRouteResult(vault)) return vault;
@@ -803,6 +837,7 @@ export function handleRunMaintenance(ctx: RouteContext, deps: UiHandlerDeps): Ro
     const counts = runMemoryMaintenance(vault, memoryMaintenanceAuditSink(deps), {
       correlationId,
       autonomyMode: resolveMaintenanceAutonomyMode(deps, correlationId),
+      ...promotionHeldOption(deps),
       ...(multipliers !== undefined ? { decayHalfLifeMultiplierByType: multipliers } : {}),
       ...(retentionPolicy !== undefined ? { retentionPolicy } : {}),
     });

@@ -197,6 +197,72 @@ describe("handleRunMaintenance", () => {
     expect(vault.getMemory(mid("m"))?.status).toBe("accepted");
   });
 
+  // #4214: promotion makes a legacy proposal usable, so it waits while memory is off; deletions
+  // (here expiry) still run, and the held promotion is a closed value on the selection line.
+  describe.each([
+    ["operator off", { memoryOperatorSwitch: "off" as const }, false],
+    ["operator invalid", { memoryOperatorSwitch: "invalid" as const }, false],
+    ["person off", {}, true],
+  ])("with the memory switches off: %s", (_name, extra, personOff) => {
+    function seed(vault: MemoryVaultStore): void {
+      insert(vault, { id: "held", status: "proposed", sensitivity: "public", confidence: 0.6 });
+      insert(vault, {
+        id: "stale",
+        status: "accepted",
+        sensitivity: "public",
+        createdAt: 1_000,
+        validUntil: 2_000,
+      });
+    }
+
+    function offDeps(vault: MemoryVaultStore): UiHandlerDeps {
+      const deps = { ...makeUnattendedDeps(vault), ...extra };
+      if (personOff) deps.store.writeMemoryPersonSetting(false);
+      return deps;
+    }
+
+    it("promotes nothing through POST /api/memory/maintenance but still archives", () => {
+      const vault = makeVault();
+      seed(vault);
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "debug" }));
+      let result: RouteResult;
+      try {
+        result = handleRunMaintenance(makeCtx(), offDeps(vault));
+      } finally {
+        resetServerLogger();
+      }
+      expect(result.status).toBe(200);
+      expect(counts(result).promoted).toBe(0);
+      expect(vault.getMemory(mid("held"))?.status).toBe("proposed");
+      expect(counts(result).archived).toBe(1);
+      const selection = sink.events.find(
+        (event) => event.op === "memory.maintenance.candidates.selected",
+      );
+      if (selection === undefined) throw new TypeError("Missing maintenance selection");
+      expect(
+        expectActivityLogProof(
+          "memory.maintenance.candidates.selected.line",
+          formatActivityLogProofLine(selection),
+        ),
+      ).toMatchObject({ promotionHeld: "memory-off" });
+    });
+
+    it("promotes nothing in the chat's opportunistic pass", () => {
+      const vault = makeVault();
+      seed(vault);
+      maybeRunChatAutoMaintenance(offDeps(vault), vault, {}, Date.now());
+      expect(vault.getMemory(mid("held"))?.status).toBe("proposed");
+    });
+  });
+
+  it("promotes in the chat's opportunistic pass while memory is on (control)", () => {
+    const vault = makeVault();
+    insert(vault, { id: "held", status: "proposed", sensitivity: "public", confidence: 0.6 });
+    maybeRunChatAutoMaintenance(makeUnattendedDeps(vault), vault, {}, Date.now());
+    expect(vault.getMemory(mid("held"))?.status).toBe("accepted");
+  });
+
   it.each(["unchanged", "unrelated", "confidential", "accepted", "body", "deleted"] as const)(
     "checks promotion eligibility at commit after a same-millisecond %s update",
     (change) => {

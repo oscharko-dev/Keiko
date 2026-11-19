@@ -218,13 +218,50 @@ export class MemoryLearningRuntime {
   }
 
   /**
-   * The person switched memory off (#4214). A pass runs now, and while memory is off it only
-   * replays pending forgets and consumes the marks of turns written while memory was on, so they are
-   * never learned later if memory comes back on. It calls no model.
+   * The person switched memory off (#4214). Synchronously, with no model call: a running pass is
+   * cancelled, pending forgets are replayed, and the marks of turns written while memory was on are
+   * consumed, so they are never learned if memory comes back on. Nothing waits for a pass to start.
    */
-  async memoryTurnedOff(correlationId: string): Promise<void> {
+  memoryTurnedOff(correlationId: string): void {
     this.cancelRunning();
-    await this.runPass("continuation", correlationId);
+    const store = this.deps.store.memoryLearning;
+    if (store === undefined || this.disposed) return;
+    let after: PendingLearningChat | undefined;
+    for (;;) {
+      const waiting = store.listPendingChats(MAX_CHATS_PER_PASS + 1, after);
+      for (const { chatId } of waiting.slice(0, MAX_CHATS_PER_PASS)) {
+        this.consumeChatMarks(store, chatId, correlationId);
+      }
+      if (waiting.length <= MAX_CHATS_PER_PASS) return;
+      after = waiting.at(MAX_CHATS_PER_PASS - 1);
+    }
+  }
+
+  // Moves a Chat's learned position past everything pending, replaying each pending forget first. A
+  // forget that cannot be committed leaves the rest of the Chat pending for a later pass.
+  private consumeChatMarks(
+    store: ChatMemoryLearningStore,
+    chatId: string,
+    correlationId: string,
+  ): void {
+    const chat = this.deps.store.findChatById(chatId);
+    if (chat === undefined) return;
+    const context = memoryContextOfChat(chat);
+    for (;;) {
+      const rows = store.listPending(chatId, PENDING_PAGE);
+      const last = rows.at(-1);
+      if (last === undefined) return;
+      const failed = rows.some(
+        (row) =>
+          row.role === "user" &&
+          row.mark !== undefined &&
+          replayPendingForget(this.deps, { statement: row, context, correlationId })?.failed ===
+            true,
+      );
+      if (failed) return;
+      store.advance(chatId, last.position);
+      if (rows.length < PENDING_PAGE) return;
+    }
   }
 
   /**
