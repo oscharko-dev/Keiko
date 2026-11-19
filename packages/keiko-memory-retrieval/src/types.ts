@@ -106,6 +106,11 @@ export const DEFAULT_BUDGET_TOKENS = 1500;
 export const DEFAULT_MAX_INCLUDED = 12;
 export const DEFAULT_STALE_CONFIDENCE_THRESHOLD = 0.3;
 export const DEFAULT_SEMANTIC_MIN_SCORE = 0.3;
+// "Says the same" for recall. Deliberately above the capture-time semantic dedup default of 0.95
+// (keiko-server memory-embedding.ts): two facts that differ only in a value ("room Willow" / "room
+// Birch") sit at about 0.96 and are both needed by a question about them, so only a clear paraphrase
+// may be deferred. The server passes the embedding model's calibrated threshold when one is set.
+export const DEFAULT_NEAR_DUPLICATE_COSINE = 0.98;
 export const DEFAULT_LIST_BY_SCOPE_MAX_RESULTS = 500;
 
 // Signal-fusion strategy (#204, O-F2). "weighted-sum" (default) blends normalized subscores by
@@ -150,11 +155,12 @@ export interface MemoryRetrievalRequest {
   // Source-authority importance weight (#204, O-F5). Defaults to a small positive authority signal
   // so explicit user instructions win equal-score ties against passive inferred memories.
   readonly importanceWeight?: number;
-  // Per-memory embedding vectors for MMR diversity re-ordering at selection time (#204, O-F3). When
-  // absent, selection stays the pure greedy-by-rank behaviour (byte-identical). mmrLambda balances
-  // relevance vs novelty (1 = pure relevance / inert, lower = more diverse); defaults to 0.7.
+  // Per-memory embedding vectors for the near-duplicate guard at selection time (#204, O-F3). When
+  // absent, selection stays the pure greedy-by-rank behaviour (byte-identical). A candidate whose
+  // embedding is at or above `nearDuplicateCosine` to an earlier kept candidate is moved behind all
+  // others; defaults to DEFAULT_NEAR_DUPLICATE_COSINE. Must be in (0, 1].
   readonly embeddingById?: ReadonlyMap<MemoryId, Float32Array>;
-  readonly mmrLambda?: number;
+  readonly nearDuplicateCosine?: number;
   // Signal-fusion strategy (#204, O-F2). Defaults to "weighted-sum" (byte-identical legacy ranking);
   // "rrf" opts into rank-based Reciprocal Rank Fusion.
   readonly fusion?: RankingFusionMode;
@@ -244,6 +250,9 @@ export interface MemoryRetrievalResult {
   readonly included: readonly IncludedMemory[];
   readonly omitted: readonly OmittedMemory[];
   readonly budget: MemoryBudget;
+  // How many candidates the near-duplicate guard moved behind all others. Present only when the
+  // request supplied embeddings (0 = the guard ran and deferred nothing).
+  readonly nearDuplicateDeferredCount?: number;
   readonly request: MemoryRetrievalRequest;
 }
 

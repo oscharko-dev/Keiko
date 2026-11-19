@@ -292,7 +292,9 @@ conditions into an empty successful result that suppresses candidates.
 > [ADR-0164](ADR-0164-one-bounded-in-memory-usearch-hnsw-runtime.md) D1.** `candidateIds` is the
 > tighten-only port shape anticipated above. Memory passes its already selected, authorized,
 > decrypted candidate IDs through the same service; its vault ownership, signal fusion, weights,
-> MMR, and final ranking remain unchanged. Repository search is now durable-pod-only and the
+> diversity stage, and final ranking remain unchanged. (The diversity stage was Maximal Marginal
+> Relevance then; #4228 replaced it by a bounded near-duplicate guard that defers only a candidate
+> saying the same as an earlier kept one, so this sentence no longer describes MMR.) Repository search is now durable-pod-only and the
 > retired per-request whole-file embedding/cache path has been deleted.
 
 ### D4 — One server reranker facade absorbs orchestration without moving consumer ports

@@ -628,7 +628,6 @@ export const RELATED_LINK_COSINE_THRESHOLD = 0.82;
 export interface MemoryEmbeddingCalibration {
   readonly semanticDedupThreshold?: number;
   readonly relatedLinkThreshold?: number;
-  readonly mmrLambda?: number;
 }
 
 interface EmbeddingCalibrationIdentity {
@@ -647,11 +646,9 @@ function parseCalibrationEntry(value: unknown): MemoryEmbeddingCalibration | und
   const out: {
     semanticDedupThreshold?: number;
     relatedLinkThreshold?: number;
-    mmrLambda?: number;
   } = {};
   if (isUnit(raw.semanticDedupThreshold)) out.semanticDedupThreshold = raw.semanticDedupThreshold;
   if (isUnit(raw.relatedLinkThreshold)) out.relatedLinkThreshold = raw.relatedLinkThreshold;
-  if (isUnit(raw.mmrLambda)) out.mmrLambda = raw.mmrLambda;
   return Object.keys(out).length === 0 ? undefined : out;
 }
 

@@ -524,11 +524,13 @@ export function conversationFusionMode(deps: UiHandlerDeps): RankingFusionMode {
 export interface ConversationRetrievalSignals {
   readonly semanticById?: ReadonlyMap<MemoryId, number> | undefined;
   readonly strengthById: ReadonlyMap<MemoryId, number>;
-  // Raw candidate vectors for MMR diversity (#204, O-F3). Built from the SAME getEmbeddings call as
-  // semanticById (no extra IO, no egress — local vectors), so MMR works even when the query itself is
-  // not egress-safe. Empty when the vault has no embeddings.
+  // Raw candidate vectors for the near-duplicate guard (#204, O-F3). Built from the SAME
+  // getEmbeddings call as semanticById (no extra IO, no egress — local vectors), so the guard works
+  // even when the query itself is not egress-safe. Empty when the vault has no embeddings.
   readonly embeddingById: ReadonlyMap<MemoryId, Float32Array>;
-  readonly mmrLambda?: number;
+  // The embedding model's calibrated "says the same" cosine (the capture-time semantic dedup
+  // threshold), so capture and recall share one notion of a duplicate. Absent: retrieval's default.
+  readonly nearDuplicateCosine?: number;
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -539,7 +541,17 @@ function throwIfAborted(signal?: AbortSignal): void {
 
 interface EmbeddingSignals {
   readonly embeddingById: ReadonlyMap<MemoryId, Float32Array>;
-  readonly mmrLambda?: number;
+  readonly nearDuplicateCosine?: number;
+}
+
+// A calibrated threshold of 0 would call every embedded candidate a repeat; retrieval refuses it, so
+// it is treated as not configured here and the retrieval default applies.
+function calibratedNearDuplicateCosine(
+  deps: UiHandlerDeps,
+  row: MemoryEmbeddingRow,
+): number | undefined {
+  const threshold = memoryEmbeddingCalibrationFor(deps.env, row).semanticDedupThreshold;
+  return threshold !== undefined && threshold > 0 ? threshold : undefined;
 }
 
 function collectEmbeddingSignals(
@@ -548,15 +560,15 @@ function collectEmbeddingSignals(
   signal?: AbortSignal,
 ): EmbeddingSignals {
   const embeddingById = new Map<MemoryId, Float32Array>();
-  let mmrLambda: number | undefined;
+  let nearDuplicateCosine: number | undefined;
   for (const [id, row] of embeddings) {
     throwIfAborted(signal);
     embeddingById.set(id, row.vector);
-    mmrLambda ??= memoryEmbeddingCalibrationFor(deps.env, row).mmrLambda;
+    nearDuplicateCosine ??= calibratedNearDuplicateCosine(deps, row);
   }
   return {
     embeddingById,
-    ...(mmrLambda !== undefined ? { mmrLambda } : {}),
+    ...(nearDuplicateCosine !== undefined ? { nearDuplicateCosine } : {}),
   };
 }
 
@@ -612,7 +624,9 @@ export async function buildConversationRetrievalSignals(
   return {
     strengthById,
     embeddingById: embeddingSignals.embeddingById,
-    ...(embeddingSignals.mmrLambda !== undefined ? { mmrLambda: embeddingSignals.mmrLambda } : {}),
+    ...(embeddingSignals.nearDuplicateCosine !== undefined
+      ? { nearDuplicateCosine: embeddingSignals.nearDuplicateCosine }
+      : {}),
     ...(semanticById !== undefined ? { semanticById } : {}),
   };
 }

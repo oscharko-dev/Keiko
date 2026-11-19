@@ -241,7 +241,7 @@ function buildRetrievalRequest(
     semanticById?: ReadonlyMap<MemoryId, number>;
     strengthById?: ReadonlyMap<MemoryId, number>;
     embeddingById?: ReadonlyMap<MemoryId, Float32Array>;
-    mmrLambda?: number;
+    nearDuplicateCosine?: number;
     fusion?: ReturnType<typeof conversationFusionMode>;
   } = {
     scopes,
@@ -251,13 +251,15 @@ function buildRetrievalRequest(
   if (input.queryText !== undefined) req.queryText = input.queryText;
   if (input.types !== undefined) req.types = input.types;
   if (input.budgetTokens !== undefined) req.budgetTokens = input.budgetTokens;
-  // Embedding-cosine (#204, O-F4), reinforcement (O-P1), and MMR-diversity (O-F3) signals, same as
+  // Embedding-cosine (#204, O-F4), reinforcement (O-P1), and near-duplicate-guard (O-F3) signals, same as
   // the chat path. Passed only when present so a vault with no embeddings / no access history ranks
   // byte-identically.
   if (signals.semanticById !== undefined) req.semanticById = signals.semanticById;
   if (signals.strengthById.size > 0) req.strengthById = signals.strengthById;
   if (signals.embeddingById.size > 0) req.embeddingById = signals.embeddingById;
-  if (signals.mmrLambda !== undefined) req.mmrLambda = signals.mmrLambda;
+  if (signals.nearDuplicateCosine !== undefined) {
+    req.nearDuplicateCosine = signals.nearDuplicateCosine;
+  }
   return req;
 }
 

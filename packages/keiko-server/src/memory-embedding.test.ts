@@ -497,6 +497,8 @@ describe("memoryEmbeddingCalibrationFor", () => {
         "qwen/qwen3-embedding": {
           semanticDedupThreshold: 0.91,
           relatedLinkThreshold: 0.76,
+          // Retired key (MMR was replaced by the near-duplicate guard): an operator's old JSON may
+          // still carry it and it must be ignored like any unknown key.
           mmrLambda: 0.62,
         },
         "text-embedding-3-large": {
@@ -512,7 +514,6 @@ describe("memoryEmbeddingCalibrationFor", () => {
     ).toEqual({
       semanticDedupThreshold: 0.91,
       relatedLinkThreshold: 0.76,
-      mmrLambda: 0.62,
     });
     expect(
       memoryEmbeddingCalibrationFor(env, {

@@ -1363,6 +1363,9 @@ function toMemoryResult(
           entry.reason === "below-threshold" &&
           !profile.entries.some((fact) => fact.id === entry.memoryId),
       ).length,
+      ...(retrieval.nearDuplicateDeferredCount === undefined
+        ? {}
+        : { nearDuplicateDeferredCount: retrieval.nearDuplicateDeferredCount }),
       enabled: true,
       text: retrieval.contextBlock.text,
       memories: retrieval.contextBlock.memories.map((item) => ({
@@ -1489,7 +1492,9 @@ async function retrieveChatMemory(
       ...(signals.semanticById !== undefined ? { semanticById: signals.semanticById } : {}),
       ...(signals.strengthById.size > 0 ? { strengthById: signals.strengthById } : {}),
       ...(signals.embeddingById.size > 0 ? { embeddingById: signals.embeddingById } : {}),
-      ...(signals.mmrLambda !== undefined ? { mmrLambda: signals.mmrLambda } : {}),
+      ...(signals.nearDuplicateCosine !== undefined
+        ? { nearDuplicateCosine: signals.nearDuplicateCosine }
+        : {}),
       fusion: conversationFusionMode(deps),
       // #4228: only memories the question is about. A profile fact the question names is
       // retrieved too and then leaves the profile for this answer (standingProfileWithout).

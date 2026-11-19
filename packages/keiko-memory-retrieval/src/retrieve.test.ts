@@ -175,12 +175,16 @@ describe("retrieveMemoryContext — input validation", () => {
     }
   });
 
-  // #2906 KEIKO-0696 — mmrLambda was the only numeric tuning field without validation; NaN
-  // silently degraded reorderByMmr to always-pick-first-remaining instead of failing closed.
-  it("throws RetrievalError('invalid-threshold') when mmrLambda is NaN", () => {
+  // #2906 KEIKO-0696 — the diversity tuning field (mmrLambda, now nearDuplicateCosine) was the only
+  // numeric tuning field without validation; NaN silently degraded the stage instead of failing
+  // closed. The invariant moved with the field: a non-unit value, and now also zero, is refused.
+  it("throws RetrievalError('invalid-threshold') when nearDuplicateCosine is NaN", () => {
     const { port } = portReturning({});
     try {
-      retrieveMemoryContext(baseRequest({ mmrLambda: Number.NaN, embeddingById: new Map() }), port);
+      retrieveMemoryContext(
+        baseRequest({ nearDuplicateCosine: Number.NaN, embeddingById: new Map() }),
+        port,
+      );
       throw new Error("expected throw");
     } catch (e) {
       expect(e).toBeInstanceOf(RetrievalError);
@@ -188,16 +192,19 @@ describe("retrieveMemoryContext — input validation", () => {
     }
   });
 
-  it("throws RetrievalError('invalid-threshold') when mmrLambda is out of [0, 1]", () => {
-    const { port } = portReturning({});
-    try {
-      retrieveMemoryContext(baseRequest({ mmrLambda: 1.5 }), port);
-      throw new Error("expected throw");
-    } catch (e) {
-      expect(e).toBeInstanceOf(RetrievalError);
-      expect((e as RetrievalError).code).toBe("invalid-threshold");
-    }
-  });
+  it.each([1.5, -0.1, 0])(
+    "throws RetrievalError('invalid-threshold') when nearDuplicateCosine is %s",
+    (value) => {
+      const { port } = portReturning({});
+      try {
+        retrieveMemoryContext(baseRequest({ nearDuplicateCosine: value }), port);
+        throw new Error("expected throw");
+      } catch (e) {
+        expect(e).toBeInstanceOf(RetrievalError);
+        expect((e as RetrievalError).code).toBe("invalid-threshold");
+      }
+    },
+  );
 
   it("wraps port failures as RetrievalError('port-failure') with cause preserved", () => {
     const root = new Error("port boom");

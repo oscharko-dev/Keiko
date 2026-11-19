@@ -14,9 +14,10 @@
 // FIXED by tie-aware rank fusion (ranking.ts, #4228): equal subscores share one rank, so a signal
 // that does not distinguish records no longer hands out id-ordered ranks. The consequence is
 // intended and not neutral: where one signal separates records and the others tie, that signal now
-// decides. The reproductions are plain `it` now; the two `it.fails` left are pins for the diversity
-// (MMR) stage, which is outside rank fusion (see their comments). The controls prove the other
-// inputs (semantic scores, floor, cap, budget) are sufficient.
+// decides. The reproductions are plain `it` now. The diversity stage that was the second cause (an MMR
+// reorder acting as a farthest-point selection; two further pins below) is replaced by the bounded
+// near-duplicate guard of diversity.ts: it defers only a candidate that says the same as an earlier
+// kept one. The controls prove the other inputs (semantic scores, floor, cap, budget) are sufficient.
 //
 // Not reproducible hermetically: whether the real embedding gave the target the nearest vector.
 // The vectors below MODEL the situation; see the diagnosis report for what a live run must record.
@@ -255,48 +256,45 @@ describe("recall among near-topic distractors (diagnosis mv/diag-recall-distract
       expect(recall(store, QUESTION_A_PLAIN)).toContain(idOfBody(store, TARGET_A_BODY));
     });
 
-    // Not rank fusion: with the target supplied, the sixth slot goes to an unrelated filler record
-    // because the MMR reorder (`diversity.ts`, default lambda 0.7) prefers a vector far from the
-    // clustered near-topic records. Pure relevance (lambda 1) and a store without embeddings supply the
-    // target plus five near-topic records and no filler.
-    it("supplies the target and no filler when MMR is off (lambda 1, or no embeddings)", () => {
+    // Not rank fusion: with the target supplied, the sixth slot went to an unrelated filler record
+    // because the former MMR reorder preferred a vector far from the clustered near-topic records.
+    // A store without embeddings (no diversity stage at all) supplies the target plus five near-topic
+    // records and no filler; the guard must give the same answer.
+    it("control: supplies the target and no filler without embeddings", () => {
       const store = storeA(0.35);
-      for (const overrides of [{ mmrLambda: 1 }, { embeddingById: new Map() }]) {
-        const supplied = recall(store, QUESTION_A_PLAIN, overrides);
-        expect(supplied).toContain(idOfBody(store, TARGET_A_BODY));
-        expect(fillerAmong(store, supplied)).toEqual([]);
-      }
+      const supplied = recall(store, QUESTION_A_PLAIN, { embeddingById: new Map() });
+      expect(supplied).toContain(idOfBody(store, TARGET_A_BODY));
+      expect(fillerAmong(store, supplied)).toEqual([]);
     });
 
-    // Pin for the diversity stage (#4228, next step): at the default lambda a filler is supplied.
-    it.fails("supplies no filler among the six at the default MMR lambda", () => {
+    // Pin for the diversity stage (#4228): with embeddings a filler must not take a slot.
+    it("supplies no filler among the six with the default near-duplicate guard", () => {
       const store = storeA(0.35);
       expect(fillerAmong(store, recall(store, QUESTION_A_PLAIN))).toEqual([]);
     });
 
-    // Pin for the diversity stage (#4228, next step): two mutually similar records that are both the
-    // nearest to the question (cosine about 0.96 to each other) lose one of them to the MMR penalty.
-    it.fails(
-      "supplies both of two mutually similar nearest records at the default MMR lambda",
-      () => {
-        const store = storeA(0.35);
-        const twins = [
-          ["The audit review is in room Willow.", 1.0],
-          ["The audit review is in room Birch.", 1.66],
-        ] as const;
-        for (const [body, angle] of twins) {
-          addRecord(store, {
-            id: fixtureId(`twin:${body}`),
-            body,
-            ageDays: 5,
-            cosine: 0.9,
-            angle,
-          });
-        }
-        const supplied = recall(store, QUESTION_A_PLAIN);
-        for (const [body] of twins) expect(supplied).toContain(idOfBody(store, body));
-      },
-    );
+    // Pin for the diversity stage (#4228): two mutually similar records that are both the nearest to
+    // the question (cosine about 0.96 to each other) lost one of them to the MMR penalty. They are
+    // related, not the same: the guard defers only at or above its threshold (default 0.95), which
+    // they sit below, so both are supplied.
+    it("supplies both of two mutually similar nearest records with the default near-duplicate guard", () => {
+      const store = storeA(0.35);
+      const twins = [
+        ["The audit review is in room Willow.", 1.0],
+        ["The audit review is in room Birch.", 1.66],
+      ] as const;
+      for (const [body, angle] of twins) {
+        addRecord(store, {
+          id: fixtureId(`twin:${body}`),
+          body,
+          ageDays: 5,
+          cosine: 0.9,
+          angle,
+        });
+      }
+      const supplied = recall(store, QUESTION_A_PLAIN);
+      for (const [body] of twins) expect(supplied).toContain(idOfBody(store, body));
+    });
 
     it("is independent of the memory ids: supplied for every one of 50 id draws", () => {
       const missed = ID_PERMUTATIONS.filter((seed) => {

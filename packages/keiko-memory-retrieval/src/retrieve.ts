@@ -29,7 +29,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/memory";
 
 import { assembleContextBlock } from "./context.js";
-import { DEFAULT_MMR_LAMBDA, reorderByMmr } from "./diversity.js";
+import { deferNearDuplicates, type NearDuplicateGuardResult } from "./diversity.js";
 import { RetrievalError } from "./errors.js";
 import { sharedInformativeWordCountInText, tokenize } from "./relevance.js";
 import { rankMemories, type RankMemoriesQuery } from "./ranking.js";
@@ -38,6 +38,7 @@ import {
   DEFAULT_BUDGET_TOKENS,
   DEFAULT_LIST_BY_SCOPE_MAX_RESULTS,
   DEFAULT_MAX_INCLUDED,
+  DEFAULT_NEAR_DUPLICATE_COSINE,
   DEFAULT_RANKING_WEIGHTS,
   DEFAULT_SEMANTIC_MIN_SCORE,
   DEFAULT_STALE_CONFIDENCE_THRESHOLD,
@@ -55,6 +56,7 @@ interface ResolvedRequest {
   readonly weights: RankingWeights;
   readonly semanticMinScore: number;
   readonly staleConfidenceThreshold: number;
+  readonly nearDuplicateCosine: number;
 }
 
 function emptyResult(request: MemoryRetrievalRequest, budgetTokens: number): MemoryRetrievalResult {
@@ -153,12 +155,16 @@ function validateAndResolve(request: MemoryRetrievalRequest): ResolvedRequest {
   assertUnitThreshold("staleConfidenceThreshold", staleConfidenceThreshold);
   const semanticMinScore = request.semanticMinScore ?? DEFAULT_SEMANTIC_MIN_SCORE;
   assertUnitThreshold("semanticMinScore", semanticMinScore);
-  // #2906 KEIKO-0696 — mmrLambda is optional (defaults to DEFAULT_MMR_LAMBDA at the read site)
-  // but must be a unit threshold when supplied so NaN cannot silently degrade reorderByMmr
-  // to always-pick-first-remaining. Mirrors the staleConfidenceThreshold/semanticMinScore
-  // pattern above.
-  if (request.mmrLambda !== undefined) {
-    assertUnitThreshold("mmrLambda", request.mmrLambda);
+  // #2906 KEIKO-0696 (was mmrLambda) — the guard's threshold is optional but must be a finite number
+  // in (0, 1] when supplied, so NaN cannot silently turn the guard into "defer everything" or
+  // "defer nothing". Zero would call every embedded candidate a repeat.
+  const nearDuplicateCosine = request.nearDuplicateCosine ?? DEFAULT_NEAR_DUPLICATE_COSINE;
+  assertUnitThreshold("nearDuplicateCosine", nearDuplicateCosine);
+  if (nearDuplicateCosine === 0) {
+    throw new RetrievalError(
+      "invalid-threshold",
+      "nearDuplicateCosine must be a finite number in (0, 1] (got 0)",
+    );
   }
   return {
     budgetTokens,
@@ -166,6 +172,7 @@ function validateAndResolve(request: MemoryRetrievalRequest): ResolvedRequest {
     weights,
     semanticMinScore,
     staleConfidenceThreshold,
+    nearDuplicateCosine,
   };
 }
 
@@ -527,12 +534,16 @@ function buildRankQuery(
   };
 }
 
-function reorderSelection(
+function guardSelection(
   ranked: readonly IncludedMemory[],
   request: MemoryRetrievalRequest,
-): readonly IncludedMemory[] {
-  if (request.embeddingById === undefined) return ranked;
-  return reorderByMmr(ranked, request.embeddingById, request.mmrLambda ?? DEFAULT_MMR_LAMBDA);
+  resolved: ResolvedRequest,
+): NearDuplicateGuardResult<IncludedMemory> | undefined {
+  if (request.embeddingById === undefined) return undefined;
+  return deferNearDuplicates(ranked, request.embeddingById, {
+    threshold: resolved.nearDuplicateCosine,
+    limit: resolved.maxIncluded,
+  });
 }
 
 export function retrieveMemoryContext(
@@ -567,16 +578,19 @@ export function retrieveMemoryContext(
       edgesByMemory,
     ),
   );
-  // MMR diversity (#204, O-F3): re-order the ranked candidates so near-duplicates do not all consume
-  // the token budget. Inert (byte-identical greedy-by-rank) when the caller supplies no embeddings.
-  const selectionOrder = reorderSelection(thresholded.ranked, request);
-  const assembled = assembleContextBlock(selectionOrder, filtered.candidates, {
-    budgetTokens: resolved.budgetTokens,
-    maxIncluded: resolved.maxIncluded,
-  });
+  // Near-duplicate guard (#204, O-F3): memories that say the same as an earlier kept one go behind
+  // all others so paraphrases do not consume the token budget. Inert (byte-identical greedy-by-rank)
+  // when the caller supplies no embeddings.
+  const guarded = guardSelection(thresholded.ranked, request, resolved);
+  const assembled = assembleContextBlock(
+    guarded?.ordered ?? thresholded.ranked,
+    filtered.candidates,
+    { budgetTokens: resolved.budgetTokens, maxIncluded: resolved.maxIncluded },
+  );
   return {
     ...assembled,
     omitted: [...filtered.omitted, ...thresholded.omitted, ...assembled.omitted],
+    ...(guarded === undefined ? {} : { nearDuplicateDeferredCount: guarded.deferredCount }),
     request,
   };
 }

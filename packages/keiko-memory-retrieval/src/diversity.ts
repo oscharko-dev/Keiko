@@ -1,23 +1,31 @@
-// Maximal Marginal Relevance (MMR) re-ordering for context selection (#204, O-F3).
+// Near-duplicate guard for context selection (#204, O-F3; replaces Maximal Marginal Relevance, #4228).
 //
-// The token-budgeted assembler fills greedily by rank, so when several near-duplicate memories sit at
+// The token-budgeted assembler fills greedily by rank, so when several paraphrases of one fact sit at
 // the top they can ALL be packed into the budget — three paraphrases of one fact crowd out three
-// complementary facts. MMR (Carbonell & Goldstein 1998) re-orders the ranked list to balance
-// relevance against novelty relative to what is already chosen:
+// complementary facts. The guard walks the ranked list in rank order and defers a candidate ONLY when
+// its embedding is at or above the "says the same" cosine threshold to a candidate it already kept.
+// Everything else keeps its rank order; deferred candidates go behind all others, in their original
+// relative order. A related-but-different memory (below the threshold) is never pushed back, and a
+// candidate without an embedding is never deferred and never defers anything.
 //
-//   next = argmax_d [ lambda * score(d) - (1 - lambda) * max_{s in selected} cosine(d, s) ]
+// Why not MMR: rank fusion compresses the fused scores into a narrow band, so the cosine penalty of
+// MMR dominated after the first pick and acted as a farthest-point selection (an unrelated filler took
+// a slot, one of two needed facts fell to rank ~100), and its cost was cubic in the candidate count.
 //
-// Pure & deterministic: same ranked list + same vectors + same lambda => same order. Ties break on
-// the ORIGINAL rank index, so the output is stable and, with lambda = 1 (or no vectors), byte-equal
-// to the input order. A candidate with no embedding incurs zero diversity penalty (treated as
-// maximally novel) — the worst case is "behaves like today", never a regression.
+// Bounded work: the assembler takes at most `limit` memories, so the walk stops as soon as `limit`
+// candidates are kept. Every comparison is against at most `limit` kept vectors, which makes the cost
+// linear in the number of candidates for a fixed limit. The unchecked tail keeps its rank order and
+// lies behind the kept window, ahead of the deferred ones: it is only read when budget skipping leaves
+// slots open.
+//
+// Pure & deterministic: same ranked list + same vectors + same threshold + same limit => same order.
+// The default threshold is DEFAULT_NEAR_DUPLICATE_COSINE (types.ts); the server passes the embedding
+// model's calibrated "same" threshold when one is configured.
 
 import type { MemoryId } from "@oscharko-dev/keiko-contracts/memory";
 
-export const DEFAULT_MMR_LAMBDA = 0.7;
-
 // Cosine in [0,1], clamped like the rest of the stack (negative => 0). Length-mismatch / zero vector
-// => 0 (no penalty).
+// => 0 (never "the same").
 export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
   if (a.length === 0 || a.length !== b.length) return 0;
   let dot = 0;
@@ -36,65 +44,53 @@ export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
   return Math.min(c, 1);
 }
 
-export interface MmrItem {
+export interface NearDuplicateItem {
   readonly memoryId: MemoryId;
-  readonly score: number;
 }
 
-// Highest cosine of `vec` to any already-selected vector (0 if `vec` is absent or none selected).
-function maxSimilarity(vec: Float32Array | undefined, selected: readonly Float32Array[]): number {
-  if (vec === undefined) return 0;
-  let max = 0;
-  for (const sv of selected) {
-    const sim = cosineSimilarity(vec, sv);
-    if (sim > max) max = sim;
-  }
-  return max;
+export interface NearDuplicateGuardOptions {
+  // Cosine at or above which two memories say the same.
+  readonly threshold: number;
+  // How many candidates the assembler can take; the walk stops once this many are kept.
+  readonly limit: number;
 }
 
-// Index in `remaining` of the highest MMR value. Strict `>` so ties keep the earlier (higher-ranked)
-// candidate, since `remaining` preserves the input order — that makes the result deterministic.
-function bestMmrIndex(
-  remaining: readonly MmrItem[],
-  embeddingById: ReadonlyMap<MemoryId, Float32Array>,
-  selectedVectors: readonly Float32Array[],
-  lambda: number,
-): number {
-  let bestPos = 0;
-  let bestValue = -Infinity;
-  for (let i = 0; i < remaining.length; i += 1) {
-    const cand = remaining[i];
-    if (cand === undefined) continue;
-    const sim = maxSimilarity(embeddingById.get(cand.memoryId), selectedVectors);
-    const value = lambda * cand.score - (1 - lambda) * sim;
-    if (value > bestValue) {
-      bestValue = value;
-      bestPos = i;
-    }
-  }
-  return bestPos;
+export interface NearDuplicateGuardResult<T> {
+  readonly ordered: readonly T[];
+  // Candidates moved behind all others because they repeat an earlier kept candidate.
+  readonly deferredCount: number;
 }
 
-// Re-orders `ranked` by MMR. Returns a NEW array of the same items. When `embeddingById` is empty or
-// lambda >= 1, the input order is preserved exactly (the diversity term is inert).
-export function reorderByMmr<T extends MmrItem>(
+function repeatsKept(
+  vec: Float32Array,
+  keptVectors: readonly Float32Array[],
+  threshold: number,
+): boolean {
+  return keptVectors.some((kept) => cosineSimilarity(vec, kept) >= threshold);
+}
+
+// Returns a NEW array holding the same items. With no embeddings the input order is preserved exactly.
+export function deferNearDuplicates<T extends NearDuplicateItem>(
   ranked: readonly T[],
   embeddingById: ReadonlyMap<MemoryId, Float32Array>,
-  lambda: number = DEFAULT_MMR_LAMBDA,
-): readonly T[] {
-  if (ranked.length <= 2 || embeddingById.size === 0 || lambda >= 1) {
-    return [...ranked];
+  options: NearDuplicateGuardOptions,
+): NearDuplicateGuardResult<T> {
+  if (embeddingById.size === 0) return { ordered: [...ranked], deferredCount: 0 };
+  const kept: T[] = [];
+  const keptVectors: Float32Array[] = [];
+  const deferred: T[] = [];
+  let next = 0;
+  while (next < ranked.length && kept.length < options.limit) {
+    const candidate = ranked[next];
+    next += 1;
+    if (candidate === undefined) continue;
+    const vec = embeddingById.get(candidate.memoryId);
+    if (vec !== undefined && repeatsKept(vec, keptVectors, options.threshold)) {
+      deferred.push(candidate);
+      continue;
+    }
+    kept.push(candidate);
+    if (vec !== undefined) keptVectors.push(vec);
   }
-  const remaining = [...ranked];
-  const selected: T[] = [];
-  const selectedVectors: Float32Array[] = [];
-  while (remaining.length > 0) {
-    const pos = bestMmrIndex(remaining, embeddingById, selectedVectors, lambda);
-    const chosen = remaining.splice(pos, 1)[0];
-    if (chosen === undefined) break;
-    selected.push(chosen);
-    const vec = embeddingById.get(chosen.memoryId);
-    if (vec !== undefined) selectedVectors.push(vec);
-  }
-  return selected;
+  return { ordered: [...kept, ...ranked.slice(next), ...deferred], deferredCount: deferred.length };
 }

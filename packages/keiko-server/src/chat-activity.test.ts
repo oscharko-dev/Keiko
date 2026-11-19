@@ -103,6 +103,7 @@ describe("chat-activity.ts Activity Log proofs (#3532)", () => {
           tokens: 9,
         },
         belowFloorCount: 3,
+        nearDuplicateDeferredCount: 2,
         profileRetrievedCount: 1,
       },
       actions: [],
@@ -115,10 +116,33 @@ describe("chat-activity.ts Activity Log proofs (#3532)", () => {
       profileRetrievedCount: 1,
       retrievedMemoryCount: 0,
       belowFloorMemoryCount: 3,
+      nearDuplicateDeferredCount: 2,
     });
     expect(line).not.toContain("Tabellen");
     expect(line).not.toContain("Kreditsachbearbeiterin");
     expect(line).not.toContain("m-tables");
+  });
+
+  it("omits the near-duplicate count when the guard did not run (no embeddings)", () => {
+    const sink = captureServerLog();
+    const assembly = selectGatewayPromptAssembly({
+      historyPrefix: [],
+      historyTurnCount: 0,
+      request: { content: "Fasse die Quartalsergebnisse zusammen", discussionMode: undefined },
+      profile: DEFAULT_CONTEXT_PROFILE,
+      memoryEntries: [],
+      documentContext: [],
+      redactionSecrets: [],
+    });
+    if (assembly === undefined) throw new Error("Missing fixture assembly");
+    logChatContextSelection("no-guard-proof", assembly, 0, undefined, {
+      context: { enabled: true, text: "", memories: [], budget: { tokens: 1_200, used: 0 } },
+      actions: [],
+    });
+    const line = formatActivityLogProofLine(sink.events[0] ?? {});
+    const persisted = expectActivityLogProof("chat.context.selected.budget", line);
+    expect(persisted).toMatchObject({ retrievedMemoryCount: 0 });
+    expect(persisted).not.toHaveProperty("nearDuplicateDeferredCount");
   });
 
   it("records no memory counts when memory was off for the turn", () => {
