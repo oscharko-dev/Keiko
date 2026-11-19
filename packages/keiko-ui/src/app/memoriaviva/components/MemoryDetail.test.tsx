@@ -1,26 +1,16 @@
-// Issue #211 — tests for MemoryDetail: loading, error/retry, not-found, success states,
-// formatScope branches, ValiditySection copy, staleReason, optional provenance fields.
+// Issues #211 and #4214 — tests for MemoryDetail: loading, error/retry, not-found, and the success
+// state in plain words (when and where it was learned, the person's own words on request, no ids,
+// scopes, confidence or model details).
 
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { axe } from "jest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryDetail } from "./MemoryDetail";
 import { deferred } from "./__tests__/test-support";
-import { PROFILE_EXCLUDED_MEMORY_TAG } from "@oscharko-dev/keiko-contracts/runtime/memory";
-import {
-  acceptMemoryProposal,
-  deleteMemory,
-  editMemory,
-  type MemoryDetailResponse,
-} from "@/lib/memory-api";
+import { deleteMemory, editMemory, type MemoryDetailResponse } from "@/lib/memory-api";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
-import type {
-  MemoryRecord,
-  MemoryId,
-  MemoryUserId,
-  MemoryWorkspaceId,
-  MemoryWorkflowDefinitionId,
-} from "@oscharko-dev/keiko-contracts";
+import type { MemoryRecord, MemoryId } from "@oscharko-dev/keiko-contracts";
 
 // ---------------------------------------------------------------------------
 // next/navigation + next/link mocks (required because MemoryDetail renders
@@ -49,8 +39,8 @@ vi.mock("next/link", () => ({
 }));
 
 // ---------------------------------------------------------------------------
-// MemoryActions mock — the component pulls in EditMemoryDialog and
-// ForgetConfirmDialog which have their own heavy dependencies. Stub at the
+// MemoryActions mock — the component pulls in EditMemoryDialog which has its own heavy
+// dependencies. Stub at the
 // module boundary so tests stay fast and focused on MemoryDetail behaviour.
 // ---------------------------------------------------------------------------
 
@@ -258,36 +248,6 @@ describe("MemoryDetail — live vault state", () => {
     expect(screen.queryByText(edited.body)).not.toBeInTheDocument();
     expect(load).toHaveBeenCalledOnce();
   });
-
-  it.each([true, false])(
-    "refreshes the predecessor's live status after its correction is accepted (caller selected: %s)",
-    async (explicit) => {
-      const original = makeRecord();
-      const correction = makeRecord({ id: makeMemoryId("correction"), body: "Corrected fact" });
-      const superseded = { ...original, status: "superseded" as const };
-      const load = vi
-        .fn()
-        .mockResolvedValueOnce({ memory: original })
-        .mockResolvedValueOnce({ memory: superseded });
-      render(<MemoryDetail id={original.id} fetchMemoryImpl={load} />);
-      expect(await screen.findByText("Accepted")).toBeInTheDocument();
-
-      await act(async () => {
-        await acceptMemoryProposal(
-          correction.id,
-          explicit ? { predecessorId: original.id } : {},
-          async () => ({
-            memory: correction,
-            ...(explicit ? {} : { supersededMemoryIds: [original.id] }),
-          }),
-        );
-      });
-
-      expect(screen.getByText("Superseded")).toBeInTheDocument();
-      expect(screen.queryByText("Accepted")).not.toBeInTheDocument();
-      expect(screen.getByText(original.body)).toBeInTheDocument();
-    },
-  );
 });
 
 describe("MemoryDetail — error state", () => {
@@ -356,7 +316,7 @@ describe("MemoryDetail — not-found state", () => {
   });
 });
 
-describe("MemoryDetail — success state with full record", () => {
+describe("MemoryDetail — success state", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
@@ -365,307 +325,160 @@ describe("MemoryDetail — success state with full record", () => {
     const record = makeRecord({ body: "Always use TypeScript strict mode." });
     render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
 
-    await waitFor(() => {
-      expect(screen.getByText("Always use TypeScript strict mode.")).toBeInTheDocument();
-    });
-  });
-
-  it("renders the type in the article heading", async () => {
-    const record = makeRecord({ type: "preference" });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/preference/i);
-    });
+    expect(await screen.findByText("Always use TypeScript strict mode.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Memory");
+    expect(screen.getByTestId("memory-actions")).toBeInTheDocument();
   });
 
   it("uses the project-standard Back button text in the desktop detail header", async () => {
     const onBack = vi.fn();
-    const record = makeRecord();
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} onBack={onBack} />);
+    render(
+      <MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(makeRecord())} onBack={onBack} />,
+    );
 
     const back = await screen.findByRole("button", { name: "Back" });
     expect(back).toHaveClass("mc-back-link");
     expect(back).not.toHaveTextContent("←");
   });
 
-  it("renders the status badge as a static label (no live region)", async () => {
-    const record = makeRecord({ status: "accepted" });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("Accepted")).toBeInTheDocument();
+  it("tells when and where it was learned in words and shows no ids, scopes, scores or models", async () => {
+    const record = makeRecord({
+      scope: { kind: "workspace", workspaceId: "ws-secret" as never },
+      tags: ["release"],
+      staleReason: "internal stale marker",
+      provenance: {
+        sourceKind: "explicit-user-instruction",
+        sourceConversationId: "conv-secret-id" as never,
+        capturedAt: Date.UTC(2026, 2, 3, 12),
+        confidence: 0.75,
+        sensitivity: "confidential",
+        modelIdentity: { provider: "anthropic", modelId: "claude-opus-4" },
+        captureRationale: "internal rationale",
+      },
     });
-    // Static metadata badges must not be role="status" live regions (uiux-fix F005).
-    expect(screen.getByText("Accepted").className).toContain("mc-badge-accepted");
+    const { container } = render(
+      <MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />,
+    );
+
+    expect(await screen.findByText(/^Learned in a chat on /)).toBeInTheDocument();
+    expect(screen.getByText("You asked Keiko to remember it")).toBeInTheDocument();
+    const text = container.textContent;
+    for (const hidden of [
+      "mem-001",
+      "ws-secret",
+      "conv-secret-id",
+      "explicit-user-instruction",
+      "75%",
+      "claude-opus-4",
+      "internal rationale",
+      "internal stale marker",
+      "release",
+      "Confidential",
+    ]) {
+      expect(text).not.toContain(hidden);
+    }
   });
 
-  it("renders the sensitivity from provenance", async () => {
+  it("shows the person's own words only on request", async () => {
+    const user = userEvent.setup();
     const record = makeRecord({
       provenance: {
         sourceKind: "explicit-user-instruction",
         capturedAt: 1_700_000_000_000,
-        confidence: 0.8,
-        sensitivity: "confidential",
+        confidence: 0.9,
+        sensitivity: "public",
+        evidenceSpan: "I always want short answers.",
       },
     });
     render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
 
-    await waitFor(() => {
-      expect(screen.getByText("Confidential")).toBeInTheDocument();
-    });
+    const toggle = await screen.findByRole("button", { name: "Show what you said" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("I always want short answers.")).not.toBeVisible();
+
+    await user.click(toggle);
+
+    expect(screen.getByRole("button", { name: "Hide what you said" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByText("I always want short answers.")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Hide what you said" }));
+    expect(screen.queryByText("I always want short answers.")).not.toBeVisible();
   });
 
-  it("renders MemoriaViva governance labels in German when the locale is German", async () => {
+  it("offers no evidence control when the record carries none", async () => {
+    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(makeRecord())} />);
+    await screen.findByTestId("memory-actions");
+    expect(screen.queryByRole("button", { name: /what you said/i })).toBeNull();
+  });
+
+  it("marks an old proposed record as not used", async () => {
+    render(
+      <MemoryDetail
+        id="mem-001"
+        fetchMemoryImpl={resolvesWith(makeRecord({ status: "proposed" }))}
+      />,
+    );
+    expect(await screen.findByText(/Keiko does not use this/)).toBeInTheDocument();
+  });
+
+  it("does not say a kept record is unused", async () => {
+    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(makeRecord())} />);
+    await screen.findByTestId("memory-actions");
+    expect(screen.queryByText(/Keiko does not use this/)).toBeNull();
+  });
+
+  it("shows a pinned badge for a pinned record", async () => {
+    render(
+      <MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(makeRecord({ pinned: true }))} />,
+    );
+    expect(await screen.findByText("Pinned")).toBeInTheDocument();
+  });
+
+  it("renders in German with the informal tone when the locale is German", async () => {
     window.localStorage.setItem(I18N_STORAGE_KEY, "de");
-    const record = makeRecord({ type: "preference", tags: [] });
+    const record = makeRecord({
+      provenance: {
+        sourceKind: "explicit-user-instruction",
+        sourceConversationId: "conv-1" as never,
+        capturedAt: 1_700_000_000_000,
+        confidence: 0.9,
+        sensitivity: "public",
+        evidenceSpan: "Bitte kurz.",
+      },
+    });
     render(
       <I18nProvider>
         <MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} onBack={vi.fn()} />
       </I18nProvider>,
     );
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Präferenz-Erinnerung");
-    });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Erinnerung" }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Zurück" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Herkunft" })).toBeInTheDocument();
-    expect(screen.getByText("Inhalt")).toBeInTheDocument();
-    expect(screen.getByText("Keine Schlagwörter")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Woher Keiko das weiß" })).toBeInTheDocument();
+    expect(screen.getByText(/^Im Chat gelernt am /)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Zeig, was du gesagt hast" })).toBeInTheDocument();
   });
 
-  it("shows the person's own tags and never Keiko's profile exclusion (#4228)", async () => {
-    const record = makeRecord({ tags: ["format", PROFILE_EXCLUDED_MEMORY_TAG] });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} onBack={vi.fn()} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("format")).toBeInTheDocument();
-    });
-    expect(screen.queryByText(PROFILE_EXCLUDED_MEMORY_TAG)).toBeNull();
-  });
-
-  it("renders confidence as a rounded percentage", async () => {
-    const record = makeRecord({
-      provenance: {
-        sourceKind: "explicit-user-instruction",
-        capturedAt: 1_700_000_000_000,
-        confidence: 0.75,
-        sensitivity: "public",
-      },
-    });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("75%")).toBeInTheDocument();
-    });
-  });
-
-  it("renders the captured-at timestamp from provenance", async () => {
-    const capturedAt = 1_700_000_000_000;
-    const record = makeRecord({
-      provenance: {
-        sourceKind: "explicit-user-instruction",
-        capturedAt,
-        confidence: 0.9,
-        sensitivity: "public",
-      },
-    });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    const expectedDate = new Date(capturedAt).toLocaleString();
-    await waitFor(() => {
-      expect(screen.getAllByText(expectedDate).length).toBeGreaterThanOrEqual(1);
-    });
-  });
-
-  it("renders the model identity (provider / modelId) from provenance", async () => {
+  it("has no accessibility violations, with the evidence open", async () => {
+    const user = userEvent.setup();
     const record = makeRecord({
       provenance: {
         sourceKind: "explicit-user-instruction",
         capturedAt: 1_700_000_000_000,
         confidence: 0.9,
         sensitivity: "public",
-        modelIdentity: { provider: "anthropic", modelId: "claude-opus-4" },
+        evidenceSpan: "I always want short answers.",
       },
     });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("anthropic / claude-opus-4")).toBeInTheDocument();
-    });
-  });
-
-  it("renders the validity section", async () => {
-    const record = makeRecord({ validity: { validFrom: 1_700_000_000_000 } });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByRole("region", { name: /validity/i })).toBeInTheDocument();
-    });
-  });
-
-  it("renders MemoryActions when record is loaded successfully", async () => {
-    const record = makeRecord();
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("memory-actions")).toBeInTheDocument();
-    });
-  });
-});
-
-describe("MemoryDetail — formatScope branches", () => {
-  it("scope.kind='workspace' renders workspace:<id>", async () => {
-    const record = makeRecord({
-      scope: { kind: "workspace", workspaceId: "ws-abc" as MemoryWorkspaceId },
-    });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("workspace:ws-abc")).toBeInTheDocument();
-    });
-  });
-
-  it("scope.kind='global' renders 'global'", async () => {
-    const record = makeRecord({ scope: { kind: "global" } });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("global")).toBeInTheDocument();
-    });
-  });
-
-  it("scope.kind='user' renders user:<userId>", async () => {
-    const record = makeRecord({
-      scope: { kind: "user", userId: "user-42" as MemoryUserId },
-    });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("user:user-42")).toBeInTheDocument();
-    });
-  });
-
-  it("scope.kind='workflow' renders workflow:<workflowDefinitionId>", async () => {
-    const record = makeRecord({
-      scope: {
-        kind: "workflow",
-        workflowDefinitionId: "wf-99" as MemoryWorkflowDefinitionId,
-      },
-    });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("workflow:wf-99")).toBeInTheDocument();
-    });
-  });
-});
-
-describe("MemoryDetail — ValiditySection", () => {
-  it("renders 'No expiry' when validUntil is absent", async () => {
-    const record = makeRecord({ validity: { validFrom: 1_700_000_000_000 } });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("No expiry")).toBeInTheDocument();
-    });
-  });
-
-  it("renders the formatted validUntil date when present", async () => {
-    const validUntil = 1_800_000_000_000;
-    const record = makeRecord({ validity: { validFrom: 1_700_000_000_000, validUntil } });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    const expectedDate = new Date(validUntil).toLocaleString();
-    await waitFor(() => {
-      expect(screen.getByText(expectedDate)).toBeInTheDocument();
-    });
-  });
-
-  it("does NOT render 'No expiry' when validUntil is present", async () => {
-    const record = makeRecord({
-      validity: { validFrom: 1_700_000_000_000, validUntil: 1_800_000_000_000 },
-    });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.queryByText("No expiry")).not.toBeInTheDocument();
-    });
-  });
-});
-
-describe("MemoryDetail — staleReason", () => {
-  it("renders the staleReason text when present", async () => {
-    const record = makeRecord({ staleReason: "source workflow was rejected" });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("source workflow was rejected")).toBeInTheDocument();
-    });
-  });
-
-  it("does NOT render the stale reason row when staleReason is absent", async () => {
-    const record = makeRecord();
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("memory-actions")).toBeInTheDocument();
-    });
-    expect(screen.queryByText(/stale reason/i)).not.toBeInTheDocument();
-  });
-});
-
-describe("MemoryDetail — optional provenance fields", () => {
-  it("does NOT render Model row when provenance.modelIdentity is absent", async () => {
-    const record = makeRecord({
-      provenance: {
-        sourceKind: "explicit-user-instruction",
-        capturedAt: 1_700_000_000_000,
-        confidence: 0.8,
-        sensitivity: "public",
-        // modelIdentity deliberately omitted
-      },
-    });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("memory-actions")).toBeInTheDocument();
-    });
-    expect(screen.queryByText(/model/i)).not.toBeInTheDocument();
-  });
-
-  it("does NOT render Rationale row when captureRationale is absent", async () => {
-    const record = makeRecord({
-      provenance: {
-        sourceKind: "explicit-user-instruction",
-        capturedAt: 1_700_000_000_000,
-        confidence: 0.8,
-        sensitivity: "public",
-        // captureRationale deliberately omitted
-      },
-    });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("memory-actions")).toBeInTheDocument();
-    });
-    expect(screen.queryByText("Rationale")).not.toBeInTheDocument();
-  });
-
-  it("renders the Rationale row when captureRationale is present", async () => {
-    const record = makeRecord({
-      provenance: {
-        sourceKind: "explicit-user-instruction",
-        capturedAt: 1_700_000_000_000,
-        confidence: 0.8,
-        sensitivity: "public",
-        captureRationale: "User said this explicitly",
-      },
-    });
-    render(<MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("User said this explicitly")).toBeInTheDocument();
-    });
+    const { container } = render(
+      <MemoryDetail id="mem-001" fetchMemoryImpl={resolvesWith(record)} onBack={vi.fn()} />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Show what you said" }));
+    expect(await axe(container)).toHaveNoViolations();
   });
 });

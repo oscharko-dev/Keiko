@@ -5,220 +5,63 @@ import {
   type OptionalWidgetTranslate as I18nTranslate,
 } from "@/lib/optional-widget-i18n";
 
-// Issue #211 — MemoriaViva detail panel.
-// Shows provenance, validity interval, tags, scope, sensitivity, stale reason.
-// Fetches by id on mount; id comes from the URL segment passed by the page.
+// Issue #211, #4214 — one memory in plain words: what Keiko knows, when and where it learned it, the
+// person's own words behind it on request, and what can be done with it. No ids, scopes, confidence
+// or model details: those are Keiko's bookkeeping.
 //
-// WCAG: semantic dl/dt/dd for metadata, role="status" aria-live="polite" for
-// loading/error regions. focus-visible rings on action links.
+// WCAG: role="status" aria-live="polite" for loading/error regions, aria-expanded on the evidence
+// disclosure, focus-visible rings on action links.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import type { MemoryRecord, MemoryId } from "@oscharko-dev/keiko-contracts";
-import { personMemoryTags } from "@oscharko-dev/keiko-contracts/runtime/memory";
 import { fetchMemory, type MemoryDetailResponse } from "@/lib/memory-api";
 import { subscribeMemoryVaultViewChanges } from "@/lib/memory-vault-view-changes";
 
 import { formatError } from "./format-error";
 import { MemoryActions } from "./MemoryActions";
+import { learnedLabel } from "@/lib/memory-learned-label";
 import { sourceKindLabel } from "@/lib/memory-source-label";
 
 // ---------------------------------------------------------------------------
-// Helpers
+// Provenance, in words
 // ---------------------------------------------------------------------------
 
-function formatTs(epochMs: number): string {
-  return new Date(epochMs).toLocaleString();
-}
-
-function unknownScope(_scope: never): string {
-  return "unknown";
-}
-
-function formatScope(scope: MemoryRecord["scope"]): string {
-  switch (scope.kind) {
-    case "user":
-      return `user:${scope.userId}`;
-    case "workspace":
-      return `workspace:${scope.workspaceId}`;
-    case "project":
-      return `project:${scope.projectId}`;
-    case "workflow":
-      return `workflow:${scope.workflowDefinitionId}`;
-    case "global":
-      return "global";
-    default:
-      return unknownScope(scope);
-  }
-}
-
-function typeLabel(type: MemoryRecord["type"], t: I18nTranslate): string {
-  switch (type) {
-    case "episodic":
-      return t("memoria.type.episodic");
-    case "semantic-fact":
-      return t("memoria.type.semanticFact");
-    case "procedural":
-      return t("memoria.type.procedural");
-    case "preference":
-      return t("memoria.type.preference");
-    case "correction":
-      return t("memoria.type.correction");
-    case "decision":
-      return t("memoria.type.decision");
-    case "negative":
-      return t("memoria.type.negative");
-    case "pinned":
-      return t("memoria.type.pinned");
-  }
-}
-
-function statusLabel(status: MemoryRecord["status"], t: I18nTranslate): string {
-  switch (status) {
-    case "proposed":
-      return t("memoria.status.proposed");
-    case "accepted":
-      return t("memoria.status.accepted");
-    case "rejected":
-      return t("memoria.status.rejected");
-    case "superseded":
-      return t("memoria.status.superseded");
-    case "archived":
-      return t("memoria.status.archived");
-    case "forgotten":
-      return t("memoria.status.forgotten");
-    case "conflicted":
-      return t("memoria.status.conflicted");
-    case "expired":
-      return t("memoria.status.expired");
-  }
-}
-
-function sensitivityLabel(
-  sensitivity: MemoryRecord["provenance"]["sensitivity"],
-  t: I18nTranslate,
-): string {
-  switch (sensitivity) {
-    case "public":
-      return t("memoria.sensitivity.public");
-    case "confidential":
-      return t("memoria.sensitivity.confidential");
-    case "restricted":
-      return t("memoria.sensitivity.restricted");
-  }
-}
-
-// ---------------------------------------------------------------------------
-// MetaField
-// ---------------------------------------------------------------------------
-
-function MetaField({
-  label,
-  value,
-}: {
-  readonly label: string;
-  readonly value: ReactNode;
-}): ReactNode {
-  return (
-    <>
-      <dt className="mc-meta-label">{label}</dt>
-      <dd className="mc-meta-value">{value}</dd>
-    </>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// ProvenanceSection
-// ---------------------------------------------------------------------------
-
-function ProvenanceSection({
-  provenance,
+function LearnedSection({
+  record,
   t,
 }: {
-  readonly provenance: MemoryRecord["provenance"];
+  readonly record: MemoryRecord;
   readonly t: I18nTranslate;
 }): ReactNode {
+  const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const evidence = record.provenance.evidenceSpan;
+  const evidenceId = useId();
   return (
-    <section aria-label={t("memoria.provenance")} className="mc-section">
-      <h2 className="lk-section-head">{t("memoria.provenance")}</h2>
-      <dl className="mc-meta">
-        <MetaField
-          label={t("memoria.sourceKind")}
-          value={sourceKindLabel(provenance.sourceKind, t)}
-        />
-        <MetaField label={t("memoria.capturedAt")} value={formatTs(provenance.capturedAt)} />
-        <MetaField
-          label={t("memoria.confidence")}
-          value={`${(provenance.confidence * 100).toFixed(0)}%`}
-        />
-        <MetaField
-          label={t("memoria.sensitivity")}
-          value={sensitivityLabel(provenance.sensitivity, t)}
-        />
-        {provenance.captureRationale !== undefined ? (
-          <MetaField label={t("memoria.rationale")} value={provenance.captureRationale} />
-        ) : null}
-        {provenance.modelIdentity !== undefined ? (
-          <MetaField
-            label={t("memoria.model")}
-            value={`${provenance.modelIdentity.provider} / ${provenance.modelIdentity.modelId}`}
-          />
-        ) : null}
-      </dl>
+    <section aria-label={t("memoria.learned.title")} className="mc-section">
+      <h2 className="lk-section-head">{t("memoria.learned.title")}</h2>
+      <p className="mc-learned">{learnedLabel(record.provenance, t)}</p>
+      <p className="mc-learned">{sourceKindLabel(record.provenance.sourceKind, t)}</p>
+      {evidence === undefined ? null : (
+        <>
+          <button
+            type="button"
+            className="lk-btn lk-btn-ghost"
+            aria-expanded={evidenceOpen}
+            aria-controls={evidenceId}
+            onClick={() => {
+              setEvidenceOpen((open) => !open);
+            }}
+          >
+            {evidenceOpen ? t("memoria.evidence.hide") : t("memoria.evidence.show")}
+          </button>
+          <blockquote id={evidenceId} className="mc-evidence" hidden={!evidenceOpen}>
+            {evidence}
+          </blockquote>
+        </>
+      )}
     </section>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// ValiditySection
-// ---------------------------------------------------------------------------
-
-function ValiditySection({
-  validity,
-  t,
-}: {
-  readonly validity: MemoryRecord["validity"];
-  readonly t: I18nTranslate;
-}): ReactNode {
-  return (
-    <section aria-label={t("memoria.validity")} className="mc-section">
-      <h2 className="lk-section-head">{t("memoria.validity")}</h2>
-      <dl className="mc-meta">
-        <MetaField label={t("memoria.validFrom")} value={formatTs(validity.validFrom)} />
-        <MetaField
-          label={t("memoria.validUntil")}
-          value={
-            validity.validUntil !== undefined
-              ? formatTs(validity.validUntil)
-              : t("memoria.noExpiry")
-          }
-        />
-      </dl>
-    </section>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// TagsList
-// ---------------------------------------------------------------------------
-
-function TagsList({
-  tags,
-  t,
-}: {
-  readonly tags: readonly string[];
-  readonly t: I18nTranslate;
-}): ReactNode {
-  if (tags.length === 0) return <span className="mc-meta-empty">{t("memoria.noTags")}</span>;
-  return (
-    <ul className="mc-tags" aria-label={t("memoria.tags")}>
-      {tags.map((tag) => (
-        <li key={tag} className="mc-tag">
-          {tag}
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -278,14 +121,7 @@ function RecordHeader({
   return (
     <header className="mc-detail-header">
       <div className="mc-detail-title-row">
-        <h1 className="lk-title" style={{ flex: 1 }}>
-          {t("memoria.headerTitle", { type: typeLabel(record.type, t) })}
-        </h1>
-        {/* static metadata label — role="status" would announce it as a live
-            region (uiux-fix F005) */}
-        <span className={`mc-badge mc-badge-${record.status}`}>
-          {statusLabel(record.status, t)}
-        </span>
+        <h1 className="lk-title mc-detail-title">{t("memoria.detailTitle")}</h1>
         {record.pinned ? (
           <span aria-label={t("memoria.pinned")} className="mc-badge mc-badge-pinned">
             {t("memoria.pinned")}
@@ -327,27 +163,11 @@ function RecordContent({
         <p className="mc-body-text">{record.body}</p>
       </section>
 
-      <section aria-label={t("memoria.details")} className="mc-section">
-        <h2 className="lk-section-head">{t("memoria.details")}</h2>
-        <dl className="mc-meta">
-          <MetaField label={t("memoria.id")} value={<code className="mc-code">{record.id}</code>} />
-          <MetaField label={t("memoria.scope")} value={formatScope(record.scope)} />
-          <MetaField label={t("memoria.type")} value={typeLabel(record.type, t)} />
-          <MetaField label={t("memoria.created")} value={formatTs(record.createdAt)} />
-          <MetaField label={t("memoria.updated")} value={formatTs(record.updatedAt)} />
-          {record.staleReason !== undefined ? (
-            <MetaField label={t("memoria.staleReason")} value={<em>{record.staleReason}</em>} />
-          ) : null}
-        </dl>
-      </section>
+      {record.status === "proposed" ? (
+        <p className="mc-unused-note">{t("memoria.unusedNote")}</p>
+      ) : null}
 
-      <ProvenanceSection provenance={record.provenance} t={t} />
-      <ValiditySection validity={record.validity} t={t} />
-
-      <section aria-label={t("memoria.tags")} className="mc-section">
-        <h2 className="lk-section-head">{t("memoria.tags")}</h2>
-        <TagsList tags={personMemoryTags(record.tags)} t={t} />
-      </section>
+      <LearnedSection record={record} t={t} />
     </>
   );
 }

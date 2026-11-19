@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { MemoryActions } from "./MemoryActions";
 import type { MemoryRecord, MemoryId } from "@oscharko-dev/keiko-contracts";
@@ -34,92 +35,38 @@ describe("MemoryActions", () => {
     expect(group.tagName).toBe("FIELDSET");
     expect(group).toHaveStyle({ margin: "0px", padding: "0px" });
     expect(group.style.border).toBe("0px");
-    expect(screen.getByRole("button", { name: /delete this memory record/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Delete this memory" })).toBeEnabled();
   });
 
-  it("approves proposed memories from the detail action group", async () => {
-    const approved = makeRecord({ status: "accepted" });
-    const acceptImpl = vi.fn().mockResolvedValue({ memory: approved });
-    const onRecordChange = vi.fn();
-    const user = userEvent.setup();
-
-    render(
-      <MemoryActions
-        record={makeRecord({ status: "proposed" })}
-        onRecordChange={onRecordChange}
-        acceptImpl={acceptImpl}
-      />,
-    );
-
-    await user.click(screen.getByRole("button", { name: /approve this memory proposal/i }));
-
-    await waitFor(() => {
-      expect(acceptImpl).toHaveBeenCalledWith("mem-actions-1");
-      expect(onRecordChange).toHaveBeenCalledWith(approved);
-    });
-  });
-
-  it("rejects proposed memories from the detail action group", async () => {
-    const rejected = makeRecord({ status: "rejected" });
-    const rejectImpl = vi.fn().mockResolvedValue({ memory: rejected });
-    const onRecordChange = vi.fn();
-    const user = userEvent.setup();
-
-    render(
-      <MemoryActions
-        record={makeRecord({ status: "proposed" })}
-        onRecordChange={onRecordChange}
-        rejectImpl={rejectImpl}
-      />,
-    );
-
-    await user.click(screen.getByRole("button", { name: /reject this memory proposal/i }));
-
-    await waitFor(() => {
-      expect(rejectImpl).toHaveBeenCalledWith("mem-actions-1", "rejected by user in MemoriaViva");
-      expect(onRecordChange).toHaveBeenCalledWith(rejected);
-    });
-  });
-
-  it("renders the Correct action for non-forgotten memories", () => {
+  it("offers only correct, pin and delete: nothing to approve, reject, archive or forget", () => {
     render(<MemoryActions record={makeRecord()} onRecordChange={vi.fn()} />);
     expect(
-      screen.getByRole("button", { name: /create a correction proposal for this memory/i }),
-    ).toBeInTheDocument();
+      screen
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label"))
+        .sort(),
+    ).toEqual(
+      [
+        "Correct this memory",
+        "Delete this memory",
+        "Pin this memory for priority retrieval",
+      ].sort(),
+    );
   });
 
-  it("shows mc-action-notice after a correction is submitted", async () => {
-    const correctionRecord = makeRecord({ body: "Use unknown not any." });
-    const correctImpl = vi.fn().mockResolvedValue({ correction: correctionRecord });
-    const user = userEvent.setup();
-
-    render(
-      <MemoryActions record={makeRecord()} onRecordChange={vi.fn()} correctImpl={correctImpl} />,
-    );
-
-    await user.click(
-      screen.getByRole("button", { name: /create a correction proposal for this memory/i }),
-    );
-    const textarea = screen.getByLabelText(/corrected body/i);
-    await user.clear(textarea);
-    await user.type(textarea, "Use unknown not any.");
-    await user.click(screen.getByRole("button", { name: /submit correction/i }));
-
-    await waitFor(() => {
-      const notice = screen.getByRole("status");
-      expect(notice).toBeInTheDocument();
-      expect(notice.className).toContain("mc-action-notice");
-      expect(notice).toHaveTextContent("Correction submitted for review:");
-    });
+  // #4214: an old proposed record is never accepted from here; it offers delete only.
+  it("offers a proposed (unused) record delete only, with no accept", () => {
+    render(<MemoryActions record={makeRecord({ status: "proposed" })} onRecordChange={vi.fn()} />);
+    const buttons = screen.getAllByRole("button");
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toHaveAccessibleName("Delete this memory");
+    expect(screen.queryByRole("button", { name: /approve|accept|correct|pin/i })).toBeNull();
   });
 
-  it("gates hard delete behind an explicit confirmation step", async () => {
-    const deleteImpl = vi
-      .fn()
-      .mockResolvedValue({ deleted: true as const, memoryId: "mem-actions-1" });
+  it("deletes at once with no confirmation and reports the record as gone", async () => {
+    const deleteImpl = vi.fn().mockResolvedValue({ deleted: true });
     const onRecordChange = vi.fn();
     const user = userEvent.setup();
-
     render(
       <MemoryActions
         record={makeRecord()}
@@ -128,21 +75,34 @@ describe("MemoryActions", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /delete this memory record/i }));
-    expect(deleteImpl).not.toHaveBeenCalled();
-    expect(screen.getByRole("heading", { name: /delete this memory record/i })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete this memory" }));
 
-    await user.click(screen.getByRole("button", { name: /delete record/i }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() => {
-      // KEIKO-0563: ForgetConfirmDialog (rendered inside MemoryActions) now calls deleteImpl with
-      // only the id — the dead reason-string argument was removed.
-      expect(deleteImpl).toHaveBeenCalledExactlyOnceWith("mem-actions-1");
+      expect(deleteImpl).toHaveBeenCalledWith("mem-actions-1");
       expect(onRecordChange).toHaveBeenCalledWith(null);
     });
   });
 
-  // Covers PinToggleButton (pin path): non-pinned, non-forgotten → click Pin.
-  it("pins an unpinned memory via PinToggleButton", async () => {
+  it("keeps the record and shows the reason when a delete fails", async () => {
+    const deleteImpl = vi.fn().mockRejectedValue(new Error("vault locked"));
+    const onRecordChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <MemoryActions
+        record={makeRecord()}
+        onRecordChange={onRecordChange}
+        deleteImpl={deleteImpl}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Delete this memory" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/vault locked/);
+    expect(onRecordChange).not.toHaveBeenCalled();
+  });
+
+  it("pins an unpinned memory", async () => {
     const pinned = makeRecord({ pinned: true });
     const pinImpl = vi.fn().mockResolvedValue({ memory: pinned });
     const onRecordChange = vi.fn();
@@ -166,8 +126,7 @@ describe("MemoryActions", () => {
     });
   });
 
-  // Covers PinToggleButton (unpin path): pinned, non-forgotten → click Unpin.
-  it("unpins a pinned memory via PinToggleButton", async () => {
+  it("unpins a pinned memory", async () => {
     const unpinned = makeRecord({ pinned: false });
     const unpinImpl = vi.fn().mockResolvedValue({ memory: unpinned });
     const onRecordChange = vi.fn();
@@ -189,115 +148,48 @@ describe("MemoryActions", () => {
     });
   });
 
-  // Covers ArchiveButton for canArchive statuses.
-  it("archives a memory in an archivable status (accepted)", async () => {
-    const archived = makeRecord({ status: "archived" as MemoryRecord["status"] });
-    const archiveImpl = vi.fn().mockResolvedValue({ memory: archived });
-    const onRecordChange = vi.fn();
-    const user = userEvent.setup();
-
-    render(
-      <MemoryActions
-        record={makeRecord({ status: "accepted" })}
-        onRecordChange={onRecordChange}
-        archiveImpl={archiveImpl}
-      />,
-    );
-
-    await user.click(screen.getByRole("button", { name: /archive this memory/i }));
-
-    await waitFor(() => {
-      expect(archiveImpl).toHaveBeenCalledWith("mem-actions-1", "archived by user in MemoriaViva");
-      expect(onRecordChange).toHaveBeenCalledWith(archived);
-    });
-  });
-
-  // Covers ArchiveButton's non-rendered branch (canArchive false).
-  it("does not render the archive button for non-archivable statuses (proposed)", () => {
-    render(<MemoryActions record={makeRecord({ status: "proposed" })} onRecordChange={vi.fn()} />);
-    expect(screen.queryByRole("button", { name: /archive this memory/i })).toBeNull();
-  });
-
-  // Covers ForgetButton path: opens the ForgetConfirmDialog.
-  it("opens the forget confirmation dialog when Forget memory is clicked", async () => {
-    const user = userEvent.setup();
-    render(<MemoryActions record={makeRecord()} onRecordChange={vi.fn()} />);
-
-    await user.click(screen.getByRole("button", { name: /forget this memory/i }));
-
-    expect(await screen.findByRole("heading", { name: /forget this memory/i })).toBeInTheDocument();
-  });
-
-  // Covers the forgotten-record branch: EditCorrectButtons, PinToggleButton
-  // and ForgetButton return null; only Delete is shown.
-  it("hides edit/correct/pin/forget when the record is already forgotten", () => {
-    render(<MemoryActions record={makeRecord({ status: "forgotten" })} onRecordChange={vi.fn()} />);
-    expect(screen.queryByRole("button", { name: /edit memory body/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /create a correction proposal/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /pin this memory/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /forget this memory/i })).toBeNull();
-    expect(screen.getByRole("button", { name: /delete this memory record/i })).toBeInTheDocument();
-  });
-
-  // Covers handleOpenEdit body + onEditClose (edit-dialog cancel path).
-  it("opens the edit dialog and closes it via the cancel control", async () => {
-    const user = userEvent.setup();
-    render(<MemoryActions record={makeRecord()} onRecordChange={vi.fn()} />);
-
-    await user.click(screen.getByRole("button", { name: /edit memory body/i }));
-    expect(await screen.findByLabelText(/^body$/i, { selector: "textarea" })).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /^cancel$/i }));
-    await waitFor(() => {
-      expect(screen.queryByLabelText(/^body$/i, { selector: "textarea" })).toBeNull();
-    });
-  });
-
-  // Covers handleOpenCorrect body + onCorrectClose (correct-dialog cancel path).
   it("opens the correction dialog and closes it via the cancel control", async () => {
     const user = userEvent.setup();
     render(<MemoryActions record={makeRecord()} onRecordChange={vi.fn()} />);
 
-    await user.click(
-      screen.getByRole("button", { name: /create a correction proposal for this memory/i }),
-    );
-    expect(
-      await screen.findByLabelText(/corrected body/i, { selector: "textarea" }),
-    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Correct this memory" }));
+    expect(screen.getByRole("dialog", { name: "Correct memory" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /^cancel$/i }));
-    await waitFor(() => {
-      expect(screen.queryByLabelText(/corrected body/i, { selector: "textarea" })).toBeNull();
-    });
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  // Covers onForgetClose (forget-dialog cancel path).
-  it("opens the forget dialog and closes it via the cancel control", async () => {
+  it("saves a correction through the edit route and reports the changed record", async () => {
+    const corrected = makeRecord({ body: "Prefer strict typing everywhere." });
+    const network = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ memory: corrected }));
+    const onRecordChange = vi.fn();
     const user = userEvent.setup();
-    render(<MemoryActions record={makeRecord()} onRecordChange={vi.fn()} />);
-
-    await user.click(screen.getByRole("button", { name: /forget this memory/i }));
-    expect(await screen.findByRole("heading", { name: /forget this memory/i })).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /^cancel$/i }));
-    await waitFor(() => {
-      expect(screen.queryByRole("heading", { name: /forget this memory/i })).toBeNull();
-    });
+    try {
+      render(<MemoryActions record={makeRecord()} onRecordChange={onRecordChange} />);
+      await user.click(screen.getByRole("button", { name: "Correct this memory" }));
+      const field = screen.getByRole("textbox", { name: "What Keiko knows" });
+      await user.clear(field);
+      await user.type(field, corrected.body);
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => {
+        expect(onRecordChange).toHaveBeenCalledWith(corrected);
+      });
+      const [url, init] = network.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe("/api/memory/mem-actions-1");
+      expect(init.method).toBe("PATCH");
+      expect(JSON.parse(String(init.body))).toEqual({
+        body: corrected.body,
+        expectedUpdatedAt: 1_700_000_000_000,
+      });
+    } finally {
+      network.mockRestore();
+    }
   });
 
-  // Covers onDeleteClose (delete-dialog cancel path).
-  it("opens the delete dialog and closes it via the cancel control", async () => {
-    const user = userEvent.setup();
-    render(<MemoryActions record={makeRecord()} onRecordChange={vi.fn()} />);
-
-    await user.click(screen.getByRole("button", { name: /delete this memory record/i }));
-    expect(
-      await screen.findByRole("heading", { name: /delete this memory record/i }),
-    ).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /^cancel$/i }));
-    await waitFor(() => {
-      expect(screen.queryByRole("heading", { name: /delete this memory record/i })).toBeNull();
-    });
+  it("has no accessibility violations", async () => {
+    const { container } = render(<MemoryActions record={makeRecord()} onRecordChange={vi.fn()} />);
+    expect(await axe(container)).toHaveNoViolations();
   });
 });
