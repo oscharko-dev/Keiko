@@ -85,6 +85,13 @@ export function estimateTokens(text: string): number {
 export interface AssembleContextOptions {
   readonly budgetTokens: number;
   readonly maxIncluded: number;
+  /**
+   * How many equal shares of the budget bound ONE entry: no entry takes more than
+   * `floor(budgetTokens / min(entryShareSlots, maxIncluded, candidates))`. Defaults to
+   * `maxIncluded`. A value above `maxIncluded` has no effect beyond `maxIncluded`: the count of
+   * entries never exceeds it, so no more than `maxIncluded` shares can ever be in use.
+   */
+  readonly entryShareSlots?: number;
 }
 
 function buildRecordIndex(records: readonly MemoryRecord[]): ReadonlyMap<MemoryId, MemoryRecord> {
@@ -249,7 +256,8 @@ function greedyAssemble(
   // the divisor off the ceiling pre-divided the budget among slots that would never be filled, so
   // the common case of fewer survivors than slots clipped every entry to a fixed 1/maxIncluded
   // share while most of the budget sat unused.
-  const effectiveSlots = Math.max(1, Math.min(options.maxIncluded, ranked.length));
+  const shareSlots = Math.min(options.entryShareSlots ?? options.maxIncluded, options.maxIncluded);
+  const effectiveSlots = Math.max(1, Math.min(shareSlots, ranked.length));
   const perEntry = Math.max(1, Math.floor(options.budgetTokens / effectiveSlots));
   for (const rank of ranked) {
     if (included.length >= options.maxIncluded) {

@@ -122,6 +122,10 @@ export interface MemoryRetrievalRequest {
   readonly nowMs: number;
   readonly budgetTokens?: number;
   readonly maxIncluded?: number;
+  // Number of equal budget shares that bound one entry (positive integer; default `maxIncluded`).
+  // Lets a caller raise the count of entries without shrinking what one memory may take. A value
+  // above `maxIncluded` has no effect beyond `maxIncluded`.
+  readonly entryShareSlots?: number;
   readonly recencyWeight?: number;
   readonly confidenceWeight?: number;
   readonly pinnedBoost?: number;

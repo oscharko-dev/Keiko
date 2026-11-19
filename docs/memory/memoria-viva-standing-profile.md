@@ -71,8 +71,9 @@ precedes the memory block of the answer content.
 
 Chat recall runs `retrieveMemoryContext` with the strict relevance floor. The token budget decides
 how many memories an answer gets; a cap of 24 only bounds pathologically many tiny memories (six
-one-sentence memories use about a tenth of a 1,200-token budget; a longer memory is clipped and never
-blocks the rest). A memory is retrieved only when it has a semantic match above zero or shares at
+one-sentence memories use about a tenth of a 1,200-token budget). One memory may take at most a sixth
+of the budget, so a longer memory keeps its text when many candidates are admitted and is clipped at
+that share, never blocking the rest. A memory is retrieved only when it has a semantic match above zero or shares at
 least one informative word with the question. Function words, modal verbs, politeness words and words of fewer than three
 letters are not informative; inflections match through the shared German normalization; the word
 check reads the fact text only, while ranking among admitted memories still counts the person's own

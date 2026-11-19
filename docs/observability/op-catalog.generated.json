@@ -122073,7 +122073,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1982",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1985",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -122777,7 +122777,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2383",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2386",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

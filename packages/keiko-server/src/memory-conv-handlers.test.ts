@@ -17,6 +17,7 @@ import { Socket } from "node:net";
 import { Readable } from "node:stream";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
+import { estimateTokens } from "@oscharko-dev/keiko-memory-retrieval";
 import type {
   MemoryEdge,
   MemoryId,
@@ -242,6 +243,36 @@ describe("handleMemoryRetrieveContext", () => {
     const budget = body.budget as { tokens: number; used: number };
     expect(typeof budget.tokens).toBe("number");
     expect(budget.used).toBe(0);
+  });
+
+  it("keeps its own limits: twelve entries, each clipped to a twelfth of the budget (#4228)", async () => {
+    // The Chat raises its count and keeps a sixth per entry; this route passes neither, so a mixed
+    // store of long and short memories is bounded exactly as before.
+    const vault = makeVault();
+    const long = `kafka ${"describes the decision and its reason in some detail ".repeat(19)}`;
+    for (let index = 0; index < 20; index += 1) insertAcceptedMemory(vault, { body: long });
+    for (let index = 0; index < 10; index += 1) {
+      insertAcceptedMemory(vault, { body: `Team ${String(index)} uses kafka in the project.` });
+    }
+    const deps = makeDeps({ memoryVault: vault });
+    const chat = registerChat(deps, "route-limits");
+    const result = await handleMemoryRetrieveContext(
+      makeCtx({
+        projectPath: chat.projectPath,
+        chatId: chat.chatId,
+        queryText: "kafka",
+        budgetTokens: 1_200,
+      }),
+      deps,
+    );
+    const block = asJson(result).contextBlock as {
+      memories: readonly { bodyExcerpt: string }[];
+    };
+    expect(block.memories).toHaveLength(12);
+    for (const entry of block.memories) {
+      expect(estimateTokens(entry.bodyExcerpt)).toBeLessThanOrEqual(100);
+    }
+    expect(block.memories.some((entry) => entry.bodyExcerpt.endsWith("…"))).toBe(true);
   });
 
   it("returns included memories with inclusion reasons when vault has matching records", async () => {

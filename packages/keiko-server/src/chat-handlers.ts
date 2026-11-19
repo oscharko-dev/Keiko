@@ -1448,14 +1448,16 @@ export function maybeRunChatAutoMaintenance(
 // BFF route also uses (#204, O-F2/O-F3/O-F4/O-P1). semanticById is gated on the secondary-model
 // egress check; all signals are passed only when present so a fresh vault ranks byte-identically, and
 // conversation recall defaults to RRF unless KEIKO_MEMORY_FUSION=weighted-sum is set.
-// The token budget decides how many memories a Chat answer gets; this count is only a safety bound
-// against pathologically many tiny memories. Six one-sentence memories use about a tenth of a
-// 1,200-token budget, so a count of six, not the budget, chose among all admitted memories: a fact that answers the question but ranks behind near-identical
-// neighbours, or one stated once among often-used neighbours, never reached the model (lab
-// 2026-11-19: the needed memory was supplied on 32 of 34 probes at six, on 34 of 34 at 24). The
-// assembler still divides the budget across the candidates it considers, so a long memory is
-// clipped rather than crowding out the others (#4228).
+// The token budget decides how many memories a Chat answer gets, in rank order until it is used up.
+// The cap below is only a safety bound against pathologically many tiny memories. The share bounds
+// ONE memory: it may take up to a sixth of the budget (about 200 tokens at 1,200), as it could when
+// six was the cap, so a longer memory keeps its tail when many candidates are admitted; the count
+// grows, what one memory may take does not shrink. Lab 2026-11-19: with a count of six a fact that
+// answers the question but ranks behind near-identical neighbours, or one stated once among
+// often-used neighbours, never reached the model; the needed memory was supplied on 32 of 34
+// probes at six, on 34 of 34 at 24 (#4228).
 export const CHAT_MAX_RETRIEVED_MEMORIES = 24;
+const CHAT_ENTRY_SHARE_SLOTS = 6;
 
 async function retrieveChatMemory(
   deps: UiHandlerDeps,
@@ -1499,6 +1501,7 @@ async function retrieveChatMemory(
       // retrieved too and then leaves the profile for this answer (standingProfileWithout).
       strictRelevanceFloor: true,
       maxIncluded: CHAT_MAX_RETRIEVED_MEMORIES,
+      entryShareSlots: CHAT_ENTRY_SHARE_SLOTS,
       ...(profile.entries.length > 0
         ? { standingProfileIds: new Set(profile.entries.map((entry) => entry.id)) }
         : {}),

@@ -52,6 +52,7 @@ import {
 interface ResolvedRequest {
   readonly budgetTokens: number;
   readonly maxIncluded: number;
+  readonly entryShareSlots: number;
   readonly weights: RankingWeights;
   readonly semanticMinScore: number;
   readonly staleConfidenceThreshold: number;
@@ -113,6 +114,22 @@ function assertNonNegativeBudget(budgetTokens: number, maxIncluded: number): voi
   }
 }
 
+function resolveEntryShareSlots(request: MemoryRetrievalRequest, maxIncluded: number): number {
+  const entryShareSlots = request.entryShareSlots ?? maxIncluded;
+  if (request.entryShareSlots === undefined) return entryShareSlots;
+  if (
+    !Number.isFinite(entryShareSlots) ||
+    !Number.isInteger(entryShareSlots) ||
+    entryShareSlots < 1
+  ) {
+    throw new RetrievalError(
+      "invalid-budget",
+      `entryShareSlots must be a finite integer >= 1 (got ${String(entryShareSlots)})`,
+    );
+  }
+  return entryShareSlots;
+}
+
 function assertUnitThreshold(name: string, value: number): void {
   if (Number.isFinite(value) && value >= 0 && value <= 1) {
     return;
@@ -146,6 +163,7 @@ function validateAndResolve(request: MemoryRetrievalRequest): ResolvedRequest {
   const budgetTokens = request.budgetTokens ?? DEFAULT_BUDGET_TOKENS;
   const maxIncluded = request.maxIncluded ?? DEFAULT_MAX_INCLUDED;
   assertNonNegativeBudget(budgetTokens, maxIncluded);
+  const entryShareSlots = resolveEntryShareSlots(request, maxIncluded);
   const weights = resolveWeights(request);
   assertNonNegativeWeights(weights);
   const staleConfidenceThreshold =
@@ -163,6 +181,7 @@ function validateAndResolve(request: MemoryRetrievalRequest): ResolvedRequest {
   return {
     budgetTokens,
     maxIncluded,
+    entryShareSlots,
     weights,
     semanticMinScore,
     staleConfidenceThreshold,
@@ -573,6 +592,7 @@ export function retrieveMemoryContext(
   const assembled = assembleContextBlock(selectionOrder, filtered.candidates, {
     budgetTokens: resolved.budgetTokens,
     maxIncluded: resolved.maxIncluded,
+    entryShareSlots: resolved.entryShareSlots,
   });
   return {
     ...assembled,

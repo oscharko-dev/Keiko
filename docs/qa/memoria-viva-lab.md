@@ -579,8 +579,8 @@ and every real-conversation (anchor) scenario record no trace at all.
 
 **Stages.** The chat and the route rank the same candidates before their floors, so among the
 memories both admit the order is the same; what differs is the cut. The chat keeps at most
-`CHAT_MAX_RETRIEVED_MEMORIES` retrieved memories (24 today, a safety bound; the token budget decides how many) behind a strict
-relevance floor; the route keeps 12 behind a relaxed floor. A stage therefore names only what is known. It is
+`CHAT_MAX_RETRIEVED_MEMORIES` retrieved memories (24 today, a safety bound; the token budget decides how many, and one memory takes at
+most a sixth of it) behind a strict relevance floor; the route keeps 12 behind a relaxed floor. A stage therefore names only what is known. It is
 derived in one pure function (`recall-stage.mjs`) from three facts: the route's order, what the chat
 actually supplied (retrieved memories only, never the standing profile) and the chat's limit. The
 limit is read from the subject's own build (`<subject root>/packages/keiko-server/dist/chat-handlers.js`,

@@ -227,6 +227,40 @@ describe("ChatWindow a11y", () => {
     expect(results).toHaveNoViolations();
   });
 
+  it("jest-axe: the memory disclosure with 24 retrieved memories has no violations", async () => {
+    const user = userEvent.setup();
+    const memories = Array.from({ length: 24 }, (_, index) => ({
+      memoryId: `mem-${String(index)}`,
+      bodyExcerpt: `Team ${String(index)} nutzt Kafka`,
+      inclusionReason: "lexical match",
+      sourceKind: "explicit-user-instruction" as const,
+      sensitivity: "public" as const,
+      confidence: 1,
+      status: "accepted" as const,
+      capturedAt: 1_700_000_000_000,
+    }));
+    const { container } = renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        latestMemory: {
+          context: {
+            enabled: true,
+            text: memories.map((memory) => `- ${memory.bodyExcerpt}`).join("\n"),
+            memories,
+            budget: { tokens: 1200, used: 480 },
+          },
+          actions: [],
+        },
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "24 memories included" }));
+    const region = screen.getByRole("region", { name: "Memories retrieved for this question" });
+    expect(within(region).getAllByRole("article")).toHaveLength(24);
+    expect(region).toHaveAttribute("tabindex", "0");
+    const results = await axe(container);
+    expect(results).toHaveNoViolations();
+  });
+
   it("jest-axe: response-version selector has no violations", async () => {
     const { container } = renderWindow(
       makeSession({

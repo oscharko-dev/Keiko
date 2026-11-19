@@ -565,6 +565,49 @@ describe("Chat memory with the standing profile (#4228)", () => {
       expect(context.memories).toHaveLength(CHAT_MAX_RETRIEVED_MEMORIES);
     });
 
+    it("supplies 24 one-sentence memories whole, none clipped", async () => {
+      const store = storeWithKafkaFacts(CHAT_MAX_RETRIEVED_MEMORIES, sentence);
+      const { context } = await buildMemoryResult(askKafka(undefined), deps(store), ctx);
+      expect(context.memories).toHaveLength(CHAT_MAX_RETRIEVED_MEMORIES);
+      for (const memory of context.memories) {
+        expect(memory.bodyExcerpt).toMatch(/^Team \d+ nutzt Kafka im Projekt\.$/u);
+      }
+    });
+
+    it("gives a ~150-word memory ranked first its full text, short ones still following", async () => {
+      // A sixth of the 1,200-token budget (200 tokens) holds it; a 24th (50 tokens) would not.
+      const store = storeWithKafkaFacts(30, sentence);
+      const longBody =
+        `Kafka ${"Betrieb und Konfiguration werden im Projekt beschrieben. ".repeat(18)}`.trim();
+      seed(store, {
+        id: "kafka-long",
+        body: longBody,
+        type: "semantic-fact",
+        createdAt: NOW - 1,
+        pinned: true,
+      });
+      const { context } = await buildMemoryResult(askKafka(1_200), deps(store), ctx);
+      const long = context.memories.find((memory) => memory.memoryId === "kafka-long");
+      expect(long?.bodyExcerpt).toBe(longBody);
+      expect(context.memories.length).toBeGreaterThan(6);
+      expect(estimateTokens(context.text)).toBeLessThanOrEqual(1_200);
+    });
+
+    it("takes 24 long memories up to a sixth of the budget each and omits the rest", async () => {
+      const store = storeWithKafkaFacts(
+        CHAT_MAX_RETRIEVED_MEMORIES,
+        (index) =>
+          `Kafka ${String(index)} ${"Betrieb und Konfiguration werden beschrieben. ".repeat(22)}`,
+      );
+      const { context } = await buildMemoryResult(askKafka(1_200), deps(store), ctx);
+      expect(context.memories.length).toBeGreaterThanOrEqual(4);
+      expect(context.memories.length).toBeLessThan(CHAT_MAX_RETRIEVED_MEMORIES);
+      for (const memory of context.memories) {
+        expect(estimateTokens(memory.bodyExcerpt)).toBeLessThanOrEqual(200);
+      }
+      expect(estimateTokens(context.text)).toBeLessThanOrEqual(1_200);
+    });
+
     it("does not let one paragraph-long memory block the short ones behind it", async () => {
       const store = storeWithKafkaFacts(10, sentence);
       seed(store, {
