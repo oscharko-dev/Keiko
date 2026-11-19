@@ -297,25 +297,41 @@ conditions into an empty successful result that suppresses candidates.
 >
 > **Amended (2026-11-19, #4228): the diversity stage (MMR) is removed.** Memory recall formerly
 > reordered the ranked candidates by Maximal Marginal Relevance (lambda 0.7) before the assembler;
-> that sentence named it "MMR". It is gone: the ranked list goes from the relevance floor straight to
-> the token-budgeted assembler, and the retrieval request no longer carries candidate vectors,
-> `embeddingById` or `mmrLambda` (an old `mmrLambda` key in `KEIKO_MEMORY_EMBEDDING_CALIBRATION` is
-> ignored like any unknown key; `semanticDedupThreshold` keeps its capture-only meaning). Two
-> reasons. First, rank-fused scores are compressed into a narrow band (top-1 minus top-30 about
-> 0.09) while the cosine penalty spans more, so after the first pick the reorder acted as a
-> farthest-point selection: an unrelated filler took a slot and of two facts a question needed
-> together (cosine 0.96) one fell to about rank 100 of 267; its cost was also cubic in the candidate
-> count (4096 dimensions: 40 candidates 33 ms, 80 candidates 253 ms, 160 candidates 2 s, 300
-> candidates 14.5 s, on the event loop of every chat turn). Second, replacing it by a threshold on
-> cosine cannot work: measured with qwen3-embedding-8b (4096 dimensions, raw sentence pairs), a
-> changed value of the same sentence scores 0.813 to 0.906 (n=8), a negation 0.823 to 0.886 (n=2),
-> a paraphrase 0.787 to 0.937 (n=5, cross-language 0.867 to 0.891), a literal restatement 0.939 to
-> 1.000 (n=4), sibling facts of one topic 0.594 to 0.740 and unrelated text 0.273 to 0.393. A
-> paraphrase and a contradicting value overlap completely, so a guard that catches paraphrases also
-> defers a changed value, which hides one of two accepted values from the model, and a guard that is
-> safe catches only literal restatements, which capture already merges. Recall therefore defers
-> nothing; near-duplicates are handled where the text is judged, at learning time (dedup,
-> supersession, novelty window).
+> the sentence above names it "MMR". It is gone: the ranked list goes from the relevance floor
+> straight to the token-budgeted assembler for all four callers of `retrieveMemoryContext` (the
+> Chat path, `POST /api/memory/context`, the coding-context provider and `memory-workflow-port.ts`),
+> and the retrieval request no longer carries candidate vectors (`embeddingById`) or `mmrLambda`. An
+> old `mmrLambda` key in `KEIKO_MEMORY_EMBEDDING_CALIBRATION` is ignored like any unknown key;
+> `semanticDedupThreshold` keeps its capture-only meaning.
+>
+> Why. First, the reorder did the wrong thing and cost too much. Rank-fused scores are compressed
+> into a narrow band while the cosine penalty is not, so after the first pick the reorder acted as
+> a farthest-point selection. In a synthetic hermetic experiment (deterministic vectors;
+> `retrieve.distractors.test.ts`) an unrelated filler took one of the six places and, of
+> two facts a question needed together (cosine 0.96 to each other), one fell to about rank 100;
+> those numbers describe that experiment, not a production store. Its cost was cubic in the
+> candidate count, measured with the production function and 4096-dimension vectors: 40
+> candidates 33 ms, 80 candidates 253 ms, 160 candidates 2024 ms, 300 candidates 14524 ms,
+> synchronously on the event loop of a chat turn. Second, a threshold on cosine cannot replace it.
+> Measured with qwen3-embedding-8b (4096 dimensions, raw sentence pairs; lab geometry run
+> 2026-11-19): the same sentence with another value scores 0.813 to 0.906 (n=8), a negation 0.823
+> to 0.886 (n=2), a paraphrase 0.787 to 0.937 (n=5; cross-language 0.867 to 0.891, n=2), a literal
+> restatement (punctuation, word order) 0.939 to 1.000 (n=4), sibling facts of one topic 0.594 to
+> 0.740 (n=3) and unrelated text 0.273 to 0.393 (n=2). A paraphrase and a contradicting value
+> overlap completely. A guard that catches paraphrases would also defer a changed value, which
+> hides one of two accepted values from the model; a guard that never does so catches only literal
+> restatements.
+>
+> What this costs, plainly. Recall now defers nothing, so duplicates that reach the top of the
+> ranking all reach the model: four literal copies of one fact take four of the six places. The
+> capture-time dedup does not make that case impossible. It merges at cosine >= 0.95 (or the
+> model's calibrated `semanticDedupThreshold`), so a restatement at 0.939 is not merged; it runs
+> only when an embedder is available; it compares against at most 200 neighbours of the
+> candidate's own scope, ordered by pin, confirmations and recency, so an older unconfirmed
+> duplicate beyond that window is never compared; it never compares across scopes; and records that
+> already exist, or were learned without an embedder, keep their duplicates. The answer is to
+> prevent and clean up near-duplicates where the text is judged, at learning time (dedup,
+> supersession, novelty window), not at recall; that work is not part of this change.
 
 ### D4 — One server reranker facade absorbs orchestration without moving consumer ports
 

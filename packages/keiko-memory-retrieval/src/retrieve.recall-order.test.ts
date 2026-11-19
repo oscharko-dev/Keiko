@@ -32,20 +32,26 @@ const VECTORS: readonly (readonly number[])[] = [
 ];
 const QUERY_VECTOR = Float32Array.from([1, 0, 0]);
 
-function fixture(): { records: MemoryRecord[]; semanticById: Map<MemoryId, number> } {
+function fixture(): {
+  records: MemoryRecord[];
+  semanticById: Map<MemoryId, number>;
+  embeddingById: Map<MemoryId, Float32Array>;
+} {
   const semanticById = new Map<MemoryId, number>();
+  const embeddingById = new Map<MemoryId, Float32Array>();
   const records = BODIES.map((body, at) => {
     const id = memoryId(`recall-order-${String(at)}`);
     const vector = Float32Array.from(VECTORS[at] ?? []);
     semanticById.set(id, cosineSimilarity(QUERY_VECTOR, vector));
+    embeddingById.set(id, vector);
     return buildRecord({ id, body, updatedAt: NOW - at * 1_000, createdAt: NOW - at * 1_000 });
   });
-  return { records, semanticById };
+  return { records, semanticById, embeddingById };
 }
 
 describe("retrieveMemoryContext — recall order (no diversity stage, #4228)", () => {
   it("supplies the memories in exactly the ranked order, near-identical vectors included", () => {
-    const { records, semanticById } = fixture();
+    const { records, semanticById, embeddingById } = fixture();
     const request: MemoryRetrievalRequest = {
       scopes: [userScope()],
       nowMs: NOW,
@@ -61,15 +67,21 @@ describe("retrieveMemoryContext — recall order (no diversity stage, #4228)", (
       semanticById,
       fusion: "rrf",
     }).map((entry) => entry.memoryId);
-    const result = retrieveMemoryContext(request, { listByScope: () => records });
+    // The vectors ride along as an extra property the request type no longer has; they must stay
+    // ignored. A reorder that came back (the removed MMR stage) would pull a distinct memory ahead of
+    // the second and third near-identical one and change this order.
+    const result = retrieveMemoryContext(
+      { ...request, embeddingById },
+      { listByScope: () => records },
+    );
     expect(result.included.map((entry) => entry.memoryId)).toEqual(ranked);
     expect(result.included.slice(0, 3).map((entry) => String(entry.memoryId))).toEqual(
       ["0", "1", "2"].map((at) => `recall-order-${at}`),
     );
   });
 
-  it("ignores the retired diversity fields exactly as any unknown request field", () => {
-    const { records, semanticById } = fixture();
+  it("ignores the retired diversity fields (removed with the diversity stage) exactly as any unknown request field", () => {
+    const { records, semanticById, embeddingById } = fixture();
     const plain: MemoryRetrievalRequest = {
       scopes: [userScope()],
       nowMs: NOW,
@@ -80,8 +92,7 @@ describe("retrieveMemoryContext — recall order (no diversity stage, #4228)", (
     const retired = {
       ...plain,
       mmrLambda: 0.7,
-      nearDuplicateCosine: 0.9,
-      embeddingById: new Map(records.map((record) => [record.id, Float32Array.from([1, 0, 0])])),
+      embeddingById,
     };
     const port: MemoryQueryPort = { listByScope: () => records };
     expect(retrieveMemoryContext(retired, port).included).toEqual(

@@ -200,9 +200,13 @@ function recall(
     maxIncluded: 6,
     ...overrides,
   };
-  return retrieveMemoryContext(request, { listByScope: () => store.records }).included.map(
-    (entry) => entry.memoryId,
-  );
+  // The store's vectors ride along as an extra property the request type no longer has. They must
+  // stay ignored: a reorder that came back (the removed MMR stage read exactly this field) would
+  // change the supplied set and fail the pins below.
+  const withRetiredVectors = { ...request, embeddingById: store.embeddings };
+  return retrieveMemoryContext(withRetiredVectors, {
+    listByScope: () => store.records,
+  }).included.map((entry) => entry.memoryId);
 }
 
 function fillerAmong(store: Store, supplied: readonly string[]): string[] {
@@ -261,10 +265,9 @@ describe("recall among near-topic distractors (diagnosis mv/diag-recall-distract
       expect(fillerAmong(store, recall(store, QUESTION_A_PLAIN))).toEqual([]);
     });
 
-    // Pin for the diversity stage (#4228): two mutually similar records that are both the nearest to
-    // the question (cosine about 0.96 to each other) lost one of them to the MMR penalty. They are
-    // related, not the same: the guard defers only at or above its threshold (default 0.95), which
-    // they sit below, so both are supplied.
+    // Pin for the removed diversity stage (#4228): two mutually similar records that are both the
+    // nearest to the question (cosine about 0.96 to each other) lost one of them to the MMR penalty.
+    // They differ in a value, so recall must supply both: the diversity stage was removed.
     it("supplies both of two mutually similar nearest records without a diversity stage", () => {
       const store = storeA(0.35);
       const twins = [
