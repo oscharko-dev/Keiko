@@ -1712,59 +1712,14 @@
       "count": 1
     }
   },
-  "src/app/memoriaviva/components/ForgetConfirmDialog.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    },
-    "complexity": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/app/memoriaviva/components/HealthScanFindings.test.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 2
-    }
-  },
-  "src/app/memoriaviva/components/HealthScanFindings.tsx": {
-    "max-lines-per-function": {
-      "count": 2
-    }
-  },
   "src/app/memoriaviva/components/MemoriaVivaWindow.test.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
-      "count": 3
-    }
-  },
-  "src/app/memoriaviva/components/MemoriaVivaWindow.tsx": {
-    "complexity": {
       "count": 1
     }
   },
   "src/app/memoriaviva/components/MemoryActions.tsx": {
-    "complexity": {
-      "count": 1
-    },
     "max-lines-per-function": {
       "count": 1
-    }
-  },
-  "src/app/memoriaviva/components/MemoryConsolidation.test.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    }
-  },
-  "src/app/memoriaviva/components/MemoryConsolidation.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    },
-    "complexity": {
-      "count": 3
-    },
-    "max-lines-per-function": {
-      "count": 7
     }
   },
   "src/app/memoriaviva/components/MemoryDetail.test.tsx": {
@@ -1773,16 +1728,6 @@
     }
   },
   "src/app/memoriaviva/components/MemoryDetail.tsx": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/app/memoriaviva/components/MemoryFilters.test.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    }
-  },
-  "src/app/memoriaviva/components/MemoryFilters.tsx": {
     "max-lines-per-function": {
       "count": 1
     }
@@ -1799,22 +1744,12 @@
   },
   "src/app/memoriaviva/components/MemoryList.test.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
-      "count": 2
+      "count": 1
     }
   },
   "src/app/memoriaviva/components/MemoryList.tsx": {
     "max-lines-per-function": {
-      "count": 2
-    }
-  },
-  "src/app/memoriaviva/components/ReviewQueue.test.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 6
-    }
-  },
-  "src/app/memoriaviva/components/ReviewQueue.tsx": {
-    "max-lines-per-function": {
-      "count": 3
+      "count": 1
     }
   },
   "src/app/relationships/RelationshipsView.test.tsx": {
@@ -1882,11 +1817,6 @@
     }
   },
   "src/lib/local-knowledge-api.test.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/lib/memory-api.ts": {
     "complexity": {
       "count": 1
     }

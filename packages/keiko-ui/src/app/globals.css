@@ -11789,172 +11789,11 @@ html[data-keiko-gateway-setup-open="true"] {
   gap: 6px;
   min-width: 0;
 }
-.memoria-window .mc-policy-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 7px;
-  background: color-mix(in oklch, var(--surface-primary) 70%, transparent);
-  color: var(--text-secondary);
-  font-size: 12px;
-  white-space: nowrap;
-  min-width: 0;
-}
-.memoria-window .mc-policy-switch .auto-toggle {
-  width: 34px;
-  height: 20px;
-}
-.memoria-window .mc-policy-switch .auto-toggle span {
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-}
-.memoria-window .mc-policy-switch .auto-toggle.on span {
-  left: 16px;
-}
 .memoria-window .lk-btn-lg {
   height: 28px;
   padding: 0 10px;
   font-size: 12px;
   border-radius: 7px;
-}
-.memoria-window .mv-settings {
-  display: grid;
-  gap: 12px;
-  padding: 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  background: color-mix(in oklch, var(--surface-primary) 60%, transparent);
-}
-.memoria-window .mv-settings-main {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-}
-.memoria-window .mv-settings-title {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 650;
-  letter-spacing: 0;
-  line-height: 1.2;
-}
-.memoria-window .mv-settings-copy {
-  max-width: 520px;
-  margin: 4px 0 0;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.4;
-}
-.memoria-window .mv-settings-status {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  flex: none;
-  padding: 0 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-  background: color-mix(in oklch, var(--surface-inset) 70%, transparent);
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  white-space: nowrap;
-}
-.memoria-window .mv-settings-status[data-enabled="true"] {
-  border-color: color-mix(in oklch, var(--accent) 42%, var(--border-subtle));
-  background: color-mix(in oklch, var(--accent) 12%, var(--surface-inset));
-  color: var(--text-primary);
-}
-.memoria-window .mv-settings-grid {
-  display: grid;
-  grid-template-columns: minmax(210px, 1fr) minmax(236px, 0.9fr);
-  gap: 10px;
-  align-items: stretch;
-}
-.memoria-window .mv-setting-toggle,
-.memoria-window .mv-setting-budget {
-  min-width: 0;
-  min-height: 72px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  background: color-mix(in oklch, var(--surface-inset) 62%, transparent);
-}
-.memoria-window .mv-setting-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px;
-}
-.memoria-window .mv-setting-toggle > span {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-.memoria-window .mv-setting-toggle strong,
-.memoria-window .mv-setting-budget label {
-  color: var(--text-primary);
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0;
-}
-.memoria-window .mv-setting-toggle span span,
-.memoria-window .mv-setting-help {
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  line-height: 1.35;
-}
-.memoria-window .mv-setting-toggle .auto-toggle {
-  width: 38px;
-  height: 22px;
-  flex: none;
-}
-.memoria-window .mv-setting-toggle .auto-toggle span {
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-}
-.memoria-window .mv-setting-toggle .auto-toggle.on span {
-  left: 18px;
-}
-.memoria-window .mv-setting-budget {
-  display: grid;
-  gap: 7px;
-  padding: 10px;
-}
-.memoria-window .mv-budget-control {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.memoria-window .mv-budget-control .number-control-pill {
-  --number-stepper-size: 20px;
-  --number-stepper-right: 8px;
-  flex: none;
-}
-.memoria-window .mv-budget-control input {
-  width: 116px;
-  padding: 5px 28px 5px 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 7px;
-  background: var(--surface-primary);
-  color: var(--text-primary);
-  font-size: 12px;
-}
-.memoria-window .mv-budget-unit {
-  min-width: 0;
-  color: var(--text-secondary);
-  font-size: 11.5px;
-}
-.memoria-window .mv-setting-help {
-  margin: 0;
 }
 .memoria-window .mc-filters {
   gap: 7px;
@@ -11962,12 +11801,6 @@ html[data-keiko-gateway-setup-open="true"] {
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: color-mix(in oklch, var(--surface-inset) 72%, transparent);
-}
-.memoria-window .mc-filter-row {
-  display: grid;
-  grid-template-columns: 76px minmax(0, 1fr);
-  align-items: start;
-  gap: 6px 10px;
 }
 .memoria-window .mc-filter-search {
   display: grid;
@@ -11981,9 +11814,6 @@ html[data-keiko-gateway-setup-open="true"] {
   font-size: 10px;
   letter-spacing: 0.06em;
 }
-.memoria-window .mc-filter-chips {
-  gap: 5px;
-}
 .memoria-window .mc-filter-search input {
   min-width: 0;
   height: 28px;
@@ -11994,22 +11824,10 @@ html[data-keiko-gateway-setup-open="true"] {
   color: var(--text-primary);
   font: inherit;
 }
-.memoria-window .mc-chip {
-  height: 23px;
-  padding: 0 8px;
-  font-size: 10.5px;
-  border-radius: 7px;
-  background: color-mix(in oklch, var(--surface-primary) 84%, transparent);
-}
-.memoria-window .mc-chip[data-active="true"],
-.memoria-window .mc-chip[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--text-inverse);
-  border-color: var(--accent);
-}
-.memoria-window section[aria-label="Memory records"],
-.memoria-window section[aria-label="Memories awaiting review"] {
+.memoria-window .mc-list-scroll {
+  flex: 1;
   min-height: 0;
+  overflow-y: auto;
   padding-right: 2px;
 }
 .memoria-window .lk-empty {
@@ -12032,14 +11850,9 @@ html[data-keiko-gateway-setup-open="true"] {
   border-radius: 8px;
   background: color-mix(in oklch, var(--surface-primary) 86%, transparent);
 }
-.memoria-window .mc-consolidation-scroll,
 .memoria-window .mc-detail {
   gap: 12px;
   padding-right: 2px;
-}
-.memoria-window .mc-consolidation-scroll > section,
-.memoria-window .mc-consolidation-scroll > section > article {
-  border-radius: 8px !important;
 }
 
 @media (max-width: 620px) {
@@ -12051,15 +11864,6 @@ html[data-keiko-gateway-setup-open="true"] {
   }
   .memoria-window .mc-view-actions {
     justify-content: flex-start;
-  }
-  .memoria-window .mc-policy-switch {
-    order: -1;
-  }
-  .memoria-window .mv-settings-grid {
-    grid-template-columns: 1fr;
-  }
-  .memoria-window .mc-filter-row {
-    grid-template-columns: 1fr;
   }
   .memoria-window .mc-filter-label {
     padding-top: 0;
@@ -12077,65 +11881,12 @@ html[data-keiko-gateway-setup-open="true"] {
     justify-content: flex-start;
     width: 100%;
   }
-  .memoria-window .mc-policy-switch {
-    order: -1;
-  }
-  .memoria-window .mv-settings-main,
-  .memoria-window .mv-setting-toggle,
-  .memoria-window .mv-budget-control {
-    align-items: flex-start;
-  }
-  .memoria-window .mv-settings-main,
-  .memoria-window .mv-setting-toggle {
-    flex-direction: column;
-  }
-  .memoria-window .mv-settings-grid {
-    grid-template-columns: 1fr;
-  }
-  .memoria-window .mv-settings-status {
-    flex: none;
-  }
 }
 
 @container (max-width: 360px) {
-  .memoria-window .mc-filter-row {
-    grid-template-columns: 1fr;
-  }
   .memoria-window .mc-filter-label {
     padding-top: 0;
   }
-}
-
-.memoria-window .mc-review-header {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-}
-.memoria-window .mc-review-header .mc-badge-count {
-  margin-left: 0;
-}
-.memoria-window .mc-review-header .lk-btn-lg {
-  grid-column: 2;
-  grid-row: 1;
-  justify-self: end;
-  align-self: start;
-  width: auto;
-  white-space: nowrap;
-}
-.memoria-window .mc-consolidation-header {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-.memoria-window .mc-consolidation-heading {
-  grid-column: 1;
-  grid-row: 1;
-  min-width: 0;
-}
-.memoria-window .mc-consolidation-header .lk-btn-lg {
-  grid-column: 2;
-  grid-row: 1;
-  justify-self: end;
-  align-self: start;
-  width: auto;
-  white-space: nowrap;
 }
 
 /* Header action cluster (Combine + Create) — Issue #189 Slice 4 */
@@ -13040,13 +12791,6 @@ html[data-keiko-gateway-setup-open="true"] {
   flex-shrink: 0;
 }
 
-.mc-filter-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .mc-filter-search {
   display: flex;
   align-items: center;
@@ -13065,12 +12809,6 @@ html[data-keiko-gateway-setup-open="true"] {
   flex-shrink: 0;
 }
 
-.mc-filter-chips {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
 .mc-filter-search input {
   min-width: min(280px, 100%);
   height: 32px;
@@ -13083,44 +12821,6 @@ html[data-keiko-gateway-setup-open="true"] {
 }
 
 /* Filter toggle chip — aria-pressed reflects state */
-.mc-chip {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  min-width: 24px;
-  padding: 0 10px;
-  font-size: 11px;
-  font-weight: 500;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  background: var(--surface-primary);
-  /* --fg on --card: contrast ≥4.5:1 (WCAG AA). --fg-muted was 4.09:1. */
-  color: var(--text-primary);
-  cursor: pointer;
-  transition:
-    background 120ms,
-    color 120ms,
-    border-color 120ms;
-  /* WCAG 2.5.8 — 24×24 minimum already met by height: 24px */
-}
-
-.mc-chip:hover:not(:disabled) {
-  background: var(--surface-secondary);
-  color: var(--text-primary);
-}
-
-.mc-chip[data-active="true"],
-.mc-chip[aria-pressed="true"] {
-  background: var(--accent);
-  /* --ink-inverse on --accent = 6.94:1 (WCAG AA) */
-  color: var(--text-inverse);
-  border-color: var(--accent);
-}
-
-.mc-chip:focus-visible {
-  outline: var(--focus-width, 2px) solid var(--focus-ring);
-  outline-offset: 2px;
-}
 
 /* ── Status badges ───────────────────────────────────────── */
 .mc-badge {
@@ -13137,72 +12837,19 @@ html[data-keiko-gateway-setup-open="true"] {
 /* proposed — warm amber. Dark: --warn (L 0.78) on the dark 22% tint ≈ 7:1;
    light theme keeps the dark amber ink via override below (uiux-fix F005 —
    the previous hard-coded dark ink was 1.24–1.47:1 in the dark theme). */
-.mc-badge-proposed {
-  background: color-mix(in oklch, var(--feedback-warning) 22%, transparent);
-  color: var(--feedback-warning);
-  border-color: color-mix(in oklch, var(--feedback-warning) 55%, transparent);
-}
 
 /* accepted — accent green */
-.mc-badge-accepted {
-  background: var(--accent-dim);
-  color: var(--text-primary);
-  border-color: var(--accent-line);
-}
 
 /* conflicted — danger red. Text uses --fg on the danger tint: --danger on 18%
    danger-over---card computes to ~4.17:1 (< 4.5:1 AA) in dark; --fg ≥7:1. */
-.mc-badge-conflicted {
-  background: color-mix(in oklch, var(--feedback-danger) 18%, transparent);
-  color: var(--text-primary);
-  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
-}
 
 /* rejected / forgotten / superseded / expired — muted.
    --fg-muted: --fg-dim was 4.29:1 on --inset in light theme (uiux-fix F005) */
-.mc-badge-rejected,
-.mc-badge-forgotten,
-.mc-badge-superseded,
-.mc-badge-expired {
-  background: var(--surface-inset);
-  color: var(--text-secondary);
-  border-color: var(--border-subtle);
-}
-
-/* archived — soft blue */
-.mc-badge-archived {
-  background: color-mix(in oklch, var(--feedback-info) 16%, transparent);
-  color: var(--text-secondary);
-  border-color: color-mix(in oklch, var(--feedback-info) 40%, transparent);
-}
 
 .mc-badge-pinned {
   background: color-mix(in oklch, var(--accent) 20%, transparent);
   color: var(--text-primary);
   border-color: var(--accent-line);
-}
-
-.mc-badge-default {
-  background: var(--surface-inset);
-  color: var(--text-secondary);
-  border-color: var(--border-subtle);
-}
-
-/* count bubble (queue counter in header) */
-.mc-badge-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  font-size: 11px;
-  font-weight: 700;
-  border-radius: 10px;
-  background: var(--accent);
-  /* --ink-inverse on --accent = 6.94:1 */
-  color: var(--text-on-accent);
-  margin-left: 6px;
 }
 
 /* ── Memory list rows ────────────────────────────────────── */
@@ -13260,18 +12907,74 @@ html[data-keiko-gateway-setup-open="true"] {
   flex-wrap: wrap;
 }
 
-.mc-row-type,
-.mc-row-scope {
+/* One entry of the list: the open control and its delete control side by side. */
+.mc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mc-list[data-loading="true"] {
+  opacity: 0.6;
+}
+
+.mc-row-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mc-row-item > .mc-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.mc-row-delete {
+  flex: none;
+}
+
+.mc-row-learned,
+.mc-row-source,
+.mc-row-note {
   font-size: 11px;
   color: var(--text-secondary);
 }
 
-.mc-row-pinned {
-  font-size: 11px;
-  font-weight: 700;
-  /* --accent-text: identical to --accent in dark; light overrides it to an
-     AA tone — raw --accent was 2.41:1 on the white card (uiux-fix F033, C006). */
-  color: var(--text-accent);
+/* An old proposed record: muted, labelled as not used, delete only. */
+.mc-row-unused .mc-row,
+.mc-row-unused.mc-row {
+  background: transparent;
+  border-style: dashed;
+}
+
+.mc-row-unused .mc-row-body {
+  color: var(--text-secondary);
+}
+
+.mc-row-static:hover {
+  background: transparent;
+}
+
+.mc-learned,
+.mc-unused-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.mc-evidence {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 2px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.mc-detail-title {
+  flex: 1;
 }
 
 /* ── Detail view ─────────────────────────────────────────── */
@@ -13313,31 +13016,6 @@ html[data-keiko-gateway-setup-open="true"] {
   gap: 10px;
 }
 
-.mc-meta {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 6px 16px;
-  font-size: 13px;
-}
-
-.mc-meta-label {
-  font-weight: 600;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-
-.mc-meta-value {
-  color: var(--text-primary);
-  word-break: normal;
-  overflow-wrap: anywhere;
-  margin: 0;
-}
-
-.mc-meta-empty {
-  font-size: 13px;
-  color: var(--text-tertiary);
-}
-
 .mc-body-text {
   font-size: 14px;
   line-height: 1.6;
@@ -13349,31 +13027,6 @@ html[data-keiko-gateway-setup-open="true"] {
   background: var(--surface-inset);
   border-radius: var(--radius-sm);
   padding: 12px;
-}
-
-.mc-code {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-secondary);
-  word-break: break-all;
-}
-
-.mc-tags {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-
-.mc-tag {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  background: var(--surface-primary);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
 }
 
 /* ── Actions ─────────────────────────────────────────────── */
@@ -13393,44 +13046,10 @@ html[data-keiko-gateway-setup-open="true"] {
 
 /* --ok on --bg: dark 7.91:1; light theme overrides --ok to oklch(0.5 0.13 160)
    ≈ 5.5:1 (uiux-fix F005 — raw #4eba87 was 2.12:1 on the light bg) */
-.mc-action-notice {
-  font-size: 12px;
-  color: var(--feedback-success);
-  margin: 0;
-  width: 100%;
-}
 
 /* ── Review queue rows ───────────────────────────────────── */
-.mc-review-row {
-  display: flex;
-  gap: 12px;
-  padding: 12px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-primary);
-  border: 1px solid var(--border-subtle);
-}
-
-.mc-review-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.mc-review-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  flex-shrink: 0;
-}
 
 /* Queue link in MemoriaViva header */
-.mc-queue-link {
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-}
 
 /* ── Dialog ──────────────────────────────────────────────── */
 .mc-dialog-backdrop {
@@ -13475,17 +13094,6 @@ html[data-keiko-gateway-setup-open="true"] {
   line-height: 1.5;
 }
 
-.mc-dialog-quote {
-  font-size: 13px;
-  font-style: italic;
-  color: var(--text-secondary);
-  border-left: 3px solid var(--border-default);
-  padding: 8px 12px;
-  margin: 0;
-  background: var(--surface-inset);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-}
-
 .mc-dialog-field {
   display: flex;
   flex-direction: column;
@@ -13499,14 +13107,8 @@ html[data-keiko-gateway-setup-open="true"] {
 }
 
 /* --fg-muted: --fg-faint was 2.5–2.9:1 on --surface (uiux-fix F005) */
-.mc-dialog-hint {
-  font-weight: 400;
-  color: var(--text-secondary);
-}
 
-.mc-dialog-textarea,
-.mc-dialog-input,
-.mc-dialog-select {
+.mc-dialog-textarea {
   background: var(--input-surface);
   border: 1px solid var(--input-border);
   border-radius: var(--radius-sm);
@@ -13519,27 +13121,17 @@ html[data-keiko-gateway-setup-open="true"] {
   resize: vertical;
 }
 
-.number-control .mc-dialog-input {
-  width: 100%;
-}
-
-:root[data-input-modality="keyboard"] .mc-dialog-textarea:focus,
-:root[data-input-modality="keyboard"] .mc-dialog-input:focus,
-:root[data-input-modality="keyboard"] .mc-dialog-select:focus {
+:root[data-input-modality="keyboard"] .mc-dialog-textarea:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-glow);
 }
-:root[data-input-modality="pointer"] .mc-dialog-textarea:focus,
-:root[data-input-modality="pointer"] .mc-dialog-input:focus,
-:root[data-input-modality="pointer"] .mc-dialog-select:focus {
+:root[data-input-modality="pointer"] .mc-dialog-textarea:focus {
   outline: none;
   box-shadow: none;
 }
 
-.mc-dialog-textarea:focus-visible,
-.mc-dialog-input:focus-visible,
-.mc-dialog-select:focus-visible {
+.mc-dialog-textarea:focus-visible {
   outline: var(--focus-width, 2px) solid var(--focus-ring);
   outline-offset: 1px;
 }
@@ -17853,9 +17445,6 @@ button.figma-view-preview {
 /* ==== uiux-fix F005: MemoriaViva scroll, badges, aria-disabled buttons ==== */
 /* Light theme keeps the proven dark amber ink on the proposed badge (10.8:1);
    the dark theme uses var(--warn) in the base rule above. */
-[data-theme="light"] .mc-badge-proposed {
-  color: oklch(0.26 0.012 75);
-}
 /* aria-disabled pendant to .lk-btn:disabled — busy buttons stay focusable so
    keyboard focus is not thrown to <body> mid-action (pattern: PR #823). */
 .lk-btn[aria-disabled="true"] {
@@ -17868,14 +17457,6 @@ button.figma-view-preview {
 /* Scroll container for /memoriaviva/consolidation — html,body clip overflow
    globally; result cards below the fold were unreachable (same pattern as
    .lkd-content / .mc-detail). */
-.mc-consolidation-scroll {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
 
 /* ==== uiux-fix F009: chat window — scroll-log focus, composer growth, grounded panel ==== */
 /* C078: the message log is a scrollable region; with text-only bubbles it has no
@@ -18686,48 +18267,9 @@ button.figma-view-preview {
    hard-truncated to one line by .mc-row-body's nowrap. In queue rows the body
    may wrap up to 3 lines; the full text stays reachable via the row's
    "View details" link. */
-.mc-review-row .mc-row-body {
-  white-space: normal;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  color: var(--text-primary);
-  font-size: clamp(14px, 1.5vw, 17px);
-  font-weight: 620;
-  line-height: 1.26;
-}
 
 /* C024 — in-row route to the full memory (review-queue rows are not links,
    unlike the list). --accent-text keeps light-theme contrast >= 4.5:1. */
-.mc-row-detail-link {
-  font-size: 11px;
-  color: var(--text-accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.mc-link-button {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  font: inherit;
-  cursor: pointer;
-}
-.mc-row-detail-link:hover {
-  color: var(--text-primary);
-}
-.mc-row-detail-link:focus-visible {
-  outline: var(--focus-width, 2px) solid var(--focus-ring);
-  outline-offset: 2px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .mc-row-detail-link {
-    transition: color 0.15s ease;
-  }
-}
 
 /* ==== uiux-fix F044: file-preview perf, error retry ==== */
 /* C217 — FilePreview renders every line eagerly (live: 9k-line file -> 77k spans,
@@ -19483,27 +19025,6 @@ button.figma-view-preview {
 /* ==== uiux-fix F034: consolidation id-links + light connection graphics ==== */
 /* C240 — consolidation results rendered raw memory ids as plain text; each id
    now links to /memoriaviva/detail (pattern: .mc-row-detail-link). */
-.mc-id-link {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text-accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  word-break: break-all;
-}
-.mc-id-link:hover {
-  color: var(--text-primary);
-}
-.mc-id-link:focus-visible {
-  outline: var(--focus-width, 2px) solid var(--focus-ring);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .mc-id-link {
-    transition: color 0.15s ease;
-  }
-}
 /* C010 — connection lines/dots/particles and port rings used raw --accent
    (#4eba87): ~2.1–2.4:1 on the light bg/card, under the 3:1 of WCAG 1.4.11 for
    meaningful graphics (the edge IS the relationship, Epic #532). --accent-text
