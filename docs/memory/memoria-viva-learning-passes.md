@@ -51,6 +51,30 @@ not retry unavailable Chats early. A continuation requires marked user work afte
 position; unmarked trailing messages alone never start another pass. A pass that makes no cursor
 progress keeps the existing backoff.
 
+## Switching memory off (operators and people)
+
+Memory has two central switches beside the Chat's own opt-out (#4214, ADR-0146 D4e). Memory is on
+only when the operator's switch, the person's switch and the Chat all allow it.
+
+| Switch   | How to set it                                                                  | Default |
+| -------- | ------------------------------------------------------------------------------ | ------- |
+| Operator | `KEIKO_MEMORY=off` in the server's environment; `on` or absent keeps it on     | on      |
+| Person   | `PUT /api/memory/enablement` with `{"enabled": false}`; `GET` reads the result | on      |
+
+`KEIKO_MEMORY` is read once when the server starts. Any value other than `on` or `off` (case
+ignored, an empty value included) fails closed: memory stays off and the start is logged as
+`memory.switch.operator.resolved` with state `invalid`. `GET /api/health` (field `memoryEnablement`)
+and `keiko status` show the effective state and which switch decided; the `GET /api/memory/enablement`
+body adds the Chat's input when asked with `?chat=on` or `?chat=off`.
+
+While memory is off nothing is retrieved or sent to a model on any surface (Chat, grounded answers,
+regeneration, voice, coding runs, the editor's coding context, workflows, `POST /api/memory/context`)
+and nothing is learned: a person's own "remember" is refused with `memory-off-operator` or
+`memory-off-person` and the answer says memory is off. A learning pass that runs while memory is off
+only replays pending forgets and consumes the marks of turns written while memory was on, without
+calling a model, so those turns are never learned if memory is switched on again. People can still
+see, correct and delete what Keiko already knows.
+
 ## Foreground work wins
 
 Any serialized Chat turn (send, stream, grounded answer, delete) is foreground work. A pass does not

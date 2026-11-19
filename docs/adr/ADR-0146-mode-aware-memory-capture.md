@@ -424,6 +424,45 @@ A private fact the learner labels `identity` or `constraint` carries the retenti
 membership, order and caps:
 [MemoriaViva standing profile](../memory/memoria-viva-standing-profile.md).
 
+### D4e — Memory has two central switches beside the Chat's opt-out; each only narrows
+
+Issue #4214, server half. Whether memory learns and recalls is the conjunction of three inputs:
+the operator's central switch, the person's own switch and the Chat's opt-out
+(`request.memory.enabled`, which stays and only narrows). `effective = operator on AND person on AND
+chat on`, and the closed `decidedBy` value names the first input that is off in that order
+(`operator`, `person`, `chat`; `none` while memory is on). The default is unchanged: nothing here
+turns memory on for a Chat that did not ask for it.
+
+- **Operator switch.** `KEIKO_MEMORY` is `on` or `off` in any case; absent means on and every other
+  value, an empty one included, fails closed to off and is reported as `invalid`. The server
+  resolves it once at startup into `UiHandlerDeps.memoryOperatorSwitch`, beside the Memory
+  deployment ceiling, and records it as `memory.switch.operator.resolved` (a warning for `invalid`).
+  No package reads the environment per request. A composition that never resolved it, which only an
+  injected test deps graph can be, behaves as on.
+- **Person switch.** One row for the single local operator in the UI store
+  (`memory_person_setting`, schema v81), changed through the authenticated `GET`/`PUT
+  /api/memory/enablement`. `GET` returns the three inputs, the effective state and `decidedBy`
+  (`?chat=on|off` names the Chat's input); `PUT {"enabled": boolean}` stores the decision, takes
+  effect at once and records `memory.switch.person.changed` with the old and the new value. A
+  decision made while the operator switch is off is kept and takes effect when the operator switch
+  is on.
+- **What off means.** No memory is retrieved or sent on any surface: plain, streamed and
+  regenerated Chat turns, grounded answers, the standing profile, coding runs' project memory
+  (asked at every run start), the editor's coding-context memory provider (omission `denied`), the
+  read-only workflow memory port and `POST /api/memory/context`. Nothing is captured or learned: a
+  turn is not marked, a learning pass consumes the marks of turns written while memory was on
+  without calling a model, so switching memory on again never learns them, the voice recap,
+  `POST /api/memory/capture-from-conversation` and consolidation jobs refuse with 403
+  `MEMORY_DISABLED`. A person's own "remember" is refused with the closed outcome
+  `memory-off-operator` or `memory-off-person` (action `rejected`, `explicitStatement: true`), the
+  answer is told memory is off instead of claiming it was saved, and
+  `memory.switch.remember.refused` records the closed decider and surface. The Chat's own opt-out
+  keeps its historical silence.
+- **What stays possible.** Viewing, correcting, forgetting and deleting existing memories, a pending
+  forget replayed by a pass, and deletion maintenance are not behind the switches (deletion rights).
+- **Health.** `GET /api/health` carries `memoryEnablement` (`operator`, `person`, `effective`,
+  `decidedBy`, closed values) and `keiko status` prints it.
+
 ### D5 — Capture stays failure-contained and diagnostics stay content-free
 
 Mode resolution cannot throw (it delegates to the total canonical clamp helper) and
