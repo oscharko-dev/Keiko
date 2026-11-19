@@ -8,15 +8,10 @@ import {
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
-import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts";
-import {
-  acceptMemoryProposal,
-  fetchRecentCaptures,
-  forgetMemory,
-  type MemoryRecentCapture,
-} from "@/lib/memory-api";
+import type { MemoryId } from "@oscharko-dev/keiko-contracts";
+import { fetchRecentCaptures, forgetMemory, type MemoryRecentCapture } from "@/lib/memory-api";
 
-import { MemoryListState, MemoryRowScaffold, StatusBadge } from "./MemoryList";
+import { MemoryListState, MemoryRowScaffold } from "./MemoryList";
 import { formatError } from "./format-error";
 import { sourceKindLabel } from "@/lib/memory-source-label";
 import { subscribeMemoryVaultViewChanges } from "@/lib/memory-vault-view-changes";
@@ -39,7 +34,6 @@ function isRecordFree(capture: JournalCapture): capture is RecordFreeJournalCapt
 
 interface JournalRowState {
   readonly capture: JournalCapture;
-  readonly acknowledged: boolean;
 }
 
 interface JournalLoadState {
@@ -57,7 +51,6 @@ interface MemoryJournalProps {
   readonly onBack: () => void;
   readonly fetchRecentCapturesImpl?: typeof fetchRecentCaptures;
   readonly forgetMemoryImpl?: typeof forgetMemory;
-  readonly acceptMemoryProposalImpl?: typeof acceptMemoryProposal;
 }
 
 function isJournalCapture(capture: MemoryRecentCapture): capture is JournalCapture {
@@ -86,19 +79,6 @@ export function orderJournalCaptures(
     .sort((left, right) => right.occurredAt - left.occurredAt);
 }
 
-function modeLabel(capture: JournalCapture, t: I18nTranslate): string {
-  switch (capture.mode) {
-    case "governed-assist":
-      return t("memoria.journal.mode.governedAssist");
-    case "supervised-coding":
-      return t("memoria.journal.mode.supervisedCoding");
-    case "autonomous-delivery":
-      return t("memoria.journal.mode.autonomousDelivery");
-    default:
-      return t("memoria.journal.mode.unknown");
-  }
-}
-
 // A person reads why Keiko kept, refused or forgot something, not a policy code (#4206). Unknown
 // codes, such as one a newer server adds, read as Keiko's rules.
 const REASON_KEYS: Readonly<Record<string, WidgetMessageKey>> = {
@@ -118,9 +98,6 @@ const REASON_KEYS: Readonly<Record<string, WidgetMessageKey>> = {
   "forgotten-by-person": "memoria.journal.why.forgotten",
   "governance-auto-accepted": "memoria.journal.why.kept",
   "captured-by-policy": "memoria.journal.why.kept",
-  "operator-requires-approval": "memoria.journal.why.review",
-  "mode-requires-approval": "memoria.journal.why.review",
-  "sensitivity-requires-approval": "memoria.journal.why.review",
   "governance-promotion-deferred": "memoria.journal.why.unsure",
 };
 
@@ -134,18 +111,11 @@ function surfaceLabel(capture: JournalCapture, t: I18nTranslate): string {
     : t("memoria.journal.surface.conversationCenter");
 }
 
-// The badge reports what the record IS, not what the capture decided. `outcome` is capture-time
-// audit history and never moves; the record does — the review queue, the detail view and the
-// maintenance sweep all accept records after capture. Falling back to the capture outcome keeps a
-// server build that predates `currentStatus` rendering exactly as before.
-function statusForCapture(capture: PersistedJournalCapture): MemoryRecord["status"] {
-  return capture.currentStatus ?? (capture.outcome === "proposed" ? "proposed" : "accepted");
-}
-
-// #4206: a routine fact is used at once in every mode, so the mode explains only a memory that still
-// waits for review. Elsewhere the badge would claim an approval that never happened.
-function waitsForReview(capture: JournalCapture): boolean {
-  return !isRecordFree(capture) && statusForCapture(capture) === "proposed";
+// A capture whose record still waits as `proposed` is one Keiko does not use: nobody approves a
+// memory any more, so the Journal marks it as unused and offers delete only.
+function isUnused(capture: JournalCapture): boolean {
+  if (isRecordFree(capture)) return false;
+  return (capture.currentStatus ?? capture.outcome) === "proposed";
 }
 
 function captureTime(occurredAt: number): string {
@@ -162,9 +132,7 @@ function JournalMetadata({
 }): ReactNode {
   return (
     <>
-      {waitsForReview(capture) ? (
-        <span className={styles.mvJournalMetaBadge}>{modeLabel(capture, t)}</span>
-      ) : null}
+      {isUnused(capture) ? <span>{t("memoria.unusedNote")}</span> : null}
       <span>{t("memoria.journal.surface", { surface: surfaceLabel(capture, t) })}</span>
       {capture.outcome === "forgotten" ? null : (
         <span>
@@ -173,9 +141,11 @@ function JournalMetadata({
           })}
         </span>
       )}
-      <span data-reason={capture.reason}>
-        {t("memoria.journal.reason", { reason: reasonLabel(capture, t) })}
-      </span>
+      {isUnused(capture) ? null : (
+        <span data-reason={capture.reason}>
+          {t("memoria.journal.reason", { reason: reasonLabel(capture, t) })}
+        </span>
+      )}
       <time dateTime={captureTime(capture.occurredAt)}>
         {t("memoria.journal.capturedAt", { time: captureTime(capture.occurredAt) })}
       </time>
@@ -185,46 +155,15 @@ function JournalMetadata({
 
 interface JournalActionsProps {
   readonly capture: PersistedJournalCapture;
-  readonly acknowledged: boolean;
-  readonly busyAction: "keep" | "forget" | null;
-  readonly onKeep: (capture: PersistedJournalCapture) => void;
+  readonly busy: boolean;
   readonly onForget: (capture: PersistedJournalCapture) => void;
   readonly t: I18nTranslate;
 }
 
-function journalIndicatorLabel(acknowledged: boolean, proposed: boolean, t: I18nTranslate): string {
-  if (acknowledged) return t("memoria.journal.indicator.kept");
-  if (proposed) return t("memoria.journal.indicator.proposed");
-  return t("memoria.journal.indicator.auto");
-}
-
-function JournalActions({
-  capture,
-  acknowledged,
-  busyAction,
-  onKeep,
-  onForget,
-  t,
-}: JournalActionsProps): ReactNode {
-  const proposed = statusForCapture(capture) === "proposed";
-  const busy = busyAction !== null;
-  const indicator = journalIndicatorLabel(acknowledged, proposed, t);
+function JournalActions({ capture, busy, onForget, t }: JournalActionsProps): ReactNode {
   return (
     <div className={styles.mvJournalTrailing}>
-      <StatusBadge status={statusForCapture(capture)} t={t} />
-      <span className={styles.mvJournalIndicator}>{indicator}</span>
       <div className={styles.mvJournalActions}>
-        <button
-          type="button"
-          className="lk-btn lk-btn-ghost"
-          aria-pressed={acknowledged}
-          aria-disabled={busy}
-          onClick={() => {
-            if (!busy) onKeep(capture);
-          }}
-        >
-          {busyAction === "keep" ? t("memoria.journal.keeping") : t("memoria.journal.keep")}
-        </button>
         <button
           type="button"
           className="lk-btn lk-btn-danger"
@@ -233,7 +172,7 @@ function JournalActions({
             if (!busy) onForget(capture);
           }}
         >
-          {busyAction === "forget" ? t("memoria.journal.forgetting") : t("memoria.journal.forget")}
+          {busy ? t("memoria.journal.forgetting") : t("memoria.journal.forget")}
         </button>
       </div>
     </div>
@@ -281,39 +220,23 @@ function RecordFreeJournalRow({ capture, registerRow, t }: RecordFreeJournalRowP
   );
 }
 
-function JournalRow({
-  capture,
-  acknowledged,
-  busyAction,
-  onKeep,
-  onForget,
-  registerRow,
-  t,
-}: JournalRowProps): ReactNode {
+function JournalRow({ capture, busy, onForget, registerRow, t }: JournalRowProps): ReactNode {
   const body = capture.bodyExcerpt ?? t("memoria.journal.contentUnavailable");
   return (
     <li
       ref={(node) => registerRow(capture.memoryId, node)}
-      className={`mc-row ${styles.mvJournalRow}`}
+      className={`mc-row ${styles.mvJournalRow}${isUnused(capture) ? " mc-row-unused" : ""}`}
       data-testid="memory-journal-row"
       data-memory-id={capture.memoryId}
       data-outcome={capture.outcome}
+      data-unused={String(isUnused(capture))}
       data-created-at={String(capture.occurredAt)}
       tabIndex={-1}
     >
       <MemoryRowScaffold
         body={body}
         metadata={<JournalMetadata capture={capture} t={t} />}
-        trailing={
-          <JournalActions
-            capture={capture}
-            acknowledged={acknowledged}
-            busyAction={busyAction}
-            onKeep={onKeep}
-            onForget={onForget}
-            t={t}
-          />
-        }
+        trailing={<JournalActions capture={capture} busy={busy} onForget={onForget} t={t} />}
       />
     </li>
   );
@@ -321,10 +244,8 @@ function JournalRow({
 
 interface JournalBodyProps {
   readonly state: JournalLoadState;
-  readonly keepBusyId: string | null;
   readonly forgetBusyId: string | null;
   readonly onRetry: () => void;
-  readonly onKeep: (capture: PersistedJournalCapture) => void;
   readonly onForget: (capture: PersistedJournalCapture) => void;
   readonly registerRow: (id: string, node: HTMLLIElement | null) => void;
   readonly t: I18nTranslate;
@@ -354,23 +275,11 @@ function JournalBody(props: JournalBodyProps): ReactNode {
   );
 }
 
-function busyActionFor(
-  memoryId: string,
-  keepBusyId: string | null,
-  forgetBusyId: string | null,
-): "keep" | "forget" | null {
-  if (keepBusyId === memoryId) return "keep";
-  if (forgetBusyId === memoryId) return "forget";
-  return null;
-}
-
 type JournalRowsProps = Omit<JournalBodyProps, "onRetry">;
 
 function JournalRows({
   state,
-  keepBusyId,
   forgetBusyId,
-  onKeep,
   onForget,
   registerRow,
   t,
@@ -389,9 +298,7 @@ function JournalRows({
           <JournalRow
             key={row.capture.memoryId}
             capture={row.capture}
-            acknowledged={row.acknowledged}
-            busyAction={busyActionFor(row.capture.memoryId, keepBusyId, forgetBusyId)}
-            onKeep={onKeep}
+            busy={forgetBusyId === row.capture.memoryId}
             onForget={onForget}
             registerRow={registerRow}
             t={t}
@@ -437,7 +344,6 @@ function useJournalVaultChanges(
 function useJournalRows(
   fetchImpl: typeof fetchRecentCaptures,
   forgottenIds: RefObject<Set<string>>,
-  keptIds: RefObject<Set<string>>,
   actionAnnouncements: RefObject<number>,
   setAnnouncement: Dispatch<SetStateAction<string>>,
   t: I18nTranslate,
@@ -456,7 +362,6 @@ function useJournalRows(
           .filter(({ memoryId }) => memoryId === undefined || !forgottenIds.current.has(memoryId))
           .map((capture) => ({
             capture,
-            acknowledged: capture.memoryId !== undefined && keptIds.current.has(capture.memoryId),
           }));
         setState({ rows, loading: false, error: null });
         // A vault change can start this load before the action announces its success.
@@ -468,7 +373,7 @@ function useJournalRows(
         if (seq !== requestSeqRef.current) return;
         setState((current) => ({ ...current, loading: false, error: formatError(error) }));
       });
-  }, [actionAnnouncements, fetchImpl, forgottenIds, keptIds, setAnnouncement, t]);
+  }, [actionAnnouncements, fetchImpl, forgottenIds, setAnnouncement, t]);
   useEffect(load, [load]);
   useJournalVaultChanges(load, setState, t("memoria.journal.contentUnavailable"));
   const setRows = useCallback((next: SetStateAction<readonly JournalRowState[]>): void => {
@@ -509,58 +414,6 @@ interface ActionHookOptions {
   readonly setActionError: Dispatch<SetStateAction<string | null>>;
   readonly announceAction: (message: string) => void;
   readonly t: I18nTranslate;
-}
-
-// Only the live status moves, and only when Keep actually promoted the record. `outcome` is the
-// audit record of what happened at capture and is never rewritten locally; a record that was
-// already accepted, archived or superseded keeps the status it has — acknowledging it must not
-// claim a transition that did not happen.
-function acknowledgeJournalRow(row: JournalRowState, memoryId: string): JournalRowState {
-  const capture = row.capture;
-  if (isRecordFree(capture) || capture.memoryId !== memoryId) return row;
-  if (statusForCapture(capture) !== "proposed") return { capture, acknowledged: true };
-  return {
-    capture: { ...capture, currentStatus: "accepted" },
-    acknowledged: true,
-  };
-}
-
-function acknowledgeRows(
-  rows: readonly JournalRowState[],
-  memoryId: string,
-): readonly JournalRowState[] {
-  return rows.map((row) => acknowledgeJournalRow(row, memoryId));
-}
-
-function useKeepAction(
-  options: ActionHookOptions,
-  keptIds: RefObject<Set<string>>,
-  acceptImpl: typeof acceptMemoryProposal,
-): readonly [string | null, (capture: PersistedJournalCapture) => void] {
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const keep = useCallback(
-    (capture: PersistedJournalCapture): void => {
-      const current = options.rows.find((row) => row.capture.memoryId === capture.memoryId);
-      if (busyId !== null || current?.acknowledged === true) return;
-      setBusyId(capture.memoryId);
-      options.setActionError(null);
-      // Accept only a record that is STILL proposed: the server answers an accept on any other
-      // status with 409, so keying this off the capture-time outcome made Keep fail for every
-      // memory accepted after capture.
-      const accept =
-        statusForCapture(capture) === "proposed" ? acceptImpl(capture.memoryId) : Promise.resolve();
-      void accept
-        .then(() => {
-          keptIds.current.add(capture.memoryId);
-          options.setRows((rows) => acknowledgeRows(rows, capture.memoryId));
-          options.announceAction(options.t("memoria.journal.kept"));
-        })
-        .catch(() => options.setActionError(options.t("memoria.journal.keepError")))
-        .finally(() => setBusyId(null));
-    },
-    [acceptImpl, busyId, keptIds, options],
-  );
-  return [busyId, keep];
 }
 
 function focusTargetAfterRemoval(
@@ -610,19 +463,16 @@ export function MemoryJournal({
   onBack,
   fetchRecentCapturesImpl = fetchRecentCaptures,
   forgetMemoryImpl = forgetMemory,
-  acceptMemoryProposalImpl = acceptMemoryProposal,
 }: MemoryJournalProps): ReactNode {
   const t = useTranslate();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const forgottenIds = useRef(new Set<string>());
-  const keptIds = useRef(new Set<string>());
   const actionAnnouncements = useRef(0);
   const [announcement, setAnnouncement] = useState(t("memoria.journal.loading"));
   const [actionError, setActionError] = useState<string | null>(null);
   const [state, retry, setRows] = useJournalRows(
     fetchRecentCapturesImpl,
     forgottenIds,
-    keptIds,
     actionAnnouncements,
     setAnnouncement,
     t,
@@ -633,7 +483,6 @@ export function MemoryJournal({
     setAnnouncement(message);
   };
   const actionOptions = { rows: state.rows, setRows, setActionError, announceAction, t };
-  const [keepBusyId, onKeep] = useKeepAction(actionOptions, keptIds, acceptMemoryProposalImpl);
   const [forgetBusyId, onForget] = useForgetAction(
     actionOptions,
     forgottenIds,
@@ -664,10 +513,8 @@ export function MemoryJournal({
       <div className={styles.mvJournalScroll} aria-busy={state.loading}>
         <JournalBody
           state={state}
-          keepBusyId={keepBusyId}
           forgetBusyId={forgetBusyId}
           onRetry={retry}
-          onKeep={onKeep}
           onForget={onForget}
           registerRow={registerRow}
           t={t}

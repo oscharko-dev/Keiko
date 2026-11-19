@@ -5,65 +5,38 @@ import {
   type OptionalWidgetTranslate as I18nTranslate,
 } from "@/lib/optional-widget-i18n";
 
-// Issue #211 — MemoriaViva list content. Filter state is owned by the caller (a desktop window,
-// e.g. MemoriaVivaWindow.tsx, which holds it in local React state) and passed in as `filters` /
-// `onFilterChange` props — this file has no URL-state sync of its own (KEIKO-0650: the earlier
-// useSearchParams-backed `MemoryList` route wrapper and its filtersFromParams/filtersToParams
-// URL-param helpers were removed as dead code once every production caller moved to the
-// prop-driven MemoryListContent below).
+// Issue #211, #4214 — the one place a person sees what Keiko knows. The query is owned by the
+// caller (the desktop window holds it in local React state) and passed in as `query` /
+// `onQueryChange`; this file has no URL-state sync of its own.
 //
-// WCAG: focus-visible rings, aria-live on status regions, role="status" on counters.
+// Every entry can be opened (correct, pin, evidence) or deleted straight from the list, with no
+// confirmation. An old `proposed` record is shown muted and as not used: it offers delete only and
+// is never accepted here.
+//
+// WCAG: focus-visible rings, aria-live on status regions, role="status" on counters. A deleted row
+// hands focus to its neighbour so a keyboard user keeps their place.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ReactNode, RefObject } from "react";
+import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
 import Link from "next/link";
-import type { MemoryRecord } from "@oscharko-dev/keiko-contracts";
-import { fetchMemories, type MemoryListFilters, type MemoryListResponse } from "@/lib/memory-api";
+import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts";
+import {
+  deleteMemory,
+  fetchMemories,
+  type MemoryListFilters,
+  type MemoryListResponse,
+} from "@/lib/memory-api";
+import { learnedLabel } from "@/lib/memory-learned-label";
+import { sourceKindLabel } from "@/lib/memory-source-label";
 import { subscribeMemoryVaultViewChanges } from "@/lib/memory-vault-view-changes";
 
 import { NATIVE_BLOCK_STYLE } from "../../components/desktop/native-element-styles";
 import { formatError } from "./format-error";
-import { sourceKindLabel } from "@/lib/memory-source-label";
-import {
-  MemoryFilters,
-  type MemoryFilterState,
-  scopeLabel,
-  sensitivityLabel,
-  statusLabel,
-  typeLabel,
-} from "./MemoryFilters";
+import { MemorySearch } from "./MemorySearch";
 
-// ---------------------------------------------------------------------------
-// StatusBadge
-// ---------------------------------------------------------------------------
-
-const STATUS_COLORS: Readonly<Record<string, string>> = {
-  proposed: "mc-badge-proposed",
-  accepted: "mc-badge-accepted",
-  conflicted: "mc-badge-conflicted",
-  rejected: "mc-badge-rejected",
-  archived: "mc-badge-archived",
-  forgotten: "mc-badge-forgotten",
-  superseded: "mc-badge-superseded",
-  expired: "mc-badge-expired",
-};
-
-// No role="status": these badges are static metadata labels, not live status
-// messages — N rows produced N live regions for screen readers (uiux-fix F005).
-export function StatusBadge({
-  status,
-  t,
-}: {
-  readonly status: MemoryRecord["status"];
-  readonly t: I18nTranslate;
-}): ReactNode {
-  const cls = STATUS_COLORS[status] ?? "mc-badge-default";
-  return <span className={`mc-badge ${cls}`}>{statusLabel(status, t)}</span>;
-}
-
-function formatConfidence(confidence: number, t: I18nTranslate): string {
-  return t("memoria.confidenceMeta", { confidence: (confidence * 100).toFixed(0) });
-}
+// What Keiko knows and what it holds back unused. Superseded, archived, forgotten and rejected
+// records are history, not knowledge.
+const LISTED_STATUSES = ["accepted", "proposed"] as const;
 
 // ---------------------------------------------------------------------------
 // MemoryRow
@@ -91,56 +64,99 @@ export function MemoryRowScaffold({
   );
 }
 
-function MemoryRow({
-  record,
-  onOpenDetail,
-  t,
-}: {
+function bodyPreview(body: string): string {
+  return body.length > 60 ? `${body.slice(0, 60)}…` : body;
+}
+
+interface MemoryRowProps {
   readonly record: MemoryRecord;
+  readonly busy: boolean;
   readonly onOpenDetail?: ((id: string) => void) | undefined;
+  readonly onDelete: (record: MemoryRecord) => void;
+  readonly registerRow: (id: string, node: HTMLElement | null) => void;
   readonly t: I18nTranslate;
-}): ReactNode {
-  const metadata = (
-    <>
-      <span className="mc-row-type">{typeLabel(record.type, t)}</span>
-      <span className="mc-row-scope">{scopeLabel(record.scope.kind, t)}</span>
-      <span className="mc-row-source">
-        {t("memoria.sourceMeta", { source: sourceKindLabel(record.provenance.sourceKind, t) })}
-      </span>
-      <span className="mc-row-confidence">{formatConfidence(record.provenance.confidence, t)}</span>
-      <span className="mc-row-sensitivity">
-        {t("memoria.sensitivityMeta", {
-          sensitivity: sensitivityLabel(record.provenance.sensitivity, t),
-        })}
-      </span>
-      {record.pinned ? (
-        <span className="mc-badge mc-badge-pinned">{t("memoria.pinned")}</span>
-      ) : null}
-    </>
+}
+
+function DeleteButton({
+  record,
+  busy,
+  onDelete,
+  t,
+}: Pick<MemoryRowProps, "record" | "busy" | "onDelete" | "t">): ReactNode {
+  return (
+    <button
+      type="button"
+      className="lk-btn lk-btn-danger mc-row-delete"
+      aria-disabled={busy}
+      aria-busy={busy}
+      aria-label={t("memoria.deleteEntry", { preview: bodyPreview(record.body) })}
+      onClick={() => {
+        if (!busy) onDelete(record);
+      }}
+    >
+      {t("memoria.deleteRecord")}
+    </button>
   );
+}
+
+// An old proposed record: muted, labelled as not used, delete only. Nothing here opens it or
+// accepts it.
+function UnusedRow({ record, busy, onDelete, registerRow, t }: MemoryRowProps): ReactNode {
+  return (
+    <li className="mc-row-item mc-row-unused" data-status="proposed">
+      <div className="mc-row mc-row-static">
+        <MemoryRowScaffold
+          body={record.body}
+          metadata={<span className="mc-row-note">{t("memoria.unusedNote")}</span>}
+          trailing={null}
+        />
+      </div>
+      <span ref={(node) => registerRow(record.id, node)}>
+        <DeleteButton record={record} busy={busy} onDelete={onDelete} t={t} />
+      </span>
+    </li>
+  );
+}
+
+function MemoryRow(props: MemoryRowProps): ReactNode {
+  const { record, busy, onOpenDetail, onDelete, registerRow, t } = props;
+  if (record.status === "proposed") return <UnusedRow {...props} />;
   const row = (
     <MemoryRowScaffold
       body={record.body}
-      metadata={metadata}
-      trailing={<StatusBadge status={record.status} t={t} />}
+      metadata={
+        <>
+          <span className="mc-row-learned">{learnedLabel(record.provenance, t)}</span>
+          <span className="mc-row-source">{sourceKindLabel(record.provenance.sourceKind, t)}</span>
+          {record.pinned ? (
+            <span className="mc-badge mc-badge-pinned">{t("memoria.pinned")}</span>
+          ) : null}
+        </>
+      }
+      trailing={null}
     />
   );
-
   return (
-    <li>
-      {onOpenDetail !== undefined ? (
+    <li className="mc-row-item" data-status={record.status}>
+      {onOpenDetail === undefined ? (
+        <Link
+          href={`/memoriaviva/detail?id=${encodeURIComponent(record.id)}`}
+          className="mc-row"
+          ref={(node) => registerRow(record.id, node)}
+        >
+          {row}
+        </Link>
+      ) : (
         <button
           type="button"
           className="mc-row mc-row-button"
+          ref={(node) => registerRow(record.id, node)}
           onClick={() => onOpenDetail(record.id)}
         >
           {row}
         </button>
-      ) : (
-        <Link href={`/memoriaviva/detail?id=${encodeURIComponent(record.id)}`} className="mc-row">
-          {row}
-        </Link>
       )}
+      <DeleteButton record={record} busy={busy} onDelete={onDelete} t={t} />
     </li>
   );
 }
@@ -150,10 +166,10 @@ function MemoryRow({
 // ---------------------------------------------------------------------------
 
 function EmptyState({
-  hasFilters,
+  hasQuery,
   t,
 }: {
-  readonly hasFilters: boolean;
+  readonly hasQuery: boolean;
   readonly t: I18nTranslate;
 }): ReactNode {
   return (
@@ -161,43 +177,10 @@ function EmptyState({
       <div>
         <p className="lk-empty-title">{t("memoria.noMemoriesFound")}</p>
         <p className="lk-empty-body">
-          {hasFilters ? t("memoria.emptyFiltered") : t("memoria.emptyFresh")}
+          {hasQuery ? t("memoria.emptyFiltered") : t("memoria.emptyFresh")}
         </p>
       </div>
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// HeaderActionLink
-// ---------------------------------------------------------------------------
-
-// Header secondary actions (consolidation / review queue / health scan) render
-// as an internal-navigation button in workspace-window mode (onClick supplied)
-// or a plain route Link otherwise. Extracted so MemoryListContent doesn't carry
-// the same conditional-render branch three times.
-function HeaderActionLink({
-  href,
-  label,
-  className,
-  onClick,
-}: {
-  readonly href: string;
-  readonly label: string;
-  readonly className: string;
-  readonly onClick?: (() => void) | undefined;
-}): ReactNode {
-  if (onClick !== undefined) {
-    return (
-      <button type="button" className={className} onClick={onClick}>
-        {label}
-      </button>
-    );
-  }
-  return (
-    <Link href={href} className={className}>
-      {label}
-    </Link>
   );
 }
 
@@ -248,26 +231,31 @@ export function MemoryListState({
   return hasItems ? children : emptyState;
 }
 
-// The section content is one of four mutually exclusive states — loading,
-// error, empty, or populated. Extracted as early returns (same shape as
-// EmptyState above) instead of a nested ternary chain in MemoryListContent.
+interface MemoryListBodyProps {
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly memories: readonly MemoryRecord[];
+  readonly hasQuery: boolean;
+  readonly busyId: string | null;
+  readonly onOpenDetail?: ((id: string) => void) | undefined;
+  readonly onDelete: (record: MemoryRecord) => void;
+  readonly onRetry: () => void;
+  readonly registerRow: (id: string, node: HTMLElement | null) => void;
+  readonly t: I18nTranslate;
+}
+
 function MemoryListBody({
   loading,
   error,
   memories,
-  hasFilters,
+  hasQuery,
+  busyId,
   onOpenDetail,
+  onDelete,
   onRetry,
+  registerRow,
   t,
-}: {
-  readonly loading: boolean;
-  readonly error: string | null;
-  readonly memories: readonly MemoryRecord[];
-  readonly hasFilters: boolean;
-  readonly onOpenDetail?: ((id: string) => void) | undefined;
-  readonly onRetry: () => void;
-  readonly t: I18nTranslate;
-}): ReactNode {
+}: MemoryListBodyProps): ReactNode {
   return (
     <MemoryListState
       loading={loading}
@@ -276,24 +264,24 @@ function MemoryListBody({
       loadingLabel={t("memoria.loadingMemories")}
       retryLabel={t("memoria.retry")}
       loadingIsStatus
-      emptyState={<EmptyState hasFilters={hasFilters} t={t} />}
+      emptyState={<EmptyState hasQuery={hasQuery} t={t} />}
       onRetry={onRetry}
     >
       <ul
         aria-label={t("memoria.memoryList")}
-        style={{
-          listStyle: "none",
-          padding: 0,
-          margin: 0,
-          display: "flex",
-          flexDirection: "column",
-          gap: 4,
-          opacity: loading ? 0.6 : 1,
-          transition: "opacity 0.15s ease",
-        }}
+        className="mc-list"
+        data-loading={loading ? "true" : "false"}
       >
         {memories.map((record) => (
-          <MemoryRow key={record.id} record={record} onOpenDetail={onOpenDetail} t={t} />
+          <MemoryRow
+            key={record.id}
+            record={record}
+            busy={busyId === record.id}
+            onOpenDetail={onOpenDetail}
+            onDelete={onDelete}
+            registerRow={registerRow}
+            t={t}
+          />
         ))}
       </ul>
     </MemoryListState>
@@ -326,70 +314,68 @@ function useReloadWhenShownAgain(target: RefObject<HTMLElement | null>, reload: 
   }, [target]);
 }
 
-export interface MemoryListContentProps {
-  readonly filters: MemoryFilterState;
-  readonly onFilterChange: (next: MemoryFilterState) => void;
-  readonly fetchMemoriesImpl?: typeof fetchMemories;
-  readonly onOpenDetail?: ((id: string) => void) | undefined;
-  readonly onOpenConsolidation?: (() => void) | undefined;
-  readonly onOpenReviewQueue?: (() => void) | undefined;
-  readonly onOpenHealthScan?: (() => void) | undefined;
-  readonly onOpenJournal?: (() => void) | undefined;
-  readonly showWorkspaceBackLink?: boolean;
-  readonly settingsSlot?: ReactNode;
+// The row to focus once a deleted row is gone: the next one, else the previous one, else nothing
+// (the heading takes focus then).
+function neighbourAfterRemoval(
+  memories: readonly MemoryRecord[],
+  removedId: string,
+): string | null {
+  const index = memories.findIndex((record) => record.id === removedId);
+  const remaining = memories.filter((record) => record.id !== removedId);
+  if (remaining.length === 0) return null;
+  return remaining[Math.min(Math.max(index, 0), remaining.length - 1)]?.id ?? null;
 }
 
-export function MemoryListContent({
-  filters,
-  onFilterChange,
-  fetchMemoriesImpl = fetchMemories,
-  onOpenDetail,
-  onOpenConsolidation,
-  onOpenReviewQueue,
-  onOpenHealthScan,
-  onOpenJournal,
-  showWorkspaceBackLink = true,
-  settingsSlot,
-}: MemoryListContentProps): ReactNode {
-  const t = useTranslate();
-  const [memories, setMemories] = useState<readonly MemoryRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+interface ListFocus {
+  readonly registerRow: (id: string, node: HTMLElement | null) => void;
+  readonly requestFocus: (targetId: string | null) => void;
+  readonly clearRequest: () => void;
+}
 
-  const hasFilters =
-    filters.query.trim().length > 0 ||
-    filters.scope.length > 0 ||
-    filters.type.length > 0 ||
-    filters.status.length > 0 ||
-    filters.sensitivity.length > 0;
-
-  // Monotonic request guard (GEN-PERF-WIDGET-003): the debounced filter (MemoryFilters) still lets a
-  // slower earlier request resolve after a newer one; drop any response that is not the latest so a
-  // stale, out-of-order result can never clobber the current list.
-  const requestSeqRef = useRef(0);
-  const load = useCallback(
-    async (f: MemoryListFilters): Promise<void> => {
-      const seq = (requestSeqRef.current += 1);
-      setLoading(true);
-      setError(null);
-      try {
-        const res: MemoryListResponse = await fetchMemoriesImpl(f);
-        if (seq !== requestSeqRef.current) return;
-        setMemories(res.memories);
-      } catch (err) {
-        if (seq !== requestSeqRef.current) return;
-        setError(formatError(err));
-      } finally {
-        if (seq === requestSeqRef.current) setLoading(false);
-      }
-    },
-    [fetchMemoriesImpl],
-  );
-
+function useListFocus(
+  memories: readonly MemoryRecord[],
+  headingRef: RefObject<HTMLHeadingElement | null>,
+): ListFocus {
+  const rowRefs = useRef(new Map<string, HTMLElement>());
+  const pendingTarget = useRef<string | null | undefined>(undefined);
+  const registerRow = useCallback((id: string, node: HTMLElement | null): void => {
+    if (node === null) rowRefs.current.delete(id);
+    else rowRefs.current.set(id, node);
+  }, []);
+  const requestFocus = useCallback((targetId: string | null): void => {
+    pendingTarget.current = targetId;
+  }, []);
+  const clearRequest = useCallback((): void => {
+    pendingTarget.current = undefined;
+  }, []);
   useEffect(() => {
-    void load(filters);
-  }, [filters, load]);
+    const target = pendingTarget.current;
+    if (target === undefined) return;
+    pendingTarget.current = undefined;
+    const node = target === null ? undefined : rowRefs.current.get(target);
+    const focusable = node?.matches("button, a") === true ? node : node?.querySelector("button");
+    (focusable ?? headingRef.current)?.focus();
+  }, [headingRef, memories]);
+  return { registerRow, requestFocus, clearRequest };
+}
 
+export interface MemoryListContentProps {
+  readonly query: string;
+  readonly onQueryChange: (next: string) => void;
+  readonly fetchMemoriesImpl?: typeof fetchMemories;
+  readonly deleteMemoryImpl?: typeof deleteMemory;
+  readonly onOpenDetail?: ((id: string) => void) | undefined;
+  readonly onOpenJournal?: (() => void) | undefined;
+  readonly showWorkspaceBackLink?: boolean;
+}
+
+// What the vault says changed elsewhere (another window, a chat) shows here without a click: a
+// removed entry leaves at once, an edited one hides its stale text, then the list reloads.
+function useVaultViewSync(
+  setMemories: Dispatch<SetStateAction<readonly MemoryRecord[]>>,
+  reload: () => void,
+  t: I18nTranslate,
+): void {
   useEffect(
     () =>
       subscribeMemoryVaultViewChanges((change) => {
@@ -403,84 +389,189 @@ export function MemoryListContent({
             ),
           );
         }
-        void load(filters);
+        reload();
       }),
-    [filters, load, t],
+    [reload, setMemories, t],
   );
+}
+
+function useMemoryListData(
+  query: string,
+  fetchMemoriesImpl: typeof fetchMemories,
+  t: I18nTranslate,
+): {
+  readonly memories: readonly MemoryRecord[];
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly reload: () => void;
+} {
+  const [memories, setMemories] = useState<readonly MemoryRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Monotonic request guard (GEN-PERF-WIDGET-003): the debounced query still lets a slower earlier
+  // request resolve after a newer one; drop any response that is not the latest so a stale,
+  // out-of-order result can never clobber the current list.
+  const requestSeqRef = useRef(0);
+  const load = useCallback(
+    async (filters: MemoryListFilters): Promise<void> => {
+      const seq = (requestSeqRef.current += 1);
+      setLoading(true);
+      setError(null);
+      try {
+        const res: MemoryListResponse = await fetchMemoriesImpl(filters);
+        if (seq !== requestSeqRef.current) return;
+        setMemories(res.memories);
+      } catch (err) {
+        if (seq !== requestSeqRef.current) return;
+        setError(formatError(err));
+      } finally {
+        if (seq === requestSeqRef.current) setLoading(false);
+      }
+    },
+    [fetchMemoriesImpl],
+  );
+  const reload = useCallback((): void => {
+    void load({ query, status: LISTED_STATUSES });
+  }, [load, query]);
+
+  useEffect(reload, [reload]);
+  useVaultViewSync(setMemories, reload, t);
+  return { memories, loading, error, reload };
+}
+
+// Deleting is direct: no confirmation. The neighbour that takes focus is chosen before the row is
+// gone; a failed delete keeps the row and says so.
+function useRowDelete(
+  memories: readonly MemoryRecord[],
+  deleteMemoryImpl: typeof deleteMemory,
+  focus: ListFocus,
+): {
+  readonly busyId: string | null;
+  readonly deleteError: string | null;
+  readonly onDelete: (record: MemoryRecord) => void;
+} {
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const { requestFocus, clearRequest } = focus;
+  const onDelete = useCallback(
+    (record: MemoryRecord): void => {
+      if (busyId !== null) return;
+      setBusyId(record.id);
+      setDeleteError(null);
+      requestFocus(neighbourAfterRemoval(memories, record.id));
+      deleteMemoryImpl(record.id as MemoryId)
+        .catch((err: unknown) => {
+          clearRequest();
+          setDeleteError(formatError(err));
+        })
+        .finally(() => {
+          setBusyId(null);
+        });
+    },
+    [busyId, clearRequest, deleteMemoryImpl, memories, requestFocus],
+  );
+  return { busyId, deleteError, onDelete };
+}
+
+function MemoryListHeader({
+  headingRef,
+  showWorkspaceBackLink,
+  onOpenJournal,
+  t,
+}: {
+  readonly headingRef: RefObject<HTMLHeadingElement | null>;
+  readonly showWorkspaceBackLink: boolean;
+  readonly onOpenJournal?: (() => void) | undefined;
+  readonly t: I18nTranslate;
+}): ReactNode {
+  return (
+    <header className="lk-header">
+      <h1 className="lk-title" ref={headingRef} tabIndex={-1}>
+        MemoriaViva
+      </h1>
+      <div className="mc-view-actions">
+        {/* Declared exit back to the desktop shell — the memoriaviva routes
+            live outside the workspace and had no way back (uiux-fix F035). */}
+        {showWorkspaceBackLink ? (
+          <Link href="/" className="lk-btn lk-btn-ghost lk-btn-lg">
+            {t("memoria.backToWorkspace")}
+          </Link>
+        ) : null}
+        {onOpenJournal === undefined ? (
+          <Link href="/memoriaviva/journal" className="lk-btn lk-btn-ghost lk-btn-lg">
+            {t("memoria.journal.open")}
+          </Link>
+        ) : (
+          <button type="button" className="lk-btn lk-btn-ghost lk-btn-lg" onClick={onOpenJournal}>
+            {t("memoria.journal.open")}
+          </button>
+        )}
+      </div>
+    </header>
+  );
+}
+
+export function MemoryListContent({
+  query,
+  onQueryChange,
+  fetchMemoriesImpl = fetchMemories,
+  deleteMemoryImpl = deleteMemory,
+  onOpenDetail,
+  onOpenJournal,
+  showWorkspaceBackLink = true,
+}: MemoryListContentProps): ReactNode {
+  const t = useTranslate();
+  const { memories, loading, error, reload } = useMemoryListData(query, fetchMemoriesImpl, t);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focus = useListFocus(memories, headingRef);
+  const { busyId, deleteError, onDelete } = useRowDelete(memories, deleteMemoryImpl, focus);
 
   const listRef = useRef<HTMLElement | null>(null);
-  const reloadShownList = useCallback((): void => {
-    void load(filters);
-  }, [filters, load]);
-  useReloadWhenShownAgain(listRef, reloadShownList);
+  useReloadWhenShownAgain(listRef, reload);
 
   return (
     <>
-      <header className="lk-header">
-        <h1 className="lk-title">MemoriaViva</h1>
-        <div className="mc-view-actions">
-          {/* Declared exit back to the desktop shell — the memoriaviva routes
-              live outside the workspace and had no way back (uiux-fix F035). */}
-          {showWorkspaceBackLink ? (
-            <Link href="/" className="lk-btn lk-btn-ghost lk-btn-lg">
-              {t("memoria.backToWorkspace")}
-            </Link>
-          ) : null}
-          <HeaderActionLink
-            href="/memoriaviva/journal"
-            label={t("memoria.journal.open")}
-            className="lk-btn lk-btn-ghost lk-btn-lg"
-            onClick={onOpenJournal}
-          />
-          <HeaderActionLink
-            href="/memoriaviva/consolidation"
-            label={t("memoria.consolidation")}
-            className="lk-btn lk-btn-ghost lk-btn-lg"
-            onClick={onOpenConsolidation}
-          />
-          <HeaderActionLink
-            href="/memoriaviva/review-queue"
-            label={t("memoria.reviewQueue")}
-            className="lk-btn lk-btn-ghost lk-btn-lg mc-queue-link"
-            onClick={onOpenReviewQueue}
-          />
-          <HeaderActionLink
-            href="/memoriaviva/health-scan"
-            label={t("memoria.healthScan")}
-            className="lk-btn lk-btn-ghost lk-btn-lg"
-            onClick={onOpenHealthScan}
-          />
-        </div>
-      </header>
+      <MemoryListHeader
+        headingRef={headingRef}
+        showWorkspaceBackLink={showWorkspaceBackLink}
+        onOpenJournal={onOpenJournal}
+        t={t}
+      />
 
-      {settingsSlot}
-
-      <MemoryFilters filters={filters} onChange={onFilterChange} />
+      <MemorySearch query={query} onChange={onQueryChange} />
 
       {/* Compact live region instead of aria-live on the whole list section —
           announcing every inserted row flooded screen readers after each
-          filter change (uiux-fix F035). <output> is the native status live
+          change (uiux-fix F035). <output> is the native status live
           region (S6819); NATIVE_BLOCK_STYLE restores the block box the <p> had,
           since `.visually-hidden` declares no display of its own (#2721). */}
       <output className="visually-hidden" style={NATIVE_BLOCK_STYLE}>
         {!loading && error === null ? t("memoria.memoriesFound", { count: memories.length }) : null}
       </output>
 
+      {deleteError === null ? null : (
+        <p role="alert" className="lk-alert">
+          {deleteError}
+        </p>
+      )}
+
       <section
         ref={listRef}
         aria-label={t("memoria.memoryRecords")}
         aria-busy={loading}
-        style={{ flex: 1, minHeight: 0, overflowY: "auto" }}
+        className="mc-list-scroll"
       >
         <MemoryListBody
           loading={loading}
           error={error}
           memories={memories}
-          hasFilters={hasFilters}
+          hasQuery={query.trim().length > 0}
+          busyId={busyId}
           onOpenDetail={onOpenDetail}
-          onRetry={() => {
-            void load(filters);
-          }}
+          onDelete={onDelete}
+          onRetry={reload}
+          registerRow={focus.registerRow}
           t={t}
         />
       </section>

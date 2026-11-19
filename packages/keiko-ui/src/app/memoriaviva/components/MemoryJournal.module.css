@@ -47,14 +47,6 @@
   outline-offset: 2px;
 }
 
-.mvJournalMetaBadge {
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-  padding: 1px 7px;
-  color: var(--fg-muted);
-  background: var(--card-2);
-}
-
 .mvJournalTrailing {
   display: flex;
   align-items: center;

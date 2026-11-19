@@ -4,12 +4,12 @@ import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import type { MemoryId } from "@oscharko-dev/keiko-contracts";
 import {
-  acceptMemoryProposal,
   editMemory,
   forgetMemory,
   type MemoryRecentCapture,
   type MemoryRecentCapturesResponse,
 } from "@/lib/memory-api";
+import { notifyMemoryVaultViewChange } from "@/lib/memory-vault-view-changes";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
 import { MemoryJournal, orderJournalCaptures } from "./MemoryJournal";
 import { deferred } from "./__tests__/test-support";
@@ -68,7 +68,7 @@ describe("MemoryJournal loading and ordering", () => {
       .mockResolvedValueOnce(response([capture]))
       .mockReturnValueOnce(reload.promise);
     renderJournal([], { fetchRecentCapturesImpl: load });
-    const keep = await screen.findByRole("button", { name: "Keep" });
+    const keep = await screen.findByRole("button", { name: "Forget" });
     await user.tab();
     await user.tab();
     expect(keep).toHaveFocus();
@@ -110,10 +110,7 @@ describe("MemoryJournal loading and ordering", () => {
     const back = screen.getByRole("button", { name: "Back" });
     expect(back).toHaveFocus();
     await act(async () => {
-      await acceptMemoryProposal(
-        "retained",
-        vi.fn().mockResolvedValue({ memory: { id: "retained", status: "accepted" } }),
-      );
+      notifyMemoryVaultViewChange({ kind: "updated", ids: ["retained"] });
     });
     expect(back).toHaveFocus();
 
@@ -212,8 +209,10 @@ describe("MemoryJournal loading and ordering", () => {
     ).toHaveAttribute("data-reason", "denied-category");
     expect(rows[0]).not.toHaveTextContent("denied-category");
     expect(within(rows[0]!).queryByRole("button")).not.toBeInTheDocument();
-    expect(within(rows[1]!).getByText("Awaiting review")).toBeInTheDocument();
-    expect(within(rows[1]!).getByText("Why: Keiko keeps it for you.")).toBeInTheDocument();
+    // A proposed capture is one Keiko does not use: no reason that claims Keiko keeps it.
+    expect(within(rows[1]!).getByText(/Keiko does not use this/)).toBeInTheDocument();
+    expect(within(rows[1]!).queryByText(/^Why:/)).not.toBeInTheDocument();
+    expect(within(rows[2]!).getByText("Why: Keiko keeps it for you.")).toBeInTheDocument();
   });
 
   it("degrades safely when the capture mode or body excerpt is absent", async () => {
@@ -238,11 +237,10 @@ describe("MemoryJournal loading and ordering", () => {
     };
     renderJournal([legacy, legacyProposal]);
     const [kept, waiting] = await screen.findAllByTestId("memory-journal-row");
-    // #4206: the mode explains only a memory that still waits for review.
-    expect(within(kept!).queryByText("Mode unavailable")).not.toBeInTheDocument();
     expect(within(kept!).getByText("Memory content is unavailable")).toBeInTheDocument();
-    expect(within(waiting!).getByText("Mode unavailable")).toBeInTheDocument();
+    expect(within(kept!).queryByText(/Keiko does not use this/)).not.toBeInTheDocument();
     expect(within(waiting!).getByText("Memory content is unavailable")).toBeInTheDocument();
+    expect(within(waiting!).getByText(/Keiko does not use this/)).toBeInTheDocument();
   });
 
   it("identifies voice-originated captures in the Journal", async () => {
@@ -299,148 +297,44 @@ describe("MemoryJournal loading and ordering", () => {
   );
 });
 
-describe("MemoryJournal Keep and Forget", () => {
-  it.each([
-    { label: "keeps the actual Keep button focused", moveFocus: false },
-    { label: "respects a manual focus change", moveFocus: true },
-  ])("$label during and after a production acceptance reload", async ({ moveFocus }) => {
-    const user = userEvent.setup();
-    const capture = makeCapture("keyboard", 100, { outcome: "proposed" });
-    const reload = deferred<MemoryRecentCapturesResponse>();
-    const mutation = deferred<{ memory: { id: string; status: "accepted" } }>();
-    const fetchAcceptance = vi.fn().mockReturnValue(mutation.promise);
-    const load = vi
-      .fn()
-      .mockResolvedValueOnce(response([capture]))
-      .mockReturnValueOnce(reload.promise);
-    renderJournal([], {
-      fetchRecentCapturesImpl: load,
-      acceptMemoryProposalImpl: (id) => acceptMemoryProposal(id, fetchAcceptance),
-    });
-    const keep = await screen.findByRole("button", { name: "Keep" });
-    const back = screen.getByRole("button", { name: "Back" });
-    await user.tab();
-    await user.tab();
-    expect(keep).toHaveFocus();
-
-    await user.keyboard("{Enter}");
-    expect(fetchAcceptance).toHaveBeenCalledWith(
-      "/api/memory/proposals/keyboard/accept",
-      expect.objectContaining({ method: "POST" }),
-    );
-    expect(keep).toHaveFocus();
-    if (moveFocus) await user.tab({ shift: true });
-    const focused = moveFocus ? back : keep;
-    await act(async () => mutation.resolve({ memory: { id: "keyboard", status: "accepted" } }));
-    expect(load).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole("button", { name: "Keep" })).toBe(keep);
-    expect(focused).toHaveFocus();
-
-    await act(async () => {
-      reload.resolve(
-        response([{ ...capture, currentStatus: "accepted", bodyExcerpt: "Canonical memory" }]),
-      );
-    });
-    expect(screen.getByText("Canonical memory")).toBeInTheDocument();
-    expect(screen.getByText("Accepted")).toBeInTheDocument();
-    expect(keep).toHaveAttribute("aria-pressed", "true");
-    expect(document.activeElement).toBe(focused);
-  });
-
-  it("promotes proposed captures and acknowledges accepted captures locally", async () => {
-    const user = userEvent.setup();
-    const acceptImpl = vi.fn().mockResolvedValue({ memory: {} });
-    renderJournal(
-      [makeCapture("proposed", 200, { outcome: "proposed" }), makeCapture("accepted", 100)],
-      { acceptMemoryProposalImpl: acceptImpl },
-    );
+// #4214: nobody approves a memory. The Journal offers no Keep; a capture Keiko does not use is
+// marked as unused and, like every other row, can be deleted.
+describe("MemoryJournal without approval", () => {
+  it("offers no Keep, mode badge or review wording on any row", async () => {
+    renderJournal([
+      makeCapture("proposed", 300, { outcome: "proposed" }),
+      makeCapture("live-proposed", 200, { outcome: "proposed", currentStatus: "proposed" }),
+      makeCapture("accepted", 100),
+    ]);
     const rows = await screen.findAllByTestId("memory-journal-row");
-
-    const proposedKeep = within(rows[0]!).getByRole("button", { name: "Keep" });
-    await user.click(proposedKeep);
-    await waitFor(() => expect(proposedKeep).toHaveAttribute("aria-pressed", "true"));
-    expect(within(rows[0]!).getByText("Kept")).toBeInTheDocument();
-    expect(within(rows[0]!).getByText("Accepted")).toBeInTheDocument();
-    expect(acceptImpl).toHaveBeenCalledWith("proposed");
-
-    const acceptedKeep = within(rows[1]!).getByRole("button", { name: "Keep" });
-    await user.click(acceptedKeep);
-    expect(acceptedKeep).toHaveAttribute("aria-pressed", "true");
-    expect(acceptImpl).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /keep|approve|accept/i })).toBeNull();
+    expect(screen.queryByText(/Awaiting review|waits for your review|Ask for approval/)).toBeNull();
+    expect(rows[0]).toHaveAttribute("data-unused", "true");
+    expect(rows[1]).toHaveAttribute("data-unused", "true");
+    expect(rows[2]).toHaveAttribute("data-unused", "false");
   });
 
-  // A capture proposed at capture time can be accepted afterwards (review queue, detail view, or
-  // the maintenance sweep). The row must follow the record's live status: showing "Awaiting
-  // review" would be a lie, and Keep would POST an accept the server answers with 409.
-  it("follows the live status of a capture accepted after the capture decision", async () => {
-    const user = userEvent.setup();
-    const acceptImpl = vi.fn().mockRejectedValue(new Error("Memory is not in proposed status."));
-    renderJournal(
-      [makeCapture("already", 100, { outcome: "proposed", currentStatus: "accepted" })],
-      {
-        acceptMemoryProposalImpl: acceptImpl,
-      },
-    );
+  it("marks an unused capture as such, with delete only, and never as accepted", async () => {
+    renderJournal([
+      makeCapture("proposed", 200, { outcome: "proposed", currentStatus: "proposed" }),
+    ]);
     const row = await screen.findByTestId("memory-journal-row");
-
-    expect(within(row).getByText("Accepted")).toBeInTheDocument();
-    expect(within(row).queryByText("Awaiting review")).not.toBeInTheDocument();
-
-    await user.click(within(row).getByRole("button", { name: "Keep" }));
-
-    await waitFor(() => expect(within(row).getByText("Kept")).toBeInTheDocument());
-    expect(acceptImpl).not.toHaveBeenCalled();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    // The audit outcome is history and is never rewritten by the live-status reconciliation.
-    expect(row).toHaveAttribute("data-outcome", "proposed");
-  });
-
-  it("still promotes a capture whose record is genuinely still proposed", async () => {
-    const user = userEvent.setup();
-    const acceptImpl = vi.fn().mockResolvedValue({ memory: {} });
-    renderJournal([makeCapture("open", 100, { outcome: "proposed", currentStatus: "proposed" })], {
-      acceptMemoryProposalImpl: acceptImpl,
-    });
-    const row = await screen.findByTestId("memory-journal-row");
-
-    expect(within(row).getByText("Awaiting review")).toBeInTheDocument();
-    await user.click(within(row).getByRole("button", { name: "Keep" }));
-
-    await waitFor(() => expect(within(row).getByText("Kept")).toBeInTheDocument());
-    expect(acceptImpl).toHaveBeenCalledWith("open");
-    expect(within(row).getByText("Accepted")).toBeInTheDocument();
-  });
-
-  // Acknowledging a row must not invent a transition: an archived record stays archived.
-  it("never rewrites a non-proposed live status when Keep only acknowledges", async () => {
-    const user = userEvent.setup();
-    const acceptImpl = vi.fn();
-    renderJournal(
-      [makeCapture("shelved", 100, { outcome: "auto-accepted", currentStatus: "archived" })],
-      { acceptMemoryProposalImpl: acceptImpl },
-    );
-    const row = await screen.findByTestId("memory-journal-row");
-    expect(within(row).getByText("Archived")).toBeInTheDocument();
-
-    await user.click(within(row).getByRole("button", { name: "Keep" }));
-
-    await waitFor(() => expect(within(row).getByText("Kept")).toBeInTheDocument());
-    expect(acceptImpl).not.toHaveBeenCalled();
-    expect(within(row).getByText("Archived")).toBeInTheDocument();
+    expect(row).toHaveClass("mc-row-unused");
+    expect(within(row).getByText(/Keiko does not use this/)).toBeInTheDocument();
+    expect(within(row).getAllByRole("button")).toHaveLength(1);
+    expect(within(row).getByRole("button", { name: "Forget" })).toBeInTheDocument();
     expect(within(row).queryByText("Accepted")).not.toBeInTheDocument();
   });
 
-  it("preserves the original outcome when Keep acknowledges an already-decided capture", async () => {
-    const user = userEvent.setup();
-    renderJournal([makeCapture("captured", 100, { outcome: "captured" })]);
+  it("does not mark a capture accepted after the capture decision as unused", async () => {
+    renderJournal([makeCapture("later", 100, { outcome: "proposed", currentStatus: "accepted" })]);
     const row = await screen.findByTestId("memory-journal-row");
-
-    await user.click(within(row).getByRole("button", { name: "Keep" }));
-
-    await waitFor(() => expect(within(row).getByText("Kept")).toBeInTheDocument());
-    expect(row).toHaveAttribute("data-outcome", "captured");
+    expect(row).toHaveAttribute("data-unused", "false");
+    expect(within(row).queryByText(/Keiko does not use this/)).not.toBeInTheDocument();
   });
+});
 
+describe("MemoryJournal Forget", () => {
   it("forgets once, never resurrects the row, and focuses the next row", async () => {
     const user = userEvent.setup();
     const forgetImpl = vi
@@ -513,10 +407,7 @@ describe("MemoryJournal Keep and Forget", () => {
     expect(status).toHaveTextContent("Memory forgotten");
 
     await act(async () => {
-      await acceptMemoryProposal(
-        "retain",
-        vi.fn().mockResolvedValue({ memory: { id: "retain", status: "accepted" } }),
-      );
+      notifyMemoryVaultViewChange({ kind: "updated", ids: ["retain"] });
     });
     expect(screen.getByText("Memory recent")).toBeInTheDocument();
     expect(status).toHaveTextContent("3 recent captures loaded");
