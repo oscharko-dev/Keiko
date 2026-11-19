@@ -19,7 +19,9 @@ import {
 import {
   isActivityLogReadinessSnapshot,
   isCredentialCustodyState,
+  isMemoryEnablementHealth,
   type CredentialCustodyState,
+  type MemoryEnablementHealth,
   type ActivityLogReadinessSnapshot,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 // From the contracts leaf, NOT keiko-server or the keiko-sdk fat barrel: pulling the server
@@ -302,6 +304,8 @@ interface HealthProbeResult {
   readonly diagnostics?: ActivityLogReadinessSnapshot | undefined;
   // How the server keeps its credential vaults on Windows (#4358); a closed value or nothing.
   readonly credentialCustody?: CredentialCustodyState | undefined;
+  // Whether memory learns and recalls, and which switch decided (#4214); a closed block or nothing.
+  readonly memoryEnablement?: MemoryEnablementHealth | undefined;
 }
 
 const HEALTH_PROBE_TIMEOUT_MS = 1_000;
@@ -463,6 +467,13 @@ function healthCredentialCustody(payload: unknown): CredentialCustodyState | und
   return isCredentialCustodyState(custody) ? custody : undefined;
 }
 
+// Untrusted like the rest of the body: admitted only when it passes the closed contract guard.
+function healthMemoryEnablement(payload: unknown): MemoryEnablementHealth | undefined {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const memory = (payload as { readonly memoryEnablement?: unknown }).memoryEnablement;
+  return isMemoryEnablementHealth(memory) ? memory : undefined;
+}
+
 function healthResult(statusCode: number | undefined, body: string): HealthProbeResult {
   if (statusCode === undefined || statusCode < 200 || statusCode >= 300) {
     return { reachable: false, version: undefined };
@@ -478,6 +489,7 @@ function healthResult(statusCode: number | undefined, body: string): HealthProbe
       version: healthVersion(payload),
       diagnostics: healthDiagnostics(payload),
       credentialCustody: healthCredentialCustody(payload),
+      memoryEnablement: healthMemoryEnablement(payload),
       ...(isKeikoUiLaunchId(launchId) ? { launchId } : {}),
     };
   } catch {
@@ -1765,6 +1777,18 @@ const CREDENTIAL_CUSTODY_STATUS: Readonly<Record<CredentialCustodyState, string>
     "unattested (Windows could not be asked whether the credential key file is private to this account; nothing is claimed)",
 };
 
+// `keiko status` states whether memory learns and recalls and which switch decided (#4214). Only
+// the closed health block is read; anything else prints nothing rather than a guess.
+function memoryStatusLine(health: HealthProbeResult): string {
+  const memory = health.memoryEnablement;
+  if (memory === undefined) return "";
+  if (memory.effective === "on") return "Memory: on.\n";
+  if (memory.decidedBy === "person") return "Memory: off (switched off by the person).\n";
+  return memory.operator === "invalid"
+    ? "Memory: off (KEIKO_MEMORY has an unrecognized value, so memory stays off).\n"
+    : "Memory: off (switched off by the operator, KEIKO_MEMORY=off).\n";
+}
+
 function credentialCustodyStatusLine(health: HealthProbeResult): string {
   const custody = health.credentialCustody;
   return custody === undefined
@@ -1785,6 +1809,7 @@ async function cmdStatus(
   io.out(`Keiko UI is running on ${lifecycleBaseUrl(options)} (pid ${String(pid)}).\n`);
   const health = await deps.healthProbe(healthUrl(options));
   io.out(readinessStatusLine(health));
+  io.out(memoryStatusLine(health));
   io.out(credentialCustodyStatusLine(health));
   return 0;
 }

@@ -14,7 +14,7 @@ import {
   migrateWorkspaceRootObjectIdentities,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 80;
+export const SCHEMA_VERSION = 81;
 
 interface Migration {
   readonly version: number;
@@ -3580,6 +3580,15 @@ export const MIGRATIONS: readonly Migration[] = [
     // Include unmarked users: they are a consent barrier for learning, not rows to skip.
     sql: `CREATE INDEX idx_messages_user_chat_ts ON chat_messages(chat_id, timestamp)
       WHERE role = 'user';`,
+  },
+  {
+    version: 81,
+    // #4214: the person's own memory switch for the single local operator. Content-free: one
+    // boolean. Absent reads as on; the operator's central switch and the Chat's opt-out narrow it.
+    sql: `CREATE TABLE memory_person_setting (
+      id TEXT NOT NULL PRIMARY KEY CHECK (id = 'person'),
+      enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+    ) STRICT;`,
   },
 ];
 

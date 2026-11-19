@@ -13,6 +13,7 @@ export type {
   GroundedAnswer,
   GitHubIssueReaderAuthorizationRecord,
   MemoryAutonomyPolicyRecord,
+  MemoryPersonSettingRecord,
   NewChatMessage,
   Project,
   UiStore,

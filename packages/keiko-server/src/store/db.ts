@@ -145,6 +145,10 @@ import {
   updateMemoryAutonomyPolicy as sqlUpdateMemoryAutonomyPolicy,
 } from "./memory-autonomy-policy.js";
 import {
+  readMemoryPersonSetting as sqlReadMemoryPersonSetting,
+  writeMemoryPersonSetting as sqlWriteMemoryPersonSetting,
+} from "./memory-person-setting.js";
+import {
   readGitHubIssueReaderAuthorization as sqlReadGitHubIssueReaderAuthorization,
   updateGitHubIssueReaderAuthorization as sqlUpdateGitHubIssueReaderAuthorization,
 } from "./github-issue-reader-authorization.js";
@@ -888,6 +892,10 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     findGroundedPreviewCitations: (id: string) => sqlFindGroundedPreviewCitations(db, id),
     createAssistantResponseVersion: (id: string, content: string, timestamp: number): ChatMessage =>
       sqlCreateAssistantResponseVersion(db, id, content, timestamp),
+    readMemoryPersonSetting: () => sqlReadMemoryPersonSetting(db),
+    writeMemoryPersonSetting: (enabled): void => {
+      sqlWriteMemoryPersonSetting(db, enabled);
+    },
     readMemoryAutonomyPolicy: () => sqlReadMemoryAutonomyPolicy(db),
     updateMemoryAutonomyPolicy: (mode, expectedRevision) =>
       sqlUpdateMemoryAutonomyPolicy(db, mode, expectedRevision),

@@ -154,6 +154,11 @@ import {
   handleGetMemoryAutonomyPolicy,
   handlePutMemoryAutonomyPolicy,
 } from "./memory-autonomy-policy-handlers.js";
+import {
+  handleGetMemoryEnablement,
+  handlePutMemoryEnablement,
+} from "./memory-enablement-handlers.js";
+import { memoryEnablementHealth } from "./memory-enablement.js";
 import { handleGroundedAsk } from "./grounded-qa.js";
 import { handleBuildVoiceRecap } from "./voice-recap.js";
 import {
@@ -513,6 +518,7 @@ function health(_ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
     version: SDK_VERSION,
     diagnostics: currentActivityLogReadiness(),
     ...(deps.memoryReadiness === undefined ? {} : { memory: deps.memoryReadiness }),
+    memoryEnablement: memoryEnablementHealth(deps),
     ...(isKeikoUiLaunchId(launchId) ? { launchId } : {}),
     instanceId: SERVER_INSTANCE_ID,
     ...(credentialCustody === undefined ? {} : { credentialCustody }),
@@ -1405,6 +1411,9 @@ export const API_ROUTES: readonly RouteDefinition[] = [
     pattern: "/api/memory/autonomy-policy",
     handler: handlePutMemoryAutonomyPolicy,
   },
+  // #4214: the person's own memory switch, with the operator's switch and the result beside it.
+  { method: "GET", pattern: "/api/memory/enablement", handler: handleGetMemoryEnablement },
+  { method: "PUT", pattern: "/api/memory/enablement", handler: handlePutMemoryEnablement },
   // #3385: the in-product grant/revoke surface for the GitHub issue reader, scoped to one local
   // checkout (not to the remote whose issues it reads — see githubIssueReaderAuthorization.ts). The
   // caller names a registered project; the server refuses an unregistered path and derives the

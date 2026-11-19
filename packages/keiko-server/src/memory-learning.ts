@@ -23,6 +23,7 @@ import {
   LOCAL_CONVERSATION_MEMORY_USER_ID,
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
+import { memoryEffectivelyEnabled } from "./memory-enablement.js";
 import { learnStoredTurn, type StoredTurnLearning } from "./memory-salience.js";
 import { replayPendingForget } from "./memory-learning-forget.js";
 import {
@@ -206,12 +207,24 @@ export class MemoryLearningRuntime {
   noteTurn(mark: MemoryLearningMarkRequest, correlationId: string): void {
     const store = this.deps.store.memoryLearning;
     if (store === undefined || this.disposed) return;
+    // A turn written while memory is off carries no mark, whichever switch is off (#4214).
+    if (!memoryEffectivelyEnabled(this.deps)) return;
     store.markMessage(mark.messageId, {
       surface: mark.surface,
       ...(mark.mode === undefined ? {} : { mode: mark.mode }),
     });
     this.notedTurnCorrelation = correlationId;
     this.arm("inactivity", correlationId);
+  }
+
+  /**
+   * The person switched memory off (#4214). A pass runs now, and while memory is off it only
+   * replays pending forgets and consumes the marks of turns written while memory was on, so they are
+   * never learned later if memory comes back on. It calls no model.
+   */
+  async memoryTurnedOff(correlationId: string): Promise<void> {
+    this.cancelRunning();
+    await this.runPass("continuation", correlationId);
   }
 
   /**
@@ -539,6 +552,12 @@ export class MemoryLearningRuntime {
         return "unavailable";
       }
       tally.skippedTurnCount += 1;
+      return "done";
+    }
+    // Forgetting above stays possible with memory off; learning does not (#4214). The turn is
+    // consumed like one written with memory off, so switching memory on never brings it back.
+    if (!memoryEffectivelyEnabled(this.deps)) {
+      tally.memoryOffTurnCount += 1;
       return "done";
     }
     const learning = await learnStoredTurn(

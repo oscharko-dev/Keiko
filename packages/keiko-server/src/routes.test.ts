@@ -335,7 +335,17 @@ describe("API route contract", () => {
 
   it("keeps recent captures on the existing GET /api/memory route", () => {
     const memoryRoutes = API_ROUTES.filter((r) => r.pattern.startsWith("/api/memory"));
-    expect(memoryRoutes).toHaveLength(26);
+    // 26 before #4214, plus the person's memory switch (GET and PUT /api/memory/enablement).
+    expect(memoryRoutes).toHaveLength(28);
+    const byId = API_ROUTES.findIndex((r) => r.method === "GET" && r.pattern === "/api/memory/:id");
+    for (const method of ["GET", "PUT"]) {
+      const index = API_ROUTES.findIndex(
+        (r) => r.method === method && r.pattern === "/api/memory/enablement",
+      );
+      expect(index).toBeGreaterThanOrEqual(0);
+      // Registered ahead of /api/memory/:id, which would otherwise capture the segment.
+      expect(index).toBeLessThan(byId);
+    }
     expect(API_ROUTES.find((r) => r.method === "GET" && r.pattern === "/api/memory")).toBeDefined();
     expect(
       API_ROUTES.find((r) => r.method === "POST" && r.pattern === "/api/memory/forget"),

@@ -82,6 +82,11 @@ export type {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 export { CHAT_GIT_CHANGE_DESCRIPTION_STATUSES } from "@oscharko-dev/keiko-contracts/bff-wire";
 
+/** The person's own memory switch (#4214). Absent in the store means the person never decided. */
+export interface MemoryPersonSettingRecord {
+  readonly enabled: boolean;
+}
+
 export interface MemoryAutonomyPolicyRecord {
   readonly requestedMode: CodingWorkbenchMode;
   readonly revision: number;
@@ -281,6 +286,9 @@ export interface UiStore {
     content: string,
     timestamp: number,
   ) => ChatMessage;
+
+  readonly readMemoryPersonSetting: () => MemoryPersonSettingRecord | undefined;
+  readonly writeMemoryPersonSetting: (enabled: boolean) => void;
 
   readonly readMemoryAutonomyPolicy: () => MemoryAutonomyPolicyRecord | undefined;
   readonly updateMemoryAutonomyPolicy: (

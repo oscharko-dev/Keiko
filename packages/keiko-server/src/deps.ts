@@ -321,6 +321,10 @@ import type {
 } from "@oscharko-dev/keiko-contracts/memory";
 import { createBffMemoryVault } from "./memory-handlers.js";
 import {
+  memoryEffectivelyEnabled,
+  resolveAndLogMemoryOperatorSwitch,
+} from "./memory-enablement.js";
+import {
   createMemoryAuditDeleteCommitHandler,
   createMemoryAuditHandler,
 } from "./memory-audit-handler.js";
@@ -404,6 +408,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   resolveGroundingLimits,
   type GroundingLimits,
+  type MemoryOperatorSwitchState,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { EditorLanguageRouteOptions } from "./editor/languageRoutes.js";
 import type { DapDebugRouteService } from "./editor/dap/dapDebugRoutes.js";
@@ -1044,6 +1049,10 @@ export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
   // Memory retains its explicitly configured ceiling or the `governed-assist` baseline for its
   // modes and standing maintenance. Coding's all-mode availability does not widen either.
   readonly memoryDeploymentCeiling?: CodingWorkbenchMode | undefined;
+  // The operator's central memory switch (`KEIKO_MEMORY`), resolved once at startup (#4214). `off`
+  // and `invalid` (an unrecognized value, which fails closed) stop learning and recall everywhere.
+  // Absent in an injected composition reads as on; production composition always sets it.
+  readonly memoryOperatorSwitch?: MemoryOperatorSwitchState | undefined;
   // KEIKO-0565: DI-scoped Atlassian connector approval and sync registries. Optional so
   // pre-existing fixture-heavy test wiring stays byte-for-byte compatible; production wiring in
   // buildUiHandlerDeps constructs one instance per composed deps graph so two independently-built
@@ -4697,6 +4706,8 @@ interface UiHandlerDepsAssemblyArgs {
   readonly bootstrapCorrelationId: string;
   /** #4098: the Chat content policy resolved once from the deployment environment. */
   readonly contentPolicy: ResolvedContentRedactionPolicy;
+  /** #4214: the operator's central memory switch, resolved once from the deployment environment. */
+  readonly memoryOperatorSwitch: MemoryOperatorSwitchState;
   /** The one native session continuity service the runtime host and the orchestrator share. */
   readonly codingSessionContinuity: CodingSessionContinuity;
   /** The one MCP relay the runtime host binds and the relay route serves (#3903 AC3). */
@@ -5461,6 +5472,12 @@ function createUiCodingRuntimeProjectMemory(
     vault: memoryVault,
     evidenceStore: args.evidenceStore,
     redactString: args.redactString,
+    // Asked at every run start: the person's switch changes while Keiko runs (#4214).
+    isEnabled: (): boolean =>
+      memoryEffectivelyEnabled({
+        memoryOperatorSwitch: args.memoryOperatorSwitch,
+        store: args.bundle.uiStore,
+      }),
   });
 }
 
@@ -5805,6 +5822,7 @@ type BaseUiHandlerDeps = ReturnType<typeof gatewayConfigFields> &
     | "preferredProjectPath"
     | "conversationAttachmentStore"
     | "contentRedaction"
+    | "memoryOperatorSwitch"
   >;
 
 function buildBaseUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): BaseUiHandlerDeps {
@@ -5816,6 +5834,7 @@ function buildBaseUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): BaseUiHandlerD
     egress: args.egress,
     redactor: args.contentRedactor,
     contentRedaction: args.contentPolicy.policy,
+    memoryOperatorSwitch: args.memoryOperatorSwitch,
     diagnostics: args.options.diagnostics,
     activityLog: args.options.activityLog ?? processServerLogSink(),
     store: args.bundle.uiStore,
@@ -7083,6 +7102,24 @@ function buildRedactionProjections(
   };
 }
 
+function codingWorkbenchEvidenceStoreOf(
+  options: BuildHandlerDepsOptions,
+  resolvedEvidenceDir: string,
+): EvidenceStore {
+  return (
+    options.codingWorkbenchEvidenceStore ??
+    createNodeEvidenceStore(join(resolvedEvidenceDir, "coding-workbench"))
+  );
+}
+
+// #4214: the operator's central memory switch is read from the environment here, once, and logged.
+function startupMemoryOperatorSwitch(
+  options: BuildHandlerDepsOptions,
+  correlationId: string,
+): MemoryOperatorSwitchState {
+  return resolveAndLogMemoryOperatorSwitch(options.env, correlationId, processServerLogSink());
+}
+
 export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerDeps {
   const bootstrapCorrelationId = newCorrelationId();
   const { resolvedUiDbPath, runtimeConfigPath } = runtimePathFields(options);
@@ -7118,9 +7155,7 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     runtimeConfig,
     egress,
     evidenceStore,
-    codingWorkbenchEvidenceStore:
-      options.codingWorkbenchEvidenceStore ??
-      createNodeEvidenceStore(join(resolvedEvidenceDir, "coding-workbench")),
+    codingWorkbenchEvidenceStore: codingWorkbenchEvidenceStoreOf(options, resolvedEvidenceDir),
     redactString: projections.redactString,
     liveRedactor: projections.liveRedactor,
     contentRedactor: projections.contentRedactor,
@@ -7129,6 +7164,7 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     contextProfileForModel: buildContextProfileResolver(() => runtimeConfig.current()),
     bootstrapCorrelationId,
     contentPolicy: projections.contentPolicy,
+    memoryOperatorSwitch: startupMemoryOperatorSwitch(options, bootstrapCorrelationId),
     codingSessionContinuity: buildCodingSessionContinuity(options, resolvedUiDbPath, bundle),
     mcpCredentialRelay: createMcpCredentialRelay(),
   });

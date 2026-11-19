@@ -8483,6 +8483,39 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "memory-switch",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: [
+        "memory.switch.operator.resolved",
+        "memory.switch.person.changed",
+        "memory.switch.remember.refused",
+      ],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: [],
+    requiredLossOperations: [],
+    requiredProofOperations: [
+      "memory.switch.operator.resolved",
+      "memory.switch.person.changed",
+      "memory.switch.remember.refused",
+    ],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: [
+      "memory.switch.operator.resolved",
+      "memory.switch.person.changed",
+      "memory.switch.remember.refused",
+    ],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "memory-capture-decision",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

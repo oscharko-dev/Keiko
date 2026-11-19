@@ -2897,6 +2897,39 @@ export function isMemoryReadinessSnapshot(value: unknown): value is MemoryReadin
   );
 }
 
+/**
+ * Whether memory learns and recalls for this installation, as health reports it (#4214): the
+ * operator's central switch, the person's own switch and the result. The Chat's opt-out is per
+ * request and never part of it. Closed values only.
+ */
+export interface MemoryEnablementHealth {
+  readonly operator: "on" | "off" | "invalid";
+  readonly person: "on" | "off";
+  readonly effective: "on" | "off";
+  readonly decidedBy: "operator" | "person" | "none";
+}
+
+function isOnOff(candidate: unknown): boolean {
+  return candidate === "on" || candidate === "off";
+}
+
+// The result must be what the inputs say: the operator first, then the person.
+function memoryDecidedBy(operator: unknown, person: unknown): "operator" | "person" | "none" {
+  if (operator !== "on") return "operator";
+  return person === "off" ? "person" : "none";
+}
+
+export function isMemoryEnablementHealth(value: unknown): value is MemoryEnablementHealth {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const health = value as Record<string, unknown>;
+  if (Object.keys(health).length !== 4) return false;
+  if (!(health.operator === "invalid" || isOnOff(health.operator)) || !isOnOff(health.person)) {
+    return false;
+  }
+  const expected = memoryDecidedBy(health.operator, health.person);
+  return health.decidedBy === expected && health.effective === (expected === "none" ? "on" : "off");
+}
+
 /** A server instance identity: 128 random bits as 32 lowercase hex characters (#4370). */
 export const SERVER_INSTANCE_ID_PATTERN = /^[a-f0-9]{32}$/u;
 
@@ -2931,6 +2964,8 @@ export interface HealthResponse {
   readonly version: string;
   readonly diagnostics: ActivityLogReadinessSnapshot;
   readonly memory?: MemoryReadinessSnapshot;
+  /** Whether memory learns and recalls, and which switch decided (#4214). */
+  readonly memoryEnablement?: MemoryEnablementHealth;
   /** The server-owned instance identity, when this process was started by a modern launcher. */
   readonly launchId?: string;
   /**

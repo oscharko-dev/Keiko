@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a5ebb126466a622a09845947ec1faed0c7ca1ad14a10ff8e2d8bcbe100a99c79",
+    "catalogDigest": "bf5d551e477921756036f3ff1fcc23d44b3f6c00eb930a436c0c28faf460dca4",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -11290,7 +11290,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:989",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:5360"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:5367"
         ]
       },
       {
@@ -40080,6 +40080,118 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "owner": "keiko-server",
+        "causal": "none",
+        "releaseImpact": "patch",
+        "category": "memory",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["memory-switch"],
+        "op": "memory.switch.operator.resolved",
+        "emitter": "memory-enablement-log.logMemoryOperatorSwitchResolved",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "state": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["on", "off", "invalid"]
+          }
+        },
+        "proofIds": ["memory.switch.operator.resolved.line"],
+        "registrationSite": "packages/keiko-server/src/memory-enablement-log.ts:35",
+        "emitterSites": ["packages/keiko-server/src/memory-enablement-log.ts:60"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "owner": "keiko-server",
+        "causal": "none",
+        "releaseImpact": "patch",
+        "category": "memory",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["memory-switch"],
+        "op": "memory.switch.person.changed",
+        "emitter": "memory-enablement-log.logMemoryPersonSwitchChanged",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "previous": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": true
+          },
+          "current": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": true
+          }
+        },
+        "proofIds": ["memory.switch.person.changed.line"],
+        "registrationSite": "packages/keiko-server/src/memory-enablement-log.ts:68",
+        "emitterSites": ["packages/keiko-server/src/memory-enablement-log.ts:85"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "owner": "keiko-server",
+        "causal": "none",
+        "releaseImpact": "patch",
+        "category": "memory",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["memory-switch"],
+        "op": "memory.switch.remember.refused",
+        "emitter": "memory-enablement-log.logMemoryRememberRefusedOff",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "decidedBy": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["operator", "person"]
+          },
+          "surface": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["desktop", "voice"]
+          }
+        },
+        "proofIds": ["memory.switch.remember.refused.line"],
+        "registrationSite": "packages/keiko-server/src/memory-enablement-log.ts:89",
+        "emitterSites": ["packages/keiko-server/src/memory-enablement-log.ts:119"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "memory.vault.records.selected",
         "category": "memory",
         "owner": "keiko-server",
@@ -42043,8 +42155,8 @@
         "failureClasses": ["workflow-run-apply"],
         "proofIds": ["runs.apply.settled.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/run-handlers.ts:83",
-        "emitterSites": ["packages/keiko-server/src/run-handlers.ts:872"]
+        "registrationSite": "packages/keiko-server/src/run-handlers.ts:84",
+        "emitterSites": ["packages/keiko-server/src/run-handlers.ts:874"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -47785,8 +47897,8 @@
         "failureClasses": ["sse-resume-decision"],
         "proofIds": ["sse.run-events.resume.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/run-handlers.ts:58",
-        "emitterSites": ["packages/keiko-server/src/run-handlers.ts:677"]
+        "registrationSite": "packages/keiko-server/src/run-handlers.ts:59",
+        "emitterSites": ["packages/keiko-server/src/run-handlers.ts:679"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48024,8 +48136,8 @@
         "failureClasses": ["ui-store-open"],
         "proofIds": ["store.opened.identity"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/db.ts:153",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1017"]
+        "registrationSite": "packages/keiko-server/src/store/db.ts:157",
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1025"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -61107,6 +61219,39 @@
       {
         "contractKind": "activity-log-failure-class",
         "schemaVersion": 1,
+        "failureClass": "memory-switch",
+        "requiredProductSurfaces": ["keiko-server"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": [
+            "memory.switch.operator.resolved",
+            "memory.switch.person.changed",
+            "memory.switch.remember.refused"
+          ],
+          "end": [],
+          "failure": [],
+          "loss": []
+        },
+        "requiredCausalOperations": [],
+        "requiredLossOperations": [],
+        "requiredProofOperations": [
+          "memory.switch.operator.resolved",
+          "memory.switch.person.changed",
+          "memory.switch.remember.refused"
+        ],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": [
+          "memory.switch.operator.resolved",
+          "memory.switch.person.changed",
+          "memory.switch.remember.refused"
+        ],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
         "failureClass": "memory-capture-decision",
         "requiredProductSurfaces": ["keiko-server"],
         "requiredLifecycleOperations": {
@@ -64296,8 +64441,8 @@
     "failureClassCoverage": {
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
-      "supportedClassCount": 411,
-      "completeClassCount": 411,
+      "supportedClassCount": 412,
+      "completeClassCount": 412,
       "completeness": "complete",
       "classes": [
         {
@@ -107226,6 +107371,132 @@
           "completeness": "complete"
         },
         {
+          "failureClass": "memory-switch",
+          "requirementContract": "memory-switch",
+          "productSurfaces": ["keiko-server"],
+          "lifecycleTransitions": ["state"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": [
+              "memory.switch.operator.resolved",
+              "memory.switch.person.changed",
+              "memory.switch.remember.refused"
+            ],
+            "end": [],
+            "failure": [],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "memory.switch.operator.resolved",
+              "mode": "none"
+            },
+            {
+              "op": "memory.switch.person.changed",
+              "mode": "none"
+            },
+            {
+              "op": "memory.switch.remember.refused",
+              "mode": "none"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": [
+            "memory.switch.operator.resolved",
+            "memory.switch.person.changed",
+            "memory.switch.remember.refused"
+          ],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "memory.switch.operator.resolved",
+              "owner": "keiko-server",
+              "category": "memory",
+              "lifecycle": "state",
+              "causal": "none",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "state",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["memory.switch.operator.resolved.line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "memory.switch.person.changed",
+              "owner": "keiko-server",
+              "category": "memory",
+              "lifecycle": "state",
+              "causal": "none",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "current",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "previous",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["memory.switch.person.changed.line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "memory.switch.remember.refused",
+              "owner": "keiko-server",
+              "category": "memory",
+              "lifecycle": "state",
+              "causal": "none",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "decidedBy",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "surface",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["memory.switch.remember.refused.line"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
           "failureClass": "memory-vault-corruption",
           "requirementContract": "memory-vault-corruption",
           "productSurfaces": ["keiko-memory-vault"],
@@ -122038,7 +122309,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1978",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2054",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -122231,14 +122502,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:333",
+      "site": "packages/keiko-server/src/grounded-qa.ts:332",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:3393",
+      "site": "packages/keiko-server/src/grounded-qa.ts:3392",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -122294,7 +122565,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:345",
+      "site": "packages/keiko-server/src/memory-salience.ts:346",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -122742,7 +123013,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2379",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2455",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -122840,7 +123111,7 @@
     {
       "op": "chat.memory.auto-maintenance",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1435",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1443",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -123433,7 +123704,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:6546",
+      "site": "packages/keiko-server/src/deps.ts:6565",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -124847,7 +125118,7 @@
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1721",
+      "site": "packages/keiko-server/src/deps.ts:1730",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -125539,7 +125810,7 @@
     {
       "op": "grounded.memory",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:3817",
+      "site": "packages/keiko-server/src/grounded-qa.ts:3816",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -125926,7 +126197,7 @@
     {
       "op": "managed-lsp.trust.restrict",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2559",
+      "site": "packages/keiko-server/src/deps.ts:2568",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -126059,7 +126330,7 @@
     {
       "op": "memory.consolidation.job.run",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-consolidation-handlers.ts:562",
+      "site": "packages/keiko-server/src/memory-consolidation-handlers.ts:563",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -126120,14 +126391,14 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-learning.ts:607",
+      "site": "packages/keiko-server/src/memory-learning.ts:626",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:1107",
+      "site": "packages/keiko-server/src/memory-salience.ts:1108",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -126186,8 +126457,26 @@
     {
       "op": "memory.salience",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:281",
+      "site": "packages/keiko-server/src/memory-salience.ts:282",
       "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "memory.switch.operator.resolved",
+      "category": "memory",
+      "site": "packages/keiko-server/src/memory-enablement-log.ts:37",
+      "package": "keiko-server"
+    },
+    {
+      "op": "memory.switch.person.changed",
+      "category": "memory",
+      "site": "packages/keiko-server/src/memory-enablement-log.ts:70",
+      "package": "keiko-server"
+    },
+    {
+      "op": "memory.switch.remember.refused",
+      "category": "memory",
+      "site": "packages/keiko-server/src/memory-enablement-log.ts:91",
       "package": "keiko-server"
     },
     {
@@ -126354,7 +126643,7 @@
     {
       "op": "runs.apply.settled",
       "category": "http",
-      "site": "packages/keiko-server/src/run-handlers.ts:86",
+      "site": "packages/keiko-server/src/run-handlers.ts:87",
       "package": "keiko-server"
     },
     {
@@ -126535,7 +126824,7 @@
     {
       "op": "server.composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:4903",
+      "site": "packages/keiko-server/src/deps.ts:4914",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -126585,7 +126874,7 @@
     {
       "op": "sse.run-events.resume",
       "category": "http",
-      "site": "packages/keiko-server/src/run-handlers.ts:61",
+      "site": "packages/keiko-server/src/run-handlers.ts:62",
       "package": "keiko-server"
     },
     {
@@ -126635,7 +126924,7 @@
     {
       "op": "store.opened",
       "category": "setup",
-      "site": "packages/keiko-server/src/store/db.ts:156",
+      "site": "packages/keiko-server/src/store/db.ts:160",
       "package": "keiko-server"
     },
     {
@@ -126701,7 +126990,7 @@
     {
       "op": "task-workspace.reconcile.startup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:3462",
+      "site": "packages/keiko-server/src/deps.ts:3471",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -127123,7 +127412,7 @@
     {
       "op": "workflow.network-isolation-probe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/run-engine.ts:327",
+      "site": "packages/keiko-server/src/run-engine.ts:330",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -127850,6 +128139,9 @@
     "memory.retrieval.semantic-disabled",
     "memory.retrieval.semantic-skipped",
     "memory.salience",
+    "memory.switch.operator.resolved",
+    "memory.switch.person.changed",
+    "memory.switch.remember.refused",
     "memory.vault.records.selected",
     "native-file-dialog.selection.projected",
     "portable.launch.failed",

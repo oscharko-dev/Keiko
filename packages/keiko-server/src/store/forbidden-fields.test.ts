@@ -234,6 +234,7 @@ const EXPECTED_TABLES = new Set([
   "github_issue_reader_authorization",
   "jira_report_exports",
   "memory_autonomy_policy",
+  "memory_person_setting",
   "markdown_skills",
   "markdown_skill_revisions",
   "markdown_skill_selections",

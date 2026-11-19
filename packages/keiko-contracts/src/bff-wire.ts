@@ -1185,6 +1185,56 @@ export function parseUpdateMemoryAutonomyPolicyWire(
     : undefined;
 }
 
+// ─── Memory switches (#4214) ─────────────────────────────────────────────────────────────────────
+// Three inputs decide whether memory learns and recalls: the operator's central switch, the
+// person's own switch and the Chat's opt-out. Each can only narrow; the effective state is their
+// conjunction. Closed vocabularies, so a client can explain a refusal without reading free text.
+
+/** The operator's central switch as resolved at startup. `invalid` fails closed to off. */
+export const MEMORY_OPERATOR_SWITCH_STATES = ["on", "off", "invalid"] as const;
+export type MemoryOperatorSwitchState = (typeof MEMORY_OPERATOR_SWITCH_STATES)[number];
+
+/** Which input switched memory off; `none` while memory is on. */
+export const MEMORY_SWITCH_DECIDERS = ["operator", "person", "chat", "none"] as const;
+export type MemorySwitchDecider = (typeof MEMORY_SWITCH_DECIDERS)[number];
+
+/**
+ * The closed reasons a person's own "remember" is refused because memory is switched off by the
+ * operator or the person. The Chat's opt-out keeps its historical silence.
+ */
+export const MEMORY_OFF_REJECTION_REASONS = ["memory-off-operator", "memory-off-person"] as const;
+export type MemoryOffRejectionReason = (typeof MEMORY_OFF_REJECTION_REASONS)[number];
+
+export function isMemoryOperatorSwitchState(value: unknown): value is MemoryOperatorSwitchState {
+  return (MEMORY_OPERATOR_SWITCH_STATES as readonly unknown[]).includes(value);
+}
+
+export function isMemorySwitchDecider(value: unknown): value is MemorySwitchDecider {
+  return (MEMORY_SWITCH_DECIDERS as readonly unknown[]).includes(value);
+}
+
+export interface MemoryEnablementWire {
+  readonly operator: MemoryOperatorSwitchState;
+  readonly person: boolean;
+  /** The Chat's own opt-out, present only when the caller named it. */
+  readonly chat?: boolean | undefined;
+  readonly effective: boolean;
+  readonly decidedBy: MemorySwitchDecider;
+}
+
+export interface UpdateMemoryEnablementWire {
+  readonly enabled: boolean;
+}
+
+export function parseUpdateMemoryEnablementWire(
+  value: unknown,
+): UpdateMemoryEnablementWire | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const candidate = value as Record<string, unknown>;
+  if (Object.keys(candidate).length !== 1) return undefined;
+  return typeof candidate.enabled === "boolean" ? { enabled: candidate.enabled } : undefined;
+}
+
 /**
  * The GitHub issue reader's authorization for the currently selected repository (#3385).
  *
