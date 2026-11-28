@@ -128,6 +128,14 @@ Connected folders do not need Git metadata or a `package.json`. Run `npx keiko i
 - The UI can create a local runtime config during first-run setup. To list models, Keiko calls the gateway model list endpoint you configured — credentials stay in your local config.
 - Keiko serves loopback only: `npx keiko start` and the UI validate a loopback host value, and the server always binds `127.0.0.1`. `npx keiko start --port <n>` sets the Port to bind (default: 1983).
 
+## What's new in 1.5.11
+
+- **Commit messages that describe the change.** The Git window drafts the commit message from the staged changes alone, read together from the index, and keeps the complete patch. A draft belongs to its repository and staged revision: changing the staging or switching repositories never fills in a stale message, and text you typed yourself is kept. A protected staged file such as `.env` is named, and nothing is sent to a model.
+- **Guided MCP setup.** Settings offers guided forms for a local program and a remote server, and imports one or several servers from pasted JSON or JSONC or from a file. The whole batch is checked and shown before anything is saved, imported servers start disabled, credentials go to the encrypted vault, and an address that carries a credential in its query is refused.
+- **Activated models stay active.** A model you activated is active again after a restart, without a model request. After an update, a changed connection or Deactivate, activate it once more.
+- **Windows portable starts explain Smart App Control.** When a portable start fails, Keiko keeps the original reason and, where Smart App Control is on, adds that policy context and the guide link to the dialog, the console and both readmes.
+- **Coding Workbench and Git.** Run outcomes and row states are honest, a run that ran no check settles with its reported outcome, Undo is offered only where Keiko can take the change back, and Stop, reloads and restarts during a run settle cleanly. Staging and committing large change sets is about 3.4 times faster, and the Git window refreshes outside changes and names the cause of a refused stage.
+
 ## What's new in 1.5.10
 
 - **Windows Full access can commit.** Git for Windows converts line endings by default, and governed staging used to refuse every conversion, so each Full access run ended at the Git stage. Keiko now stages the same object Git's own `git add` stores when it can prove that it checks the verified bytes out unchanged, and still refuses mixed line breaks and every other conversion.
