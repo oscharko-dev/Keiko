@@ -30,9 +30,11 @@ static void test_launch_failure_feedback(void) {
     assert(strcmp(reason, "port-in-use") == 0);
     assert(on == (index == 1));
     const wchar_t *english = failure_feedback(reason, on, 0, text, 1024);
+    assert(english != NULL);
     assert(wcsstr(english, KEIKO_FAILURE_PORT_IN_USE_EN) == english);
     assert((wcsstr(english, L"Windows Smart App Control is on") != NULL) == on);
     const wchar_t *german = failure_feedback(reason, on, 1, text, 1024);
+    assert(german != NULL);
     assert(wcsstr(german, KEIKO_FAILURE_PORT_IN_USE_DE) == german);
     assert((wcsstr(german, L"Smart App Control ist eingeschaltet") != NULL) == on);
     assert(failure_feedback(reason, 1, 0, text, 1) == failure_text(reason, 0));
