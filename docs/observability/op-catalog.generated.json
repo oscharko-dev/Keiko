@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a0cec183d46d2348b7d89842404d1120ec35dbac3e1fef569d60cba565bd9a56",
+    "catalogDigest": "1ff55ffbd0b3f0948ec056d0028999098b198a781a8eda512c4f6aa5d077016b",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -40340,7 +40340,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["applied", "conflict", "reconciled"]
+            "values": ["applied", "conflict", "reconciled", "import-ready", "import-invalid"]
           },
           "serverCount": {
             "type": "integer",
@@ -40351,6 +40351,17 @@
             "type": "integer",
             "dataClass": "count",
             "required": true
+          },
+          "importIntent": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["preview", "save"]
+          },
+          "importCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
           },
           "registrySha256": {
             "type": "string",
@@ -40377,8 +40388,8 @@
         "failureClasses": ["mcp-registry"],
         "proofIds": ["mcp.settings.updated.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:26",
-        "emitterSites": ["packages/keiko-server/src/mcp/mcpSettingsStore.ts:95"]
+        "registrationSite": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:30",
+        "emitterSites": ["packages/keiko-server/src/mcp/mcpSettingsStore.ts:107"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -109093,6 +109104,18 @@
                   "required": false
                 },
                 {
+                  "name": "importCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "importIntent",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -129433,14 +129456,14 @@
     {
       "op": "mcp.connection",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcp/mcpAuthorization.ts:338",
+      "site": "packages/keiko-server/src/mcp/mcpAuthorization.ts:347",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "mcp.connection",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcp/mcpAuthorization.ts:395",
+      "site": "packages/keiko-server/src/mcp/mcpAuthorization.ts:404",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -129454,7 +129477,7 @@
     {
       "op": "mcp.connection",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcp/mcpSettingsRoutes.ts:134",
+      "site": "packages/keiko-server/src/mcp/mcpSettingsRoutes.ts:259",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -129492,9 +129515,16 @@
       "package": "keiko-server"
     },
     {
+      "op": "mcp.settings",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/mcp/mcpSettingsRoutes.ts:113",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
       "op": "mcp.settings.updated",
       "category": "security",
-      "site": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:29",
+      "site": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:33",
       "package": "keiko-server"
     },
     {
@@ -131342,6 +131372,7 @@
     "mcp.mutation-execution-failed",
     "mcp.oauth.issuer.checked",
     "mcp.registry.loaded",
+    "mcp.settings",
     "mcp.settings.updated",
     "memory-vault.log.sink-failed",
     "memory-vault.store.encryption-checkpoint-degraded",

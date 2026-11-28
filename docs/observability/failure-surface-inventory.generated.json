@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a0cec183d46d2348b7d89842404d1120ec35dbac3e1fef569d60cba565bd9a56"
+    "catalogDigest": "1ff55ffbd0b3f0948ec056d0028999098b198a781a8eda512c4f6aa5d077016b"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -2978,7 +2978,10 @@
       "packages/keiko-server/src/mcp/mcpOAuthIssuer.test.ts"
     ],
     "mcp.registry.loaded.emitted-line": ["packages/keiko-server/src/mcp/mcpServerRegistry.test.ts"],
-    "mcp.settings.updated.emitted-line": ["packages/keiko-server/src/mcp/mcpSettingsStore.test.ts"],
+    "mcp.settings.updated.emitted-line": [
+      "packages/keiko-server/src/mcp/mcpSettingsRoutes.test.ts",
+      "packages/keiko-server/src/mcp/mcpSettingsStore.test.ts"
+    ],
     "memory-vault.log.sink-failed.body-free": ["packages/keiko-memory-vault/src/vault-log.test.ts"],
     "memory-vault.store.encryption-checkpoint-degraded.state": [
       "packages/keiko-memory-vault/src/schema.test.ts"
