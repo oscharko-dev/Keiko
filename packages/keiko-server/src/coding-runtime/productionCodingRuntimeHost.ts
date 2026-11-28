@@ -16,6 +16,7 @@ import type { CodingRuntimeInboxItems, CodingRuntimeInboxResult } from "./coding
 import type {
   CodingRuntimeRevertResult,
   CodingRuntimeRevertState,
+  CodingRuntimeStagedRevertOutcome,
   CodingRuntimeTurnOrigin,
 } from "./codingRuntimeRevert.js";
 
@@ -32,7 +33,7 @@ export type CodingRuntimeTaskDispatchResult =
        * for, a reference that is not a contained text file). Absent for every other refusal, which
        * keeps its existing answer.
        */
-      readonly reason?: "agent-unsupported" | "inputs-refused" | undefined;
+      readonly reason?: "agent-unsupported" | "inputs-refused" | "revert-unsettled" | undefined;
     };
 
 /** The answer to a message delivered into the turn in flight: it starts no turn, so no completion. */
@@ -151,7 +152,8 @@ export interface CodingRuntimeTaskDispatcher {
    * Commits an undo left staged in a held run when its post-completion undo window closes (#3904
    * AC3); `none` when nothing is staged. Never rejects.
    */
-  readonly commitRevert?: ((runId: string) => Promise<"committed" | "none" | "failed">) | undefined;
+  readonly commitRevert?:
+    ((runId: string) => Promise<CodingRuntimeStagedRevertOutcome>) | undefined;
   /**
    * The messages the operator sent into the running turn that the runtime has not handed to the
    * model yet, or `undefined` when the run offers none (S07). Never rejects; the run port records

@@ -1,4 +1,5 @@
 import type { CodingWorkbenchRuntimeFailureCode } from "@oscharko-dev/keiko-contracts";
+import type { CodingWorkbenchRuntimeRevertIndexOutcome } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 /**
  * The turn-revert vocabulary every layer of the Workbench shares (B3, S04): the runtime port that
@@ -14,16 +15,20 @@ import type { CodingWorkbenchRuntimeFailureCode } from "@oscharko-dev/keiko-cont
  */
 export const CODING_RUNTIME_REVERT_REFUSALS = [
   "already-staged",
+  "index-changed",
   "interrupt-failed",
   "not-admitted",
   "nothing-staged",
   "nothing-to-undo",
+  "outcome-uncertain",
   "revert-failed",
   "run-unavailable",
   "turn-blocked",
   "turn-boundary-missing",
   "unsupported",
   "workspace-changed",
+  "write-gate-busy",
+  "write-gate-timeout",
 ] as const;
 
 export type CodingRuntimeRevertRefusal = (typeof CODING_RUNTIME_REVERT_REFUSALS)[number];
@@ -37,6 +42,13 @@ export type CodingRuntimeRevertRefusal = (typeof CODING_RUNTIME_REVERT_REFUSALS)
 export type CodingRuntimeTurnOrigin =
   "verification-continuation" | "delivery-continuation" | "schedule-wake";
 
+/**
+ * What closing the undo window did with an undo left staged. `unsettled`: the record could not be
+ * settled from the files (neither the proven nor the expected state), so it was not committed; the
+ * window closes anyway and the run ends, which is a warning on the log, never a silent drop.
+ */
+export type CodingRuntimeStagedRevertOutcome = "committed" | "none" | "failed" | "unsettled";
+
 export interface CodingRuntimeRevertCounts {
   readonly fileCount: number;
   readonly additions: number;
@@ -45,6 +57,14 @@ export interface CodingRuntimeRevertCounts {
 
 export interface CodingRuntimeRevertState extends CodingRuntimeRevertCounts {
   readonly staged: boolean;
+  /** What the undo did to the Git index of the paths the turn staged; absent when none (U-34b). */
+  readonly index?: CodingWorkbenchRuntimeRevertIndexOutcome | undefined;
+  /** Index paths of the newest turn an undo can still take back; absent when none. */
+  readonly indexPathCount?: number | undefined;
+  /** The turn's Git index record is incomplete: Undo is offered but restores no index path. */
+  readonly indexIncomplete?: boolean | undefined;
+  /** An Undo or Restore the files could not settle holds the next turn back; absent otherwise. */
+  readonly unsettled?: boolean | undefined;
 }
 
 export type CodingRuntimeRevertResult =
@@ -68,12 +88,16 @@ const REVERT_REFUSAL_FAILURE_CODES = {
   "not-admitted": "authority-resolution-failed",
   "nothing-staged": "invalid-intent",
   "nothing-to-undo": "invalid-intent",
+  "outcome-uncertain": "runtime-failed",
   "revert-failed": "runtime-failed",
   "run-unavailable": "runtime-failed",
   "turn-blocked": "runtime-failed",
   "turn-boundary-missing": "invalid-intent",
   unsupported: "invalid-intent",
   "workspace-changed": "invalid-intent",
+  "index-changed": "invalid-intent",
+  "write-gate-busy": "runtime-failed",
+  "write-gate-timeout": "runtime-failed",
 } as const satisfies Record<CodingRuntimeRevertRefusal, RevertFailureCode>;
 
 export function revertRefusalFailureCode(reason: CodingRuntimeRevertRefusal): RevertFailureCode {

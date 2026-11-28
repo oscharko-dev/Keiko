@@ -60,6 +60,8 @@ export interface CodingTaskSession {
   readonly error: boolean;
   readonly newTask: () => Promise<void>;
   readonly finish: () => Promise<void>;
+  /** Repeats the read or update that failed and raised `error`; absent when nothing can be repeated. */
+  readonly retry: (() => void) | undefined;
   /**
    * The fork the person asked for (S03): the next start begins a new task from it instead of
    * continuing the loaded one. It ends with that start, a new task, another selection or a run.
@@ -130,6 +132,8 @@ interface TaskLoader {
   readonly setError: (value: boolean) => void;
   readonly sequence: { current: number };
   readonly load: LoadTask;
+  /** What `retry` repeats: the last foreground operation that failed. */
+  readonly retryOperation: { current: (() => void) | undefined };
 }
 
 export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
@@ -144,25 +148,18 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const latest = useRef(input);
   latest.current = input;
   const controller = useTaskLoader(latest);
-  const { detail, pending, setPending, error, setError, load } = controller;
+  const { detail, pending, error, load } = controller;
   const scopeTasks = useScopeTasks(detail);
   useTaskUpdates(controller.setDetail);
   const newTask = useNewTask(latest, ignoredRun, awaitingRun, controller, scopeTasks);
   useSessionSelection(input, load, newTask, ignoredRun, awaitingRun, scopeTasks);
   useScopeRestore(latest, scopeTasks, load);
-  const finish = async (): Promise<void> => {
-    if (input.active || detail === null) return;
-    setPending(true);
-    try {
-      await updateCodingTask(detail.task.id, { status: "completed" });
-      await newTask();
-    } catch (cause) {
-      reportFailure(cause);
-      setError(true);
-    } finally {
-      setPending(false);
-    }
-  };
+  const { finish, retry } = useFinishAndRetry(
+    input.active,
+    JSON.stringify([root, options.workspace?.activeInstance?.workspaceId]),
+    controller,
+    newTask,
+  );
   const scoped = detail !== null && taskScopeMatches(detail, input, false) ? detail : null;
   const fork = useTaskFork(input, scoped, setForkTarget);
   return {
@@ -171,11 +168,112 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
     error,
     newTask,
     finish,
+    retry,
     visibleRun: sessionRunVisible(input, scoped, ignoredRun.current),
     forkTargets: forkTargetsOf(input, scoped),
     ...fork,
     ...startPoint(scoped, input.active, fork.fork),
   };
+}
+
+/** What a failed completion's Retry is bound to: the task and history scope it was offered for. */
+interface FinishRetryBinding {
+  readonly taskId: string;
+  readonly scopeKey: string;
+  readonly operation: () => void;
+}
+
+/**
+ * Completes the displayed task and leaves it; `retry` repeats whichever foreground step failed. A
+ * completion retry is bound to the task and history scope it failed in: leaving either retires it,
+ * and a replay re-reads the current task, scope and liveness, so an old completion can never
+ * complete or provision the repository now on screen.
+ */
+function useFinishAndRetry(
+  active: boolean,
+  scopeKey: string,
+  controller: TaskLoader,
+  newTask: () => Promise<void>,
+): Pick<CodingTaskSession, "finish" | "retry"> {
+  const { detail, setPending, setError, retryOperation } = controller;
+  const binding = useRef<FinishRetryBinding | undefined>(undefined);
+  const live = useLiveTask(scopeKey, detail);
+  const finishRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const finish = async (): Promise<void> => {
+    if (active || detail === null) return;
+    const taskId = detail.task.id;
+    const startedIn = scopeKey;
+    setPending(true);
+    try {
+      await updateCodingTask(taskId, { status: "completed" });
+      // Another repository was selected while the completion ran: it must not provision there.
+      if (live.current.scopeKey === startedIn) await newTask();
+    } catch (cause) {
+      reportFailure(cause);
+      if (live.current.scopeKey === startedIn) {
+        offerFinishRetry(binding, retryOperation, finishRef, { taskId, scopeKey: startedIn }, live);
+        setError(true);
+      }
+    } finally {
+      setPending(false);
+    }
+  };
+  finishRef.current = finish;
+  useRetireFinishRetry(binding, scopeKey, live.current.taskId, controller);
+  const retry = (): void => {
+    const operation = retryOperation.current;
+    retryOperation.current = undefined;
+    setError(false);
+    operation?.();
+  };
+  return { finish, retry: retryOperation.current === undefined ? undefined : retry };
+}
+
+type LiveTask = { current: { scopeKey: string; taskId: string | undefined } };
+
+// The last task shown in this scope: a transient empty detail while the same scope reloads is not
+// a different task, so it neither retires nor misdirects a retry.
+function useLiveTask(scopeKey: string, detail: CodingHistoryDetail | null): LiveTask {
+  const live = useRef({ scopeKey, taskId: detail?.task.id });
+  if (live.current.scopeKey !== scopeKey) live.current = { scopeKey, taskId: detail?.task.id };
+  else if (detail !== null) live.current.taskId = detail.task.id;
+  return live;
+}
+
+function useRetireFinishRetry(
+  binding: { current: FinishRetryBinding | undefined },
+  scopeKey: string,
+  shownTaskId: string | undefined,
+  controller: TaskLoader,
+): void {
+  const { retryOperation, setError } = controller;
+  useEffect((): void => {
+    const bound = binding.current;
+    if (bound === undefined || (bound.scopeKey === scopeKey && bound.taskId === shownTaskId))
+      return;
+    binding.current = undefined;
+    if (retryOperation.current === bound.operation) {
+      retryOperation.current = undefined;
+      setError(false);
+      reportClientDiagnostic("[keiko] coding task completion retry retired");
+    }
+  }, [binding, scopeKey, shownTaskId, retryOperation, setError]);
+}
+
+function offerFinishRetry(
+  binding: { current: FinishRetryBinding | undefined },
+  retryOperation: TaskLoader["retryOperation"],
+  finishRef: { current: () => Promise<void> },
+  bound: Pick<FinishRetryBinding, "taskId" | "scopeKey">,
+  live: LiveTask,
+): void {
+  const operation = (): void => {
+    const now = live.current;
+    if (now.scopeKey !== bound.scopeKey || now.taskId !== bound.taskId) return;
+    void finishRef.current();
+  };
+  binding.current = { ...bound, operation };
+  retryOperation.current = operation;
 }
 
 /**
@@ -343,6 +441,7 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const sequence = useRef(0);
+  const retryOperation = useRef<(() => void) | undefined>(undefined);
   const shown = useRef(detail);
   shown.current = detail;
   const scopeRevision = useHistoryScope(latest, detail, setDetail, sequence);
@@ -351,27 +450,23 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
       const seq = ++sequence.current;
       const operation = historyLoad(id, scopeRevision.current.scope);
       const background = followed === "refresh";
-      const openedCompleted =
-        shown.current?.task.id === id && shown.current.task.status === "completed";
       // A failed read for another task must never leave the previous task's conversation id
       // attached to the composer. A refresh of the same task may retain its visible history.
       setDetail((current) => (current?.task.id === id ? current : null));
       if (!background) {
+        retryOperation.current = (): void => void load(id, activate, followed);
         setPending(true);
         setError(false);
       }
       try {
-        const result = await fetchCodingTask(id, operation.correlationId);
-        const accepted = await acceptTaskRead(result, activate, operation, {
+        await readTask(id, activate, operation, {
           latest,
           scopeRevision,
           setDetail,
           isCurrent: () => seq === sequence.current,
           followed,
-          openedCompleted,
+          openedCompleted: isCompletedTask(shown.current, id),
         });
-        if (accepted && followed !== undefined)
-          window.dispatchEvent(new Event(CODING_HISTORY_CHANGED));
       } catch (cause) {
         if (seq === sequence.current)
           reportLoadFailure(cause, operation, scopeRevision.current.scope, background, setError);
@@ -381,7 +476,17 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
     },
     [latest, scopeRevision],
   );
-  return { detail, setDetail, pending, setPending, error, setError, load, sequence };
+  return {
+    detail,
+    setDetail,
+    pending,
+    setPending,
+    error,
+    setError,
+    load,
+    sequence,
+    retryOperation,
+  };
 }
 
 interface TaskReadContext {
@@ -392,6 +497,22 @@ interface TaskReadContext {
   readonly followed: "initial" | "refresh" | undefined;
   /** The read task is a completed one already on display, opened from Coding History. */
   readonly openedCompleted: boolean;
+}
+
+function isCompletedTask(task: CodingHistoryDetail | null, id: string): boolean {
+  return task?.task.id === id && task.task.status === "completed";
+}
+
+async function readTask(
+  id: string,
+  activate: boolean,
+  operation: HistoryLoad,
+  context: TaskReadContext,
+): Promise<void> {
+  const result = await fetchCodingTask(id, operation.correlationId);
+  const accepted = await acceptTaskRead(result, activate, operation, context);
+  if (accepted && context.followed !== undefined)
+    window.dispatchEvent(new Event(CODING_HISTORY_CHANGED));
 }
 
 /** Shows a read task when it is still the current read of the current scope; says whether it did. */
@@ -690,6 +811,20 @@ function inRepository(
   return taskId;
 }
 
+// What leaving the displayed task records: a discarded draft and a recovery left behind.
+function reportTaskLeft(current: SessionInput): void {
+  if (current.onDraftReset !== undefined) {
+    current.onDraftReset();
+    reportClientDiagnostic("[keiko] coding task draft reset", {
+      correlationId: newClientCorrelationId(),
+      composerActivity: "coding-task-reset",
+    });
+  }
+  if (current.snapshot?.state === "recovery-required") {
+    reportCodingWorkbenchInteraction({ interaction: "recovery-left" }, newClientCorrelationId());
+  }
+}
+
 function useNewTask(
   latest: { current: SessionInput },
   ignoredRun: { current: string | undefined },
@@ -697,25 +832,17 @@ function useNewTask(
   controller: TaskLoader,
   scopeTasks: ScopeTasks,
 ): () => Promise<void> {
-  const { sequence, setDetail, setError, setPending } = controller;
+  const { sequence, setDetail, setError, setPending, retryOperation } = controller;
   const newTask = useCallback(async (): Promise<void> => {
     const current = latest.current;
     if (current.active) return;
-    if (current.onDraftReset !== undefined) {
-      current.onDraftReset();
-      reportClientDiagnostic("[keiko] coding task draft reset", {
-        correlationId: newClientCorrelationId(),
-        composerActivity: "coding-task-reset",
-      });
-    }
-    if (current.snapshot?.state === "recovery-required") {
-      reportCodingWorkbenchInteraction({ interaction: "recovery-left" }, newClientCorrelationId());
-    }
+    reportTaskLeft(current);
     ignoredRun.current = current.snapshot?.runId;
     current.onLeftRun?.(ignoredRun.current);
     if (current.root !== undefined) scopeTasks.current.delete(current.root);
     awaitingRun.current = current.snapshot === null ? {} : undefined;
     sequence.current += 1;
+    retryOperation.current = undefined;
     setDetail(null);
     setError(false);
     setPending(true);
@@ -729,7 +856,17 @@ function useNewTask(
     } finally {
       setPending(false);
     }
-  }, [latest, ignoredRun, awaitingRun, sequence, setDetail, setError, setPending, scopeTasks]);
+  }, [
+    latest,
+    ignoredRun,
+    awaitingRun,
+    sequence,
+    setDetail,
+    setError,
+    setPending,
+    retryOperation,
+    scopeTasks,
+  ]);
   return newTask;
 }
 
