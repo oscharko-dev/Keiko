@@ -567,6 +567,33 @@ describe("CommitComposer — preview and outcomes", () => {
     expect(screen.getByRole("button", { name: "Generate with Keiko" })).toBeEnabled();
   });
 
+  it("reports nothing when a switch-aborted draft returns to a changed revision of its repository", async () => {
+    const user = userEvent.setup();
+    const props = {
+      projectId: "/repos/alpha",
+      stagedFileCount: 1,
+      busy: false,
+      outcome: null,
+      error: null,
+      preview: null,
+      previewDraft: null,
+      previewError: null,
+      onPreview: vi.fn(),
+      onGenerateDraft: (): Promise<string> => new Promise(() => undefined),
+      onCommit: vi.fn(),
+    } as const;
+    const alphaA = formatCommitDraftRevision("/repos/alpha", 0, 0, "a");
+    const view = render(<CommitComposer {...props} previewRevision={1} draftRevision={alphaA} />);
+    await user.click(screen.getByRole("button", { name: "Generate with Keiko" }));
+
+    const beta = formatCommitDraftRevision("/repos/beta", 0, 0, "a");
+    view.rerender(<CommitComposer {...props} previewRevision={1} draftRevision={beta} />);
+    const alphaB = formatCommitDraftRevision("/repos/alpha", 0, 0, "b");
+    view.rerender(<CommitComposer {...props} previewRevision={1} draftRevision={alphaB} />);
+
+    expect(screen.queryByText(/The staged changes changed/u)).not.toBeInTheDocument();
+  });
+
   // The applied draft's stored representation must be canonical: a generated message with CRLF
   // or trailing whitespace, once split and applied, has to compare equal to
   // `composeCommitMessage(summary, body)` when the preview revision changes — otherwise

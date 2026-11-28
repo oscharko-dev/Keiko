@@ -1292,6 +1292,14 @@ function useCommitDraftGeneration(
   t: OptionalWidgetTranslate,
 ): DraftGenerationController {
   const [state, setState] = useState<DraftGenerationState | null>(null);
+  // A repository switch aborts the pending draft (useDraftRequest); drop it so no later revision of
+  // its repository reports changed staging for a request the switch cancelled.
+  if (
+    state?.kind === "pending" &&
+    repositoryOfCommitDraftRevision(state.revision) !== repositoryOfCommitDraftRevision(revision)
+  ) {
+    setState(null);
+  }
   const request = useDraftRequest(revision, readToken);
   const generate = useCallback((): void => {
     if (onGenerateDraft === undefined || request.current !== null) return;
