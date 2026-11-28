@@ -267,6 +267,9 @@ function useMcpRefresh(
 export async function perform(model: Model, work: () => Promise<void>): Promise<void> {
   if (model.lock.current) return;
   model.lock.current = true;
+  // A read still in flight must not overwrite this action's outcome (its error or snapshot). Once a
+  // snapshot is loaded the next poll replaces the dropped read; the initial read stays valid.
+  if (model.state.snapshot !== undefined) model.readEpoch.current += 1;
   model.patch({
     busy: true,
     error: false,
@@ -418,7 +421,7 @@ async function checkSavedConnection(model: Model, name: string): Promise<void> {
 
 export async function submit(model: Model): Promise<void> {
   const { snapshot, form, editing } = model.state;
-  if (snapshot === undefined) return;
+  if (snapshot === undefined || isEnvironmentFileProblem(model.state.formProblem)) return;
   const problem = formProblem(form, snapshot, editing);
   if (problem !== undefined) {
     model.patch({ formProblem: problem });
@@ -475,7 +478,16 @@ export function change(model: Model, key: keyof Form, value: string | boolean): 
     form.environmentFile = "";
     if (model.fileInput.current !== null) model.fileInput.current.value = "";
   }
-  model.patch({ form, formProblem: undefined });
+  // An unusable settings file stays reported until a file is chosen again or the type changes.
+  const keepsFileProblem =
+    isEnvironmentFileProblem(model.state.formProblem) &&
+    key !== "environmentFile" &&
+    key !== "kind";
+  model.patch({ form, formProblem: keepsFileProblem ? model.state.formProblem : undefined });
+}
+
+function isEnvironmentFileProblem(problem: FormProblem | undefined): boolean {
+  return problem === "envSize" || problem === "envRead";
 }
 export async function changeServer(
   model: Model,

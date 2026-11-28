@@ -349,3 +349,45 @@ it("retains the registry order when editing a server", async () => {
   await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
   expect(mutation().servers.map(({ name }) => name)).toEqual(["synthetic", "another"]);
 });
+
+it("never saves a previous .env file after its replacement could not be used", async () => {
+  api
+    .mockResolvedValueOnce(empty)
+    .mockResolvedValueOnce(snapshot())
+    .mockResolvedValueOnce({ snapshot: snapshot(), toolCount: 1 });
+  panel();
+  await screen.findByText("No servers yet");
+  fireEvent.click(screen.getByRole("button", { name: "Add MCP server" }));
+  fireEvent.change(screen.getByLabelText("Connection type"), { target: { value: "local" } });
+  fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "synthetic" } });
+  fireEvent.change(screen.getByLabelText("Start program"), {
+    target: { value: "/synthetic/mcp" },
+  });
+  const settingsFile = screen.getByLabelText("Settings file (.env)");
+  const envFile = (contents: string): File => {
+    const file = new File([contents], "synthetic.env");
+    Object.defineProperty(file, "text", {
+      value: (): Promise<string> => Promise.resolve(contents),
+    });
+    return file;
+  };
+  fireEvent.change(settingsFile, { target: { files: [envFile("TOKEN=synthetic-first")] } });
+  await waitFor(() => expect(screen.getByLabelText("Start program")).toBeEnabled());
+  const oversized = new File(["x".repeat(64 * 1024 + 1)], "synthetic.env");
+  fireEvent.change(settingsFile, { target: { files: [oversized] } });
+  expect(await screen.findByRole("alert")).toHaveTextContent(/smaller than 64 KB/i);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save and connect" }));
+  });
+  expect(api.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  expect(screen.getByRole("alert")).toHaveTextContent(/smaller than 64 KB/i);
+
+  fireEvent.change(settingsFile, { target: { files: [envFile("TOKEN=synthetic-second")] } });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Save and connect" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save and connect" }));
+  await waitFor(() => expect(api.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true));
+  expect(mutation().environmentFiles).toEqual({ synthetic: "TOKEN=synthetic-second" });
+});

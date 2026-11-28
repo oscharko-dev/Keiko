@@ -1652,8 +1652,8 @@
     "de": "Gib den vollständigen Pfad zum Programm ein, zum Beispiel /opt/tools/node oder C:\\Tools\\node.exe."
   },
   "settings.mcp.problem.envSize": {
-    "en": "Choose a settings file smaller than 64 KB. Your previous values are still here.",
-    "de": "Wähle eine Einstellungsdatei unter 64 KB. Deine bisherigen Werte bleiben erhalten."
+    "en": "Choose a settings file smaller than 64 KB, or paste its contents under Advanced options. Your other entries are still here.",
+    "de": "Wähle eine Einstellungsdatei unter 64 KB oder füge ihren Inhalt unter Erweiterte Optionen ein. Deine übrigen Angaben bleiben erhalten."
   },
   "settings.mcp.problem.envRead": {
     "en": "Keiko could not read that settings file. Choose it again or paste its contents under Advanced options.",

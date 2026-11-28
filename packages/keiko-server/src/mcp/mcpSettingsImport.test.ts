@@ -226,6 +226,12 @@ describe("central MCP JSON import", () => {
     "signature",
     "authorization",
     "bearer",
+    "accessToken",
+    "refreshToken",
+    "clientSecret",
+    "apiKey",
+    "xApiKey",
+    "APIKey",
   ])("refuses a remote address that carries the credential parameter %s", (parameter) => {
     const url = `https://example.test/mcp?region=eu&${parameter}=synthetic-value`;
     const document = JSON.stringify({ mcp: { remote: { ...remote, url } } });
@@ -236,7 +242,8 @@ describe("central MCP JSON import", () => {
   });
 
   it("keeps a remote address whose query carries no credential parameter", () => {
-    const url = "https://example.test/mcp?region=eu&keyboard=de&tokens_per_page=10&monkey=1";
+    const url =
+      "https://example.test/mcp?region=eu&keyboard=de&tokens_per_page=10&monkey=1&pageSize=5";
     const document = JSON.stringify({ mcp: { remote: { ...remote, url } } });
     expect(prepareMcpSettingsImport(document, snapshot)).toMatchObject({ kind: "ready" });
   });

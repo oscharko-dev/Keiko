@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { ApiError } from "@/lib/api";
@@ -81,6 +81,47 @@ it("previews before saving and puts focus back on the opener after saving", asyn
   expect(await screen.findByRole("button", { name: "Import JSON" })).toHaveFocus();
   const servers = screen.getByRole("list", { name: "Your servers" });
   expect(within(servers).getByRole("button", { name: "Check connection" })).toBeDisabled();
+});
+
+it("keeps an import failure when an earlier status poll answers after it", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  try {
+    let finishPoll: ((value: McpSettingsSnapshot) => void) | undefined;
+    api
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishPoll = resolve;
+          }),
+      )
+      .mockRejectedValueOnce(new ApiError("MCP_SETTINGS_IMPORT_FAILED", "failed", 500));
+    render(
+      <I18nProvider>
+        <McpSettingsPanel />
+      </I18nProvider>,
+    );
+    await screen.findByText("No servers yet");
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    // The status poll starts and stays pending; vi.waitFor keeps its own real timers.
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: "Import JSON" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "JSON configuration" }), {
+      target: { value: text },
+    });
+    review();
+    const alert = await screen.findByRole("alert");
+    await act(async () => {
+      finishPoll?.(empty);
+    });
+    expect(alert).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+  } finally {
+    visibility.mockRestore();
+    vi.useRealTimers();
+  }
 });
 
 it("retains the draft and requires a new preview after a conflict", async () => {

@@ -435,7 +435,10 @@ describe("MCP JSON import through Settings", () => {
       },
     });
     expect(store.read("check").servers).toEqual([]);
-    const revision = store.read("check").revision;
+    // Confirm with the revision the preview itself returned, as the Settings panel does.
+    const revision = (preview.body as { readonly revision?: unknown }).revision;
+    expect(revision).toBe(store.read("check").revision);
+    if (typeof revision !== "string") throw new Error("preview requires a revision");
     const saved = await handleImportMcpSettings(context(cookie, { text, revision }), input);
     expect(saved).toMatchObject({
       status: 200,

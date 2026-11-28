@@ -201,8 +201,8 @@ function importedHeaders(
 }
 
 // A credential in the address would be stored and shown as plain configuration: it belongs in a
-// sealed header. Names compare case-insensitively with "-" and "_" treated alike; fail closed on
-// any name that is, or ends like, a credential.
+// sealed header. Names compare case-insensitively, with camelCase words, "-" and "_" treated
+// alike ("accessToken" is "access_token"); fail closed on any name that is, or ends like, one.
 const QUERY_CREDENTIAL_NAMES: ReadonlySet<string> = new Set([
   "apikey",
   "auth",
@@ -221,7 +221,10 @@ const QUERY_CREDENTIAL_NAMES: ReadonlySet<string> = new Set([
 const QUERY_CREDENTIAL_SUFFIXES = ["_key", "_password", "_secret", "_token"] as const;
 
 function isQueryCredentialName(raw: string): boolean {
-  const name = raw.toLowerCase().replaceAll("-", "_");
+  const name = raw
+    .replaceAll(/([a-z\d])([A-Z])/gu, "$1_$2")
+    .toLowerCase()
+    .replaceAll("-", "_");
   return (
     QUERY_CREDENTIAL_NAMES.has(name) ||
     QUERY_CREDENTIAL_SUFFIXES.some((suffix) => name.endsWith(suffix))

@@ -213,12 +213,22 @@ function StoredEntries({
     </>
   );
 }
+// A replacement that cannot be used also discards the file chosen before it: Save must never send
+// values the person meant to replace. The problem blocks Save until a readable file is chosen.
+function rejectEnvironmentFile(
+  model: Model,
+  input: HTMLInputElement,
+  formProblem: "envSize" | "envRead",
+): void {
+  model.patch({ form: { ...model.state.form, environmentFile: "" }, formProblem });
+  input.value = "";
+}
+
 function importFile(model: Model, input: HTMLInputElement): void {
   const file = input.files?.[0];
   if (file === undefined) return;
   if (file.size > 64 * 1024) {
-    model.patch({ formProblem: "envSize" });
-    input.value = "";
+    rejectEnvironmentFile(model, input, "envSize");
     return;
   }
   void perform(model, async () => {
@@ -226,8 +236,7 @@ function importFile(model: Model, input: HTMLInputElement): void {
       change(model, "environmentFile", await file.text());
     } catch {
       reportClientDiagnostic("mcp-settings-env-file-read-failed");
-      model.patch({ formProblem: "envRead" });
-      input.value = "";
+      rejectEnvironmentFile(model, input, "envRead");
     }
   });
 }
