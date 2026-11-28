@@ -214,7 +214,7 @@ function indexEntryFlags(listing: string): number[] {
 async function hasIntentToAdd(run: GitRun, paths: readonly string[]): Promise<boolean> {
   for (let offset = 0; offset < paths.length; offset += INTENT_TO_ADD_BATCH) {
     const batch = paths.slice(offset, offset + INTENT_TO_ADD_BATCH);
-    const listing = await run(["ls-files", "--stage", "--debug", "--", ...batch]);
+    const listing = await run(["ls-files", "--stage", "--debug", "--", ...batch]); // NOSONAR typescript:S9382 -- batches run one after the other and stop at the first flagged entry
     if (!succeeded(listing)) return true;
     const flags = indexEntryFlags(listing.stdout);
     if (flags.length !== batch.length) return true;
@@ -479,6 +479,20 @@ export async function countRestorableTurnIndexPaths(
     : 0;
 }
 
+/**
+ * Whether the turn's index record is known to be incomplete (an unobserved or capped governed
+ * mutation) for a turn whose index start was read. Independent of what the images show and of
+ * `countRestorableTurnIndexPaths`, which stays a strict count: an Undo of such a turn restores
+ * nothing for it and reports the index `unavailable`. Reads no Git process.
+ */
+export async function turnIndexIncomplete(
+  record: TurnIndexRecord | undefined,
+  governed: GovernedIndexRecord,
+): Promise<boolean> {
+  if (!governed.truncated || record === undefined) return false;
+  return (await record.start) !== undefined;
+}
+
 interface ProvenImages {
   readonly start: TurnIndexImage;
   readonly live: TurnIndexImage;
@@ -585,7 +599,7 @@ async function restoreTouched(
   const applied = await moveInTransaction(root, moves, "undo", correlationId);
   if (applied !== "applied") {
     return {
-      outcome: applied === "changed" ? "changed-after-turn" : "unavailable",
+      outcome: indexOutcomeOf(applied),
       restoredCount: 0,
     };
   }
@@ -602,8 +616,10 @@ function unrecordedOutcome(
   any: boolean,
   governed: GovernedIndexRecord,
 ): TurnIndexRestoreResult["outcome"] {
-  if (!any) return undefined;
-  return governed.truncated ? "unavailable" : "partial";
+  // Equal start and settled images prove nothing about an unobserved mutation in between: an
+  // incomplete record is reported whatever the endpoints show.
+  if (governed.truncated) return "unavailable";
+  return any ? "partial" : undefined;
 }
 
 /** One path an undo moved: the entry governed staging wrote (`from`) and the entry put back (`to`). */
@@ -619,7 +635,7 @@ export interface TurnIndexMoves {
   readonly entries: readonly TurnIndexMove[];
 }
 
-type TransactionResult = "applied" | "changed" | "failed";
+type TransactionResult = "applied" | "changed" | "flags-changed" | "failed";
 
 /**
  * Moves every path of `moves` between its two recorded entries in a private copy of the index, under
@@ -663,10 +679,17 @@ export async function reapplyTurnIndexMoves(
   root: string,
   moves: TurnIndexMoves,
   correlationId?: string,
-): Promise<"restored" | "changed-after-turn" | "unavailable"> {
+): Promise<"restored" | "changed-after-turn" | "index-flags-changed" | "unavailable"> {
   const result = await moveInTransaction(root, moves, "restore", correlationId);
-  if (result === "applied") return "restored";
-  return result === "changed" ? "changed-after-turn" : "unavailable";
+  return result === "applied" ? "restored" : indexOutcomeOf(result);
+}
+
+/** The outcome a refused transaction reports: drift, a flagged entry left alone, or unavailable. */
+function indexOutcomeOf(
+  result: Exclude<TransactionResult, "applied">,
+): "changed-after-turn" | "index-flags-changed" | "unavailable" {
+  if (result === "changed") return "changed-after-turn";
+  return result === "flags-changed" ? "index-flags-changed" : "unavailable";
 }
 
 interface MovePlan {
@@ -689,8 +712,33 @@ async function moveCopy(
   if (inside.headSha !== plan.headSha) return "changed";
   for (const [path, state] of plan.expected) if (stateOf(inside, path) !== state) return "changed";
   if (collidesOutsidePlan(inside, plan)) return "changed";
+  // The entries are rewritten with `update-index --cacheinfo`, which clears skip-worktree and
+  // assume-unchanged: a person's flag on a planned path is never silently dropped, so it is drift.
+  const flagged = await flaggedPlanPaths(run, [...plan.expected.keys()]);
+  if (flagged === undefined) return "failed";
+  if (flagged) return "flags-changed";
   if (!(await applyTargetState(run, plan))) return "failed";
   return judgeAppliedCopy(inside, await readIndexImage(run), plan);
+}
+
+/**
+ * Whether any of the paths carries a flag a person or a sparse checkout set on its index entry
+ * (`ls-files -v` tags a plain entry `H`); `undefined` when the flags cannot be read.
+ */
+async function flaggedPlanPaths(
+  run: GitRun,
+  paths: readonly string[],
+): Promise<boolean | undefined> {
+  // A configured sparse checkout makes Git report every entry as plain: the flags are read as the
+  // index file holds them.
+  const fixed = ["-c", "core.sparseCheckout=false", "ls-files", "-v", "-z", "--"];
+  for (const batch of splitBatches(paths, fixed, (path) => [path])) {
+    const listed = await run([...fixed, ...batch]); // NOSONAR typescript:S9382 -- batches run one after the other and stop at the first flagged entry
+    if (!succeeded(listed)) return undefined;
+    if (listed.stdout.split("\0").some((record) => record !== "" && !record.startsWith("H ")))
+      return true;
+  }
+  return false;
 }
 
 /**
@@ -812,7 +860,7 @@ async function headEntries(
   const found = new Map<string, ExplicitEntry>();
   const wanted = new Set(paths);
   for (const batch of splitBatches(paths, ["ls-tree", "-z", headSha, "--"], (path) => [path])) {
-    const listed = await run(["ls-tree", "-z", headSha, "--", ...batch]);
+    const listed = await run(["ls-tree", "-z", headSha, "--", ...batch]); // NOSONAR typescript:S9382 -- batches run one after the other and stop at the first failed listing
     if (!succeeded(listed)) return undefined;
     for (const record of listed.stdout.split("\0")) {
       const tab = record.indexOf("\t");
@@ -870,7 +918,7 @@ async function runInBatches<T>(
   run: GitRun,
 ): Promise<boolean> {
   for (const batch of splitBatches(items, fixed, tokens)) {
-    if (!succeeded(await run([...fixed, ...batch.flatMap(tokens)]))) return false;
+    if (!succeeded(await run([...fixed, ...batch.flatMap(tokens)]))) return false; // NOSONAR typescript:S9382 -- each batch mutates the one index after the previous one succeeded
   }
   return true;
 }

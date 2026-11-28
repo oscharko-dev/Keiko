@@ -28,6 +28,8 @@ export interface CodingWorkbenchRevertBarProps {
   /** A runtime mutation is in flight: the control waits instead of racing it. */
   readonly busy: boolean;
   readonly onRevert: (action: CodingWorkbenchRuntimeRevertAction) => void;
+  /** The last send was refused as an invalid intent; while a revert is unsettled this is why. */
+  readonly sendRefused?: boolean;
 }
 
 // What an undo of an index-only turn did, said as it happened: the paths it put back, and the
@@ -59,7 +61,10 @@ function indexOnlySummary(
   if (revert.fileCount !== 0) return undefined;
   if (revert.staged) return stagedIndexSummary(revert, t);
   const count = revert.indexPathCount ?? 0;
-  if (count === 0) return undefined;
+  if (count === 0)
+    return revert.indexIncomplete === true
+      ? t("codingWorkbench.revert.summary.index.incomplete")
+      : undefined;
   return t(
     count === 1
       ? "codingWorkbench.revert.summary.index.one"
@@ -102,7 +107,12 @@ function summaryText(
 // Nothing to undo or restore is noise, not a control: the row appears once there is something to
 // act on. The bar still stays while a mutation is in flight or a confirmation is open.
 function hasRevertTarget(revert: CodingWorkbenchRuntimeRevertState): boolean {
-  return revert.staged || revert.fileCount > 0 || (revert.indexPathCount ?? 0) > 0;
+  return (
+    revert.staged ||
+    revert.fileCount > 0 ||
+    (revert.indexPathCount ?? 0) > 0 ||
+    revert.indexIncomplete === true
+  );
 }
 
 function isRevertRowShown(revert: CodingWorkbenchRuntimeRevertState, engaged: boolean): boolean {
@@ -144,6 +154,18 @@ function useRevertConfirmation(
   };
 }
 
+function UnsettledNotice({ sendRefused }: { readonly sendRefused: boolean }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <section className={styles.cmpRevert} aria-label={t("codingWorkbench.revert.region")}>
+      <p role="alert" className={styles.cmpRevertSummary}>
+        {t("codingWorkbench.revert.unsettled")}
+        {sendRefused ? ` ${t("codingWorkbench.revert.unsettled.sendRefused")}` : ""}
+      </p>
+    </section>
+  );
+}
+
 /**
  * Undo last turn / Restore changes (B3, S04). One action is offered at a time: Restore while an
  * undo is staged, Undo otherwise. Each asks for a confirmation first, because both rewrite
@@ -152,10 +174,22 @@ function useRevertConfirmation(
  * counts; a refused request is reported by the Workbench's standing action alert.
  */
 export function CodingWorkbenchRevertBar({
+  sendRefused,
+  ...row
+}: CodingWorkbenchRevertBarProps): ReactNode {
+  // Nothing is offered while the files settle neither state: the notice names the two ways out.
+  return row.revert?.unsettled === true ? (
+    <UnsettledNotice sendRefused={sendRefused === true} />
+  ) : (
+    <RevertRow {...row} />
+  );
+}
+
+function RevertRow({
   revert,
   busy,
   onRevert,
-}: CodingWorkbenchRevertBarProps): ReactNode {
+}: Omit<CodingWorkbenchRevertBarProps, "sendRefused">): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const action: CodingWorkbenchRuntimeRevertAction = revert?.staged === true ? "restore" : "undo";
   const confirmation = useRevertConfirmation(action, busy);

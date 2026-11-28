@@ -61,6 +61,10 @@ export interface CodingRuntimeRevertState extends CodingRuntimeRevertCounts {
   readonly index?: CodingWorkbenchRuntimeRevertIndexOutcome | undefined;
   /** Index paths of the newest turn an undo can still take back; absent when none. */
   readonly indexPathCount?: number | undefined;
+  /** The turn's Git index record is incomplete: Undo is offered but restores no index path. */
+  readonly indexIncomplete?: boolean | undefined;
+  /** An Undo or Restore the files could not settle holds the next turn back; absent otherwise. */
+  readonly unsettled?: boolean | undefined;
 }
 
 export type CodingRuntimeRevertResult =

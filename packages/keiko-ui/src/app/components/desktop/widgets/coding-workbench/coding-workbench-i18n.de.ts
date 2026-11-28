@@ -1859,6 +1859,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der letzte Durchgang hat die Vormerkung von {count} Dateien geändert; kein Dateiinhalt hat sich geändert.",
   "codingWorkbench.revert.summary.index.one":
     "Der letzte Durchgang hat die Vormerkung von 1 Datei geändert; kein Dateiinhalt hat sich geändert.",
+  "codingWorkbench.revert.summary.index.incomplete":
+    "Der letzte Durchgang hat Vorgemerktes geändert, aber Keiko konnte nicht jeden Pfad erfassen. Rückgängig stellt keinen vorgemerkten Pfad zurück und meldet den Index als nicht verfügbar; prüfe danach das Git-Fenster.",
   "codingWorkbench.revert.staged.index":
     "Der letzte Durchgang ist rückgängig gemacht: Was er vorgemerkt hat, ist wieder im früheren Zustand, und kein Dateiinhalt hat sich geändert. Beende den Run, um das Rückgängigmachen beizubehalten. Solange es besteht, startet in diesem Run keine neue Aufgabe.",
   "codingWorkbench.revert.staged.index.partial":
@@ -1881,12 +1883,18 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.restore.confirmAction": "Wiederherstellung bestätigen",
   "codingWorkbench.revert.cancel": "Abbrechen",
   "codingWorkbench.revert.busy": "Wird angewendet…",
+  "codingWorkbench.revert.unsettled.sendRefused":
+    "Senden ist gesperrt, bis dieses Rückgängig geklärt ist.",
+  "codingWorkbench.revert.unsettled":
+    "Rückgängig ist ungeklärt: Die Dateien zeigen weder den Stand vor noch nach dem Turn, deshalb hält Keiko neue Nachrichten zurück. Stelle einen der beiden Stände wieder her und sende erneut, dann klärt Keiko es selbst, oder beende den Lauf, um weiterzuarbeiten.",
   "codingWorkbench.revert.index.restored":
     "Was dieser Durchgang vorgemerkt hat, ist wieder nicht vorgemerkt, wie vor dem Durchgang.",
   "codingWorkbench.revert.index.partial":
     "Einige vorgemerkte Änderungen blieben bestehen: womöglich stammen sie von dir oder von diesem Durchgang, Keiko konnte das nicht unterscheiden. Prüfe das Git-Fenster, bevor du committest.",
   "codingWorkbench.revert.index.changed-after-turn":
     "Die vorgemerkten Änderungen blieben unverändert, weil sich der Git-Index nach dem Durchgang geändert hat. Prüfe das Git-Fenster, bevor du committest: Dateien können noch vorgemerkt sein.",
+  "codingWorkbench.revert.index.index-flags-changed":
+    "Index-Einstellungen (z. B. skip-worktree) an einer Datei wurden nach dem Turn geändert; Keiko hat den Index dieser Datei nicht angefasst.",
   "codingWorkbench.revert.index.head-moved":
     "Die vorgemerkten Änderungen blieben unverändert, weil der Durchgang committet hat. Prüfe das Git-Fenster, bevor du pushst.",
   "codingWorkbench.revert.index.unavailable":

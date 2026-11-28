@@ -10,6 +10,17 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { isPortableWorkspaceRelativePath } from "@oscharko-dev/keiko-contracts/runtime/workspace-contract-primitives";
 
+import {
+  containedRealPathInfo,
+  PathDeniedError,
+  PathEscapeError,
+  StructuralExecutionStoppedError,
+} from "@oscharko-dev/keiko-workspace";
+import {
+  nodeWorkspaceFs,
+  workspaceEntryAvailabilityFailure,
+} from "@oscharko-dev/keiko-workspace/internal/fs";
+
 import { NativeWriteGateTimeoutError, runNativeWorkspaceWrite } from "./nativeWriteGate.js";
 import { OpenCodeV2HttpStatusError } from "./opencodeV2HttpClient.js";
 
@@ -76,15 +87,68 @@ export interface GuardedWriteInput<Result> {
 }
 
 /**
+ * Whether every directory above the file is the directory its spelling names, inside the workspace.
+ * An existing file must resolve, through the workspace boundary's contained resolution, to its own
+ * relative path. For a file that is absent, every spelled ancestor is read without following links
+ * from the root down: each must be a real directory, until the first one that does not exist. A
+ * symbolic link or junction in any ancestor, inside or outside the workspace, fails, and so does any
+ * path the proof cannot read (denied, stopped, locked or unreadable): such a path is unverifiable,
+ * never an error that escapes the fingerprint.
+ */
+function ancestorsAreDirect(root: string, relative: string): boolean {
+  try {
+    const info = containedRealPathInfo(nodeWorkspaceFs, root, join(root, ...relative.split("/")));
+    if (info.unresolved === undefined)
+      return sameSpelling(info.realRelative.replaceAll("\\", "/"), relative);
+    return info.unresolved === "vanished" && spelledAncestorsAreDirectories(root, relative);
+  } catch (error) {
+    if (provableRefusal(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * The same path as the filesystem spells it: case folded, and on macOS Unicode-normalized, since the
+ * volume stores a name decomposed (NFD) while a path is usually written composed (NFC).
+ */
+function sameSpelling(resolved: string, spelled: string): boolean {
+  const fold = (value: string): string =>
+    (process.platform === "darwin" ? value.normalize("NFC") : value).toLowerCase();
+  return fold(resolved) === fold(spelled);
+}
+
+/** Errors that mean "this path cannot be proven", not "the proof is broken". */
+function provableRefusal(error: unknown): boolean {
+  return (
+    error instanceof PathEscapeError ||
+    error instanceof PathDeniedError ||
+    error instanceof StructuralExecutionStoppedError ||
+    workspaceEntryAvailabilityFailure(error) !== undefined
+  );
+}
+
+function spelledAncestorsAreDirectories(root: string, relative: string): boolean {
+  const segments = relative.split("/").slice(0, -1);
+  for (let depth = 1; depth <= segments.length; depth += 1) {
+    const probed = lstatSync(join(root, ...segments.slice(0, depth)), { throwIfNoEntry: false });
+    if (probed === undefined) return true;
+    if (!probed.isDirectory()) return false;
+  }
+  return true;
+}
+
+/**
  * A content-bound fingerprint of one workspace file (#3897 review): the SHA-256 of its bytes, read
- * through a descriptor that does not follow a link in the final path component (parent directories
- * are resolved as the operating system does) and is the file the metadata probe saw, or `absent`.
- * `undefined` for a path that cannot be proven: outside the portable workspace grammar, a link or
- * anything but a regular file. Size and timestamps are no witness: a same-size copy that puts the
+ * through a descriptor that does not follow a link in the final path component, is the file the
+ * metadata probe saw, and sits below ancestors that are real directories of the workspace (checked
+ * before the read and again after it, so a directory swapped during the proof is refused), or
+ * `absent`. `undefined` for a path that cannot be proven: outside the portable workspace grammar, a
+ * link in any component or anything but a regular file. Size and timestamps are no witness: a same-size copy that puts the
  * old modification time back would pass them. The digest never leaves the server.
  */
 export async function fileSignature(root: string, relative: string): Promise<string | undefined> {
   if (!isPortableWorkspaceRelativePath(relative)) return undefined;
+  if (!ancestorsAreDirect(root, relative)) return undefined;
   const path = join(root, ...relative.split("/"));
   const probed = lstatSync(path, { throwIfNoEntry: false });
   if (probed === undefined) return "absent";
@@ -93,7 +157,9 @@ export async function fileSignature(root: string, relative: string): Promise<str
   try {
     const opened = await handle.stat();
     const same = opened.isFile() && opened.ino === probed.ino && opened.dev === probed.dev;
-    return same ? `sha256:${await contentDigest(handle)}` : undefined;
+    if (!same) return undefined;
+    const digest = await contentDigest(handle);
+    return ancestorsAreDirect(root, relative) ? `sha256:${digest}` : undefined;
   } finally {
     await handle.close();
   }
@@ -109,6 +175,7 @@ const ADMISSION_BYTES_MAX = 4_194_304;
  */
 export function fileSignatureSync(root: string, relative: string): string | undefined {
   if (!isPortableWorkspaceRelativePath(relative)) return undefined;
+  if (!ancestorsAreDirect(root, relative)) return undefined;
   const path = join(root, ...relative.split("/"));
   const probed = lstatSync(path, { throwIfNoEntry: false });
   if (probed === undefined) return "absent";
@@ -118,7 +185,8 @@ export function fileSignatureSync(root: string, relative: string): string | unde
     const opened = fstatSync(descriptor);
     if (!opened.isFile() || opened.ino !== probed.ino || opened.dev !== probed.dev)
       return undefined;
-    return `sha256:${createHash("sha256").update(readFileSync(descriptor)).digest("hex")}`;
+    const digest = createHash("sha256").update(readFileSync(descriptor)).digest("hex");
+    return ancestorsAreDirect(root, relative) ? `sha256:${digest}` : undefined;
   } finally {
     closeSync(descriptor);
   }

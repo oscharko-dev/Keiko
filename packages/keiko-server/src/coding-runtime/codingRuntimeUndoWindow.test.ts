@@ -37,6 +37,7 @@ function subject(
     readonly canHold?: boolean;
     readonly changed?: number | "fails";
     readonly indexPaths?: number;
+    readonly flags?: { readonly indexIncomplete?: true; readonly unsettled?: true };
     readonly hold?: "held" | "stopped" | "fails";
   } = {},
 ): Subject {
@@ -63,6 +64,7 @@ function subject(
             additions: 1,
             deletions: 0,
             ...(input.indexPaths === undefined ? {} : { indexPathCount: input.indexPaths }),
+            ...input.flags,
           }),
     hold: (_runId): Promise<CodingRuntimeHoldResult> => {
       order.push("hold");
@@ -244,6 +246,16 @@ describe("holding a succeeded run for the window", () => {
     await expect(window.hold(RUN_ID)).resolves.toEqual({ stopped: true, held: true });
     expect(order).toEqual(["hold"]);
   });
+
+  it.each([{ indexIncomplete: true as const }, { unsettled: true as const }])(
+    "holds a runtime whose newest turn left %o",
+    async (flags) => {
+      const { window, order } = subject({ changed: 0, flags });
+
+      await expect(window.hold(RUN_ID)).resolves.toEqual({ stopped: true, held: true });
+      expect(order).toEqual(["hold"]);
+    },
+  );
 
   it("leaves a runtime it cannot hold, or a turn that changed nothing, to the ordinary stop", async () => {
     for (const input of [{ canHold: false }, { changed: 0 }] as const) {

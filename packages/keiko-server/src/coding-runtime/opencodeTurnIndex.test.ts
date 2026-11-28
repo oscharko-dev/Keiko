@@ -38,13 +38,13 @@ vi.mock("../gitProcessActivity.js", async (importOriginal) => {
 
 // A sharing violation on the private index copy's removal, injected through the removal seam of the
 // production transaction while a test asks for it: the cleanup line is the only thing it changes.
-const cleanupFault = vi.hoisted(() => ({ on: false }));
+const cleanupFault = vi.hoisted(() => ({ on: false, target: ".keiko-index-" }));
 vi.mock("@oscharko-dev/keiko-workspace/internal/git-index", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@oscharko-dev/keiko-workspace/internal/git-index")>();
   const removePath: Parameters<typeof actual.withGitIndexTransaction>[4] = {
     removePath: (path, kind) => {
-      if (kind === "file" && path.includes(".keiko-index-"))
+      if (kind === "file" && path.includes(cleanupFault.target))
         throw Object.assign(new Error("busy"), { code: "EBUSY" });
       if (kind === "directory") rmdirSync(path);
       else rmSync(path, { recursive: kind === "tree", force: true });
@@ -68,6 +68,7 @@ import {
   type GovernedIndexRecord,
   governedIndexRecord,
   noteGovernedIndexTransitions,
+  noteGovernedIndexUnproven,
   resetGovernedIndexPaths,
 } from "./governedIndexPaths.js";
 import {
@@ -81,6 +82,8 @@ import {
   reapplyTurnIndexMoves,
   reopenTurnIndex,
   restoreTurnIndex,
+  turnIndexIncomplete,
+  type TurnIndexMove,
   type TurnIndexMoves,
   settleTurnIndex,
 } from "./opencodeTurnIndex.js";
@@ -536,6 +539,50 @@ describe("turn index restore", () => {
     }
   });
 
+  it("writes the cleanup line of a blocked index.lock on the Undo's and the Restore's correlation", async () => {
+    const root = repository();
+    const record = await turn(root, () => {
+      writeFileSync(join(root, "a.txt"), "a changed\n");
+      git(root, "add", "a.txt");
+    });
+    const write = vi.spyOn(processServerLogSink(), "write");
+    cleanupFault.on = true;
+    cleanupFault.target = "index.lock";
+    try {
+      let moves: TurnIndexMoves | undefined;
+      await expect(
+        restoreTurnIndex(
+          root,
+          record,
+          governedOf(record),
+          (made) => {
+            moves = made;
+          },
+          "undo-correlation-1",
+        ),
+      ).resolves.toEqual({ outcome: "restored", restoredCount: 1 });
+      if (moves === undefined) throw new Error("the undo reported no moves");
+      // The injected failure leaves the lock in place; a person's tool removes it before Restore.
+      rmSync(join(root, ".git", "index.lock"), { force: true });
+      await expect(reapplyTurnIndexMoves(root, moves, "restore-correlation-1")).resolves.toBe(
+        "restored",
+      );
+      const lines = write.mock.calls
+        .map(([event]) => event)
+        .filter((event) => event.op === "git.index-transaction.cleanup-incomplete");
+      expect(lines.map((line) => line.correlationId)).toEqual([
+        "undo-correlation-1",
+        "restore-correlation-1",
+      ]);
+      for (const line of lines) expect(line).toMatchObject({ extra: { lockLeft: true } });
+    } finally {
+      cleanupFault.on = false;
+      cleanupFault.target = ".keiko-index-";
+      rmSync(join(root, ".git", "index.lock"), { force: true });
+      write.mockRestore();
+    }
+  });
+
   it("changes nothing and throws when Git's index lock is held", async () => {
     const root = repository();
     const record = await turn(root, () => {
@@ -913,6 +960,8 @@ describe("transitions read inside the governed index transaction", () => {
   });
 });
 
+const invert = ({ path, from, to }: TurnIndexMove): TurnIndexMove => ({ path, from: to, to: from });
+
 describe("owned paths come from the proven transitions, not from the turn images", () => {
   const RUN = "run-index-owned";
   afterEach(() => {
@@ -975,6 +1024,112 @@ describe("owned paths come from the proven transitions, not from the turn images
     });
 
     expect(git(root, "ls-files", "-s", "a.txt")).toBe(personsEntry);
+  });
+
+  it("reports an unobserved governed unstage although the start and settled images are equal", async () => {
+    const root = repository();
+    const record = beginTurnIndex(root);
+    await record.start;
+    // The person stages a.txt; a governed unstage returns it to HEAD, but its transaction could not
+    // be observed, so the record is incomplete and the person's earlier staging is lost to it.
+    writeFileSync(join(root, "a.txt"), "staged by the person\n");
+    git(root, "add", "a.txt");
+    git(root, "restore", "--staged", "--", "a.txt");
+    noteGovernedIndexUnproven(RUN, ["a.txt"]);
+    settleTurnIndex(root, record);
+    await record.settled;
+    const governed = governedIndexRecord(RUN);
+    expect(governed).toMatchObject({ paths: [], truncated: true });
+
+    // The count stays strict (nothing is restorable); the incompleteness is its own signal.
+    await expect(countRestorableTurnIndexPaths(root, record, governed)).resolves.toBe(0);
+    await expect(turnIndexIncomplete(record, governed)).resolves.toBe(true);
+    await expect(restoreTurnIndex(root, record, governed)).resolves.toEqual({
+      outcome: "unavailable",
+      restoredCount: 0,
+    });
+    expect(staged(root)).toEqual([]);
+    // A new human turn clears the record, and with it the incomplete signal.
+    resetGovernedIndexPaths(RUN);
+    expect(governedIndexRecord(RUN).truncated).toBe(false);
+    await expect(turnIndexIncomplete(record, governedIndexRecord(RUN))).resolves.toBe(false);
+    await expect(turnIndexIncomplete(undefined, governed)).resolves.toBe(false);
+  });
+
+  it("keeps the unavailable outcome beside a path it did restore", async () => {
+    const root = repository();
+    const record = await turn(root, () => {
+      writeFileSync(join(root, "b.txt"), "b changed\n");
+      git(root, "add", "b.txt");
+    });
+    noteGovernedIndexTransitions(RUN, [
+      { path: "b.txt", before: AT_HEAD, after: governedOf(record).written.get("b.txt") ?? AT_HEAD },
+    ]);
+    noteGovernedIndexUnproven(RUN, ["a.txt"]);
+
+    await expect(restoreTurnIndex(root, record, governedIndexRecord(RUN))).resolves.toEqual({
+      outcome: "unavailable",
+      restoredCount: 1,
+    });
+    expect(staged(root)).toEqual([]);
+  });
+
+  describe.each([
+    ["skip-worktree", "--skip-worktree", "S"],
+    ["assume-unchanged", "--assume-unchanged", "h"],
+  ])("a person's %s flag on an owned path", (_label, flag, tag) => {
+    it("is never cleared by an Undo or a Restore: both refuse", async () => {
+      const root = repository();
+      const record = await turn(root, () => {
+        writeFileSync(join(root, "a.txt"), "a changed\n");
+        git(root, "add", "a.txt");
+      });
+      git(root, "update-index", flag, "a.txt");
+      const entry = git(root, "ls-files", "-s", "a.txt");
+
+      await expect(restoreTurnIndex(root, record, governedOf(record))).resolves.toEqual({
+        outcome: "index-flags-changed",
+        restoredCount: 0,
+      });
+      expect(git(root, "ls-files", "-v", "a.txt")).toBe(`${tag} a.txt\n`);
+      expect(git(root, "ls-files", "-s", "a.txt")).toBe(entry);
+
+      const moves: TurnIndexMoves = {
+        headSha: git(root, "rev-parse", "HEAD").trim(),
+        entries: [
+          {
+            path: "a.txt",
+            from: governedOf(record).written.get("a.txt") ?? AT_HEAD,
+            to: AT_HEAD,
+          },
+        ],
+      };
+      // The Restore side: the entry the undo moved from is still held, flag included.
+      await expect(
+        reapplyTurnIndexMoves(root, { ...moves, entries: moves.entries.map(invert) }),
+      ).resolves.toBe("index-flags-changed");
+      expect(git(root, "ls-files", "-v", "a.txt")).toBe(`${tag} a.txt\n`);
+    });
+  });
+
+  it("refuses a path a sparse checkout marked skip-worktree after the turn staged it", async () => {
+    const root = repository();
+    const record = await turn(root, () => {
+      writeFileSync(join(root, "a.txt"), "a changed\n");
+      git(root, "add", "a.txt");
+    });
+    git(root, "update-index", "--skip-worktree", "a.txt");
+    git(root, "config", "core.sparseCheckout", "true");
+    writeFileSync(join(root, ".git", "info", "sparse-checkout"), "/b.txt\n/p.txt\n");
+
+    await expect(restoreTurnIndex(root, record, governedOf(record))).resolves.toEqual({
+      outcome: "index-flags-changed",
+      restoredCount: 0,
+    });
+    // Read as the index file holds it: a configured sparse checkout hides the flag from `ls-files`.
+    expect(git(root, "-c", "core.sparseCheckout=false", "ls-files", "-v", "a.txt")).toBe(
+      "S a.txt\n",
+    );
   });
 
   it("offers exactly the bounded set of paths the restore will put back", async () => {

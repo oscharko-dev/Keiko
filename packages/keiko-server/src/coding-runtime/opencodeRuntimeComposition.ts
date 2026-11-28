@@ -192,6 +192,7 @@ import {
   noteOpenCodeEditTargets,
   openCodeNativeCallKey,
   openCodeRevertBlocksTurn,
+  openCodeRevertHoldsTurn,
   settleUncertainRevertOnTurn,
   recordOpenCodeEditSettled,
   recordOpenCodeTurnImage,
@@ -898,6 +899,8 @@ export interface OpenCodeRunPort {
     agent?: CodingWorkbenchAgent,
     inputs?: AdmittedPromptInputs,
     origin?: CodingRuntimeTurnOrigin,
+    /** The submit request's correlation id; the run's id stands in when absent. */
+    correlationId?: string,
   ) => Promise<boolean>;
   /**
    * What a prompt may carry besides its text on this composition's tool profile, and the two
@@ -1418,8 +1421,17 @@ function createSubmitTask(
   selectableAgents: readonly CodingWorkbenchBuiltInAgent[],
 ): OpenCodeRunPort["submitTask"] {
   const { diagnostics, activityLog } = sinks;
-  return async (runId, text, initialContext, agent, inputs, origin): Promise<boolean> => {
+  return async (
+    runId,
+    text,
+    initialContext,
+    agent,
+    inputs,
+    origin,
+    requestCorrelationId,
+  ): Promise<boolean> => {
     const run = readyRun(runId);
+    const correlationId = requestCorrelationId ?? runId;
     // A delivery joins the turn in flight (`deliverPrompt`); it never starts or arms one.
     if (run === undefined || inputs?.delivery !== undefined) return false;
     // A Stop that begins or ends after this point moves `interruptSeq`; one already running (odd) refuses.
@@ -1428,7 +1440,7 @@ function createSubmitTask(
     // A staged undo is finalized by the runtime on the next prompt, which rewrites the history the
     // reconciliation reads append-only; the human restores the undo or stops the run first.
     if (openCodeRevertBlocksTurn(run)) {
-      recordRevertTurnBlocked(activityLog, runId);
+      recordRevertTurnBlocked(activityLog, runId, correlationId);
       return false;
     }
     // Before the baseline is read and the turn armed: a refused agent leaves nothing to undo, and
@@ -1436,11 +1448,11 @@ function createSubmitTask(
     if (!(await selectPrimaryAgent(run, agent, selectableAgents, diagnostics, activityLog))) {
       return false;
     }
-    // The turn is admitted from here: an uncertain revert record is settled from the files, or ended
-    // as it is, and a record that became an ordinary staged undo blocks the turn like any other.
-    await settleUncertainRevertOnTurn(activityLog, run, runId);
-    if (openCodeRevertBlocksTurn(run)) {
-      recordRevertTurnBlocked(activityLog, runId);
+    // The turn is admitted from here: an uncertain revert record is settled from the files; one they
+    // cannot settle (the runtime may hold a staged revert) holds the turn like a staged undo does.
+    await settleUncertainRevertOnTurn(activityLog, run, correlationId);
+    if (openCodeRevertHoldsTurn(run)) {
+      recordRevertTurnBlocked(activityLog, runId, correlationId);
       return false;
     }
     if (!(await synchronizeTurnBaseline(run))) return false;

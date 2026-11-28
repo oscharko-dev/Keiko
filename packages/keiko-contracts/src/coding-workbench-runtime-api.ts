@@ -955,6 +955,18 @@ export interface CodingWorkbenchRuntimeRevertState {
    * and this count is what keeps its Undo available.
    */
   readonly indexPathCount?: number | undefined;
+  /**
+   * Keiko could not record every index path the newest turn staged. Undo stays offered, restores no
+   * index path for it and reports the index as unavailable; absent when the record is complete.
+   */
+  readonly indexIncomplete?: boolean | undefined;
+  /**
+   * An Undo or Restore left the files in neither the state before nor after it, so the runtime may
+   * hold a staged revert that its next prompt would commit. No undo or restore is offered and a
+   * new turn is refused until the files show one of the two states or the run ends. Absent when
+   * nothing is unsettled.
+   */
+  readonly unsettled?: boolean | undefined;
 }
 
 /**
@@ -962,7 +974,8 @@ export interface CodingWorkbenchRuntimeRevertState {
  * `restored`: they are unstaged again, back to their state when the turn began. `partial`: some
  * could not be put back. `changed-after-turn`: the index changed after the turn, so it was left as
  * it is. `head-moved`: the turn committed, so the index was left as it is. `unavailable`: the index
- * could not be read or written. Everything but `restored` means staged changes may remain.
+ * could not be read or written. `index-flags-changed`: a person or a sparse checkout set a flag (such
+ * as skip-worktree) on an entry after the turn, so that entry was not touched. Everything but `restored` means staged changes may remain.
  */
 export const CODING_WORKBENCH_RUNTIME_REVERT_INDEX_OUTCOMES = [
   "restored",
@@ -970,6 +983,7 @@ export const CODING_WORKBENCH_RUNTIME_REVERT_INDEX_OUTCOMES = [
   "changed-after-turn",
   "head-moved",
   "unavailable",
+  "index-flags-changed",
 ] as const;
 
 export type CodingWorkbenchRuntimeRevertIndexOutcome =
@@ -1012,7 +1026,16 @@ function validateRevertState(value: unknown, errors: string[]): void {
   errors.push(
     ...exactKeys(
       value,
-      ["staged", "fileCount", "additions", "deletions", "index", "indexPathCount"],
+      [
+        "staged",
+        "fileCount",
+        "additions",
+        "deletions",
+        "index",
+        "indexPathCount",
+        "indexIncomplete",
+        "unsettled",
+      ],
       "revertChannelPayload",
     ),
   );
@@ -1027,6 +1050,14 @@ function validateRevertState(value: unknown, errors: string[]): void {
   }
   if (value.indexPathCount !== undefined && !revertCountValid(value.indexPathCount))
     errors.push("revertChannelPayload.indexPathCount is invalid");
+  validateRevertFlags(value, errors);
+}
+
+function validateRevertFlags(value: Readonly<Record<string, unknown>>, errors: string[]): void {
+  for (const key of ["indexIncomplete", "unsettled"] as const) {
+    if (value[key] !== undefined && typeof value[key] !== "boolean")
+      errors.push(`revertChannelPayload.${key} is invalid`);
+  }
 }
 
 /** Exact keys, a valid session facet, bounded counts, and no revert state for an unpaired caller. */

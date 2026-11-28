@@ -105,6 +105,7 @@ const CODING_RUNTIME_TASK_REPLACEMENT_REASON_FIELD = {
     "no-record",
     "no-reservation",
     "pending-mutations-unsettled",
+    "revert-unsettled",
     "terminal-exception",
     "terminal-failed",
   ],
@@ -205,6 +206,7 @@ export interface ProductionRuntimeTurnPort {
     agent?: CodingWorkbenchAgent,
     inputs?: AdmittedPromptInputs,
     origin?: CodingRuntimeTurnOrigin,
+    correlationId?: string,
   ) => Promise<boolean>;
   /**
    * Admits the inputs a prompt carries beside its text (ADR-0137 D10): a message that joins the
@@ -1074,6 +1076,9 @@ async function submitReservedRuntimeTask(
   try {
     if (!(await submitTurn(record, request, inputs))) {
       reservation.release();
+      // A turn held back by a revert the files could not settle says so, not "the adapter refused".
+      if ((await record.turnPort.revertState?.(request.runId))?.unsettled === true)
+        return rejectedUnsettledRevert(diagnostics, request, observeFailure);
       return rejectedDispatch(
         diagnostics,
         request.runId,
@@ -1113,7 +1118,17 @@ function submitTurn(
   request: CodingRuntimeTaskDispatchRequest,
   inputs: AdmittedPromptInputs | undefined,
 ): Promise<boolean> {
-  const { runId, taskIntent, initialContext, agent, origin } = request;
+  const { runId, taskIntent, initialContext, agent, origin, correlationId } = request;
+  if (correlationId !== undefined)
+    return record.turnPort.submitTurn(
+      runId,
+      taskIntent,
+      initialContext,
+      agent,
+      inputs,
+      origin,
+      correlationId,
+    );
   if (origin !== undefined)
     return record.turnPort.submitTurn(runId, taskIntent, initialContext, agent, inputs, origin);
   return inputs === undefined
@@ -1159,6 +1174,26 @@ function rejectedInputs(
 ): { readonly ok: false; readonly reason: "inputs-refused" } {
   recordRuntimeDispatchFailure(diagnostics, runId, "inputs-refused", undefined, correlationId);
   return { ok: false, reason: "inputs-refused" };
+}
+
+/**
+ * The refusal of a turn while an Undo or Restore is unsettled. It is the run's own state, not an
+ * authority failure: the closed reason lets the coordinator answer it as an invalid intent.
+ */
+function rejectedUnsettledRevert(
+  diagnostics: ServerDiagnosticSink | undefined,
+  request: CodingRuntimeTaskDispatchRequest,
+  observeFailure: RuntimeDispatchFailureObserver | undefined,
+): CodingRuntimeTaskDispatchResult {
+  recordRuntimeDispatchFailure(
+    diagnostics,
+    request.runId,
+    "revert-unsettled",
+    undefined,
+    request.correlationId,
+  );
+  observeFailure?.("revert-unsettled");
+  return { ok: false, reason: "revert-unsettled" };
 }
 
 function rejectedReplacement(
@@ -1218,6 +1253,7 @@ type ReplacementFailureReason =
   | "no-record"
   | "no-reservation"
   | "pending-mutations-unsettled"
+  | "revert-unsettled"
   | "terminal-exception"
   | "terminal-failed";
 

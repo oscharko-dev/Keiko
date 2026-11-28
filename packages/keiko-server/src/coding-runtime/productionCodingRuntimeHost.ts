@@ -33,7 +33,7 @@ export type CodingRuntimeTaskDispatchResult =
        * for, a reference that is not a contained text file). Absent for every other refusal, which
        * keeps its existing answer.
        */
-      readonly reason?: "agent-unsupported" | "inputs-refused" | undefined;
+      readonly reason?: "agent-unsupported" | "inputs-refused" | "revert-unsettled" | undefined;
     };
 
 /** The answer to a message delivered into the turn in flight: it starts no turn, so no completion. */

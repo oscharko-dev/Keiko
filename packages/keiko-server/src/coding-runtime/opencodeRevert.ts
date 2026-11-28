@@ -26,6 +26,7 @@ import {
   TURN_INDEX_START_BOUNDS,
   TurnIndexStartBoundError,
   countRestorableTurnIndexPaths,
+  turnIndexIncomplete,
   reapplyTurnIndexMoves,
   restoreTurnIndex,
   settleTurnIndex,
@@ -84,6 +85,7 @@ const REVERT_INDEX_OUTCOMES = [
   "changed-after-turn",
   "head-moved",
   "unavailable",
+  "index-flags-changed",
 ] as const satisfies readonly CodingWorkbenchRuntimeRevertIndexOutcome[];
 
 const CODING_RUNTIME_REVERT_APPLIED_OPERATION = defineActivityLogOperation({
@@ -432,7 +434,7 @@ async function undoLastTurn(
   const boundary = range?.from;
   const changed = await changedFiles(run, range);
   // A turn that only staged or unstaged files changed no worktree file but is still undoable.
-  if (changed.length === 0 && (await indexPathCount(ports, run)) === 0)
+  if (changed.length === 0 && (await indexUntouched(ports, run)))
     return { ok: false, reason: "nothing-to-undo" };
   if (boundary === undefined) return { ok: false, reason: "turn-boundary-missing" };
   const busy = Object.hasOwn(await run.client.active(), run.sessionId);
@@ -680,6 +682,17 @@ async function restoreIndexOrReport(
   }
 }
 
+/** The turn left no index path to take back and no index record known to be incomplete. */
+async function indexUntouched(
+  ports: OpenCodeRevertPorts,
+  run: OpenCodeRevertRun,
+): Promise<boolean> {
+  return (
+    (await indexPathCount(ports, run)) === 0 &&
+    !(await turnIndexIncomplete(run.turnIndex, governedIndexRecord(run.runId)))
+  );
+}
+
 /** Index paths of the newest turn an undo can take back; an unreadable index counts as none. */
 async function indexPathCount(ports: OpenCodeRevertPorts, run: OpenCodeRevertRun): Promise<number> {
   try {
@@ -784,7 +797,9 @@ function restoredIndex(
   if (moved === "restored" && staged.indexMoves !== undefined)
     return { index: "restored", indexPathCount: staged.indexMoves.entries.length };
   const kept = staged.index;
-  return kept === "changed-after-turn" || kept === "unavailable" ? { index: kept } : {};
+  return kept === "changed-after-turn" || kept === "unavailable" || kept === "index-flags-changed"
+    ? { index: kept }
+    : {};
 }
 
 /**
@@ -966,11 +981,11 @@ function uncertainVerdict(
 }
 
 /**
- * A turn admitted while an uncertain record is held first tries to settle it from the files. Only a
- * record the files cannot settle ends here, as it is: the person moved on, the files are not
- * touched, the index stays as it is and the runtime finalizes whatever it holds on the next prompt.
- * Logged, so the support timeline shows the turn went on past an unsettled revert. A record the
- * files settled into an ordinary staged undo keeps blocking the turn, as any staged undo does.
+ * A turn admitted while an uncertain record is held first tries to settle it from the files. A
+ * record the files cannot settle stays: the runtime may hold a staged revert that its next prompt
+ * would finalize and commit, so the turn is refused (`openCodeRevertHoldsTurn`) until a Restore or
+ * Undo, a change of the files back to a known state, or the run's end settles it. Logged, so the
+ * support timeline shows the turn was held back by an unsettled revert.
  */
 export async function settleUncertainRevertOnTurn(
   activityLog: ServerLogSink | undefined,
@@ -981,7 +996,6 @@ export async function settleUncertainRevertOnTurn(
   if (uncertain === undefined) return;
   const settled = await settleUncertainRevert({ activityLog }, run, correlationId);
   if (settled !== "unknown") return;
-  run.revert = undefined;
   writeRefusal(activityLog, run.runId, "submit", "outcome-uncertain", correlationId, undefined, {
     uncertainReason: uncertain.reason,
   });
@@ -1002,7 +1016,7 @@ async function reapplyIndexMoves(
   if (moves === undefined || moves.entries.length === 0) return "none";
   const result = await reapplyTurnIndexMoves(run.workspaceRoot, moves, correlationId);
   if (result === "restored") return "restored";
-  return result === "changed-after-turn" ? "changed" : "failed";
+  return result === "changed-after-turn" || result === "index-flags-changed" ? "changed" : "failed";
 }
 
 /**
@@ -1024,12 +1038,12 @@ async function rollBackIndex(
   try {
     const result = await reapplyInverse(run.workspaceRoot, moves, correlationId);
     if (result === "restored") return;
-    staged.index = result === "changed-after-turn" ? "changed-after-turn" : "unavailable";
+    staged.index = result === "unavailable" ? "unavailable" : result;
     staged.indexMoves = undefined;
     recordRevertRefused(ports.activityLog, {
       runId: run.runId,
       operation: "restore",
-      reason: result === "changed-after-turn" ? "index-changed" : "revert-failed",
+      reason: result === "unavailable" ? "revert-failed" : "index-changed",
       correlationId,
       error: undefined,
     });
@@ -1053,7 +1067,7 @@ async function reapplyInverse(
   root: string,
   moves: TurnIndexMoves,
   correlationId: string,
-): Promise<"restored" | "changed-after-turn" | "unavailable"> {
+): Promise<"restored" | "changed-after-turn" | "index-flags-changed" | "unavailable"> {
   const inverse = {
     headSha: moves.headSha,
     entries: moves.entries.map(({ path, from, to }) => ({ path, from: to, to: from })),
@@ -1070,16 +1084,16 @@ async function reapplyInverse(
 }
 
 /**
- * The state of a record the run holds. An uncertain record claims no undo: the wire has no status
- * for it, so it reads as nothing staged (the files may or may not be undone) and never offers a
- * Restore that would be refused.
+ * The state of a record the run holds. An uncertain record claims no undo (the files may or may not
+ * be undone) and never offers a Restore that would be refused; it says `unsettled`, so the window
+ * can name why a new turn is held back.
  */
 function heldRevertState(
   staged: OpenCodeStagedRevert | undefined,
 ): CodingRuntimeRevertState | undefined {
   if (staged === undefined) return undefined;
   if (staged.uncertain !== undefined)
-    return { staged: false, fileCount: 0, additions: 0, deletions: 0 };
+    return { staged: false, fileCount: 0, additions: 0, deletions: 0, unsettled: true };
   return {
     staged: true,
     ...countsOf(staged),
@@ -1100,7 +1114,15 @@ async function revertState(
   try {
     const counts = diffCounts(await turnDiff(run));
     const indexPaths = await indexPathCount(ports, run);
-    return { staged: false, ...counts, ...(indexPaths > 0 ? { indexPathCount: indexPaths } : {}) };
+    // A turn whose index record is incomplete keeps Undo offered, with no path claimed: the Undo
+    // restores nothing for it and reports the index `unavailable`.
+    const incomplete = await turnIndexIncomplete(run.turnIndex, governedIndexRecord(run.runId));
+    return {
+      staged: false,
+      ...counts,
+      ...(indexPaths > 0 ? { indexPathCount: indexPaths } : {}),
+      ...(incomplete ? { indexIncomplete: true } : {}),
+    };
   } catch (error) {
     // A read the run's teardown overtook (a server stop disposes the runtime under it) ends like a
     // read of a run that is gone: no counts and no failure, since nothing was reverted (#4119). So
@@ -1450,8 +1472,8 @@ export function recordWriteGateBusy(
 
 /**
  * True while an undo is staged: a new turn would make the runtime commit it and rewrite history. An
- * uncertain record does not block: the turn settles it from the files first, or ends it as it is
- * (`settleUncertainRevertOnTurn`).
+ * uncertain record does not block yet: the turn first tries to settle it from the files
+ * (`settleUncertainRevertOnTurn`), and `openCodeRevertHoldsTurn` decides afterwards.
  */
 export function openCodeRevertBlocksTurn(run: {
   readonly revert?: OpenCodeStagedRevert | undefined;
@@ -1459,11 +1481,23 @@ export function openCodeRevertBlocksTurn(run: {
   return run.revert !== undefined && run.revert.uncertain === undefined;
 }
 
+/**
+ * True while any revert record is held, after an uncertain one had its chance to settle: an
+ * unsettled Undo or Restore may leave a revert staged in the runtime, and the next prompt would
+ * commit it and rewrite history.
+ */
+export function openCodeRevertHoldsTurn(run: {
+  readonly revert?: OpenCodeStagedRevert | undefined;
+}): boolean {
+  return run.revert !== undefined;
+}
+
 export function recordRevertTurnBlocked(
   activityLog: ServerLogSink | undefined,
   runId: string,
+  correlationId?: string,
 ): void {
-  writeRefusal(activityLog, runId, "submit", "turn-blocked", undefined, undefined);
+  writeRefusal(activityLog, runId, "submit", "turn-blocked", correlationId, undefined);
 }
 
 // What an uncertain refusal adds to its line: why the outcome is uncertain and the closed error kind.

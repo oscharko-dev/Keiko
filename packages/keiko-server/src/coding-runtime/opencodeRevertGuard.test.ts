@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,8 +11,14 @@ import {
   nativeWriteGateWaiters,
   runHumanWorkspaceWrite,
 } from "./nativeWriteGate.js";
-import { fileSignature, guardedNativeWrite, provenNotApplied } from "./opencodeRevertGuard.js";
+import {
+  fileSignature,
+  fileSignatureSync,
+  guardedNativeWrite,
+  provenNotApplied,
+} from "./opencodeRevertGuard.js";
 import { OpenCodeV2HttpStatusError } from "./opencodeV2HttpClient.js";
+import { plantDirectoryRedirect } from "../../../../tests/support/symlink-fixture.js";
 
 const roots: string[] = [];
 
@@ -218,5 +224,125 @@ describe("guardedNativeWrite", () => {
     expect(call).not.toHaveBeenCalled();
     release();
     await typing;
+  });
+});
+
+describe("the file fingerprint never reads through a redirected parent directory (#4491)", () => {
+  function redirectedParent(): { readonly root: string; readonly outside: string } {
+    const root = directory();
+    const outside = directory();
+    mkdirSync(join(root, "folder"));
+    writeFileSync(join(root, "folder", "a"), "same bytes\n");
+    writeFileSync(join(outside, "a"), "same bytes\n");
+    return { root, outside };
+  }
+
+  it("proves a file below a real directory", async () => {
+    const { root } = redirectedParent();
+
+    await expect(fileSignature(root, "folder/a")).resolves.toMatch(/^sha256:/u);
+    expect(fileSignatureSync(root, "folder/a")).toMatch(/^sha256:/u);
+  });
+
+  it("refuses the same bytes once the parent is a link to a directory outside the workspace", async () => {
+    const { root, outside } = redirectedParent();
+    rmSync(join(root, "folder"), { recursive: true });
+    plantDirectoryRedirect(outside, join(root, "folder"));
+
+    await expect(fileSignature(root, "folder/a")).resolves.toBeUndefined();
+    expect(fileSignatureSync(root, "folder/a")).toBeUndefined();
+  });
+
+  it("refuses a parent that links to another directory inside the workspace", async () => {
+    const { root } = redirectedParent();
+    mkdirSync(join(root, "other"));
+    writeFileSync(join(root, "other", "a"), "same bytes\n");
+    rmSync(join(root, "folder"), { recursive: true });
+    plantDirectoryRedirect(join(root, "other"), join(root, "folder"));
+
+    await expect(fileSignature(root, "folder/a")).resolves.toBeUndefined();
+  });
+
+  it("does not call a file absent below a redirected parent", async () => {
+    const { root, outside } = redirectedParent();
+    rmSync(join(root, "folder"), { recursive: true });
+    rmSync(join(outside, "a"));
+    plantDirectoryRedirect(outside, join(root, "folder"));
+
+    await expect(fileSignature(root, "folder/a")).resolves.toBeUndefined();
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "proves a file whose spelled path is composed while the volume stores it decomposed",
+    async () => {
+      const { root } = redirectedParent();
+      const composed = "folder/caf\u00e9.txt";
+      writeFileSync(join(root, "folder", "cafe\u0301.txt"), "x\n");
+
+      await expect(fileSignature(root, composed)).resolves.toMatch(/^sha256:/u);
+      expect(fileSignatureSync(root, composed)).toMatch(/^sha256:/u);
+    },
+  );
+
+  it("proves a file absent below a directory that does not exist, and below a real directory", async () => {
+    const { root } = redirectedParent();
+
+    await expect(fileSignature(root, "missing/dir/a")).resolves.toBe("absent");
+    await expect(fileSignature(root, "folder/none")).resolves.toBe("absent");
+    expect(fileSignatureSync(root, "missing/dir/a")).toBe("absent");
+  });
+
+  it("does not call a file absent below a looped parent alias", async () => {
+    const { root } = redirectedParent();
+    // folder/loop -> folder: folder/loop/none resolves to folder/none, which is missing.
+    plantDirectoryRedirect(join(root, "folder"), join(root, "folder", "loop"));
+
+    await expect(fileSignature(root, "folder/loop/none")).resolves.toBeUndefined();
+    expect(fileSignatureSync(root, "folder/loop/none")).toBeUndefined();
+  });
+
+  it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)(
+    "reads a path it cannot traverse as unverifiable instead of throwing",
+    async () => {
+      const { root } = redirectedParent();
+      chmodSync(join(root, "folder"), 0o000);
+      try {
+        await expect(fileSignature(root, "folder/a")).resolves.toBeUndefined();
+        expect(fileSignatureSync(root, "folder/a")).toBeUndefined();
+        await expect(fileSignature(root, "folder/none")).resolves.toBeUndefined();
+      } finally {
+        chmodSync(join(root, "folder"), 0o700);
+      }
+    },
+  );
+
+  it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)(
+    "never opens the file outside the workspace",
+    async () => {
+      const { root, outside } = redirectedParent();
+      rmSync(join(root, "folder"), { recursive: true });
+      plantDirectoryRedirect(outside, join(root, "folder"));
+      // An open of it would throw EACCES: a clean refusal proves it was never read.
+      chmodSync(join(outside, "a"), 0o000);
+      try {
+        await expect(fileSignature(root, "folder/a")).resolves.toBeUndefined();
+        expect(fileSignatureSync(root, "folder/a")).toBeUndefined();
+      } finally {
+        chmodSync(join(outside, "a"), 0o600);
+      }
+    },
+  );
+
+  it("sends nothing when a proven file's parent was redirected to identical bytes", async () => {
+    const { root, outside } = redirectedParent();
+    const before = new Map([["folder/a", (await fileSignature(root, "folder/a")) ?? "none"]]);
+    rmSync(join(root, "folder"), { recursive: true });
+    plantDirectoryRedirect(outside, join(root, "folder"));
+    const call = vi.fn(() => Promise.resolve("sent"));
+
+    await expect(guardedNativeWrite({ root, files: ["folder/a"], before, call })).resolves.toEqual({
+      kind: "changed",
+    });
+    expect(call).not.toHaveBeenCalled();
   });
 });

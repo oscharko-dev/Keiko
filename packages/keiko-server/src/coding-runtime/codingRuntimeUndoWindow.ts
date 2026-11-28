@@ -158,7 +158,13 @@ export class CodingRuntimeUndoWindow {
       const state = await this.deps.revertState(runId);
       return (
         state !== undefined &&
-        (state.staged || state.fileCount > 0 || (state.indexPathCount ?? 0) > 0)
+        (state.staged ||
+          state.fileCount > 0 ||
+          (state.indexPathCount ?? 0) > 0 ||
+          // An index record Keiko could not complete still offers Undo; an unsettled revert still
+          // needs the run to be recoverable: the window stays held for both.
+          state.indexIncomplete === true ||
+          state.unsettled === true)
       );
     } catch (error) {
       // A turn whose changes cannot be read offers no undo; the run is stopped as before.

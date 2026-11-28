@@ -1494,7 +1494,9 @@ function followUpDispatchRefusal(
     | Extract<CodingRuntimeTaskDispatchResult, { readonly ok: false }>
     | Extract<CodingRuntimeTaskDeliveryResult, { readonly ok: false }>,
 ): "invalid-intent" | "authority-resolution-failed" {
-  return result.reason === "agent-unsupported" || result.reason === "inputs-refused"
+  return result.reason === "agent-unsupported" ||
+    result.reason === "inputs-refused" ||
+    result.reason === "revert-unsettled"
     ? "invalid-intent"
     : "authority-resolution-failed";
 }

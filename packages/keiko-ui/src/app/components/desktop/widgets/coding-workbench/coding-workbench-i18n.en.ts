@@ -1791,6 +1791,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The last turn changed what is staged for {count} files; no file content changed.",
   "codingWorkbench.revert.summary.index.one":
     "The last turn changed what is staged for 1 file; no file content changed.",
+  "codingWorkbench.revert.summary.index.incomplete":
+    "The last turn changed what is staged, but Keiko could not record every path. An undo restores no staged path and reports the index as unavailable; check the Git window afterwards.",
   "codingWorkbench.revert.staged.index":
     "The last turn is undone: what it staged is back to the earlier state and no file content changed. Stop the run to keep the undo. No new task starts in this run while the undo is in place.",
   "codingWorkbench.revert.staged.index.partial":
@@ -1813,6 +1815,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.restore.confirmAction": "Confirm restore",
   "codingWorkbench.revert.cancel": "Cancel",
   "codingWorkbench.revert.busy": "Applying…",
+  "codingWorkbench.revert.unsettled.sendRefused": "Sending is blocked until this undo is settled.",
+  "codingWorkbench.revert.unsettled":
+    "Undo is unsettled: the files show neither the state before nor after the turn, so Keiko holds new messages back. Restore one of the two states and send again, and Keiko settles it on its own, or end the run to continue elsewhere.",
   "codingWorkbench.revert.index.restored":
     "Changes this turn staged are unstaged again, as they were before the turn.",
   "codingWorkbench.revert.index.partial":
@@ -1821,6 +1826,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The staged changes were left as they are because the Git index changed after the turn. Check the Git window before you commit: files may still be staged.",
   "codingWorkbench.revert.index.head-moved":
     "The staged changes were left as they are because the turn committed. Check the Git window before you push.",
+  "codingWorkbench.revert.index.index-flags-changed":
+    "Index settings (for example skip-worktree) on a file changed after the turn; Keiko did not touch that file's index entry. Check the Git window before you commit.",
   "codingWorkbench.revert.index.unavailable":
     "The Git index could not be read or changed, so files may still be staged. Check the Git window before you commit.",
   "codingWorkbench.inbox.region": "Messages waiting for this task",

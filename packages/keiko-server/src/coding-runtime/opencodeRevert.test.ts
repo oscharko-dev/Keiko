@@ -58,6 +58,7 @@ import {
   noteOpenCodeEditTargets,
   openCodeNativeCallKey,
   openCodeRevertBlocksTurn,
+  openCodeRevertHoldsTurn,
   settleUncertainRevertOnTurn,
   recordOpenCodeEditSettled,
   recordOpenCodeTurnImage,
@@ -67,6 +68,7 @@ import {
 import {
   AT_HEAD,
   noteGovernedIndexTransitions,
+  noteGovernedIndexUnproven,
   resetGovernedIndexPaths,
 } from "./governedIndexPaths.js";
 import { captureTurnIndex } from "./opencodeTurnIndex.js";
@@ -1179,6 +1181,33 @@ describe("a turn that continued (U-34)", () => {
 });
 
 describe("undo and the Git index (U-34b)", () => {
+  it("keeps Undo offered with no path claimed for an index-only turn whose record is incomplete, and changes nothing", async () => {
+    const { root, begun } = await stagedTurn({ editBeforeTurn: true });
+    const { port, run, log } = subject({ root, files: [] });
+    run.turnIndex = begun;
+    // An unproven pathspec makes the governed record known to be incomplete.
+    noteGovernedIndexUnproven(RUN_ID, ["a.txt"]);
+    recordOpenCodeTurnImage(run, log);
+    await run.turnImage;
+    const before = gitIn(root, "ls-files", "-s");
+
+    await expect(port.revertState(RUN_ID)).resolves.toEqual({
+      staged: false,
+      fileCount: 0,
+      additions: 0,
+      deletions: 0,
+      indexIncomplete: true,
+    });
+    await expect(port.revertTurn(RUN_ID, "undo", CORRELATION_ID)).resolves.toMatchObject({
+      ok: true,
+    });
+    const after = await port.revertState(RUN_ID);
+    expect(after).toMatchObject({ staged: true, index: "unavailable" });
+    expect(after).not.toHaveProperty("indexPathCount");
+
+    expect(gitIn(root, "ls-files", "-s")).toBe(before);
+  });
+
   it("keeps Undo for a turn that only staged an existing edit, and puts the index back with the bytes intact", async () => {
     const { root, begun } = await stagedTurn({ editBeforeTurn: true });
     const { port, run, log } = subject({ root, files: [] });
@@ -1892,14 +1921,15 @@ describe("the runtime's own file write is gated and settled from the files (#449
     expect(readFileSync(join(root, "b.txt"), "utf8")).toBe(UNDONE);
   });
 
-  it("settles an uncertain record as it is when a new turn begins, and logs it", async () => {
+  it("keeps an unsettled record when a new turn begins, holds the turn and logs it", async () => {
     const { run, log } = await partiallyRestored();
     log.events.length = 0;
 
     await settleUncertainRevertOnTurn(log, run, CORRELATION_ID);
 
-    expect(run.revert).toBeUndefined();
-    expect(openCodeRevertBlocksTurn(run)).toBe(false);
+    // The runtime may still hold a staged revert its next prompt would commit: the record stays.
+    expect(run.revert?.uncertain).toBeDefined();
+    expect(openCodeRevertHoldsTurn(run)).toBe(true);
     expect(eventsOf(log.events, "coding-runtime.revert.refused")).toMatchObject([
       {
         extra: {
@@ -1976,17 +2006,38 @@ describe("the Undo's native write is gated and settled from the files (#4491)", 
     expect(JSON.stringify(log.events)).not.toContain(SECRET);
   });
 
-  it("refuses to restore or undo while the files show neither state, then settles on a new turn", async () => {
+  it("refuses to restore or undo while the files show neither state, and holds the next turn", async () => {
     const { port, run, log } = await lostUndo();
 
     await expect(port.revertTurn(RUN_ID, "restore")).resolves.toEqual({
       ok: false,
       reason: "outcome-uncertain",
     });
-    // An uncertain record never blocks by itself: the turn settles it or ends it as it is.
+    // The record does not block before the turn tried to settle it from the files ...
     expect(openCodeRevertBlocksTurn(run)).toBe(false);
     await settleUncertainRevertOnTurn(log, run, CORRELATION_ID);
-    expect(run.revert).toBeUndefined();
+    // ... and holds the turn after it could not: the runtime's staged revert is never committed.
+    expect(run.revert?.uncertain).toMatchObject({ runtimeStaged: true });
+    expect(openCodeRevertHoldsTurn(run)).toBe(true);
+  });
+
+  it("holds the next turn after an Undo whose answer was lost after the runtime changed the files, until the files settle it", async () => {
+    const { port, run, root, client, log } = await lostUndo();
+    log.events.length = 0;
+
+    await settleUncertainRevertOnTurn(log, run, CORRELATION_ID);
+    expect(openCodeRevertHoldsTurn(run)).toBe(true);
+    expect(eventsOf(log.events, "coding-runtime.revert.refused")).toMatchObject([
+      { extra: { operation: "submit", reason: "outcome-uncertain" } },
+    ]);
+
+    // Recovery: the files go back to the turn's result, the runtime's staged revert is cleared and
+    // the record ends, so the turn is no longer held.
+    writeFileSync(join(root, "a.txt"), TURN_RESULT);
+    await settleUncertainRevertOnTurn(log, run, CORRELATION_ID);
+    expect(client.clearRevert).toHaveBeenCalledTimes(1);
+    expect(openCodeRevertHoldsTurn(run)).toBe(false);
+    await expect(port.revertState(RUN_ID)).resolves.toMatchObject({ staged: false });
   });
 
   it("lets a later Undo go on once the files show the state before the write", async () => {
@@ -2231,10 +2282,17 @@ describe("the Undo's native write is gated and settled from the files (#4491)", 
     await expect(port.revertState(RUN_ID)).resolves.toMatchObject({ staged: true });
   });
 
-  it("reports an uncertain record as nothing staged", async () => {
-    const { port } = await partiallyRestored();
+  it("reports an uncertain record as nothing staged, flagged unsettled on the wire until it settles", async () => {
+    const { port, run, root } = await partiallyRestored();
 
-    await expect(port.revertState(RUN_ID)).resolves.toMatchObject({ staged: false, fileCount: 0 });
+    await expect(port.revertState(RUN_ID)).resolves.toMatchObject({
+      staged: false,
+      fileCount: 0,
+      unsettled: true,
+    });
+    writeFileSync(join(root, "a.txt"), UNDONE);
+    await settleUncertainRevertOnTurn(undefined, run, CORRELATION_ID);
+    await expect(port.revertState(RUN_ID)).resolves.not.toHaveProperty("unsettled");
   });
 
   it("leaves nothing staged when an Undo request failed before any write", async () => {
@@ -2251,5 +2309,7 @@ describe("the Undo's native write is gated and settled from the files (#4491)", 
 
     expect(readFileSync(join(root, "a.txt"), "utf8")).toBe(TURN_RESULT);
     expect(run.revert).toBeUndefined();
+    // A request refused before it did anything holds no turn back.
+    expect(openCodeRevertHoldsTurn(run)).toBe(false);
   });
 });

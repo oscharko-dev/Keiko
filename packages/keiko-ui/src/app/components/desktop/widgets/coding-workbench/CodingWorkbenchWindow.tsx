@@ -2477,6 +2477,7 @@ function WorkbenchColumns(
             <CodingWorkbenchRevertBar
               revert={revert.revert}
               busy={state.mutation.status === "pending"}
+              sendRefused={state.mutation.error?.code === "CODING_RUNTIME_INVALID_INTENT"}
               onRevert={(action): void => void actions.revert(action)}
             />
             <CodingWorkbenchChangesView changes={journeyChanges} pairing={state.pairing} />

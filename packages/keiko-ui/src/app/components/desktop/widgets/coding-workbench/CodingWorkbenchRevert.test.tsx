@@ -326,3 +326,92 @@ describe("revert strings", () => {
     ).toBe("Der letzte Durchgang hat 1 Datei geändert (+1 / -0).");
   });
 });
+
+describe("CodingWorkbenchRevertBar unsettled undo", () => {
+  const UNSETTLED: CodingWorkbenchRuntimeRevertState = {
+    staged: false,
+    fileCount: 0,
+    additions: 0,
+    deletions: 0,
+    unsettled: true,
+  };
+
+  it("names why messages are held and both ways out, and offers no undo or restore", () => {
+    renderBar(UNSETTLED);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      EN_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.unsettled"],
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("says it in German", () => {
+    expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.unsettled"]).toContain(
+      "Rückgängig ist ungeklärt",
+    );
+  });
+
+  it("is gone once the server reports the revert settled", () => {
+    const { view } = renderBar(UNSETTLED);
+    view.rerender(<CodingWorkbenchRevertBar revert={null} busy={false} onRevert={vi.fn()} />);
+
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("CodingWorkbenchRevertBar incomplete index record and flagged entries", () => {
+  it("keeps Undo offered, claiming no path, when the index record is incomplete", () => {
+    renderBar({
+      staged: false,
+      fileCount: 0,
+      additions: 0,
+      deletions: 0,
+      indexIncomplete: true,
+    });
+
+    expect(screen.getByRole("button", { name: "Undo last turn" })).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("could not record every path");
+  });
+
+  it("says a flagged index entry was left alone", () => {
+    renderBar({ ...STAGED, fileCount: 0, index: "index-flags-changed" });
+
+    expect(screen.getByRole("status")).toHaveTextContent("skip-worktree");
+    expect(
+      DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.index.index-flags-changed"],
+    ).toContain("skip-worktree");
+  });
+});
+
+describe("CodingWorkbenchRevertBar refused send while unsettled", () => {
+  const UNSETTLED: CodingWorkbenchRuntimeRevertState = {
+    staged: false,
+    fileCount: 0,
+    additions: 0,
+    deletions: 0,
+    unsettled: true,
+  };
+
+  it("says sending is blocked when the send was refused as an invalid intent", () => {
+    render(
+      <CodingWorkbenchRevertBar revert={UNSETTLED} busy={false} sendRefused onRevert={vi.fn()} />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      EN_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.unsettled.sendRefused"],
+    );
+    expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.unsettled.sendRefused"]).toContain(
+      "Senden ist gesperrt",
+    );
+  });
+
+  it("keeps the plain notice for any other state, and shows nothing when nothing is unsettled", () => {
+    const { view } = renderBar(UNSETTLED);
+
+    expect(screen.getByRole("alert")).not.toHaveTextContent("Sending is blocked");
+    view.rerender(
+      <CodingWorkbenchRevertBar revert={NEWEST} busy={false} sendRefused onRevert={vi.fn()} />,
+    );
+    expect(screen.queryByText(/Sending is blocked/u)).toBeNull();
+  });
+});

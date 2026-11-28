@@ -28,6 +28,9 @@ describe("turn revert contract (B3, S04)", () => {
       { session: "active", revert: STATE },
       { session: "active", revert: { ...STATE, staged: true } },
       { session: "active", revert: { ...STATE, fileCount: 0, indexPathCount: 3 } },
+      { session: "active", revert: { ...STATE, fileCount: 0, unsettled: true } },
+      { session: "active", revert: { ...STATE, fileCount: 0, indexIncomplete: true } },
+      { session: "active", revert: { ...STATE, index: "index-flags-changed" } },
       {
         session: "active",
         revert: { ...STATE, fileCount: CODING_WORKBENCH_RUNTIME_REVERT_MAX_COUNT },
@@ -53,6 +56,11 @@ describe("turn revert contract (B3, S04)", () => {
     [
       "a negative index path count",
       { session: "active", revert: { ...STATE, indexPathCount: -1 } },
+    ],
+    ["a non-boolean unsettled flag", { session: "active", revert: { ...STATE, unsettled: "yes" } }],
+    [
+      "a non-boolean incomplete-index flag",
+      { session: "active", revert: { ...STATE, indexIncomplete: 1 } },
     ],
     ["a string count", { session: "active", revert: { ...STATE, fileCount: "2" } }],
     [
