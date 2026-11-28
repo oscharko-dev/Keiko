@@ -24,6 +24,17 @@ function completedQuery(stdout: string): SpawnSyncReturns<string> {
   return { pid: 1, output: [null, stdout, null], stdout, stderr: "", status: 0, signal: null };
 }
 
+it.each([
+  { kind: "nonzero exit", result: { ...completedQuery(regOutput("0x1")), status: 1 } },
+  {
+    kind: "signal exit",
+    result: { ...completedQuery(regOutput("0x1")), status: null, signal: "SIGTERM" as const },
+  },
+])("discards policy-shaped output after a $kind", ({ result }) => {
+  spawnQuery.mockReturnValueOnce(result);
+  expect(readSmartAppControlState("win32", {}, undefined, () => "trusted-reg.exe")).toBe("unknown");
+});
+
 function regOutput(value: string): string {
   return [
     "",
