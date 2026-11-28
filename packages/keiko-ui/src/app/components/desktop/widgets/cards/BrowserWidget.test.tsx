@@ -2,7 +2,8 @@
 // drives the UI through the same paths a real BFF would. Covers: render, navigate POSTs,
 // SSE event display, accessible error surface for ORIGIN_NOT_ALLOWED, and screenshot apply.
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../../../../lib/api";
@@ -15,6 +16,17 @@ import {
   deleteBrowserSession,
   fetchBrowserStatus,
 } from "../../../../../lib/browser-api";
+import {
+  admitDirectBrowserStream,
+  resetBrowserStreamCapacityForTests,
+  sharedStreamConnectionBudget,
+} from "../../../../../lib/browser-stream-capacity";
+import { createOriginLocksFixture } from "../../../../../test-utils/origin-locks-fixture";
+import {
+  resetClientDiagnosticWriter,
+  setClientDiagnosticWriter,
+} from "../../../../../lib/client-diagnostics";
+import { I18nProvider, useSetLocale } from "../../../../../lib/i18n";
 import { BrowserWidget } from "./BrowserWidget";
 
 vi.mock("../../../../../lib/browser-api", () => ({
@@ -117,6 +129,43 @@ describe("BrowserWidget", () => {
       "aria-disabled",
       "false",
     );
+  });
+
+  // Review #4573 finding 11: the session's event stream is a long-lived direct connection.
+  it("counts its event stream against the persistent connection budget until it unmounts", async () => {
+    resetBrowserStreamCapacityForTests();
+    admitDirectBrowserStream(() => undefined);
+    vi.mocked(createBrowserSession).mockResolvedValueOnce(sessionMeta);
+    const before = sharedStreamConnectionBudget();
+    const view = render(<BrowserWidget />);
+    await userEvent.click(screen.getByRole("button", { name: /Open session/i }));
+    await waitFor(() => expect(FakeEventSource.last).not.toBeNull());
+    expect(sharedStreamConnectionBudget()).toBe(before - 1);
+    view.unmount();
+    expect(sharedStreamConnectionBudget()).toBe(before);
+    resetBrowserStreamCapacityForTests();
+  });
+
+  // #4573: a stream refused for lack of a slot must not stay dead until the session changes.
+  it("opens its event stream once a slot frees up after a wait beyond the acquisition deadline", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    resetBrowserStreamCapacityForTests();
+    const held = Array.from({ length: 4 }, () => admitDirectBrowserStream(() => undefined));
+    vi.mocked(createBrowserSession).mockResolvedValueOnce(sessionMeta);
+    render(<BrowserWidget />);
+    fireEvent.click(screen.getByRole("button", { name: /Open session/i }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(FakeEventSource.last).toBeNull();
+    held[0]?.release();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(35_000);
+    });
+    expect(FakeEventSource.last).not.toBeNull();
+    held.forEach((admission) => admission.release());
+    vi.useRealTimers();
+    resetBrowserStreamCapacityForTests();
   });
 
   it("POSTs navigate and reflects the SSE navigated event", async () => {
@@ -408,5 +457,225 @@ describe("BrowserWidget", () => {
     // React did not reassign the attribute.
     expect(imgAfter).toBe(img);
     expect(imgAfter.getAttribute("src")).toBe(srcBefore);
+  });
+});
+
+// #4491: the Browser event stream is a background stream. The server keeps no replay for it and has
+// no state read, so a yield must be visible: the widget says events from the gap are not shown.
+describe("BrowserWidget event stream yielding to an essential stream", () => {
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "locks");
+    resetBrowserStreamCapacityForTests();
+    resetClientDiagnosticWriter();
+    vi.useRealTimers();
+  });
+
+  it("says events from the gap are not shown after the stream reopened, and keeps saying so after later events", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: createOriginLocksFixture(),
+    });
+    resetBrowserStreamCapacityForTests();
+    const writer = vi.fn();
+    setClientDiagnosticWriter(writer);
+    vi.mocked(createBrowserSession).mockResolvedValueOnce(sessionMeta);
+    render(<BrowserWidget />);
+    fireEvent.click(screen.getByRole("button", { name: /Open session/i }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const first = FakeEventSource.last;
+    expect(first).not.toBeNull();
+    const essential = Array.from({ length: 4 }, () => admitDirectBrowserStream(() => undefined));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(first?.closed).toBe(true);
+    expect(screen.queryByText(/Events from that gap are not shown/u)).toBeNull();
+    essential.forEach((admission) => admission.release());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(FakeEventSource.last).not.toBe(first);
+    expect(screen.getByText(/Events from that gap are not shown/u)).toBeInTheDocument();
+    const messages = writer.mock.calls.map(([message]) => String(message));
+    expect(messages.filter((message) => message.includes("yielded origin capacity"))).toHaveLength(
+      1,
+    );
+    expect(
+      messages.filter((message) => message.includes("browser event stream reopened")),
+    ).toHaveLength(1);
+    act(() => {
+      FakeEventSource.last?.dispatch(
+        "browser:navigated",
+        JSON.stringify({
+          kind: "navigated",
+          sessionId: "session-1",
+          payload: { originOnly: "http://localhost:3000" },
+        }),
+      );
+    });
+    // The retained history is still incomplete: a later event never removes the only warning.
+    expect(screen.getByText(/Events from that gap are not shown/u)).toBeInTheDocument();
+  });
+
+  async function openSessionOnSaturatedPool(heldCount: number): Promise<{
+    held: ReturnType<typeof admitDirectBrowserStream>[];
+  }> {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: createOriginLocksFixture(),
+    });
+    resetBrowserStreamCapacityForTests();
+    const held = Array.from({ length: heldCount }, () => admitDirectBrowserStream(() => undefined));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    vi.mocked(createBrowserSession).mockResolvedValueOnce(sessionMeta);
+    render(<BrowserWidget />);
+    fireEvent.click(screen.getByRole("button", { name: /Open session/i }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    return { held };
+  }
+
+  it("marks the history incomplete when the first admission came after an action", async () => {
+    const { held } = await openSessionOnSaturatedPool(4);
+    expect(FakeEventSource.last).toBeNull();
+    vi.mocked(browserNavigate).mockResolvedValueOnce({
+      originOnly: "http://127.0.0.1:5173",
+      httpStatus: 200,
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Navigate$/i }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(screen.queryByText(/Events from that gap are not shown/u)).toBeNull();
+    held[0]?.release();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(35_000);
+    });
+    expect(FakeEventSource.last).not.toBeNull();
+    expect(screen.getByText(/Events from that gap are not shown/u)).toBeInTheDocument();
+    held.forEach((admission) => admission.release());
+  });
+
+  it("marks the history incomplete for a queued admission granted within a second, without an action", async () => {
+    const { held } = await openSessionOnSaturatedPool(4);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(FakeEventSource.last).toBeNull();
+    held[0]?.release();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(FakeEventSource.last).not.toBeNull();
+    expect(screen.getByText(/Events from that gap are not shown/u)).toBeInTheDocument();
+    held.forEach((admission) => admission.release());
+  });
+
+  it("marks the history incomplete when an action ran during a short queued wait", async () => {
+    const { held } = await openSessionOnSaturatedPool(4);
+    vi.mocked(browserNavigate).mockResolvedValueOnce({
+      originOnly: "http://127.0.0.1:5173",
+      httpStatus: 200,
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Navigate$/i }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    held[0]?.release();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(FakeEventSource.last).not.toBeNull();
+    expect(screen.getByText(/Events from that gap are not shown/u)).toBeInTheDocument();
+    held.forEach((admission) => admission.release());
+  });
+
+  it("does not claim a gap when the first admission is immediate", async () => {
+    await openSessionOnSaturatedPool(0);
+    expect(FakeEventSource.last).not.toBeNull();
+    expect(screen.queryByText(/Events from that gap are not shown/u)).toBeNull();
+  });
+
+  it("releases the slot and shows the failure when no event source can be created", async () => {
+    (globalThis as { EventSource?: unknown }).EventSource = undefined;
+    const { held } = await openSessionOnSaturatedPool(3);
+    expect(screen.getByRole("alert")).toHaveTextContent(/EVENT_STREAM_UNAVAILABLE/u);
+    const waiterAdmitted = vi.fn();
+    const waiter = admitDirectBrowserStream(waiterAdmitted);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(waiterAdmitted).toHaveBeenCalledOnce();
+    // The stream recovers on the bounded retry once an event source can be created again.
+    waiter.release();
+    (globalThis as { EventSource?: unknown }).EventSource = FakeEventSource;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(35_000);
+    });
+    expect(FakeEventSource.last).not.toBeNull();
+    expect(screen.queryByText(/EVENT_STREAM_UNAVAILABLE/u)).toBeNull();
+    held.forEach((admission) => admission.release());
+  });
+
+  it("keeps a failed-open notice next to an action error and past the next action", async () => {
+    (globalThis as { EventSource?: unknown }).EventSource = undefined;
+    await openSessionOnSaturatedPool(0);
+    expect(screen.getByText(/EVENT_STREAM_UNAVAILABLE/u)).toBeInTheDocument();
+    vi.mocked(browserNavigate).mockRejectedValueOnce(new ApiError("ORIGIN_NOT_ALLOWED", "no", 403));
+    fireEvent.click(screen.getByRole("button", { name: /^Navigate$/i }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText(/ORIGIN_NOT_ALLOWED/u)).toBeInTheDocument();
+    expect(screen.getByText(/EVENT_STREAM_UNAVAILABLE/u)).toBeInTheDocument();
+    vi.mocked(browserNavigate).mockResolvedValueOnce({ originOnly: "http://x", httpStatus: 200 });
+    fireEvent.click(screen.getByRole("button", { name: /^Navigate$/i }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText(/EVENT_STREAM_UNAVAILABLE/u)).toBeInTheDocument();
+  });
+});
+
+// #4573 audit: a rerun of the stream effect for the same session (a language switch) reconnects a
+// stream that keeps no replay, so it must be flagged.
+describe("BrowserWidget stream restart on a language switch", () => {
+  function LocaleSwitch(): ReactNode {
+    const setLocale = useSetLocale();
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          setLocale("de");
+        }}
+      >
+        switch-locale
+      </button>
+    );
+  }
+
+  it("flags the gap when the stream reconnects for the same session", async () => {
+    vi.mocked(createBrowserSession).mockResolvedValueOnce(sessionMeta);
+    render(
+      <I18nProvider>
+        <LocaleSwitch />
+        <BrowserWidget />
+      </I18nProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Open session/i }));
+    await waitFor(() => expect(FakeEventSource.last).not.toBeNull());
+    const first = FakeEventSource.last;
+    expect(screen.queryByText(/Events from that gap are not shown/u)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "switch-locale" }));
+    await waitFor(() => expect(FakeEventSource.last).not.toBe(first));
+    expect(first?.closed).toBe(true);
+    expect(await screen.findByText(/Lücke/u)).toBeInTheDocument();
   });
 });
