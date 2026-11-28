@@ -1322,3 +1322,5 @@ may append the exact closed `smart-app-control=on` flag. The launcher decodes fe
 and adds its own fixed localized context and public help URL to its existing error dialog. No note
 text, query output, path, URL or process output is copied into the Activity Log. A failed note write
 keeps the original reason and policy state in the registered failure line with `launcherBox: failed`.
+The note and registered line precede the optional console policy hint, so a failed console write
+cannot discard the native feedback or canonical failure evidence.

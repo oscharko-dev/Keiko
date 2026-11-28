@@ -3349,7 +3349,8 @@ describe("runPortableCli", () => {
         recordFailure?: ((reason: LaunchFailureReason) => void) | undefined;
       }) => number | Promise<number>,
       launcherEnv: Record<string, string>,
-      overrides: Pick<PortableSetupDeps, "smartAppControlStateFn"> = {},
+      overrides: Pick<PortableSetupDeps, "smartAppControlStateFn" | "securityLogSinkFactory"> = {},
+      errorOutput?: (text: string) => void,
     ): Promise<{
       readonly code: number;
       readonly logged: SecurityLogEvent[];
@@ -3378,7 +3379,7 @@ describe("runPortableCli", () => {
       const output = capture();
       const code = await runPortableCli(
         portableLaunchArgs(target, managedRoot, managedRoot, stateDir),
-        output.io,
+        { ...output.io, err: errorOutput ?? output.io.err },
         env,
         {
           homedir: () => home,
@@ -3467,8 +3468,41 @@ describe("runPortableCli", () => {
         errorKind: "conflict",
         extra: { reason: "port-in-use", launcherBox: "written" },
       });
+
       // the CLI starts no helper process for the box: the launcher shows it
       expect(spawned).toEqual([]);
+    });
+
+    it("retains canonical failure evidence when the optional SAC console hint cannot be written", async () => {
+      const note = uniqueNote();
+      const logged: SecurityLogEvent[] = [];
+      await expect(
+        installedLaunch(
+          (deps) => {
+            deps.recordFailure?.("port-in-use");
+            return 1;
+          },
+          { KEIKO_PORTABLE_UI_LAUNCH: "1", KEIKO_PORTABLE_FAILURE_NOTE: note },
+          {
+            smartAppControlStateFn: () => "on",
+            securityLogSinkFactory: () => ({ write: (event): void => void logged.push(event) }),
+          },
+          () => {
+            throw new Error("console output unavailable");
+          },
+        ),
+      ).rejects.toThrow("console output unavailable");
+      expect(existsSync(note)).toBe(true);
+      expect(readFileSync(note, "utf8")).toBe("port-in-use\nsmart-app-control=on");
+      expect(
+        logged
+          .filter((event) => event.op === "portable.launch.failed")
+          .map((event) => [
+            event.extra?.reason,
+            event.extra?.smartAppControl,
+            event.extra?.launcherBox,
+          ]),
+      ).toEqual([["port-in-use", "on", "written"]]);
     });
 
     // The reasons the launcher has its own text for (keiko-portable-launcher.c, the token table; the

@@ -890,15 +890,9 @@ function leaveLaunchFailureNote(
 // Smart App Control may block untrusted files with no per-file override. Its enabled state is
 // context, not proof of this failure's cause (#4569). Read only once a start has failed: a
 // healthy start never pays for the query, and a state that cannot be read changes nothing.
-function smartAppControlForFailure(
-  env: EnvSource,
-  io: CliIo,
-  deps: PortableSetupDeps,
-): SmartAppControlState {
+function smartAppControlForFailure(env: EnvSource, deps: PortableSetupDeps): SmartAppControlState {
   const platform = (deps.platform ?? ((): NodeJS.Platform => process.platform))();
-  const state = deps.smartAppControlStateFn?.(env) ?? probeSmartAppControlState(platform, env);
-  if (state === "on") io.err(SMART_APP_CONTROL_BLOCK_MESSAGE);
-  return state;
+  return deps.smartAppControlStateFn?.(env) ?? probeSmartAppControlState(platform, env);
 }
 
 function notifyPortableFailureIfNeeded(
@@ -916,9 +910,10 @@ function notifyPortableFailureIfNeeded(
   const reason =
     options.launchFailure?.reason ??
     (options.command === "setup" ? "setup-failed" : "launch-error");
-  const smartAppControl = smartAppControlForFailure(env, io, deps);
+  const smartAppControl = smartAppControlForFailure(env, deps);
   const note = leaveLaunchFailureNote(env, reason, io, smartAppControl === "on");
   emitPortableLaunchFailed(options.securityLogSink, reason, note, smartAppControl);
+  if (smartAppControl === "on") io.err(SMART_APP_CONTROL_BLOCK_MESSAGE);
   const notify =
     deps.notifyFailureFn ??
     ((failureMessage: string, notifyEnv: EnvSource): void => {
