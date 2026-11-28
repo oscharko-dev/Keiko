@@ -96,15 +96,18 @@ a Keiko diagnostic. When Node.js starts, a later native helper or module can sti
    `0x1` is On, `0x2` Evaluation (nothing is blocked yet) and `0x0` Off. This is the registry
    observation; confirm the active setting in Windows Security after administrative policy changes.
 
-2. Open **Windows Security → Protection history** to see which file Smart App Control blocked.
+2. Find the block evidence. Smart App Control shows its own block notification, and Windows records
+   each enforced code-integrity block in **Event Viewer → Applications and Services Logs → Microsoft
+   → Windows → CodeIntegrity → Operational** (event ID 3077 for an enforced block, 3076 for a file
+   that would have been blocked while the policy only evaluates). The event names the blocked file.
 3. From a support report, read the `smartAppControl` field of the `portable.launch.failed` line.
 
-   | State               | Interpretation and next step                                                                                                                                                       |
-   | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | `on`                | The registry indicates enabled policy. Check the actual Windows block notification or Protection history before attributing this failure to SAC. Retain the primary launch reason. |
-   | `evaluation`, `off` | SAC is not enforcing. Investigate the recorded launch reason and any other organizational application-control policy.                                                              |
-   | `unknown`           | The query or trusted system-binary resolution was unavailable; SAC has not been ruled out. Inspect Windows Security manually and collect the actual block evidence.                |
-   | `not-windows`       | SAC does not apply to this host. Investigate the recorded launch reason.                                                                                                           |
+   | State               | Interpretation and next step                                                                                                                                                                      |
+   | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `on`                | The registry indicates enabled policy. Check the actual Windows block notification or the CodeIntegrity Operational log before attributing this failure to SAC. Retain the primary launch reason. |
+   | `evaluation`, `off` | SAC is not enforcing. Investigate the recorded launch reason and any other organizational application-control policy.                                                                             |
+   | `unknown`           | The query or trusted system-binary resolution was unavailable; SAC has not been ruled out. Inspect Windows Security manually and collect the actual block evidence.                               |
+   | `not-windows`       | SAC does not apply to this host. Investigate the recorded launch reason.                                                                                                                          |
 
 **Resolution**
 

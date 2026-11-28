@@ -3264,6 +3264,8 @@ describe("runPortableCli", () => {
       {
         homedir: () => home,
         securityLogSinkFactory: () => ({ write: (event): void => void logged.push(event) }),
+        // The upgrade's failure line reads the injected policy state like every other failed start.
+        smartAppControlStateFn: () => "on",
         lifecycleFn: (command) => {
           events.push(command);
           return Promise.resolve(0);
@@ -3279,7 +3281,11 @@ describe("runPortableCli", () => {
     expect(
       logged.filter((event) => event.op === "portable.launch.failed").map((e) => e.extra),
     ).toEqual([
-      expect.objectContaining({ reason: "upgrade-failed", launcherBox: "not-requested" }),
+      expect.objectContaining({
+        reason: "upgrade-failed",
+        launcherBox: "not-requested",
+        smartAppControl: "on",
+      }),
     ]);
     expect(events).toEqual(["stop", "start"]);
     expect(packageVersionAt(managedRoot, target)).toBe("0.2.11");

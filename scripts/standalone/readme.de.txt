@@ -50,7 +50,8 @@ Wenn Keiko nicht startet
   trägt noch die Markierung eines Internet-Downloads. Nimm den Ordner von dem
   Ort, den dein Administrator genannt hat, oder frage deinen Administrator.
 - Windows 11 zeigt eine Meldung von Smart App Control (intelligente
-  App-Steuerung), oder das Fenster meldet "Windows Smart App Control is on":
+  App-Steuerung), oder das Fenster meldet "Windows Smart App Control ist
+  eingeschaltet":
   Die eingeschaltete Richtlinie kann eine nicht vertrauenswürdige Programmdatei
   sperren. Dieser Status allein belegt nicht die Ursache des Fehlstarts. Bitte
   deinen Administrator, die Windows-Blockierung und die Anleitung zu prüfen.

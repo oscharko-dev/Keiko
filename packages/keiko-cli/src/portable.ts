@@ -156,11 +156,12 @@ interface PortableRuntimeDeps extends PortableArgDeps {
   readonly activateMacosRuntimeFn: MacosRuntimeActivationFn;
   readonly recoverNormalStartupFn: PortableNormalStartupRecoveryFn;
   readonly encodeRecoveredLaunchFn: (descriptor: PortableRecoveredLaunchDescriptor) => string;
+  readonly smartAppControlStateFn?: ((env: EnvSource) => SmartAppControlState) | undefined;
 }
 
 type PortableUpgradeDeps = Pick<
   PortableRuntimeDeps,
-  "activateMacosRuntimeFn" | "now" | "lifecycleFn"
+  "activateMacosRuntimeFn" | "now" | "lifecycleFn" | "platform" | "smartAppControlStateFn"
 >;
 
 interface PortableFlag {
@@ -463,8 +464,12 @@ async function upgradeManagedFromClickedPackage(
   }
 }
 
-function emitUpgradeFailed(sink: SecurityLogSink | undefined, env: EnvSource): void {
-  const smartAppControl = probeSmartAppControlState(process.platform, env);
+function emitUpgradeFailed(
+  sink: SecurityLogSink | undefined,
+  env: EnvSource,
+  deps: SmartAppControlDeps,
+): void {
+  const smartAppControl = smartAppControlForFailure(env, deps);
   emitPortableLaunchFailed(sink, "upgrade-failed", "not-requested", smartAppControl);
 }
 
@@ -507,7 +512,7 @@ async function upgradeManagedWhileLocked(
     // would otherwise keep of it. The recorder gets no `upgrade-failed` here on purpose: if the
     // relaunch then fails too, the reason the person must act on is the relaunch's (Keiko does not
     // run at all), and the first reason recorded is the one the box and the final line carry.
-    emitUpgradeFailed(options.securityLogSink, env);
+    emitUpgradeFailed(options.securityLogSink, env, deps);
     return launchManaged(
       {
         target: current.manifest.platformTarget,
@@ -786,6 +791,7 @@ function resolvedDeps(deps: PortableSetupDeps): PortableRuntimeDeps {
     spawnFn: deps.spawnFn ?? spawn,
     lifecycleFn: deps.lifecycleFn ?? runLifecycleCli,
     activateMacosRuntimeFn: deps.activateMacosRuntimeFn ?? activateMacosPortableRuntime,
+    smartAppControlStateFn: deps.smartAppControlStateFn,
     ...resolvedPortableRecoveryDeps(deps),
   };
 }
@@ -890,7 +896,12 @@ function leaveLaunchFailureNote(
 // Smart App Control may block untrusted files with no per-file override. Its enabled state is
 // context, not proof of this failure's cause (#4569). Read only once a start has failed: a
 // healthy start never pays for the query, and a state that cannot be read changes nothing.
-function smartAppControlForFailure(env: EnvSource, deps: PortableSetupDeps): SmartAppControlState {
+type SmartAppControlDeps = Pick<PortableSetupDeps, "platform" | "smartAppControlStateFn">;
+
+function smartAppControlForFailure(
+  env: EnvSource,
+  deps: SmartAppControlDeps,
+): SmartAppControlState {
   const platform = (deps.platform ?? ((): NodeJS.Platform => process.platform))();
   return deps.smartAppControlStateFn?.(env) ?? probeSmartAppControlState(platform, env);
 }

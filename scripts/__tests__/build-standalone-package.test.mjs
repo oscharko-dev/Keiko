@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { URL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -53,6 +54,19 @@ function build(target, overrides = {}) {
   return { root, archive, outDir, result };
 }
 
+// The first sentence of a launcher dialog string, read from the launcher's C source so the readme
+// quotes what the person actually sees.
+function launcherSentence(macro) {
+  const source = readFileSync(
+    new URL("../../native/portable-launcher/keiko-portable-launcher.c", import.meta.url),
+    "utf8",
+  );
+  const after = source.slice(source.indexOf(`#define ${macro} \\`));
+  const text = /L"([^"]*)"/u.exec(after)?.[1];
+  if (text === undefined) throw new Error(`${macro} not found`);
+  return text.slice(0, text.indexOf("."));
+}
+
 function entriesByName(archivePath) {
   return new Map(
     readZipArchiveEntries(archivePath).map((entry) => [entry.name, entry.data.toString("utf8")]),
@@ -70,6 +84,17 @@ describe("a standalone package", () => {
       );
     },
   );
+
+  it.each([
+    ["README.txt", "KEIKO_FAILURE_SMART_APP_CONTROL_EN"],
+    ["LIESMICH.txt", "KEIKO_FAILURE_SMART_APP_CONTROL_DE"],
+  ])("quotes the launcher's own Smart App Control sentence in %s", (name, macro) => {
+    const { result } = build("windows-x64");
+    const built = entriesByName(result.outputPath);
+    expect(built.get(`Keiko/${name}`)?.replace(/\s+/gu, " ")).toContain(
+      `"${launcherSentence(macro)}"`,
+    );
+  });
 
   it.each(Object.keys(STANDALONE_TARGETS))("carries the %s payload unchanged", (target) => {
     const { archive, result } = build(target);
