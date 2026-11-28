@@ -4211,7 +4211,7 @@ async function requestBufferedWithTextualRecovery(
   const { deps, binding, modelAlias, request, textualRecovery: state } = dispatch;
   const call = chatFactoryFor(deps, binding.gateway)(binding.config, modelAlias);
   for (;;) {
-    const response = await call(state.retries === 0 ? request : withTextualToolCallHint(request));
+    const response = await call(state.retries === 0 ? request : withTextualToolCallHint(request)); // NOSONAR typescript:S9382 -- each retry depends on the previous answer
     const recovered = withDiscardedAttempts(response, state.discarded);
     if (textualToolCallForm(response, state.tools) === undefined) {
       if (state.retries > 0) state.outcome = "retried-native";
@@ -4686,13 +4686,13 @@ async function pumpGatewayStream(session: GatewayStreamSession): Promise<void> {
   for (;;) {
     // Pull the provider no faster than the runtime reads: while the response is above Node's
     // high-water mark the next chunk waits for `drain` (or the stalled-reader bound's teardown).
-    await whenSseWritable(session.ctx.res);
+    await whenSseWritable(session.ctx.res); // NOSONAR typescript:S9382 -- backpressure: the next chunk waits for the reader
     if (isGatewayRequestCancelled(cancellationSignal)) {
-      await session.iterator.return?.();
+      await session.iterator.return?.(); // NOSONAR typescript:S9382 -- closes the provider stream once, then leaves the loop
       settleAbortedStream(session, REPAIR_NOT_SETTLED);
       return;
     }
-    const next = await session.iterator.next();
+    const next = await session.iterator.next(); // NOSONAR typescript:S9382 -- a stream yields its chunks in order
     if (cancellationSignal.aborted) {
       settleAbortedStream(session, REPAIR_NOT_SETTLED);
       return;
@@ -4704,7 +4704,7 @@ async function pumpGatewayStream(session: GatewayStreamSession): Promise<void> {
       if (await streamGatewayText(session, chunk)) continue;
       return;
     }
-    if ((await settleTerminalResponse(session, chunk.response)) === "next-attempt") continue;
+    if ((await settleTerminalResponse(session, chunk.response)) === "next-attempt") continue; // NOSONAR typescript:S9382 -- the next attempt starts only after this one settled
     return;
   }
   // A stream without a terminal response must reach the shared diagnostic and turn-event path.

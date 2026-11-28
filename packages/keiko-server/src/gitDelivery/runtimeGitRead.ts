@@ -874,7 +874,8 @@ async function readSelectedDiffFiles(
   for (const path of paths) {
     if (!context.stillAuthorized() || context.signal?.aborted === true)
       throw new Error("git-runtime-authority-denied");
-    const file = diffFile(await readSides(context, sources, path, scope, conversions), scope, {
+    const sides = await readSides(context, sources, path, scope, conversions); // NOSONAR typescript:S9382 -- authority and cancellation are checked again before each path is read
+    const file = diffFile(sides, scope, {
       seams: execution,
       correlationId: context.correlationId,
     });
