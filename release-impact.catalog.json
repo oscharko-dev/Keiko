@@ -5066,7 +5066,7 @@
       "remediation": "no-action-required",
       "oneClickEligible": true,
       "releaseNoteBullets": [
-        "Git window: the commit message is drafted from the staged changes alone with the complete patch, belongs to its repository and staged revision, keeps text you typed, and names a protected staged file such as .env without sending anything to a model. #4575",
+        "Git window: the commit message is drafted from the staged changes alone with the complete patch, belongs to its repository and staged revision, keeps text you typed, and sends nothing to a model when a protected file such as .env is staged. #4575",
         "MCP Settings: guided forms for a local program and a remote server, and import of one or several servers from pasted JSON or JSONC or a file; the batch is checked and shown before saving, imported servers start disabled, credentials go to the encrypted vault, and an address carrying a credential in its query is refused.",
         "Activated models stay active across restarts. After an update or a changed connection, activate the model once again.",
         "A failed Windows portable start keeps its original reason and, where Smart App Control is on, adds that policy context and the guide link. #4569 stays open for signed binaries.",
