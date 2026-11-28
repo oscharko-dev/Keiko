@@ -75,12 +75,14 @@ function inTemporaryDirectory(path: string, env: EnvSource): boolean {
  * Only a start the launcher itself began (`KEIKO_PORTABLE_UI_LAUNCH=1`) with a note path of exactly
  * its own shape is honored, and the file is created exclusively: the launcher removed any earlier
  * one before it started this child, so an existing file is never overwritten. Only the token is
- * written, never a message. Throws when the note was requested and cannot be written: the launcher
+ * written, optionally followed by the closed Smart App Control flag, never a message. Throws when
+ * the note was requested and cannot be written: the launcher
  * then shows its generic text, and the caller records that rather than hiding it.
  */
 export function writeLaunchFailureNote(
   env: EnvSource,
   reason: LaunchFailureReason,
+  smartAppControlOn?: boolean,
 ): "written" | "not-requested" {
   const path = env[LAUNCH_FAILURE_NOTE_ENV];
   if (env.KEIKO_PORTABLE_UI_LAUNCH !== "1" || path === undefined || path === "") {
@@ -94,6 +96,7 @@ export function writeLaunchFailureNote(
   ) {
     throw new Error("launch failure note path is not the launcher's own");
   }
-  writeFileSync(path, reason, { flag: "wx", mode: 0o600 });
+  const text = smartAppControlOn ? `${reason}\nsmart-app-control=on` : reason;
+  writeFileSync(path, text, { flag: "wx", mode: 0o600 });
   return "written";
 }

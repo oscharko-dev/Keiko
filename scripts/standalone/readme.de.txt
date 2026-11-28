@@ -49,6 +49,13 @@ Wenn Keiko nicht startet
   oder Windows meldet "Der Computer wurde durch Windows geschützt": Diese Kopie
   trägt noch die Markierung eines Internet-Downloads. Nimm den Ordner von dem
   Ort, den dein Administrator genannt hat, oder frage deinen Administrator.
+- Windows 11 zeigt eine Meldung von Smart App Control (intelligente
+  App-Steuerung), oder das Fenster meldet "Windows Smart App Control is on":
+  Die eingeschaltete Richtlinie kann eine nicht vertrauenswürdige Programmdatei
+  sperren. Dieser Status allein belegt nicht die Ursache des Fehlstarts. Bitte
+  deinen Administrator, die Windows-Blockierung und die Anleitung zu prüfen.
+  Anleitung: https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md#smart-app-control
+  Eine Ausnahme mit "Trotzdem ausführen" gibt es bei Smart App Control nicht.
 - Das Fenster meldet, dass Keiko nicht starten konnte: Lies die Meldung im
   Fenster und starte Keiko erneut. Bleibt es dabei, gib die Meldung an deinen
   Administrator weiter.

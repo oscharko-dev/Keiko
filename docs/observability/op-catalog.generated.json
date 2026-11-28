@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "1ff55ffbd0b3f0948ec056d0028999098b198a781a8eda512c4f6aa5d077016b",
+    "catalogDigest": "2e3541e1144a7b4ff118312e512505ff5f50e9c820d1f350f1383cb37888c9c3",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -41645,6 +41645,12 @@
             "dataClass": "closed-enum",
             "required": true,
             "values": ["written", "not-requested", "failed"]
+          },
+          "smartAppControl": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["on", "evaluation", "off", "unknown", "not-windows"]
           }
         },
         "causal": "none",
@@ -41653,8 +41659,8 @@
         "failureClasses": ["portable-launch-failure"],
         "proofIds": ["portable.launch.failed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/portable-launch-failure.ts:17",
-        "emitterSites": ["packages/keiko-cli/src/portable-launch-failure.ts:90"]
+        "registrationSite": "packages/keiko-cli/src/portable-launch-failure.ts:18",
+        "emitterSites": ["packages/keiko-cli/src/portable-launch-failure.ts:101"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -111018,6 +111024,12 @@
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "smartAppControl",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
                 }
               ],
               "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
@@ -123815,7 +123827,7 @@
     {
       "op": "portable.launch.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/portable-launch-failure.ts:20",
+      "site": "packages/keiko-cli/src/portable-launch-failure.ts:21",
       "package": "keiko-cli"
     },
     {

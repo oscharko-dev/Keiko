@@ -10,6 +10,33 @@
 #include <poll.h>
 #include <sys/wait.h>
 #include <time.h>
+#include "keiko-portable-launch-failure.h"
+
+static void test_launch_failure_note(void) {
+  static const struct { const char *note; const char *reason; int on; } cases[] = {
+    {"port-in-use", "port-in-use", 0},
+    {"process-exited\nsmart-app-control=on", "process-exited", 1},
+    {"health-timeout\nsmart-app-control=off", "health-timeout", 0},
+    {"health-timeout\nsmart-app-control=unknown", "health-timeout", 0},
+    {"health-timeout\nsmart-app-control=on\nraw text", "health-timeout", 0},
+    {"\nsmart-app-control=on", "", 0},
+    {"<raw message>", "", 0},
+    {"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "", 0},
+    {"", "", 0},
+  };
+  size_t index;
+  char reason[32];
+  int on;
+  for (index = 0; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+    keiko_parse_launch_failure_note(cases[index].note, strlen(cases[index].note), reason, &on);
+    assert(strcmp(reason, cases[index].reason) == 0);
+    assert(on == cases[index].on);
+  }
+  char oversized[KEIKO_LAUNCH_FAILURE_NOTE_CAP];
+  memset(oversized, 'a', sizeof(oversized));
+  keiko_parse_launch_failure_note(oversized, sizeof(oversized), reason, &on);
+  assert(reason[0] == '\0' && on == 0);
+}
 
 static unsigned int coordinator_cleanup_kills;
 static const char *coordinator_pending_ack_link;
@@ -1028,6 +1055,7 @@ int main(int argc, char **argv) {
   if ((argc == 1 || (argc == 2 && strcmp(argv[1], "--app-runtime") == 0)) &&
       strstr(argv[0], "/runtime-supervisor") != NULL) return supervisor_fixture();
   assert(argc == 1);
+  test_launch_failure_note();
   assert(dirname_copy(path, sizeof(path), "/tmp/Keiko.app/Contents/MacOS/keiko") == 1);
   assert(strcmp(path, "/tmp/Keiko.app/Contents/MacOS") == 0);
   assert(dirname_copy(path, sizeof(path), "keiko") == 0);

@@ -59,6 +59,11 @@ import { assertManagedRootAllowed } from "./portable-root-policy.js";
 import type { CliIo } from "./runner.js";
 import { createCliSecurityLogSink, type CliSecurityLogSinkFactory } from "./security-log.js";
 import { inspectStateRoot } from "./state-paths.js";
+import {
+  probeSmartAppControlState,
+  SMART_APP_CONTROL_BLOCK_MESSAGE,
+  type SmartAppControlState,
+} from "./windows-smart-app-control.js";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 
 type LifecycleFn = (
@@ -129,6 +134,8 @@ export interface PortableSetupDeps {
   readonly lifecycleFn?: LifecycleFn | undefined;
   readonly activateMacosRuntimeFn?: MacosRuntimeActivationFn | undefined;
   readonly notifyFailureFn?: PortableFailureNotifierFn | undefined;
+  /** Reads the Windows Smart App Control state after a failed start (#4569). */
+  readonly smartAppControlStateFn?: ((env: EnvSource) => SmartAppControlState) | undefined;
   readonly securityLogSinkFactory?: CliSecurityLogSinkFactory | undefined;
   readonly recoverNormalStartupFn?: PortableNormalStartupRecoveryFn | undefined;
   readonly encodeRecoveredLaunchFn?:
@@ -456,6 +463,11 @@ async function upgradeManagedFromClickedPackage(
   }
 }
 
+function emitUpgradeFailed(sink: SecurityLogSink | undefined, env: EnvSource): void {
+  const smartAppControl = probeSmartAppControlState(process.platform, env);
+  emitPortableLaunchFailed(sink, "upgrade-failed", "not-requested", smartAppControl);
+}
+
 async function upgradeManagedWhileLocked(
   options: PortableCliOptions,
   source: ValidatedPortableRoot,
@@ -495,7 +507,7 @@ async function upgradeManagedWhileLocked(
     // would otherwise keep of it. The recorder gets no `upgrade-failed` here on purpose: if the
     // relaunch then fails too, the reason the person must act on is the relaunch's (Keiko does not
     // run at all), and the first reason recorded is the one the box and the final line carry.
-    emitPortableLaunchFailed(options.securityLogSink, "upgrade-failed", "not-requested");
+    emitUpgradeFailed(options.securityLogSink, env);
     return launchManaged(
       {
         target: current.manifest.platformTarget,
@@ -865,13 +877,22 @@ function leaveLaunchFailureNote(
   env: EnvSource,
   reason: LaunchFailureReason,
   io: CliIo,
+  smartAppControlOn: boolean,
 ): "written" | "not-requested" | "failed" {
   try {
-    return writeLaunchFailureNote(env, reason);
+    return writeLaunchFailureNote(env, reason, smartAppControlOn);
   } catch {
     reportLaunchNoteFailure(io);
     return "failed";
   }
+}
+
+// Smart App Control may block untrusted files with no per-file override. Its enabled state is
+// context, not proof of this failure's cause (#4569). Read only once a start has failed: a
+// healthy start never pays for the query, and a state that cannot be read changes nothing.
+function smartAppControlForFailure(env: EnvSource, deps: PortableSetupDeps): SmartAppControlState {
+  const platform = (deps.platform ?? ((): NodeJS.Platform => process.platform))();
+  return deps.smartAppControlStateFn?.(env) ?? probeSmartAppControlState(platform, env);
 }
 
 function notifyPortableFailureIfNeeded(
@@ -889,8 +910,10 @@ function notifyPortableFailureIfNeeded(
   const reason =
     options.launchFailure?.reason ??
     (options.command === "setup" ? "setup-failed" : "launch-error");
-  const note = leaveLaunchFailureNote(env, reason, io);
-  emitPortableLaunchFailed(options.securityLogSink, reason, note);
+  const smartAppControl = smartAppControlForFailure(env, deps);
+  const note = leaveLaunchFailureNote(env, reason, io, smartAppControl === "on");
+  emitPortableLaunchFailed(options.securityLogSink, reason, note, smartAppControl);
+  if (smartAppControl === "on") io.err(SMART_APP_CONTROL_BLOCK_MESSAGE);
   const notify =
     deps.notifyFailureFn ??
     ((failureMessage: string, notifyEnv: EnvSource): void => {

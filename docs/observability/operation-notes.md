@@ -1317,3 +1317,19 @@ and the number of admitted servers in `importCount`. A successful save emits a s
 paths, URLs and credential values are excluded. A known configuration refusal on the ordinary
 Settings write is recorded through the routine diagnostic channel with code
 `mcp-settings-update-invalid`.
+
+## Portable launch policy context
+
+`portable.launch.failed` retains the first closed launch `reason`, the `launcherBox` note outcome,
+and `smartAppControl` (`on`, `evaluation`, `off`, `unknown`, `not-windows`). The policy is inspected
+only after a failed start through the existing trusted Windows system-binary resolver. Query errors,
+including a timeout accompanied by a zero child exit status, remain `unknown`. An enabled policy
+does not prove the cause of the launch failure; an unmeasured policy does not rule SAC out.
+
+For a Windows start without a console, the existing private launcher note preserves the reason and
+may append the exact closed `smart-app-control=on` flag. The launcher decodes fewer than 64 bytes
+and adds its own fixed localized context and public help URL to its existing error dialog. No note
+text, query output, path, URL or process output is copied into the Activity Log. A failed note write
+keeps the original reason and policy state in the registered failure line with `launcherBox: failed`.
+The note and registered line precede the optional console policy hint, so a failed console write
+cannot discard the native feedback or canonical failure evidence.

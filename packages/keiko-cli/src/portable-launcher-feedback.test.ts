@@ -17,6 +17,13 @@ const launcherSource = readFileSync(
   "utf8",
 );
 
+const failureNoteParser = readFileSync(
+  fileURLToPath(
+    new URL("../../../native/portable-launcher/keiko-portable-launch-failure.h", import.meta.url),
+  ),
+  "utf8",
+);
+
 const FEEDBACK_EN =
   "Keiko is being set up. The first start can take several minutes. " +
   "Your browser opens when Keiko is ready.\r\n\r\n" +
@@ -182,9 +189,30 @@ describe("the Windows launcher's failure box", () => {
       expect(LAUNCH_FAILURE_REASONS).toContain(token);
     }
     // the file's own text is never shown: only lowercase letters and hyphens are taken as a token
-    expect(launcherSource).toMatch(/text\[index\] >= 'a' && text\[index\] <= 'z'/u);
+    expect(failureNoteParser).toMatch(/text\[index\] >= 'a' && text\[index\] <= 'z'/u);
+    expect(launcherSource).toContain("keiko_parse_launch_failure_note(text,");
     expect(launcherSource).toMatch(/L"KEIKO_PORTABLE_FAILURE_NOTE"/u);
     expect(launcherSource).toMatch(/keiko-launch-note-%lu\.txt/u);
+  });
+
+  it("appends fixed policy context and an accessible help URL without replacing the primary reason", () => {
+    const url =
+      "https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md#smart-app-control";
+    const english = decodedFeedbackText("KEIKO_FAILURE_SMART_APP_CONTROL_EN");
+    const german = decodedFeedbackText("KEIKO_FAILURE_SMART_APP_CONTROL_DE");
+    expect(english).toContain("Windows Smart App Control is on");
+    expect(english).toContain("does not establish");
+    expect(german).toContain("Smart App Control ist eingeschaltet");
+    expect(german).toContain("allein belegt nicht");
+    expect(english).toContain(url);
+    expect(german).toContain(url);
+    expect(launcherSource).toContain('L"%ls\\r\\n\\r\\n%ls", primary, context');
+    const failure =
+      /static void show_failure_box\([^)]*\) \{[\s\S]*?\n\}/u.exec(launcherSource)?.[0] ?? "";
+    expect(failure).toContain(
+      "read_failure_reason(buffers->failure_note, reason, &smart_app_control_on)",
+    );
+    expect(failure).toContain("show_box(failure_feedback(reason, smart_app_control_on,");
   });
 
   it("prepares the note before the child starts and shows the box after the mutex is released", () => {
@@ -212,7 +240,7 @@ describe("the Windows launcher's failure box", () => {
   });
 
   it("shows the box as an error with the product title and removes the note it read", () => {
-    expect(launcherSource).toMatch(/show_box\(failure_text\(reason\), MB_ICONERROR\)/u);
+    expect(launcherSource).toMatch(/show_box\(failure_feedback\([^;]+\), MB_ICONERROR\)/u);
     expect(launcherSource).toMatch(/\(void\)DeleteFileW\(path\);/u);
   });
 });
@@ -248,7 +276,7 @@ describe("the Windows launcher's boxes need a visible desktop", () => {
     for (const site of [
       /show_box\(feedback_text\(\), MB_ICONINFORMATION\)/u,
       /show_box\(already_starting_text\(\), MB_ICONINFORMATION\)/u,
-      /show_box\(failure_text\(reason\), MB_ICONERROR\)/u,
+      /show_box\(failure_feedback\([^;]+\), MB_ICONERROR\)/u,
       /show_box\(dialog_text, MB_ICONERROR\)/u,
     ]) {
       expect(launcherSource).toMatch(site);

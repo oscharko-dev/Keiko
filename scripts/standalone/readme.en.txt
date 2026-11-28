@@ -46,6 +46,12 @@ If Keiko does not start
   "Windows protected your PC": this copy still carries the mark of an internet
   download. Take the folder from the place your administrator named, or ask
   your administrator.
+- Windows 11 shows a Smart App Control message, or the window says "Windows Smart
+  App Control is on": the enabled policy can block an untrusted program file.
+  This state alone does not prove the cause of this start failure. Ask your
+  administrator to check the Windows block evidence and the troubleshooting guide.
+  Guide: https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md#smart-app-control
+  Smart App Control has no per-file "Run anyway" exception.
 - The window says that Keiko could not start: read the message in the window,
   then start Keiko again. If it stays, tell your administrator what it says.
 - Keiko asks for a gateway address and an API token: your administrator has

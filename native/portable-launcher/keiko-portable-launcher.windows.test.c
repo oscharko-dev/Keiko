@@ -8,6 +8,37 @@
 #undef wmain
 #undef KEIKO_PORTABLE_LAUNCHER_TEST
 
+static void test_launch_failure_feedback(void) {
+  static const char *notes[] = {"port-in-use", "port-in-use\nsmart-app-control=on",
+                               "port-in-use\nsmart-app-control=unknown"};
+  wchar_t directory[MAX_PATH];
+  wchar_t path[MAX_PATH];
+  wchar_t text[1024];
+  size_t index;
+  DWORD length = GetTempPathW(MAX_PATH, directory);
+  assert(length > 0 && length < MAX_PATH);
+  for (index = 0; index < sizeof(notes) / sizeof(notes[0]); ++index) {
+    FILE *file = NULL;
+    char reason[32];
+    int on = 0;
+    assert(GetTempFileNameW(directory, L"ksc", 0, path) != 0);
+    assert(_wfopen_s(&file, path, L"wb") == 0 && file != NULL);
+    assert(fwrite(notes[index], 1, strlen(notes[index]), file) == strlen(notes[index]));
+    assert(fclose(file) == 0);
+    read_failure_reason(path, reason, &on);
+    assert(GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES);
+    assert(strcmp(reason, "port-in-use") == 0);
+    assert(on == (index == 1));
+    const wchar_t *english = failure_feedback(reason, on, 0, text, 1024);
+    assert(wcsstr(english, KEIKO_FAILURE_PORT_IN_USE_EN) == english);
+    assert((wcsstr(english, L"Windows Smart App Control is on") != NULL) == on);
+    const wchar_t *german = failure_feedback(reason, on, 1, text, 1024);
+    assert(wcsstr(german, KEIKO_FAILURE_PORT_IN_USE_DE) == german);
+    assert((wcsstr(german, L"Smart App Control ist eingeschaltet") != NULL) == on);
+    assert(failure_feedback(reason, 1, 0, text, 1) == failure_text(reason, 0));
+  }
+}
+
 #if defined(KEIKO_PORTABLE_GENERATION_ID)
 
 static void make_directory(const wchar_t *path) {
@@ -244,6 +275,7 @@ static void test_generation_selection(void) {
 #endif
 
 int wmain(void) {
+  test_launch_failure_feedback();
   char activation_id[33];
   assert(update_activation_argument(
       L"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
