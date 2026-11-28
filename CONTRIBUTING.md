@@ -1023,10 +1023,13 @@ The rationale for the package architecture, workspace gate, bundled publish mode
 [ADR-0021](docs/adr/ADR-0021-publish-strategy-bundled-monorepo-product.md), and
 [ADR-0025](docs/adr/ADR-0025-forward-only-0-2-0-modular-baseline.md).
 
-UI-facing features must use the existing i18n API instead of hard-coded user-visible strings, and every UI change
-must update both `packages/keiko-ui/src/lib/i18n-messages.en.ts` and
-`packages/keiko-ui/src/lib/i18n-messages.de.ts` with matching keys. Pull request CI runs
-`npm run check:ui-i18n` to enforce this guard before review and merge.
+UI-facing features must use the existing i18n API instead of hard-coded user-visible strings. Every
+new or changed string lands in English and German together, in the one catalog its component reads:
+the shared `packages/keiko-ui/src/lib/i18n-messages.en.ts` / `.de.ts` pair, the optional-widget pair
+`i18n-messages.optional.en.ts` / `.de.ts`, or a feature catalog next to the component
+(`*-i18n.en.ts` / `*-i18n.de.ts`, a single-file `*-i18n.ts`, or `*-i18n.messages.json` with both
+languages per key, such as the Settings catalog). Never copy a key into a second catalog. Pull
+request CI runs `npm run check:ui-i18n` to enforce this guard before review and merge.
 
 Published release notes live in GitHub Releases. This repository intentionally does not maintain a root `CHANGELOG.md`.
 
