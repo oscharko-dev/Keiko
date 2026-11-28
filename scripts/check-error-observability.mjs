@@ -121,6 +121,12 @@ function catchFunctionName(node) {
 // elsewhere.
 const REVIEWED_FAILURE_PATH_EXEMPTIONS = new Map(
   Object.entries({
+    "packages/keiko-tools/src/git-mutation-node.ts:reportConversionCleanup":
+      "A cleanup report port that throws cannot replace the conversion's result; the lost report, like an absent port, surfaces only as the closed Node process warning KEIKO_GIT_CONVERSION_CLEANUP_UNREPORTED (the same accepted gap as KEIKO_GIT_CLEANUP_UNREPORTED); the port the server wires (logGitIndexCleanupIncomplete) is a plain log write that does not throw (#4573).",
+    "packages/keiko-tools/src/git-mutation-node.ts:sequencerRefusal":
+      "An unreadable merge, cherry-pick or revert state is returned with its error as the closed refusal sequencer-unreadable; the caller refuses the commit with it and records it on the registered git.delivery.commit-refused line (failureKind, frames and causeChain of the error, the mutation's correlation id). An unreadable state is refused like one that is present; nothing is committed (#4573).",
+    "packages/keiko-workspace/src/gitConversionSandbox.ts:withGitConversionSandbox":
+      "A private conversion Git directory that cannot be removed is passed to the caller's onCleanupFailure port, which the staging runner records as git.index-transaction.cleanup-incomplete (directories 1, the error's failureKind, frames and causeChain, the operation's correlation id). The conversion's own result is never replaced by a cleanup failure (#4573).",
     "packages/keiko-workspace/src/gitIndexTransaction.ts:stepFailed":
       "A cleanup step that threw is counted into the GitIndexCleanupReport / GitRefLockCleanupReport the caller's log port receives (git.index-transaction.cleanup-incomplete, with the mutation's correlation id); the settled transaction result is never replaced by a cleanup failure and the error class is intentionally not recorded, because every class leaves the same leftover (#4491).",
     "packages/keiko-tools/src/git-mutation-node.ts:deliverCommitRefusal":

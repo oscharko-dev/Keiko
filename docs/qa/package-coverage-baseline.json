@@ -330,7 +330,7 @@
       }
     },
     "keiko-workspace": {
-      "files": 90,
+      "files": 91,
       "uncoveredFiles": 1,
       "uncoveredLines": 669,
       "totalLines": 12136,
