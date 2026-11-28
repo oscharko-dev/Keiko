@@ -429,8 +429,8 @@ describe("MCP JSON import through Settings", () => {
       body: {
         kind: "preview",
         servers: [
-          { name: "notes", kind: "remote" },
-          { name: "local", kind: "local" },
+          { name: "notes", kind: "remote", origin: "https://tools.example.test" },
+          { name: "local", kind: "local", program: "/opt/fixture" },
         ],
       },
     });
@@ -479,5 +479,54 @@ describe("MCP JSON import through Settings", () => {
       "notes",
       "local",
     ]);
+  });
+
+  it("previews the private-network flag and never the path, query or arguments", async () => {
+    const { deps, cookie } = fixture();
+    const body = JSON.stringify({
+      mcp: {
+        internal: {
+          type: "remote",
+          url: "https://10.0.0.5:8443/secret-path?tenant=synthetic-query",
+          network: "private",
+        },
+        tool: { type: "local", command: ["/opt/fixture", "--token=synthetic-argument"] },
+      },
+    });
+    const preview = await handleImportMcpSettings(context(cookie, { text: body }), deps);
+    expect(preview).toMatchObject({
+      status: 200,
+      body: {
+        servers: [
+          { name: "internal", kind: "remote", origin: "https://10.0.0.5:8443", network: "private" },
+          { name: "tool", kind: "local", program: "/opt/fixture" },
+        ],
+      },
+    });
+    expect(JSON.stringify(preview)).not.toMatch(/secret-path|synthetic-query|synthetic-argument/u);
+  });
+
+  it("logs the closed reason an import was refused", async () => {
+    const { deps, cookie } = fixture();
+    const write = vi.fn<(event: ServerLogEvent) => void>();
+    const refused = await handleImportMcpSettings(context(cookie, { text: "{}" }), {
+      ...deps,
+      activityLog: { write },
+    });
+    expect(refused).toMatchObject({ body: { kind: "invalid", issue: "empty" } });
+    const event = write.mock.calls[0]?.[0];
+    if (event === undefined) throw new Error("missing import event");
+    expect(
+      expectActivityLogProof(
+        "mcp.settings.updated.emitted-line",
+        formatActivityLogProofLine(event),
+      ),
+    ).toMatchObject({
+      op: "mcp.settings.updated",
+      correlationId: "mcp-settings-test",
+      outcome: "import-invalid",
+      importIntent: "preview",
+      importIssue: "empty",
+    });
   });
 });

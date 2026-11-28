@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import {
   type McpServerDefinition,
+  type McpSettingsImportIssue,
   parseMcpServerRegistry,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import {
@@ -24,7 +25,11 @@ import {
 import { createMcpServerSecretStore } from "./mcpOAuthCredentialStore.js";
 import { makeOwnerPrivateDirectory } from "../test-support/owner-private-fixture.js";
 import * as privateJson from "../private-json.js";
-import { createMcpSettingsStore, McpSettingsInputError } from "./mcpSettingsStore.js";
+import {
+  createMcpSettingsStore,
+  McpSettingsInputError,
+  recordMcpSettingsImport,
+} from "./mcpSettingsStore.js";
 import { MAX_REGISTRY_BYTES, MCP_SERVER_REGISTRY_FILE } from "./mcpServerRegistry.js";
 
 const roots: string[] = [];
@@ -418,6 +423,48 @@ describe("shared MCP settings custody", () => {
     expect(line).toMatchObject({ serverCount: 1, secretCount: 0, outcome: "applied" });
     for (const privateValue of [f.server.name, "fixture.example.test", reference, token])
       expect(JSON.stringify(line)).not.toContain(privateValue);
+  });
+  it("mcp.settings.updated.emitted-line admits every import issue the contract can return", () => {
+    // Exhaustive by type: a new contract issue fails to compile until it is listed here, and the
+    // emitted line then fails until the registration's closed vocabulary admits it.
+    const everyIssue: Readonly<Record<McpSettingsImportIssue, true>> = {
+      syntax: true,
+      "duplicate-key": true,
+      shape: true,
+      empty: true,
+      capacity: true,
+      name: true,
+      duplicate: true,
+      type: true,
+      options: true,
+      local: true,
+      remote: true,
+      credentials: true,
+      size: true,
+    };
+    const f = fixture();
+    const state = f.store.read("import-issues");
+    const issues = Object.keys(everyIssue) as McpSettingsImportIssue[];
+    for (const issue of issues) {
+      recordMcpSettingsImport(
+        f.input.activityLog,
+        "import-issues",
+        state,
+        "preview",
+        "import-invalid",
+        0,
+        issue,
+      );
+    }
+    const lines = f.events
+      .filter((event) => event.op === "mcp.settings.updated")
+      .map((event) =>
+        expectActivityLogProof(
+          "mcp.settings.updated.emitted-line",
+          formatActivityLogProofLine(event),
+        ),
+      );
+    expect(lines.map((line) => line.importIssue)).toEqual(issues);
   });
 });
 

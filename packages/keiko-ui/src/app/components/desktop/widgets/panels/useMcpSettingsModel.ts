@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  MCP_SECRET_ENVIRONMENT_PREFIX,
   isMcpLocalAbsolutePath,
   isMcpRemoteAddress,
   isMcpServerName,
@@ -74,7 +75,7 @@ function remoteDefinition(
   previous: McpServerDefinition | undefined,
 ): Pick<McpServerDefinition, "transport"> & { secrets: McpSettingsUpdate["secrets"] } {
   if (form.oauth) return oauthDefinition(form);
-  const reference = `KEIKO_MCP_SECRET_${crypto.randomUUID().replaceAll("-", "").toUpperCase()}`;
+  const reference = `${MCP_SECRET_ENVIRONMENT_PREFIX}${crypto.randomUUID().replaceAll("-", "").toUpperCase()}`;
   const previousHeaders =
     previous?.transport.kind === "remote" ? previous.transport.headers : undefined;
   const old = Object.fromEntries(

@@ -190,6 +190,10 @@ describe("central MCP JSON import", () => {
   it.each([
     ['{"mcp":{"duplicate":{},"duplicat\\u0065":{}}}', "duplicate-key"],
     ['{"mcp":{"__proto__":{}}}', "duplicate-key"],
+    // Keys the duplicate scan does not read as string literals are refused by the parser itself.
+    ['{"mcp":{__proto__:{}}}', "syntax"],
+    ['{"mcp":{"remote":{type:"remote", type:"local"}}}', "syntax"],
+    ['{"mcp":{["remote"]:{}}}', "syntax"],
     ['{"mcp":{}, "mcpServers":{}}', "shape"],
     ['{"mcp":', "syntax"],
     ["{}", "empty"],
@@ -200,5 +204,66 @@ describe("central MCP JSON import", () => {
     ['{"mcp":{"remote":{"type":"remote","url":"https://example.test/mcp#part"}}}', "remote"],
   ] as const)("rejects unsafe or unsupported input %s", (document, issue) => {
     expect(prepareMcpSettingsImport(document, snapshot)).toMatchObject({ kind: "invalid", issue });
+  });
+
+  it.each([
+    "access_token",
+    "API_KEY",
+    "apikey",
+    "api-key",
+    "token",
+    "auth_token",
+    "client_secret",
+    "password",
+    "key",
+    "Token",
+    "%74oken",
+    "refresh_token",
+    "x-api-key",
+    "private_key",
+    "client-secret",
+    "sig",
+    "signature",
+    "authorization",
+    "bearer",
+  ])("refuses a remote address that carries the credential parameter %s", (parameter) => {
+    const url = `https://example.test/mcp?region=eu&${parameter}=synthetic-value`;
+    const document = JSON.stringify({ mcp: { remote: { ...remote, url } } });
+    expect(prepareMcpSettingsImport(document, snapshot)).toMatchObject({
+      kind: "invalid",
+      issue: "credentials",
+    });
+  });
+
+  it("keeps a remote address whose query carries no credential parameter", () => {
+    const url = "https://example.test/mcp?region=eu&keyboard=de&tokens_per_page=10&monkey=1";
+    const document = JSON.stringify({ mcp: { remote: { ...remote, url } } });
+    expect(prepareMcpSettingsImport(document, snapshot)).toMatchObject({ kind: "ready" });
+  });
+
+  it("reports credentials, not capacity, when the merged secret count exceeds its bound", () => {
+    const variables = Object.fromEntries(
+      Array.from({ length: 16 }, (_, index) => ["SYNTHETIC_" + String(index), "synthetic-value"]),
+    );
+    const servers = Object.fromEntries(
+      Array.from({ length: 5 }, (_, index) => [
+        "server" + String(index),
+        { type: "local", command: ["/opt/example/node"], environment: variables },
+      ]),
+    );
+    expect(prepareMcpSettingsImport(JSON.stringify({ mcp: servers }), snapshot)).toMatchObject({
+      kind: "invalid",
+      issue: "credentials",
+    });
+  });
+
+  it("still reports capacity when the server count exceeds its bound", () => {
+    const servers = Object.fromEntries(
+      Array.from({ length: 17 }, (_, index) => ["server" + String(index), remote]),
+    );
+    expect(prepareMcpSettingsImport(JSON.stringify({ mcp: servers }), snapshot)).toMatchObject({
+      kind: "invalid",
+      issue: "capacity",
+    });
   });
 });

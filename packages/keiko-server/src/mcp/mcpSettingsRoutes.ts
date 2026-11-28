@@ -14,6 +14,7 @@ import { prepareMcpSettingsImport } from "./mcpSettingsImport.js";
 import {
   MCP_SETTINGS_IMPORT_MAX_BYTES,
   parseMcpSettingsUpdate,
+  type McpSettingsImportPreviewServer,
   type McpSettingsImportResponse,
   type McpSettingsUpdate,
   type McpServerDefinition,
@@ -162,6 +163,19 @@ export async function handleImportMcpSettings(
   return importSettings(deps, store, request, correlationId);
 }
 
+function importPreviewServer({
+  name,
+  transport,
+}: McpServerDefinition): McpSettingsImportPreviewServer {
+  if (transport.kind === "local") return { name, kind: "local", program: transport.command[0] };
+  return {
+    name,
+    kind: "remote",
+    origin: new URL(transport.url).origin,
+    ...(transport.network === undefined ? {} : { network: transport.network }),
+  };
+}
+
 function importSettings(
   deps: SettingsDeps,
   store: McpSettingsStore,
@@ -178,18 +192,26 @@ function importSettings(
     Buffer.byteLength(request.text, "utf8") > MCP_SETTINGS_IMPORT_MAX_BYTES
       ? ({ kind: "invalid", issue: "size" } as const)
       : prepareMcpSettingsImport(request.text, current);
-  if (prepared.kind === "invalid") {
-    recordMcpSettingsImport(deps.activityLog, correlationId, current, intent, "import-invalid");
-    return settingsResponse(prepared);
-  }
+  const refuse = (
+    refusal: Extract<McpSettingsImportResponse, { kind: "invalid" }>,
+  ): RouteResult => {
+    recordMcpSettingsImport(
+      deps.activityLog,
+      correlationId,
+      current,
+      intent,
+      "import-invalid",
+      0,
+      refusal.issue,
+    );
+    return settingsResponse(refusal);
+  };
+  if (prepared.kind === "invalid") return refuse(prepared);
   const { update } = prepared;
-  if (!mcpSettingsFitStorage(update.servers)) {
-    recordMcpSettingsImport(deps.activityLog, correlationId, current, intent, "import-invalid");
-    return settingsResponse({ kind: "invalid", issue: "size" });
-  }
+  if (!mcpSettingsFitStorage(update.servers)) return refuse({ kind: "invalid", issue: "size" });
   const servers = update.servers
     .slice(current.servers.length)
-    .map(({ name, transport }) => ({ name, kind: transport.kind }));
+    .map((server) => importPreviewServer(server));
   recordMcpSettingsImport(
     deps.activityLog,
     correlationId,

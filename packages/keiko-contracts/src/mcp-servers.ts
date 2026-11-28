@@ -17,6 +17,8 @@ import { isLocalAbsolutePath } from "./text-safety.js";
 export const MCP_SERVER_REGISTRY_SCHEMA_VERSION = 1;
 export const MCP_SERVER_MAX = 16;
 export const MCP_SERVER_TOOL_MAX = 64;
+/** Credential inputs one saved Settings update may carry. */
+export const MCP_SETTINGS_SECRET_MAX = 64;
 const MCP_SERVER_NAME = /^[a-z][a-z0-9_-]{0,63}$/u;
 const MCP_TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/u;
 const MCP_NATIVE_TOOL_ACTION = /^[a-z][a-z0-9_-]{0,63}_[A-Za-z0-9_-]{1,128}$/u;
@@ -714,7 +716,12 @@ export function parseMcpSettingsUpdate(value: unknown): McpSettingsUpdate | unde
   if (!settingsUpdateHeader(body)) return undefined;
   const registry = parseMcpServerRegistry({ schemaVersion: 1, servers: body.servers });
   const secrets = body.secrets === undefined ? {} : record(body.secrets);
-  if (!registry.ok || secrets === undefined || Object.keys(secrets).length > 64) return undefined;
+  if (
+    !registry.ok ||
+    secrets === undefined ||
+    Object.keys(secrets).length > MCP_SETTINGS_SECRET_MAX
+  )
+    return undefined;
   const admitted = settingsSecrets(secrets, registry.servers);
   if (admitted === undefined) return undefined;
   const files = settingsEnvironmentFiles(body.environmentFiles, registry.servers);
@@ -809,11 +816,20 @@ export type McpSettingsImportIssue =
   | "remote"
   | "credentials"
   | "size";
+/** What an import will save, without any secret: no argument, header, query or environment value. */
+export type McpSettingsImportPreviewServer =
+  | { readonly name: string; readonly kind: "local"; readonly program: string }
+  | {
+      readonly name: string;
+      readonly kind: "remote";
+      readonly origin: string;
+      readonly network?: "private";
+    };
 export type McpSettingsImportResponse =
   | { readonly kind: "invalid"; readonly issue: McpSettingsImportIssue; readonly entry?: number }
   | {
       readonly kind: "preview";
       readonly revision: string;
-      readonly servers: readonly { readonly name: string; readonly kind: "local" | "remote" }[];
+      readonly servers: readonly McpSettingsImportPreviewServer[];
     }
   | { readonly kind: "saved"; readonly snapshot: McpSettingsSnapshot };

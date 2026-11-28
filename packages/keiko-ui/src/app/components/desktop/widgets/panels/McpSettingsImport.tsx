@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   MCP_SETTINGS_IMPORT_MAX_BYTES,
   type McpSettingsImportIssue,
+  type McpSettingsImportPreviewServer,
   type McpSettingsImportResponse,
   type McpSettingsSnapshot,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
@@ -83,7 +84,20 @@ async function readImportFile(
   }
 }
 
-function useImportDraft({ path, perform, onSaved }: ImportProps): {
+function settleReview(
+  result: Preview | Invalid | { readonly kind: "conflict" },
+  setPreview: (value: Preview | undefined) => void,
+  setIssue: (value: Issue) => void,
+): void {
+  if (result.kind === "preview") {
+    setPreview(result);
+    return;
+  }
+  setPreview(undefined);
+  setIssue(result);
+}
+
+function useImportDraft({ path, busy, perform, onSaved }: ImportProps): {
   text: string;
   preview: Preview | undefined;
   issue: Issue | undefined;
@@ -118,18 +132,16 @@ function useImportDraft({ path, perform, onSaved }: ImportProps): {
   }
 
   function review(): void {
+    if (busy) return;
     setIssue(undefined);
     perform(async () => {
       const result = await requestImport(path, text, preview?.revision);
       if (result.kind === "saved") onSaved(result.snapshot, preview?.servers.length ?? 0);
-      else if (result.kind === "preview") setPreview(result);
-      else {
-        setPreview(undefined);
-        setIssue(result);
-      }
+      else settleReview(result, setPreview, setIssue);
     });
   }
   function edit(): void {
+    if (busy) return;
     setPreview(undefined);
   }
   return { text, preview, issue, putText, readFile, review, edit };
@@ -164,6 +176,18 @@ function ImportError({ issue, id }: { readonly issue: Issue; readonly id: string
   );
 }
 
+function PreviewTarget({ server }: { readonly server: McpSettingsImportPreviewServer }): ReactNode {
+  const t = useTranslate();
+  if (server.kind === "local")
+    return <span>{t("settings.mcp.importProgram", { program: server.program })}</span>;
+  return (
+    <>
+      <span>{t("settings.mcp.importOrigin", { origin: server.origin })}</span>
+      {server.network === "private" && <span>{t("settings.mcp.private")}</span>}
+    </>
+  );
+}
+
 function ImportPreview({ preview }: { readonly preview: Preview }): ReactNode {
   const t = useTranslate();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -175,14 +199,57 @@ function ImportPreview({ preview }: { readonly preview: Preview }): ReactNode {
       </h4>
       <p>{t("settings.mcp.importPaused")}</p>
       <ul>
-        {preview.servers.map(({ name, kind }) => (
-          <li key={name}>
-            <strong>{name}</strong>
-            <span>{t(kind === "local" ? "settings.mcp.local" : "settings.mcp.remote")}</span>
+        {preview.servers.map((server) => (
+          <li key={server.name}>
+            <strong>{server.name}</strong>
+            <span>{t(server.kind === "local" ? "settings.mcp.local" : "settings.mcp.remote")}</span>
+            <PreviewTarget server={server} />
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+function ImportActions({
+  draft,
+  busy,
+  onCancel,
+}: {
+  readonly draft: ReturnType<typeof useImportDraft>;
+  readonly busy: boolean;
+  readonly onCancel: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <div className={styles.cmpActions}>
+      <button
+        className={styles.cmpPrimary}
+        type="submit"
+        // aria-disabled keeps keyboard focus on the button while the request runs.
+        aria-disabled={busy}
+        disabled={
+          draft.text.trim() === "" ||
+          (draft.issue?.kind === "invalid" && draft.issue.issue === "size")
+        }
+      >
+        {t(draft.preview === undefined ? "settings.mcp.importCheck" : "settings.mcp.importSave")}
+      </button>
+      {draft.preview !== undefined && (
+        <button type="button" aria-disabled={busy} onClick={draft.edit}>
+          {t("settings.mcp.importEdit")}
+        </button>
+      )}
+      <button
+        type="button"
+        aria-disabled={busy}
+        onClick={() => {
+          if (!busy) onCancel();
+        }}
+      >
+        {t("settings.mcp.cancel")}
+      </button>
+    </div>
   );
 }
 
@@ -198,35 +265,14 @@ export function McpSettingsImport(props: ImportProps): ReactNode {
         draft.review();
       }}
     >
-      <fieldset disabled={props.busy} className={styles.cmpForm}>
+      <fieldset className={styles.cmpForm}>
         <legend>{t("settings.mcp.importTitle")}</legend>
         {draft.preview === undefined ? (
-          <ImportEditor draft={draft} id={id} />
+          <ImportEditor draft={draft} id={id} busy={props.busy} />
         ) : (
           <ImportPreview preview={draft.preview} />
         )}
-        <div className={styles.cmpActions}>
-          <button
-            className={styles.cmpPrimary}
-            type="submit"
-            disabled={
-              draft.text.trim() === "" ||
-              (draft.issue?.kind === "invalid" && draft.issue.issue === "size")
-            }
-          >
-            {t(
-              draft.preview === undefined ? "settings.mcp.importCheck" : "settings.mcp.importSave",
-            )}
-          </button>
-          {draft.preview !== undefined && (
-            <button type="button" onClick={draft.edit}>
-              {t("settings.mcp.importEdit")}
-            </button>
-          )}
-          <button type="button" onClick={props.onCancel}>
-            {t("settings.mcp.cancel")}
-          </button>
-        </div>
+        <ImportActions draft={draft} busy={props.busy} onCancel={props.onCancel} />
       </fieldset>
     </form>
   );
@@ -235,15 +281,17 @@ export function McpSettingsImport(props: ImportProps): ReactNode {
 function ImportEditor({
   draft,
   id,
+  busy,
 }: {
   readonly draft: ReturnType<typeof useImportDraft>;
   readonly id: string;
+  readonly busy: boolean;
 }): ReactNode {
   const t = useTranslate();
   return (
     <>
       <p id={`${id}-help`}>{t("settings.mcp.importHelp")}</p>
-      <ImportTextInput {...draft} id={id} />
+      <ImportTextInput {...draft} id={id} busy={busy} />
       {draft.issue !== undefined && <ImportError issue={draft.issue} id={`${id}-issue`} />}
     </>
   );
@@ -255,11 +303,19 @@ function ImportTextInput({
   issue,
   putText,
   readFile,
-}: ReturnType<typeof useImportDraft> & { readonly id: string }): ReactNode {
+  busy,
+}: ReturnType<typeof useImportDraft> & {
+  readonly id: string;
+  readonly busy: boolean;
+}): ReactNode {
   const t = useTranslate();
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => input.current?.focus(), []);
   const invalidFile = issue?.kind === "file" || issue?.kind === "fileSize";
+  const insertExample = (): void => {
+    putText(EXAMPLE);
+    input.current?.focus();
+  };
   return (
     <div className={styles.cmpInputStack}>
       <label htmlFor={id} title={t("settings.mcp.importHelp")}>
@@ -270,6 +326,7 @@ function ImportTextInput({
         id={id}
         ref={input}
         rows={8}
+        readOnly={busy}
         spellCheck={false}
         autoComplete="off"
         aria-invalid={issue?.kind === "invalid"}
@@ -280,30 +337,43 @@ function ImportTextInput({
         onChange={(event) => putText(event.target.value)}
       />
       <div className={styles.cmpImportInputs}>
-        <ImportFile id={id} invalid={invalidFile} readFile={readFile} />
-        {text === "" && (
-          <button
-            type="button"
-            onClick={() => {
-              putText(EXAMPLE);
-              input.current?.focus();
-            }}
-          >
-            {t("settings.mcp.importExample")}
-          </button>
-        )}
+        <ImportFile id={id} invalid={invalidFile} busy={busy} readFile={readFile} />
+        {text === "" && <ImportExample busy={busy} insert={insertExample} />}
       </div>
     </div>
+  );
+}
+
+function ImportExample({
+  busy,
+  insert,
+}: {
+  readonly busy: boolean;
+  readonly insert: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <button
+      type="button"
+      aria-disabled={busy}
+      onClick={() => {
+        if (!busy) insert();
+      }}
+    >
+      {t("settings.mcp.importExample")}
+    </button>
   );
 }
 
 function ImportFile({
   id,
   invalid,
+  busy,
   readFile,
 }: {
   readonly id: string;
   readonly invalid: boolean;
+  readonly busy: boolean;
   readonly readFile: (input: HTMLInputElement) => void;
 }): ReactNode {
   const t = useTranslate();
@@ -313,6 +383,7 @@ function ImportFile({
         {t("settings.mcp.importFile")}
         <input
           type="file"
+          disabled={busy}
           accept=".json,.jsonc,application/json"
           aria-describedby={invalid ? `${id}-file-help ${id}-issue` : `${id}-file-help`}
           aria-invalid={invalid}

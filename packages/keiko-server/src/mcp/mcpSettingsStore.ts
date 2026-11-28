@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type {
   McpServerDefinition,
+  McpSettingsImportIssue,
   McpSettingsSnapshot,
   McpSettingsUpdate,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
@@ -50,6 +51,26 @@ const UPDATED = defineActivityLogOperation({
       values: ["preview", "save"],
     },
     importCount: { type: "integer", dataClass: "count", required: false },
+    importIssue: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "syntax",
+        "duplicate-key",
+        "shape",
+        "empty",
+        "capacity",
+        "name",
+        "duplicate",
+        "type",
+        "options",
+        "local",
+        "remote",
+        "credentials",
+        "size",
+      ],
+    },
     registrySha256: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
     credentialContext: {
       type: "string",
@@ -101,7 +122,11 @@ function recordMcpSettingsUpdate(
   state: McpSettingsSnapshot,
   secretCount: number,
   credentialContext?: "persistent" | "process-scoped",
-  imported?: { readonly importIntent: "preview" | "save"; readonly importCount: number },
+  imported?: {
+    readonly importIntent: "preview" | "save";
+    readonly importCount: number;
+    readonly importIssue?: McpSettingsImportIssue;
+  },
 ): void {
   log?.write(
     activityLogEvent(
@@ -127,10 +152,12 @@ export function recordMcpSettingsImport(
   importIntent: "preview" | "save",
   outcome: "import-ready" | "import-invalid" | "conflict",
   importCount = 0,
+  importIssue?: McpSettingsImportIssue,
 ): void {
   recordMcpSettingsUpdate(log, correlationId, outcome, state, 0, undefined, {
     importIntent,
     importCount,
+    ...(importIssue === undefined ? {} : { importIssue }),
   });
 }
 

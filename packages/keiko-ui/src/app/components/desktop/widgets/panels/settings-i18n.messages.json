@@ -1775,6 +1775,14 @@
     "en": "The configuration is too large. Choose a file up to 64 KB or import a smaller group of servers.",
     "de": "Die Konfiguration ist zu groß. Wähle eine Datei bis 64 KB oder importiere eine kleinere Gruppe von Servern."
   },
+  "settings.mcp.importProgram": {
+    "en": "Starts program {program}",
+    "de": "Startet das Programm {program}"
+  },
+  "settings.mcp.importOrigin": {
+    "en": "Connects to {origin}",
+    "de": "Verbindet mit {origin}"
+  },
   "settings.mcp.importEntry": {
     "en": "Server {entry} · {problem}",
     "de": "Server {entry} · {problem}"

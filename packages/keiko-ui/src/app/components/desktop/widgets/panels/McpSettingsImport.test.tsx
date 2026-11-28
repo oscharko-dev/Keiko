@@ -18,7 +18,11 @@ const api = vi.mocked(bffFetchJson);
 const revision = "a".repeat(64);
 const empty: McpSettingsSnapshot = { revision, servers: [] };
 const text = '{"mcp":{"fixture":{"type":"remote","url":"https://example.test/mcp"}}}';
-const preview = { kind: "preview", revision, servers: [{ name: "fixture", kind: "remote" }] };
+const preview = {
+  kind: "preview",
+  revision,
+  servers: [{ name: "fixture", kind: "remote", origin: "https://example.test" }],
+};
 const saved: McpSettingsSnapshot = {
   revision: "b".repeat(64),
   servers: [
@@ -91,7 +95,10 @@ it("retains the draft and requires a new preview after a conflict", async () => 
   expect(await screen.findByRole("alert")).toHaveTextContent("changed since the review");
   const editor = screen.getByRole("textbox", { name: "JSON configuration" });
   expect(editor).toHaveValue(text);
-  expect(editor).toHaveFocus();
+  // The returned editor takes focus in its mount effect, which can land after the alert renders.
+  await waitFor(() => {
+    expect(editor).toHaveFocus();
+  });
   expect(screen.queryByRole("button", { name: "Add servers" })).toBeNull();
   expect(screen.getByRole("button", { name: "Review servers" })).toBeEnabled();
 });
@@ -159,4 +166,48 @@ it("checks the UTF-8 byte limit without truncating a paste", async () => {
   expect(json).toHaveValue(tooLarge);
   expect(screen.getByRole("button", { name: "Review servers" })).toBeDisabled();
   expect(api).toHaveBeenCalledTimes(1);
+});
+
+it("shows the program, the origin and the private-network flag of each server before saving", async () => {
+  api.mockResolvedValueOnce({
+    kind: "preview",
+    revision,
+    servers: [
+      { name: "lan", kind: "remote", origin: "https://10.0.0.5:8443", network: "private" },
+      { name: "tool", kind: "local", program: "/opt/example/node" },
+    ],
+  });
+  const json = await openImport();
+  fireEvent.change(json, { target: { value: text } });
+  review();
+  const heading = await screen.findByRole("heading", { name: "Servers to add" });
+  const list = within(heading.closest("section") as HTMLElement).getByRole("list");
+  expect(list).toHaveTextContent("Connects to https://10.0.0.5:8443");
+  expect(list).toHaveTextContent("Server on a private network");
+  expect(list).toHaveTextContent("Starts program /opt/example/node");
+});
+
+it("keeps keyboard focus on the clicked button while the request runs", async () => {
+  let release: (value: unknown) => void = () => undefined;
+  api.mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = resolve;
+    }),
+  );
+  const json = await openImport();
+  fireEvent.change(json, { target: { value: text } });
+  const button = screen.getByRole("button", { name: "Review servers" });
+  button.focus();
+  fireEvent.click(button);
+  await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "true"));
+  expect(button).toHaveFocus();
+  expect(screen.getByRole("region", { name: "MCP servers" })).toHaveAttribute("aria-busy", "true");
+  fireEvent.click(button);
+  expect(api).toHaveBeenCalledTimes(2);
+  release(preview);
+  await screen.findByRole("heading", { name: "Servers to add" });
+  expect(screen.getByRole("button", { name: "Add servers" })).toHaveAttribute(
+    "aria-disabled",
+    "false",
+  );
 });

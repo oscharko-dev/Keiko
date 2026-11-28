@@ -3,10 +3,12 @@ import ts from "typescript";
 import {
   MCP_SECRET_ENVIRONMENT_PREFIX,
   MCP_SERVER_MAX,
+  MCP_SETTINGS_SECRET_MAX,
   isMcpServerName,
   isMcpRemoteAddress,
   parseMcpSettingsUpdate,
   type McpRemoteSecretHeader,
+  type McpServerDefinition,
   type McpSettingsImportIssue,
   type McpSettingsSnapshot,
   type McpSettingsUpdate,
@@ -102,7 +104,7 @@ function resemblesServer(value: unknown): boolean {
 }
 
 function importEntries(value: unknown): readonly ImportEntry[] | undefined {
-  if (Array.isArray(value)) return value.map(namedEntry);
+  if (Array.isArray(value)) return value.map((entry) => namedEntry(entry));
   const object = fields(value);
   if (object === undefined) return undefined;
   if (typeof object.name === "string") return [namedEntry(object)];
@@ -198,10 +200,42 @@ function importedHeaders(
   return resolveMcpSecretHeaders(normalized, values).ok ? normalized : undefined;
 }
 
+// A credential in the address would be stored and shown as plain configuration: it belongs in a
+// sealed header. Names compare case-insensitively with "-" and "_" treated alike; fail closed on
+// any name that is, or ends like, a credential.
+const QUERY_CREDENTIAL_NAMES: ReadonlySet<string> = new Set([
+  "apikey",
+  "auth",
+  "authorization",
+  "bearer",
+  "credential",
+  "credentials",
+  "key",
+  "passwd",
+  "password",
+  "secret",
+  "sig",
+  "signature",
+  "token",
+]);
+const QUERY_CREDENTIAL_SUFFIXES = ["_key", "_password", "_secret", "_token"] as const;
+
+function isQueryCredentialName(raw: string): boolean {
+  const name = raw.toLowerCase().replaceAll("-", "_");
+  return (
+    QUERY_CREDENTIAL_NAMES.has(name) ||
+    QUERY_CREDENTIAL_SUFFIXES.some((suffix) => name.endsWith(suffix))
+  );
+}
+
+function carriesQueryCredential(url: string): boolean {
+  return [...new URL(url).searchParams.keys()].some((name) => isQueryCredentialName(name));
+}
+
 function importRemote(entry: Fields, name: string, secrets: Secrets): TransportInput | Invalid {
   const { url, headers, oauth, network, protocol } = entry;
   if (!isMcpRemoteAddress(url)) return invalid("remote");
-  if (new URL(url).searchParams.has("access_token")) return invalid("credentials");
+  if (carriesQueryCredential(url)) return invalid("credentials");
   const secretHeaders = headers === undefined ? {} : importedHeaders(headers, name, secrets);
   if (secretHeaders === undefined) return invalid("credentials");
   return {
@@ -304,6 +338,18 @@ export function prepareMcpSettingsImport(text: string, current: McpSettingsSnaps
     servers.push(...candidate.update.servers);
     Object.assign(secrets, candidate.update.secrets);
   }
-  const update = parseMcpSettingsUpdate({ expectedRevision: current.revision, servers, secrets });
-  return update === undefined ? invalid("capacity") : { kind: "ready", update };
+  return merged({ expectedRevision: current.revision, servers, secrets });
+}
+
+function merged(input: {
+  readonly expectedRevision: string;
+  readonly servers: readonly McpServerDefinition[];
+  readonly secrets: Secrets;
+}): Prepared {
+  const update = parseMcpSettingsUpdate(input);
+  if (update !== undefined) return { kind: "ready", update };
+  // The server count was admitted above; the remaining bound is the merged credential count.
+  return invalid(
+    Object.keys(input.secrets).length > MCP_SETTINGS_SECRET_MAX ? "credentials" : "capacity",
+  );
 }
