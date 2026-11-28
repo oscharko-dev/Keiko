@@ -40,7 +40,7 @@ vi.mock("@oscharko-dev/keiko-security/windows-local-volume", async (importOrigin
   };
 });
 
-import { runPortableCli } from "./portable.js";
+import { runPortableCli, type PortableSetupDeps } from "./portable.js";
 import {
   INSTALL_LAYOUT_CORRELATION_ID_ENV,
   INSTALL_LAYOUT_OVERRIDES_ENV,
@@ -3264,6 +3264,8 @@ describe("runPortableCli", () => {
       {
         homedir: () => home,
         securityLogSinkFactory: () => ({ write: (event): void => void logged.push(event) }),
+        // The upgrade's failure line reads the injected policy state like every other failed start.
+        smartAppControlStateFn: () => "on",
         lifecycleFn: (command) => {
           events.push(command);
           return Promise.resolve(0);
@@ -3279,7 +3281,11 @@ describe("runPortableCli", () => {
     expect(
       logged.filter((event) => event.op === "portable.launch.failed").map((e) => e.extra),
     ).toEqual([
-      expect.objectContaining({ reason: "upgrade-failed", launcherBox: "not-requested" }),
+      expect.objectContaining({
+        reason: "upgrade-failed",
+        launcherBox: "not-requested",
+        smartAppControl: "on",
+      }),
     ]);
     expect(events).toEqual(["stop", "start"]);
     expect(packageVersionAt(managedRoot, target)).toBe("0.2.11");
@@ -3349,10 +3355,13 @@ describe("runPortableCli", () => {
         recordFailure?: ((reason: LaunchFailureReason) => void) | undefined;
       }) => number | Promise<number>,
       launcherEnv: Record<string, string>,
+      overrides: Pick<PortableSetupDeps, "smartAppControlStateFn" | "securityLogSinkFactory"> = {},
+      errorOutput?: (text: string) => void,
     ): Promise<{
       readonly code: number;
       readonly logged: SecurityLogEvent[];
       readonly spawned: string[];
+      readonly err: string;
     }> {
       const root = tempRoot();
       const home = join(root, "home");
@@ -3373,9 +3382,10 @@ describe("runPortableCli", () => {
       );
       const logged: SecurityLogEvent[] = [];
       const spawned: string[] = [];
+      const output = capture();
       const code = await runPortableCli(
         portableLaunchArgs(target, managedRoot, managedRoot, stateDir),
-        capture().io,
+        { ...output.io, err: errorOutput ?? output.io.err },
         env,
         {
           homedir: () => home,
@@ -3387,9 +3397,10 @@ describe("runPortableCli", () => {
           },
           notifyFailureFn: () => undefined,
           lifecycleFn: (_command, _args, _io, _env, deps) => Promise.resolve(reasonFor(deps)),
+          ...overrides,
         },
       );
-      return { code, logged, spawned };
+      return { code, logged, spawned, err: output.err() };
     }
 
     // The launcher names its note inside the temporary directory and the CLI honors only that folder.
@@ -3405,6 +3416,43 @@ describe("runPortableCli", () => {
       notes.push(note);
       return note;
     }
+
+    it.each([
+      { state: "on", noteText: "process-exited\nsmart-app-control=on", hint: true },
+      { state: "off", noteText: "process-exited", hint: false },
+      { state: "unknown", noteText: "process-exited", hint: false },
+    ] as const)(
+      "preserves the launch reason and $state SAC context without a console",
+      async ({ state, noteText, hint }) => {
+        const note = uniqueNote();
+        const result = await installedLaunch(
+          (deps) => {
+            deps.recordFailure?.("process-exited");
+            return 1;
+          },
+          { KEIKO_PORTABLE_UI_LAUNCH: "1", KEIKO_PORTABLE_FAILURE_NOTE: note },
+          { smartAppControlStateFn: () => state },
+        );
+        expect(result.code).toBe(1);
+        expect(result.spawned).toEqual([]);
+        expect(readFileSync(note, "utf8")).toBe(noteText);
+        expect(
+          result.logged
+            .filter((event) => event.op === "portable.launch.failed")
+            .map((event) => [
+              event.extra?.reason,
+              event.extra?.smartAppControl,
+              event.extra?.launcherBox,
+            ]),
+        ).toEqual([["process-exited", state, "written"]]);
+        if (hint) {
+          expect(result.err).toContain("Windows Smart App Control is on");
+          expect(result.err).toContain(
+            "https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md#smart-app-control",
+          );
+        } else expect(result.err).not.toContain("Smart App Control");
+      },
+    );
 
     it("leaves the reason in the launcher's note and one log line, and starts no process", async () => {
       const note = uniqueNote();
@@ -3426,8 +3474,41 @@ describe("runPortableCli", () => {
         errorKind: "conflict",
         extra: { reason: "port-in-use", launcherBox: "written" },
       });
+
       // the CLI starts no helper process for the box: the launcher shows it
       expect(spawned).toEqual([]);
+    });
+
+    it("retains canonical failure evidence when the optional SAC console hint cannot be written", async () => {
+      const note = uniqueNote();
+      const logged: SecurityLogEvent[] = [];
+      await expect(
+        installedLaunch(
+          (deps) => {
+            deps.recordFailure?.("port-in-use");
+            return 1;
+          },
+          { KEIKO_PORTABLE_UI_LAUNCH: "1", KEIKO_PORTABLE_FAILURE_NOTE: note },
+          {
+            smartAppControlStateFn: () => "on",
+            securityLogSinkFactory: () => ({ write: (event): void => void logged.push(event) }),
+          },
+          () => {
+            throw new Error("console output unavailable");
+          },
+        ),
+      ).rejects.toThrow("console output unavailable");
+      expect(existsSync(note)).toBe(true);
+      expect(readFileSync(note, "utf8")).toBe("port-in-use\nsmart-app-control=on");
+      expect(
+        logged
+          .filter((event) => event.op === "portable.launch.failed")
+          .map((event) => [
+            event.extra?.reason,
+            event.extra?.smartAppControl,
+            event.extra?.launcherBox,
+          ]),
+      ).toEqual([["port-in-use", "on", "written"]]);
     });
 
     // The reasons the launcher has its own text for (keiko-portable-launcher.c, the token table; the

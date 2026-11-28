@@ -35041,6 +35041,18 @@
               "required": true
             },
             {
+              "name": "blankChangedLines",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "blankLineDraftRejected",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "bodyBulletCount",
               "type": "integer",
               "dataClass": "count",
@@ -35095,6 +35107,18 @@
               "required": false
             },
             {
+              "name": "mixedBlankChangeFiles",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "nonBlankChangedLines",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "normalizationChanged",
               "type": "boolean",
               "dataClass": "closed-enum",
@@ -35132,6 +35156,12 @@
             },
             {
               "name": "reused",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "structuredOutputUnavailable",
               "type": "boolean",
               "dataClass": "closed-enum",
               "required": false
@@ -35192,6 +35222,18 @@
               "required": false
             },
             {
+              "name": "blankChangedLines",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "blankLineDraftRejected",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "bodyBulletCount",
               "type": "integer",
               "dataClass": "count",
@@ -35246,6 +35288,18 @@
               "required": false
             },
             {
+              "name": "mixedBlankChangeFiles",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "nonBlankChangedLines",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "normalizationChanged",
               "type": "boolean",
               "dataClass": "closed-enum",
@@ -35291,6 +35345,12 @@
               "name": "stagedFileCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "structuredOutputUnavailable",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -43556,6 +43616,24 @@
               "required": false
             },
             {
+              "name": "importCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "importIntent",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "importIssue",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -45449,6 +45527,12 @@
             },
             {
               "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "smartAppControl",
               "type": "string",
               "dataClass": "closed-enum",
               "required": true

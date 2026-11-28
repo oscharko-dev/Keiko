@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "724b1c66e6885884af16218c686a705324ce6e197b0d604e8c7305685cd97658",
+    "catalogDigest": "1ed01c4721b947991c61e241cfa6d0d9c34587b097bc6752a1ad5acc47f17b64",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -30847,7 +30847,10 @@
               "GIT_DELIVERY_COMMIT_DRAFT_CANCELLED",
               "GIT_DELIVERY_COMMIT_DRAFT_MODEL_UNAVAILABLE",
               "GIT_DELIVERY_COMMIT_DRAFT_NO_CHANGES",
+              "GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED",
+              "GIT_DELIVERY_COMMIT_DRAFT_REPOSITORY_ROOT_REQUIRED",
               "GIT_DELIVERY_COMMIT_UNKNOWN_PROJECT",
+              "GIT_DELIVERY_COMMIT_WORKSPACE_AUTHORITY_REVOKED",
               "GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE"
             ]
           },
@@ -30872,6 +30875,31 @@
             "required": false
           },
           "diffCompacted": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
+          "blankChangedLines": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "nonBlankChangedLines": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "mixedBlankChangeFiles": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "blankLineDraftRejected": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
+          "structuredOutputUnavailable": {
             "type": "boolean",
             "dataClass": "closed-enum",
             "required": false
@@ -30956,8 +30984,8 @@
         "failureClasses": ["git-commit-draft"],
         "proofIds": ["git.commit.draft.attempt.completed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:257",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/commitRoutes.ts:1147"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:269",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/commitRoutes.ts:1275"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -31014,7 +31042,10 @@
               "GIT_DELIVERY_COMMIT_DRAFT_CANCELLED",
               "GIT_DELIVERY_COMMIT_DRAFT_MODEL_UNAVAILABLE",
               "GIT_DELIVERY_COMMIT_DRAFT_NO_CHANGES",
+              "GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED",
+              "GIT_DELIVERY_COMMIT_DRAFT_REPOSITORY_ROOT_REQUIRED",
               "GIT_DELIVERY_COMMIT_UNKNOWN_PROJECT",
+              "GIT_DELIVERY_COMMIT_WORKSPACE_AUTHORITY_REVOKED",
               "GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE"
             ]
           },
@@ -31039,6 +31070,31 @@
             "required": false
           },
           "diffCompacted": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
+          "blankChangedLines": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "nonBlankChangedLines": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "mixedBlankChangeFiles": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "blankLineDraftRejected": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
+          "structuredOutputUnavailable": {
             "type": "boolean",
             "dataClass": "closed-enum",
             "required": false
@@ -31118,8 +31174,8 @@
         "failureClasses": ["git-commit-draft"],
         "proofIds": ["git.commit.draft.completed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:232",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/commitRoutes.ts:1175"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:244",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/commitRoutes.ts:1303"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -31172,8 +31228,8 @@
         "failureClasses": ["git-commit-preview"],
         "proofIds": ["git.commit.preview.completed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:136",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/commitRoutes.ts:435"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:145",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/commitRoutes.ts:457"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -31572,7 +31628,7 @@
         "proofIds": ["git.delivery.dispatch.no-spawn.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:122",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:801"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:804"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -31790,7 +31846,7 @@
         "proofIds": ["git.delivery.mutation.completed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:183",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:1512"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:1517"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -31870,7 +31926,7 @@
         "proofIds": ["git.delivery.mutation.failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:340",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:1595"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:1600"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -32388,7 +32444,7 @@
         "proofIds": ["git.delivery.push.upstream-tracking-failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:145",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:826"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:829"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -41439,7 +41495,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["applied", "conflict", "reconciled"]
+            "values": ["applied", "conflict", "reconciled", "import-ready", "import-invalid"]
           },
           "serverCount": {
             "type": "integer",
@@ -41450,6 +41506,37 @@
             "type": "integer",
             "dataClass": "count",
             "required": true
+          },
+          "importIntent": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["preview", "save"]
+          },
+          "importCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "importIssue": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "syntax",
+              "duplicate-key",
+              "shape",
+              "empty",
+              "capacity",
+              "name",
+              "duplicate",
+              "type",
+              "options",
+              "local",
+              "remote",
+              "credentials",
+              "size"
+            ]
           },
           "registrySha256": {
             "type": "string",
@@ -41476,8 +41563,8 @@
         "failureClasses": ["mcp-registry"],
         "proofIds": ["mcp.settings.updated.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:26",
-        "emitterSites": ["packages/keiko-server/src/mcp/mcpSettingsStore.ts:95"]
+        "registrationSite": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:31",
+        "emitterSites": ["packages/keiko-server/src/mcp/mcpSettingsStore.ts:132"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -42733,6 +42820,12 @@
             "dataClass": "closed-enum",
             "required": true,
             "values": ["written", "not-requested", "failed"]
+          },
+          "smartAppControl": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["on", "evaluation", "off", "unknown", "not-windows"]
           }
         },
         "causal": "none",
@@ -42741,8 +42834,8 @@
         "failureClasses": ["portable-launch-failure"],
         "proofIds": ["portable.launch.failed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/portable-launch-failure.ts:17",
-        "emitterSites": ["packages/keiko-cli/src/portable-launch-failure.ts:90"]
+        "registrationSite": "packages/keiko-cli/src/portable-launch-failure.ts:18",
+        "emitterSites": ["packages/keiko-cli/src/portable-launch-failure.ts:101"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -102718,6 +102811,18 @@
                   "required": true
                 },
                 {
+                  "name": "blankChangedLines",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "blankLineDraftRejected",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "bodyBulletCount",
                   "type": "integer",
                   "dataClass": "count",
@@ -102772,6 +102877,18 @@
                   "required": false
                 },
                 {
+                  "name": "mixedBlankChangeFiles",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "nonBlankChangedLines",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
                   "name": "normalizationChanged",
                   "type": "boolean",
                   "dataClass": "closed-enum",
@@ -102809,6 +102926,12 @@
                 },
                 {
                   "name": "reused",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "structuredOutputUnavailable",
                   "type": "boolean",
                   "dataClass": "closed-enum",
                   "required": false
@@ -102869,6 +102992,18 @@
                   "required": false
                 },
                 {
+                  "name": "blankChangedLines",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "blankLineDraftRejected",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "bodyBulletCount",
                   "type": "integer",
                   "dataClass": "count",
@@ -102923,6 +103058,18 @@
                   "required": false
                 },
                 {
+                  "name": "mixedBlankChangeFiles",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "nonBlankChangedLines",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
                   "name": "normalizationChanged",
                   "type": "boolean",
                   "dataClass": "closed-enum",
@@ -102968,6 +103115,12 @@
                   "name": "stagedFileCount",
                   "type": "integer",
                   "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "structuredOutputUnavailable",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
                   "required": false
                 },
                 {
@@ -111263,6 +111416,24 @@
                   "required": false
                 },
                 {
+                  "name": "importCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "importIntent",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "importIssue",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -113162,6 +113333,12 @@
                 },
                 {
                   "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "smartAppControl",
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
@@ -126142,7 +126319,7 @@
     {
       "op": "portable.launch.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/portable-launch-failure.ts:20",
+      "site": "packages/keiko-cli/src/portable-launch-failure.ts:21",
       "package": "keiko-cli"
     },
     {
@@ -131011,40 +131188,40 @@
     {
       "op": "git.commit.draft.attempt.completed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:260",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:272",
       "package": "keiko-server"
     },
     {
       "op": "git.commit.draft.completed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:235",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:247",
       "package": "keiko-server"
     },
     {
       "op": "git.commit.draft.model",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:512",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:534",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "git.commit.draft.worktree",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:498",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:520",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "git.commit.execute.conflict-scan",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:526",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:548",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "git.commit.execute.mutation",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:540",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:562",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131058,20 +131235,20 @@
     {
       "op": "git.commit.preview.branch-protection",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:470",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:492",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "git.commit.preview.completed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:139",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:148",
       "package": "keiko-server"
     },
     {
       "op": "git.commit.preview.worktree",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:484",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:506",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131108,7 +131285,7 @@
     {
       "op": "git.delivery.commit.approval.minted",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:1713",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:1877",
       "package": "keiko-server"
     },
     {
@@ -131120,7 +131297,7 @@
     {
       "op": "git.delivery.commit.approval.required",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:1567",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:1731",
       "package": "keiko-server"
     },
     {
@@ -131914,14 +132091,14 @@
     {
       "op": "mcp.connection",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcp/mcpAuthorization.ts:338",
+      "site": "packages/keiko-server/src/mcp/mcpAuthorization.ts:347",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "mcp.connection",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcp/mcpAuthorization.ts:395",
+      "site": "packages/keiko-server/src/mcp/mcpAuthorization.ts:404",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131935,7 +132112,7 @@
     {
       "op": "mcp.connection",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcp/mcpSettingsRoutes.ts:134",
+      "site": "packages/keiko-server/src/mcp/mcpSettingsRoutes.ts:281",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131973,9 +132150,16 @@
       "package": "keiko-server"
     },
     {
+      "op": "mcp.settings",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/mcp/mcpSettingsRoutes.ts:114",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
       "op": "mcp.settings.updated",
       "category": "security",
-      "site": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:29",
+      "site": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:34",
       "package": "keiko-server"
     },
     {
@@ -133852,6 +134036,7 @@
     "mcp.mutation-execution-failed",
     "mcp.oauth.issuer.checked",
     "mcp.registry.loaded",
+    "mcp.settings",
     "mcp.settings.updated",
     "memory-vault.log.sink-failed",
     "memory-vault.store.encryption-checkpoint-degraded",

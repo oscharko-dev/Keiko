@@ -963,3 +963,18 @@ and `npm run check:update-ui-evidence`, `npm run check:editor-release-evidence` 
 `npm run check:editor-bundle-size -- --require-static-export` passed there. Only the three producer
 records were kept; the fourteen committed captures, updater assertions and harness inputs retain
 their existing values.
+
+## Git staging counts and commit draft feedback — 2026-11-28
+
+Localized Git staging counts, the staging-in-progress hint and draft feedback changed the English
+and German optional message catalogs. The nine Chromium updater cases passed in 2.9 minutes on
+macOS arm64 with Node 26.13.1, including the real BFF outage case. The three producer records bind
+the updated catalogs. The fourteen committed updater captures retain their existing renderer.
+
+## Commit draft refusals and MCP import labels — 2026-11-28
+
+Localized commit draft refusals (protected staged file, no staged changes, no model, context
+window, validation, generic failure) and the MCP import preview labels changed the English and
+German optional message catalogs after the merge of `dev`. The updater cases passed in the Linux
+gate container (Chromium, Node 26.13.1), and the three producer records bind the updated catalogs.
+The fourteen committed updater captures retain their existing renderer.

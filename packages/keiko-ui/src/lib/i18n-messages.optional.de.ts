@@ -3528,6 +3528,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Änderungen bereitstellen, um einen Commit-Entwurf vorzubereiten.",
   "commitComposer.hint.enterSummary": "Geben Sie eine Commit-Zusammenfassung ein.",
   "commitComposer.hint.waitPreview": "Warten Sie auf die Commit-Richtlinienvorschau.",
+  "commitComposer.hint.waitStaging": "Warten Sie, bis das Staging abgeschlossen ist.",
   "commitComposer.hint.createBranchForProtected":
     "Erstellen Sie vor dem Committen einen Arbeitsbranch für diesen geschützten Branch.",
   "commitComposer.hint.resolvePolicy":
@@ -3569,10 +3570,33 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "commitComposer.draft.detail": "Prüfen oder bearbeiten Sie diese Nachricht vor dem Commit.",
   "commitComposer.draft.subject": "Betreff",
   "commitComposer.draft.body": "Textkörper",
+  "commitComposer.draft.stagedChanged":
+    "Die vorgemerkten Änderungen haben sich geändert. Erzeugen Sie einen Entwurf für die aktuelle Auswahl.",
+  "commitComposer.draft.editsKept":
+    "Ihre Eingaben wurden beibehalten. Der erzeugte Entwurf wurde verworfen.",
+  "commitComposer.draft.applied":
+    "Der Commit-Entwurf wurde in Zusammenfassung und Beschreibung eingefügt.",
+  "commitComposer.error.draftRepositoryRoot":
+    "Öffnen Sie das Hauptverzeichnis des Repositorys in Git, um einen Entwurf für alle vorgemerkten Änderungen zu erzeugen.",
+  "commitComposer.error.draftWorktreeUnavailable":
+    "Keiko konnte nicht alle vorgemerkten Änderungen für den Entwurf lesen. Sie können die Commit-Nachricht manuell eingeben.",
   "commitComposer.draft.generateHint":
     "Keiko liest den ausgewählten staged Diff erst, wenn Sie diesen Button klicken.",
   "commitComposer.draft.unavailable":
     "Diese Repository-Richtlinie benötigt Angaben, die Keiko nicht sicher entwerfen kann.",
+  "commitComposer.error.draftFailed": "Keiko konnte keinen Commit-Entwurf erzeugen.",
+  "commitComposer.error.draftPathDenied":
+    "Eine vorgemerkte Datei ist geschützt, deshalb sendet Keiko keine der vorgemerkten Änderungen an ein Modell. Entfernen Sie die geschützte Datei aus den vorgemerkten Änderungen oder schreiben Sie die Nachricht selbst.",
+  "commitComposer.error.draftNoChanges":
+    "Merken Sie mindestens eine Änderung vor, bevor Keiko eine Commit-Nachricht entwerfen soll.",
+  "commitComposer.error.draftModelUnavailable":
+    "Für einen Commit-Entwurf ist kein passendes Modell verfügbar. Aktivieren Sie ein Modell unter Einstellungen > Modelle oder schreiben Sie die Nachricht selbst.",
+  "commitComposer.error.draftContextTooLarge":
+    "Die ausgewählten Änderungen sind zu groß für das Kontextfenster dieses Modells. Wählen Sie ein Modell mit größerem Kontextfenster oder merken Sie weniger Änderungen vor.",
+  "commitComposer.error.draftInvalidOutput":
+    "Der Entwurf von Keiko hat die Prüfung nicht bestanden. Versuchen Sie es erneut oder schreiben Sie die Nachricht selbst.",
+  "commitComposer.error.draftAuthorityRevoked":
+    "Keiko hat keinen Zugriff mehr auf diesen Arbeitsbereich, deshalb wurde kein Entwurf erzeugt.",
   "commitComposer.error.draftTimedOut":
     "Das Gateway hat nicht rechtzeitig geantwortet; der Entwurf wurde nicht erstellt. Versuchen Sie es erneut oder schreiben Sie die Nachricht selbst.",
   "commitComposer.error.draftOutputExhausted":
@@ -6210,6 +6234,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "reviewWidget.confirmApplySingular": "Anwenden bestätigen ({count} Datei)",
   "reviewWidget.confirmApplyPlural": "Anwenden bestätigen ({count} Dateien)",
   "reviewWidget.unexpectedError": "Unerwarteter Fehler.",
+  "gitClientWindow.changes.countOne": "{count} Änderung",
+  "gitClientWindow.changes.countMany": "{count} Änderungen",
+  "gitClientWindow.changes.stagedCount": "{count} vorgemerkt",
   "gitClientWindow.changes.stagingScopeHint":
     "Dateien über die Kontrollkästchen auswählen. Keiko verwendet für den Commit-Entwurf nur bereitgestellte Dateien.",
   "gitClientWindow.connect.stagedDraftHint":

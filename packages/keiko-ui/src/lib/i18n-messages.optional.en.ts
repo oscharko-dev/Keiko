@@ -3348,6 +3348,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "commitComposer.hint.stageChanges": "Stage changes to prepare a commit draft.",
   "commitComposer.hint.enterSummary": "Enter a commit summary.",
   "commitComposer.hint.waitPreview": "Wait for commit policy preview.",
+  "commitComposer.hint.waitStaging": "Wait for staging to finish.",
   "commitComposer.hint.createBranchForProtected":
     "Create a working branch before committing to this protected branch.",
   "commitComposer.hint.resolvePolicy": "Resolve the commit-policy issues below to commit.",
@@ -3385,10 +3386,31 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "commitComposer.draft.detail": "Review or edit this message before committing.",
   "commitComposer.draft.subject": "Subject",
   "commitComposer.draft.body": "Body",
+  "commitComposer.draft.stagedChanged":
+    "The staged changes changed. Generate a draft for the current selection.",
+  "commitComposer.draft.editsKept": "Your edits were kept. The generated draft was discarded.",
+  "commitComposer.draft.applied": "Commit draft added to Summary and Description.",
+  "commitComposer.error.draftRepositoryRoot":
+    "Open the repository root in Git to generate a draft for all staged changes.",
+  "commitComposer.error.draftWorktreeUnavailable":
+    "Keiko could not read all staged changes for the draft. You can enter the message manually.",
   "commitComposer.draft.generateHint":
     "Keiko reads the selected staged diff only when you click this button.",
   "commitComposer.draft.unavailable":
     "This repository policy needs details that Keiko cannot safely draft.",
+  "commitComposer.error.draftFailed": "Keiko could not generate a commit draft.",
+  "commitComposer.error.draftPathDenied":
+    "A staged file is protected, so Keiko sends none of the staged changes to a model. Unstage the protected file, or write the message yourself.",
+  "commitComposer.error.draftNoChanges":
+    "Stage one or more changes before asking Keiko to draft a commit message.",
+  "commitComposer.error.draftModelUnavailable":
+    "No compatible model is available for a commit draft. Activate a model in Settings > Models, or write the message yourself.",
+  "commitComposer.error.draftContextTooLarge":
+    "The selected changes are too large for this model's context window. Choose a model with a larger context window, or stage fewer changes.",
+  "commitComposer.error.draftInvalidOutput":
+    "Keiko's draft did not pass validation. Retry, or write the message yourself.",
+  "commitComposer.error.draftAuthorityRevoked":
+    "Keiko no longer has access to this workspace, so no draft was generated.",
   "commitComposer.error.draftTimedOut":
     "The gateway did not answer in time; the draft was not generated. Retry, or write the message yourself.",
   "commitComposer.error.draftOutputExhausted":
@@ -5935,6 +5957,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "reviewWidget.confirmApplySingular": "Confirm apply ({count} file)",
   "reviewWidget.confirmApplyPlural": "Confirm apply ({count} files)",
   "reviewWidget.unexpectedError": "Unexpected error.",
+  "gitClientWindow.changes.countOne": "{count} change",
+  "gitClientWindow.changes.countMany": "{count} changes",
+  "gitClientWindow.changes.stagedCount": "{count} staged",
   "gitClientWindow.changes.stagingScopeHint":
     "Select files with the checkboxes. Keiko uses only staged files for the commit draft.",
   "gitClientWindow.connect.stagedDraftHint":

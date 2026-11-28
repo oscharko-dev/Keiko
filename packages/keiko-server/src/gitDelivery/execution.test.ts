@@ -82,6 +82,7 @@ import {
   GitDeliveryRootAuthorityRevokedError,
   KEIKO_DEFAULT_LOCAL_GIT_POLICY_PACK,
   logGitDeliveryUpstreamTrackingFailed,
+  readCommitDraftSnapshotFor,
   readStagedConflictMarkerFileCountFor,
   readStagedPathsFor,
   resolveProjectWorkspace,
@@ -545,6 +546,22 @@ describe("readStagedPathsFor / readStagedConflictMarkerFileCountFor — default-
     expect(activity.events).toHaveLength(2);
     expect(activity.events[0]?.correlationId).toBe(UNKNOWN_CORRELATION_ID);
     expect(activity.events[1]?.correlationId).toBe(UNKNOWN_CORRELATION_ID);
+  });
+
+  it("reads a commit draft through the one injectable atomic reader, never two separate reads", async () => {
+    const draft = { paths: ["a.txt"], patch: "diff --git a/a.txt b/a.txt\n+x" };
+    const stagedDraftReader = vi.fn(() => Promise.resolve(draft));
+    const stagedPathsReader = vi.fn(() => Promise.resolve(["other.txt"]));
+    await expect(
+      readCommitDraftSnapshotFor(
+        workspaceInfo(root),
+        { stagedDraftReader, stagedPathsReader },
+        () => 1,
+        { correlationId: "c", signal: new AbortController().signal },
+      ),
+    ).resolves.toBe(draft);
+    expect(stagedDraftReader).toHaveBeenCalledTimes(1);
+    expect(stagedPathsReader).not.toHaveBeenCalled();
   });
 
   it("still defers to an injected stagedPathsReader/conflictMarkerReader seam untouched", async () => {

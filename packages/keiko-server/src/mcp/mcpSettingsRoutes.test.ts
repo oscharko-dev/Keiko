@@ -13,15 +13,20 @@ import {
 } from "../coding-app-session/_support.js";
 import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
 import { API_ROUTES, type RouteContext } from "../routes.js";
-import { createMcpSettingsStore } from "./mcpSettingsStore.js";
+import { createMcpSettingsStore, McpSettingsInputError } from "./mcpSettingsStore.js";
 import { createConfiguredMcpConnections } from "./mcpConfiguredConnections.js";
 import { createMcpAuthorization } from "./mcpAuthorization.js";
 import * as oauthPersistence from "./mcpOAuthCredentialStore.js";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
+import {
   handleConnectMcpServer,
   handleGetMcpSettings,
+  handleImportMcpSettings,
   handlePutMcpSettings,
 } from "./mcpSettingsRoutes.js";
 
@@ -160,6 +165,7 @@ describe("authenticated shared MCP settings routes", () => {
     const update = vi.spyOn(deps.mcpSettings, "update");
     expect(handleGetMcpSettings(context(""), deps).status).toBe(403);
     expect((await handlePutMcpSettings(context(""), deps)).status).toBe(403);
+    expect((await handleImportMcpSettings(context(""), deps)).status).toBe(403);
     expect(read).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
   });
@@ -203,6 +209,31 @@ describe("authenticated shared MCP settings routes", () => {
       ).status,
     ).toBe(400);
     expect(update).not.toHaveBeenCalled();
+  });
+  it("records a store validation refusal as a body-free diagnostic code", async () => {
+    const { deps, cookie } = fixture();
+    const store = deps.mcpSettings;
+    if (store === undefined) throw new Error("missing fixture store");
+    const expectedRevision = store.read("mcp-settings-test").revision;
+    const errorDetail = "fixture input detail";
+    vi.spyOn(store, "update").mockImplementation(() => {
+      throw new McpSettingsInputError(errorDetail);
+    });
+    const record = vi.fn();
+    const response = await handlePutMcpSettings(
+      context(cookie, { expectedRevision, servers: [], secrets: {} }),
+      { ...deps, diagnostics: { record } },
+    );
+    expect(response.status).toBe(400);
+    expect(record).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        correlationId: "mcp-settings-test",
+        operation: "mcp.settings",
+        code: "mcp-settings-update-invalid",
+        diagnosticOutcome: "routine",
+      }),
+    );
+    expect(JSON.stringify([response, record.mock.calls])).not.toContain(errorDetail);
   });
   it("refuses a session revoked while its request body is being read", async () => {
     const { deps, cookie } = fixture();
@@ -373,3 +404,132 @@ function authorizationOwner(
     close: vi.fn(() => Promise.resolve()),
   };
 }
+
+describe("MCP JSON import through Settings", () => {
+  const text = JSON.stringify({
+    mcp: {
+      notes: {
+        type: "remote",
+        url: "https://tools.example.test/mcp",
+        headers: { Authorization: "Bearer synthetic-import-token" },
+      },
+      local: { type: "local", command: ["/opt/fixture"] },
+    },
+  });
+  it("previews a mixed batch before saving through the authenticated Settings store", async () => {
+    const { deps, cookie } = fixture();
+    const store = deps.mcpSettings;
+    if (store === undefined) throw new Error("fixture requires the store");
+    const write = vi.fn<(event: ServerLogEvent) => void>();
+    const input = { ...deps, activityLog: { write } };
+    const preview = await handleImportMcpSettings(context(cookie, { text }), input);
+    expect(preview).toMatchObject({
+      status: 200,
+      headers: { "cache-control": "no-store" },
+      body: {
+        kind: "preview",
+        servers: [
+          { name: "notes", kind: "remote", origin: "https://tools.example.test" },
+          { name: "local", kind: "local", program: "/opt/fixture" },
+        ],
+      },
+    });
+    expect(store.read("check").servers).toEqual([]);
+    // Confirm with the revision the preview itself returned, as the Settings panel does.
+    const revision = (preview.body as { readonly revision?: unknown }).revision;
+    expect(revision).toBe(store.read("check").revision);
+    if (typeof revision !== "string") throw new Error("preview requires a revision");
+    const saved = await handleImportMcpSettings(context(cookie, { text, revision }), input);
+    expect(saved).toMatchObject({
+      status: 200,
+      body: {
+        kind: "saved",
+        snapshot: {
+          servers: [
+            { name: "notes", enabled: false, tools: {} },
+            { name: "local", enabled: false, tools: {} },
+          ],
+        },
+      },
+    });
+    const event = write.mock.calls[0]?.[0];
+    if (event === undefined) throw new Error("missing import event");
+    const line = expectActivityLogProof(
+      "mcp.settings.updated.emitted-line",
+      formatActivityLogProofLine(event),
+    );
+    expect(line).toMatchObject({
+      op: "mcp.settings.updated",
+      correlationId: "mcp-settings-test",
+      importIntent: "preview",
+      outcome: "import-ready",
+      importCount: 2,
+    });
+    expect(JSON.stringify([preview, saved, write.mock.calls])).not.toContain(
+      "synthetic-import-token",
+    );
+  });
+
+  it("rejects an outdated confirmation and keeps the committed state", async () => {
+    const { deps, cookie } = fixture();
+    const revision = deps.mcpSettings?.read("before").revision;
+    expect((await handleImportMcpSettings(context(cookie, { text, revision }), deps)).status).toBe(
+      200,
+    );
+    const stale = await handleImportMcpSettings(context(cookie, { text, revision }), deps);
+    expect(stale.status).toBe(409);
+    expect(deps.mcpSettings?.read("after").servers.map(({ name }) => name)).toEqual([
+      "notes",
+      "local",
+    ]);
+  });
+
+  it("previews the private-network flag and never the path, query or arguments", async () => {
+    const { deps, cookie } = fixture();
+    const body = JSON.stringify({
+      mcp: {
+        internal: {
+          type: "remote",
+          url: "https://10.0.0.5:8443/secret-path?tenant=synthetic-query",
+          network: "private",
+        },
+        tool: { type: "local", command: ["/opt/fixture", "--token=synthetic-argument"] },
+      },
+    });
+    const preview = await handleImportMcpSettings(context(cookie, { text: body }), deps);
+    expect(preview).toMatchObject({
+      status: 200,
+      body: {
+        servers: [
+          { name: "internal", kind: "remote", origin: "https://10.0.0.5:8443", network: "private" },
+          { name: "tool", kind: "local", program: "/opt/fixture" },
+        ],
+      },
+    });
+    expect(JSON.stringify(preview)).not.toMatch(/secret-path|synthetic-query|synthetic-argument/u);
+  });
+
+  it("logs the closed reason an import was refused", async () => {
+    const { deps, cookie } = fixture();
+    const write = vi.fn<(event: ServerLogEvent) => void>();
+    const refused = await handleImportMcpSettings(context(cookie, { text: "{}" }), {
+      ...deps,
+      activityLog: { write },
+    });
+    expect(refused).toMatchObject({ body: { kind: "invalid", issue: "empty" } });
+    const event = write.mock.calls[0]?.[0];
+    if (event === undefined) throw new Error("missing import event");
+    expect(
+      expectActivityLogProof(
+        "mcp.settings.updated.emitted-line",
+        formatActivityLogProofLine(event),
+      ),
+    ).toMatchObject({
+      op: "mcp.settings.updated",
+      correlationId: "mcp-settings-test",
+      outcome: "import-invalid",
+      importIntent: "preview",
+      importIssue: "empty",
+    });
+  });
+});

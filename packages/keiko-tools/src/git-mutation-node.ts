@@ -1976,6 +1976,8 @@ export {
   readGitTreeDigest,
   readGitWorktreeSnapshot,
   readGitStagedDiff,
+  readGitStagedDraft,
+  GitStagedDraftScopeError,
   readGitStagedChangeSummary,
   type GitStagedChangeEntry,
   readStagedConflictMarkerFileCount,

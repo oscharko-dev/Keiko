@@ -1,4 +1,4 @@
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -344,7 +344,9 @@ describe("createEngine", () => {
   // and reported every `?: T | undefined`, and the plugin's recommended set added rules SonarCloud's
   // profile leaves inactive. A UI file must report what SonarCloud reports, and nothing else.
   it("reports in a UI file what SonarCloud reports, and nothing it would not", async () => {
-    const path = resolve(repoRoot, "packages/keiko-ui/src/lib/sonar-rules-gate-probe.ts");
+    // Keep the real typed UI project without exposing a temporary source file to other scanners.
+    const path = resolve(repoRoot, "packages/keiko-ui/src/lib/client-diagnostics.ts");
+    const unchangedSource = readFileSync(path, "utf8");
     const code = [
       "export interface Probe {",
       "  readonly label?: string | undefined;",
@@ -360,16 +362,12 @@ describe("createEngine", () => {
       "}",
       "",
     ].join("\n");
-    writeFileSync(path, code);
-    try {
-      const findings = summarise(await createEngine().lintFiles([path]));
-      expect(findings.map((finding) => `${finding.rule}@${String(finding.line)}`).sort()).toEqual([
-        "sonarjs/no-all-duplicated-branches@7",
-        "sonarjs/no-invariant-returns@5",
-      ]);
-    } finally {
-      rmSync(path, { force: true });
-    }
+    const findings = summarise(await createEngine().lintText(code, { filePath: path }));
+    expect(findings.map((finding) => `${finding.rule}@${String(finding.line)}`).sort()).toEqual([
+      "sonarjs/no-all-duplicated-branches@7",
+      "sonarjs/no-invariant-returns@5",
+    ]);
+    expect(readFileSync(path, "utf8")).toBe(unchangedSource);
   }, 120_000);
 });
 

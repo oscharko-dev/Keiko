@@ -677,7 +677,7 @@ and `causeChain`; the other reasons emit INFO. Inspection evidence remains body-
 ## Commit drafts and stream recovery
 
 **Draft and stream recovery stay reconstructable.** Commit drafts record model-context bounds, compaction, generation count and reuse as counts and
-flags on `git.commit.draft.completed`. The same event carries body-free normalization version/rule and bullet, trailer, continuation and marker counts for generated and reused drafts. Each attempted generation also records its own result and normalization on `git.commit.draft.attempt.completed`, so a later repair cannot erase earlier evidence; stream startup retries use the existing `gateway.retry.*`
+flags on `git.commit.draft.completed`. The same event carries body-free normalization version/rule and bullet, trailer, continuation and marker counts for generated and reused drafts. Each attempted generation also records its own result and normalization on `git.commit.draft.attempt.completed`. Both operations count blank and nonblank edits and files with blank edits alongside changes to nonblank content. Trailing whitespace alone does not count as changed nonblank content for that file count. Attempt records distinguish a rejected blank-line subject and a provider's HTTP 501 for structured output. The completion record reflects the selected attempt. A staged read failure or a nested-root refusal records a completion under the same correlation as its diagnostic. A protected staged path (for example `.env`) ends the draft before any model call with `GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED` and `errorKind: "permission-denied"`; it is a policy refusal, so it emits no worktree diagnostic and names no path. Stream startup retries use the existing `gateway.retry.*`
 events. Refused prompts retain measured bounds, and generated/reused drafts share a body-free key digest. Browser delivery-loss counts are recorded once after rate admission and before routine diversion. Refused loss-bearing reports return 429 so the browser retains the counts for later delivery; the server alone counts that dropped report, avoiding a second client-post-failed count. Final pagehide loss reports use an independent bounded admission budget, so ordinary report storms cannot discard the closing tab's counters. Stream resources, circuit admissions, spend reservations and completion evidence settle before the terminal done packet reaches a consumer. Neither path records customer diffs or generated text.
 
 ## Memory diagnostics and CLI lifecycle
@@ -1497,6 +1497,34 @@ Chat draft persistence uses `chat.draft.operation` for read/save lifecycle and s
 Coding Workbench composer reuses that store per Workbench window (`surface: "coding-workbench"`).
 Draft text belongs to the authenticated, chat-bound private UiStore and never enters logs or
 browser persistence; stale revisions fail closed (ADR-0114 D1).
+
+## Central MCP settings
+
+`mcp.settings.updated` records preview or save admission with `importIntent`, a closed outcome
+and the number of admitted servers in `importCount`. A refused import also carries the closed
+`importIssue`; `credentials` includes an address whose query names a credential parameter
+(`token`, `api_key`, `password`, …), which belongs in a sealed header. A successful save emits a
+second line with
+`outcome: "applied"` under the same correlation after the registry commits. Import text, names,
+paths, URLs and credential values are excluded. A known configuration refusal on the ordinary
+Settings write is recorded through the routine diagnostic channel with code
+`mcp-settings-update-invalid`.
+
+## Portable launch policy context
+
+`portable.launch.failed` retains the first closed launch `reason`, the `launcherBox` note outcome,
+and `smartAppControl` (`on`, `evaluation`, `off`, `unknown`, `not-windows`). The policy is inspected
+only after a failed start through the existing trusted Windows system-binary resolver. Query errors,
+including a timeout accompanied by a zero child exit status, remain `unknown`. An enabled policy
+does not prove the cause of the launch failure; an unmeasured policy does not rule SAC out.
+
+For a Windows start without a console, the existing private launcher note preserves the reason and
+may append the exact closed `smart-app-control=on` flag. The launcher decodes fewer than 64 bytes
+and adds its own fixed localized context and public help URL to its existing error dialog. No note
+text, query output, path, URL or process output is copied into the Activity Log. A failed note write
+keeps the original reason and policy state in the registered failure line with `launcherBox: failed`.
+The note and registered line precede the optional console policy hint, so a failed console write
+cannot discard the native feedback or canonical failure evidence.
 
 ## Browser approval
 

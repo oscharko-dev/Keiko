@@ -11,8 +11,8 @@
 // affordances from the redesign render only when a genuine suggestion exists — never fabricated.
 // See ADR-0098 for the git-client window conventions.
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { GitCommitMessageViolationCode } from "@oscharko-dev/keiko-contracts";
 import { ApiError, type GitDeliveryCommitPreviewResponse } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -23,6 +23,7 @@ import {
   type OptionalWidgetTranslate,
 } from "@/lib/optional-widget-i18n";
 import { Icons } from "../../../Icons";
+import { repositoryOfCommitDraftRevision } from "./commitDraftRevision";
 import type { GitMutationOutcome } from "./git-client-seam";
 import { CodeList, MutationOutcome, StatusPill } from "./git-client-ui";
 import {
@@ -80,6 +81,7 @@ interface CommitComposerProps {
   readonly stagedFileCount: number;
   readonly hasConflicts?: boolean;
   readonly busy: boolean;
+  readonly stagingBusy?: boolean;
   readonly outcome: GitMutationOutcome | null;
   readonly error: string | null;
   readonly preview: GitDeliveryCommitPreviewResponse | null;
@@ -87,19 +89,9 @@ interface CommitComposerProps {
   readonly previewRequestRevision?: number | null;
   readonly previewError: string | null;
   readonly previewRevision: number;
-  /**
-   * What a generated draft describes: it is cleared, unless edited, once this moves. Defaults to
-   * `previewRevision`; the Git window passes the staged selection, so a status read or a new branch
-   * that keeps the staged changes keeps the draft.
-   */
-  readonly draftRevision?: string | undefined;
   readonly layout?: CommitComposerLayout | undefined;
-  readonly summaryValue?: string | undefined;
-  readonly bodyValue?: string | undefined;
-  readonly onSummaryChange?: ((value: string) => void) | undefined;
-  readonly onBodyChange?: ((value: string) => void) | undefined;
   readonly onPreview: (messageDraft: string) => void;
-  readonly onGenerateDraft?: (() => Promise<string>) | undefined;
+  readonly draftController: CommitDraftController;
   readonly onCommit: (message: string) => void;
   readonly onCreateBranch?: ((trigger: HTMLButtonElement) => void) | undefined;
   readonly onCreatePullRequest?: (() => void) | undefined;
@@ -143,20 +135,21 @@ function splitCommitMessageDraft(message: string): CommitDraftParts {
 }
 
 function commitHint(
+  input: CommitComposerStateInput,
   hasRepository: boolean,
   hasStaged: boolean,
   subjectEmpty: boolean,
-  missingFreshPreview: boolean,
-  protectedBranchBlocked: boolean,
-  policyBlocked: boolean,
-  t: OptionalWidgetTranslate,
+  preview: CommitComposerPreviewState,
 ): string {
+  const { t } = input;
+  if (input.hasConflicts) return t("gitClientWindow.ui.resolveConflicts");
+  if (input.stagingBusy) return t("commitComposer.hint.waitStaging");
   if (!hasRepository) return t("commitComposer.hint.selectRepository");
   if (!hasStaged) return t("commitComposer.hint.stageChanges");
   if (subjectEmpty) return t("commitComposer.hint.enterSummary");
-  if (missingFreshPreview) return t("commitComposer.hint.waitPreview");
-  if (protectedBranchBlocked) return t("commitComposer.hint.createBranchForProtected");
-  if (policyBlocked) return t("commitComposer.hint.resolvePolicy");
+  if (preview.missingFreshPreview) return t("commitComposer.hint.waitPreview");
+  if (preview.protectedBranchBlocked) return t("commitComposer.hint.createBranchForProtected");
+  if (preview.policyBlocked) return t("commitComposer.hint.resolvePolicy");
   return t("commitComposer.hint.commitsStaged");
 }
 
@@ -166,6 +159,15 @@ interface CommitFlowActionsProps {
   readonly onMerge: (() => void) | undefined;
   readonly t: OptionalWidgetTranslate;
 }
+
+const FLOW_ACTION_STYLE: CSSProperties = {
+  ...SECONDARY_BTN,
+  flex: "1 1 auto",
+  minWidth: 0,
+  maxWidth: "100%",
+  whiteSpace: "normal",
+  overflowWrap: "anywhere",
+};
 
 function CommitFlowActions({
   hasRepository,
@@ -179,7 +181,7 @@ function CommitFlowActions({
       {onCreatePullRequest !== undefined ? (
         <button
           type="button"
-          style={{ ...SECONDARY_BTN, flex: 1, ...disabledStyle(!hasRepository) }}
+          style={{ ...FLOW_ACTION_STYLE, ...disabledStyle(!hasRepository) }}
           disabled={!hasRepository}
           onClick={onCreatePullRequest}
         >
@@ -192,7 +194,7 @@ function CommitFlowActions({
       {onMerge !== undefined ? (
         <button
           type="button"
-          style={{ ...SECONDARY_BTN, flex: 1, ...disabledStyle(!hasRepository) }}
+          style={{ ...FLOW_ACTION_STYLE, ...disabledStyle(!hasRepository) }}
           disabled={!hasRepository}
           onClick={onMerge}
         >
@@ -512,13 +514,15 @@ function GenerateCommitDraftAction({
   readonly t: OptionalWidgetTranslate;
 }): ReactNode {
   if (draftGeneration.generate === undefined) return null;
-  const disabled = !state.hasRepository || !state.hasStaged || draftGeneration.busy;
+  const disabled =
+    !state.hasRepository || !state.hasStaged || state.stagingBusy || draftGeneration.busy;
   return (
     <div style={{ display: "grid", gap: 6 }}>
       <button
         type="button"
         style={{ ...SECONDARY_BTN, width: "100%", ...disabledStyle(disabled) }}
         disabled={disabled}
+        aria-busy={draftGeneration.busy}
         onClick={draftGeneration.generate}
       >
         <SparkIcon size={15} />
@@ -529,6 +533,12 @@ function GenerateCommitDraftAction({
       <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 11.5, color: "var(--fg-faint)" }}>
         {t("commitComposer.draft.generateHint")}
       </p>
+      <output
+        className={draftGeneration.notice === null ? "rv-sr-only" : undefined}
+        style={SUBTLE_TEXT_STYLE}
+      >
+        {draftGeneration.notice ?? draftGeneration.announcement}
+      </output>
       {draftGeneration.error === null ? null : (
         <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--danger)" }}>
           {draftGeneration.error}
@@ -613,6 +623,7 @@ interface CommitComposerStateInput {
   readonly stagedFileCount: number;
   readonly hasConflicts?: boolean;
   readonly busy: boolean;
+  readonly stagingBusy: boolean;
   readonly preview: GitDeliveryCommitPreviewResponse | null;
   readonly previewDraft: string | null;
   readonly previewFresh: boolean;
@@ -625,6 +636,7 @@ interface CommitComposerStateInput {
 interface CommitComposerState {
   readonly hasRepository: boolean;
   readonly hasStaged: boolean;
+  readonly stagingBusy: boolean;
   readonly message: string;
   readonly subjectEmpty: boolean;
   readonly emptyDraftPreview: GitDeliveryCommitPreviewResponse | null;
@@ -737,6 +749,7 @@ function commitComposerState(input: CommitComposerStateInput): CommitComposerSta
   return {
     hasRepository: selectedRepository,
     hasStaged,
+    stagingBusy: input.stagingBusy,
     message,
     subjectEmpty,
     emptyDraftPreview: previewState.emptyDraftPreview,
@@ -746,25 +759,16 @@ function commitComposerState(input: CommitComposerStateInput): CommitComposerSta
     policyBlocked: previewState.policyBlocked,
     missingFreshPreview: previewState.missingFreshPreview,
     commitDisabled: commitDisabledFor({
-      busy: input.busy,
+      busy: input.busy || input.stagingBusy,
       selectedRepository,
       hasStaged,
       subjectEmpty,
       missingFreshPreview: previewState.missingFreshPreview,
       policyBlocked: previewState.policyBlocked,
     }),
-    branchActionAvailable: selectedRepository && input.onCreateBranch !== undefined,
-    hint: input.hasConflicts
-      ? input.t("gitClientWindow.ui.resolveConflicts")
-      : commitHint(
-          selectedRepository,
-          hasStaged,
-          subjectEmpty,
-          previewState.missingFreshPreview,
-          previewState.protectedBranchBlocked,
-          previewState.policyBlocked,
-          input.t,
-        ),
+    branchActionAvailable:
+      selectedRepository && !input.stagingBusy && input.onCreateBranch !== undefined,
+    hint: commitHint(input, selectedRepository, hasStaged, subjectEmpty, previewState),
     commitLabel: commitLabelFor(input.branchName, input.t),
   };
 }
@@ -1037,6 +1041,8 @@ function CommitFeedback(props: CommitFeedbackProps): ReactNode {
 interface DraftGenerationController {
   readonly busy: boolean;
   readonly error: string | null;
+  readonly notice: string | null;
+  readonly announcement: string | null;
   readonly generate: (() => void) | undefined;
 }
 
@@ -1059,12 +1065,12 @@ interface AppliedCommitDraft {
 }
 
 // A snapshot of the composer state at the moment `Generate with Keiko` was clicked. A late
-// draft response must not overwrite fields the user edited (or a preview that revised) while
+// draft response must not overwrite fields the user edited or describe a changed staged set while
 // the generation was in flight.
 interface DraftGenerationToken {
   readonly summary: string;
   readonly body: string;
-  readonly previewRevision: number;
+  readonly revision: string;
 }
 
 interface CommitDraftFields {
@@ -1075,23 +1081,30 @@ interface CommitDraftFields {
   readonly applyDraft: (message: string) => void;
 }
 
-// #3591: the server distinguishes a provider timeout and an output-budget exhaustion from a
-// generic draft failure (GIT_DELIVERY_COMMIT_DRAFT_TIMED_OUT / _OUTPUT_EXHAUSTED); the Git window
-// gives those two classes their own, localized, actionable text instead of relaying the server's
-// English-only safe message. Every other code (including GIT_DELIVERY_COMMIT_DRAFT_INVALID_OUTPUT)
-// keeps surfacing the server's own message unchanged.
+// Draft-specific guidance for provider failures and worktree refusals.
 const DRAFT_ERROR_MESSAGE_KEYS: Readonly<Partial<Record<string, OptionalWidgetMessageKey>>> = {
   GIT_DELIVERY_COMMIT_DRAFT_TIMED_OUT: "commitComposer.error.draftTimedOut",
   GIT_DELIVERY_COMMIT_DRAFT_OUTPUT_EXHAUSTED: "commitComposer.error.draftOutputExhausted",
+  GIT_DELIVERY_COMMIT_DRAFT_REPOSITORY_ROOT_REQUIRED: "commitComposer.error.draftRepositoryRoot",
+  GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE: "commitComposer.error.draftWorktreeUnavailable",
+  GIT_DELIVERY_COMMIT_WORKSPACE_AUTHORITY_REVOKED: "commitComposer.error.draftAuthorityRevoked",
+  GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED: "commitComposer.error.draftPathDenied",
+  GIT_DELIVERY_COMMIT_DRAFT_NO_CHANGES: "commitComposer.error.draftNoChanges",
+  GIT_DELIVERY_COMMIT_DRAFT_MODEL_UNAVAILABLE: "commitComposer.error.draftModelUnavailable",
+  GIT_DELIVERY_COMMIT_DRAFT_CONTEXT_TOO_LARGE: "commitComposer.error.draftContextTooLarge",
+  GIT_DELIVERY_COMMIT_DRAFT_INVALID_OUTPUT: "commitComposer.error.draftInvalidOutput",
+  GIT_DELIVERY_COMMIT_DRAFT_FAILED: "commitComposer.error.draftFailed",
 };
 
 function draftGenerationErrorText(error: unknown, t: OptionalWidgetTranslate): string {
   if (error instanceof ApiError) {
     const key = DRAFT_ERROR_MESSAGE_KEYS[error.code];
     if (key !== undefined) return t(key);
+    // The server's own message for a code without bespoke text is a fixed, body-free sentence.
+    if (error.message.trim() !== "") return error.message;
   }
-  if (error instanceof Error && error.message.trim() !== "") return error.message;
-  return "Keiko could not generate a commit draft.";
+  // Any other error carries arbitrary text (a provider or runtime message): never relay it.
+  return t("commitComposer.error.draftFailed");
 }
 
 function clearStaleAppliedDraft(
@@ -1142,14 +1155,14 @@ function useClearStaleCommitDraft({
   }, [appliedDraftRef, body, revision, setBody, setSummary, summary]);
 }
 
-function useCommitDraftFields(props: CommitComposerProps): CommitDraftFields {
+function useCommitDraftFields(props: CommitDraftControllerInput): CommitDraftFields {
   const [summary, setSummary] = useControlledComposerField(
     props.summaryValue,
     props.onSummaryChange,
   );
   const [body, setBody] = useControlledComposerField(props.bodyValue, props.onBodyChange);
   const appliedDraftRef = useRef<AppliedCommitDraft | null>(null);
-  const draftRevision = props.draftRevision ?? String(props.previewRevision);
+  const draftRevision = props.revision;
   useClearStaleCommitDraft({
     appliedDraftRef,
     revision: draftRevision,
@@ -1192,49 +1205,134 @@ function useCommitDraftFields(props: CommitComposerProps): CommitDraftFields {
 }
 
 function tokenMatches(a: DraftGenerationToken, b: DraftGenerationToken): boolean {
-  return a.summary === b.summary && a.body === b.body && a.previewRevision === b.previewRevision;
+  return a.summary === b.summary && a.body === b.body && a.revision === b.revision;
+}
+
+const STAGED_DRAFT_DISCARDED_MESSAGE =
+  "git-client: generated commit draft discarded (staged revision changed before response)";
+
+type DraftGenerationState = {
+  readonly revision: string;
+} & (
+  | { readonly kind: "pending"; readonly signal: AbortSignal }
+  | { readonly kind: "notice" }
+  | { readonly kind: "applied" }
+  | { readonly kind: "error"; readonly message: string }
+);
+
+function useDraftRequest(
+  revision: string,
+  readToken: () => DraftGenerationToken,
+): {
+  current: AbortController | null;
+} {
+  const request = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    return (): void => {
+      if (request.current === null) return;
+      request.current.abort();
+      request.current = null;
+      if (readToken().revision !== revision) reportClientDiagnostic(STAGED_DRAFT_DISCARDED_MESSAGE);
+    };
+  }, [readToken, revision]);
+  return request;
+}
+
+function settleDraft(
+  message: string,
+  start: DraftGenerationToken,
+  current: DraftGenerationToken,
+  applyDraft: (message: string) => void,
+): DraftGenerationState {
+  if (!tokenMatches(current, start)) {
+    reportClientDiagnostic(
+      "git-client: generated commit draft discarded (composer edited before response)",
+    );
+    return { kind: "notice", revision: current.revision };
+  }
+  applyDraft(message);
+  reportClientDiagnostic("git-client: model commit draft applied from explicit action");
+  return { kind: "applied", revision: current.revision };
+}
+
+function draftGenerationFeedback(
+  state: DraftGenerationState | null,
+  revision: string,
+  t: OptionalWidgetTranslate,
+): Omit<DraftGenerationController, "generate"> {
+  const idle = { busy: false, error: null, notice: null, announcement: null };
+  if (state === null) return idle;
+  if (state.kind === "pending") {
+    // A pending draft of another repository was aborted by the switch; the new repository has
+    // nothing to say about it, not even after a switch back to it. Only a same-repository
+    // revision change reports changed staging.
+    const sameRepository =
+      repositoryOfCommitDraftRevision(state.revision) === repositoryOfCommitDraftRevision(revision);
+    if (!sameRepository) return idle;
+    if (state.revision !== revision)
+      return { ...idle, notice: t("commitComposer.draft.stagedChanged") };
+    return state.signal.aborted ? idle : { ...idle, busy: true };
+  }
+  if (state.revision !== revision) return idle;
+  switch (state.kind) {
+    case "notice":
+      return { ...idle, notice: t("commitComposer.draft.editsKept") };
+    case "applied":
+      return { ...idle, announcement: t("commitComposer.draft.applied") };
+    case "error":
+      return { ...idle, error: state.message };
+  }
 }
 
 function useCommitDraftGeneration(
-  onGenerateDraft: (() => Promise<string>) | undefined,
-  applyDraft: (message: string) => void,
+  onGenerateDraft: CommitDraftControllerInput["onGenerateDraft"],
+  applyDraft: CommitDraftFields["applyDraft"],
   readToken: () => DraftGenerationToken,
+  revision: string,
   t: OptionalWidgetTranslate,
 ): DraftGenerationController {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const seqRef = useRef(0);
+  const [state, setState] = useState<DraftGenerationState | null>(null);
+  // A repository switch aborts the pending draft (useDraftRequest); drop it so no later revision of
+  // its repository reports changed staging for a request the switch cancelled.
+  if (
+    state?.kind === "pending" &&
+    repositoryOfCommitDraftRevision(state.revision) !== repositoryOfCommitDraftRevision(revision)
+  ) {
+    setState(null);
+  }
+  const request = useDraftRequest(revision, readToken);
   const generate = useCallback((): void => {
-    if (onGenerateDraft === undefined) return;
-    const seq = seqRef.current + 1;
-    seqRef.current = seq;
-    // Snapshot the composer + preview-revision at the moment Generate was clicked. If the user
-    // edits Summary/Description or a new preview revision arrives before the draft resolves,
-    // the response is discarded rather than overwriting the newer input.
-    const startToken = readToken();
-    setBusy(true);
-    setError(null);
-    void onGenerateDraft().then(
+    if (onGenerateDraft === undefined || request.current !== null) return;
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    const start = readToken();
+    setState({ kind: "pending", revision: start.revision, signal });
+    void onGenerateDraft(signal).then(
       (message) => {
-        if (seqRef.current !== seq) return;
-        setBusy(false);
-        if (!tokenMatches(readToken(), startToken)) {
-          reportClientDiagnostic(
-            "git-client: generated commit draft discarded (composer edited before response)",
-          );
-          return;
-        }
-        applyDraft(message);
-        reportClientDiagnostic("git-client: model commit draft applied from explicit action");
+        if (signal.aborted) return;
+        request.current = null;
+        setState(settleDraft(message, start, readToken(), applyDraft));
       },
-      (err: unknown) => {
-        if (seqRef.current !== seq) return;
-        setBusy(false);
-        if (tokenMatches(readToken(), startToken)) setError(draftGenerationErrorText(err, t));
+      (error: unknown) => {
+        if (signal.aborted) return;
+        request.current = null;
+        setState(
+          tokenMatches(readToken(), start)
+            ? {
+                kind: "error",
+                revision: start.revision,
+                message: draftGenerationErrorText(error, t),
+              }
+            : null,
+        );
       },
     );
-  }, [applyDraft, onGenerateDraft, readToken, t]);
-  return { busy, error, generate: onGenerateDraft === undefined ? undefined : generate };
+  }, [applyDraft, onGenerateDraft, readToken, request, t]);
+  return {
+    ...draftGenerationFeedback(state, revision, t),
+    generate: onGenerateDraft === undefined ? undefined : generate,
+  };
 }
 
 function useCommitPreviewRefresh(props: CommitComposerProps, state: CommitComposerState): void {
@@ -1254,38 +1352,62 @@ function useCommitPreviewRefresh(props: CommitComposerProps, state: CommitCompos
   ]);
 }
 
-// A stable reader that always returns the current composer + preview-revision token, so the late
+// A stable reader that always returns the current composer and staged-revision token, so the late
 // draft check inside `useCommitDraftGeneration` compares against fresh values (a stale closure
 // would compare against the values captured when generation started and always match itself).
 function useDraftGenerationTokenReader(
   fields: CommitDraftFields,
-  previewRevision: number,
+  revision: string,
 ): () => DraftGenerationToken {
   const tokenRef = useRef<DraftGenerationToken>({
     summary: fields.summary,
     body: fields.body,
-    previewRevision,
+    revision,
   });
   tokenRef.current = {
     summary: fields.summary,
     body: fields.body,
-    previewRevision,
+    revision,
   };
   return useCallback((): DraftGenerationToken => tokenRef.current, []);
 }
 
-function useCommitComposerController(
-  props: CommitComposerProps,
+interface CommitDraftControllerInput {
+  readonly revision: string;
+  readonly summaryValue?: string | undefined;
+  readonly bodyValue?: string | undefined;
+  readonly onSummaryChange?: ((value: string) => void) | undefined;
+  readonly onBodyChange?: ((value: string) => void) | undefined;
+  readonly onGenerateDraft?: ((signal: AbortSignal) => Promise<string>) | undefined;
+}
+
+interface CommitDraftController extends CommitDraftFields {
+  readonly draftGeneration: DraftGenerationController;
+}
+
+/** Keep the draft and its pending request with their repository owner across pane changes. */
+export function useCommitDraftController(
+  props: CommitDraftControllerInput,
   t: OptionalWidgetTranslate,
-): CommitComposerController {
+): CommitDraftController {
   const fields = useCommitDraftFields(props);
-  const readToken = useDraftGenerationTokenReader(fields, props.previewRevision);
+  const revision = props.revision;
+  const readToken = useDraftGenerationTokenReader(fields, revision);
   const draftGeneration = useCommitDraftGeneration(
     props.onGenerateDraft,
     fields.applyDraft,
     readToken,
+    revision,
     t,
   );
+  return { ...fields, draftGeneration };
+}
+
+function useCommitComposerController(
+  props: CommitComposerProps,
+  fields: CommitDraftController,
+  t: OptionalWidgetTranslate,
+): CommitComposerController {
   const previewFresh =
     (props.previewRequestRevision ?? props.previewRevision) === props.previewRevision;
   const baseId = useId();
@@ -1297,6 +1419,7 @@ function useCommitComposerController(
     stagedFileCount: props.stagedFileCount,
     hasConflicts: props.hasConflicts ?? false,
     busy: props.busy,
+    stagingBusy: props.stagingBusy === true,
     preview: props.preview,
     previewDraft: props.previewDraft,
     previewFresh,
@@ -1313,7 +1436,7 @@ function useCommitComposerController(
     body: fields.body,
     hintId,
     previewId,
-    draftGeneration,
+    draftGeneration: fields.draftGeneration,
     setSummary: fields.setSummary,
     setBody: fields.setBody,
     applyDraft: fields.applyDraft,
@@ -1371,7 +1494,7 @@ function CommitComposerContents({
 
 export function CommitComposer(props: CommitComposerProps): ReactNode {
   const t = useOptionalWidgetTranslate();
-  const controller = useCommitComposerController(props, t);
+  const controller = useCommitComposerController(props, props.draftController, t);
   return (
     <section
       style={props.layout === "workspace" ? COMMIT_WORKSPACE_PANEL_STYLE : COMMIT_PANEL_STYLE}

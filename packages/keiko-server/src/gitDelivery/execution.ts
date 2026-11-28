@@ -42,10 +42,10 @@ import {
 import {
   createGitReadSession,
   createNodeGitMutationAdapter,
+  readGitStagedDraft,
   type GitCommitSigningReadFailureReport,
   type GitReadSession,
   readGitRemoteAliases,
-  readGitStagedDiff,
   readGitWorktreeSnapshot,
   readStagedConflictMarkerFileCount,
   readStagedPaths,
@@ -408,7 +408,11 @@ export interface GitDeliveryExecutionSeams {
     ((workspace: WorkspaceInfo) => Promise<GitWorktreeSnapshot>) | undefined;
   readonly stagedPathsReader?:
     ((workspace: WorkspaceInfo) => Promise<readonly string[]>) | undefined;
-  readonly stagedDiffReader?: ((workspace: WorkspaceInfo) => Promise<string>) | undefined;
+  // The single atomic reader a commit draft uses (paths and patch from one `git diff --cached`),
+  // so a test injects the production shape and production has exactly one read path.
+  readonly stagedDraftReader?:
+    | ((workspace: WorkspaceInfo) => Promise<Awaited<ReturnType<typeof readGitStagedDraft>>>)
+    | undefined;
   // Injectable seam for the staged-conflict-marker guard (see readStagedConflictMarkerFileCountFor).
   readonly conflictMarkerReader?: ((workspace: WorkspaceInfo) => Promise<number>) | undefined;
   readonly branchProtectionReader?: GitDeliveryBranchProtectionReader | undefined;
@@ -448,11 +452,10 @@ export type GitDeliveryMutationDeps = Pick<
   "evidenceStore" | "redactor" | "managedTaskWorkspaceRoot" | "workspaceProvisioning"
 >;
 
-/** A governed mutation refused because the admitted workspace root no longer re-proves. */
+/** A Git delivery request refused because the admitted workspace root no longer re-proves. */
 export class GitDeliveryRootAuthorityRevokedError extends Error {
   public constructor() {
-    // The message is the classification: this error is diagnosed by its name and by the
-    // `git.delivery.dispatch.no-spawn` line written before it is thrown, never by free text.
+    // The owning route records the refusal using the error class and its existing operation.
     super("git-delivery-root-authority-revoked");
     this.name = "GitDeliveryRootAuthorityRevokedError";
   }
@@ -866,19 +869,21 @@ export function readStagedPathsFor(
   });
 }
 
-export function readStagedDiffFor(
+export async function readCommitDraftSnapshotFor(
   workspace: WorkspaceInfo,
   seams: GitDeliveryExecutionSeams,
   now: () => number,
-  correlationId?: string,
-): Promise<string> {
-  if (seams.stagedDiffReader !== undefined) return seams.stagedDiffReader(workspace);
-  return readGitStagedDiff({
+  run: { readonly correlationId: string; readonly signal: AbortSignal },
+): ReturnType<typeof readGitStagedDraft> {
+  const readDeps = {
     workspace,
-    processEnv: process.env,
+    processEnv: seams.processEnv ?? process.env,
     now,
-    onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
-  });
+    signal: run.signal,
+    onTerminated: gitDeliveryTerminationHandler(seams, run.correlationId),
+  };
+  if (seams.stagedDraftReader !== undefined) return seams.stagedDraftReader(workspace);
+  return readGitStagedDraft(readDeps);
 }
 
 // Counts staged files that still contain an unresolved merge-conflict marker (`git diff --cached

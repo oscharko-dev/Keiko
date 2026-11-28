@@ -149,16 +149,21 @@ it has released the mutex, so a box left open never blocks a later start. The CL
 PowerShell for it; the measured start of such a helper on the Windows guest took up to 31 seconds and
 an attached child ends with the process that started it, so on a slow machine the person saw nothing,
 and a crash or a kill left no box at all. The launcher outlives its child and sees every non-zero exit.
-The CLI leaves only a closed reason token (`launch-failure-note.ts`, the same vocabulary as the log
-line) in a file named by `KEIKO_PORTABLE_FAILURE_NOTE`, created exclusively with the launcher's own
-file-name shape; the launcher removes any earlier file before it starts the child, reads at most 31
-bytes of lowercase letters and hyphens and shows its own fixed German or English text for the reasons
+The CLI leaves a closed reason token (`launch-failure-note.ts`, the same vocabulary as the log
+line), optionally followed by the exact `smart-app-control=on` line, in a file named by
+`KEIKO_PORTABLE_FAILURE_NOTE`, created exclusively with the launcher's own file-name shape. The
+launcher removes any earlier file before it starts the child and admits fewer than 64 bytes through
+the shared bounded parser, with at most 31 lowercase letters and hyphens for the reason. It shows its
+own fixed German or English text for the reasons
 it knows (a start that took too long, a port in use, a busy setup) and a generic text for every other
-reason and for a child that left nothing. The file's text is never displayed. On Windows the CLI
+reason and for a child that left nothing. The optional enabled-policy flag appends fixed SAC context
+and a public troubleshooting URL without replacing the primary reason or proving its cause. The
+file's text is never displayed. On Windows the CLI
 starts no notifier process; macOS keeps its alert.
 
 Every non-zero exit of `portable launch` leaves one registered line, `portable.launch.failed`, with
-the closed reason and whether the note was written. The reason is recorded where the failure arises
+the closed reason, whether the note was written, and the closed `smartAppControl` state. `unknown`
+means unmeasured, not disabled. The reason is recorded where the failure arises
 (the start's exit sites in `lifecycle.ts`, the launch's catch in `portable.ts`); the first recorded
 reason wins. The command's runner flushes the deferred Windows security collector before the process
 ends, on a normal return and on a throw. Two ways still lose it: a process that is killed, and the

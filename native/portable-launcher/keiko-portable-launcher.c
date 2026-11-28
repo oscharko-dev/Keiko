@@ -18,6 +18,7 @@
 #include <wchar.h>
 #include <wctype.h>
 #include <windows.h>
+#include "keiko-portable-launch-failure.h"
 
 #if defined(KEIKO_PORTABLE_GENERATION_ID)
 #include "keiko-portable-tree-hash.h"
@@ -343,7 +344,7 @@ static int claim_launcher_instance(const wchar_t *root, HANDLE *instance) {
  * end together), so the person saw nothing. The launcher outlives its child and is a native program:
  * when the `portable launch` child ended with a non-zero code, the launcher itself shows one message,
  * after it has released the one-launcher-per-installation mutex, so a box left open never blocks a
- * later start. The CLI leaves only a closed reason token in a file whose path it gets in
+ * later start. The CLI leaves a closed reason and optional policy flag in a file whose path it gets in
  * KEIKO_PORTABLE_FAILURE_NOTE; the launcher shows its own fixed text for it, never the file's text,
  * and a child that left nothing (crashed, was killed) gets the generic text. Wide escapes end their
  * string literal so that no hex digit that follows is read into them. */
@@ -353,6 +354,16 @@ static int claim_launcher_instance(const wchar_t *root, HANDLE *instance) {
 #define KEIKO_FAILURE_GENERIC_DE \
   L"Keiko konnte nicht starten.\r\n\r\n" \
   L"Starte Keiko neu. Tritt der Fehler wieder auf, wende dich an den Support und nenne die Uhrzeit des Starts."
+
+#define KEIKO_FAILURE_SMART_APP_CONTROL_EN \
+  L"Windows Smart App Control is on. It may block an untrusted program file, but this state alone " \
+  L"does not establish why this start failed. Ask your administrator to check the Windows block evidence.\r\n\r\n" \
+  L"https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md#smart-app-control"
+#define KEIKO_FAILURE_SMART_APP_CONTROL_DE \
+  L"Windows Smart App Control ist eingeschaltet. Es kann eine nicht vertrauensw\x00fc" L"rdige Programmdatei " \
+  L"blockieren; dieser Status allein belegt nicht die Ursache dieses Fehlstarts. Bitte deinen " \
+  L"Administrator um eine Pr\x00fc" L"fung der Windows-Blockierung.\r\n\r\n" \
+  L"https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md#smart-app-control"
 
 typedef struct {
   const char *reason;
@@ -424,31 +435,25 @@ static void prepare_failure_note(keiko_launcher_buffers *buffers, int has_consol
   }
 }
 
-/* The reason token the CLI wrote: lowercase letters and hyphens up to the first other byte, at most
- * 31 of them. Anything else, or no file, is an empty reason. The file is removed once read. */
-static void read_failure_reason(const wchar_t *path, char reason[32]) {
-  char text[32];
+/* The CLI's bounded closed reason and optional SAC flag. The file is removed once read. */
+static void read_failure_reason(const wchar_t *path, char reason[32], int *smart_app_control_on) {
+  char text[KEIKO_LAUNCH_FAILURE_NOTE_CAP];
   DWORD bytes_read = 0;
-  DWORD index;
   HANDLE file;
   ZeroMemory(text, sizeof(text));
   reason[0] = '\0';
+  *smart_app_control_on = 0;
   if (path[0] == L'\0') return;
   file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
   if (file == INVALID_HANDLE_VALUE) return;
-  if (!ReadFile(file, text, (DWORD)(sizeof(text) - 1u), &bytes_read, NULL)) bytes_read = 0;
+  if (!ReadFile(file, text, (DWORD)sizeof(text), &bytes_read, NULL)) bytes_read = 0;
   (void)CloseHandle(file);
   (void)DeleteFileW(path);
-  for (index = 0; index < bytes_read && index < 31u; ++index) {
-    if (!((text[index] >= 'a' && text[index] <= 'z') || text[index] == '-')) break;
-    reason[index] = text[index];
-  }
-  reason[index] = '\0';
+  keiko_parse_launch_failure_note(text, (size_t)bytes_read, reason, smart_app_control_on);
 }
 
-static const wchar_t *failure_text(const char *reason) {
-  const int german = ui_language_is_german();
+static const wchar_t *failure_text(const char *reason, int german) {
   size_t index;
   for (index = 0; index < sizeof(KEIKO_FAILURE_TEXTS) / sizeof(KEIKO_FAILURE_TEXTS[0]); ++index) {
     if (strcmp(KEIKO_FAILURE_TEXTS[index].reason, reason) == 0) {
@@ -458,10 +463,22 @@ static const wchar_t *failure_text(const char *reason) {
   return german ? KEIKO_FAILURE_GENERIC_DE : KEIKO_FAILURE_GENERIC_EN;
 }
 
+static const wchar_t *failure_feedback(const char *reason, int smart_app_control_on, int german,
+                                      wchar_t *text, size_t cap) {
+  const wchar_t *primary = failure_text(reason, german);
+  const wchar_t *context = german ? KEIKO_FAILURE_SMART_APP_CONTROL_DE : KEIKO_FAILURE_SMART_APP_CONTROL_EN;
+  if (!smart_app_control_on) return primary;
+  if (_snwprintf_s(text, cap, _TRUNCATE, L"%ls\r\n\r\n%ls", primary, context) <= 0) return primary;
+  return text;
+}
+
 static void show_failure_box(const keiko_launcher_buffers *buffers) {
   char reason[32];
-  read_failure_reason(buffers->failure_note, reason);
-  show_box(failure_text(reason), MB_ICONERROR);
+  int smart_app_control_on = 0;
+  wchar_t text[1024];
+  read_failure_reason(buffers->failure_note, reason, &smart_app_control_on);
+  show_box(failure_feedback(reason, smart_app_control_on, ui_language_is_german(), text,
+                            sizeof(text) / sizeof(text[0])), MB_ICONERROR);
 }
 
 static int launch_after_preflight(keiko_launcher_buffers *buffers, int has_console,

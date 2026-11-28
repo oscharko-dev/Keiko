@@ -1,12 +1,21 @@
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import {
   type McpServerDefinition,
+  type McpSettingsImportIssue,
   parseMcpServerRegistry,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import {
@@ -16,7 +25,12 @@ import {
 import { createMcpServerSecretStore } from "./mcpOAuthCredentialStore.js";
 import { makeOwnerPrivateDirectory } from "../test-support/owner-private-fixture.js";
 import * as privateJson from "../private-json.js";
-import { createMcpSettingsStore } from "./mcpSettingsStore.js";
+import {
+  createMcpSettingsStore,
+  McpSettingsInputError,
+  recordMcpSettingsImport,
+} from "./mcpSettingsStore.js";
+import { MAX_REGISTRY_BYTES, MCP_SERVER_REGISTRY_FILE } from "./mcpServerRegistry.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -410,6 +424,48 @@ describe("shared MCP settings custody", () => {
     for (const privateValue of [f.server.name, "fixture.example.test", reference, token])
       expect(JSON.stringify(line)).not.toContain(privateValue);
   });
+  it("mcp.settings.updated.emitted-line admits every import issue the contract can return", () => {
+    // Exhaustive by type: a new contract issue fails to compile until it is listed here, and the
+    // emitted line then fails until the registration's closed vocabulary admits it.
+    const everyIssue: Readonly<Record<McpSettingsImportIssue, true>> = {
+      syntax: true,
+      "duplicate-key": true,
+      shape: true,
+      empty: true,
+      capacity: true,
+      name: true,
+      duplicate: true,
+      type: true,
+      options: true,
+      local: true,
+      remote: true,
+      credentials: true,
+      size: true,
+    };
+    const f = fixture();
+    const state = f.store.read("import-issues");
+    const issues = Object.keys(everyIssue) as McpSettingsImportIssue[];
+    for (const issue of issues) {
+      recordMcpSettingsImport(
+        f.input.activityLog,
+        "import-issues",
+        state,
+        "preview",
+        "import-invalid",
+        0,
+        issue,
+      );
+    }
+    const lines = f.events
+      .filter((event) => event.op === "mcp.settings.updated")
+      .map((event) =>
+        expectActivityLogProof(
+          "mcp.settings.updated.emitted-line",
+          formatActivityLogProofLine(event),
+        ),
+      );
+    expect(lines.map((line) => line.importIssue)).toEqual(issues);
+  });
 });
 
 it("revokes whole-catalog authority on additions without revoking unchanged server connections", () => {
@@ -700,4 +756,52 @@ describe("legacy environment credential authority across restarts", () => {
     expect(() => f.store.secret(reference, f.server)).toThrow();
     expect(JSON.stringify(f.events)).not.toContain("invalid synthetic vault metadata");
   });
+});
+
+it("preserves the registry and vault when the formatted registry exceeds the reader's limit", () => {
+  const { input, store, server } = fixture();
+  const initial = store.read("initial");
+  const local: McpServerDefinition = {
+    ...server,
+    name: "local",
+    transport: { kind: "local", command: ["/opt/fixture"], environment: {} },
+  };
+  const saved = store.update(
+    { expectedRevision: initial.revision, servers: [local], secrets: {} },
+    "seed",
+  );
+  expect(saved.ok).toBe(true);
+  const path = join(input.stateDir, MCP_SERVER_REGISTRY_FILE);
+  const before = readFileSync(path, "utf8");
+  const filesBefore = readdirSync(input.stateDir);
+  const servers = [
+    server,
+    ...Array.from({ length: 15 }, (_, index): McpServerDefinition => ({
+      ...local,
+      name: `local-${String(index)}`,
+      description: "x".repeat(965),
+      tools: Object.fromEntries(
+        Array.from({ length: 64 }, (_, i) => [
+          `tool_${String(i).padStart(2, "0")}_common-fixture-suffix`,
+          "write",
+        ]),
+      ),
+    })),
+  ];
+  expect(Buffer.byteLength(JSON.stringify({ schemaVersion: 1, servers })) + 64).toBeLessThan(
+    MAX_REGISTRY_BYTES,
+  );
+  expect(() =>
+    store.update(
+      {
+        expectedRevision: saved.snapshot.revision,
+        servers,
+        secrets: { [reference]: { server: server.name, value: token } },
+      },
+      "oversize",
+    ),
+  ).toThrow(McpSettingsInputError);
+  expect(readFileSync(path, "utf8")).toBe(before);
+  expect(store.read("after")).toEqual(saved.snapshot);
+  expect(readdirSync(input.stateDir)).toEqual(filesBefore);
 });

@@ -35,6 +35,18 @@ describe("the failure note for the native launcher", () => {
     expect(readFileSync(path, "utf8")).toBe("health-timeout");
   });
 
+  it("adds only the closed policy flag while retaining the original failure reason", () => {
+    const path = notePath();
+    expect(
+      writeLaunchFailureNote(
+        { KEIKO_PORTABLE_UI_LAUNCH: "1", [LAUNCH_FAILURE_NOTE_ENV]: path },
+        "port-in-use",
+        true,
+      ),
+    ).toBe("written");
+    expect(readFileSync(path, "utf8")).toBe("port-in-use\nsmart-app-control=on");
+  });
+
   it.each([
     ["no double-click marker", { [LAUNCH_FAILURE_NOTE_ENV]: "/tmp/keiko-launch-note-1.txt" }],
     ["a marker that is not exactly 1", { KEIKO_PORTABLE_UI_LAUNCH: "true" }],
@@ -149,12 +161,31 @@ describe("the failure note for the native launcher", () => {
     expect(existsSync(path)).toBe(false);
   });
 
-  // The launcher reads at most 31 bytes of lowercase letters and hyphens up to the first other byte
-  // (keiko-portable-launcher.c, read_failure_reason): a reason that does not fit would be cut.
+  // The native parser admits at most 31 lowercase letters and hyphens for the reason.
   it("keeps every reason inside what the launcher reads", () => {
     for (const reason of LAUNCH_FAILURE_REASONS) {
       expect(reason).toMatch(/^[a-z-]{1,31}$/u);
     }
     expect(new Set(LAUNCH_FAILURE_REASONS).size).toBe(LAUNCH_FAILURE_REASONS.length);
+  });
+
+  it("keeps every produced policy note within the native reader's actual bound", () => {
+    const header = readFileSync(
+      new URL("../../../native/portable-launcher/keiko-portable-launch-failure.h", import.meta.url),
+      "utf8",
+    );
+    const cap = Number(/#define KEIKO_LAUNCH_FAILURE_NOTE_CAP (\d+)u/u.exec(header)?.[1]);
+    expect(cap).toBeGreaterThan(0);
+    const directory = mkdtempSync(join(tmpdir(), "keiko-policy-notes-"));
+    created.push(directory);
+    for (const [index, reason] of LAUNCH_FAILURE_REASONS.entries()) {
+      const path = join(directory, `keiko-launch-note-${String(index)}.txt`);
+      writeLaunchFailureNote(
+        { TMP: directory, KEIKO_PORTABLE_UI_LAUNCH: "1", [LAUNCH_FAILURE_NOTE_ENV]: path },
+        reason,
+        true,
+      );
+      expect(readFileSync(path).byteLength).toBeLessThan(cap);
+    }
   });
 });
