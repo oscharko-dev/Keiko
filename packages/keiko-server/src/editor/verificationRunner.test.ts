@@ -3026,6 +3026,26 @@ describe("VerificationRunnerManager — previewCommands for the approval card (A
     });
   });
 
+  it("carries the pre and post scripts npm runs around the script, and says so when it cannot tell", () => {
+    writeFileSync(
+      join(workspaceRoot, "package.json"),
+      JSON.stringify({
+        scripts: { pretest: "node pre.js", test: "vitest run", posttest: "node post.js" },
+      }),
+    );
+    const shown = silentPreview({ kinds: ["test"] });
+    if (shown.kind !== "steps") throw new TypeError("expected planned steps");
+    expect(shown.steps[0]?.lifecycle).toEqual({
+      known: true,
+      pre: "node pre.js",
+      post: "node post.js",
+    });
+    writeFileSync(join(workspaceRoot, ".npmrc"), "script-shell=/bin/zsh\n");
+    const refused = silentPreview({ kinds: ["test"] });
+    if (refused.kind !== "steps") throw new TypeError("expected planned steps");
+    expect(refused.steps[0]?.lifecycle).toEqual({ known: false });
+  });
+
   it("sees a package.json rewritten between preview and run: the planned script body changes", () => {
     const bodyOf = (): string | undefined => {
       const preview = silentPreview({ kinds: ["typecheck"] });

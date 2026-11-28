@@ -513,6 +513,34 @@ function runnable(
   return isRefusal(phases) ? phases : { phases, config: config.env };
 }
 
+// The pre and post scripts a step runs around its own script, for the approval card: exactly the
+// phases `bindApprovedScript` would run, decided by the same rule (`runnable`), never a second copy.
+// `unknown` says the step would be refused (or its manifest cannot be read), so the card cannot name
+// the lifecycle scripts and must say so instead of showing the main script alone.
+export type PreviewLifecycleScripts =
+  | { readonly kind: "known"; readonly pre?: string; readonly post?: string }
+  | { readonly kind: "unknown" };
+
+export function previewLifecycleScripts(
+  input: Pick<BoundScriptInput, "step" | "workspace" | "fs">,
+): PreviewLifecycleScripts {
+  const fs = input.fs ?? nodeWorkspaceFs;
+  const name = input.step.scriptName;
+  const manifest = readPackageManifest(input.workspace, fs, input.step.cwd);
+  if (manifest === undefined || name === undefined) return { kind: "unknown" };
+  const plan = runnable({ ...input, approvedDigest: "" }, manifest, fs);
+  if (isRefusal(plan)) return { kind: "unknown" };
+  const bodyOf = (event: string): string | undefined =>
+    plan.phases.find(([phase]) => phase === event)?.[1];
+  const pre = bodyOf(`pre${name}`);
+  const post = bodyOf(`post${name}`);
+  return {
+    kind: "known",
+    ...(pre === undefined ? {} : { pre }),
+    ...(post === undefined ? {} : { post }),
+  };
+}
+
 // Reads the manifest once and decides: the approved bytes to run, a mismatch with the approval, or
 // a closed refusal. The returned arguments carry the bytes of THAT read.
 export function bindApprovedScript(input: BoundScriptInput): BoundScript {

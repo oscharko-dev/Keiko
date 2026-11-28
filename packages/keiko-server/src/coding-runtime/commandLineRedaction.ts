@@ -321,9 +321,22 @@ function maskOption(
   };
 }
 
+/** `--user=value` and its siblings: the option name is known before the `=`, so the value is masked. */
+function maskRequiredEquals(
+  token: Token,
+  core: string,
+): { text: string; pending: Pending } | undefined {
+  const equals = core.indexOf("=");
+  if (equals <= 0 || !REQUIRED_VALUE_OPTIONS.has(core.slice(0, equals))) return undefined;
+  const unsure = token.open || hasEscapedQuote(token.text);
+  return { text: maskValue(token.text), pending: unsure ? "run" : "none" };
+}
+
 function maskWord(token: Token): { readonly text: string; readonly pending: Pending } {
   const { prefix, core } = unwrap(token.text);
   if (REQUIRED_VALUE_OPTIONS.has(core)) return { text: token.text, pending: "required" };
+  const required = maskRequiredEquals(token, core);
+  if (required !== undefined) return required;
   const option = optionOf(core);
   return option === undefined ? maskLoose(prefix, core) : maskOption(token, prefix, core, option);
 }

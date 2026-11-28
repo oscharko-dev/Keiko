@@ -26,6 +26,8 @@ type ScriptVerifier = (typeof SCRIPT_VERIFIERS)[number];
 const ELLIPSIS = "…";
 /** The script body shown beside `npm run x`; the whole step line is cut again at the line bound. */
 const SCRIPT_BODY_MAX_CHARS = 400;
+/** With pre and post scripts three bodies share one line, so each gets a smaller share. */
+const LIFECYCLE_BODY_MAX_CHARS = 200;
 
 export interface VerificationApprovalPreviewInput {
   /** The run's workspace root: the project the governed verification would run in. */
@@ -73,16 +75,73 @@ export function cutVisibly(
   return { text: `${text.slice(0, end)}${ELLIPSIS}`, cut: true };
 }
 
+interface StepText {
+  readonly text: string;
+  /** A script body was shortened, so the card does not show every character that runs. */
+  readonly cut: boolean;
+}
+
+/** One projected script body, cut visibly; the body is masked whole BEFORE the cut. */
+function bodyLine(label: string, body: string, max: number): StepText {
+  const shown = cutVisibly(projectText(body), max);
+  return { text: `\n  ${label}${shown.text}`, cut: shown.cut };
+}
+
+function lifecycleLines(
+  step: VerificationPreviewStep,
+  name: string,
+  max: number,
+): { readonly before: readonly StepText[]; readonly after: readonly StepText[] } {
+  const { lifecycle } = step;
+  if (lifecycle === undefined) return { before: [], after: [] };
+  if (!lifecycle.known) {
+    // The pre and post scripts could not be determined: say so, never imply the main script is all.
+    return {
+      before: [],
+      after: [
+        {
+          text: `\n  its pre${projectText(name)} and post${projectText(name)} scripts could not be determined and are not shown`,
+          cut: true,
+        },
+      ],
+    };
+  }
+  const named = (kind: "pre" | "post", body: string | undefined): readonly StepText[] =>
+    body === undefined
+      ? []
+      : [
+          bodyLine(
+            `${kind === "pre" ? "first" : "then"} runs "${kind}${projectText(name)}": `,
+            body,
+            max,
+          ),
+        ];
+  return { before: named("pre", lifecycle.pre), after: named("post", lifecycle.post) };
+}
+
 /**
- * The step's text, already projected. The script body is projected whole BEFORE it is cut, so a
- * credential the cut would split is masked first and no part of it is shown.
+ * The step's text, already projected, in run order: the pre script, the script itself, the post
+ * script. A body is projected whole BEFORE it is cut, so a credential the cut would split is
+ * masked first and no part of it is shown.
  */
-function stepText(step: VerificationPreviewStep): string {
+function stepText(step: VerificationPreviewStep): StepText {
   const line = [step.command, ...step.args].map(shellWord).join(" ");
   const where = projectText(step.cwd === undefined ? line : `${line}  (in ${step.cwd})`);
-  if (step.scriptName === undefined || step.scriptBody === undefined) return where;
-  const body = cutVisibly(projectText(step.scriptBody), SCRIPT_BODY_MAX_CHARS).text;
-  return `${where}\n  runs the project's own "${projectText(step.scriptName)}" script: ${body}`;
+  if (step.scriptName === undefined || step.scriptBody === undefined) {
+    return { text: where, cut: false };
+  }
+  const max = step.lifecycle === undefined ? SCRIPT_BODY_MAX_CHARS : LIFECYCLE_BODY_MAX_CHARS;
+  const { before, after } = lifecycleLines(step, step.scriptName, max);
+  const main = bodyLine(
+    `runs the project's own "${projectText(step.scriptName)}" script: `,
+    step.scriptBody,
+    max,
+  );
+  const parts = [...before, main, ...after];
+  return {
+    text: `${where}${parts.map((part) => part.text).join("")}`,
+    cut: parts.some((part) => part.cut),
+  };
 }
 
 /** Pure projection of a planned set of steps into the card's bounded, redacted lines. */
@@ -91,9 +150,11 @@ export function previewFromSteps(
 ): CodingWorkbenchVerificationPreview {
   if (steps.length === 0) return { status: "unavailable", reason: "no-runnable-step" };
   const kept = steps.slice(0, CODING_WORKBENCH_VERIFICATION_PREVIEW_MAX_COMMANDS);
-  const lines = kept.map((step) =>
-    cutVisibly(stepText(step), CODING_WORKBENCH_VERIFICATION_PREVIEW_COMMAND_MAX_CHARS),
-  );
+  const lines = kept.map((step) => {
+    const full = stepText(step);
+    const line = cutVisibly(full.text, CODING_WORKBENCH_VERIFICATION_PREVIEW_COMMAND_MAX_CHARS);
+    return { text: line.text, cut: line.cut || full.cut };
+  });
   return {
     status: "commands",
     commands: lines.map((line) => line.text),

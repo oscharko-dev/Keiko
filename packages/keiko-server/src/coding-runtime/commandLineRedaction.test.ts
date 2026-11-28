@@ -34,6 +34,12 @@ describe("redactCommandLineCredentials", () => {
     [`curl -u -${CURL_PASSWORD}:pw https://example.test`, CURL_PASSWORD],
     [`curl --proxy-user --${CURL_PASSWORD} https://example.test`, CURL_PASSWORD],
     [`curl --oauth2-bearer -${CURL_PASSWORD} https://example.test`, CURL_PASSWORD],
+    // The equals spelling carries the value in the same word as the option name.
+    [`curl --user=admin:${CURL_PASSWORD} https://example.test`, CURL_PASSWORD],
+    [`curl --proxy-user=admin:${CURL_PASSWORD} https://example.test`, CURL_PASSWORD],
+    [`curl --oauth2-bearer=${CURL_PASSWORD} https://example.test`, CURL_PASSWORD],
+    [`curl "--user=admin:${CURL_PASSWORD}" https://example.test`, CURL_PASSWORD],
+    [`curl --user="admin:${CURL_PASSWORD} x" https://example.test`, CURL_PASSWORD],
     ["git clone https://admin:hunter2@example.test/repo.git", "hunter2"],
     ['git clone "https://admin:hunter2@example.test/repo.git"', "hunter2"],
     // Shell quoting: a backslash escapes inside double quotes only.

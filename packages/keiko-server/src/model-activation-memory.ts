@@ -302,8 +302,9 @@ interface StoredFileOutcome {
   readonly file: StoredFile;
 }
 
+/** The stored entry count as the file declares it, never capped: a discard reports what it lost. */
 function entryCountOf(record: Record<string, unknown>): number {
-  return Array.isArray(record.entries) ? Math.min(record.entries.length, MAX_ENTRIES) : 0;
+  return Array.isArray(record.entries) ? record.entries.length : 0;
 }
 
 function parseFile(raw: Buffer, installation: string): ReadOutcome {

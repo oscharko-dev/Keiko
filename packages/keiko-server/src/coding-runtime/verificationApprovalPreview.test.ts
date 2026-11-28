@@ -116,6 +116,59 @@ describe("verification approval preview", () => {
     expect(validReview(preview)).toBe(true);
   });
 
+  it("shows the pre and post scripts the step also runs, in run order", () => {
+    const { port } = fixture({
+      kind: "steps",
+      probeFailures: 0,
+      steps: [
+        {
+          command: "npm",
+          args: ["run", "test"],
+          scriptName: "test",
+          scriptBody: "vitest run",
+          lifecycle: { known: true, pre: "node prepare-fixtures.js", post: "node cleanup.js" },
+        },
+      ],
+    });
+    const preview = port("test", RUN_ID, {});
+    if (preview.status !== "commands") throw new TypeError("expected commands");
+    const [line = ""] = preview.commands;
+    expect(line.indexOf('"pretest": node prepare-fixtures.js')).toBeGreaterThan(0);
+    expect(line.indexOf('"pretest"')).toBeLessThan(line.indexOf('"test" script: vitest run'));
+    expect(line.indexOf('"test" script: vitest run')).toBeLessThan(
+      line.indexOf('"posttest": node cleanup.js'),
+    );
+    expect(preview.truncated).toBe(false);
+    expect(validReview(preview)).toBe(true);
+  });
+
+  it("says the lifecycle scripts are not shown when they could not be determined", () => {
+    const preview = previewFromSteps([
+      {
+        command: "yarn",
+        args: ["run", "test"],
+        scriptName: "test",
+        scriptBody: "vitest run",
+        lifecycle: { known: false },
+      },
+    ]);
+    if (preview.status !== "commands") throw new TypeError("expected commands");
+    expect(preview.commands[0]).toContain("pretest and posttest scripts could not be determined");
+    expect(preview.truncated).toBe(true);
+  });
+
+  it("reports a script body shortened below the line bound as truncated", () => {
+    const preview = previewFromSteps([
+      { command: "npm", args: ["run", "test"], scriptName: "test", scriptBody: "y".repeat(600) },
+    ]);
+    if (preview.status !== "commands") throw new TypeError("expected commands");
+    expect(preview.commands[0]?.length).toBeLessThan(
+      CODING_WORKBENCH_VERIFICATION_PREVIEW_COMMAND_MAX_CHARS,
+    );
+    expect(preview.commands[0]).toContain("…");
+    expect(preview.truncated).toBe(true);
+  });
+
   it("masks a token the script-body cut would split, so no part of it is shown", () => {
     const token = `ghp_${"AbCdEfGhIj".repeat(4)}`;
     // The token starts at char 380 of the body and straddles the 400-char cut.
@@ -137,6 +190,21 @@ describe("verification approval preview", () => {
     expect(text).not.toContain("abcdefghijklmnop1234567890");
     expect(text).not.toContain(PASSWORD);
     expect(text).toContain("--password=[REDACTED]");
+  });
+
+  it("masks the equals form of a required-value credential option through the card projection", () => {
+    const secret = ["hun", "ter2-synthetic"].join("");
+    const preview = previewFromSteps([
+      {
+        command: "curl",
+        args: [`--user=admin:${secret}`, "--proxy-user=a:b" + secret, "https://e.test"],
+      },
+      { command: "curl", args: [`--oauth2-bearer=${secret}`] },
+    ]);
+    const text = JSON.stringify(preview);
+    expect(text).not.toContain(secret);
+    expect(text).toContain("--user=[REDACTED]");
+    expect(text).toContain("--oauth2-bearer=[REDACTED]");
   });
 
   it("masks what the card actually renders: first pass plus the shared floor, end to end", () => {

@@ -30,8 +30,16 @@ export { VERIFICATION_CODES, VerificationError, EmptyPlanError } from "./errors.
 export type { VerificationCode } from "./errors.js";
 
 export { classifyScripts, detectScripts, scriptTableDigest } from "./detect.js";
-export { SCRIPT_BINDING_OUTCOMES, SCRIPTS_UNBOUND_DENIAL_PREFIX } from "./boundScript.js";
-export type { BoundScriptRefusal, ScriptBindingOutcome } from "./boundScript.js";
+export {
+  SCRIPT_BINDING_OUTCOMES,
+  SCRIPTS_UNBOUND_DENIAL_PREFIX,
+  previewLifecycleScripts,
+} from "./boundScript.js";
+export type {
+  BoundScriptRefusal,
+  PreviewLifecycleScripts,
+  ScriptBindingOutcome,
+} from "./boundScript.js";
 
 export { classifyOutcome } from "./classify.js";
 export type { AbortReason, OutcomeInput } from "./classify.js";

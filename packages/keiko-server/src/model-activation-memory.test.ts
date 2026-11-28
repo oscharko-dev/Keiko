@@ -179,6 +179,28 @@ describe("model activation memory (owner decision 2026-11-28)", () => {
     expect(changeLines().map((line) => line.reason)).not.toContain("unreadable");
   });
 
+  it("reports the full entry count of an over-limit record it discards whole", () => {
+    activate(memory(), provider());
+    const file = join(dir, MODEL_ACTIVATION_FILE);
+    const stored = JSON.parse(readFileSync(file, "utf8")) as { entries: unknown[] };
+    const entries = Array.from({ length: 540 }, () => stored.entries[0]);
+    const rewrite = (patch: Record<string, unknown>): void => {
+      writeFileSync(file, JSON.stringify({ ...stored, entries, ...patch }), { mode: 0o600 });
+    };
+    rewrite({ schemaVersion: 1 });
+    events.length = 0;
+    restoredIds(memory(), provider());
+    expect(changeLines()).toContainEqual(
+      expect.objectContaining({ reason: "format-changed", count: 540 }),
+    );
+    rewrite({});
+    events.length = 0;
+    restoredIds(memory({ installationId: "installation-2" }), provider());
+    expect(changeLines()).toContainEqual(
+      expect.objectContaining({ reason: "foreign-installation", count: 540 }),
+    );
+  });
+
   it("derives a stable credential value that differs per installation and per key", () => {
     const valueOf = (installationId: string, apiKey: string): string => {
       const file = join(dir, `${installationId}-${apiKey}.json`);

@@ -39,6 +39,7 @@ import {
   planDirectTargetedTests,
   planMavenSteps,
   planPackageTargetedTests,
+  previewLifecycleScripts,
   resolveStepNetwork,
   resolveVerificationPackage,
   scriptTableDigest,
@@ -499,6 +500,20 @@ export interface VerificationPreviewStep {
    * lifecycle scripts and any script the body calls, none of which the body above shows.
    */
   readonly scriptsDigest?: string | undefined;
+  /**
+   * The pre and post scripts the package manager would run around `scriptBody`, decided by the same
+   * rule that binds the run. `known: false` means they could not be determined (the step would be
+   * refused), so a card must say it shows the main script only. Display only: not part of the plan
+   * digest, which already binds the whole script table through `scriptsDigest`.
+   */
+  readonly lifecycle?:
+    | {
+        readonly known: true;
+        readonly pre?: string | undefined;
+        readonly post?: string | undefined;
+      }
+    | { readonly known: false }
+    | undefined;
 }
 
 /**
@@ -541,6 +556,7 @@ function scriptsBinding(plan: ApprovedVerificationPlan): {
 function previewStepsOf(
   all: VerificationPlan["steps"],
   scripts: Readonly<Record<string, string>>,
+  lifecycleOf?: (step: VerificationPlan["steps"][number]) => VerificationPreviewStep["lifecycle"],
 ): readonly VerificationPreviewStep[] {
   const scriptsDigest = scriptTableDigest(scripts);
   return all
@@ -551,8 +567,25 @@ function previewStepsOf(
       ...(step.cwd === undefined ? {} : { cwd: step.cwd }),
       ...(step.scriptName === undefined || scripts[step.scriptName] === undefined
         ? {}
-        : { scriptName: step.scriptName, scriptBody: scripts[step.scriptName], scriptsDigest }),
+        : {
+            scriptName: step.scriptName,
+            scriptBody: scripts[step.scriptName],
+            scriptsDigest,
+            ...(lifecycleOf === undefined ? {} : { lifecycle: lifecycleOf(step) }),
+          }),
     }));
+}
+
+/** The lifecycle scripts the run would execute around a step, by the rule that binds the run. */
+function lifecycleOfStep(
+  workspace: WorkspaceInfo,
+  fs: WorkspaceFs,
+  step: VerificationPlan["steps"][number],
+): VerificationPreviewStep["lifecycle"] {
+  const found = previewLifecycleScripts({ step, workspace, fs });
+  return found.kind === "known"
+    ? { known: true, pre: found.pre, post: found.post }
+    : { known: false };
 }
 
 /**
@@ -1625,7 +1658,11 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     }
     const { all } = this.plannedSteps(workspace, fs, input, pkg, false);
     const scripts = detectScripts(workspace, fs, pkg?.dir).scripts;
-    return { kind: "steps", probeFailures, steps: previewStepsOf(all, scripts) };
+    return {
+      kind: "steps",
+      probeFailures,
+      steps: previewStepsOf(all, scripts, (step) => lifecycleOfStep(workspace, fs, step)),
+    };
   };
 
   private scriptTrust(

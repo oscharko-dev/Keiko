@@ -409,7 +409,11 @@ export class CodingRuntimeRunEffortLedger {
       run.verificationBlocker = undefined;
       const selected = run.verificationTargets.get(targetDigest);
       if (selected !== undefined) {
-        run.verificationTargets.set(targetDigest, { passed: selected.passed, selected: true });
+        run.verificationTargets.set(targetDigest, {
+          passed: selected.passed,
+          selected: true,
+          ...keptPassedBeforeEdit(selected),
+        });
       }
     };
   }

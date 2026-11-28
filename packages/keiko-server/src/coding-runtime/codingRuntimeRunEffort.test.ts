@@ -446,6 +446,36 @@ describe("CodingRuntimeRunEffortLedger", () => {
     });
   });
 
+  it("keeps the pass from before the edit through the production executed observer", () => {
+    const ledger = new CodingRuntimeRunEffortLedger();
+    ledger.begin("run-a");
+    ledger.verificationAdmitted("run-a")?.("t");
+    ledger.verification("run-a", true, "t", ledger.verificationRevision("run-a"));
+    ledger.edit("run-a", ["src/a.ts"]);
+    ledger.verificationAdmitted("run-a")?.("t");
+    ledger.verification("run-a", false, "t", ledger.verificationRevision("run-a"), {
+      check: "test",
+      failedCount: 1,
+    });
+    expect(ledger.failedCheckTarget("run-a")).toEqual({
+      target: "t",
+      failure: { check: "test", failedCount: 1 },
+      provenOwn: true,
+    });
+  });
+
+  it("leaves a target that never passed unproven through the production executed observer", () => {
+    const ledger = new CodingRuntimeRunEffortLedger();
+    ledger.begin("run-a");
+    ledger.edit("run-a", ["src/a.ts"]);
+    ledger.verificationAdmitted("run-a")?.("t");
+    ledger.verification("run-a", false, "t", ledger.verificationRevision("run-a"), {
+      check: "test",
+      failedCount: 1,
+    });
+    expect(ledger.failedCheckTarget("run-a")?.provenOwn).toBe(false);
+  });
+
   it("never lets a stale revision-less pass or a stale stamped failure rewrite a known target", () => {
     const ledger = new CodingRuntimeRunEffortLedger();
     ledger.begin("run-a");
