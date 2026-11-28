@@ -65,22 +65,23 @@ Gatekeeper, quarantine, or organization-managed notarization policy is blocking 
 
 **Symptom**
 
-On Windows 11 with Smart App Control on, Keiko does not start from `Keiko.exe` or from
-`Start Keiko.cmd`, and no browser tab opens. Windows may show a Smart App Control notification. When
-the start reaches the bundled Node.js runtime, the console window shows
-`keiko portable launch: Windows Smart App Control is on.` before "Keiko could not start", and the
-activity log records `portable.launch.failed` with `smartAppControl: "on"` (#4569).
+Windows 11 may refuse an untrusted Keiko executable or native module while Smart App Control is on.
+The start fails and no browser tab opens; Windows may show a Smart App Control notification. When the
+portable CLI handles the failure, it records the policy state in `portable.launch.failed`. An `on`
+state adds a console hint, or context in the native launcher's failure dialog when started without a
+console (#4569). The original failure reason remains authoritative; `on` alone does not prove SAC
+caused that failure.
 
 **Root Cause**
 
 Smart App Control lets a program file run or load only when it is signed by a trusted certificate
 or has good reputation in Microsoft's cloud service. Unlike SmartScreen it offers no per-file
 **Run anyway**, and it cannot be given an exception for one file. The bundled `node.exe` and the
-OpenCode sidecar are signed by their publishers, but Keiko's own files are not signed yet:
+OpenCode sidecar are signed by their publishers, but the reported release includes unsigned files:
 `Keiko.exe`, `keiko-runtime-supervisor.exe`, `keiko-secure-workspace-read.exe`, `rg.exe` and
-`usearch.node`. Every release has new file hashes, so they also carry no reputation. A blocked
-`Keiko.exe` stops the portable form before any Keiko code runs; in the standalone folder the bundled
-Node.js starts and the block hits the first unsigned helper.
+`usearch.node`. Reputation is a Windows decision, not something a new file hash alone establishes.
+A blocked `Keiko.exe` stops the portable form before any Keiko code runs and therefore cannot produce
+a Keiko diagnostic. When Node.js starts, a later native helper or module can still be blocked.
 
 **Diagnostic Steps**
 
@@ -92,26 +93,32 @@ Node.js starts and the block hits the first unsigned helper.
    reg query "HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy" /v VerifiedAndReputablePolicyState
    ```
 
-   `0x1` is On, `0x2` Evaluation (nothing is blocked yet) and `0x0` Off.
+   `0x1` is On, `0x2` Evaluation (nothing is blocked yet) and `0x0` Off. This is the registry
+   observation; confirm the active setting in Windows Security after administrative policy changes.
 
 2. Open **Windows Security → Protection history** to see which file Smart App Control blocked.
 3. From a support report, read the `smartAppControl` field of the `portable.launch.failed` line.
-   `on` together with a failed start points to this entry; `evaluation`, `off`, `unknown` and
-   `not-windows` point to another cause.
+
+   | State               | Interpretation and next step                                                                                                                                                       |
+   | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `on`                | The registry indicates enabled policy. Check the actual Windows block notification or Protection history before attributing this failure to SAC. Retain the primary launch reason. |
+   | `evaluation`, `off` | SAC is not enforcing. Investigate the recorded launch reason and any other organizational application-control policy.                                                              |
+   | `unknown`           | The query or trusted system-binary resolution was unavailable; SAC has not been ruled out. Inspect Windows Security manually and collect the actual block evidence.                |
+   | `not-windows`       | SAC does not apply to this host. Investigate the recorded launch reason.                                                                                                           |
 
 **Resolution**
 
-- Keiko cannot start under Smart App Control on until its Windows files are signed. Signing is an
-  open owner decision for the Windows release (see the portable signing contract); until then this
-  is a documented limitation, not a defect the person can fix with a setting inside Keiko.
-- Start Keiko on a computer where Smart App Control is **Off** or **Evaluation**, such as an
-  organization-managed device, where Smart App Control is normally off and the organization's own
-  application-control policy (AppLocker or WDAC) decides.
-- Do not tell users to turn Smart App Control off as the normal fix. Windows does not let a person
-  turn it back on without resetting or reinstalling Windows, so that is the person's own decision,
-  never a Keiko instruction.
-- **Run anyway**, unblocking the file in its properties, or moving the folder does not help: Smart
-  App Control checks the file itself, not its download mark.
+- Startup with SAC enabled is not guaranteed until the Windows release qualifies all native files
+  under the signing contract. Signing remains an owner decision; this diagnostic does not sign a
+  file or change Windows policy. Ask the administrator for an approved distribution and retain the
+  Windows evidence identifying the blocked file.
+- Do not recommend disabling protection as the normal fix. Microsoft's current [Smart App Control
+  FAQ](https://support.microsoft.com/en-gb/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)
+  says recent Windows updates permit re-enabling SAC without a clean installation on eligible
+  devices. Older builds and some device configurations can still require a reset; follow the
+  guidance for the installed system rather than assuming either behavior.
+- SAC has no per-file **Run anyway** exception. Moving or unblocking a download is not a supported
+  SAC exception; preserve the operating system's download and execution checks.
 
 ---
 

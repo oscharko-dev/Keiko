@@ -877,17 +877,18 @@ function leaveLaunchFailureNote(
   env: EnvSource,
   reason: LaunchFailureReason,
   io: CliIo,
+  smartAppControlOn: boolean,
 ): "written" | "not-requested" | "failed" {
   try {
-    return writeLaunchFailureNote(env, reason);
+    return writeLaunchFailureNote(env, reason, smartAppControlOn);
   } catch {
     reportLaunchNoteFailure(io);
     return "failed";
   }
 }
 
-// Smart App Control blocks unsigned files with no per-file override, so a start it stopped looks
-// like any other failure unless the cause is named (#4569). Read only once a start has failed: a
+// Smart App Control may block untrusted files with no per-file override. Its enabled state is
+// context, not proof of this failure's cause (#4569). Read only once a start has failed: a
 // healthy start never pays for the query, and a state that cannot be read changes nothing.
 function smartAppControlForFailure(
   env: EnvSource,
@@ -915,8 +916,8 @@ function notifyPortableFailureIfNeeded(
   const reason =
     options.launchFailure?.reason ??
     (options.command === "setup" ? "setup-failed" : "launch-error");
-  const note = leaveLaunchFailureNote(env, reason, io);
   const smartAppControl = smartAppControlForFailure(env, io, deps);
+  const note = leaveLaunchFailureNote(env, reason, io, smartAppControl === "on");
   emitPortableLaunchFailed(options.securityLogSink, reason, note, smartAppControl);
   const notify =
     deps.notifyFailureFn ??

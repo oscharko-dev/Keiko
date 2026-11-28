@@ -40,7 +40,7 @@ vi.mock("@oscharko-dev/keiko-security/windows-local-volume", async (importOrigin
   };
 });
 
-import { runPortableCli } from "./portable.js";
+import { runPortableCli, type PortableSetupDeps } from "./portable.js";
 import {
   INSTALL_LAYOUT_CORRELATION_ID_ENV,
   INSTALL_LAYOUT_OVERRIDES_ENV,
@@ -3349,10 +3349,12 @@ describe("runPortableCli", () => {
         recordFailure?: ((reason: LaunchFailureReason) => void) | undefined;
       }) => number | Promise<number>,
       launcherEnv: Record<string, string>,
+      overrides: Pick<PortableSetupDeps, "smartAppControlStateFn"> = {},
     ): Promise<{
       readonly code: number;
       readonly logged: SecurityLogEvent[];
       readonly spawned: string[];
+      readonly err: string;
     }> {
       const root = tempRoot();
       const home = join(root, "home");
@@ -3373,9 +3375,10 @@ describe("runPortableCli", () => {
       );
       const logged: SecurityLogEvent[] = [];
       const spawned: string[] = [];
+      const output = capture();
       const code = await runPortableCli(
         portableLaunchArgs(target, managedRoot, managedRoot, stateDir),
-        capture().io,
+        output.io,
         env,
         {
           homedir: () => home,
@@ -3387,9 +3390,10 @@ describe("runPortableCli", () => {
           },
           notifyFailureFn: () => undefined,
           lifecycleFn: (_command, _args, _io, _env, deps) => Promise.resolve(reasonFor(deps)),
+          ...overrides,
         },
       );
-      return { code, logged, spawned };
+      return { code, logged, spawned, err: output.err() };
     }
 
     // The launcher names its note inside the temporary directory and the CLI honors only that folder.
@@ -3406,69 +3410,42 @@ describe("runPortableCli", () => {
       return note;
     }
 
-    // #4569: Smart App Control blocks unsigned files with no "Run anyway", so a start it stopped
-    // must name that cause on the console and in the closed line, and a start without it must not.
-    it("names an enforcing Smart App Control on the console and in the failure line", async () => {
-      const run = async (
-        state: "on" | "off",
-      ): Promise<{ code: number; logged: SecurityLogEvent[]; err: string }> => {
-        const root = tempRoot();
-        const home = join(root, "home");
-        const stateDir = join(root, "state");
-        const target: PortableTarget = "windows-x64";
-        const managedRoot = managedRootForTarget(home, target);
-        const env = windowsPortableEnv(home);
-        const source = writePortableFixture(join(root, "bootstrap"), target, "0.2.11");
-        await runPortableCli(
-          portableLaunchArgs(target, source, managedRoot, stateDir),
-          capture().io,
-          env,
-          {
-            homedir: () => home,
-            now: () => NOW,
-            spawnFn: () => spawn(process.execPath, ["-e", ""], { stdio: "ignore" }),
+    it.each([
+      { state: "on", noteText: "process-exited\nsmart-app-control=on", hint: true },
+      { state: "off", noteText: "process-exited", hint: false },
+      { state: "unknown", noteText: "process-exited", hint: false },
+    ] as const)(
+      "preserves the launch reason and $state SAC context without a console",
+      async ({ state, noteText, hint }) => {
+        const note = uniqueNote();
+        const result = await installedLaunch(
+          (deps) => {
+            deps.recordFailure?.("process-exited");
+            return 1;
           },
+          { KEIKO_PORTABLE_UI_LAUNCH: "1", KEIKO_PORTABLE_FAILURE_NOTE: note },
+          { smartAppControlStateFn: () => state },
         );
-        const logged: SecurityLogEvent[] = [];
-        const output = capture();
-        const code = await runPortableCli(
-          portableLaunchArgs(target, managedRoot, managedRoot, stateDir),
-          output.io,
-          env,
-          {
-            homedir: () => home,
-            now: () => NOW,
-            securityLogSinkFactory: () => ({ write: (event): void => void logged.push(event) }),
-            spawnFn: () => spawn(process.execPath, ["-e", ""], { stdio: "ignore" }),
-            notifyFailureFn: () => undefined,
-            smartAppControlStateFn: () => state,
-            lifecycleFn: (_command, _args, _io, _env, deps) => {
-              deps.recordFailure?.("process-exited");
-              return Promise.resolve(1);
-            },
-          },
-        );
-        return { code, logged, err: output.err() };
-      };
-
-      const blocked = await run("on");
-      expect(blocked.code).toBe(1);
-      expect(blocked.err).toContain("Windows Smart App Control is on");
-      expect(
-        blocked.logged
-          .filter((event) => event.op === "portable.launch.failed")
-          .map((event) => [event.extra?.reason, event.extra?.smartAppControl]),
-      ).toEqual([["process-exited", "on"]]);
-
-      const other = await run("off");
-      expect(other.code).toBe(1);
-      expect(other.err).not.toContain("Smart App Control");
-      expect(
-        other.logged
-          .filter((event) => event.op === "portable.launch.failed")
-          .map((event) => event.extra?.smartAppControl),
-      ).toEqual(["off"]);
-    });
+        expect(result.code).toBe(1);
+        expect(result.spawned).toEqual([]);
+        expect(readFileSync(note, "utf8")).toBe(noteText);
+        expect(
+          result.logged
+            .filter((event) => event.op === "portable.launch.failed")
+            .map((event) => [
+              event.extra?.reason,
+              event.extra?.smartAppControl,
+              event.extra?.launcherBox,
+            ]),
+        ).toEqual([["process-exited", state, "written"]]);
+        if (hint) {
+          expect(result.err).toContain("Windows Smart App Control is on");
+          expect(result.err).toContain(
+            "https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md#smart-app-control",
+          );
+        } else expect(result.err).not.toContain("Smart App Control");
+      },
+    );
 
     it("leaves the reason in the launcher's note and one log line, and starts no process", async () => {
       const note = uniqueNote();

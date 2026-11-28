@@ -436,12 +436,14 @@ Windows 11 Smart App Control runs or loads a program file only when it is signed
 certificate or has good cloud reputation, and it has no per-file override (#4569). Until the Windows
 release ships the signed artifacts this contract describes, Keiko's own Windows files (`Keiko.exe`,
 `keiko-runtime-supervisor.exe`, `keiko-secure-workspace-read.exe`, `rg.exe`, `usearch.node`) are
-unsigned, and Keiko cannot start on a computer with Smart App Control on. A failed start reports the
-Smart App Control state in `portable.launch.failed` and on the console; the person-facing guidance is
+unsigned, and startup with SAC enabled is not guaranteed. A failed start reports the
+Smart App Control state in `portable.launch.failed`; an enabled state adds context on the console or
+in the native launcher's existing failure dialog, while preserving the primary reason. Enabled policy
+alone is not evidence that SAC caused the failure. The person-facing guidance is
 the [Smart App Control](../troubleshooting/portable-launch-setup.md#smart-app-control) entry. Whether
 to sign every native Windows file, and with which certificate path, is an owner decision; a signed
 release must cover every executable and loadable native module in the payload, because one unsigned
-helper is enough for Smart App Control to stop the start.
+untrusted helper can be enough for Smart App Control to stop the start.
 
 Runtime point-of-use checks invoke the fixed Windows system PowerShell path with a closed environment
 and compare each attestation carrier or privileged helper's verified leaf signer identity with the

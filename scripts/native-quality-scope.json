@@ -2,6 +2,12 @@
   "version": 1,
   "sources": [
     {
+      "path": "native/portable-launcher/keiko-portable-launch-failure.h",
+      "language": "c",
+      "platforms": ["windows"],
+      "gates": ["compiler-warnings-as-errors", "native-static-analysis", "launcher-behavior"]
+    },
+    {
       "path": "native/portable-launcher/keiko-portable-launcher.c",
       "language": "c",
       "platforms": ["macos", "windows", "linux"],

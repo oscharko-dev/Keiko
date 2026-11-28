@@ -63,8 +63,8 @@ const PORTABLE_LAUNCH_FAILED_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["written", "not-requested", "failed"],
     },
-    // The Windows Smart App Control state when the start failed (#4569): `on` names a block that
-    // "Run anyway" cannot lift. Literal, like `reason`; a test keeps it equal to
+    // The Windows Smart App Control state when the start failed (#4569): `on` is enabled policy,
+    // not proof of a block. Literal, like `reason`; a test keeps it equal to
     // SMART_APP_CONTROL_STATES.
     smartAppControl: {
       type: "string",

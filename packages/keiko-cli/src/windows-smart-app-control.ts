@@ -11,11 +11,11 @@ import {
  * Control enforces signing and cloud reputation with no per-file override, so a start it blocks
  * cannot be fixed by "Run anyway" the way a SmartScreen prompt can. Keiko's own native helpers are
  * not signed yet, so with Smart App Control on the start can fail on a file Windows refuses to run
- * or load. Naming that cause is the only remedy Keiko can offer on its own.
+ * or load. The enabled policy is diagnostic context, not proof of what caused this failure.
  *
  * `on` is enforcement, `evaluation` the learning mode in which nothing is blocked yet, `off` the
- * state Windows does not let a person leave again without a reset, `unknown` a state that could not
- * be read, and `not-windows` every other platform.
+ * disabled state, `unknown` a state that could not be read, and `not-windows` every other platform.
+ * Re-enabling depends on the Windows build and device eligibility; see Microsoft's current FAQ.
  */
 export const SMART_APP_CONTROL_STATES = [
   "on",
@@ -68,7 +68,9 @@ function defaultRegQuery(executable: string, args: readonly string[]): string | 
     windowsHide: true,
     stdio: ["ignore", "pipe", "ignore"],
   });
-  return result.status === 0 && typeof result.stdout === "string" ? result.stdout : undefined;
+  return result.error === undefined && result.status === 0 && typeof result.stdout === "string"
+    ? result.stdout
+    : undefined;
 }
 
 export type RegExecutableFn = (env: EnvSource) => string;
@@ -118,7 +120,7 @@ export function probeSmartAppControlState(
 
 /** The text a failed start adds when Smart App Control is enforcing. */
 export const SMART_APP_CONTROL_BLOCK_MESSAGE =
-  "keiko portable launch: Windows Smart App Control is on. It blocks program files that are not " +
-  "signed, and Keiko's own helper programs are not signed yet. Windows offers no per-file " +
-  '"Run anyway" for Smart App Control. Read "Smart App Control" in ' +
-  "docs/troubleshooting/portable-launch-setup.md for the supported options.\n";
+  "keiko portable launch: Windows Smart App Control is on. It may block an untrusted program " +
+  "file, but this state alone does not establish why this start failed. Ask your administrator " +
+  "to check the Windows block evidence. Read " +
+  "https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md#smart-app-control\n";

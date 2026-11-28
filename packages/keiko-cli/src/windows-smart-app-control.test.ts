@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import type { SpawnSyncReturns } from "node:child_process";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   WindowsSystemBinaryMissingError,
   WindowsSystemDirectoryError,
@@ -6,8 +7,22 @@ import {
 import {
   probeSmartAppControlState,
   readSmartAppControlState,
+  SMART_APP_CONTROL_BLOCK_MESSAGE,
   smartAppControlStateFromRegQuery,
 } from "./windows-smart-app-control.js";
+
+const spawnQuery = vi.hoisted(() => vi.fn<typeof import("node:child_process").spawnSync>());
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  spawnSync: spawnQuery,
+}));
+beforeEach(() => {
+  spawnQuery.mockReset();
+});
+
+function completedQuery(stdout: string): SpawnSyncReturns<string> {
+  return { pid: 1, output: [null, stdout, null], stdout, stderr: "", status: 0, signal: null };
+}
 
 function regOutput(value: string): string {
   return [
@@ -17,6 +32,35 @@ function regOutput(value: string): string {
     "",
   ].join("\r\n");
 }
+
+it("points a packaged user to the public SAC runbook and distinguishes state from cause", () => {
+  expect(SMART_APP_CONTROL_BLOCK_MESSAGE).toContain(
+    "https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md#smart-app-control",
+  );
+  expect(SMART_APP_CONTROL_BLOCK_MESSAGE).toContain("does not establish");
+});
+
+it("reads the default query's successful output through a bounded hidden system process", () => {
+  spawnQuery.mockReturnValueOnce(completedQuery(regOutput("0x1")));
+  expect(readSmartAppControlState("win32", {}, undefined, () => "trusted-reg.exe")).toBe("on");
+  expect(spawnQuery).toHaveBeenCalledWith(
+    "trusted-reg.exe",
+    [
+      "query",
+      String.raw`HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy`,
+      "/v",
+      "VerifiedAndReputablePolicyState",
+    ],
+    { encoding: "utf8", timeout: 5000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] },
+  );
+});
+
+it("keeps a timed-out query inconclusive even if its termination handler exited zero", () => {
+  // Node may report both ETIMEDOUT and status 0 after the child handles the timeout signal.
+  const error = Object.assign(new Error("query timed out"), { code: "ETIMEDOUT" });
+  spawnQuery.mockReturnValueOnce({ ...completedQuery(regOutput("0x1")), error });
+  expect(readSmartAppControlState("win32", {}, undefined, () => "trusted-reg.exe")).toBe("unknown");
+});
 
 describe("smartAppControlStateFromRegQuery", () => {
   it("maps the three documented policy values", () => {
