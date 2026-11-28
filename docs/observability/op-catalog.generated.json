@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "e58b6eb61e086f2891b5b8868157112456db76f4e82113f2691c7aab6ebc546f",
+    "catalogDigest": "1ed01c4721b947991c61e241cfa6d0d9c34587b097bc6752a1ad5acc47f17b64",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -30847,8 +30847,10 @@
               "GIT_DELIVERY_COMMIT_DRAFT_CANCELLED",
               "GIT_DELIVERY_COMMIT_DRAFT_MODEL_UNAVAILABLE",
               "GIT_DELIVERY_COMMIT_DRAFT_NO_CHANGES",
+              "GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED",
               "GIT_DELIVERY_COMMIT_DRAFT_REPOSITORY_ROOT_REQUIRED",
               "GIT_DELIVERY_COMMIT_UNKNOWN_PROJECT",
+              "GIT_DELIVERY_COMMIT_WORKSPACE_AUTHORITY_REVOKED",
               "GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE"
             ]
           },
@@ -30982,8 +30984,8 @@
         "failureClasses": ["git-commit-draft"],
         "proofIds": ["git.commit.draft.attempt.completed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:265",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/commitRoutes.ts:1205"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:269",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/commitRoutes.ts:1275"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -31040,8 +31042,10 @@
               "GIT_DELIVERY_COMMIT_DRAFT_CANCELLED",
               "GIT_DELIVERY_COMMIT_DRAFT_MODEL_UNAVAILABLE",
               "GIT_DELIVERY_COMMIT_DRAFT_NO_CHANGES",
+              "GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED",
               "GIT_DELIVERY_COMMIT_DRAFT_REPOSITORY_ROOT_REQUIRED",
               "GIT_DELIVERY_COMMIT_UNKNOWN_PROJECT",
+              "GIT_DELIVERY_COMMIT_WORKSPACE_AUTHORITY_REVOKED",
               "GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE"
             ]
           },
@@ -31170,8 +31174,8 @@
         "failureClasses": ["git-commit-draft"],
         "proofIds": ["git.commit.draft.completed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:240",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/commitRoutes.ts:1233"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:244",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/commitRoutes.ts:1303"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -31224,8 +31228,8 @@
         "failureClasses": ["git-commit-preview"],
         "proofIds": ["git.commit.preview.completed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:143",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/commitRoutes.ts:446"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:145",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/commitRoutes.ts:457"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -31623,8 +31627,8 @@
         "failureClasses": ["git-delivery-authority-continuity"],
         "proofIds": ["git.delivery.dispatch.no-spawn.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:123",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:801"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:122",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:804"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -31841,8 +31845,8 @@
         "failureClasses": ["git-delivery-mutation"],
         "proofIds": ["git.delivery.mutation.completed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:184",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:1518"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:183",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:1517"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -31921,8 +31925,8 @@
         "failureClasses": ["git-delivery-precondition"],
         "proofIds": ["git.delivery.mutation.failed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:341",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:1601"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:340",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:1600"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -32439,8 +32443,8 @@
         "failureClasses": ["git-upstream-tracking"],
         "proofIds": ["git.delivery.push.upstream-tracking-failed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:146",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:826"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:145",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:829"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -41514,6 +41518,26 @@
             "dataClass": "count",
             "required": false
           },
+          "importIssue": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "syntax",
+              "duplicate-key",
+              "shape",
+              "empty",
+              "capacity",
+              "name",
+              "duplicate",
+              "type",
+              "options",
+              "local",
+              "remote",
+              "credentials",
+              "size"
+            ]
+          },
           "registrySha256": {
             "type": "string",
             "dataClass": "digest",
@@ -41539,8 +41563,8 @@
         "failureClasses": ["mcp-registry"],
         "proofIds": ["mcp.settings.updated.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:30",
-        "emitterSites": ["packages/keiko-server/src/mcp/mcpSettingsStore.ts:107"]
+        "registrationSite": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:31",
+        "emitterSites": ["packages/keiko-server/src/mcp/mcpSettingsStore.ts:132"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -111404,6 +111428,12 @@
                   "required": false
                 },
                 {
+                  "name": "importIssue",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -131158,40 +131188,40 @@
     {
       "op": "git.commit.draft.attempt.completed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:268",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:272",
       "package": "keiko-server"
     },
     {
       "op": "git.commit.draft.completed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:243",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:247",
       "package": "keiko-server"
     },
     {
       "op": "git.commit.draft.model",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:523",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:534",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "git.commit.draft.worktree",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:509",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:520",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "git.commit.execute.conflict-scan",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:537",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:548",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "git.commit.execute.mutation",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:551",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:562",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131205,20 +131235,20 @@
     {
       "op": "git.commit.preview.branch-protection",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:481",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:492",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "git.commit.preview.completed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:146",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:148",
       "package": "keiko-server"
     },
     {
       "op": "git.commit.preview.worktree",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:495",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:506",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131255,7 +131285,7 @@
     {
       "op": "git.delivery.commit.approval.minted",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:1785",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:1877",
       "package": "keiko-server"
     },
     {
@@ -131267,25 +131297,25 @@
     {
       "op": "git.delivery.commit.approval.required",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:1639",
+      "site": "packages/keiko-server/src/gitDelivery/commitRoutes.ts:1731",
       "package": "keiko-server"
     },
     {
       "op": "git.delivery.dispatch.no-spawn",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/execution.ts:126",
+      "site": "packages/keiko-server/src/gitDelivery/execution.ts:125",
       "package": "keiko-server"
     },
     {
       "op": "git.delivery.mutation.completed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/execution.ts:187",
+      "site": "packages/keiko-server/src/gitDelivery/execution.ts:186",
       "package": "keiko-server"
     },
     {
       "op": "git.delivery.mutation.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/execution.ts:344",
+      "site": "packages/keiko-server/src/gitDelivery/execution.ts:343",
       "package": "keiko-server"
     },
     {
@@ -131381,7 +131411,7 @@
     {
       "op": "git.delivery.push.upstream-tracking-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/execution.ts:149",
+      "site": "packages/keiko-server/src/gitDelivery/execution.ts:148",
       "package": "keiko-server"
     },
     {
@@ -132082,7 +132112,7 @@
     {
       "op": "mcp.connection",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcp/mcpSettingsRoutes.ts:259",
+      "site": "packages/keiko-server/src/mcp/mcpSettingsRoutes.ts:281",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -132122,14 +132152,14 @@
     {
       "op": "mcp.settings",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcp/mcpSettingsRoutes.ts:113",
+      "site": "packages/keiko-server/src/mcp/mcpSettingsRoutes.ts:114",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "mcp.settings.updated",
       "category": "security",
-      "site": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:33",
+      "site": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:34",
       "package": "keiko-server"
     },
     {
