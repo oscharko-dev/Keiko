@@ -11,6 +11,8 @@
 // because it carries the Node execution effect; the pure port, builders, and rules it implements are
 // re-exported from the package's main barrel.
 
+import { createHash } from "node:crypto";
+import { dirname, join } from "node:path";
 import type { WorkspaceFs, WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 export { canonicalGitHubPushUrl } from "./git-push-destination.js";
 import type {
@@ -66,6 +68,7 @@ import {
   readGitCheckoutBranch,
   readGitBranchRefFacts,
   readGitBaseState,
+  readGitObjectIdLength,
   readGitWorktreeSnapshot,
   createGitReadSession,
   GitWorktreeReadError as GitWorktreeReadFailure,
@@ -74,6 +77,7 @@ import {
   type GitStagedObjectIdPort,
 } from "./git-worktree-snapshot-node.js";
 import {
+  gitHeadObjectIdLength,
   gitHeadStateObjectId,
   gitZeroObjectId,
   sameGitHeadState,
@@ -88,6 +92,8 @@ import {
   unstageExactFiles,
   gitStagedObjectIdOf,
   gitStagedObjectPortArgvAllowed,
+  gitConversionAttributesText,
+  type GitConversionAttribute,
   type GitStageEffectContext,
   type GitStageLineEndings,
 } from "./git-stage-node.js";
@@ -111,6 +117,9 @@ import {
   removeGitCommitState,
   GIT_REF_LOCK_UNAVAILABLE,
   withGitBranchRefLocks,
+  withGitIndexTransaction,
+  withGitConversionSandbox,
+  GIT_CONVERSION_EMPTY_CONFIG,
 } from "@oscharko-dev/keiko-workspace/internal/git-index";
 
 /** A failed `commit.gpgsign` read, reported once with its closed class and the cause. */
@@ -149,6 +158,8 @@ export const GIT_COMMIT_REFUSAL_CAUSES = [
   "authority-lapsed",
   "sequencer-in-progress",
   "sequencer-unreadable",
+  "index-changed",
+  "index-locked",
   "empty-message",
   "message-invalid",
   "message-too-large",
@@ -576,17 +587,121 @@ function verifiedIndexEffect(
       }),
     authorized: () => !ctx.signal.aborted && ctx.beforeIndexUpdate?.() !== false,
     signal: ctx.signal,
-    run: (argv, stdin, indexPath, timeoutMs, quarantine) =>
-      runOne(
-        withObjectQuarantine(
-          indexPath === undefined ? ctx : withIndexPath(ctx, indexPath),
-          quarantine,
-        ),
+    run: (argv, stdin, indexPath, timeoutMs, quarantine, isolatedConversion) =>
+      runStageGit(ctx, objectIdLengthOf(ctx, request), {
         argv,
         stdin,
+        indexPath,
         timeoutMs,
-      ),
+        quarantine,
+        isolatedConversion,
+      }),
     indexLineBreaks: (paths) => readGitIndexLineBreaks(commitReadDeps(ctx), paths),
+  };
+}
+
+interface StageGitRun {
+  readonly argv: readonly string[];
+  readonly stdin?: Uint8Array | string | undefined;
+  readonly indexPath?: string | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly quarantine?: GitObjectQuarantine | undefined;
+  readonly isolatedConversion?: readonly GitConversionAttribute[] | undefined;
+}
+
+// The object-id length of the repository a staging runs in, asked at most once and only when a
+// conversion run needs the private Git directory of the right object format.
+function objectIdLengthOf(
+  ctx: RunContext,
+  request?: Pick<GitCommitExecRequest, "verified">,
+): () => Promise<40 | 64> {
+  const head = request?.verified?.head;
+  if (head !== undefined) return () => Promise.resolve(gitHeadObjectIdLength(head));
+  let length: Promise<40 | 64> | undefined;
+  return () => (length ??= readGitObjectIdLength(commitReadDeps(ctx)));
+}
+
+// One Git run of a staging or of its read-only admission and settlement. A line-ending conversion
+// (`isolatedConversion`) runs in a private Git directory with every user and system configuration
+// scope off: the workspace's `.gitattributes` still choose the conversion, but no `filter.<name>`
+// driver can be loaded, including one defined after the operation read its configuration (#4491).
+async function runStageGit(
+  ctx: RunContext,
+  objectIdLength: () => Promise<40 | 64>,
+  run: StageGitRun,
+): Promise<CommandResult> {
+  const base = withObjectQuarantine(
+    run.indexPath === undefined ? ctx : withIndexPath(ctx, run.indexPath),
+    run.quarantine,
+  );
+  if (run.isolatedConversion === undefined) return runOne(base, run.argv, run.stdin, run.timeoutMs);
+  return withGitConversionSandbox(
+    await objectIdLength(),
+    (directory) =>
+      runOne(withConversionSandbox(base, directory), run.argv, run.stdin, run.timeoutMs),
+    {
+      attributes: gitConversionAttributesText(run.isolatedConversion),
+      onCleanupFailure: ({ error }) => {
+        reportConversionCleanup(ctx, error);
+      },
+    },
+  );
+}
+
+// A leftover private conversion directory is an empty repository skeleton outside the workspace. It
+// goes to the cleanup log port; without one, or when the port throws, it surfaces as a closed Node
+// process warning so the loss is never silent.
+function reportConversionCleanup(ctx: RunContext, error: unknown): void {
+  const port = ctx.onCleanupIncomplete;
+  if (port === undefined) {
+    warnConversionCleanupUnreported();
+    return;
+  }
+  try {
+    port({
+      caller: "stage",
+      refLocks: 0,
+      directories: 1,
+      stateFiles: 0,
+      quarantines: 0,
+      temporaryIndex: false,
+      lock: false,
+      descriptors: 0,
+      error,
+    });
+  } catch {
+    warnConversionCleanupUnreported();
+  }
+}
+
+function warnConversionCleanupUnreported(): void {
+  process.emitWarning("A Git conversion directory was not removed", {
+    code: "KEIKO_GIT_CONVERSION_CLEANUP_UNREPORTED",
+  });
+}
+
+// Git reads the private directory as its repository (no configuration, no hooks, no index) and the
+// workspace as its work tree, so the `.gitattributes` it applies are the workspace's own. The user
+// and system configuration scopes and the system attributes are off for the same reason.
+function withConversionSandbox(ctx: RunContext, directory: string): RunContext {
+  const empty = join(directory, GIT_CONVERSION_EMPTY_CONFIG);
+  return {
+    ...ctx,
+    runDeps: {
+      ...ctx.runDeps,
+      policy: {
+        ...ctx.runDeps.policy,
+        pinnedEnv: {
+          ...ctx.runDeps.policy.pinnedEnv,
+          GIT_DIR: directory,
+          GIT_WORK_TREE: ctx.runDeps.workspace.root,
+          GIT_CONFIG_GLOBAL: empty,
+          GIT_CONFIG_SYSTEM: empty,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_ATTR_NOSYSTEM: "1",
+        },
+      },
+    },
   };
 }
 
@@ -711,7 +826,7 @@ async function execBoundCommit(
   sign: boolean,
   branch: string,
 ): Promise<GitDeliveryExecutionResult> {
-  let refAttempted = false;
+  const progress = { refAttempted: false };
   try {
     const prepared = await prepareBoundCommit(ctx, request, branch);
     if ("outcome" in prepared) return prepared;
@@ -728,14 +843,99 @@ async function execBoundCommit(
       ],
       Buffer.from(message, "utf8"),
     );
-    const moved = await boundCheckoutRefusal(ctx, branch, head);
-    if (moved !== undefined) return reportCommitRefusal(ctx, moved);
-    refAttempted = true;
-    return await updateBoundCommitRef(ctx, branch, head, commit, message);
+    return await landBoundCommit(ctx, branch, prepared, commit, progress);
   } catch (error) {
     reportCommitRefusal(ctx, boundFailureCause(error), error);
-    return failureFromVerifiedCommitError(error, refAttempted);
+    return failureFromVerifiedCommitError(error, progress.refAttempted);
   }
+}
+
+// The final proof and the ref update run while Git's own `index.lock` is held (the repository's index
+// transaction, which never promotes anything here: `accept` is false). A person's staging, merge,
+// cherry-pick or revert needs that lock to touch the index, so none can land between the proof and
+// the update. Under the lock the index must still be the tree the commit was built from, no
+// sequencer state may exist, and only commit state proven unchanged is removed afterwards. A lock
+// someone else holds is a refusal, never a wait.
+async function landBoundCommit(
+  ctx: RunContext,
+  branch: string,
+  prepared: PreparedBoundCommit,
+  commit: string,
+  progress: { refAttempted: boolean },
+): Promise<GitDeliveryExecutionResult> {
+  try {
+    return await withGitIndexTransaction(
+      ctx.runDeps.workspace.root,
+      (transaction) =>
+        finalBoundCommit(
+          ctx,
+          { branch, prepared, commit },
+          transaction.temporaryIndexPath,
+          progress,
+        ),
+      () => false,
+      ctx.metadataFs ?? workspaceFsOf(ctx.runDeps),
+      {
+        onCleanupFailure: (report) =>
+          ctx.onCleanupIncomplete?.({
+            caller: "commit-state",
+            quarantines: report.quarantines,
+            temporaryIndex: report.temporaryIndex,
+            lock: report.lock,
+            descriptors: report.descriptor ? 1 : 0,
+            refLocks: 0,
+            directories: 0,
+            stateFiles: 0,
+          }),
+      },
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST")
+      return reportCommitRefusal(ctx, "index-locked", error);
+    throw error;
+  }
+}
+
+async function finalBoundCommit(
+  ctx: RunContext,
+  input: {
+    readonly branch: string;
+    readonly prepared: PreparedBoundCommit;
+    readonly commit: string;
+  },
+  temporaryIndexPath: string,
+  progress: { refAttempted: boolean },
+): Promise<GitDeliveryExecutionResult> {
+  const { branch, prepared, commit } = input;
+  const sequencing = await sequencerRefusal(ctx);
+  if (sequencing !== undefined) return reportCommitRefusal(ctx, sequencing.cause, sequencing.error);
+  const gitdir = dirname(temporaryIndexPath);
+  const state = commitStateDigest(commitMetadataFs(ctx), gitdir);
+  if ((await indexTreeOf(ctx, temporaryIndexPath)) !== prepared.tree)
+    return reportCommitRefusal(ctx, "index-changed");
+  // The authority and the checkout are the last proof before the one ref update.
+  const moved = await boundCheckoutRefusal(ctx, branch, prepared.head);
+  if (moved !== undefined) return reportCommitRefusal(ctx, moved);
+  progress.refAttempted = true;
+  return updateBoundCommitRef(ctx, branch, prepared, commit, { gitdir, digest: state });
+}
+
+// The tree of the live index as it stands under the lock: Git writes it from the private copy the
+// transaction made of that index, so a person's staging or an unmerged entry is seen, never skipped.
+async function indexTreeOf(
+  ctx: RunContext,
+  temporaryIndexPath: string,
+): Promise<string | undefined> {
+  try {
+    return await checkedObjectCommand(withIndexPath(ctx, temporaryIndexPath), ["write-tree"]);
+  } catch (error) {
+    if (error instanceof GitObjectCommandFailure) return undefined;
+    throw error;
+  }
+}
+
+function commitMetadataFs(ctx: RunContext): WorkspaceFs {
+  return ctx.metadataFs ?? workspaceFsOf(ctx.runDeps);
 }
 
 function boundFailureCause(error: unknown): GitCommitRefusalCause {
@@ -962,17 +1162,25 @@ async function boundCommitHead(
   const moved = await boundCheckoutRefusal(ctx, branch);
   if (moved !== undefined) return reportCommitRefusal(ctx, moved);
   // A merge, cherry-pick or revert in progress has state this commit does not bind.
-  let sequencing: boolean;
-  try {
-    sequencing = await gitSequencerOperationInProgress(
-      ctx.runDeps.workspace.root,
-      ctx.metadataFs ?? workspaceFsOf(ctx.runDeps),
-    );
-  } catch (error) {
-    return reportCommitRefusal(ctx, "sequencer-unreadable", error);
-  }
-  if (sequencing) return reportCommitRefusal(ctx, "sequencer-in-progress");
+  const sequencing = await sequencerRefusal(ctx);
+  if (sequencing !== undefined) return reportCommitRefusal(ctx, sequencing.cause, sequencing.error);
   return { head: await readGitHeadState(commitReadDeps(ctx)) };
+}
+
+// The sequencer state of the repository as a refusal: in progress, or not readable (kept with its
+// error: an unreadable state is refused like one that is there).
+async function sequencerRefusal(
+  ctx: RunContext,
+): Promise<{ readonly cause: GitCommitRefusalCause; readonly error?: unknown } | undefined> {
+  try {
+    const sequencing = await gitSequencerOperationInProgress(
+      ctx.runDeps.workspace.root,
+      commitMetadataFs(ctx),
+    );
+    return sequencing ? { cause: "sequencer-in-progress" } : undefined;
+  } catch (error) {
+    return { cause: "sequencer-unreadable", error };
+  }
 }
 
 // The checkout must be on the prepared branch and the run still authorized. The read right before
@@ -1019,10 +1227,11 @@ function commitReflogMessage(head: GitHeadState, message: string): string {
 async function updateBoundCommitRef(
   ctx: RunContext,
   branch: string,
-  head: GitHeadState,
+  prepared: PreparedBoundCommit,
   commit: string,
-  message: string,
+  proof: CommitStateProof,
 ): Promise<GitDeliveryExecutionResult> {
+  const { head, message } = prepared;
   const oldValue = head.kind === "born" ? head.sha : gitZeroObjectId(head.objectIdLength);
   const result = await runOne(
     ctx,
@@ -1035,7 +1244,7 @@ async function updateBoundCommitRef(
     if (failed !== undefined) return failed;
     landedAfterFailure = true;
   }
-  await removeCommitState(ctx);
+  await removeProvenCommitState(ctx, proof);
   // The success carries a closed note, so a late Git error is never invisible to the person.
   return executionResult("succeeded", result.durationMs, {
     externalId: commit,
@@ -1073,8 +1282,49 @@ async function classifyRefUpdateFailure(
   return reportCommitRefusal(ctx, "git-command-failed");
 }
 
-// A successful `git commit` removes the merge and squash message state it consumed. A failure to
-// remove it never replaces the success: it is reported through the cleanup port.
+// A successful `git commit` removes the merge and squash message state it consumed. The state is
+// removed only when it is still exactly what the final proof read under the index lock and no merge,
+// cherry-pick or revert has begun since: a message a person's own operation wrote is never ours to
+// delete. Anything unproven stays and is reported through the cleanup port, never as a failed commit.
+interface CommitStateProof {
+  readonly gitdir: string;
+  readonly digest: string;
+}
+
+const COMMIT_STATE_FILES = ["MERGE_MSG", "MERGE_MODE", "SQUASH_MSG"] as const;
+
+// One digest of the presence and bytes of every commit-state file. Only a missing file is "absent";
+// any other read error propagates, so an unreadable state is never proved unchanged.
+function commitStateDigest(fs: WorkspaceFs, gitdir: string): string {
+  const hash = createHash("sha256");
+  for (const name of COMMIT_STATE_FILES) {
+    let content: string | undefined;
+    try {
+      content = fs.readFileUtf8(join(gitdir, name));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+    }
+    const state = content === undefined ? "absent" : `present\0${content}`;
+    hash.update(`${name}\0${state}\0`);
+  }
+  return hash.digest("hex");
+}
+
+async function removeProvenCommitState(ctx: RunContext, proof: CommitStateProof): Promise<void> {
+  try {
+    const unchanged = commitStateDigest(commitMetadataFs(ctx), proof.gitdir) === proof.digest;
+    const sequencing = unchanged ? await sequencerRefusal(ctx) : undefined;
+    if (unchanged && sequencing === undefined) {
+      await removeCommitState(ctx);
+      return;
+    }
+    reportCommitStateLeft(ctx, 1, sequencing?.error);
+  } catch (error) {
+    reportCommitStateLeft(ctx, 1, error);
+  }
+}
+
 async function removeCommitState(ctx: RunContext): Promise<void> {
   try {
     const stayed = await removeGitCommitState(
@@ -1629,7 +1879,15 @@ export async function readGitStageSupport(
     check: () => Promise.resolve(!ctx.signal.aborted),
     filterDriverNames: () => Promise.resolve(filterDrivers),
     signal: ctx.signal,
-    run: (argv, stdin, _indexPath, timeoutMs) => runOne(ctx, argv, stdin, timeoutMs),
+    run: (argv, stdin, indexPath, timeoutMs, quarantine, isolatedConversion) =>
+      runStageGit(ctx, objectIdLengthOf(ctx), {
+        argv,
+        stdin,
+        indexPath,
+        timeoutMs,
+        quarantine,
+        isolatedConversion,
+      }),
     indexLineBreaks: (paths) => readGitIndexLineBreaks(commitReadDeps(ctx), paths),
   };
   const attribute = await gitStageAttributeRefusal(effect, paths);
@@ -1650,6 +1908,7 @@ export function createGitStagedObjectIdPort(
 ): GitStagedObjectIdPort {
   const ctx = buildRunContext({ ...deps, policy: deps.policy });
   return async (files, stats) => {
+    const objectLength = objectIdLengthOf(ctx);
     const config = await readStageConfig(ctx);
     if (config === undefined) return "config-unreadable";
     const effect: GitStageEffectContext = {
@@ -1659,9 +1918,9 @@ export function createGitStagedObjectIdPort(
       check: () => Promise.resolve(!ctx.signal.aborted),
       filterDriverNames: () => Promise.resolve(config.filterDrivers),
       signal: ctx.signal,
-      run: (argv, stdin, _indexPath, timeoutMs) => {
+      run: (argv, stdin, _indexPath, timeoutMs, _quarantine, isolatedConversion) => {
         if (!gitStagedObjectPortArgvAllowed(argv)) throw new Error("git-staged-object-port-denied");
-        return runOne(ctx, argv, stdin, timeoutMs);
+        return runStageGit(ctx, objectLength, { argv, stdin, timeoutMs, isolatedConversion });
       },
       indexLineBreaks: (paths) => readGitIndexLineBreaks(commitReadDeps(ctx), paths),
     };

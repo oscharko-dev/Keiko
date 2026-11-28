@@ -41,6 +41,12 @@ export interface GitObjectQuarantine {
   readonly directory: string;
   readonly liveDirectory: string;
   readonly publish: () => void;
+  /**
+   * Withdraws the quarantine: nothing in it is ever published, and the transaction's cleanup removes
+   * the directory like any other. A batch whose objects did not prove to be the verified ones is
+   * discarded, so bytes Git read from a file that changed meanwhile never become Git objects.
+   */
+  readonly discard: () => void;
 }
 /**
  * Removes one path: a `file`, an empty `directory`, or a whole `tree`. A test seam: the default is
@@ -164,6 +170,13 @@ export async function withGitIndexTransaction<T>(
     releaseTransaction(held, quarantines, options);
   }
 }
+async function stillResolvesTo(
+  fs: WorkspaceFs,
+  workspaceRoot: string,
+  base: string,
+): Promise<boolean> {
+  return (await resolveGitdir(fs, workspaceRoot))?.path === base;
+}
 interface AcceptedCheck {
   readonly workspaceRoot: string;
   readonly fs: WorkspaceFs;
@@ -183,11 +196,14 @@ async function publishAccepted(
   },
 ): Promise<void> {
   const { workspaceRoot, fs, base, check, accept } = proof;
-  if (!check() || (await resolveGitdir(fs, workspaceRoot))?.path !== base)
+  if (!check() || !(await stillResolvesTo(fs, workspaceRoot, base)))
     throw new Error("git-index-metadata-drift");
   if (!accept()) throw new Error("git-index-authority-denied");
   await notifyObserver("prepared", candidate.temporaryIndexPath);
-  if (!check()) throw new Error("git-index-metadata-drift");
+  // The workspace path itself is proved again: a worktree moved aside and another one moved into the
+  // path leaves the original gitdir and lock intact while the workspace now names a different gitdir.
+  if (!check() || !(await stillResolvesTo(fs, workspaceRoot, base)))
+    throw new Error("git-index-metadata-drift");
   if (!accept()) throw new Error("git-index-authority-denied");
   for (const quarantine of candidate.quarantines) quarantine.publish();
   promoteIndex(base, candidate.temporaryIndexPath, candidate.indexExisted);
@@ -270,11 +286,15 @@ function openObjectQuarantine(
   const liveDirectory = liveObjectsOf(gitdir);
   const directory = join(liveDirectory, `incoming-keiko-${randomUUID()}`);
   mkdirSync(directory, { mode: 0o700 });
+  let discarded = false;
   const quarantine: GitObjectQuarantine = {
     directory,
     liveDirectory,
     publish: (): void => {
-      publishQuarantine(directory, liveDirectory, hashLength);
+      if (!discarded) publishQuarantine(directory, liveDirectory, hashLength);
+    },
+    discard: (): void => {
+      discarded = true;
     },
   };
   owned.push(quarantine);
@@ -1153,3 +1173,11 @@ function stageSymlink(
     throw new Error("git-stage-link-drift");
   return { path, mode: "120000", bytes: Buffer.from(target) };
 }
+
+export {
+  GIT_CONVERSION_EMPTY_CONFIG,
+  GIT_CONVERSION_SANDBOX_UNAVAILABLE,
+  withGitConversionSandbox,
+  type GitConversionSandboxCleanupFailure,
+  type GitConversionSandboxOptions,
+} from "./gitConversionSandbox.js";

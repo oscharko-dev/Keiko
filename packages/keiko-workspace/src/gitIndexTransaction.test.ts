@@ -297,6 +297,64 @@ describe("existing workspace Git metadata index owner", () => {
     ).resolves.toBe(false);
     expect(git(["status", "--porcelain"], workspace)).toBe("");
   });
+  describe("a linked worktree replaced while the prepared observer is pending", () => {
+    function stageInto(transaction: { readonly temporaryIndexPath: string }, cwd: string): void {
+      execFileSync("git", ["add", "added"], {
+        cwd,
+        env: { PATH: process.env.PATH, GIT_INDEX_FILE: transaction.temporaryIndexPath },
+      });
+    }
+    function twoWorktrees(): { readonly one: string; readonly two: string } {
+      const one = join(root, "wt-one");
+      const two = join(root, "wt-two");
+      git(["worktree", "add", "-qb", "codex/one", one]);
+      git(["worktree", "add", "-qb", "codex/two", two]);
+      writeFileSync(join(one, "added"), "added\n");
+      return { one, two };
+    }
+    function run(workspace: string, swap: (() => void) | undefined): Promise<boolean> {
+      return observeGitIndexTransactions(
+        {
+          copied: () => Promise.resolve(),
+          prepared: () => {
+            swap?.();
+            return Promise.resolve();
+          },
+        },
+        () =>
+          withGitIndexTransaction(
+            workspace,
+            (transaction): Promise<boolean> => {
+              stageInto(transaction, workspace);
+              return Promise.resolve(true);
+            },
+            (value) => value,
+          ),
+      );
+    }
+    it("promotes into the selected worktree when nothing is replaced (positive control)", async () => {
+      const { one } = twoWorktrees();
+      await expect(run(one, undefined)).resolves.toBe(true);
+      expect(git(["ls-files", "--stage"], one)).toContain("added");
+    });
+    it("refuses and promotes into neither index when another worktree takes the path", async () => {
+      const { one, two } = twoWorktrees();
+      const aside = join(root, "wt-one-aside");
+      const beforeOne = git(["ls-files", "--stage"], one);
+      const beforeTwo = git(["ls-files", "--stage"], two);
+      await expect(
+        run(one, () => {
+          renameSync(one, aside);
+          renameSync(two, one);
+          const link = join(root, ".git", "worktrees", "wt-two", "gitdir");
+          writeFileSync(link, `${join(one, ".git")}\n`);
+        }),
+      ).rejects.toThrow("git-index-metadata-drift");
+      expect(git(["ls-files", "--stage"], aside)).toBe(beforeOne);
+      expect(git(["ls-files", "--stage"], one)).toBe(beforeTwo);
+      expect(existsSync(join(root, ".git", "worktrees", "wt-one", "index.lock"))).toBe(false);
+    });
+  });
   it("refuses an index symlink and leaves its target untouched", async () => {
     const target = join(root, "target");
     writeFileSync(target, "private");

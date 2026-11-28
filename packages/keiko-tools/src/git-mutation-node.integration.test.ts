@@ -196,7 +196,11 @@ describe("node git mutation adapter — an interactive commit stays on the branc
       // update: the checkout switches exactly there, past every read of the checkout.
       beforeCommitRefUpdate: (): boolean => {
         authorizations += 1;
-        if (authorizations === 2) git(["checkout", "-q", "-b", "protected-branch"]);
+        // A switch that needs no index (`git checkout -b` would need the lock the commit holds).
+        if (authorizations === 2) {
+          git(["branch", "protected-branch"]);
+          git(["symbolic-ref", "HEAD", "refs/heads/protected-branch"]);
+        }
         return true;
       },
     });
@@ -889,6 +893,148 @@ describe("node git mutation adapter — the bound commit leaves the repository a
       expect(causes).toEqual(["sequencer-in-progress"]);
     });
 
+    // A person acts on the repository after the commit was prepared (its tree and object are made)
+    // and before the final proof: the spawn of the commit object is the real interleaving point.
+    function personActsAfterPreparation(act: () => void): SpawnFn {
+      let acted = false;
+      return (command, args, options) => {
+        if (!acted && args.includes("commit-tree")) {
+          acted = true;
+          act();
+        }
+        return nodeSpawnFn(command, args, options);
+      };
+    }
+
+    async function stageAndCommit(
+      repo: string,
+      act: () => void,
+      extra: Partial<Parameters<typeof createNodeGitMutationAdapter>[0]> = {},
+    ): Promise<Refusal> {
+      const causes: string[] = [];
+      const ad = adapterFor(repo, true, {
+        spawn: personActsAfterPreparation(act),
+        onCommitRefused: (report) => causes.push(report.cause),
+        ...extra,
+      });
+      writeFileSync(join(repo, "a.txt"), "staged\n", "utf8");
+      expect((await ad.stage({ pathspecs: ["a.txt"] })).outcome).toBe("succeeded");
+      return { result: await ad.commit({ message: "mine", allowEmpty: false }), causes };
+    }
+
+    function divergedRepo(): string {
+      const repo = newRepo();
+      seedBase(repo);
+      gitIn(repo, ["checkout", "-q", "-b", "side"]);
+      writeFileSync(join(repo, "base.txt"), "side\n", "utf8");
+      gitIn(repo, ["commit", "-q", "-am", "side"]);
+      gitIn(repo, ["checkout", "-q", "main"]);
+      writeFileSync(join(repo, "base.txt"), "main\n", "utf8");
+      gitIn(repo, ["commit", "-q", "-am", "main"]);
+      return repo;
+    }
+
+    it("refuses a commit when a merge starts after it was prepared and keeps the merge state", async () => {
+      const repo = divergedRepo();
+      const before = gitIn(repo, ["rev-parse", "HEAD"]).trim();
+
+      // A merge needs a clean index: the person resets, then merges.
+      const { result, causes } = await stageAndCommit(repo, () => {
+        gitIn(repo, ["reset", "-q"]);
+        expect(() => gitIn(repo, ["merge", "side"])).toThrow();
+      });
+
+      expect(result.outcome).toBe("failed");
+      expect(result.errorCode).toBe("precondition-failed");
+      expect(causes).toEqual(["sequencer-in-progress"]);
+      expect(gitIn(repo, ["rev-parse", "HEAD"]).trim()).toBe(before);
+      expect(existsSync(join(repo, ".git", "MERGE_HEAD"))).toBe(true);
+      expect(readFileSync(join(repo, ".git", "MERGE_MSG"), "utf8")).toContain(
+        "Merge branch 'side'",
+      );
+      expect(existsSync(join(repo, ".git", "index.lock"))).toBe(false);
+    });
+
+    it("refuses a commit when the index changes after it was prepared", async () => {
+      const repo = newRepo();
+      seedBase(repo);
+      const before = gitIn(repo, ["rev-parse", "HEAD"]).trim();
+
+      const { result, causes } = await stageAndCommit(repo, () => {
+        writeFileSync(join(repo, "late.txt"), "late\n", "utf8");
+        gitIn(repo, ["add", "late.txt"]);
+      });
+
+      expect(result.outcome).toBe("failed");
+      expect(result.errorCode).toBe("precondition-failed");
+      expect(causes).toEqual(["index-changed"]);
+      expect(gitIn(repo, ["rev-parse", "HEAD"]).trim()).toBe(before);
+      expect(gitIn(repo, ["diff", "--cached", "--name-only"]).trim().split("\n").sort()).toEqual([
+        "a.txt",
+        "late.txt",
+      ]);
+    });
+
+    it("refuses a commit while another process holds the index lock, without taking it over", async () => {
+      const repo = newRepo();
+      seedBase(repo);
+      const before = gitIn(repo, ["rev-parse", "HEAD"]).trim();
+      const lock = join(repo, ".git", "index.lock");
+
+      const { result, causes } = await stageAndCommit(repo, () => {
+        writeFileSync(lock, "other");
+      });
+
+      expect(result.outcome).toBe("failed");
+      expect(causes).toEqual(["index-locked"]);
+      expect(gitIn(repo, ["rev-parse", "HEAD"]).trim()).toBe(before);
+      expect(readFileSync(lock, "utf8")).toBe("other");
+    });
+
+    it("keeps commit state that changed after the final proof and reports it", async () => {
+      const repo = newRepo();
+      seedBase(repo);
+      writeFileSync(join(repo, ".git", "SQUASH_MSG"), "squash\n", "utf8");
+      const reports: GitCleanupIncompleteReport[] = [];
+      let reads = 0;
+      const metadataFs: WorkspaceFs = {
+        ...nodeWorkspaceFs,
+        readFileUtf8: (path) => {
+          const content = nodeWorkspaceFs.readFileUtf8(path);
+          // The second digest read is the one after the ref update: a person's own message lands.
+          if (path.endsWith(`${sep}SQUASH_MSG`) && (reads += 1) === 1)
+            writeFileSync(path, "the person's own\n", "utf8");
+          return content;
+        },
+      };
+
+      const { result } = await stageAndCommit(repo, () => undefined, {
+        metadataFs,
+        onCleanupIncomplete: (report) => reports.push(report),
+      });
+
+      expect(result.outcome).toBe("succeeded");
+      expect(readFileSync(join(repo, ".git", "SQUASH_MSG"), "utf8")).toBe("the person's own\n");
+      expect(reports.map((report) => [report.caller, report.stateFiles])).toEqual([
+        ["commit-state", 1],
+      ]);
+    });
+
+    it("commits an unchanged repository under the index lock and leaves no lock behind", async () => {
+      const repo = newRepo();
+      seedBase(repo);
+      writeFileSync(join(repo, ".git", "SQUASH_MSG"), "squash\n", "utf8");
+
+      const { result, causes } = await stageAndCommit(repo, () => undefined);
+
+      expect(result.outcome).toBe("succeeded");
+      expect(causes).toEqual([]);
+      expect(result.externalId).toBe(gitIn(repo, ["rev-parse", "HEAD"]).trim());
+      expect(existsSync(join(repo, ".git", "index.lock"))).toBe(false);
+      expect(existsSync(join(repo, ".git", "SQUASH_MSG"))).toBe(false);
+      expect(gitIn(repo, ["status", "--porcelain"]).trim()).toBe("");
+    });
+
     it("names an unreadable sequencer state and keeps the cause", async () => {
       const repo = newRepo();
       seedBase(repo);
@@ -1039,8 +1185,10 @@ describe("node git mutation adapter — the bound commit leaves the repository a
         beforeCommitRefUpdate: (): boolean => {
           authorizations += 1;
           if (authorizations === 2) {
-            gitIn(repo, ["commit", "-q", "--allow-empty", "-m", "racer"]);
-            racer = gitIn(repo, ["rev-parse", "HEAD"]).trim();
+            // Moved with plumbing: a porcelain commit needs the index lock the commit holds.
+            const tree = gitIn(repo, ["rev-parse", "HEAD^{tree}"]).trim();
+            racer = gitIn(repo, ["commit-tree", tree, "-p", before, "-m", "racer"]).trim();
+            gitIn(repo, ["update-ref", "refs/heads/main", racer, before]);
           }
           return true;
         },

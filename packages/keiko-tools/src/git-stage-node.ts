@@ -6,10 +6,12 @@ import {
 import {
   assertGitStageFileUnchanged,
   GIT_STAGE_FILE_CHANGED,
+  GIT_STAGE_INLINE_MAX_BYTES,
   inspectGitStageFile,
   isGitStageLargeFile,
   withGitIndexTransaction,
   type GitIndexCleanupReport,
+  type GitIndexTransaction,
   type GitObjectQuarantine,
   type GitStageContent,
   type GitStageFile,
@@ -28,6 +30,46 @@ import { gitHeadObjectIdLength } from "./git-head-state.js";
 import { gitBlobObjectId } from "./git-index-identity.js";
 import type { GitMutationArgvPlan, GitStageExecRequest } from "./git-mutation-adapter.js";
 
+/** The `text` and `eol` attribute values Git is given for one path of an isolated conversion run. */
+export interface GitConversionAttribute {
+  readonly path: string;
+  readonly text: string;
+  readonly eol: string;
+}
+const ATTRIBUTE_VALUE = /^[a-z]+$/u;
+function attributeToken(name: string, value: string): string {
+  if (!ATTRIBUTE_VALUE.test(value)) throw new Error("git-stage-attribute-unsupported");
+  if (value === "set") return name;
+  if (value === "unset") return `-${name}`;
+  return value === "unspecified" ? `!${name}` : `${name}=${value}`;
+}
+// A gitattributes pattern for exactly one path below the work tree: glob characters escaped, then
+// the whole pattern C-quoted so no character of the path can end it or start another attribute.
+function attributePattern(path: string): string {
+  const glob = path.replaceAll(/[\\*?[]/gu, String.raw`\$&`);
+  const quoted = Array.from(glob, (character) => {
+    const code = character.codePointAt(0) ?? 0;
+    if (character === '"' || character === "\\") return `\\${character}`;
+    return code < 0x20 || code === 0x7f ? `\\${code.toString(8).padStart(3, "0")}` : character;
+  });
+  return `"/${quoted.join("")}"`;
+}
+/**
+ * The private `info/attributes` of an isolated conversion run: for each path exactly the `text` and
+ * `eol` values the operation read and admitted, with every other conversion attribute (`filter`,
+ * `ident`, `working-tree-encoding`, the legacy `crlf`) unspecified. `info/attributes` outranks every
+ * `.gitattributes`, so an attribute that appears or changes after the read cannot reach the
+ * conversion (#4491).
+ */
+export function gitConversionAttributesText(attributes: readonly GitConversionAttribute[]): string {
+  return attributes
+    .map(
+      ({ path, text, eol }) =>
+        `${attributePattern(path)} !filter !ident !working-tree-encoding !crlf ` +
+        `${attributeToken("text", text)} ${attributeToken("eol", eol)}\n`,
+    )
+    .join("");
+}
 export interface GitStageEffectContext {
   readonly workspaceRoot: string;
   // The port the stage-file reads and the index transaction resolve containment through: the
@@ -43,9 +85,21 @@ export interface GitStageEffectContext {
     timeoutMs?: number,
     // A run that writes an object by path writes it here, not into the live object store.
     quarantine?: GitObjectQuarantine,
+    // A run that converts line endings (`hash-object --path`) runs in an isolated Git directory: no
+    // repository, user or system configuration is read and the only attributes are these, the ones
+    // the operation read and admitted for each path. No filter driver defined, and no attribute set,
+    // after that read can therefore change what runs (#4491). The pins (`core.autocrlf`,
+    // `core.safecrlf`) travel as `-c`.
+    isolatedConversion?: readonly GitConversionAttribute[],
   ) => Promise<CommandResult>;
   // The private object directory the objects Git writes by path go to until they are verified.
   readonly objectQuarantine?: GitObjectQuarantine | undefined;
+  // Opens one more private object directory of the same transaction: published with the rest when
+  // the staging is accepted, or discarded when what Git wrote into it did not prove to be the
+  // verified bytes.
+  readonly openObjectQuarantine?: (() => GitObjectQuarantine) | undefined;
+  // The most file bytes one read of the selection holds (default `GIT_STAGE_RETAINED_BYTES_BUDGET`).
+  readonly retainedBytesBudget?: number | undefined;
   // The run's cancellation: checked between the chunks of every streamed read.
   readonly signal?: AbortSignal | undefined;
   // Every configured `filter.<name>` driver name, or `undefined` when the configuration cannot be
@@ -96,21 +150,42 @@ export async function readGitStageCandidate(
   paths: readonly string[],
   fs?: WorkspaceFs,
   observer?: GitStageStreamObserver,
+  retainedBytesBudget?: number,
 ): Promise<string> {
   const options = { fs, signal: observer?.signal };
-  return contentDigest(root, await readFiles(root, paths, fs), options, observer);
+  return contentDigest(
+    root,
+    await readFiles(root, paths, fs, retainedBytesBudget),
+    options,
+    observer,
+  );
 }
 // A file above the governed stdin contract is returned as a large handle (size and identity), never
 // read whole: no selection size ends a staging, and memory holds at most the small files' bytes.
-async function readFiles(
+/**
+ * The most file bytes one read of a selection keeps in memory. A small file read after the budget is
+ * spent is returned as a handle (size and identity) exactly like a large one, so it is streamed and
+ * handed to Git by path instead of held: no selection size ends a staging and no selection of
+ * thousands of 64 KiB files holds hundreds of MiB at once.
+ */
+export const GIT_STAGE_RETAINED_BYTES_BUDGET = 16 * 1024 * 1024;
+export async function readGitStageFiles(
   root: string,
   paths: readonly string[],
   fs: WorkspaceFs | undefined,
+  retainedBytesBudget: number = GIT_STAGE_RETAINED_BYTES_BUDGET,
 ): Promise<readonly GitStageContent[]> {
   const files: GitStageContent[] = [];
-  for (const path of paths) files.push(await inspectGitStageFile(root, path, { fs })); // NOSONAR typescript:S9382 -- files are inspected one after the other
+  let remaining = retainedBytesBudget;
+  for (const path of paths) {
+    const inlineMaxBytes = Math.min(GIT_STAGE_INLINE_MAX_BYTES, Math.max(0, remaining));
+    const file = await inspectGitStageFile(root, path, { fs, inlineMaxBytes }); // NOSONAR typescript:S9382 -- files are inspected one after the other
+    if (!isGitStageLargeFile(file)) remaining -= file.bytes.byteLength;
+    files.push(file);
+  }
   return files;
 }
+const readFiles = readGitStageFiles;
 function objectId(result: CommandResult): string {
   const value = result.stdout.trim();
   if (result.exitCode !== 0 || result.truncated || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(value))
@@ -230,12 +305,19 @@ async function filterNeutralizingArgs(ctx: GitStageEffectContext): Promise<reado
   ]);
 }
 
+// An object written outside a transaction's quarantine would land in the live store (or, in an
+// isolated conversion run, in the private sandbox and be lost): refused before Git starts.
+function assertWriteQuarantined(ctx: GitStageEffectContext, write: boolean): void {
+  if (write && ctx.objectQuarantine === undefined) throw new Error(GIT_STAGE_QUARANTINE_REQUIRED);
+}
+export const GIT_STAGE_QUARANTINE_REQUIRED = "git-stage-quarantine-required";
 async function hashObject(
   ctx: GitStageEffectContext,
   bytes: Uint8Array,
   write: boolean,
   conversion?: StageConversion,
 ): Promise<string> {
+  assertWriteQuarantined(ctx, write);
   const argv =
     conversion === undefined
       ? ["hash-object", "--no-filters", ...(write ? ["-w"] : []), "--stdin"]
@@ -250,12 +332,29 @@ async function hashObject(
           "--stdin",
           `--path=${conversion.path}`,
         ];
-  return objectId(await ctx.run(argv, bytes));
+  return objectId(
+    await ctx.run(
+      argv,
+      bytes,
+      undefined,
+      undefined,
+      write ? ctx.objectQuarantine : undefined,
+      conversion === undefined ? undefined : [conversionAttribute(conversion)],
+    ),
+  );
 }
+export { hashObject as gitStageHashObject };
 interface StageConversion {
   readonly autocrlf: "true" | "input" | "false";
   readonly path: string;
+  readonly text: string;
+  readonly eol: string;
 }
+const conversionAttribute = ({ path, text, eol }: StageConversion): GitConversionAttribute => ({
+  path,
+  text,
+  eol,
+});
 // Index line-break classes whose blob holds no CR, so Git applies its conversion (an absent entry
 // counts as none), and classes whose blob holds a CR, so Git keeps the new bytes as they are
 // (`has_crlf_in_index`). `-text` may or may not hold one, and anything else is unknown: refused
@@ -359,7 +458,11 @@ async function stagedObjectId(
   const { plan, lineEndings, indexClass } = stage;
   if (plan.kind === "none" || file.mode === "120000") return hashObject(ctx, file.bytes, write);
   const raw = await hashObject(ctx, file.bytes, false);
-  const conversion: StageConversion = { autocrlf: AUTOCRLF_OF[lineEndings], path: file.path };
+  const conversion: StageConversion = {
+    autocrlf: AUTOCRLF_OF[lineEndings],
+    path: file.path,
+    ...stage.attributes,
+  };
   const converted = await hashObject(ctx, file.bytes, false, conversion);
   const chosen =
     converted === raw ? "raw" : await convertedChoice(ctx, file, plan, converted, indexClass);
@@ -384,6 +487,7 @@ async function hashLargeObject(
   write: boolean,
   conversion?: StageConversion,
 ): Promise<string> {
+  assertWriteQuarantined(ctx, write);
   const head =
     conversion === undefined
       ? ["hash-object", "--no-filters"]
@@ -403,6 +507,7 @@ async function hashLargeObject(
       undefined,
       largeHashTimeoutMs(file.size),
       write ? ctx.objectQuarantine : undefined,
+      conversion === undefined ? undefined : [conversionAttribute(conversion)],
     ),
   );
 }
@@ -462,7 +567,11 @@ async function stagedLargeObjectId(
     return id;
   }
   const raw = await hashLargeObject(ctx, file, false);
-  const conversion: StageConversion = { autocrlf: AUTOCRLF_OF[lineEndings], path: file.path };
+  const conversion: StageConversion = {
+    autocrlf: AUTOCRLF_OF[lineEndings],
+    path: file.path,
+    ...stage.attributes,
+  };
   const converted = await hashLargeObject(ctx, file, false, conversion);
   const analysis = await analyzeLargeFile(ctx.workspaceRoot, file, raw.length, streamOptions(ctx));
   assertSameObject(raw, analysis.objectId);
@@ -492,6 +601,8 @@ async function stagedContentObjectId(
   return id;
 }
 interface FileStage {
+  // The `text` and `eol` attribute values the plan was made from.
+  readonly attributes: GitStageLineEndingAttributes;
   readonly plan: StagePlan;
   readonly lineEndings: GitStageLineEndings;
   readonly indexClass: string | undefined;
@@ -668,11 +779,22 @@ async function stagesOfValues(
   const indexed = plans.some(([, plan]) => plan.kind === "convert" && plan.auto);
   const classes = indexed ? await ctx.indexLineBreaks(paths) : new Map<string, string>();
   return new Map(
-    plans.map(([path, plan]) => [path, { plan, lineEndings, indexClass: classes.get(path) }]),
+    plans.map(([path, plan], at) => {
+      const [text = "unspecified", eol = "unspecified"] = values[at] ?? [];
+      return [
+        path,
+        { attributes: { text, eol }, plan, lineEndings, indexClass: classes.get(path) },
+      ];
+    }),
   );
 }
+// The staging effect's own context: the transaction's quarantine and the means to open more.
+interface QuarantinedStageContext extends GitStageEffectContext {
+  readonly objectQuarantine: GitObjectQuarantine;
+  readonly openObjectQuarantine: () => GitObjectQuarantine;
+}
 async function indexEntries(
-  ctx: GitStageEffectContext,
+  ctx: QuarantinedStageContext,
   files: readonly GitStageContent[],
   hashLength: number,
   lineEndings: GitStageLineEndings,
@@ -711,52 +833,83 @@ function indexInfoParts(lines: readonly string[]): readonly Uint8Array[] {
   }
   return parts.map((part) => utf8.encode(part.join("")));
 }
-// A regular file Git stores byte for byte: no conversion applies and its bytes are in memory.
-function storedAsIs(file: GitStageContent, stage: FileStage | undefined): file is GitStageFile {
-  return (
-    !isGitStageLargeFile(file) &&
-    file.mode !== "0" &&
-    file.mode !== "120000" &&
-    stage?.plan.kind === "none"
+// A regular file Git stores byte for byte: no conversion applies. A file above the inline bound (or
+// past the retained-bytes budget) qualifies too: its object id is known from the streamed pass.
+function storedAsIs(file: GitStageContent, stage: FileStage | undefined): boolean {
+  return file.mode !== "0" && file.mode !== "120000" && stage?.plan.kind === "none";
+}
+// The size of each file Git reads by path whole, for the run's deadline.
+function handleSizes(files: Iterable<GitStageContent>): ReadonlyMap<string, number> {
+  return new Map(
+    [...files].flatMap((file) => (isGitStageLargeFile(file) ? [[file.path, file.size]] : [])),
   );
+}
+// The id Git must name for a file it stores unchanged: from the verified bytes, or from the one
+// streamed pass over a file that is not held in memory.
+async function expectedObjectId(
+  ctx: GitStageEffectContext,
+  file: GitStageContent,
+  hashLength: number,
+): Promise<string> {
+  if (!isGitStageLargeFile(file)) return gitBlobObjectId(file.bytes, hashLength);
+  return (await analyzeLargeFile(ctx.workspaceRoot, file, hashLength, streamOptions(ctx))).objectId;
 }
 /**
  * Writes the objects of the files Git stores unchanged with ONE `hash-object -w --stdin-paths` run
  * per batch, where each file used to cost a process of its own (Windows pays 70 to 130 ms for every
  * one). The verified bytes stay the authority: Git reads the files by path, and an object is accepted
- * only when its id is the id of the verified bytes, so a file changed since it was verified is never
- * staged. A batch that fails or disagrees answers nothing and its files are written one by one.
+ * only when its id is the id of the verified bytes (for a file that is not held in memory, of the
+ * bytes one streamed pass delivered), so a file changed since it was verified is never staged. Each
+ * batch writes into a quarantine of its own that is discarded when the batch fails or disagrees; its
+ * files are then written one by one.
  */
 async function writeUnconvertedObjects(
-  ctx: GitStageEffectContext,
+  ctx: QuarantinedStageContext,
   files: readonly GitStageContent[],
   stages: ReadonlyMap<string, FileStage>,
   hashLength: number,
 ): Promise<ReadonlyMap<string, string>> {
-  const eligible = files.filter(
-    (file): file is GitStageFile =>
-      storedAsIs(file, stages.get(file.path)) && stdinPathSafe(file.path),
+  const byPath = new Map(
+    files
+      .filter((file) => storedAsIs(file, stages.get(file.path)) && stdinPathSafe(file.path))
+      .map((file) => [file.path, file]),
   );
+  const expected = new Map<string, string>();
+  await eachInSequence([...byPath.values()], async (file) => {
+    expected.set(file.path, await expectedObjectId(ctx, file, hashLength));
+  });
   const written = new Map<string, string>();
-  const byPath = new Map(eligible.map((file) => [file.path, file]));
+  const sizes = handleSizes(byPath.values());
   // Batches run one after the other.
   await eachInSequence(
     boundedChunks([...byPath.keys()], () => 0, HASH_BATCH_PATHS),
     async (paths) => {
-      const batch = paths.flatMap((path) => byPath.get(path) ?? []);
+      const quarantine = ctx.openObjectQuarantine();
       const result = await ctx.run(
         ["hash-object", "--no-filters", "-w", "--stdin-paths"],
-        utf8.encode(`${batch.map((file) => file.path).join("\n")}\n`),
+        utf8.encode(`${paths.join("\n")}\n`),
+        undefined,
+        // Git reads the files by path, so a batch of big files is given time in proportion.
+        runTimeoutMs(paths, sizes),
+        // Whatever Git writes stays private until every check passed.
+        quarantine,
       );
       const ids = result.stdout.split("\n").filter((line) => line !== "");
-      const expected = batch.map((file) => gitBlobObjectId(file.bytes, hashLength));
       if (
         result.exitCode === 0 &&
         !result.truncated &&
-        ids.length === batch.length &&
-        ids.every((id, at) => id === expected[at])
-      )
-        batch.forEach((file, at) => written.set(file.path, expected[at] ?? ""));
+        ids.length === paths.length &&
+        ids.every((id, at) => id === expected.get(paths[at] ?? ""))
+      ) {
+        for (const path of paths) {
+          const file = byPath.get(path);
+          if (file !== undefined && isGitStageLargeFile(file))
+            assertGitStageFileUnchanged(ctx.workspaceRoot, file, { fs: ctx.fs });
+          written.set(path, expected.get(path) ?? "");
+        }
+      }
+      // A file that changed under Git's read left an object of other bytes: it is never published.
+      else quarantine.discard();
     },
   );
   return written;
@@ -767,7 +920,7 @@ export async function gitStageFilesSupported(
   paths: readonly string[],
   lineEndings: GitStageLineEndings,
 ): Promise<boolean> {
-  const files = await readFiles(ctx.workspaceRoot, paths, ctx.fs);
+  const files = await readFiles(ctx.workspaceRoot, paths, ctx.fs, ctx.retainedBytesBudget);
   const stages = await fileStages(ctx, files, lineEndings);
   if (stages === undefined) return false;
   for (const file of files) {
@@ -880,7 +1033,7 @@ async function hashPathRun(
   ctx: GitStageEffectContext,
   lineEndings: GitStageLineEndings,
   paths: readonly string[],
-  sizes: ReadonlyMap<string, number>,
+  runs: HashRuns,
 ): Promise<readonly string[] | undefined> {
   const result = await ctx.run(
     [
@@ -894,7 +1047,13 @@ async function hashPathRun(
     ],
     utf8.encode(`${paths.join("\n")}\n`),
     undefined,
-    runTimeoutMs(paths, sizes),
+    runTimeoutMs(paths, runs.sizes),
+    undefined,
+    paths.map((path) => ({
+      path,
+      text: runs.stages.get(path)?.attributes.text ?? "unspecified",
+      eol: runs.stages.get(path)?.attributes.eol ?? "unspecified",
+    })),
   );
   if (result.exitCode !== 0 || result.truncated) return undefined;
   const ids = result.stdout.split("\n").filter((line) => line !== "");
@@ -909,6 +1068,8 @@ interface HashRuns {
   skipped: number;
   // The size of each path that is read by Git whole, for the run's deadline.
   readonly sizes: ReadonlyMap<string, number>;
+  // The attributes each path was judged under: the only ones the isolated run is given.
+  readonly stages: ReadonlyMap<string, FileStage>;
 }
 // One unreadable path (deleted, replaced by a directory, denied) fails the whole `hash-object` run.
 // The failed run is halved until the offending path stands alone, within a bounded number of runs;
@@ -937,7 +1098,7 @@ async function hashPathsBisecting(
     runs.skipped += paths.length;
     return unanswered(paths);
   }
-  const ids = await hashPathRun(ctx, lineEndings, paths, runs.sizes);
+  const ids = await hashPathRun(ctx, lineEndings, paths, runs);
   if (ids !== undefined) return new Map(paths.map((path, at) => [path, ids[at]]));
   if (paths.length === 1) return unanswered(paths);
   const answers = new Map<string, string | undefined>();
@@ -954,10 +1115,11 @@ async function hashPathsUnderConversion(
   lineEndings: GitStageLineEndings,
   paths: readonly string[],
   sizes: ReadonlyMap<string, number>,
+  stages: ReadonlyMap<string, FileStage>,
   stats?: GitStagedConversionStats,
 ): Promise<ReadonlyMap<string, string | undefined>> {
   const answers = new Map<string, string | undefined>();
-  const runs: HashRuns = { remaining: HASH_RUN_BUDGET, skipped: 0, sizes };
+  const runs: HashRuns = { remaining: HASH_RUN_BUDGET, skipped: 0, sizes, stages };
   // The answer is one short line per path, so the stdin bound decides the part size.
   // Sequential parts keep each run under the stdin and output caps.
   await eachInSequence(
@@ -1042,6 +1204,7 @@ export async function gitStagedObjectIdOf(
     lineEndings,
     settle.map((file) => file.path),
     new Map(files.map((file) => [file.path, "size" in file ? file.size : 0])),
+    stages,
     stats,
   );
   // Nothing could be hashed at all: the reason is the hash, not the files.
@@ -1056,24 +1219,37 @@ export async function gitStagedObjectIdOf(
   });
   return new Map(paths.map((path) => [path, answers.get(path)]));
 }
+/** Feeds one part of the entries to the private index. */
+function feedIndexInfo(
+  ctx: GitStageEffectContext,
+  part: Uint8Array,
+  temporaryIndexPath: string,
+): ReturnType<GitStageEffectContext["run"]> {
+  // Git reads the unpublished objects through the quarantine while it names them in the index.
+  const argv = ["update-index", "-z", "--index-info"];
+  return ctx.run(argv, part, temporaryIndexPath, undefined, ctx.objectQuarantine);
+}
 async function updatePrivateIndex(
   ctx: GitStageEffectContext,
   temporaryIndexPath: string,
   entries: readonly Uint8Array[],
 ): Promise<boolean> {
   for (const part of entries) {
-    const result = await ctx.run(
-      // NOSONAR typescript:S9382 -- the parts are fed one after the other to one private index
-      ["update-index", "-z", "--index-info"],
-      part,
-      temporaryIndexPath,
-      undefined,
-      // Git reads the unpublished objects through the quarantine while it names them in the index.
-      ctx.objectQuarantine,
-    );
+    const result = await feedIndexInfo(ctx, part, temporaryIndexPath); // NOSONAR typescript:S9382 -- the parts are fed one after the other to one private index
     if (result.exitCode !== 0 || result.truncated) return false;
   }
   return true;
+}
+function withTransactionQuarantine(
+  ctx: GitStageEffectContext,
+  transaction: Pick<GitIndexTransaction, "openObjectQuarantine">,
+  hashLength: number,
+): QuarantinedStageContext {
+  return {
+    ...ctx,
+    objectQuarantine: transaction.openObjectQuarantine(hashLength),
+    openObjectQuarantine: (): GitObjectQuarantine => transaction.openObjectQuarantine(hashLength),
+  };
 }
 /**
  * Objects are created from the verified bytes without any filter driver; the only conversion is
@@ -1099,7 +1275,12 @@ export async function stageExactFiles(
     async (transaction): Promise<boolean> => {
       if (!(await ctx.check()) || !(await gitStageAttributesSupported(ctx, request.pathspecs)))
         return false;
-      const files = await readFiles(ctx.workspaceRoot, request.pathspecs, ctx.fs);
+      const files = await readFiles(
+        ctx.workspaceRoot,
+        request.pathspecs,
+        ctx.fs,
+        ctx.retainedBytesBudget,
+      );
       if (
         request.worktreeDigest !== undefined &&
         (await contentDigest(ctx.workspaceRoot, files, streamOptions(ctx))) !==
@@ -1109,7 +1290,7 @@ export async function stageExactFiles(
       // Objects Git writes by path stay private until every identity and content check passed.
       // The transaction publishes them itself, right before the index is promoted.
       const hashLength = gitHeadObjectIdLength(expected.head);
-      const scoped = { ...ctx, objectQuarantine: transaction.openObjectQuarantine(hashLength) };
+      const scoped = withTransactionQuarantine(ctx, transaction, hashLength);
       const entries = await indexEntries(scoped, files, hashLength, lineEndings);
       if (entries === undefined) return false;
       if (!(await updatePrivateIndex(scoped, transaction.temporaryIndexPath, entries)))
