@@ -107,6 +107,9 @@ interface ProjectRunState {
   startSequence: number;
   cancelRequested: boolean;
   cancelInFlightRunId: string | null;
+  // True from the moment the start POST is sent until it settles: a cancel after that point must go
+  // through the run id the server returns, because the run may already exist.
+  startPostInFlight: boolean;
   readonly listeners: Set<() => void>;
 }
 
@@ -143,6 +146,7 @@ function projectState(root: string): ProjectRunState {
       startSequence: 0,
       cancelRequested: false,
       cancelInFlightRunId: null,
+      startPostInFlight: false,
       listeners: new Set(),
     };
     projectStates.set(root, entry);
@@ -593,6 +597,7 @@ async function postRun(
   targetPath?: string,
 ): Promise<void> {
   const entry = projectState(root);
+  entry.startPostInFlight = true;
   try {
     const response = await fetch(RUNS_URL, {
       method: "POST",
@@ -616,6 +621,8 @@ async function postRun(
     if (entry.cancelRequested) void requestCancel(root, payload.runId);
   } catch {
     failStart(root, entry, token);
+  } finally {
+    entry.startPostInFlight = false;
   }
 }
 
@@ -626,12 +633,14 @@ async function startAfterStreamReady(
   token: number,
   targetPath?: string,
 ): Promise<void> {
-  if (!(await openSharedSource())) {
+  const ready = await openSharedSource();
+  // A start cancelled while it waited for a stream slot never reaches the server.
+  if (entry.startToken !== token) return;
+  if (!ready) {
     setVerificationSourceHealth(root, "failed");
     failStart(root, entry, token);
     return;
   }
-  if (entry.startToken !== token) return;
   setVerificationSourceHealth(root, rootsAwaitingFreshTerminal.has(root) ? "failed" : "healthy");
   await postRun(root, kinds, token, targetPath);
 }
@@ -698,9 +707,24 @@ async function requestCancel(root: string, runId: string): Promise<void> {
   }
 }
 
+// A start still waiting for its stream slot has sent nothing: drop it locally, give the shared
+// admission back when no other root depends on it, and settle as cancelled.
+function cancelPendingStart(root: string, entry: ProjectRunState): void {
+  entry.startToken = null;
+  entry.cancelRequested = false;
+  if (!hasActiveRun()) closeSharedSource();
+  clearDismissTimer(entry);
+  emit(root, entry, { running: false, label: "Verification: cancelled" });
+  scheduleDismiss(root, entry);
+}
+
 function cancelRun(root: string): void {
   const entry = projectStates.get(root);
   if (entry === undefined) return;
+  if (entry.startToken !== null && entry.activeRunId === null && !entry.startPostInFlight) {
+    cancelPendingStart(root, entry);
+    return;
+  }
   entry.cancelRequested = true;
   if (entry.activeRunId !== null) {
     clearDismissTimer(entry);

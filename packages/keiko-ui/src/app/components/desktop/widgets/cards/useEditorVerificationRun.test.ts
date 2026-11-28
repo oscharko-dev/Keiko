@@ -1018,6 +1018,11 @@ describe("useEditorVerificationRun", () => {
     act(() => {
       result.current.runWorkspaceVerification("lint");
       result.current.runWorkspaceVerification("lint");
+    });
+    // The cancel races a start POST that is already in flight; a cancel before the POST is sent
+    // settles locally instead (see the stream capacity suite).
+    await tick();
+    act(() => {
       result.current.cancelVerification();
       result.current.cancelVerification();
     });
@@ -1407,6 +1412,111 @@ describe("useEditorVerificationRun under origin stream capacity", () => {
       true,
     );
     held.forEach((admission) => admission.release());
+  });
+
+  const runPosts = (): number =>
+    fetchMock.mock.calls.filter(
+      ([url, init]) =>
+        url === "/api/editor/verification/runs" &&
+        (init as RequestInit | undefined)?.method === "POST",
+    ).length;
+
+  it("cancels a start that still waits for a slot without ever posting the run", async () => {
+    const held = Array.from({ length: 4 }, () => admitDirectBrowserStream(() => undefined));
+    await advance(0);
+    const { result } = render();
+    await advance(0);
+    act(() => result.current.runWorkspaceVerification("typecheck"));
+    await advance(12_000);
+    expect(result.current.statusBarRun?.label).toBe("Verification: waiting for a free connection");
+    act(() => result.current.cancelVerification());
+    await advance(0);
+    expect(result.current.verificationRunning).toBe(false);
+    expect(result.current.statusBarRun?.label).toBe("Verification: cancelled");
+    held[0]?.release();
+    await advance(5_000);
+    expect(FakeEventSource.instances).toHaveLength(0);
+    expect(runPosts()).toBe(0);
+    expect(result.current.verificationRunning).toBe(false);
+    held.forEach((admission) => admission.release());
+  });
+
+  const deletes = (): number =>
+    fetchMock.mock.calls.filter(
+      ([, init]) => (init as RequestInit | undefined)?.method === "DELETE",
+    ).length;
+
+  it("settles a start and cancel issued in one tick on a free pool without any request", async () => {
+    const { result } = render();
+    await advance(0);
+    act(() => {
+      result.current.runWorkspaceVerification("typecheck");
+      result.current.cancelVerification();
+    });
+    await advance(100);
+    expect(result.current.verificationRunning).toBe(false);
+    expect(result.current.statusBarRun?.label).toBe("Verification: cancelled");
+    await advance(5_000);
+    expect(runPosts()).toBe(0);
+    expect(deletes()).toBe(0);
+  });
+
+  it("settles a doubled start and doubled cancel in one tick without any request", async () => {
+    const { result } = render();
+    await advance(0);
+    act(() => {
+      result.current.runWorkspaceVerification("typecheck");
+      result.current.runWorkspaceVerification("typecheck");
+      result.current.cancelVerification();
+      result.current.cancelVerification();
+    });
+    await advance(100);
+    expect(result.current.verificationRunning).toBe(false);
+    expect(result.current.statusBarRun?.label).toBe("Verification: cancelled");
+    await advance(5_000);
+    expect(runPosts()).toBe(0);
+    expect(deletes()).toBe(0);
+  });
+
+  it("still cancels through the run id when the start POST is already in flight", async () => {
+    let finishPost: (value: Response) => void = () => undefined;
+    const original = fetchMock.getMockImplementation() as (
+      url: string,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === "/api/editor/verification/runs" && init?.method === "POST") {
+        return new Promise<Response>((resolve) => {
+          finishPost = resolve;
+        });
+      }
+      return original(url, init);
+    });
+    const { result } = render();
+    await advance(0);
+    act(() => result.current.runWorkspaceVerification("typecheck"));
+    await advance(0);
+    expect(runPosts()).toBe(1);
+    act(() => result.current.cancelVerification());
+    await advance(0);
+    expect(result.current.verificationRunning).toBe(true);
+    await act(async () => {
+      finishPost(
+        response({
+          runId: "run-1",
+          projectId: "/ws",
+          kinds: ["typecheck"],
+          state: "running",
+          startedAtMs: 1,
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(
+      fetchMock.mock.calls.some(
+        ([, init]) => (init as RequestInit | undefined)?.method === "DELETE",
+      ),
+    ).toBe(true);
   });
 });
 

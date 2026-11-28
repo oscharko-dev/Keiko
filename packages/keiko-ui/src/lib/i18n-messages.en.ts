@@ -192,8 +192,6 @@ export const EN_MESSAGES = {
   "workspaceTrust.dialog.revokeTitle": "Revoke trust for this workspace?",
   "workspaceTrust.dialog.revokeBody":
     "Revoking trust stops or disables workspace scripts, language servers, and agent execution for this root.",
-  "workspaceTrust.dialog.serverConfirmed":
-    "Keiko changes capabilities only after the server confirms the decision.",
   "workspaceTrust.dialog.cancel": "Cancel",
   "workspaceTrust.dialog.trust": "Trust workspace",
   "workspaceTrust.dialog.revoke": "Revoke trust",
@@ -221,8 +219,6 @@ export const EN_MESSAGES = {
   "common.retry": "Retry",
   "common.dismissError": "Dismiss error",
   "common.status": "Status",
-  "common.duration": "Duration",
-  "common.confidence": "Confidence",
   "common.save": "Save",
   "common.saving": "Saving…",
   "common.delete": "Delete",
@@ -458,7 +454,6 @@ export const EN_MESSAGES = {
   "window.field.workingDirectory": "Working directory",
   "window.field.previewState": "Preview state",
   "window.field.runId": "Run ID",
-  "window.field.provider": "Provider",
   "window.field.headBranch": "Head branch",
   "window.placeholder.chatTitle": "Name this conversation",
   "window.placeholder.folderPath": "/absolute/folder/path",
@@ -492,8 +487,6 @@ export const EN_MESSAGES = {
   "nativeDialog.unsupported":
     "Native dialogs are unavailable on this platform. Enter the path manually.",
   "nativeDialog.selectFolder": "Select folder",
-  "nativeDialog.selectRepository": "Select repository folder",
-  "nativeDialog.selectSourceFile": "Select source file",
   "command.group.create": "Create",
   "command.group.tools": "Tools",
   "command.group.layout": "Layout",
@@ -508,7 +501,6 @@ export const EN_MESSAGES = {
   "command.undo": "Undo (window and panel changes only)",
   "command.undoLabelled": "Undo: {label}",
   "command.redo": "Redo (window and panel changes only)",
-  "command.redoLabelled": "Redo: {label}",
 
   // #3591: gateway failures on the desktop chat surfaces (format-error.ts). A slow gateway is not a
   // broken gateway, and neither text blames the size of the request.
@@ -690,24 +682,7 @@ export const EN_MESSAGES = {
   // confirmTitle/confirmAccept/confirmDecline keys to the lazy `settings-i18n.ts` namespace
   // (replacing a window.confirm() call) rather than this shell catalog.
 
-  "chat.hero.title": "What should we build?",
-  "chat.hero.loadingWorkspace": "Loading local workspace...",
-  "chat.hero.placeholder": "Describe a task, paste a link, or ask anything...",
-  "chat.workLocally": "Work locally",
-
-  "chat.composer.loading": "Loading...",
-
-  "chat.model.title": "Model",
-
-  "chat.model.noneConfiguredTitle":
-    "No conversation model is currently available - check gateway and model status in Settings",
-
   "chat.voice": "Voice",
-  "chat.voice.interrupt": "Interrupt the assistant",
-  "chat.voice.interruptShort": "Interrupt",
-  "chat.voice.interruptAvailable": "Available while Keiko is speaking.",
-
-  "chat.error.load": "Could not load chat.",
 
   "chat.error.supportId": "Support ID: {correlationId}",
 
@@ -734,20 +709,10 @@ export const EN_MESSAGES = {
   "chat.grounding.connectGitChangeFailed":
     "Keiko could not connect that Git change. Check that the repository and branches are still available and try again.",
 
-  "memoria.memoryLabel": "Memory",
-
-  "memoria.settings.enabled": "Enabled for chat",
-  "memoria.settings.disabled": "Disabled for chat",
-  "memoria.settings.useInChat": "Use in chat",
-  "memoria.settings.useInChatHelp": "Attach relevant memories when the next request is sent.",
-  "memoria.settings.useInChatLabel": "Use MemoriaViva in chat requests",
-
   "memoria.settings.mode.hydrateError":
     "The memory autonomy mode could not be loaded. Waiting memories stay proposals.",
   "memoria.settings.mode.persistError":
     "The memory autonomy mode could not be saved. The previous mode remains active.",
-
-  "attachment.notSupported": "Attachments not supported",
 
   "footer.status": "Workspace status",
   "footer.version": "Keiko version {version}",
@@ -763,22 +728,18 @@ export const EN_MESSAGES = {
   "footer.focus": "Focus",
   "footer.windowAction": "{action} {title} window{suffix}",
   "settings.title": "Settings",
-  "settings.language.compactLabel": "Language",
   "updates.notice.loadFailed": "The update notice could not be loaded. Open Updates to check.",
   "updates.versionUnknown": "unknown",
 
   "updates.status.current": "Keiko is up to date",
   "updates.status.available": "Update available",
   "updates.status.critical": "Critical update available",
-  "updates.status.degraded": "Update status degraded",
   "updates.status.unavailable": "Update status unavailable",
   "updates.status.releaseUnavailable": "Update check unavailable",
   "updates.status.installing": "Installing update",
   "updates.status.restart": "Restart required",
   "updates.status.success": "Update installed",
   "updates.status.failed": "Update failed",
-
-  "updates.impact.required": "Required action: {remediation}",
 
   "updates.remediation.none": "No action required",
   "updates.remediation.restart": "Restart required",
@@ -839,7 +800,6 @@ export const EN_MESSAGES = {
   "connection.connected": "connected",
   "connection.metadata": "Connection: {label}",
   "connection.root": "Root: {value}",
-  "connection.scope": "Scope: {value}",
   "connection.path": "Path: {value}",
   "connection.knowledge": "Knowledge: {value}",
   "connection.confirmAria": "Confirm removal of connection: {label}. Activate again to remove.",
@@ -892,18 +852,6 @@ export const EN_MESSAGES = {
   "scope.connect.noSelectionAria": "Connect to chat (no selection)",
   "scope.connect.connecting": "Connecting…",
 
-  "taskWorkspace.lifecycleState": "Lifecycle state",
-  "taskWorkspace.health": "Workspace health",
-  "taskWorkspace.dirty.uncommitted": "uncommitted",
-  "taskWorkspace.dirty.uncommittedTitle": "The worktree has uncommitted changes",
-  "taskWorkspace.dirty.clean": "clean",
-  "taskWorkspace.dirty.cleanTitle": "The worktree is clean",
-
-  "taskWorkspace.locked": "locked: {reason}",
-  "taskWorkspace.lockedTitle": "Held by {owner}",
-  "taskWorkspace.updatedAt": "Updated {value}",
-  "taskWorkspace.recoveryHints": "Recovery hints ({count})",
-  "taskWorkspace.operatorActionRequired": " (operator action required)",
   "taskWorkspace.marker.worktree-missing": "Worktree missing",
   "taskWorkspace.marker.gitdir-mismatch": "Git pointer mismatch",
   "taskWorkspace.marker.pointer-stale": "Git pointer missing",
@@ -915,40 +863,6 @@ export const EN_MESSAGES = {
   "taskWorkspace.marker.lock-stale": "Stale lock",
   "taskWorkspace.marker.path-escape": "Path escapes managed root",
 
-  "taskWorkspace.noWorkspaceBound": "No workspace bound",
-
-  "taskWorkspace.empty.title": "No active task workspace",
-  "taskWorkspace.empty.openProject": "Open a project before creating a managed task workspace.",
-  "taskWorkspace.empty.switchOrCreate":
-    "Switch to an existing workspace or create one for this repository.",
-  "taskWorkspace.available": "Available workspaces",
-
-  "taskWorkspace.create.title": "Create workspace",
-  "taskWorkspace.create.taskId": "Task id",
-  "taskWorkspace.create.taskIdPlaceholder": "e.g. 446-binding",
-  "taskWorkspace.create.baseBranch": "Base branch",
-  "taskWorkspace.create.baseBranchPlaceholder": "e.g. dev",
-  "taskWorkspace.create.submit": "Create task workspace",
-  "workspaceContext.trigger.aria": "Workspace context: {name}",
-  "workspaceContext.trigger.choose": "choose a folder",
-  "workspaceContext.status.none": "No folder or repository selected",
-  "workspaceContext.status.project": "Workspace context: {name}",
-  "workspaceContext.folder.title": "Folder or repository",
-  "workspaceContext.choose": "Choose a folder",
-  "workspaceContext.chooseDialogTitle": "Choose a folder or repository",
-  "workspaceContext.dialogBusy": "Another file dialog is already open.",
-  "workspaceContext.dialogUnsupported":
-    "The native folder dialog is unavailable. Enter the path below.",
-  "workspaceContext.selectionFailed":
-    "The folder could not be selected. Check the path and try again.",
-  "workspaceContext.overrideClearFailed":
-    "The active task workspace could not be released, so the folder was not changed. Review the task workspace, then try again.",
-  "workspaceContext.supportId": "Support ID: {correlationId}",
-  "workspaceContext.selecting": "Selecting…",
-  "workspaceContext.manual.label": "Or enter a local path",
-  "workspaceContext.manual.placeholder": "/path/to/folder",
-  "workspaceContext.open": "Open",
-
   // Graph health panel (#542). A BOUNDED scan may never certify a clean graph, so the copy
   // separates "healthy" from "partial — inconclusive", and every count that came out of a
   // truncated category is worded as a lower bound.
@@ -959,8 +873,6 @@ export const EN_MESSAGES = {
   // Bounded impact walk (#542): a failed walk must say so instead of showing an em dash and a
   // permanent "Loading…", and the impacted set excludes the origin relationship itself.
 
-  "relationships.impact.forward": "Forward dependencies",
-  "relationships.impact.reverse": "Reverse dependencies",
   // Epic #2093 source-control copy is intentionally feature-local so the editor remains lazy.
   // Issue #2150: Workspace.tsx/WindowFrame.tsx changed but added no new
   // user-facing strings — check:ui-i18n flags any edit to a file that uses
@@ -968,12 +880,6 @@ export const EN_MESSAGES = {
   // satisfy that fail-closed gate with no new keys.
 
   // Issue #2245 (Epic #2238) — Atlassian connector setup, sync, and write-approval surfaces.
-
-  "atlassianConnectors.add.title": "Add connector",
-
-  "atlassianConnectors.scope.title": "Scope",
-
-  "atlassianConnectors.sync.title": "Sync",
 
   // The voice-dialogue composer motion update adds no user-facing copy; this
   // catalog touch records the required English-copy review for ChatWindow.tsx.
@@ -1014,12 +920,6 @@ export const EN_MESSAGES = {
   "manualPodRefresh.state.failed": "Refresh failed; the previous manual is unchanged",
   // GovernedPullRequestCard's Description panel (preview -> approve -> apply, epic #3384 #3399).
 
-  "repositoryBranchSwitcher.setUpGit": "Set up Git",
-  "repositoryBranchSwitcher.initializeDescription":
-    "Initialize the selected project as a local Git repository with the initial branch main.",
-  "repositoryBranchSwitcher.cancel": "Cancel",
-  "repositoryBranchSwitcher.initializing": "Initializing…",
-  "repositoryBranchSwitcher.initializeRepository": "Initialize repository",
   "attachment.notice.readFailed":
     'Couldn\'t read "{name}" — it will be skipped. Your message will be sent without it.',
   "attachment.notice.budgetExhausted":

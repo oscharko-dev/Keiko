@@ -52,6 +52,7 @@ interface PendingShot {
 const DEFAULT_CDP_PORT = 9222;
 const DEFAULT_URL = "http://localhost:5173";
 const MAX_EVENT_LOG = 50;
+const STREAM_UNAVAILABLE_CODE = "EVENT_STREAM_UNAVAILABLE";
 
 function errorFromUnknown(value: unknown, t: OptionalWidgetTranslate): ErrorState {
   if (value instanceof ApiError) return { code: value.code, message: value.message };
@@ -217,60 +218,121 @@ function attachBrowserStreamErrorHandler(
   };
 }
 
+interface BrowserStreamHandlers {
+  /** Events may be missing from the history: the stream was not connected for a while. */
+  readonly onGap: () => void;
+  /** The stream could not be opened (`true`) or opened after such a failure (`false`). */
+  readonly onUnavailable: (unavailable: boolean) => void;
+}
+
+/**
+ * Whether the event stream is connected and whether events may have been missed while it was not.
+ * The server keeps no replay, so a stream that queued for a slot, yielded, failed to open, or was
+ * not yet admitted when an event-producing action ran has an incomplete history.
+ */
+interface BrowserStreamGap {
+  connected: boolean;
+  missed: boolean;
+  /** The session the flags belong to: a rerun for the same session is a reconnect, a gap. */
+  sessionId: string | null;
+}
+
+interface BrowserStreamDeps {
+  readonly sessionId: string;
+  readonly pushEvent: (event: BrowserEventEnvelope) => void;
+  readonly setError: (error: ErrorState) => void;
+  readonly eventSourceRef: RefObject<EventSource | null>;
+  readonly t: OptionalWidgetTranslate;
+  readonly handlers: BrowserStreamHandlers;
+  readonly gapRef: RefObject<BrowserStreamGap>;
+}
+
+// A direct stream outside the shared pool: it opens only once an origin-wide slot admits it, so
+// finite requests keep a connection however many tabs and widgets stream. It is a background
+// stream: it yields its slot to an essential one and asks for it again until it is granted.
+// The server keeps no replay for it and exposes no state read, so a yield, a late first
+// admission and a failed open are made visible: the widget says events may be missing from the
+// gap instead of showing a silently shorter log. Returns the cleanup.
+function startBrowserEventStream(deps: BrowserStreamDeps): () => void {
+  const { eventSourceRef, handlers, gapRef } = deps;
+  const gap = gapRef.current;
+  gap.connected = false;
+  let source: EventSource | null = null;
+  const closeSource = (): void => {
+    source?.close();
+    source = null;
+    eventSourceRef.current = null;
+    gap.connected = false;
+  };
+  const open = (): void => {
+    closeSource();
+    const opened = createSameOriginApiEventSource(browserEventsUrl(deps.sessionId));
+    // A throw hands the slot back and retries on the bounded backoff (`onAdmitFailed`).
+    if (opened === null) throw new Error("Browser event stream could not be created.");
+    source = opened;
+    attachBrowserEventListeners(opened, deps.pushEvent);
+    attachBrowserStreamErrorHandler(opened, deps.setError, deps.t);
+    eventSourceRef.current = opened;
+    gap.connected = true;
+    handlers.onUnavailable(false);
+    if (!gap.missed) return;
+    gap.missed = false;
+    reportClientDiagnostic("[keiko] browser event stream reopened after yielding its connection");
+    handlers.onGap();
+  };
+  const admission = admitDirectBrowserStream(open, {
+    priority: "background",
+    onQueued: () => {
+      gap.missed = true;
+    },
+    onYield: () => {
+      closeSource();
+      gap.missed = true;
+    },
+    onAdmitFailed: () => {
+      gap.missed = true;
+      handlers.onUnavailable(true);
+    },
+  });
+  return (): void => {
+    closeSource();
+    admission.release();
+  };
+}
+
 function useBrowserEventStream(
   session: BrowserSessionMeta | null,
   pushEvent: (event: BrowserEventEnvelope) => void,
   setError: (error: ErrorState) => void,
   eventSourceRef: RefObject<EventSource | null>,
   t: OptionalWidgetTranslate,
-  onResumed: () => void,
+  handlers: BrowserStreamHandlers,
+  gapRef: RefObject<BrowserStreamGap>,
 ): void {
   useEffect(() => {
+    const gap = gapRef.current;
     if (session === null) {
       eventSourceRef.current?.close();
       eventSourceRef.current = null;
+      gap.connected = false;
+      gap.missed = false;
+      gap.sessionId = null;
       return;
     }
-    let source: EventSource | null = null;
-    const closeSource = (): void => {
-      source?.close();
-      source = null;
-      eventSourceRef.current = null;
-    };
-    // A direct stream outside the shared pool: it opens only once an origin-wide slot admits it, so
-    // finite requests keep a connection however many tabs and widgets stream. It is a background
-    // stream: it yields its slot to an essential one and asks for it again until it is granted.
-    // The server keeps no replay for it and exposes no state read, so a yield is made visible: the
-    // widget says events may be missing from the gap instead of showing a silently shorter log.
-    let yielded = false;
-    const admission = admitDirectBrowserStream(
-      () => {
-        closeSource();
-        source = createSameOriginApiEventSource(browserEventsUrl(session.sessionId));
-        if (source === null) return;
-        attachBrowserEventListeners(source, pushEvent);
-        attachBrowserStreamErrorHandler(source, setError, t);
-        eventSourceRef.current = source;
-        if (!yielded) return;
-        yielded = false;
-        reportClientDiagnostic(
-          "[keiko] browser event stream reopened after yielding its connection",
-        );
-        onResumed();
-      },
-      {
-        priority: "background",
-        onYield: () => {
-          closeSource();
-          yielded = true;
-        },
-      },
-    );
-    return (): void => {
-      closeSource();
-      admission.release();
-    };
-  }, [session, pushEvent, setError, eventSourceRef, t, onResumed]);
+    // Only another session discards the history; a rerun for the same session (a language switch
+    // restarts the stream) reconnects a stream that keeps no replay, so it is a gap.
+    gap.missed = gap.sessionId === session.sessionId;
+    gap.sessionId = session.sessionId;
+    return startBrowserEventStream({
+      sessionId: session.sessionId,
+      pushEvent,
+      setError,
+      eventSourceRef,
+      t,
+      handlers,
+      gapRef,
+    });
+  }, [session, pushEvent, setError, eventSourceRef, t, handlers, gapRef]);
 }
 
 function browserEventError(event: BrowserEventEnvelope): ErrorState | null {
@@ -311,6 +373,7 @@ interface BrowserStatusLinesProps {
   readonly pendingShot: PendingShot | null;
   readonly persistedPath: string | null;
   readonly eventsGap: boolean;
+  readonly streamUnavailable: boolean;
   readonly error: ErrorState | null;
   readonly t: OptionalWidgetTranslate;
 }
@@ -350,6 +413,12 @@ function BrowserStatusLines(props: BrowserStatusLinesProps): ReactNode {
           {props.t("browserWidget.status.persistedAsPrefix")}{" "}
           <span className="mono">{props.persistedPath}</span>.
         </p>
+      ) : null}
+      {props.streamUnavailable ? (
+        <div className="bw-error" role="alert">
+          {props.t("browserWidget.error.streamUnavailable")}{" "}
+          <span className="err-code mono">({STREAM_UNAVAILABLE_CODE})</span>
+        </div>
       ) : null}
       {props.error !== null ? (
         <div className="bw-error" role="alert">
@@ -429,15 +498,30 @@ export function BrowserWidget(props: BrowserWidgetProps): ReactNode {
 
   const pushEvent = useBrowserEventHandler(setEvents, setLastOrigin, setError);
   const [eventsGap, setEventsGap] = useState(false);
-  const markEventsGap = useCallback((): void => {
-    setEventsGap(true);
-  }, []);
-  // A new event, or another session, ends the notice.
+  // Separate from action errors: neither hides the other, and the next action never clears it.
+  const [streamUnavailable, setStreamUnavailable] = useState(false);
+  const streamHandlers = useMemo<BrowserStreamHandlers>(
+    () => ({
+      onGap: (): void => {
+        setEventsGap(true);
+      },
+      onUnavailable: setStreamUnavailable,
+    }),
+    [],
+  );
+  // The retained history stays incomplete until it is discarded: only another session ends the
+  // notice, never a later event.
   useEffect(() => {
     setEventsGap(false);
-  }, [events, session]);
+    setStreamUnavailable(false);
+  }, [session]);
 
-  useBrowserEventStream(session, pushEvent, setError, eventSourceRef, t, markEventsGap);
+  const gapRef = useRef<BrowserStreamGap>({ connected: false, missed: false, sessionId: null });
+  // An event-producing action before the stream is connected emits events nobody receives.
+  const noteBrowserAction = useCallback((): void => {
+    if (!gapRef.current.connected) gapRef.current.missed = true;
+  }, []);
+  useBrowserEventStream(session, pushEvent, setError, eventSourceRef, t, streamHandlers, gapRef);
 
   const handleCheckStatus = useCallback(async (): Promise<void> => {
     clearError();
@@ -492,6 +576,7 @@ export function BrowserWidget(props: BrowserWidgetProps): ReactNode {
     clearError();
     setWorking(true);
     try {
+      noteBrowserAction();
       const result = await browserNavigate(session.sessionId, urlInput);
       setLastOrigin(result.originOnly);
     } catch (err) {
@@ -499,13 +584,14 @@ export function BrowserWidget(props: BrowserWidgetProps): ReactNode {
     } finally {
       setWorking(false);
     }
-  }, [session, urlInput, clearError, t]);
+  }, [session, urlInput, clearError, noteBrowserAction, t]);
 
   const handleScreenshot = useCallback(async (): Promise<void> => {
     if (session === null) return;
     clearError();
     setWorking(true);
     try {
+      noteBrowserAction();
       const result: BrowserScreenshotResult = await browserScreenshot(session.sessionId);
       if (!result.persisted) {
         setPendingShot({ seq: result.seq, dataBase64: result.dataBase64 });
@@ -515,13 +601,14 @@ export function BrowserWidget(props: BrowserWidgetProps): ReactNode {
     } finally {
       setWorking(false);
     }
-  }, [session, clearError, t]);
+  }, [session, clearError, noteBrowserAction, t]);
 
   const handleApply = useCallback(async (): Promise<void> => {
     if (session === null || pendingShot === null) return;
     clearError();
     setWorking(true);
     try {
+      noteBrowserAction();
       const result = await browserApplyScreenshot(session.sessionId, pendingShot.seq);
       if (result.persisted) setPersistedPath(result.path);
       setPendingShot(null);
@@ -530,20 +617,21 @@ export function BrowserWidget(props: BrowserWidgetProps): ReactNode {
     } finally {
       setWorking(false);
     }
-  }, [session, pendingShot, clearError, t]);
+  }, [session, pendingShot, clearError, noteBrowserAction, t]);
 
   const handleContent = useCallback(async (): Promise<void> => {
     if (session === null) return;
     clearError();
     setWorking(true);
     try {
+      noteBrowserAction();
       await browserContent(session.sessionId);
     } catch (err) {
       setError(errorFromUnknown(err, t));
     } finally {
       setWorking(false);
     }
-  }, [session, clearError, t]);
+  }, [session, clearError, noteBrowserAction, t]);
 
   // GEN-PERF-WIDGET-007 — the screenshot base64 can be ~13 MB; building the data: URL
   // inline in JSX reallocated the whole string on every unrelated re-render (SSE event,
@@ -713,6 +801,7 @@ export function BrowserWidget(props: BrowserWidgetProps): ReactNode {
         pendingShot={pendingShot}
         persistedPath={persistedPath}
         eventsGap={eventsGap}
+        streamUnavailable={streamUnavailable}
         error={error}
         t={t}
       />

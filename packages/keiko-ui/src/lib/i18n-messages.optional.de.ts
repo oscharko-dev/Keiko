@@ -3386,6 +3386,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "commandPalette.result.singular": "{count} Befehl",
   "commandPalette.result.plural": "{count} Befehle",
   "browserWidget.error.unexpected": "Unerwarteter Fehler.",
+  "browserWidget.error.streamUnavailable":
+    "Live-Ereignisse: Es konnte keine Verbindung hergestellt werden. Keiko versucht es automatisch erneut; bis dahin werden keine Ereignisse angezeigt.",
   "browserWidget.error.streamDisconnected":
     "Die Live-Browserereignisse wurden getrennt. Öffnen Sie die Sitzung erneut, um den Feed fortzusetzen.",
   "browserWidget.event.sessionOpened": "Sitzung geöffnet",

@@ -154,7 +154,12 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const newTask = useNewTask(latest, ignoredRun, awaitingRun, controller, scopeTasks);
   useSessionSelection(input, load, newTask, ignoredRun, awaitingRun, scopeTasks);
   useScopeRestore(latest, scopeTasks, load);
-  const { finish, retry } = useFinishAndRetry(input.active, controller, newTask);
+  const { finish, retry } = useFinishAndRetry(
+    input.active,
+    JSON.stringify([root, options.workspace?.activeInstance?.workspaceId]),
+    controller,
+    newTask,
+  );
   const scoped = detail !== null && taskScopeMatches(detail, input, false) ? detail : null;
   const fork = useTaskFork(input, scoped, setForkTarget);
   return {
@@ -171,27 +176,50 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   };
 }
 
-/** Completes the displayed task and leaves it; `retry` repeats whichever foreground step failed. */
+/** What a failed completion's Retry is bound to: the task and history scope it was offered for. */
+interface FinishRetryBinding {
+  readonly taskId: string;
+  readonly scopeKey: string;
+  readonly operation: () => void;
+}
+
+/**
+ * Completes the displayed task and leaves it; `retry` repeats whichever foreground step failed. A
+ * completion retry is bound to the task and history scope it failed in: leaving either retires it,
+ * and a replay re-reads the current task, scope and liveness, so an old completion can never
+ * complete or provision the repository now on screen.
+ */
 function useFinishAndRetry(
   active: boolean,
+  scopeKey: string,
   controller: TaskLoader,
   newTask: () => Promise<void>,
 ): Pick<CodingTaskSession, "finish" | "retry"> {
   const { detail, setPending, setError, retryOperation } = controller;
+  const binding = useRef<FinishRetryBinding | undefined>(undefined);
+  const live = useLiveTask(scopeKey, detail);
+  const finishRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const finish = async (): Promise<void> => {
     if (active || detail === null) return;
+    const taskId = detail.task.id;
+    const startedIn = scopeKey;
     setPending(true);
     try {
-      await updateCodingTask(detail.task.id, { status: "completed" });
-      await newTask();
+      await updateCodingTask(taskId, { status: "completed" });
+      // Another repository was selected while the completion ran: it must not provision there.
+      if (live.current.scopeKey === startedIn) await newTask();
     } catch (cause) {
       reportFailure(cause);
-      retryOperation.current = (): void => void finish();
-      setError(true);
+      if (live.current.scopeKey === startedIn) {
+        offerFinishRetry(binding, retryOperation, finishRef, { taskId, scopeKey: startedIn }, live);
+        setError(true);
+      }
     } finally {
       setPending(false);
     }
   };
+  finishRef.current = finish;
+  useRetireFinishRetry(binding, scopeKey, live.current.taskId, controller);
   const retry = (): void => {
     const operation = retryOperation.current;
     retryOperation.current = undefined;
@@ -199,6 +227,53 @@ function useFinishAndRetry(
     operation?.();
   };
   return { finish, retry: retryOperation.current === undefined ? undefined : retry };
+}
+
+type LiveTask = { current: { scopeKey: string; taskId: string | undefined } };
+
+// The last task shown in this scope: a transient empty detail while the same scope reloads is not
+// a different task, so it neither retires nor misdirects a retry.
+function useLiveTask(scopeKey: string, detail: CodingHistoryDetail | null): LiveTask {
+  const live = useRef({ scopeKey, taskId: detail?.task.id });
+  if (live.current.scopeKey !== scopeKey) live.current = { scopeKey, taskId: detail?.task.id };
+  else if (detail !== null) live.current.taskId = detail.task.id;
+  return live;
+}
+
+function useRetireFinishRetry(
+  binding: { current: FinishRetryBinding | undefined },
+  scopeKey: string,
+  shownTaskId: string | undefined,
+  controller: TaskLoader,
+): void {
+  const { retryOperation, setError } = controller;
+  useEffect((): void => {
+    const bound = binding.current;
+    if (bound === undefined || (bound.scopeKey === scopeKey && bound.taskId === shownTaskId))
+      return;
+    binding.current = undefined;
+    if (retryOperation.current === bound.operation) {
+      retryOperation.current = undefined;
+      setError(false);
+      reportClientDiagnostic("[keiko] coding task completion retry retired");
+    }
+  }, [binding, scopeKey, shownTaskId, retryOperation, setError]);
+}
+
+function offerFinishRetry(
+  binding: { current: FinishRetryBinding | undefined },
+  retryOperation: TaskLoader["retryOperation"],
+  finishRef: { current: () => Promise<void> },
+  bound: Pick<FinishRetryBinding, "taskId" | "scopeKey">,
+  live: LiveTask,
+): void {
+  const operation = (): void => {
+    const now = live.current;
+    if (now.scopeKey !== bound.scopeKey || now.taskId !== bound.taskId) return;
+    void finishRef.current();
+  };
+  binding.current = { ...bound, operation };
+  retryOperation.current = operation;
 }
 
 /**

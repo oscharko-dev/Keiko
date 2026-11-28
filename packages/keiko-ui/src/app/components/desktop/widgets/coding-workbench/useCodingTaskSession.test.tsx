@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor, type RenderHookResult } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingHistoryDetail } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
@@ -491,6 +491,131 @@ describe("coding task selection", () => {
       result.current.retry?.();
     });
     await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(reads));
+  });
+
+  // Review #4573 (PRRT_kwDOSqilAM69FZpQ): a failed completion's Retry is bound to the task and
+  // history scope it failed in.
+  describe("completion retry binding", () => {
+    const workspace = activeWorkspace();
+    interface Props {
+      readonly root: string;
+      readonly selection?: string | undefined;
+    }
+    async function failedCompletion(
+      onLeftRun: (runId: string | undefined) => void,
+    ): Promise<ReturnType<typeof renderCompletion>> {
+      update.mockRejectedValue(new Error("completion failed"));
+      const hook = renderCompletion(onLeftRun);
+      await waitFor(() => expect(hook.result.current.detail?.task.id).toBe("chat-one"));
+      await act(async () => {
+        await hook.result.current.finish();
+      });
+      await waitFor(() => expect(hook.result.current.retry).toBeDefined());
+      vi.mocked(workspace.provision).mockClear();
+      return hook;
+    }
+    function expectWorkspaceUntouched(): void {
+      expect(workspace.provision).not.toHaveBeenCalled();
+      expect(workspace.clearActive).not.toHaveBeenCalled();
+      expect(workspace.switchTo).not.toHaveBeenCalled();
+    }
+    function renderCompletion(
+      onLeftRun: (runId: string | undefined) => void,
+    ): RenderHookResult<ReturnType<typeof useCodingTaskSession>, Props> {
+      return renderHook(
+        ({ root, selection }: Props) =>
+          useCodingTaskSession({
+            snapshot: null,
+            active: false,
+            root,
+            workspace,
+            selection,
+            onLeftRun,
+          }),
+        { initialProps: { root: "/repo", selection: "chat-one" } as Props },
+      );
+    }
+
+    it("replays the completion on retry in the same repository", async () => {
+      const onLeftRun = vi.fn();
+      const { result } = await failedCompletion(onLeftRun);
+      expect(update).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        result.current.retry?.();
+      });
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+    });
+
+    it("retires the offered retry when another repository is selected and never completes the old task or resets the new draft", async () => {
+      const onLeftRun = vi.fn();
+      const { result, rerender } = await failedCompletion(onLeftRun);
+      rerender({ root: "/other", selection: "chat-one" });
+      await waitFor(() => expect(result.current.retry).toBeUndefined());
+      expect(result.current.error).toBe(false);
+      await act(async () => {
+        result.current.retry?.();
+      });
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(onLeftRun).not.toHaveBeenCalled();
+      expectWorkspaceUntouched();
+    });
+
+    it("does not provision the current repository when a completion settles after the switch", async () => {
+      const onLeftRun = vi.fn();
+      const gate = deferred<void>();
+      update.mockReturnValue(gate.promise);
+      const { result, rerender } = renderCompletion(onLeftRun);
+      await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+      vi.mocked(workspace.provision).mockClear();
+      let finishing: Promise<void> = Promise.resolve();
+      act(() => {
+        finishing = result.current.finish();
+      });
+      rerender({ root: "/other", selection: "chat-one" });
+      await act(async () => {
+        gate.resolve();
+        await finishing;
+      });
+      expect(onLeftRun).not.toHaveBeenCalled();
+      expectWorkspaceUntouched();
+    });
+
+    it("keeps the retry through a transient empty detail of the same scope", async () => {
+      const { result } = await failedCompletion(vi.fn());
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent("keiko:coding-history-changed", {
+            detail: { ...detail.task, status: "completed" },
+          }),
+        );
+      });
+      await waitFor(() => expect(result.current.detail).toBeNull());
+      expect(result.current.retry).toBeDefined();
+      expect(result.current.error).toBe(true);
+    });
+
+    it("never revives a retired retry when the first repository is selected again", async () => {
+      const onLeftRun = vi.fn();
+      const { result, rerender } = await failedCompletion(onLeftRun);
+      rerender({ root: "/other", selection: "chat-one" });
+      await waitFor(() => expect(result.current.retry).toBeUndefined());
+      rerender({ root: "/repo", selection: undefined });
+      rerender({ root: "/repo", selection: "chat-one" });
+      await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+      expect(result.current.error).toBe(false);
+      // Whatever Retry offers now is the reload, never the retired completion.
+      await act(async () => {
+        result.current.retry?.();
+      });
+      expect(update).toHaveBeenCalledTimes(1);
+      // The person can finish again normally.
+      update.mockResolvedValue({ ...detail.task, status: "completed" });
+      await act(async () => {
+        await result.current.finish();
+      });
+      expect(update).toHaveBeenCalledTimes(2);
+      expect(onLeftRun).toHaveBeenCalledTimes(1);
+    });
   });
 
   // #3631: the host clears a consumed selection; selecting the same task again retries it.

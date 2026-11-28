@@ -124,6 +124,7 @@ export function useCodingWorkbenchSafeActivity(
     runStateRef.current = runState;
     setState((current) => stateForLifecycle(current, runState));
   }, [runState]);
+  useReopenWhenRunResumes(runId, terminalRunState(runState), retry);
   useSettledActivityConfirmation({ runId, runState, state, setState });
   const earlierFeeds = useCodingWorkbenchEarlierRunFeeds({
     runId,
@@ -141,6 +142,7 @@ export function useCodingWorkbenchSafeActivity(
     setState,
     ingestDeltas,
     setConnectionWaiting,
+    settled: terminalRunState(runState),
   });
   useActivityResync({ runId, runtimeEventSignal, status: state.status, retry });
   useActivityAutoReconnect({ runId, status: state.status, retry });
@@ -207,6 +209,8 @@ interface ActivityConnectionInput {
   readonly setState: Dispatch<SetStateAction<CodingWorkbenchSafeActivityState>>;
   readonly ingestDeltas: UseCodingWorkbenchModelTextsResult["ingestDeltas"];
   readonly setConnectionWaiting: (waiting: boolean) => void;
+  /** The shown run has reached a terminal state. */
+  readonly settled: boolean;
 }
 
 function snapshotPublisher(
@@ -233,11 +237,41 @@ function guardedWaiting(
   };
 }
 
+// A run that leaves a terminal state under the same id (resumed or continued) closed its stream when
+// it settled; its connection is opened again so a live label never sits over a closed stream.
+function useReopenWhenRunResumes(
+  runId: string | undefined,
+  settled: boolean,
+  reopen: () => void,
+): void {
+  const previous = useRef({ runId, settled });
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = { runId, settled };
+    if (before.runId === runId && before.settled && !settled) reopen();
+  }, [runId, settled, reopen]);
+}
+
+// The signal of the current connection is aborted when the shown run settles, so a stream (or a
+// queued admission) it holds is given back.
+function useSettleSignal(
+  runId: string | undefined,
+  settled: boolean,
+): RefObject<AbortController | null> {
+  const settleRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (settled) settleRef.current?.abort();
+  }, [settled, runId]);
+  return settleRef;
+}
+
 function useActivityConnection(input: ActivityConnectionInput): void {
-  const { batch, epoch, runId, runStateRef, setState, ingestDeltas, setConnectionWaiting } = input;
+  const { batch, epoch, runId, runStateRef, setState } = input;
+  const { ingestDeltas, setConnectionWaiting, settled } = input;
   const { cancel, enqueue, flush } = batch;
   // A re-pair without a page load reopens the channel (F65).
   const redemptions = useCodingAppSessionRedemptions();
+  const settleRef = useSettleSignal(runId, settled);
   useEffect(() => {
     cancel();
     if (runId === undefined) {
@@ -245,31 +279,23 @@ function useActivityConnection(input: ActivityConnectionInput): void {
       return undefined;
     }
     const controller = new AbortController();
-    // The conversation already held for this run stays on screen, captioned by the non-live
-    // status, until a new snapshot replaces it; only another run's feed is dropped.
-    setState((current) => ({
-      status: "loading",
-      feed: current.feed?.runId === runId ? current.feed : null,
-      errorCode: null,
-    }));
-    void connectActivity(
-      controller,
-      snapshotPublisher(controller, ingestDeltas, enqueue),
-      runStateRef,
-      guardedWaiting(controller, setConnectionWaiting),
-    )
-      .then(() => {
-        if (controller.signal.aborted) return;
-        flush();
-        markDisconnected(controller, runStateRef, setState);
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        flush();
-        markConnectionFailure(error, controller, setState);
-      });
+    const settle = new AbortController();
+    settleRef.current = settle;
+    holdFeedWhileLoading(setState, runId);
+    settleConnection(
+      connectActivity(
+        controller,
+        snapshotPublisher(controller, ingestDeltas, enqueue),
+        runStateRef,
+        guardedWaiting(controller, setConnectionWaiting),
+        settle.signal,
+      ),
+      { controller, flush, runStateRef, setState },
+    );
     return () => {
       controller.abort();
+      settle.abort();
+      if (settleRef.current === settle) settleRef.current = null;
       setConnectionWaiting(false);
       cancel();
     };
@@ -284,7 +310,44 @@ function useActivityConnection(input: ActivityConnectionInput): void {
     runStateRef,
     setConnectionWaiting,
     setState,
+    settleRef,
   ]);
+}
+
+// The conversation already held for this run stays on screen, captioned by the non-live status,
+// until a new snapshot replaces it; only another run's feed is dropped.
+function holdFeedWhileLoading(
+  setState: Dispatch<SetStateAction<CodingWorkbenchSafeActivityState>>,
+  runId: string,
+): void {
+  setState((current) => ({
+    status: "loading",
+    feed: current.feed?.runId === runId ? current.feed : null,
+    errorCode: null,
+  }));
+}
+
+function settleConnection(
+  connection: Promise<void>,
+  context: {
+    readonly controller: AbortController;
+    readonly flush: () => void;
+    readonly runStateRef: RefObject<CodingWorkbenchRuntimeStateName | undefined>;
+    readonly setState: Dispatch<SetStateAction<CodingWorkbenchSafeActivityState>>;
+  },
+): void {
+  const { controller, flush, runStateRef, setState } = context;
+  void connection
+    .then(() => {
+      if (controller.signal.aborted) return;
+      flush();
+      markDisconnected(controller, runStateRef, setState);
+    })
+    .catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      flush();
+      markConnectionFailure(error, controller, setState);
+    });
 }
 
 async function connectActivity(
@@ -292,6 +355,7 @@ async function connectActivity(
   enqueue: (snapshot: CodingAppSessionChannelSnapshot, final?: boolean) => void,
   runStateRef: RefObject<CodingWorkbenchRuntimeStateName | undefined>,
   onWaiting: (waiting: boolean) => void,
+  settle: AbortSignal,
 ): Promise<void> {
   await codingAppSessionPairingSettled();
   if (controller.signal.aborted) return;
@@ -303,8 +367,45 @@ async function connectActivity(
   if (controller.signal.aborted || endedBeforeRead) return;
   // The stream gives its connection up when a stream that outranks it waits for one (see
   // browser-stream-capacity); it is then reopened from a fresh snapshot once a slot is granted again.
-  let resumed = false;
-  while (await streamUntilYielded(controller, enqueue, resumed, onWaiting)) resumed = true; // NOSONAR typescript:S9382 -- each reopen waits for the previous stream to give its slot up
+  // A run that settles while its stream is open or queued gives its connection slot back, is never
+  // reopened after a yield, and keeps its feed; the settled-activity confirmation reads it once more
+  // as final. A run that settled during the initial read above may have ended after that snapshot
+  // was taken, so its stream is opened once, for the first snapshot only.
+  const settledAtOpen = terminalRunState(runStateRef.current);
+  const firstOnly = new AbortController();
+  const publish = settledAtOpen
+    ? (snapshot: CodingAppSessionChannelSnapshot): void => {
+        enqueue(snapshot, true);
+        firstOnly.abort();
+      }
+    : enqueue;
+  const keepOpen = (): boolean =>
+    settledAtOpen || !(settle.aborted || terminalRunState(runStateRef.current));
+  await streamWhileOpen(
+    { controller, enqueue: publish, onWaiting, closing: settledAtOpen ? firstOnly.signal : settle },
+    keepOpen,
+    false,
+  );
+}
+
+interface ActivityStreamInput {
+  readonly controller: AbortController;
+  readonly enqueue: (snapshot: CodingAppSessionChannelSnapshot) => void;
+  readonly onWaiting: (waiting: boolean) => void;
+  readonly closing: AbortSignal;
+}
+
+// Each reopen waits for the previous stream to give its slot up, so the loop is a chain, not a race.
+async function streamWhileOpen(
+  input: ActivityStreamInput,
+  keepOpen: () => boolean,
+  resumed: boolean,
+): Promise<void> {
+  if (!keepOpen()) return;
+  const { controller, enqueue, onWaiting, closing } = input;
+  if (await streamUntilYielded(controller, enqueue, resumed, onWaiting, closing)) {
+    await streamWhileOpen(input, keepOpen, true);
+  }
 }
 
 // Resolves true when the stream gave its slot up and has to be opened again.
@@ -313,31 +414,33 @@ async function streamUntilYielded(
   enqueue: (snapshot: CodingAppSessionChannelSnapshot) => void,
   resumed: boolean,
   onWaiting: (waiting: boolean) => void,
+  settle: AbortSignal,
 ): Promise<boolean> {
   const yielded = new AbortController();
-  const release = await admitDirectBrowserStreamAsync(controller.signal, {
+  const ending = AbortSignal.any([controller.signal, settle]);
+  const release = await admitDirectBrowserStreamAsync(ending, {
     replayRank: 1,
     onYield: () => yielded.abort(),
     onWaiting,
   });
   if (release === null) {
-    if (controller.signal.aborted) return false;
+    if (ending.aborted) return false;
     throw new Error("Workbench activity stream capacity unavailable");
   }
   try {
     // What happened while the stream was closed is read again, never assumed.
     if (resumed) enqueue(await getCodingAppSessionChannelSnapshot(controller.signal));
     await streamCodingAppSessionChannelSnapshots({
-      signal: AbortSignal.any([controller.signal, yielded.signal]),
+      signal: AbortSignal.any([ending, yielded.signal]),
       onSnapshot: enqueue,
     });
   } catch (error) {
     // An abort the yield caused is the intended end of this connection, not a failure.
-    if (!yielded.signal.aborted || controller.signal.aborted) throw error;
+    if (!(yielded.signal.aborted || settle.aborted) || controller.signal.aborted) throw error;
   } finally {
     release();
   }
-  return yielded.signal.aborted && !controller.signal.aborted;
+  return yielded.signal.aborted && !ending.aborted;
 }
 
 function markDisconnected(

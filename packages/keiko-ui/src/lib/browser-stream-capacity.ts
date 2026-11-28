@@ -87,6 +87,19 @@ export interface DirectStreamOptions {
    * stream is admitted or released.
    */
   readonly onWaiting?: (waiting: boolean, heldByAnotherDocument?: boolean) => void;
+  /**
+   * `onAdmitted` threw (for example the connection could not be created): the slot was given back,
+   * a body-free diagnostic was reported, and the request is repeated on the bounded backoff, so
+   * `onAdmitted` runs again. The surface can say the stream is unavailable. A throw from this
+   * callback is contained and reported as well.
+   */
+  readonly onAdmitFailed?: () => void;
+  /**
+   * Every slot was busy on the first probe, so the request queued: the stream is not connected
+   * until a slot frees up, and a surface that keeps no replay may miss events meanwhile. It is not
+   * called for a grant on the first probe.
+   */
+  readonly onQueued?: () => void;
   readonly correlationId?: string;
 }
 
@@ -123,6 +136,7 @@ function directLeaseOptions(request: DirectSlotRequest): PersistentCapacityOptio
     ...(!background && options.nonReplayable === true ? { nonReplayable: true } : {}),
     ...(options.canYield === undefined ? {} : { canYield: options.canYield }),
     ...(request.quiet ? { quietUnavailable: true } : {}),
+    ...(options.onQueued === undefined ? {} : { onQueued: options.onQueued }),
     ...(options.correlationId === undefined ? {} : { correlationId: options.correlationId }),
   };
 }
@@ -156,6 +170,8 @@ interface DirectStreamState {
   waitStartedAt: number;
   waitAttempts: number;
   unavailableReported: boolean;
+  /** The open failure was reported in this failure episode (it ends with a successful open). */
+  openFailureReported: boolean;
   releaseLease: () => void;
   stopVisibilityWatch: () => void;
 }
@@ -171,6 +187,7 @@ function newDirectStreamState(): DirectStreamState {
     waitStartedAt: 0,
     waitAttempts: 0,
     unavailableReported: false,
+    openFailureReported: false,
     releaseLease: () => undefined,
     stopVisibilityWatch: () => undefined,
   };
@@ -308,6 +325,47 @@ function watchVisibilityRetry(state: DirectStreamState, request: () => void): ()
   };
 }
 
+// The consumer's callback runs at the lease owner: a throw must neither leave the stream counted as
+// admitted with no connection nor lose the failure. The slot is given back, the failure is reported
+// without a message body, the consumer is told, and the request is repeated on the backoff.
+function runAdmittedCallback(
+  state: DirectStreamState,
+  options: DirectStreamOptions,
+  onAdmitted: () => void,
+  request: () => void,
+): void {
+  try {
+    onAdmitted();
+    // Only a successful open ends a failure episode: a callback that keeps throwing backs off.
+    state.attempt = 0;
+    state.openFailureReported = false;
+  } catch {
+    if (state.settled) return;
+    setDirectAdmitted(state, false);
+    if (!state.openFailureReported) {
+      state.openFailureReported = true;
+      reportClientDiagnostic(
+        `[keiko] persistent stream could not open after admission (priority=${streamPriority(options)})`, // i18n-exempt: developer diagnostic for the activity log, never rendered to a person
+        { correlationId: options.correlationId, errorKind: "open-failed" },
+      );
+    }
+    state.releaseLease();
+    notifyAdmitFailed(options);
+    loseDirectSlot(state, options, "unavailable", request);
+  }
+}
+
+function notifyAdmitFailed(options: DirectStreamOptions): void {
+  try {
+    options.onAdmitFailed?.();
+  } catch {
+    reportClientDiagnostic("[keiko] persistent stream failure callback threw", {
+      correlationId: options.correlationId,
+      errorKind: "internal",
+    });
+  }
+}
+
 /** A direct stream's slot: `active` while it awaits or holds a slot; `release` gives it up. */
 export interface DirectStreamAdmission {
   readonly active: boolean;
@@ -341,11 +399,10 @@ export function admitDirectBrowserStream(
     state.releaseLease = requestDirectSlot({
       admit: () => {
         if (state.settled) return;
-        state.attempt = 0;
         state.unavailableReported = false;
         endWaitEpisode(state, options, "admitted");
         setDirectAdmitted(state, true);
-        onAdmitted();
+        runAdmittedCallback(state, options, onAdmitted, request);
       },
       lose: (reason) => {
         loseDirectSlot(state, options, reason, request);
@@ -442,6 +499,7 @@ interface PersistentCapacityOptions {
   readonly nonReplayable?: boolean;
   readonly canYield?: () => boolean;
   readonly quietUnavailable?: boolean;
+  readonly onQueued?: () => void;
   readonly correlationId?: string;
   readonly slots?: number;
 }
@@ -854,6 +912,7 @@ async function requestLease(locks: LockManager, lease: PersistentLease): Promise
   const names = leaseSlotNames(lease.options.slots);
   for (const name of names) if (await probeSlot(locks, name, lease)) return;
   if (lease.ended) return;
+  lease.options.onQueued?.();
   const yieldable = await leastContendedSlot(locks, names.filter(yieldableSlotName));
   // The lease may have ended while the query ran: queueing now would leave a request nobody ever
   // withdraws, because the abort that ends the wait has already fired.

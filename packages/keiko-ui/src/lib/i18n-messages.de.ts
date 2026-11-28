@@ -205,8 +205,6 @@ export const DE_MESSAGES = {
   "workspaceTrust.dialog.revokeTitle": "Vertrauen für diesen Arbeitsbereich widerrufen?",
   "workspaceTrust.dialog.revokeBody":
     "Der Widerruf stoppt oder deaktiviert Arbeitsbereichsskripte, Sprachserver und Agentenausführung für diese Wurzel.",
-  "workspaceTrust.dialog.serverConfirmed":
-    "Keiko ändert Funktionen erst, nachdem der Server die Entscheidung bestätigt hat.",
   "workspaceTrust.dialog.cancel": "Abbrechen",
   "workspaceTrust.dialog.trust": "Arbeitsbereich vertrauen",
   "workspaceTrust.dialog.revoke": "Vertrauen widerrufen",
@@ -234,8 +232,6 @@ export const DE_MESSAGES = {
   "common.retry": "Erneut versuchen",
   "common.dismissError": "Fehler ausblenden",
   "common.status": "Status",
-  "common.duration": "Dauer",
-  "common.confidence": "Konfidenz",
   "common.save": "Speichern",
   "common.saving": "Speichere…",
   "common.delete": "Löschen",
@@ -472,7 +468,6 @@ export const DE_MESSAGES = {
   "window.field.workingDirectory": "Arbeitsverzeichnis",
   "window.field.previewState": "Vorschauzustand",
   "window.field.runId": "Lauf-ID",
-  "window.field.provider": "Anbieter",
   "window.field.headBranch": "Quell-Branch",
   "window.placeholder.chatTitle": "Konversation benennen",
   "window.placeholder.folderPath": "/absoluter/ordner/pfad",
@@ -506,8 +501,6 @@ export const DE_MESSAGES = {
   "nativeDialog.unsupported":
     "Native Dialoge sind auf dieser Plattform nicht verfügbar. Gib den Pfad manuell ein.",
   "nativeDialog.selectFolder": "Ordner auswählen",
-  "nativeDialog.selectRepository": "Repository-Ordner auswählen",
-  "nativeDialog.selectSourceFile": "Quelldatei auswählen",
   "command.group.create": "Erstellen",
   "command.group.tools": "Werkzeuge",
   "command.group.layout": "Layout",
@@ -522,7 +515,6 @@ export const DE_MESSAGES = {
   "command.undo": "Rückgängig (nur Fenster- und Panel-Änderungen)",
   "command.undoLabelled": "Rückgängig: {label}",
   "command.redo": "Wiederherstellen (nur Fenster- und Panel-Änderungen)",
-  "command.redoLabelled": "Wiederherstellen: {label}",
 
   // #3591: Gateway-Fehler auf den Desktop-Chat-Oberflächen (format-error.ts). Ein langsames Gateway
   // ist kein defektes Gateway, und keiner der Texte macht die Größe der Anfrage verantwortlich.
@@ -713,24 +705,7 @@ export const DE_MESSAGES = {
   // confirmTitle/confirmAccept/confirmDecline keys to the lazy `settings-i18n.ts` namespace
   // (replacing a window.confirm() call) rather than this shell catalog.
 
-  "chat.hero.title": "Was sollen wir bauen?",
-  "chat.hero.loadingWorkspace": "Lokaler Arbeitsbereich wird geladen…",
-  "chat.hero.placeholder": "Beschreibe eine Aufgabe, füge einen Link ein oder frag etwas…",
-  "chat.workLocally": "Lokal arbeiten",
-
-  "chat.composer.loading": "Lädt…",
-
-  "chat.model.title": "Modell",
-
-  "chat.model.noneConfiguredTitle":
-    "Derzeit ist kein dialogfähiges Modell verfügbar - prüfe den Gateway- und Modellstatus in den Einstellungen",
-
   "chat.voice": "Spracheingabe",
-  "chat.voice.interrupt": "Assistenz unterbrechen",
-  "chat.voice.interruptShort": "Unterbrechen",
-  "chat.voice.interruptAvailable": "Verfügbar, während Keiko spricht.",
-
-  "chat.error.load": "Chat konnte nicht geladen werden.",
 
   "chat.error.supportId": "Support-ID: {correlationId}",
 
@@ -760,21 +735,10 @@ export const DE_MESSAGES = {
   "chat.grounding.connectGitChangeFailed":
     "Keiko konnte diese Git-Änderung nicht verbinden. Prüfe, ob Repository und Branches noch verfügbar sind, und versuche es erneut.",
 
-  "memoria.memoryLabel": "Erinnerung",
-
-  "memoria.settings.enabled": "Für Chat aktiviert",
-  "memoria.settings.disabled": "Für Chat deaktiviert",
-  "memoria.settings.useInChat": "Im Chat verwenden",
-  "memoria.settings.useInChatHelp":
-    "Relevante Erinnerungen anhängen, wenn die nächste Anfrage gesendet wird.",
-  "memoria.settings.useInChatLabel": "MemoriaViva in Chat-Anfragen verwenden",
-
   "memoria.settings.mode.hydrateError":
     "Der Erinnerungsautonomiemodus konnte nicht geladen werden. Wartende Erinnerungen bleiben Vorschläge.",
   "memoria.settings.mode.persistError":
     "Der Erinnerungsautonomiemodus konnte nicht gespeichert werden. Der vorherige Modus bleibt aktiv.",
-
-  "attachment.notSupported": "Anhänge nicht unterstützt",
 
   "footer.status": "Arbeitsbereich-Status",
   "footer.version": "Keiko-Version {version}",
@@ -790,7 +754,6 @@ export const DE_MESSAGES = {
   "footer.focus": "Fokussieren",
   "footer.windowAction": "{action} {title}-Fenster{suffix}",
   "settings.title": "Einstellungen",
-  "settings.language.compactLabel": "Sprache",
   "updates.notice.loadFailed":
     "Der Update-Hinweis konnte nicht geladen werden. Öffne Updates zum Prüfen.",
   "updates.versionUnknown": "unbekannt",
@@ -798,15 +761,12 @@ export const DE_MESSAGES = {
   "updates.status.current": "Keiko ist aktuell",
   "updates.status.available": "Update verfügbar",
   "updates.status.critical": "Kritisches Update verfügbar",
-  "updates.status.degraded": "Update-Status eingeschränkt",
   "updates.status.unavailable": "Update-Status nicht verfügbar",
   "updates.status.releaseUnavailable": "Update-Prüfung nicht verfügbar",
   "updates.status.installing": "Update wird installiert",
   "updates.status.restart": "Neustart erforderlich",
   "updates.status.success": "Update installiert",
   "updates.status.failed": "Update fehlgeschlagen",
-
-  "updates.impact.required": "Erforderliche Aktion: {remediation}",
 
   "updates.remediation.none": "Keine Aktion erforderlich",
   "updates.remediation.restart": "Neustart erforderlich",
@@ -868,7 +828,6 @@ export const DE_MESSAGES = {
   "connection.connected": "verbunden",
   "connection.metadata": "Verbindung: {label}",
   "connection.root": "Wurzel: {value}",
-  "connection.scope": "Bereich: {value}",
   "connection.path": "Pfad: {value}",
   "connection.knowledge": "Wissen: {value}",
   "connection.confirmAria":
@@ -922,18 +881,6 @@ export const DE_MESSAGES = {
   "scope.connect.noSelectionAria": "Mit Chat verbinden (keine Auswahl)",
   "scope.connect.connecting": "Wird verbunden…",
 
-  "taskWorkspace.lifecycleState": "Lebenszyklusstatus",
-  "taskWorkspace.health": "Workspace-Zustand",
-  "taskWorkspace.dirty.uncommitted": "ungesichert",
-  "taskWorkspace.dirty.uncommittedTitle": "Der Worktree enthält uncommittete Änderungen",
-  "taskWorkspace.dirty.clean": "sauber",
-  "taskWorkspace.dirty.cleanTitle": "Der Worktree ist sauber",
-
-  "taskWorkspace.locked": "gesperrt: {reason}",
-  "taskWorkspace.lockedTitle": "Gehalten von {owner}",
-  "taskWorkspace.updatedAt": "Aktualisiert: {value}",
-  "taskWorkspace.recoveryHints": "Hinweise zur Wiederherstellung ({count})",
-  "taskWorkspace.operatorActionRequired": " (Aktion durch Operator erforderlich)",
   "taskWorkspace.marker.worktree-missing": "Worktree fehlt",
   "taskWorkspace.marker.gitdir-mismatch": "Git-Zeiger-Abweichung",
   "taskWorkspace.marker.pointer-stale": "Git-Zeiger fehlt",
@@ -944,41 +891,6 @@ export const DE_MESSAGES = {
   "taskWorkspace.marker.uncommitted-changes": "Uncommittete Änderungen",
   "taskWorkspace.marker.lock-stale": "Veraltete Sperre",
   "taskWorkspace.marker.path-escape": "Pfad verlässt verwalteten Bereich",
-
-  "taskWorkspace.noWorkspaceBound": "Kein Workspace gebunden",
-
-  "taskWorkspace.empty.title": "Kein aktiver Task Workspace",
-  "taskWorkspace.empty.openProject":
-    "Öffne zuerst ein Projekt, bevor du einen verwalteten Task Workspace erstellst.",
-  "taskWorkspace.empty.switchOrCreate":
-    "Wechsle zu einem vorhandenen Workspace oder erstelle einen für dieses Repository.",
-  "taskWorkspace.available": "Verfügbare Workspaces",
-
-  "taskWorkspace.create.title": "Workspace erstellen",
-  "taskWorkspace.create.taskId": "Task-ID",
-  "taskWorkspace.create.taskIdPlaceholder": "z. B. 446-binding",
-  "taskWorkspace.create.baseBranch": "Basis-Branch",
-  "taskWorkspace.create.baseBranchPlaceholder": "z. B. dev",
-  "taskWorkspace.create.submit": "Task Workspace erstellen",
-  "workspaceContext.trigger.aria": "Arbeitskontext: {name}",
-  "workspaceContext.trigger.choose": "Ordner auswählen",
-  "workspaceContext.status.none": "Kein Ordner oder Repository ausgewählt",
-  "workspaceContext.status.project": "Arbeitskontext: {name}",
-  "workspaceContext.folder.title": "Ordner oder Repository",
-  "workspaceContext.choose": "Ordner auswählen",
-  "workspaceContext.chooseDialogTitle": "Ordner oder Repository auswählen",
-  "workspaceContext.dialogBusy": "Ein anderer Dateidialog ist bereits geöffnet.",
-  "workspaceContext.dialogUnsupported":
-    "Der native Ordnerdialog ist nicht verfügbar. Gib den Pfad unten ein.",
-  "workspaceContext.selectionFailed":
-    "Der Ordner konnte nicht ausgewählt werden. Prüfe den Pfad und versuche es erneut.",
-  "workspaceContext.overrideClearFailed":
-    "Der aktive Task Workspace konnte nicht gelöst werden, daher wurde der Ordner nicht gewechselt. Prüfe den Task Workspace und versuche es erneut.",
-  "workspaceContext.supportId": "Support-ID: {correlationId}",
-  "workspaceContext.selecting": "Wird ausgewählt…",
-  "workspaceContext.manual.label": "Oder lokalen Pfad eingeben",
-  "workspaceContext.manual.placeholder": "/pfad/zum/ordner",
-  "workspaceContext.open": "Öffnen",
 
   // Graph-Health-Panel (#542): Ein begrenzter Scan darf niemals Fehlerfreiheit bescheinigen —
   // deshalb trennt der Text „fehlerfrei“ von „unvollständig – nicht aussagekräftig“, und jede
@@ -991,8 +903,6 @@ export const DE_MESSAGES = {
   // Begrenzte Impact-Analyse (#542): Ein fehlgeschlagener Walk muss das sagen, statt einen
   // Gedankenstrich und ein dauerhaftes „Loading…“ zu zeigen.
 
-  "relationships.impact.forward": "Abhängigkeiten vorwärts",
-  "relationships.impact.reverse": "Abhängigkeiten rückwärts",
   // Epic #2093 source-control copy is intentionally feature-local so the editor remains lazy.
   // Issue #2150: Workspace.tsx/WindowFrame.tsx changed but added no new
   // user-facing strings — check:ui-i18n flags any edit to a file that uses
@@ -1000,12 +910,6 @@ export const DE_MESSAGES = {
   // satisfy that fail-closed gate with no new keys.
 
   // Issue #2245 (Epic #2238) — Atlassian-Connector-Oberflächen (Einrichtung, Sync, Freigaben).
-
-  "atlassianConnectors.add.title": "Connector hinzufügen",
-
-  "atlassianConnectors.scope.title": "Bereich",
-
-  "atlassianConnectors.sync.title": "Sync",
 
   // The voice-dialogue composer motion update adds no user-facing copy; this
   // catalog touch records the required German-copy review for ChatWindow.tsx.
@@ -1047,12 +951,6 @@ export const DE_MESSAGES = {
     "Aktualisierung fehlgeschlagen; das vorherige Handbuch bleibt unverändert",
   // GovernedPullRequestCard's Description panel (preview -> approve -> apply, epic #3384 #3399).
 
-  "repositoryBranchSwitcher.setUpGit": "Git einrichten",
-  "repositoryBranchSwitcher.initializeDescription":
-    "Initialisiert das ausgewählte Projekt als lokales Git-Repository mit dem Startbranch main.",
-  "repositoryBranchSwitcher.cancel": "Abbrechen",
-  "repositoryBranchSwitcher.initializing": "Initialisieren…",
-  "repositoryBranchSwitcher.initializeRepository": "Repository initialisieren",
   "attachment.notice.readFailed":
     "„{name}“ konnte nicht gelesen werden — die Datei wird übersprungen. Deine Nachricht wird ohne sie gesendet.",
   "attachment.notice.budgetExhausted":

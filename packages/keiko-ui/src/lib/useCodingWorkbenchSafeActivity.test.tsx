@@ -1388,4 +1388,133 @@ describe("useCodingWorkbenchSafeActivity under origin stream capacity", () => {
     view.unmount();
     held.forEach((admission) => admission.release());
   });
+  it("gives its stream slot back when the run settles, keeps the feed and admits a later live run", async () => {
+    const held = Array.from({ length: 3 }, () => admitDirectBrowserStream(() => undefined));
+    const view = renderHook(
+      (props: { readonly runState: "running" | "succeeded" }) =>
+        useCodingWorkbenchSafeActivity({
+          runId: "run-1",
+          runState: props.runState,
+          runtimeEventSignal: 0,
+        }),
+      { initialProps: { runState: "running" } },
+    );
+    await advance(50);
+    expect(view.result.current.status).toBe("live");
+    const first = streamSnapshotsMock.mock.calls[0]?.[0] as CodingAppSessionStreamInput;
+    expect(first.signal?.aborted).toBe(false);
+    view.rerender({ runState: "succeeded" });
+    await advance(50);
+    expect(first.signal?.aborted).toBe(true);
+    expect(view.result.current.status).toBe("ended");
+    expect(view.result.current.feed?.runId).toBe("run-1");
+    expect(view.result.current.finalConfirmed).toBe(true);
+    // The slot is free again: a later run's live activity is admitted at once.
+    const later = vi.fn();
+    const laterAdmission = admitDirectBrowserStream(later, { replayRank: 1 });
+    await advance(0);
+    expect(later).toHaveBeenCalledOnce();
+    laterAdmission.release();
+    view.unmount();
+    held.forEach((admission) => admission.release());
+  });
+
+  it("releases a queued admission when the run settles and never opens its stream", async () => {
+    const held = Array.from({ length: 4 }, () => admitDirectBrowserStream(() => undefined));
+    await advance(0);
+    const view = renderHook(
+      (props: { readonly runState: "running" | "failed" }) =>
+        useCodingWorkbenchSafeActivity({
+          runId: "run-1",
+          runState: props.runState,
+          runtimeEventSignal: 0,
+        }),
+      { initialProps: { runState: "running" } },
+    );
+    await advance(60_000);
+    expect(view.result.current.connectionWaiting).toBe(true);
+    view.rerender({ runState: "failed" });
+    await advance(50);
+    expect(view.result.current.connectionWaiting).toBe(false);
+    expect(view.result.current.feed?.runId).toBe("run-1");
+    expect(view.result.current.finalConfirmed).toBe(true);
+    held[0]?.release();
+    await advance(5_000);
+    expect(streamSnapshotsMock).not.toHaveBeenCalled();
+    const probe = vi.fn();
+    const slot = admitDirectBrowserStream(probe);
+    await advance(0);
+    expect(probe).toHaveBeenCalledOnce();
+    slot.release();
+    view.unmount();
+    held.forEach((admission) => admission.release());
+  });
+
+  it("opens no stream for a run that is already terminal at mount", async () => {
+    const view = renderHook(() =>
+      useCodingWorkbenchSafeActivity({
+        runId: "run-1",
+        runState: "succeeded",
+        runtimeEventSignal: 0,
+      }),
+    );
+    await advance(50);
+    expect(streamSnapshotsMock).not.toHaveBeenCalled();
+    expect(view.result.current.finalConfirmed).toBe(true);
+    view.unmount();
+  });
+  it("opens its stream again when the same run leaves a terminal state", async () => {
+    const view = renderHook(
+      (props: { readonly runState: "running" | "succeeded" }) =>
+        useCodingWorkbenchSafeActivity({
+          runId: "run-1",
+          runState: props.runState,
+          runtimeEventSignal: 0,
+        }),
+      { initialProps: { runState: "running" } },
+    );
+    await advance(50);
+    view.rerender({ runState: "succeeded" });
+    await advance(50);
+    const first = streamSnapshotsMock.mock.calls[0]?.[0] as CodingAppSessionStreamInput;
+    expect(first.signal?.aborted).toBe(true);
+    view.rerender({ runState: "running" });
+    await advance(50);
+    expect(streamSnapshotsMock).toHaveBeenCalledTimes(2);
+    const second = streamSnapshotsMock.mock.calls[1]?.[0] as CodingAppSessionStreamInput;
+    expect(second.signal?.aborted).toBe(false);
+    expect(view.result.current.status).toBe("live");
+    view.unmount();
+  });
+
+  it("admits a later run's activity hook once four running views settle", async () => {
+    const views = Array.from({ length: 4 }, (_, index) =>
+      renderHook(
+        (props: { readonly runState: "running" | "succeeded" }) =>
+          useCodingWorkbenchSafeActivity({
+            runId: `run-${String(index)}`,
+            runState: props.runState,
+            runtimeEventSignal: 0,
+          }),
+        { initialProps: { runState: "running" } },
+      ),
+    );
+    await advance(50);
+    expect(streamSnapshotsMock).toHaveBeenCalledTimes(4);
+    const later = renderHook(() =>
+      useCodingWorkbenchSafeActivity({
+        runId: "run-later",
+        runState: "running",
+        runtimeEventSignal: 0,
+      }),
+    );
+    await advance(20_000);
+    expect(streamSnapshotsMock).toHaveBeenCalledTimes(4);
+    for (const view of views) view.rerender({ runState: "succeeded" });
+    await advance(5_000);
+    expect(streamSnapshotsMock).toHaveBeenCalledTimes(5);
+    expect(later.result.current.connectionWaiting).toBe(false);
+    later.unmount();
+    views.forEach((view) => view.unmount());
+  });
 });

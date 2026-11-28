@@ -3210,6 +3210,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "commandPalette.result.singular": "{count} command",
   "commandPalette.result.plural": "{count} commands",
   "browserWidget.error.unexpected": "Unexpected error.",
+  "browserWidget.error.streamUnavailable":
+    "Live events: no connection could be established. Keiko retries automatically; no events are shown until then.",
   "browserWidget.error.streamDisconnected":
     "Live browser events disconnected. Reopen the session to resume the feed.",
   "browserWidget.event.sessionOpened": "session opened",

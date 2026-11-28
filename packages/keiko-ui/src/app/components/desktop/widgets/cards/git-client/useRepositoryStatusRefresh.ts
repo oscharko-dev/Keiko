@@ -38,6 +38,10 @@ export const AMBIENT_BUSY_RETRY_MS = 500;
 // A probe that has not answered by then is a failed one (U-45): a read that never settles must not
 // hold the loop's single in-flight slot forever. A status read answers in well under a second.
 export const AMBIENT_PROBE_TIMEOUT_MS = 30_000;
+// The status carries no worktree-content identity, so an already modified file edited again keeps
+// an equal status. An unchanged ambient probe therefore re-reads only the selected diff (never the
+// commit evidence) at most this often, bounded by the probe cadence itself.
+export const AMBIENT_DIFF_REFRESH_MS = 30_000;
 // Triggers closer together than this share one refresh; a trailing one covers the later trigger.
 export const REFRESH_COALESCE_MS = 300;
 
@@ -250,6 +254,7 @@ class ProbeLoop {
   private disposed = false;
   private returnCheck = false;
   private running: AbortController | undefined;
+  private lastDiffRefreshAt = Date.now();
 
   constructor(
     private readonly coalescer: RefreshCoalescer,
@@ -291,7 +296,7 @@ class ProbeLoop {
     if (this.disposed) return;
     this.failureReported = false;
     if (!changed) {
-      if (fromReturn) this.ambientRef.current?.refreshDiff?.();
+      this.refreshDiffWhenDue(fromReturn);
       // A "no difference" answered while a read or mutation started meanwhile is not an answer:
       // check again once the window is quiet instead of backing off.
       if (this.ambientRef.current?.isBusy() === true) this.pending = true;
@@ -300,6 +305,13 @@ class ProbeLoop {
     }
     this.delay = AMBIENT_BASE_INTERVAL_MS;
     this.coalescer.trigger(true);
+  }
+
+  private refreshDiffWhenDue(fromReturn: boolean): void {
+    const now = Date.now();
+    if (!fromReturn && now - this.lastDiffRefreshAt < AMBIENT_DIFF_REFRESH_MS) return;
+    this.lastDiffRefreshAt = now;
+    this.ambientRef.current?.refreshDiff?.();
   }
 
   private fail(error: unknown, fromReturn: boolean): void {

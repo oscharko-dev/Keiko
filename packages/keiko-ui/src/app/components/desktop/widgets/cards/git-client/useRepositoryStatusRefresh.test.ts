@@ -14,6 +14,7 @@ vi.mock("@/lib/client-diagnostics", () => ({ reportClientDiagnostic }));
 import {
   AMBIENT_BASE_INTERVAL_MS,
   AMBIENT_BUSY_RETRY_MS,
+  AMBIENT_DIFF_REFRESH_MS,
   AMBIENT_FOCUS_DEBOUNCE_MS,
   AMBIENT_MAX_INTERVAL_MS,
   AMBIENT_PROBE_TIMEOUT_MS,
@@ -105,7 +106,7 @@ describe("useRepositoryStatusRefresh ambient refresh (U-35)", () => {
 
   // Review #4573 finding 10: a file that was already unstaged and changed again keeps its path,
   // status and counters, so the status comparison alone leaves its diff stale.
-  it("re-reads the shown diff when a focus or restore check finds the status unchanged, not on an interval", async (): Promise<void> => {
+  it("re-reads the shown diff when a focus or restore check finds the status unchanged, not on every probe", async (): Promise<void> => {
     const { refresh, refreshDiff, state, restore } = mount();
     await advance(AMBIENT_BASE_INTERVAL_MS);
     expect(refreshDiff).not.toHaveBeenCalled();
@@ -149,7 +150,29 @@ describe("useRepositoryStatusRefresh ambient refresh (U-35)", () => {
     expect(refresh).not.toHaveBeenCalled();
     await advance(AMBIENT_MAX_INTERVAL_MS * 2);
     expect(probe.mock.calls.length).toBeGreaterThan(2);
+    // Only the bounded ambient cadence adds diff reads, never one per probe.
+    expect(refreshDiff.mock.calls.length).toBeLessThanOrEqual(
+      1 + Math.ceil((AMBIENT_MAX_INTERVAL_MS * 2) / AMBIENT_DIFF_REFRESH_MS),
+    );
+  });
+
+  // Review #4573 (PRRT_kwDOSqilAM69DLrg): the status has no worktree-content identity, so a second
+  // external edit of an already modified selected file leaves every probe equal; with the window
+  // visible and no focus, visibility or restore event, the diff must still converge.
+  it("re-reads only the selected diff at a bounded cadence while the status stays unchanged", async (): Promise<void> => {
+    const { refresh, refreshDiff } = mount();
+    await advance(AMBIENT_DIFF_REFRESH_MS - 1);
+    expect(refreshDiff).toHaveBeenCalledTimes(0);
+    // The probe at 30 s is the first one due.
+    await advance(1);
     expect(refreshDiff).toHaveBeenCalledTimes(1);
+    // Backed-off probes arrive at 70 s; nothing earlier adds a read.
+    await advance(AMBIENT_DIFF_REFRESH_MS - 1);
+    expect(refreshDiff).toHaveBeenCalledTimes(1);
+    await advance(AMBIENT_DIFF_REFRESH_MS);
+    expect(refreshDiff).toHaveBeenCalledTimes(2);
+    // The commit evidence is never invalidated by an unchanged repository.
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("checks when the document becomes visible and not when it becomes hidden", async (): Promise<void> => {

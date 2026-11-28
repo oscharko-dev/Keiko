@@ -235,6 +235,25 @@ describe("useSSE", () => {
     resetBrowserStreamCapacityForTests();
   });
 
+  // #4573 audit: a failure while the source is wired must not leave a half-built source open
+  // while the capacity owner gives the slot back and retries.
+  it("closes a half-built run stream when wiring it throws", async () => {
+    vi.useFakeTimers();
+    resetBrowserStreamCapacityForTests();
+    class ThrowingEventSource extends FakeEventSource {
+      override addEventListener(): void {
+        throw new Error("cannot wire");
+      }
+    }
+    vi.stubGlobal("EventSource", ThrowingEventSource);
+    const view = renderHook(() => useSSE("run 1"));
+    const first = FakeEventSource.instances[0];
+    expect(first).toBeDefined();
+    expect(first?.close).toHaveBeenCalled();
+    view.unmount();
+    resetBrowserStreamCapacityForTests();
+  });
+
   it("does not open an EventSource when no run id is selected", () => {
     vi.stubGlobal("EventSource", FakeEventSource);
 

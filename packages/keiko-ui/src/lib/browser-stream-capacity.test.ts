@@ -924,3 +924,153 @@ describe("one waiter takes one slot", () => {
     [low, mid, waiter, ...fillers].forEach((admission) => admission.release());
   });
 });
+
+// #4573: a consumer whose open throws (a connection that cannot be created) must not stay counted
+// as admitted with no connection, nor lose the failure.
+describe("an admission whose callback throws", () => {
+  it("gives the slot back, tells the consumer, reports it and retries (immediate grant)", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("navigator", { locks: createOriginLocksFixture() });
+    const writer = vi.fn();
+    setClientDiagnosticWriter(writer);
+    const onAdmitFailed = vi.fn();
+    const onAdmitted = vi
+      .fn<() => void>()
+      .mockImplementationOnce(() => {
+        throw new Error("cannot open");
+      })
+      .mockImplementation(() => undefined);
+    const budgetBefore = sharedStreamConnectionBudget();
+    const admission = admitDirectBrowserStream(onAdmitted, { onAdmitFailed });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onAdmitted).toHaveBeenCalledOnce();
+    expect(onAdmitFailed).toHaveBeenCalledOnce();
+    expect(admission.active).toBe(true);
+    const failure = writer.mock.calls.find(([message]) =>
+      String(message).includes("could not open after admission"),
+    );
+    expect(failure?.[1]).toMatchObject({ errorKind: "open-failed" });
+    expect(JSON.stringify(writer.mock.calls)).not.toContain("cannot open");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(onAdmitted).toHaveBeenCalledTimes(2);
+    expect(onAdmitFailed).toHaveBeenCalledOnce();
+    admission.release();
+    expect(sharedStreamConnectionBudget()).toBe(budgetBefore);
+  });
+
+  it("frees the slot for a queued waiter when the holder's callback throws", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("navigator", { locks: createOriginLocksFixture() });
+    const held = Array.from({ length: 3 }, () => admitDirectBrowserStream(() => undefined));
+    const failing = admitDirectBrowserStream(
+      () => {
+        throw new Error("cannot open");
+      },
+      { priority: "background" },
+    );
+    const waiterAdmitted = vi.fn();
+    const waiter = admitDirectBrowserStream(waiterAdmitted);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(waiterAdmitted).toHaveBeenCalledOnce();
+    [...held, failing, waiter].forEach((admission) => admission.release());
+  });
+
+  it("contains a throwing failure callback and a throw without Web Locks", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("navigator", {});
+    const admission = admitDirectBrowserStream(
+      () => {
+        throw new Error("cannot open");
+      },
+      {
+        onAdmitFailed: () => {
+          throw new Error("callback broke");
+        },
+      },
+    );
+    expect(admission.active).toBe(true);
+    // The failed open is not counted as admitted: all four ceiling slots stay available.
+    const admitted = vi.fn();
+    const others = Array.from({ length: 4 }, () => admitDirectBrowserStream(admitted));
+    expect(admitted).toHaveBeenCalledTimes(4);
+    [admission, ...others].forEach((each) => each.release());
+  });
+});
+
+// #4573 audit: an open that keeps failing backs off like any failed request, reports once per
+// episode, and a successful open ends the episode.
+describe("an admission whose callback keeps throwing", () => {
+  it("backs off 1, 2, 4, 8, 16, 30, 30 seconds and reports one diagnostic per episode", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("navigator", {});
+    const writer = vi.fn();
+    setClientDiagnosticWriter(writer);
+    const calls: number[] = [];
+    let failing = true;
+    const admission = admitDirectBrowserStream(() => {
+      calls.push(Date.now());
+      if (failing) throw new Error("cannot open");
+    });
+    for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]) {
+      const before = calls.length;
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(calls).toHaveLength(before);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(calls).toHaveLength(before + 1);
+    }
+    const gaps = calls.slice(1).map((time, index) => time - (calls[index] ?? 0));
+    expect(gaps).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
+    const failures = (): number =>
+      writer.mock.calls.filter(([message]) => String(message).includes("could not open")).length;
+    expect(failures()).toBe(1);
+    failing = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(calls).toHaveLength(9);
+    expect(failures()).toBe(1);
+    admission.release();
+  });
+
+  it("starts the next failure episode at one second again after a successful open", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("navigator", {});
+    const writer = vi.fn();
+    setClientDiagnosticWriter(writer);
+    const plan = [true, true, false];
+    let calls = 0;
+    const admission = admitDirectBrowserStream(() => {
+      const fail = plan[calls] ?? false;
+      calls += 1;
+      if (fail) throw new Error("cannot open");
+    }, {});
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(calls).toBe(3);
+    admission.release();
+    expect(
+      writer.mock.calls.filter(([message]) => String(message).includes("could not open")),
+    ).toHaveLength(1);
+  });
+
+  it("releases and retries a callback that throws after a queued lock grant", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("navigator", { locks: createOriginLocksFixture() });
+    const held = Array.from({ length: 4 }, () => admitDirectBrowserStream(() => undefined));
+    await vi.advanceTimersByTimeAsync(0);
+    const onAdmitFailed = vi.fn();
+    const onAdmitted = vi
+      .fn<() => void>()
+      .mockImplementationOnce(() => {
+        throw new Error("cannot open");
+      })
+      .mockImplementation(() => undefined);
+    const queued = admitDirectBrowserStream(onAdmitted, { onAdmitFailed });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onAdmitted).not.toHaveBeenCalled();
+    held[0]?.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onAdmitted).toHaveBeenCalledOnce();
+    expect(onAdmitFailed).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(onAdmitted).toHaveBeenCalledTimes(2);
+    [...held, queued].forEach((admission) => admission.release());
+  });
+});

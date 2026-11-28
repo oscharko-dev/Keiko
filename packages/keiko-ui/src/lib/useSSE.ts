@@ -288,26 +288,39 @@ function connectSharedEventSource(): void {
     });
     return;
   }
-  sharedEventSource = createSameOriginApiEventSource(runEventsUrl());
-  if (sharedEventSource === null) {
+  const source = createSameOriginApiEventSource(runEventsUrl());
+  if (source === null) {
     // The slot is stored only after a synchronous admission returns, so release it afterwards.
     queueMicrotask(closeSharedEventSource);
     return;
   }
+  sharedEventSource = source;
+  try {
+    wireSharedEventSource(source);
+  } catch (error) {
+    // The slot goes back through the capacity owner's failure path: a half-built source must not
+    // stay open without one.
+    source.close();
+    sharedEventSource = null;
+    sharedEventSourceLive = false;
+    throw error;
+  }
+}
 
-  sharedEventSource.onopen = () => {
+function wireSharedEventSource(source: EventSource): void {
+  source.onopen = () => {
     endFailureStreak();
     sharedEventSourceLive = true;
     notifyAll("live", null);
   };
 
-  sharedEventSource.addEventListener("ready", () => {
+  source.addEventListener("ready", () => {
     endFailureStreak();
     sharedEventSourceLive = true;
     notifyAll("live", null);
   });
 
-  sharedEventSource.onerror = () => {
+  source.onerror = () => {
     failureStreakCorrelationId ??= newClientCorrelationId();
     reportClientDiagnostic(sseStreamErrorDiagnostic("run-events", sharedEventSource?.readyState), {
       correlationId: failureStreakCorrelationId,
@@ -318,7 +331,7 @@ function connectSharedEventSource(): void {
     scheduleReconnect();
   };
 
-  sharedEventSource.onmessage = (ev: MessageEvent): void => {
+  source.onmessage = (ev: MessageEvent): void => {
     let parsed: HarnessEvent;
     try {
       parsed = JSON.parse(ev.data as string) as HarnessEvent;
