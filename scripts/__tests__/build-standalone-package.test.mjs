@@ -60,6 +60,17 @@ function entriesByName(archivePath) {
 }
 
 describe("a standalone package", () => {
+  it.each(["README.txt", "LIESMICH.txt"])(
+    "ships the public Smart App Control runbook URL in %s",
+    (name) => {
+      const { result } = build("windows-x64");
+      const built = entriesByName(result.outputPath);
+      expect(built.get(`Keiko/${name}`)).toContain(
+        "https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md#smart-app-control",
+      );
+    },
+  );
+
   it.each(Object.keys(STANDALONE_TARGETS))("carries the %s payload unchanged", (target) => {
     const { archive, result } = build(target);
     const built = entriesByName(result.outputPath);

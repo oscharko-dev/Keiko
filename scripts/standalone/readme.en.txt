@@ -50,6 +50,7 @@ If Keiko does not start
   App Control is on": the enabled policy can block an untrusted program file.
   This state alone does not prove the cause of this start failure. Ask your
   administrator to check the Windows block evidence and the troubleshooting guide.
+  Guide: https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md#smart-app-control
   Smart App Control has no per-file "Run anyway" exception.
 - The window says that Keiko could not start: read the message in the window,
   then start Keiko again. If it stays, tell your administrator what it says.
