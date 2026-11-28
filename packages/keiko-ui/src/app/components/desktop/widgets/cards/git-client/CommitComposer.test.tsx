@@ -17,6 +17,7 @@ import {
   useCommitDraftController,
 } from "./CommitComposer";
 import type { ReactNode } from "react";
+import { formatCommitDraftRevision } from "./commitDraftRevision";
 
 type CommitComposerFixtureProps = Omit<
   Parameters<typeof RepositoryCommitComposer>[0],
@@ -494,6 +495,78 @@ describe("CommitComposer — preview and outcomes", () => {
     },
   );
 
+  it("does not report changed staging for a draft aborted by a repository switch", async () => {
+    const user = userEvent.setup();
+    const props = {
+      projectId: "/repos/alpha",
+      stagedFileCount: 1,
+      busy: false,
+      outcome: null,
+      error: null,
+      preview: null,
+      previewDraft: null,
+      previewError: null,
+      onPreview: vi.fn(),
+      onGenerateDraft: (): Promise<string> => new Promise(() => undefined),
+      onCommit: vi.fn(),
+    } as const;
+    const revision = (repository: string, signature: string): string =>
+      formatCommitDraftRevision(repository, 0, 0, signature);
+    const view = render(
+      <CommitComposer
+        {...props}
+        previewRevision={1}
+        draftRevision={revision("/repos/alpha", "a")}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Generate with Keiko" }));
+
+    view.rerender(
+      <CommitComposer
+        {...props}
+        previewRevision={1}
+        draftRevision={revision("/repos/alpha", "b")}
+      />,
+    );
+    expect(screen.getByText(/The staged changes changed/u)).toBeInTheDocument();
+
+    view.rerender(
+      <CommitComposer
+        {...props}
+        previewRevision={1}
+        draftRevision={revision("/repos/beta", "b")}
+      />,
+    );
+    expect(screen.queryByText(/The staged changes changed/u)).not.toBeInTheDocument();
+  });
+
+  it("reports nothing when a draft aborted by a repository switch returns to its repository", async () => {
+    const user = userEvent.setup();
+    const props = {
+      projectId: "/repos/alpha",
+      stagedFileCount: 1,
+      busy: false,
+      outcome: null,
+      error: null,
+      preview: null,
+      previewDraft: null,
+      previewError: null,
+      onPreview: vi.fn(),
+      onGenerateDraft: (): Promise<string> => new Promise(() => undefined),
+      onCommit: vi.fn(),
+    } as const;
+    const alpha = formatCommitDraftRevision("/repos/alpha", 0, 0, "a");
+    const view = render(<CommitComposer {...props} previewRevision={1} draftRevision={alpha} />);
+    await user.click(screen.getByRole("button", { name: "Generate with Keiko" }));
+
+    const beta = formatCommitDraftRevision("/repos/beta", 0, 0, "a");
+    view.rerender(<CommitComposer {...props} previewRevision={1} draftRevision={beta} />);
+    view.rerender(<CommitComposer {...props} previewRevision={1} draftRevision={alpha} />);
+
+    expect(screen.queryByText(/The staged changes changed/u)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate with Keiko" })).toBeEnabled();
+  });
+
   // The applied draft's stored representation must be canonical: a generated message with CRLF
   // or trailing whitespace, once split and applied, has to compare equal to
   // `composeCommitMessage(summary, body)` when the preview revision changes — otherwise
@@ -531,19 +604,19 @@ describe("CommitComposer — preview and outcomes", () => {
     );
   });
 
-  it("surfaces a Keiko draft generation failure without fabricating a fallback message", async () => {
+  it("shows a localized generic failure and never a raw error message", async () => {
     const user = userEvent.setup();
     renderComposer({
       onGenerateDraft: vi.fn(async () => {
-        throw new Error("No compatible model is available for commit draft generation.");
+        throw new Error("provider said: Modell nicht verfügbar");
       }),
     });
 
     await user.click(screen.getByRole("button", { name: "Generate with Keiko" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "No compatible model is available for commit draft generation.",
-    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Keiko could not generate a commit draft.");
+    expect(alert).not.toHaveTextContent("provider said");
     expect(screen.getByLabelText("Summary")).toHaveValue("");
     expect(screen.getByLabelText("Description")).toHaveValue("");
   });
@@ -597,16 +670,15 @@ describe("CommitComposer — preview and outcomes", () => {
     expect(alert).not.toHaveTextContent("did not pass validation");
   });
 
-  // GIT_DELIVERY_COMMIT_DRAFT_INVALID_OUTPUT keeps surfacing the server's own safe message
-  // unchanged — only the two new codes above get bespoke UI text.
+  // A code without bespoke UI text keeps surfacing the server's own safe message unchanged.
   it("keeps relaying the server's own message for a code without bespoke UI text", async () => {
     const user = userEvent.setup();
     renderComposer({
       onGenerateDraft: vi.fn(async () => {
         throw new ApiError(
-          "GIT_DELIVERY_COMMIT_DRAFT_INVALID_OUTPUT",
-          "Keiko generated a commit draft that did not pass validation.",
-          502,
+          "GIT_DELIVERY_COMMIT_UNKNOWN_PROJECT",
+          "The requested project is not a known workspace.",
+          404,
         );
       }),
     });
@@ -614,8 +686,32 @@ describe("CommitComposer — preview and outcomes", () => {
     await user.click(screen.getByRole("button", { name: "Generate with Keiko" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Keiko generated a commit draft that did not pass validation.",
+      "The requested project is not a known workspace.",
     );
+  });
+
+  // Every draft refusal a person can act on is localized; the server's English sentence is a
+  // deliberate mismatch here so a relayed message would show.
+  it.each([
+    ["GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED", /A staged file is protected/u],
+    ["GIT_DELIVERY_COMMIT_DRAFT_NO_CHANGES", /Stage one or more changes/u],
+    ["GIT_DELIVERY_COMMIT_DRAFT_MODEL_UNAVAILABLE", /Settings > Models/u],
+    ["GIT_DELIVERY_COMMIT_DRAFT_CONTEXT_TOO_LARGE", /context window/u],
+    ["GIT_DELIVERY_COMMIT_DRAFT_INVALID_OUTPUT", /did not pass validation/u],
+    ["GIT_DELIVERY_COMMIT_DRAFT_FAILED", /could not generate a commit draft/u],
+  ] as const)("localizes the %s draft refusal", async (code, text) => {
+    const user = userEvent.setup();
+    renderComposer({
+      onGenerateDraft: vi.fn(async () => {
+        throw new ApiError(code, "server-safe-message-placeholder", 403);
+      }),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Generate with Keiko" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(text);
+    expect(alert).not.toHaveTextContent("server-safe-message-placeholder");
   });
 
   it("renders the commit mutation outcome", () => {

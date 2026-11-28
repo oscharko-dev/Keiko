@@ -3584,6 +3584,19 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Keiko liest den ausgewählten staged Diff erst, wenn Sie diesen Button klicken.",
   "commitComposer.draft.unavailable":
     "Diese Repository-Richtlinie benötigt Angaben, die Keiko nicht sicher entwerfen kann.",
+  "commitComposer.error.draftFailed": "Keiko konnte keinen Commit-Entwurf erzeugen.",
+  "commitComposer.error.draftPathDenied":
+    "Eine vorgemerkte Datei ist geschützt, deshalb sendet Keiko keine der vorgemerkten Änderungen an ein Modell. Entfernen Sie die geschützte Datei aus den vorgemerkten Änderungen oder schreiben Sie die Nachricht selbst.",
+  "commitComposer.error.draftNoChanges":
+    "Merken Sie mindestens eine Änderung vor, bevor Keiko eine Commit-Nachricht entwerfen soll.",
+  "commitComposer.error.draftModelUnavailable":
+    "Für einen Commit-Entwurf ist kein passendes Modell verfügbar. Aktivieren Sie ein Modell unter Einstellungen > Modelle oder schreiben Sie die Nachricht selbst.",
+  "commitComposer.error.draftContextTooLarge":
+    "Die ausgewählten Änderungen sind zu groß für das Kontextfenster dieses Modells. Wählen Sie ein Modell mit größerem Kontextfenster oder merken Sie weniger Änderungen vor.",
+  "commitComposer.error.draftInvalidOutput":
+    "Der Entwurf von Keiko hat die Prüfung nicht bestanden. Versuchen Sie es erneut oder schreiben Sie die Nachricht selbst.",
+  "commitComposer.error.draftAuthorityRevoked":
+    "Keiko hat keinen Zugriff mehr auf diesen Arbeitsbereich, deshalb wurde kein Entwurf erzeugt.",
   "commitComposer.error.draftTimedOut":
     "Das Gateway hat nicht rechtzeitig geantwortet; der Entwurf wurde nicht erstellt. Versuchen Sie es erneut oder schreiben Sie die Nachricht selbst.",
   "commitComposer.error.draftOutputExhausted":

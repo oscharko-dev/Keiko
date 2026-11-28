@@ -23,6 +23,7 @@ import {
   type OptionalWidgetTranslate,
 } from "@/lib/optional-widget-i18n";
 import { Icons } from "../../../Icons";
+import { repositoryOfCommitDraftRevision } from "./commitDraftRevision";
 import type { GitMutationOutcome } from "./git-client-seam";
 import { CodeList, MutationOutcome, StatusPill } from "./git-client-ui";
 import {
@@ -1086,15 +1087,24 @@ const DRAFT_ERROR_MESSAGE_KEYS: Readonly<Partial<Record<string, OptionalWidgetMe
   GIT_DELIVERY_COMMIT_DRAFT_OUTPUT_EXHAUSTED: "commitComposer.error.draftOutputExhausted",
   GIT_DELIVERY_COMMIT_DRAFT_REPOSITORY_ROOT_REQUIRED: "commitComposer.error.draftRepositoryRoot",
   GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE: "commitComposer.error.draftWorktreeUnavailable",
+  GIT_DELIVERY_COMMIT_WORKSPACE_AUTHORITY_REVOKED: "commitComposer.error.draftAuthorityRevoked",
+  GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED: "commitComposer.error.draftPathDenied",
+  GIT_DELIVERY_COMMIT_DRAFT_NO_CHANGES: "commitComposer.error.draftNoChanges",
+  GIT_DELIVERY_COMMIT_DRAFT_MODEL_UNAVAILABLE: "commitComposer.error.draftModelUnavailable",
+  GIT_DELIVERY_COMMIT_DRAFT_CONTEXT_TOO_LARGE: "commitComposer.error.draftContextTooLarge",
+  GIT_DELIVERY_COMMIT_DRAFT_INVALID_OUTPUT: "commitComposer.error.draftInvalidOutput",
+  GIT_DELIVERY_COMMIT_DRAFT_FAILED: "commitComposer.error.draftFailed",
 };
 
 function draftGenerationErrorText(error: unknown, t: OptionalWidgetTranslate): string {
   if (error instanceof ApiError) {
     const key = DRAFT_ERROR_MESSAGE_KEYS[error.code];
     if (key !== undefined) return t(key);
+    // The server's own message for a code without bespoke text is a fixed, body-free sentence.
+    if (error.message.trim() !== "") return error.message;
   }
-  if (error instanceof Error && error.message.trim() !== "") return error.message;
-  return "Keiko could not generate a commit draft.";
+  // Any other error carries arbitrary text (a provider or runtime message): never relay it.
+  return t("commitComposer.error.draftFailed");
 }
 
 function clearStaleAppliedDraft(
@@ -1253,8 +1263,15 @@ function draftGenerationFeedback(
   const idle = { busy: false, error: null, notice: null, announcement: null };
   if (state === null) return idle;
   if (state.kind === "pending") {
-    const busy = state.revision === revision && !state.signal.aborted;
-    return { ...idle, busy, notice: busy ? null : t("commitComposer.draft.stagedChanged") };
+    // A pending draft of another repository was aborted by the switch; the new repository has
+    // nothing to say about it, not even after a switch back to it. Only a same-repository
+    // revision change reports changed staging.
+    const sameRepository =
+      repositoryOfCommitDraftRevision(state.revision) === repositoryOfCommitDraftRevision(revision);
+    if (!sameRepository) return idle;
+    if (state.revision !== revision)
+      return { ...idle, notice: t("commitComposer.draft.stagedChanged") };
+    return state.signal.aborted ? idle : { ...idle, busy: true };
   }
   if (state.revision !== revision) return idle;
   switch (state.kind) {

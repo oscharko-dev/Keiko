@@ -46,7 +46,6 @@ import {
   type GitCommitSigningReadFailureReport,
   type GitReadSession,
   readGitRemoteAliases,
-  readGitStagedDiff,
   readGitWorktreeSnapshot,
   readStagedConflictMarkerFileCount,
   readStagedPaths,
@@ -409,7 +408,11 @@ export interface GitDeliveryExecutionSeams {
     ((workspace: WorkspaceInfo) => Promise<GitWorktreeSnapshot>) | undefined;
   readonly stagedPathsReader?:
     ((workspace: WorkspaceInfo) => Promise<readonly string[]>) | undefined;
-  readonly stagedDiffReader?: ((workspace: WorkspaceInfo) => Promise<string>) | undefined;
+  // The single atomic reader a commit draft uses (paths and patch from one `git diff --cached`),
+  // so a test injects the production shape and production has exactly one read path.
+  readonly stagedDraftReader?:
+    | ((workspace: WorkspaceInfo) => Promise<Awaited<ReturnType<typeof readGitStagedDraft>>>)
+    | undefined;
   // Injectable seam for the staged-conflict-marker guard (see readStagedConflictMarkerFileCountFor).
   readonly conflictMarkerReader?: ((workspace: WorkspaceInfo) => Promise<number>) | undefined;
   readonly branchProtectionReader?: GitDeliveryBranchProtectionReader | undefined;
@@ -879,12 +882,8 @@ export async function readCommitDraftSnapshotFor(
     signal: run.signal,
     onTerminated: gitDeliveryTerminationHandler(seams, run.correlationId),
   };
-  if (seams.stagedPathsReader === undefined && seams.stagedDiffReader === undefined)
-    return readGitStagedDraft(readDeps);
-  const paths = await readStagedPathsFor(workspace, seams, now, run.correlationId);
-  if (run.signal.aborted || paths.length === 0) return { paths, patch: "" };
-  const patch = await (seams.stagedDiffReader?.(workspace) ?? readGitStagedDiff(readDeps));
-  return { paths, patch };
+  if (seams.stagedDraftReader !== undefined) return seams.stagedDraftReader(workspace);
+  return readGitStagedDraft(readDeps);
 }
 
 // Counts staged files that still contain an unresolved merge-conflict marker (`git diff --cached

@@ -8,7 +8,7 @@ import * as commitDraftQuality from "./commitDraftQuality.js";
 //   * AC5 — commit execution cannot bypass the kernel: a policy/preflight block executes nothing.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
@@ -49,7 +49,7 @@ import {
 } from "@oscharko-dev/keiko-activity-log";
 import { analyzeLogText } from "@oscharko-dev/keiko-activity-log/reader";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
-import type { RouteContext } from "../routes.js";
+import type { RouteContext, RouteResult } from "../routes.js";
 import type {
   GatewayCallRequest,
   GatewayConfig,
@@ -372,10 +372,12 @@ function ctxFor(path: string, body: unknown): RouteContext {
   };
 }
 
+const DEFAULT_STAGED_PATHS: readonly string[] = ["packages/keiko-ui/a.ts", "docs/b.md"];
+
 function seams(overrides: Partial<GitDeliveryExecutionSeams> = {}): GitDeliveryExecutionSeams {
   return {
     snapshotReader: () => Promise.resolve(SNAPSHOT),
-    stagedPathsReader: () => Promise.resolve(["packages/keiko-ui/a.ts", "docs/b.md"]),
+    stagedPathsReader: () => Promise.resolve(DEFAULT_STAGED_PATHS),
     conflictMarkerReader: () => Promise.resolve(0),
     branchProtectionReader: () => Promise.resolve({ outcome: "unprotected" }),
     now: () => 1_700_000_000_000,
@@ -799,9 +801,12 @@ describe("commit draft — explicit model-backed generation", () => {
         });
         const handler = createHandleCommitDraft({
           execution: seams({
-            stagedDiffReader: () => {
+            stagedDraftReader: () => {
               if (phase === "snapshot") revoked = true;
-              return Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change");
+              return Promise.resolve({
+                paths: DEFAULT_STAGED_PATHS,
+                patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+              });
             },
           }),
           activityLog: { write: (event) => events.push(event) },
@@ -822,11 +827,16 @@ describe("commit draft — explicit model-backed generation", () => {
             modelPortFactory: () => draftModelPort(model),
           }),
         );
-        expect(res.status).toBe(409);
+        expect(res.status).toBe(403);
+        expect(res.body).toMatchObject({
+          error: { code: "GIT_DELIVERY_COMMIT_WORKSPACE_AUTHORITY_REVOKED" },
+        });
         expect(model).toHaveBeenCalledTimes(phase === "snapshot" ? 0 : 1);
-        expect(events).toContainEqual(
-          expect.objectContaining({ op: "workspace.root.denied", correlationId }),
-        );
+        expect(
+          events.filter(
+            (e) => e.op === "workspace.root.denied" && e.correlationId === correlationId,
+          ),
+        ).toHaveLength(1);
       } finally {
         fixture.cleanup();
       }
@@ -845,7 +855,9 @@ describe("commit draft — explicit model-backed generation", () => {
     ].join("\n");
     const subject = "style: remove blank lines and trailing whitespace";
     const handler = createHandleCommitDraft({
-      execution: seams({ stagedDiffReader: () => Promise.resolve(patch) }),
+      execution: seams({
+        stagedDraftReader: () => Promise.resolve({ paths: DEFAULT_STAGED_PATHS, patch: patch }),
+      }),
     });
     const res = await handler(
       ctxFor(DRAFT, { schemaVersion: "1", projectId }),
@@ -859,6 +871,47 @@ describe("commit draft — explicit model-backed generation", () => {
     expect((res.body as GitDeliveryCommitDraftBody).suggestedMessage.startsWith(subject)).toBe(
       true,
     );
+  });
+
+  it("names a protected staged file instead of a worktree failure and sends it to no model", async () => {
+    execFileSync("git", ["init", "-q"], { cwd: projectId });
+    writeFileSync(join(projectId, ".env"), "PROTECTED=fixture\n");
+    writeFileSync(join(projectId, "a.ts"), "export const a = 1;\n");
+    execFileSync("git", ["add", ".env", "a.ts"], { cwd: projectId });
+    const events: ServerLogEvent[] = [];
+    const diagnostics: ServerDiagnosticRecord[] = [];
+    const modelPortFactory = vi.fn<UiHandlerDeps["modelPortFactory"]>();
+    const handler = createHandleCommitDraft({
+      activityLog: { write: (event) => events.push(event) },
+    });
+    const result = await handler(
+      {
+        ...ctxFor(DRAFT, { schemaVersion: "1", projectId }),
+        correlationId: "git-commit-draft-protected-path",
+      },
+      deps({
+        modelPortFactory,
+        diagnostics: {
+          record: (record): void => {
+            diagnostics.push(record);
+          },
+        },
+      }),
+    );
+    const failureCode = "GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED";
+    expect(result.status).toBe(403);
+    expect(result.body).toMatchObject({ error: { code: failureCode } });
+    expect(modelPortFactory).not.toHaveBeenCalled();
+    expect(diagnostics).toEqual([]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        op: "git.commit.draft.completed",
+        correlationId: "git-commit-draft-protected-path",
+        errorKind: "permission-denied",
+        extra: expect.objectContaining({ failureCode }) as unknown,
+      }),
+    );
+    expect(JSON.stringify(events)).not.toContain(".env");
   });
 
   it("explains that a nested project must reopen the repository root before drafting", async () => {
@@ -897,7 +950,11 @@ describe("commit draft — explicit model-backed generation", () => {
     const events: ServerLogEvent[] = [];
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+          }),
       }),
       activityLog: { write: (event) => events.push(event) },
     });
@@ -932,6 +989,79 @@ describe("commit draft — explicit model-backed generation", () => {
     );
   });
 
+  it("remembers a missing response schema per configuration and sends no repair text for it", async () => {
+    const calls: GatewayCallRequest[] = [];
+    let patch = "diff --git a/src/a.ts b/src/a.ts\n+first";
+    const handler = createHandleCommitDraft({
+      execution: seams({
+        stagedDraftReader: () => Promise.resolve({ paths: DEFAULT_STAGED_PATHS, patch }),
+      }),
+    });
+    const dependencies = deps({
+      config: DRAFT_GATEWAY_CONFIG,
+      modelPortFactory: () =>
+        draftModelPort((request) => {
+          calls.push(request);
+          if (request.responseFormat !== undefined) throw new ProviderError("Unavailable", 501);
+          return {
+            ...draftResponse({ subject: "fix: repair review", body: "Handle empty results." }),
+            structuredOutput: null,
+          };
+        }),
+    });
+    const ask = (): Promise<RouteResult> =>
+      handler(ctxFor(DRAFT, { schemaVersion: "1", projectId }), dependencies);
+
+    expect((await ask()).status).toBe(200);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.messages[0]?.content).not.toContain("previous answer was unusable");
+
+    patch = "diff --git a/src/a.ts b/src/a.ts\n+second";
+    expect((await ask()).status).toBe(200);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.responseFormat).toBeUndefined();
+  });
+
+  it("accepts a blank-line style subject the repair attempt repeats instead of failing the draft", async () => {
+    const patch = [
+      "diff --git a/src/review.ts b/src/review.ts",
+      "--- a/src/review.ts",
+      "+++ b/src/review.ts",
+      "@@ -1,3 +1,2 @@",
+      " function review(result) {",
+      "-",
+      "-  return result.document;",
+      "+  return result.ready ? result.document : null;",
+    ].join("\n");
+    const events: ServerLogEvent[] = [];
+    const handler = createHandleCommitDraft({
+      execution: seams({
+        stagedDraftReader: () => Promise.resolve({ paths: ["src/review.ts"], patch }),
+      }),
+      activityLog: { write: (event) => events.push(event) },
+    });
+    const res = await handler(
+      ctxFor(DRAFT, { schemaVersion: "1", projectId }),
+      deps({
+        config: DRAFT_GATEWAY_CONFIG,
+        modelPortFactory: () =>
+          draftModelPort(() =>
+            draftResponse({
+              subject: "style: remove redundant blank lines in review route",
+              body: "- Remove blank lines in the review route.",
+            }),
+          ),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        op: "git.commit.draft.completed",
+        extra: expect.objectContaining({ blankLineDraftRejected: true }) as unknown,
+      }),
+    );
+  });
+
   it("repairs a blank-line-only subject when the staged patch changes behavior", async () => {
     const patch = [
       "diff --git a/src/review.ts b/src/review.ts",
@@ -947,8 +1077,7 @@ describe("commit draft — explicit model-backed generation", () => {
     const events: ServerLogEvent[] = [];
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedPathsReader: () => Promise.resolve(["src/review.ts"]),
-        stagedDiffReader: () => Promise.resolve(patch),
+        stagedDraftReader: () => Promise.resolve({ paths: ["src/review.ts"], patch }),
       }),
       activityLog: { write: (event) => events.push(event) },
     });
@@ -1000,12 +1129,14 @@ describe("commit draft — explicit model-backed generation", () => {
     let seenRequest: GatewayCallRequest | undefined;
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedPathsReader: () =>
-          Promise.resolve([
-            "packages/keiko-ui/src/CommitComposer.tsx",
-            "packages/keiko-ui/src/CommitComposer.test.tsx",
-          ]),
-        stagedDiffReader: () => Promise.resolve(stagedDiff),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: [
+              "packages/keiko-ui/src/CommitComposer.tsx",
+              "packages/keiko-ui/src/CommitComposer.test.tsx",
+            ],
+            patch: stagedDiff,
+          }),
       }),
     });
 
@@ -1054,7 +1185,7 @@ describe("commit draft — explicit model-backed generation", () => {
     let modelFactoryCalls = 0;
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedPathsReader: () => Promise.resolve([]),
+        stagedDraftReader: () => Promise.resolve({ paths: [], patch: "" }),
       }),
     });
 
@@ -1080,7 +1211,11 @@ describe("commit draft — explicit model-backed generation", () => {
     const events: ServerLogEvent[] = [];
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+          }),
       }),
       activityLog: {
         write(event): void {
@@ -1127,7 +1262,11 @@ describe("commit draft — explicit model-backed generation", () => {
     const events: ServerLogEvent[] = [];
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+          }),
       }),
       activityLog: {
         write(event): void {
@@ -1212,7 +1351,11 @@ describe("commit draft — explicit model-backed generation", () => {
     try {
       const handler = createHandleCommitDraft({
         execution: seams({
-          stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+          stagedDraftReader: () =>
+            Promise.resolve({
+              paths: DEFAULT_STAGED_PATHS,
+              patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+            }),
         }),
       });
       const result = await handler(
@@ -1240,7 +1383,11 @@ describe("commit draft — explicit model-backed generation", () => {
     try {
       const handler = createHandleCommitDraft({
         execution: seams({
-          stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+          stagedDraftReader: () =>
+            Promise.resolve({
+              paths: DEFAULT_STAGED_PATHS,
+              patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+            }),
         }),
       });
       const result = await handler(
@@ -1266,7 +1413,11 @@ describe("commit draft — explicit model-backed generation", () => {
     let captured: GatewayCallRequest | undefined;
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+          }),
       }),
     });
 
@@ -1294,7 +1445,11 @@ describe("commit draft — explicit model-backed generation", () => {
     let captured: GatewayCallRequest | undefined;
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+          }),
       }),
     });
 
@@ -1323,7 +1478,11 @@ describe("commit draft — explicit model-backed generation", () => {
     let captured: GatewayCallRequest | undefined;
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+          }),
       }),
     });
 
@@ -1357,7 +1516,11 @@ describe("commit draft — explicit model-backed generation", () => {
     let captured: GatewayCallRequest | undefined;
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+          }),
       }),
     });
 
@@ -1386,7 +1549,11 @@ describe("commit draft — explicit model-backed generation", () => {
     let captured: GatewayCallRequest | undefined;
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+          }),
       }),
     });
 
@@ -1431,7 +1598,11 @@ describe("commit draft — explicit model-backed generation", () => {
     try {
       const handler = createHandleCommitDraft({
         execution: seams({
-          stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+          stagedDraftReader: () =>
+            Promise.resolve({
+              paths: DEFAULT_STAGED_PATHS,
+              patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+            }),
         }),
       });
       const res = await handler(
@@ -1455,7 +1626,11 @@ describe("commit draft — explicit model-backed generation", () => {
     const events: ServerLogEvent[] = [];
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+          }),
       }),
       activityLog: {
         write(event): void {
@@ -1503,7 +1678,11 @@ describe("commit draft — explicit model-backed generation", () => {
     const events: ServerLogEvent[] = [];
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+          }),
       }),
       activityLog: {
         write(event): void {
@@ -1542,7 +1721,11 @@ describe("commit draft — explicit model-backed generation", () => {
   it("classifies a truncated finishReason=length response as output-exhausted, never a trusted draft", async () => {
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+          }),
       }),
     });
 
@@ -1575,13 +1758,13 @@ describe("commit draft — explicit model-backed generation", () => {
   });
 
   it("skips staging and generation when the response is already closed", async () => {
-    const stagedPathsReader = vi.fn<NonNullable<GitDeliveryExecutionSeams["stagedPathsReader"]>>();
-    const handler = createHandleCommitDraft({ execution: seams({ stagedPathsReader }) });
+    const stagedDraftReader = vi.fn<NonNullable<GitDeliveryExecutionSeams["stagedDraftReader"]>>();
+    const handler = createHandleCommitDraft({ execution: seams({ stagedDraftReader }) });
     const context = ctxFor(DRAFT, { schemaVersion: "1", projectId });
     Object.defineProperty(context.res, "destroyed", { value: true });
     const result = await handler(context, deps());
     expect(result.status).toBe(499);
-    expect(stagedPathsReader).not.toHaveBeenCalled();
+    expect(stagedDraftReader).not.toHaveBeenCalled();
   });
 
   it("aborts the in-flight model call when the client disconnects", async () => {
@@ -1602,7 +1785,11 @@ describe("commit draft — explicit model-backed generation", () => {
     };
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+          }),
       }),
     });
     const ctx = ctxFor(DRAFT, { schemaVersion: "1", projectId });
@@ -1625,23 +1812,22 @@ describe("commit draft — explicit model-backed generation", () => {
   // PR #3602 review: a client that leaves while a worktree read is pending must get no further
   // read and no model call, and the completion line must carry the counts the route actually
   // observed by then.
-  it("stops after the staged-paths read when the client left during it", async () => {
+  it("stops after the staged-draft read when the client left during it", async () => {
     const ctx = ctxFor(DRAFT, { schemaVersion: "1", projectId });
-    const stagedPathsReader = vi.fn((): Promise<string[]> => {
+    const stagedDraftReader = vi.fn(() => {
       ctx.req.emit("aborted");
-      return Promise.resolve(["packages/keiko-ui/a.ts", "docs/b.md"]);
+      return Promise.resolve({
+        paths: DEFAULT_STAGED_PATHS,
+        patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+      });
     });
-    const stagedDiffReader = vi.fn(() =>
-      Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
-    );
     const modelCall = vi.fn((): Promise<NormalizedResponse> =>
       Promise.reject(new CancelledError("client cancelled")),
     );
     const events: ServerLogEvent[] = [];
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedPathsReader,
-        stagedDiffReader,
+        stagedDraftReader,
         activityLog: { write: (event): void => void events.push(event) },
       }),
     });
@@ -1652,7 +1838,7 @@ describe("commit draft — explicit model-backed generation", () => {
     );
     expect(result.status).toBe(499);
     expect(result.body).toMatchObject({ error: { code: "GIT_DELIVERY_COMMIT_DRAFT_CANCELLED" } });
-    expect(stagedDiffReader).not.toHaveBeenCalled();
+    expect(stagedDraftReader).toHaveBeenCalledTimes(1);
     expect(modelCall).not.toHaveBeenCalled();
     expect(events.find((event) => event.op === "git.commit.draft.completed")).toMatchObject({
       status: 499,
@@ -1663,38 +1849,6 @@ describe("commit draft — explicit model-backed generation", () => {
         stagedFileCount: 2,
         areaCount: 2,
       },
-    });
-  });
-
-  it("stops after the staged-diff read when the client left during it", async () => {
-    const ctx = ctxFor(DRAFT, { schemaVersion: "1", projectId });
-    const stagedDiffReader = vi.fn((): Promise<string> => {
-      ctx.req.emit("aborted");
-      return Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change");
-    });
-    const modelCall = vi.fn((): Promise<NormalizedResponse> =>
-      Promise.reject(new CancelledError("client cancelled")),
-    );
-    const events: ServerLogEvent[] = [];
-    const handler = createHandleCommitDraft({
-      execution: seams({
-        stagedDiffReader,
-        activityLog: { write: (event): void => void events.push(event) },
-      }),
-    });
-
-    const result = await handler(
-      ctx,
-      deps({ config: DRAFT_GATEWAY_CONFIG, modelPortFactory: () => ({ call: modelCall }) }),
-    );
-    expect(result.status).toBe(499);
-    expect(result.body).toMatchObject({ error: { code: "GIT_DELIVERY_COMMIT_DRAFT_CANCELLED" } });
-    expect(stagedDiffReader).toHaveBeenCalledTimes(1);
-    expect(modelCall).not.toHaveBeenCalled();
-    expect(events.find((event) => event.op === "git.commit.draft.completed")).toMatchObject({
-      status: 499,
-      errorKind: "cancelled",
-      extra: { outcome: "failed", failureCode: "GIT_DELIVERY_COMMIT_DRAFT_CANCELLED" },
     });
   });
 
@@ -1719,9 +1873,11 @@ describe("commit draft — explicit model-backed generation", () => {
         return policyLookup;
       },
     } as unknown as NonNullable<UiHandlerDeps["editorSettingsControl"]>;
-    const stagedPathsReader = vi.fn(() => Promise.resolve(["packages/keiko-ui/a.ts"]));
-    const stagedDiffReader = vi.fn(() =>
-      Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+    const stagedDraftReader = vi.fn(() =>
+      Promise.resolve({
+        paths: ["packages/keiko-ui/a.ts"],
+        patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+      }),
     );
     const modelCall = vi.fn((): Promise<NormalizedResponse> =>
       Promise.reject(new CancelledError("client cancelled")),
@@ -1730,8 +1886,7 @@ describe("commit draft — explicit model-backed generation", () => {
     const events: ServerLogEvent[] = [];
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedPathsReader,
-        stagedDiffReader,
+        stagedDraftReader,
         activityLog: { write: (event): void => void events.push(event) },
       }),
     });
@@ -1750,8 +1905,7 @@ describe("commit draft — explicit model-backed generation", () => {
     const result = await pending;
     expect(result.status).toBe(499);
     expect(result.body).toMatchObject({ error: { code: "GIT_DELIVERY_COMMIT_DRAFT_CANCELLED" } });
-    expect(stagedPathsReader).not.toHaveBeenCalled();
-    expect(stagedDiffReader).not.toHaveBeenCalled();
+    expect(stagedDraftReader).not.toHaveBeenCalled();
     expect(modelCall).not.toHaveBeenCalled();
     // Nothing was read, so the line carries no staged counts — absent, not zero.
     const completed = events.find((event) => event.op === "git.commit.draft.completed");
@@ -1771,7 +1925,9 @@ describe("commit draft resilience for all staged files", () => {
     let patch = "diff --git a/src/a.ts b/src/a.ts\n+first change";
     let calls = 0;
     const handler = createHandleCommitDraft({
-      execution: seams({ stagedDiffReader: () => Promise.resolve(patch) }),
+      execution: seams({
+        stagedDraftReader: () => Promise.resolve({ paths: DEFAULT_STAGED_PATHS, patch: patch }),
+      }),
     });
     const dependencies = deps({
       config: DRAFT_GATEWAY_CONFIG,
@@ -1805,8 +1961,7 @@ describe("commit draft resilience for all staged files", () => {
     let request: GatewayCallRequest | undefined;
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedPathsReader: () => Promise.resolve(paths),
-        stagedDiffReader: () => Promise.resolve(patch),
+        stagedDraftReader: () => Promise.resolve({ paths, patch }),
       }),
     });
     const result = await handler(
@@ -1841,7 +1996,11 @@ describe("commit draft resilience for all staged files", () => {
     let calls = 0;
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+          }),
       }),
     });
     const result = await handler(
@@ -1879,7 +2038,11 @@ describe("commit draft repeatability boundaries", () => {
   function fixedDraftHandler(): ReturnType<typeof createHandleCommitDraft> {
     return createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+          }),
       }),
     });
   }
@@ -2068,8 +2231,11 @@ describe("commit draft repeatability boundaries", () => {
     const events: ServerLogEvent[] = [];
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () =>
-          Promise.resolve("diff --git a/private.ts b/private.ts\n+customer-private-content"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/private.ts b/private.ts\n+customer-private-content",
+          }),
       }),
       activityLog: {
         write: (event): void => {
@@ -2903,7 +3069,11 @@ describe("commit preview — default draft, policy block, and worktree failure",
 it("generates a commit draft with the gateway's provider-only capability fallback", async () => {
   const handler = createHandleCommitDraft({
     execution: seams({
-      stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+      stagedDraftReader: () =>
+        Promise.resolve({
+          paths: DEFAULT_STAGED_PATHS,
+          patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+        }),
     }),
   });
   const call = vi.fn(() =>
@@ -2938,7 +3108,7 @@ it.each(["single-file", "many-files"])(
     );
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve(patch),
+        stagedDraftReader: () => Promise.resolve({ paths: DEFAULT_STAGED_PATHS, patch: patch }),
         activityLog: {
           write: (event): void => {
             events.push(event);
@@ -2984,7 +3154,11 @@ it("accepts a generated DCO signoff under the configured message policy", async 
   const handler = createHandleCommitDraft({
     messagePolicy: { ...KEIKO_DEFAULT_COMMIT_MESSAGE_POLICY, requireSignoff: true },
     execution: seams({
-      stagedDiffReader: () => Promise.resolve("diff --git a/src/a.ts b/src/a.ts\n+change"),
+      stagedDraftReader: () =>
+        Promise.resolve({
+          paths: DEFAULT_STAGED_PATHS,
+          patch: "diff --git a/src/a.ts b/src/a.ts\n+change",
+        }),
     }),
   });
   const result = await handler(
@@ -3002,7 +3176,8 @@ it("accepts a generated DCO signoff under the configured message policy", async 
 async function smallestDraftContextWindow(): Promise<number> {
   const handler = createHandleCommitDraft({
     execution: seams({
-      stagedDiffReader: () => Promise.resolve("diff --git a/a b/a"),
+      stagedDraftReader: () =>
+        Promise.resolve({ paths: DEFAULT_STAGED_PATHS, patch: "diff --git a/a b/a" }),
     }),
   });
   let low = 1;
@@ -3035,7 +3210,8 @@ it("preserves the model failure when only its repair prompt exceeds context", as
   const call = vi.fn(() => draftResponse({ subject: "", body: "Unusable draft." }));
   const handler = createHandleCommitDraft({
     execution: seams({
-      stagedDiffReader: () => Promise.resolve("diff --git a/a b/a"),
+      stagedDraftReader: () =>
+        Promise.resolve({ paths: DEFAULT_STAGED_PATHS, patch: "diff --git a/a b/a" }),
       activityLog: {
         write: (event): void => {
           events.push(event);
@@ -3085,7 +3261,10 @@ it("starts a queued draft's deadline only after its failed holder releases the m
   let factories = 0;
   let calls = 0;
   const handler = createHandleCommitDraft({
-    execution: seams({ stagedDiffReader: () => Promise.resolve("diff --git a/a b/a\n+change") }),
+    execution: seams({
+      stagedDraftReader: () =>
+        Promise.resolve({ paths: DEFAULT_STAGED_PATHS, patch: "diff --git a/a b/a\n+change" }),
+    }),
   });
   const dependencies = deps({
     config: DRAFT_GATEWAY_CONFIG,
@@ -3144,7 +3323,10 @@ it.each(["empty-answer", "multiline-subject", "oversized-body"])(
       });
     });
     const handler = createHandleCommitDraft({
-      execution: seams({ stagedDiffReader: () => Promise.resolve("diff --git a/a b/a\n+change") }),
+      execution: seams({
+        stagedDraftReader: () =>
+          Promise.resolve({ paths: DEFAULT_STAGED_PATHS, patch: "diff --git a/a b/a\n+change" }),
+      }),
       activityLog: {
         write: (event): void => {
           events.push(event);
@@ -3236,7 +3418,11 @@ it.each([
   const respond = vi.fn(() => draftResponse({ subject: "fix: normalize parser draft", body }));
   const handler = createHandleCommitDraft({
     execution: seams({
-      stagedDiffReader: () => Promise.resolve("diff --git a/a.ts b/a.ts\n+change"),
+      stagedDraftReader: () =>
+        Promise.resolve({
+          paths: DEFAULT_STAGED_PATHS,
+          patch: "diff --git a/a.ts b/a.ts\n+change",
+        }),
     }),
     activityLog: {
       write: (event): void => {
@@ -3283,7 +3469,11 @@ it("retains observed normalization evidence when commit policy rejects the answe
   const events: ServerLogEvent[] = [];
   const handler = createHandleCommitDraft({
     execution: seams({
-      stagedDiffReader: () => Promise.resolve("diff --git a/a.ts b/a.ts\n+change"),
+      stagedDraftReader: () =>
+        Promise.resolve({
+          paths: DEFAULT_STAGED_PATHS,
+          patch: "diff --git a/a.ts b/a.ts\n+change",
+        }),
     }),
     activityLog: {
       write: (event): void => {
@@ -3345,7 +3535,11 @@ it.each(["exhausted", "malformed", "transport", "repaired"] as const)(
     });
     const handler = createHandleCommitDraft({
       execution: seams({
-        stagedDiffReader: () => Promise.resolve("diff --git a/a.ts b/a.ts\n+change"),
+        stagedDraftReader: () =>
+          Promise.resolve({
+            paths: DEFAULT_STAGED_PATHS,
+            patch: "diff --git a/a.ts b/a.ts\n+change",
+          }),
       }),
       activityLog: {
         write: (event): void => {

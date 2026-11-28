@@ -43,7 +43,7 @@ import {
   type CommitBodyNormalizationEvidence,
   type CommitDraftDiffEvidence,
 } from "./commitDraftQuality.js";
-import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
+import { PathDeniedError, type WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {
   GitCommitChangeSummary,
   GitCommitIntentAnalysis,
@@ -136,8 +136,10 @@ export type GitDeliveryCommitErrorCode =
   | "GIT_DELIVERY_COMMIT_DRAFT_CANCELLED"
   | "GIT_DELIVERY_COMMIT_DRAFT_MODEL_UNAVAILABLE"
   | "GIT_DELIVERY_COMMIT_DRAFT_NO_CHANGES"
+  | "GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED"
   | "GIT_DELIVERY_COMMIT_DRAFT_REPOSITORY_ROOT_REQUIRED"
   | "GIT_DELIVERY_COMMIT_UNKNOWN_PROJECT"
+  | "GIT_DELIVERY_COMMIT_WORKSPACE_AUTHORITY_REVOKED"
   | "GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE";
 
 const COMMIT_PREVIEW_COMPLETED_OPERATION = defineActivityLogOperation({
@@ -193,8 +195,10 @@ const COMMIT_DRAFT_MODEL_FIELDS = {
       "GIT_DELIVERY_COMMIT_DRAFT_CANCELLED",
       "GIT_DELIVERY_COMMIT_DRAFT_MODEL_UNAVAILABLE",
       "GIT_DELIVERY_COMMIT_DRAFT_NO_CHANGES",
+      "GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED",
       "GIT_DELIVERY_COMMIT_DRAFT_REPOSITORY_ROOT_REQUIRED",
       "GIT_DELIVERY_COMMIT_UNKNOWN_PROJECT",
+      "GIT_DELIVERY_COMMIT_WORKSPACE_AUTHORITY_REVOKED",
       "GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE",
     ],
   },
@@ -285,20 +289,23 @@ const COMMIT_DRAFT_ATTEMPT_COMPLETED_OPERATION = defineActivityLogOperation({
 // before finishing), but it is just as unusable as a malformed one, so it shares the
 // "validation-failed" errorKind with GIT_DELIVERY_COMMIT_DRAFT_INVALID_OUTPUT — the precise class
 // still survives on the record via the `failureCode` field below.
+const COMMIT_DRAFT_ERROR_KINDS: Readonly<
+  Partial<Record<GitDeliveryCommitErrorCode, ActivityLogErrorKind>>
+> = {
+  GIT_DELIVERY_COMMIT_DRAFT_CONTEXT_TOO_LARGE: "validation-failed",
+  GIT_DELIVERY_COMMIT_DRAFT_MODEL_UNAVAILABLE: "unavailable",
+  GIT_DELIVERY_COMMIT_DRAFT_TIMED_OUT: "timeout",
+  GIT_DELIVERY_COMMIT_DRAFT_CANCELLED: "cancelled",
+  GIT_DELIVERY_COMMIT_DRAFT_INVALID_OUTPUT: "validation-failed",
+  GIT_DELIVERY_COMMIT_DRAFT_OUTPUT_EXHAUSTED: "validation-failed",
+  GIT_DELIVERY_COMMIT_DRAFT_NO_CHANGES: "conflict",
+  GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED: "permission-denied",
+  GIT_DELIVERY_COMMIT_DRAFT_REPOSITORY_ROOT_REQUIRED: "validation-failed",
+  GIT_DELIVERY_COMMIT_WORKSPACE_AUTHORITY_REVOKED: "authority-denied",
+};
+
 function commitDraftErrorKind(code: GitDeliveryCommitErrorCode): ActivityLogErrorKind {
-  if (code === "GIT_DELIVERY_COMMIT_DRAFT_CONTEXT_TOO_LARGE") return "validation-failed";
-  if (code === "GIT_DELIVERY_COMMIT_DRAFT_MODEL_UNAVAILABLE") return "unavailable";
-  if (code === "GIT_DELIVERY_COMMIT_DRAFT_TIMED_OUT") return "timeout";
-  if (code === "GIT_DELIVERY_COMMIT_DRAFT_CANCELLED") return "cancelled";
-  if (
-    code === "GIT_DELIVERY_COMMIT_DRAFT_INVALID_OUTPUT" ||
-    code === "GIT_DELIVERY_COMMIT_DRAFT_OUTPUT_EXHAUSTED"
-  ) {
-    return "validation-failed";
-  }
-  if (code === "GIT_DELIVERY_COMMIT_DRAFT_NO_CHANGES") return "conflict";
-  if (code === "GIT_DELIVERY_COMMIT_DRAFT_REPOSITORY_ROOT_REQUIRED") return "validation-failed";
-  return "internal";
+  return COMMIT_DRAFT_ERROR_KINDS[code] ?? "internal";
 }
 
 const SAFE_MESSAGES: Readonly<Record<GitDeliveryCommitErrorCode, string>> = {
@@ -323,7 +330,11 @@ const SAFE_MESSAGES: Readonly<Record<GitDeliveryCommitErrorCode, string>> = {
     "No compatible model is available for commit draft generation.",
   GIT_DELIVERY_COMMIT_DRAFT_NO_CHANGES:
     "Stage one or more changes before asking Keiko to draft a commit message.",
+  GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED:
+    "A staged file is protected, so Keiko sends none of the staged changes to a model. Unstage the protected file, or write the message yourself.",
   GIT_DELIVERY_COMMIT_UNKNOWN_PROJECT: "The requested project is not a known workspace.",
+  GIT_DELIVERY_COMMIT_WORKSPACE_AUTHORITY_REVOKED:
+    "Keiko no longer has access to this workspace, so the commit draft was not generated.",
   GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE:
     "The repository worktree could not be inspected. Confirm the project is a Git repository.",
 };
@@ -1051,7 +1062,7 @@ async function attemptCommitDraft(
     return { ok: false, code: "GIT_DELIVERY_COMMIT_DRAFT_CONTEXT_TOO_LARGE", bounds };
   try {
     const response = await resolved.model.call(prepared.request, signal);
-    return validateDraftAttempt(response, input.policy, bounds);
+    return validateDraftAttempt(response, input.policy, bounds, repair !== undefined);
   } catch (error) {
     reportCommitDraftModelFailure(deps, input.correlationId, error);
     return commitDraftProviderFailure(error, signal, resolved, bounds);
@@ -1080,10 +1091,13 @@ function commitDraftProviderFailure(
 const BLANK_LINE_SUBJECT =
   /^style(?:\([^)\n]+\))?: (?:remove|delete|drop|trim|clean up) (?:redundant |extra |excessive |unnecessary )?(?:blank|empty) lines\b/iu;
 
+// `final` is the one repair attempt: a subject that still looks like this, after being told so, is
+// a model habit and not a defect, so healthy work is never failed over it (the flag stays logged).
 function validateDraftAttempt(
   response: NormalizedResponse,
   policy: GitCommitMessagePolicy,
   bounds: CommitDraftBounds,
+  final: boolean,
 ): ModelCommitDraftResult {
   const validated = modelCommitMessage(response, policy);
   const observedBounds = { ...bounds, ...validated.normalization };
@@ -1096,12 +1110,12 @@ function validateDraftAttempt(
           ? "GIT_DELIVERY_COMMIT_DRAFT_OUTPUT_EXHAUSTED"
           : "GIT_DELIVERY_COMMIT_DRAFT_INVALID_OUTPUT",
     };
-  if ((bounds.mixedBlankChangeFiles ?? 0) > 0 && BLANK_LINE_SUBJECT.test(validated.message))
-    return {
-      ok: false,
-      code: "GIT_DELIVERY_COMMIT_DRAFT_INVALID_OUTPUT",
-      bounds: { ...observedBounds, blankLineDraftRejected: true },
-    };
+  if ((bounds.mixedBlankChangeFiles ?? 0) > 0 && BLANK_LINE_SUBJECT.test(validated.message)) {
+    const flagged = { ...observedBounds, blankLineDraftRejected: true };
+    return final
+      ? { ok: true, message: validated.message, bounds: flagged }
+      : { ok: false, code: "GIT_DELIVERY_COMMIT_DRAFT_INVALID_OUTPUT", bounds: flagged };
+  }
   return { ok: true, message: validated.message, bounds: observedBounds };
 }
 
@@ -1122,6 +1136,42 @@ function repairCommitDraftModel(
   return maxOutputTokens > model.maxOutputTokens ? { ...model, maxOutputTokens } : undefined;
 }
 
+// The repair wording for the second attempt. None when the first call failed only because the
+// endpoint cannot serve the response schema (501): the answer was not unusable, there was none.
+function draftRepairKind(result: ModelCommitDraftResult): CommitDraftModelInput["repair"] {
+  if (result.ok || result.bounds?.structuredOutputUnavailable === true) return undefined;
+  return result.bounds?.blankLineDraftRejected === true ? "blank-lines" : "format";
+}
+
+// Model configurations (by digest) whose endpoint answered 501 to the response schema, per server.
+// 501 "Not Implemented" states what the endpoint can serve, not a transient fault (those are
+// 502/503/504 and never land here), so it is remembered for the process lifetime, bounded; a
+// changed configuration has a new digest, and a restart probes the schema again.
+const MAX_REMEMBERED_STRUCTURED_OUTPUT_GAPS = 16;
+const structuredOutputGaps = new WeakMap<UiHandlerDeps, Set<string>>();
+
+function rememberStructuredOutputUnavailable(deps: UiHandlerDeps, configDigest: string): void {
+  let gaps = structuredOutputGaps.get(deps);
+  if (gaps === undefined) {
+    gaps = new Set();
+    structuredOutputGaps.set(deps, gaps);
+  }
+  if (gaps.size >= MAX_REMEMBERED_STRUCTURED_OUTPUT_GAPS) {
+    const oldest = gaps.values().next().value;
+    if (oldest !== undefined) gaps.delete(oldest);
+  }
+  gaps.add(configDigest);
+}
+
+function withRememberedStructuredOutput(
+  deps: UiHandlerDeps,
+  model: ResolvedCommitDraftModel,
+): ResolvedCommitDraftModel {
+  return model.useResponseFormat && structuredOutputGaps.get(deps)?.has(model.configDigest) === true
+    ? { ...model, useResponseFormat: false }
+    : model;
+}
+
 function selectCommitDraftRecovery(
   original: ModelCommitDraftResult,
   repaired: ModelCommitDraftResult,
@@ -1132,15 +1182,44 @@ function selectCommitDraftRecovery(
     : repaired;
 }
 
+// The first call plus its one recovery call, both inside the caller's shared deadline.
+async function runDraftAttempts(
+  deps: UiHandlerDeps,
+  resolved: ResolvedCommitDraftModel,
+  input: CommitDraftInput,
+  callSignal: AbortSignal,
+  run: CommitDraftRun,
+  log: ServerLogSink,
+): Promise<ModelCommitDraftResult> {
+  const first = await attemptCommitDraft(deps, resolved, input, callSignal, 1);
+  logCommitDraftAttempt(log, input.correlationId, first, 1);
+  const recovery = repairCommitDraftModel(resolved, first);
+  if (first.bounds?.structuredOutputUnavailable === true)
+    rememberStructuredOutputUnavailable(deps, resolved.configDigest);
+  if (recovery === undefined || clientLeft(callSignal)) return first;
+  run.assertWorkspaceAuthorized();
+  const repaired = await attemptCommitDraft(
+    deps,
+    recovery,
+    input,
+    callSignal,
+    2,
+    draftRepairKind(first),
+  );
+  logCommitDraftAttempt(log, input.correlationId, repaired, 2);
+  return selectCommitDraftRecovery(first, repaired);
+}
+
 async function generateModelCommitMessage(
   deps: UiHandlerDeps,
   input: CommitDraftInput,
   run: CommitDraftRun,
   log: ServerLogSink,
 ): Promise<ModelCommitDraftResult> {
-  const resolved = resolveCommitDraftModel(deps);
-  if (resolved === undefined)
+  const resolvedModel = resolveCommitDraftModel(deps);
+  if (resolvedModel === undefined)
     return { ok: false, code: "GIT_DELIVERY_COMMIT_DRAFT_MODEL_UNAVAILABLE" };
+  const resolved = withRememberedStructuredOutput(deps, resolvedModel);
   const { correlationId: _correlationId, ...identity } = input;
   const key = sha256Hex(JSON.stringify([identity, resolved.configDigest]));
   const cache = draftCache(deps);
@@ -1152,16 +1231,7 @@ async function generateModelCommitMessage(
     const cached = cache.get(key);
     if (cached !== undefined)
       return { ...cached, bounds: { ...cached.bounds, reused: true, generationAttempts: 0 } };
-    let result = await attemptCommitDraft(deps, resolved, input, callSignal, 1);
-    logCommitDraftAttempt(log, input.correlationId, result, 1);
-    const recovery = repairCommitDraftModel(resolved, result);
-    if (recovery !== undefined && !clientLeft(callSignal)) {
-      run.assertWorkspaceAuthorized();
-      const repair = result.bounds?.blankLineDraftRejected === true ? "blank-lines" : "format";
-      const repaired = await attemptCommitDraft(deps, recovery, input, callSignal, 2, repair);
-      logCommitDraftAttempt(log, input.correlationId, repaired, 2);
-      result = selectCommitDraftRecovery(result, repaired);
-    }
+    let result = await runDraftAttempts(deps, resolved, input, callSignal, run, log);
     if (clientLeft(callSignal))
       return {
         ok: false,
@@ -1471,6 +1541,28 @@ async function draftWithModel(
   } catch (error) {
     const log = seams.activityLog ?? processServerLogSink();
     if (clientLeft(run.signal)) return draftCancelled(log, run.correlationId, undefined);
+    // A protected staged path is a policy refusal, not a technical failure: say why without naming
+    // the path, and send nothing of the staged change to a model (fail closed for the whole draft).
+    if (error instanceof PathDeniedError) {
+      return draftFailureResult(
+        log,
+        run.correlationId,
+        undefined,
+        403,
+        "GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED",
+      );
+    }
+    // A revoked managed-workspace grant is an authority denial, already recorded once by the
+    // prover; it is not a worktree read failure and needs no second diagnostic.
+    if (error instanceof GitDeliveryRootAuthorityRevokedError) {
+      return draftFailureResult(
+        log,
+        run.correlationId,
+        undefined,
+        403,
+        "GIT_DELIVERY_COMMIT_WORKSPACE_AUTHORITY_REVOKED",
+      );
+    }
     reportDraftWorktreeFailure(deps, run.correlationId, error);
     const code =
       error instanceof GitStagedDraftScopeError

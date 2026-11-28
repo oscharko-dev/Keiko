@@ -71,10 +71,28 @@ export function useCommitDraftRevision(
   }
   // A signature of the previous repository never stands in for the newly selected one.
   const known = last.repository === repository ? last.signature : "none";
-  return [
+  return formatCommitDraftRevision(
     repository ?? "",
-    String(epochs.redemptions),
-    String(epochs.staging),
+    epochs.redemptions,
+    epochs.staging,
     signature ?? known,
-  ].join("\u0002");
+  );
+}
+
+const REVISION_SEPARATOR = "\u0002";
+
+/** One draft revision: the repository first, so its owner can be read back without the rest. */
+export function formatCommitDraftRevision(
+  repository: string,
+  redemptions: number,
+  staging: number,
+  signature: string,
+): string {
+  return [repository, String(redemptions), String(staging), signature].join(REVISION_SEPARATOR);
+}
+
+/** The repository a draft revision belongs to; empty for a revision without one. */
+export function repositoryOfCommitDraftRevision(revision: string): string {
+  const separator = revision.indexOf(REVISION_SEPARATOR);
+  return separator < 0 ? "" : revision.slice(0, separator);
 }

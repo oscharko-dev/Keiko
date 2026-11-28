@@ -3398,6 +3398,19 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Keiko reads the selected staged diff only when you click this button.",
   "commitComposer.draft.unavailable":
     "This repository policy needs details that Keiko cannot safely draft.",
+  "commitComposer.error.draftFailed": "Keiko could not generate a commit draft.",
+  "commitComposer.error.draftPathDenied":
+    "A staged file is protected, so Keiko sends none of the staged changes to a model. Unstage the protected file, or write the message yourself.",
+  "commitComposer.error.draftNoChanges":
+    "Stage one or more changes before asking Keiko to draft a commit message.",
+  "commitComposer.error.draftModelUnavailable":
+    "No compatible model is available for a commit draft. Activate a model in Settings > Models, or write the message yourself.",
+  "commitComposer.error.draftContextTooLarge":
+    "The selected changes are too large for this model's context window. Choose a model with a larger context window, or stage fewer changes.",
+  "commitComposer.error.draftInvalidOutput":
+    "Keiko's draft did not pass validation. Retry, or write the message yourself.",
+  "commitComposer.error.draftAuthorityRevoked":
+    "Keiko no longer has access to this workspace, so no draft was generated.",
   "commitComposer.error.draftTimedOut":
     "The gateway did not answer in time; the draft was not generated. Retry, or write the message yourself.",
   "commitComposer.error.draftOutputExhausted":

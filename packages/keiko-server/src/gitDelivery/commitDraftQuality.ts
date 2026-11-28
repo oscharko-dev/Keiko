@@ -75,7 +75,7 @@ export function inspectCommitDraftDiff(diff: string): CommitDraftDiffEvidence {
     const nonBlank = hunks.reduce((total, hunk) => total + hunk.nonBlankChangedLines, 0);
     blankChangedLines += blank;
     nonBlankChangedLines += nonBlank;
-    if (blank > 0 && hunks.some(changesNonBlankContent)) mixedBlankChangeFiles += 1;
+    if (blank > 0 && hunks.some((hunk) => changesNonBlankContent(hunk))) mixedBlankChangeFiles += 1;
   }
   return { blankChangedLines, nonBlankChangedLines, mixedBlankChangeFiles };
 }
@@ -151,7 +151,7 @@ export function prepareCommitDraft(
   });
   const original = prepare(full, false);
   if (original.promptTokens <= maxPromptTokens) return original;
-  const parsed = splitUnifiedDiffSections(diff).map(removeDraftDiffContext);
+  const parsed = splitUnifiedDiffSections(diff).map((lines) => removeDraftDiffContext(lines));
   const sections = parsed.length === 0 ? [diff] : parsed;
   let low = 0;
   let high = sections.reduce((largest, section) => Math.max(largest, section.length), 0);
