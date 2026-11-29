@@ -544,6 +544,20 @@ function requiredPropertyFailures(properties) {
   return failures;
 }
 
+// Properties the pinned scanner reports with a WARN; the dev full-analysis log check fails on every
+// scanner warning, so a deprecated key would turn dev red on a clean analysis.
+const deprecatedScannerProperties = new Map([["sonar.ws.timeout", "sonar.scanner.socketTimeout"]]);
+
+function deprecatedPropertyFailures(properties) {
+  return activePropertyLines(properties)
+    .map(propertyKey)
+    .filter((key) => deprecatedScannerProperties.has(key))
+    .map(
+      (key) =>
+        `sonar-project.properties uses deprecated ${key}; use ${deprecatedScannerProperties.get(key)}`,
+    );
+}
+
 function sourceTestDisjointnessFailures(properties) {
   const testPatterns = propertyPatterns(properties, "sonar.test.inclusions");
   const sourceExclusions = new Set(propertyPatterns(properties, "sonar.exclusions"));
@@ -571,6 +585,7 @@ export function analysisScopeFailures({ files, nativeEntries, properties }) {
   const failures = [
     ...requiredPropertyFailures(properties),
     ...propertySyntaxFailures(properties),
+    ...deprecatedPropertyFailures(properties),
     ...scopePropertyContractFailures(properties),
   ];
   failures.push(

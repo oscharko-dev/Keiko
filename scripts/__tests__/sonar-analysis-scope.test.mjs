@@ -509,6 +509,34 @@ describe("Sonar analysis scope", () => {
     expect(optionValue([], "--base")).toBeUndefined();
   });
 
+  it("keeps the repository free of scanner properties the pinned scanner reports as deprecated", () => {
+    // Scanner 8.1 logs a WARN for sonar.ws.timeout, and the dev full-analysis log check fails on
+    // every scanner warning, so dev turned red on a clean analysis (2026-11-29).
+    expect(
+      analysisScopeFailures({
+        files: [],
+        nativeEntries: [],
+        properties: repositorySonarProperties,
+      }),
+    ).toEqual([]);
+    expect(repositorySonarProperties).toMatch(/^sonar\.scanner\.socketTimeout=300$/mu);
+    const failures = analysisScopeFailures({
+      files: [],
+      nativeEntries: [],
+      properties: `${repositorySonarProperties}\nsonar.ws.timeout=300\n`,
+    });
+    expect(failures).toEqual([
+      "sonar-project.properties uses deprecated sonar.ws.timeout; use sonar.scanner.socketTimeout",
+    ]);
+    expect(
+      analysisScopeFailures({
+        files: [],
+        nativeEntries: [],
+        properties: `${repositorySonarProperties}\n# sonar.ws.timeout=300 is deprecated\n`,
+      }),
+    ).toEqual([]);
+  });
+
   it("fails on missing properties, missing native files, and unclassified native sources", () => {
     const failures = analysisScopeFailures({
       files: ["native/new.c", "scripts/helper.cs"],
