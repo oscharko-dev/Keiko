@@ -23,6 +23,7 @@ import {
   isCodingSafeActivityToolPresentation,
   unavailableCodingSafeActivityFeed,
   validateCodingSafeActivityAnswerPage,
+  isCodingSafeActivityMessageAttachments,
   validateCodingSafeActivityFeed,
   validateCodingSafeActivityTextDeltas,
   CODING_SAFE_ACTIVITY_MAX_TEXT_DELTAS,
@@ -864,6 +865,49 @@ describe("coding safe-activity contract — message origin", () => {
     ["a non-string", 1, "user"],
   ] as const)("rejects an origin that is %s", (_label, origin, role) => {
     expect(validateCodingSafeActivityFeed(withUserOrigin(origin, role)).ok).toBe(false);
+  });
+});
+
+// 2026-11-29: a user message names the images and PDFs sent with it, by name and closed kind.
+describe("coding safe-activity contract — message attachments", () => {
+  function withAttachments(attachments: unknown, role = "user"): unknown {
+    const feed = availableFeed();
+    if (feed.availability !== "available") throw new TypeError("expected an available feed");
+    const [turn] = feed.turns;
+    if (turn === undefined) throw new TypeError("expected a turn");
+    const [user, assistant] = turn.messages;
+    return {
+      ...feed,
+      turns: [{ ...turn, messages: [{ ...user, role, attachments }, assistant] }],
+    };
+  }
+
+  it("accepts named images and PDFs on a user message", () => {
+    const attachments = [
+      { name: "diagram.png", kind: "image" },
+      { name: "spec.pdf", kind: "document" },
+    ];
+    expect(validateCodingSafeActivityFeed(withAttachments(attachments)).ok).toBe(true);
+    expect(isCodingSafeActivityMessageAttachments(attachments)).toBe(true);
+  });
+
+  const one = (name: unknown, kind: unknown = "image"): unknown => [{ name, kind }];
+  it.each([
+    ["on an assistant message", one("a.png"), "assistant"],
+    ["an empty list", [], "user"],
+    [
+      "more than one prompt's files",
+      Array.from({ length: 17 }, () => ({ name: "a", kind: "image" })),
+      "user",
+    ],
+    ["an unknown kind", one("a.png", "video"), "user"],
+    ["an empty name", one(""), "user"],
+    ["a name with a line break", one("a\nb"), "user"],
+    ["an overlong name", one("x".repeat(121)), "user"],
+    ["a name that is not text", one(7), "user"],
+    ["an extra field", [{ name: "a", kind: "image", data: "AAAA" }], "user"],
+  ] as const)("rejects attachments that are %s", (_label, attachments, role) => {
+    expect(validateCodingSafeActivityFeed(withAttachments(attachments, role)).ok).toBe(false);
   });
 });
 

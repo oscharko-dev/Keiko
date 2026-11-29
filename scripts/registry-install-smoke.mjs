@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import { pathToFileURL, URL } from "node:url";
 
@@ -31,6 +32,12 @@ const packageSpec =
 const registry = process.env.KEIKO_REGISTRY_URL ?? "https://registry.npmjs.org/";
 const TEST_RUNNER_ENV = "VITEST_WORKER_ID";
 const REGISTRY_INSTALL_TIMEOUT_MAX_MS = 600_000;
+// npm serves a new version's packument, and so its dist-tag, before its CDN serves the tarball at
+// the URL that packument names: for 1.5.11 the tag was visible at 08:03 UTC and the tarball only at
+// 08:07, so Yarn's install failed with a 404 although nothing was wrong with the package. The
+// installs start once that URL answers, within this bound; a tarball still missing then fails.
+const TARBALL_SERVED_WAIT_MAX_MS = 900_000;
+const TARBALL_SERVED_POLL_MS = 30_000;
 
 function registryYarnLocator() {
   try {
@@ -231,6 +238,117 @@ async function assertInstalledRuntime(projectDir, timeoutMs) {
   }
 }
 
+function packageSpecParts(spec) {
+  const at = spec.lastIndexOf("@");
+  if (at <= 0) throw new SmokeGateFailure("registry install smoke package spec names no version.");
+  return { name: spec.slice(0, at), version: spec.slice(at + 1) };
+}
+
+// One registry read never outlasts this, so the wait keeps its own bound even against a server that
+// accepts the connection and never answers.
+const REGISTRY_READ_TIMEOUT_MS = 20_000;
+const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
+
+async function httpStatus(url, method) {
+  try {
+    const signal = globalThis.AbortSignal.timeout(REGISTRY_READ_TIMEOUT_MS);
+    return (await globalThis.fetch(url, { method, redirect: "follow", signal })).status;
+  } catch {
+    // No answer at all is not npm's propagation lag; the installs report the unreachable registry.
+    return 0;
+  }
+}
+
+// The version's packument; null when the registry answers 404 (not listed yet), undefined when it
+// gives no usable answer.
+async function readRegistryJson(url) {
+  try {
+    const response = await globalThis.fetch(url, {
+      headers: { accept: "application/vnd.npm.install-v1+json" },
+      signal: globalThis.AbortSignal.timeout(REGISTRY_READ_TIMEOUT_MS),
+    });
+    if (response.status === 404) return null;
+    return response.ok ? await response.json() : undefined;
+  } catch {
+    // As above: an unreadable packument ends the wait and the installs name the failure.
+    return undefined;
+  }
+}
+
+// The tarball is polled under the script's own transport rule: HTTPS, or HTTP on loopback only.
+function pollableTarballUrl(value) {
+  if (typeof value !== "string") return false;
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" ||
+      (url.protocol === "http:" && registryHostnameIsLoopback(url.hostname))
+    );
+  } catch {
+    // An unparsable URL is not one this check polls; the installs report it.
+    return false;
+  }
+}
+
+// What the registry says about the version's tarball now. Only "unlisted" (the packument does not
+// name the version yet) and 404 (the CDN does not serve the named tarball yet) are propagation lag.
+// A tag or range has no single tarball to wait for and is left to the installs.
+async function tarballObservation(registryUrl, spec, readJson, status) {
+  const { name, version } = packageSpecParts(spec);
+  if (!EXACT_VERSION.test(version)) return "unpinned";
+  const base = registryUrl.endsWith("/") ? registryUrl : `${registryUrl}/`;
+  const packument = await readJson(`${base}${encodeURIComponent(name)}`);
+  if (packument === undefined) return "unreachable";
+  const tarball = packument?.versions?.[version]?.dist?.tarball;
+  if (tarball === undefined) return "unlisted";
+  if (!pollableTarballUrl(tarball)) return "unpollable";
+  return String(await status(tarball));
+}
+
+const TARBALL_PENDING = new Set(["unlisted", "404"]);
+
+function tarballWaitSettings(overrides) {
+  return {
+    registryUrl: registry,
+    spec: packageSpec,
+    readJson: readRegistryJson,
+    status: (url) => httpStatus(url, "HEAD"),
+    sleep: (ms) => delay(ms),
+    now: () => Date.now(),
+    maxWaitMs: TARBALL_SERVED_WAIT_MAX_MS,
+    pollMs: TARBALL_SERVED_POLL_MS,
+    ...overrides,
+  };
+}
+
+/**
+ * Waits while the registry answers that the version's tarball is not served yet. Every read is a
+ * fresh request; the wait is bounded by `maxWaitMs` and fails closed with the last observation.
+ * Any other answer ends the wait at once: the installs that follow prove or refuse the package.
+ */
+async function waitForServedTarball(overrides = {}) {
+  const { registryUrl, spec, readJson, status, sleep, now, maxWaitMs, pollMs } =
+    tarballWaitSettings(overrides);
+  const deadline = now() + maxWaitMs;
+  for (;;) {
+    const observed = await /* NOSONAR javascript:S9382 -- one read per poll */ tarballObservation(
+      registryUrl,
+      spec,
+      readJson,
+      status,
+    );
+    if (!TARBALL_PENDING.has(observed)) return;
+    if (now() + pollMs > deadline) {
+      throw new SmokeGateFailure(
+        `registry tarball for ${spec} is not served (last ${observed}) ` +
+          `after ${String(Math.round(maxWaitMs / 1000))} s.`,
+      );
+    }
+    console.log(`registry-install-smoke: tarball pending for ${spec} (${observed}); retrying.`);
+    await sleep(pollMs); // NOSONAR javascript:S9382 -- the poll interval of a bounded wait
+  }
+}
+
 async function npmSmoke(timeoutMs) {
   const projectDir = mkdtempSync(join(tmpdir(), "keiko-registry-npm-"));
   try {
@@ -346,6 +464,7 @@ async function yarnSmoke(yarnLocator, timeoutMs) {
 async function runRegistryInstallSmokeWithLocator(yarnLocator) {
   const timeoutMs = registryInstallTimeoutMs();
   assertTlsVerificationEnabled();
+  await waitForServedTarball();
   await npmSmoke(timeoutMs);
   await yarnSmoke(yarnLocator, timeoutMs);
 
@@ -374,6 +493,7 @@ export const registryInstallSmokeInternalsForTest = {
   run,
   smokeGateYarnPackageManager,
   testRegistryYarnLocator,
+  waitForServedTarball,
   writeYarnSmokeConfiguration,
   writeYarnSmokeManifest,
   yarnSmoke,

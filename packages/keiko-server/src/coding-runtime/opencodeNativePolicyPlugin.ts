@@ -297,7 +297,9 @@ function policyEvaluationSource(): readonly string[] {
     '  if (resources === null) return { effect: "deny", message: OVERSIZED_MESSAGE };',
     "  try {",
     '    const body = JSON.stringify({ action: ACTION, runId, sessionID: event.sessionID, agent: typeof event.agent === "string" ? event.agent : null, permission: String(event.action), resources, source: source(event.source), searchPath: searchPath(event), patchBytes: patchBytes(event), targetSessionID: event.targetSessionID ?? null, configured: event.effect, mcpInput: mcpInput(event) });',
-    '    const response = await fetch(endpoint, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(WAIT_MS), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',
+    // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
+    // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
+    '    const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(WAIT_MS), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',
     '    if (!response.ok || response.type === "opaqueredirect") return refusal;',
     "    const text = await response.text();",
     "    if (text.length > MAX_RESPONSE_BYTES) return refusal;",

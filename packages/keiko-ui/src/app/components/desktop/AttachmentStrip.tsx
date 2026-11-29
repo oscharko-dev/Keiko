@@ -290,15 +290,17 @@ export function AttachDropZone({ enabled, onFiles }: AttachDropZoneProps): React
 interface AttachButtonProps {
   readonly model: ModelCapability | undefined;
   readonly onFiles: (files: readonly File[]) => void;
+  /** The picker's file types where a surface takes fewer than the chat (the Workbench: media). */
+  readonly accept?: string | undefined;
 }
 
-export function AttachButton({ model, onFiles }: AttachButtonProps): ReactNode {
+export function AttachButton({ model, onFiles, accept: only }: AttachButtonProps): ReactNode {
   const t = useTranslate();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const supportsAny =
     model !== undefined && (model.supportsImageInput || model.supportsDocumentInput);
-  const accept = buildAcceptString(model);
+  const accept = only ?? buildAcceptString(model);
 
   const handleClick = useCallback(() => {
     if (!supportsAny) return;

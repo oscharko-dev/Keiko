@@ -660,6 +660,7 @@ function shownTool(
 function hasVisibleMessageContent(message: CodingSafeActivityMessage): boolean {
   return (
     message.truncated ||
+    (message.attachments?.length ?? 0) > 0 ||
     // A turn that spent its output budget before any answer text still says so.
     message.outputLimitReached === true ||
     message.fullAnswer !== undefined ||
@@ -1378,9 +1379,36 @@ function MessageRow({
           <div className={styles.messageText}>
             <MessageContent message={item.message} runId={item.runId} live={item.live} t={t} />
           </div>
+          <SentFilesNote message={item.message} t={t} />
         </article>
       )}
     </li>
+  );
+}
+
+// The images and PDFs a person sent with a prompt, named under it as the chat names its sent files
+// (`SentImagesNote`); a plain labelled note, since the log already announces the new row.
+function SentFilesNote({
+  message,
+  t,
+}: {
+  readonly message: CodingSafeActivityMessage;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const attachments = message.attachments ?? [];
+  if (attachments.length === 0) return null;
+  const label = t("codingWorkbench.activity.attachments");
+  return (
+    <div role="note" className="sent-docs-note" aria-label={label}>
+      <span className="sent-docs-note-label">{label}</span>
+      <ul className="sent-docs-note-list">
+        {attachments.map((attachment, index) => (
+          <li key={`${String(index)}:${attachment.name}`} className="sent-docs-note-item">
+            {attachment.name}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

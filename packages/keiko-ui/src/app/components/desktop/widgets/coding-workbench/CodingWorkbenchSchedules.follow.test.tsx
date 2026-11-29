@@ -1,0 +1,190 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CodingWorkbenchSchedule } from "@oscharko-dev/keiko-contracts";
+import { ApiError } from "@/lib/api-shared-primitives";
+import { controlCodingSchedule, fetchCodingSchedules } from "@/lib/coding-schedules-api";
+import { CodingWorkbenchSchedules, SCHEDULE_REREAD_GRACE_MS } from "./CodingWorkbenchSchedules";
+
+vi.mock("@/lib/coding-schedules-api", () => ({
+  controlCodingSchedule: vi.fn(),
+  fetchCodingSchedules: vi.fn(),
+}));
+vi.mock("@/lib/client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));
+
+const NOW = Date.parse("2026-11-29T09:00:00.000Z");
+
+function schedule(
+  dueInMs: number,
+  runCount: number,
+  wait?: CodingWorkbenchSchedule["wait"],
+): CodingWorkbenchSchedule {
+  return {
+    id: "aut_follow",
+    status: "active",
+    cadence: "in",
+    name: "Check back",
+    runCount,
+    dueAt: new Date(NOW + dueInMs).toISOString(),
+    ...(wait === undefined ? {} : { wait }),
+  };
+}
+
+function lists(...answers: readonly (readonly CodingWorkbenchSchedule[])[]): void {
+  const queue = [...answers];
+  vi.mocked(fetchCodingSchedules).mockImplementation(() =>
+    Promise.resolve({
+      taskId: "task-9",
+      schedules: [...(queue.length > 1 ? queue.shift()! : queue[0]!)],
+    }),
+  );
+}
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.useFakeTimers({ now: NOW, toFake: ["setTimeout", "clearTimeout", "Date"] });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+// A wake run is started by the server, not by this window, so the open task used to show the
+// pre-wake timeline and status until a reload (2026-11-29 reachability walk, gap 4).
+describe("following a scheduled wake run in the open task", () => {
+  it("reads the run status again when the wake is due", async () => {
+    lists([schedule(5_000, 0)], [schedule(3_600_000, 1)]);
+    const follow = vi.fn(() => Promise.resolve());
+    render(
+      <CodingWorkbenchSchedules taskId="task-9" runActive={false} onWakeMayHaveRun={follow} />,
+    );
+    await flush();
+    expect(follow).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000 + SCHEDULE_REREAD_GRACE_MS);
+    });
+    // Once for the due wake, once for the run count the next list shows.
+    expect(follow).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the run status again when a later list shows the wake ran", async () => {
+    lists([schedule(600_000, 0)], [schedule(600_000, 1, "run-active")]);
+    const follow = vi.fn(() => Promise.resolve());
+    const { rerender } = render(
+      <CodingWorkbenchSchedules taskId="task-9" runActive={false} onWakeMayHaveRun={follow} />,
+    );
+    await flush();
+    rerender(<CodingWorkbenchSchedules taskId="task-9" runActive onWakeMayHaveRun={follow} />);
+    await flush();
+    expect(follow).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read the run status for an unchanged list", async () => {
+    lists([schedule(600_000, 0)]);
+    const follow = vi.fn(() => Promise.resolve());
+    const { rerender } = render(
+      <CodingWorkbenchSchedules taskId="task-9" runActive={false} onWakeMayHaveRun={follow} />,
+    );
+    await flush();
+    rerender(<CodingWorkbenchSchedules taskId="task-9" runActive onWakeMayHaveRun={follow} />);
+    await flush();
+    expect(follow).not.toHaveBeenCalled();
+  });
+
+  it("holds the actions while a schedule waits for a run", async () => {
+    lists([schedule(-1_000, 1, "run-active")]);
+    render(<CodingWorkbenchSchedules taskId="task-9" runActive={false} />);
+    await flush();
+    expect(screen.getByRole("button", { name: /Pause/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Delete/ })).toBeDisabled();
+  });
+});
+
+// Gap 5: a change refused because a wake run holds the task is a wait, not a failure.
+describe("a schedule change while a run holds the task", () => {
+  it("shows a wait notice, follows the run and never the error", async () => {
+    lists([schedule(600_000, 0)]);
+    vi.mocked(controlCodingSchedule).mockRejectedValue(
+      new ApiError("CODING_SCHEDULE_RUN_ACTIVE", "run active", 409),
+    );
+    const follow = vi.fn(() => Promise.resolve());
+    render(
+      <CodingWorkbenchSchedules taskId="task-9" runActive={false} onWakeMayHaveRun={follow} />,
+    );
+    await flush();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Pause/ }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(screen.getByRole("status")).toHaveTextContent("Waits until the current run finishes.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(follow).toHaveBeenCalledTimes(1);
+  });
+
+  // Audit 2026-11-29: a run that ended before this window saw it never lifts the notice through a
+  // run start, so the notice must not hold the actions; a retry that succeeds lifts it.
+  it("keeps the actions usable while it waits, and a successful retry lifts the notice", async () => {
+    lists([schedule(600_000, 0)]);
+    vi.mocked(controlCodingSchedule).mockRejectedValueOnce(
+      new ApiError("CODING_SCHEDULE_RUN_ACTIVE", "run active", 409),
+    );
+    render(<CodingWorkbenchSchedules taskId="task-9" runActive={false} />);
+    await flush();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Pause/ }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Pause/ })).toBeEnabled();
+    vi.mocked(controlCodingSchedule).mockResolvedValueOnce({ status: "paused" });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Pause/ }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("still reports any other refusal as an error", async () => {
+    lists([schedule(600_000, 0)]);
+    vi.mocked(controlCodingSchedule).mockRejectedValue(new ApiError("INTERNAL", "boom", 500));
+    render(<CodingWorkbenchSchedules taskId="task-9" runActive={false} />);
+    await flush();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Pause/ }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(screen.getByRole("alert")).toHaveTextContent("could not be read or changed");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("lifts the wait notice once a run is shown and settles", async () => {
+    lists([schedule(600_000, 0)]);
+    vi.mocked(controlCodingSchedule).mockRejectedValue(
+      new ApiError("CODING_SCHEDULE_RUN_ACTIVE", "run active", 409),
+    );
+    const { rerender } = render(<CodingWorkbenchSchedules taskId="task-9" runActive={false} />);
+    await flush();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Pause/ }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    rerender(<CodingWorkbenchSchedules taskId="task-9" runActive />);
+    await flush();
+    rerender(<CodingWorkbenchSchedules taskId="task-9" runActive={false} />);
+    await flush();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("button", { name: /Pause/ })).toBeEnabled();
+  });
+});

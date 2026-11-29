@@ -29,6 +29,11 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { reportTaskSubmission } from "./codingWorkbenchTaskSubmission";
+import { WorkbenchAttachButton, WorkbenchAttachmentIntake } from "./CodingWorkbenchAttachments";
+import {
+  useCodingWorkbenchAttachments,
+  type WorkbenchAttachments,
+} from "./useCodingWorkbenchAttachments";
 import { CodingWorkbenchAgentToggle } from "./CodingWorkbenchAgentToggle";
 import { FileReferenceChips, FileReferencePopover } from "./CodingWorkbenchFileReferences";
 import promptStyles from "./CodingWorkbenchPromptInputs.module.css";
@@ -250,6 +255,10 @@ interface TaskComposerController {
   readonly deliveryBlocked: boolean;
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   readonly onTextChange: (value: string, cursor: number | null) => void;
+  /** The images and PDFs added by the button, a drop or a paste; sent with the next prompt. */
+  readonly attachments: WorkbenchAttachments;
+  /** The selected model, whose media decide what the composer takes. */
+  readonly model: ModelCapability | undefined;
 }
 
 const ORDINARY_DRAFT: DraftCommand = { submission: null, pending: false };
@@ -388,12 +397,33 @@ interface ComposerLists {
   readonly picker: FileReferencePicker;
   readonly menu: SlashMenu;
   readonly mentions: ComposerMentions;
+  readonly attachments: WorkbenchAttachments;
+}
+
+// A plain submit while a turn runs pauses the run when it cannot send the draft; only a submit that
+// sends a prompt takes the added files along.
+function submitSendsPrompt(input: TaskStartSectionProps, draft: string): boolean {
+  return input.runState !== "running" || (canDeliver(input) && draft.trim().length > 0);
 }
 
 interface ComposerSubmit {
   readonly submit: (mode?: CodingWorkbenchPromptDelivery) => void;
   readonly submitBlocked: boolean;
   readonly submitFeedback: string | null;
+}
+
+// The files go with the prompt they were sent with: an accepted prompt empties the draft and takes
+// them along, while a refused or failed send keeps the draft and its files for another try.
+function useFilesFollowSentDraft(clear: () => void, taskIntent: string): () => void {
+  const sent = useRef(false);
+  useEffect(() => {
+    if (!sent.current || taskIntent.trim().length > 0) return;
+    sent.current = false;
+    clear();
+  }, [clear, taskIntent]);
+  return useCallback((): void => {
+    sent.current = true;
+  }, []);
 }
 
 function useComposerSubmit(
@@ -405,6 +435,7 @@ function useComposerSubmit(
   const { onTaskIntentChange, taskIntent } = input;
   const { picker, menu } = lists;
   const [blockedSubmitAttempted, setBlockedSubmitAttempted] = useState(false);
+  const markFilesSent = useFilesFollowSentDraft(lists.attachments.clear, taskIntent);
   const blockedReason = submitBlockedReason(input, t, undefined, menu.inspect(taskIntent));
   // Send now and Queue are blocked by an empty draft, which a plain submit while running is not.
   const feedbackReason =
@@ -423,8 +454,10 @@ function useComposerSubmit(
     // The mentions name the tokens of exactly the text that is sent: the command's arguments for a
     // command, the draft otherwise, trimmed as the request trims it.
     const sent = (draftCommand.submission?.text ?? displayedDraft).trim();
+    const attached = submitSendsPrompt(input, displayedDraft) ? lists.attachments.references() : [];
+    if (attached.length > 0) markFilesSent();
     const attachments: PromptAttachments = {
-      references: picker.referencesFor(displayedDraft),
+      references: [...picker.referencesFor(displayedDraft), ...attached],
       mentions: lists.mentions.mentionsFor(displayedDraft, sent, picker.agentsFor(displayedDraft)),
     };
     submitTask(input, displayedDraft, mode, attachments, draftCommand.submission);
@@ -574,6 +607,22 @@ function useComposerDictation(
   return { dictation, dictationVisible };
 }
 
+// Images and PDFs from outside the workspace ride a prompt where the run's runtime takes files.
+function useComposerAttachments(input: TaskStartSectionProps): {
+  readonly model: ModelCapability | undefined;
+  readonly attachments: WorkbenchAttachments;
+} {
+  const model = input.models.find((one) => one.id === input.selectedModelId);
+  const attachments = useCodingWorkbenchAttachments({
+    enabled:
+      input.runtimePreference === "managed-gateway" &&
+      input.promptInputs?.references === true &&
+      referencesOffered(input.runState),
+    model,
+  });
+  return { model, attachments };
+}
+
 function useTaskComposerController(
   input: TaskStartSectionProps,
   t: CodingWorkbenchTranslate,
@@ -589,7 +638,8 @@ function useTaskComposerController(
   const mentions = useMentions(input, textareaRef);
   const picker = useComposerPicker(input, textareaRef, mentions);
   const menu = useComposerMenu(input, t, textareaRef);
-  const lists: ComposerLists = { picker, menu, mentions };
+  const { model, attachments } = useComposerAttachments(input);
+  const lists: ComposerLists = { picker, menu, mentions, attachments };
   const { submit, submitBlocked, submitFeedback } = useComposerSubmit(input, t, textareaRef, lists);
   const deliveryEnabled = canDeliver(input);
   const onKeyDown = useComposerKeys(lists, deliveryEnabled, submit);
@@ -609,6 +659,8 @@ function useTaskComposerController(
     deliveryEnabled,
     deliveryBlocked: input.mutationPending || taskIntent.trim().length === 0,
     onKeyDown,
+    attachments,
+    model,
     onTextChange: (value, cursor): void => {
       picker.track(value, cursor);
       menu.track(cursor);
@@ -701,6 +753,7 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
           controller.onTextChange(event.currentTarget.value, event.currentTarget.selectionStart)
         }
         onKeyDown={controller.onKeyDown}
+        onPasteFiles={controller.attachments.enabled ? controller.attachments.add : undefined}
         aboveInput={<FileReferences controller={controller} t={t} />}
         belowInput={
           <>
@@ -734,6 +787,7 @@ function FileReferences({ controller, t }: Pick<ComposerViewProps, "controller" 
       <SkillMentionPopover menu={controller.skillMenu} t={t} />
       <FileReferencePopover picker={controller.picker} t={t} />
       <FileReferenceChips picker={controller.picker} t={t} />
+      <WorkbenchAttachmentIntake attachments={controller.attachments} t={t} />
     </>
   );
 }
@@ -789,6 +843,7 @@ function ComposerFooter({ input, controller, t }: ComposerViewProps): ReactNode 
         visible={controller.dictationVisible}
       />
       <div className="cmp-bar-main">
+        <WorkbenchAttachButton attachments={controller.attachments} model={controller.model} />
         <DictationControl controller={controller} />
         <ComposerControls input={input} controller={controller} t={t} />
       </div>

@@ -348,6 +348,29 @@ describe("a subagent's row (U-52)", () => {
     );
   });
 
+  it("shows the child's report, labelled as the report, below the prompt", () => {
+    const container = renderTools([
+      {
+        ...SUBAGENT,
+        presentation: {
+          ...SUBAGENT.presentation,
+          output: {
+            head: "There are 42 test files.",
+            tail: "",
+            lineCount: 1,
+            hiddenLineCount: 0,
+            truncated: false,
+          },
+        },
+      },
+    ]);
+    const found = row(container, 0);
+    expect(within(found).getByRole("figure", { name: "Report" })).toHaveTextContent(
+      "There are 42 test files.",
+    );
+    expect(within(found).queryByRole("figure", { name: "Output" })).toBeNull();
+  });
+
   it("says the prompt left the live view when the feed shed it", () => {
     const { taskPrompt: _prompt, ...facts } = SUBAGENT.presentation ?? {};
     const container = renderTools([

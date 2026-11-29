@@ -81,7 +81,8 @@ export interface CodingWorkbenchRuntimeActions extends RuntimeMutationActions {
   readonly refreshProfile: () => Promise<void>;
   readonly refreshSource: () => Promise<void>;
   readonly refreshRuntime: () => Promise<void>;
-  readonly refreshRun: () => Promise<void>;
+  /** `quiet` reads the run in the background: a failed read leaves no refresh error on screen. */
+  readonly refreshRun: (quiet?: boolean) => Promise<void>;
 }
 
 interface RuntimeActionInput {

@@ -12,7 +12,7 @@ import {
 import {
   CODING_WORKBENCH_PROMPT_REFERENCES_MAX,
   type CodingWorkbenchMentionableAgent,
-  type CodingWorkbenchPromptReference,
+  type CodingWorkbenchPromptWorkspaceReference,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import { fetchFilesSearch } from "@/lib/api";
@@ -84,9 +84,9 @@ export interface FileReferencePicker {
   readonly listId: string;
   readonly optionId: (index: number) => string;
   /** The files the draft still names, in the order they were picked: what a prompt sends. */
-  readonly references: readonly CodingWorkbenchPromptReference[];
+  readonly references: readonly CodingWorkbenchPromptWorkspaceReference[];
   /** The same for a draft read straight from the textarea, which may be ahead of React's state. */
-  readonly referencesFor: (draft: string) => readonly CodingWorkbenchPromptReference[];
+  readonly referencesFor: (draft: string) => readonly CodingWorkbenchPromptWorkspaceReference[];
   /** The id of the option list for `aria-controls`, present only while a list is on screen. */
   readonly controls: string | undefined;
   /** True once the contract's bound of referenced files is reached. */
@@ -231,7 +231,7 @@ function useMentionState(enabled: boolean, draft: string): MentionState {
 interface PickedPaths {
   readonly picked: readonly string[];
   readonly setPicked: (paths: readonly string[]) => void;
-  readonly references: readonly CodingWorkbenchPromptReference[];
+  readonly references: readonly CodingWorkbenchPromptWorkspaceReference[];
   readonly paths: readonly string[];
 }
 
@@ -386,7 +386,7 @@ export function useFileReferencePicker(input: FileReferencePickerInput): FileRef
     controls: open && hasList ? listId : undefined,
     optionId: (index: number): string => `${baseId}-file-reference-${String(index)}`,
     references,
-    referencesFor: (value: string): readonly CodingWorkbenchPromptReference[] =>
+    referencesFor: (value: string): readonly CodingWorkbenchPromptWorkspaceReference[] =>
       referencesInDraft(value, picked),
     atLimit,
     track,

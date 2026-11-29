@@ -1,7 +1,15 @@
 import type { CodingHistoryMessage } from "./codingRuntimeHistory.js";
 import { createHash } from "node:crypto";
 
-import type { VerificationKind } from "@oscharko-dev/keiko-contracts";
+import type {
+  CodingSafeActivityMessageAttachment,
+  VerificationKind,
+} from "@oscharko-dev/keiko-contracts";
+import {
+  CODING_SAFE_ACTIVITY_MAX_ATTACHMENTS_PER_MESSAGE,
+  CODING_SAFE_ACTIVITY_MAX_ATTACHMENT_NAME_CHARS,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import { hasControlCharacter } from "@oscharko-dev/keiko-contracts/runtime/text-safety";
 import { toolArgumentLimitsByToolName } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import {
   activityLogEvent,
@@ -38,7 +46,11 @@ import {
   isOpenCodeToolExecutionFailure,
 } from "./opencodeNativeTools.js";
 import { openCodeNativeVerificationKind } from "./opencodeNativePolicy.js";
-import { openCodeToolDetail } from "./codingSafeActivityToolDetail.js";
+import {
+  boundedToolText,
+  openCodeToolDetail,
+  toolOutputPreview,
+} from "./codingSafeActivityToolDetail.js";
 import { OPENCODE_PLAN_CARRIER_TOOLS } from "./opencodeProtocol.js";
 import { openCodePlanCarrierSignal } from "./opencodeSafeActivity.js";
 import { ConversationLedger } from "./opencodeV2HistoryConversation.js";
@@ -783,13 +795,17 @@ function shellExitCode(state: Readonly<Record<string, unknown>>): number | undef
   return typeof exit === "number" && Number.isInteger(exit) ? exit : undefined;
 }
 
-// A completed part is a succeeded tool unless its own metadata says the work failed.
+// A completed part is a succeeded tool unless its own metadata says the work failed. A subagent
+// call completes the moment its child starts working in the background; its row runs until the
+// child's report settles it (`subagentReportCandidate`), never showing the child as done before.
 function displayToolState(
   name: string,
   state: Readonly<Record<string, unknown>>,
 ): "pending" | "running" | "succeeded" | "failed" | "denied" {
   const status = state.status;
   if (status === "streaming") return "pending";
+  if (status === "completed" && name === "subagent" && launchedChild(state) !== undefined)
+    return "running";
   if (status === "completed")
     return isOpenCodeToolExecutionFailure(name, state) ? "failed" : "succeeded";
   if (status === "error") return isOpenCodePermissionRejection(state) ? "denied" : "failed";
@@ -1120,6 +1136,7 @@ function messageCandidates(
         ...(keikoContinuationOrigin(message.metadata) === undefined
           ? {}
           : { origin: "keiko" as const }),
+        ...sentAttachments(message.files),
         messageId: id,
         occurredAt,
       }),
@@ -1128,7 +1145,86 @@ function messageCandidates(
   }
   if (message.type === "compaction") return [nativeCompactionCandidate(message, id)];
   if (message.type === "idle") return idleCandidates(id, message.outcome, children);
+  const reports = subagentReportCandidates(message, id, children);
+  if (reports.length > 0) return reports;
   return [candidate(`${id}:other`, "observation", message.type)];
+}
+
+// The images and PDFs a user message carried, by the name and kind its chip shows. The runtime
+// stores each file with its bytes (`data`); only the name and the media type are read from it.
+function sentAttachments(files: unknown): {
+  readonly attachments?: readonly CodingSafeActivityMessageAttachment[];
+} {
+  if (!Array.isArray(files)) return {};
+  const attachments = (files as readonly unknown[])
+    .flatMap((file): readonly CodingSafeActivityMessageAttachment[] => {
+      const entry = record(file);
+      const kind = attachmentKind(entry?.mime);
+      const name = attachmentName(entry?.name);
+      return kind === undefined || name === undefined ? [] : [{ name, kind }];
+    })
+    .slice(0, CODING_SAFE_ACTIVITY_MAX_ATTACHMENTS_PER_MESSAGE);
+  return attachments.length === 0 ? {} : { attachments };
+}
+
+function attachmentKind(mime: unknown): CodingSafeActivityMessageAttachment["kind"] | undefined {
+  if (typeof mime !== "string") return undefined;
+  if (mime.startsWith("image/")) return "image";
+  return mime === "application/pdf" ? "document" : undefined;
+}
+
+// A chip shows one line of printable text under the credential floor every tool text keeps,
+// bounded without splitting a character.
+function attachmentName(name: unknown): string | undefined {
+  if (typeof name !== "string") return undefined;
+  const oneLine = Array.from(name)
+    .filter((character) => !hasControlCharacter(character))
+    .join("");
+  return boundedToolText(oneLine, CODING_SAFE_ACTIVITY_MAX_ATTACHMENT_NAME_CHARS)?.text;
+}
+
+// The report wrapper the runtime puts around a child's answer (2.4.x `<background-result …>`, 2.2.x
+// `<subagent …>`); its attributes repeat the child's id and description, so only the body is shown.
+const SUBAGENT_REPORT_WRAPPER =
+  /^\s*<(background-result|subagent)\b[^>]*>\n?([\s\S]*?)\n?<\/\1>\s*$/u;
+
+function subagentReportBody(text: string): string {
+  return SUBAGENT_REPORT_WRAPPER.exec(text)?.[2] ?? text;
+}
+
+/**
+ * A child's report, shown as the output of the call that launched it: the row already names the
+ * agent and its task, and the report is what the subagent found. The row keeps the launch call's
+ * own state (a settled call does not settle again); the text keeps the credential floor and the
+ * output bounds of every tool row, and never reaches the Activity Log.
+ */
+function subagentReportCandidates(
+  message: Readonly<Record<string, unknown>>,
+  id: string,
+  children: BackgroundChildren,
+): readonly Candidate[] {
+  const child = backgroundReport(message);
+  const calls = child === undefined ? undefined : children.launchCalls.get(child);
+  if (calls === undefined || calls.length === 0 || typeof message.text !== "string") return [];
+  const output = toolOutputPreview(subagentReportBody(message.text));
+  const state = reportedChildState(record(message.metadata)?.state);
+  return calls.map((launch, index) =>
+    candidate(`${id}:subagent-report:${String(index)}`, "observation", message.text, {
+      kind: "tool",
+      messageId: launch.messageId,
+      callId: launch.callId,
+      tool: "subagent",
+      state,
+      occurredAt: eventTime(message),
+      ...(output === undefined ? {} : { presentation: { output } }),
+    }),
+  );
+}
+
+// How the child's round ended, as the runtime's report names it; an unnamed end is not a success.
+function reportedChildState(state: unknown): "succeeded" | "failed" | "cancelled" {
+  if (state === "completed") return "succeeded";
+  return state === "cancelled" ? "cancelled" : "failed";
 }
 
 /**
@@ -1161,8 +1257,19 @@ interface BackgroundChildren {
    * without a clock. A subagent's own background command is reported to the child, not here.
    */
   readonly jobs: Set<string>;
+  /**
+   * The call that launched each child, so the child's report is shown in that call's row: the
+   * timeline names the subagent there, and its report is what the subagent did.
+   */
+  /** Every call of a child's current round, each settled by the round's one report. */
+  readonly launchCalls: Map<string, readonly LaunchCall[]>;
   /** This pass's silent children (`OpenCodeV2HistoryWindow.silentChildren`); never carried over. */
   readonly silent?: ReadonlySet<string> | undefined;
+}
+
+interface LaunchCall {
+  readonly messageId: string;
+  readonly callId: string;
 }
 
 const BACKGROUND_CHILD_SESSION_ID = /^ses_[A-Za-z0-9_-]{1,251}$/u;
@@ -1171,7 +1278,10 @@ function backgroundLaunch(part: unknown): string | undefined {
   const tool = record(part);
   if (tool?.type !== "tool" || tool.name !== "subagent") return undefined;
   const state = record(tool.state);
-  if (state?.status !== "completed") return undefined;
+  return state?.status === "completed" ? launchedChild(state) : undefined;
+}
+
+function launchedChild(state: Readonly<Record<string, unknown>>): string | undefined {
   return backgroundChildId(record(state.metadata)?.sessionID);
 }
 
@@ -1221,12 +1331,21 @@ function observeBackgroundChildren(
   for (const part of message.content as readonly unknown[]) {
     const job = backgroundShellLaunch(part);
     if (job !== undefined) children.jobs.add(job);
-    const launched = backgroundLaunch(part);
-    if (launched === undefined) continue;
-    children.launched.add(launched);
-    // A call to a child that already reported starts a new round, which reports again.
-    children.reported.delete(launched);
+    observeLaunch(part, message.id, children);
   }
+}
+
+function observeLaunch(part: unknown, messageId: unknown, children: BackgroundChildren): void {
+  const launched = backgroundLaunch(part);
+  if (launched === undefined) return;
+  children.launched.add(launched);
+  const callId = record(part)?.id;
+  // A call to a child that already reported starts a new round, which reports again; a call that
+  // joins a running round is settled by that round's report, with the calls before it.
+  const round = children.reported.has(launched) ? [] : (children.launchCalls.get(launched) ?? []);
+  if (typeof callId === "string" && typeof messageId === "string")
+    children.launchCalls.set(launched, [...round, { messageId, callId }]);
+  children.reported.delete(launched);
 }
 
 // The held idle message keeps its own candidate unchanged; a release once every owed child is silent
@@ -1334,6 +1453,7 @@ interface ScanState {
   readonly launched: ReadonlySet<string>;
   readonly reported: ReadonlySet<string>;
   readonly jobs: ReadonlySet<string>;
+  readonly launchCalls?: ReadonlyMap<string, readonly LaunchCall[]> | undefined;
 }
 
 /** Where the next sync reads from (#4104): the anchor message and what the scan held before it. */
@@ -1429,6 +1549,7 @@ function snapshotAnchor(
       launched: new Set(cursor.children.launched),
       reported: new Set(cursor.children.reported),
       jobs: new Set(cursor.children.jobs),
+      launchCalls: new Map(cursor.children.launchCalls),
     },
   };
 }
@@ -1445,6 +1566,7 @@ function allCandidates(
       launched: new Set(window.start?.launched),
       reported: new Set(window.start?.reported),
       jobs: new Set(window.start?.jobs),
+      launchCalls: new Map(window.start?.launchCalls),
       silent: context.silentChildren,
     },
     parentMessageId: window.start?.parentMessageId,
@@ -1790,6 +1912,7 @@ class HistoryProjection implements OpenCodeV2HistoryProjection {
       launched: new Set(start?.launched),
       reported: new Set(start?.reported),
       jobs: new Set(start?.jobs),
+      launchCalls: new Map(start?.launchCalls),
     };
     for (const message of messages) observeBackgroundChildren(message, children);
     return owedOf(children);

@@ -7,6 +7,17 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.progress.paused": "Paused",
   "codingWorkbench.progress.review": "Review now",
   "codingWorkbench.progress.answer": "Answer question",
+  "codingWorkbench.attach.rejected.unsupported":
+    "This file type cannot be attached here. Attach a PNG, JPEG, GIF or WebP image, or a PDF; reference workspace files with @.",
+  "codingWorkbench.attach.rejected.model":
+    "The selected model does not accept this kind of file. Choose a model that takes images or PDFs.",
+  "codingWorkbench.attach.rejected.too-large":
+    "This file is larger than 512 KiB and could not be made smaller. Attach a smaller file.",
+  "codingWorkbench.attach.rejected.run-budget":
+    "These files add up to more than 1 MiB for this task. Remove a file or attach a smaller one.",
+  "codingWorkbench.attach.rejected.too-many":
+    "A prompt carries at most 16 files. Remove a file to add another.",
+  "codingWorkbench.attach.rejected.unreadable": "The file could not be read. Add it again.",
   "codingWorkbench.schedules.title": "Scheduled continuations",
   "codingWorkbench.schedules.unnamed": "Scheduled continuation",
   "codingWorkbench.schedules.next": "{label} · next {time}",
@@ -20,6 +31,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.pause": "Pause",
   "codingWorkbench.schedules.resume": "Resume",
   "codingWorkbench.schedules.delete": "Delete",
+  "codingWorkbench.schedules.waitsForRun": "Waits until the current run finishes.",
   "codingWorkbench.schedules.error": "The schedules could not be read or changed. Try again.",
   "codingWorkbench.history.scheduled": "Scheduled continuation",
   "codingWorkbench.history.title": "Coding History",
@@ -1388,7 +1400,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.runtime":
     "Keiko ended the run after the actions shown above because of an internal error. Start the task again. If the error recurs, create an error report below and pass it to your support.",
   "codingWorkbench.event.failure.invalid-intent":
-    "Keiko refused the task before it ran, for example because a file you referenced with @ is missing, outside the workspace or protected, or because the slash command is not available. Check the referenced files and the command, then start the task again.",
+    "Keiko refused the task before it ran, for example because a file you referenced with @ is missing, outside the workspace or protected, because an attached file is not an image or PDF the selected model accepts, or because the slash command is not available. Check the referenced and attached files and the command, then start the task again.",
   "codingWorkbench.event.failure.workspace-unqualified":
     "Keiko does not let an agent work in this folder because it contains Keiko's own installation, which the agent could otherwise change. Choose a project folder outside the Keiko installation, then start the task again.",
   "codingWorkbench.event.failure.runtime-supervisor-grants-acl":
@@ -1559,6 +1571,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.command": "Command",
   "codingWorkbench.activity.prompt": "Prompt",
   "codingWorkbench.activity.agentMessage": "Message to the agent",
+  "codingWorkbench.activity.attachments": "Sent with this message",
+  "codingWorkbench.activity.subagentReport": "Report",
   "codingWorkbench.activity.output": "Output",
   "codingWorkbench.activity.hiddenLines": "{count} lines hidden",
   "codingWorkbench.activity.hiddenLines.one": "1 line hidden",

@@ -3,12 +3,14 @@
 import {
   useEffect,
   type ChangeEventHandler,
+  type ClipboardEvent,
   type KeyboardEventHandler,
   type ReactNode,
   type RefObject,
   type SyntheticEvent,
 } from "react";
 import type { ComposerKeyEvent } from "./composer-editor-types";
+import { clipboardFiles } from "./composerFiles";
 
 /**
  * The one composer shell every conversational surface renders: the input stack (optional content
@@ -37,6 +39,11 @@ export interface ComposerShellProps {
   readonly aboveInput?: ReactNode;
   readonly belowInput?: ReactNode;
   readonly footer: ReactNode;
+  /**
+   * Takes the files a paste carries (a copied screenshot or file); absent, a paste stays the input's
+   * own. A paste of text alone never reaches it.
+   */
+  readonly onPasteFiles?: ((files: readonly File[]) => void) | undefined;
 }
 
 /** uiux-fix F009 C089 — grow with the content up to ~8–9 lines, then scroll. */
@@ -68,7 +75,7 @@ export function useComposerAutoGrow(
 
 type ComposerTextareaProps = Omit<
   ComposerShellProps,
-  "aboveInput" | "belowInput" | "footer" | "input"
+  "aboveInput" | "belowInput" | "footer" | "input" | "onPasteFiles"
 >;
 
 function ComposerTextarea({
@@ -113,16 +120,31 @@ function ComposerTextarea({
   );
 }
 
+// The paste reaches the stack from the textarea or the rich editor alike, as paste events bubble;
+// only a paste that carries files is taken, so its text is never pasted as a file name too.
+function pastedFilesHandler(
+  onPasteFiles: ComposerShellProps["onPasteFiles"],
+): ((event: ClipboardEvent<HTMLDivElement>) => void) | undefined {
+  if (onPasteFiles === undefined) return undefined;
+  return (event) => {
+    const files = clipboardFiles(event.clipboardData);
+    if (files.length === 0) return;
+    event.preventDefault();
+    onPasteFiles(files);
+  };
+}
+
 export function ComposerShell({
   aboveInput,
   belowInput,
   footer,
   input,
+  onPasteFiles,
   ...textarea
 }: ComposerShellProps): ReactNode {
   return (
     <>
-      <div className="cmp-input-stack">
+      <div className="cmp-input-stack" onPaste={pastedFilesHandler(onPasteFiles)}>
         {aboveInput}
         <div className="cmp-input-combobox">{input ?? <ComposerTextarea {...textarea} />}</div>
         {belowInput}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { ComposerShell, composerEnterSubmits } from "./ComposerShell";
@@ -47,5 +47,77 @@ describe("ComposerShell", () => {
     expect(textarea.closest(".cmp-input-stack")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Send" }).closest(".cmp-footer-row")).not.toBeNull();
     expect(await axe(document.body)).toHaveNoViolations();
+  });
+});
+
+// 2026-11-29: a screenshot pasted into the composer is an attachment, in the chat and the Workbench.
+describe("ComposerShell paste of files", () => {
+  const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "image.png", {
+    type: "image/png",
+  });
+
+  function renderPasting(onPasteFiles?: (files: readonly File[]) => void): HTMLElement {
+    render(
+      <ComposerShell
+        value=""
+        placeholder="Ask"
+        ariaLabel="Message"
+        onChange={() => undefined}
+        footer={null}
+        onPasteFiles={onPasteFiles}
+      />,
+    );
+    return screen.getByRole("textbox", { name: "Message" });
+  }
+
+  it("hands the files of a paste to the surface and keeps them out of the text", () => {
+    const onPasteFiles = vi.fn();
+    const textarea = renderPasting(onPasteFiles);
+    const pasted = fireEvent.paste(textarea, {
+      clipboardData: { files: [image], items: [], getData: (): string => "" },
+    });
+    expect(onPasteFiles).toHaveBeenCalledWith([image]);
+    expect(pasted).toBe(false);
+  });
+
+  it("takes a screenshot the clipboard carries only as a file item", () => {
+    const onPasteFiles = vi.fn();
+    const textarea = renderPasting(onPasteFiles);
+    fireEvent.paste(textarea, {
+      clipboardData: {
+        files: [],
+        items: [
+          { kind: "string", getAsFile: (): null => null },
+          { kind: "file", getAsFile: (): File => image },
+        ],
+        getData: (): string => "",
+      },
+    });
+    expect(onPasteFiles).toHaveBeenCalledWith([image]);
+  });
+
+  it("leaves a paste of text alone, and every paste where the surface takes no files", () => {
+    const onPasteFiles = vi.fn();
+    const textarea = renderPasting(onPasteFiles);
+    const text = fireEvent.paste(textarea, {
+      clipboardData: {
+        files: [],
+        items: [{ kind: "string", getAsFile: (): null => null }],
+        getData: (): string => "pasted words",
+      },
+    });
+    expect(text).toBe(true);
+    const cells = fireEvent.paste(textarea, {
+      clipboardData: { files: [image], items: [], getData: (): string => "A1\tB1" },
+    });
+    expect(cells).toBe(true);
+    expect(onPasteFiles).not.toHaveBeenCalled();
+    cleanup();
+    const plain = renderPasting();
+    expect(
+      fireEvent.paste(plain, {
+        clipboardData: { files: [image], items: [], getData: (): string => "" },
+      }),
+    ).toBe(true);
   });
 });

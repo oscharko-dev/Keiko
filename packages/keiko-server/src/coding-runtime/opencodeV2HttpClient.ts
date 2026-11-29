@@ -9,6 +9,7 @@ import {
   isCodingWorkbenchAgent,
   isCodingWorkbenchBuiltInAgent,
   isCodingWorkbenchCommandName,
+  CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES,
   isCodingWorkbenchMentionName,
   isCodingWorkbenchPromptDelivery,
   parseCodingWorkbenchPromptMentions,
@@ -39,7 +40,7 @@ export const OPENCODE_PROMPT_FILE_MAX_BYTES = 64 * 1024;
  * One image or PDF attachment (#3906 AC1). Larger than a text file because a screenshot is; the
  * run's attachment budget still bounds what all of them add up to.
  */
-export const OPENCODE_PROMPT_MEDIA_MAX_BYTES = 512 * 1024;
+export const OPENCODE_PROMPT_MEDIA_MAX_BYTES = CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES;
 /** The media a prompt may attach inline, as the runtime's own `File.mime`. */
 export const OPENCODE_PROMPT_MEDIA_TYPES = [
   "image/png",

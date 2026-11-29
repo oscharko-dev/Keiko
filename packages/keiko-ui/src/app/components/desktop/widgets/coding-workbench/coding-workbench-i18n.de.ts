@@ -9,6 +9,18 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.progress.paused": "Pausiert",
   "codingWorkbench.progress.review": "Jetzt prüfen",
   "codingWorkbench.progress.answer": "Frage beantworten",
+  "codingWorkbench.attach.rejected.unsupported":
+    "Dieser Dateityp kann hier nicht angehängt werden. Hänge ein PNG-, JPEG-, GIF- oder WebP-Bild oder ein PDF an; Dateien aus dem Arbeitsbereich verweist du mit @.",
+  "codingWorkbench.attach.rejected.model":
+    "Das gewählte Modell nimmt diese Art Datei nicht an. Wähle ein Modell, das Bilder oder PDFs annimmt.",
+  "codingWorkbench.attach.rejected.too-large":
+    "Die Datei ist größer als 512 KiB und ließ sich nicht verkleinern. Hänge eine kleinere Datei an.",
+  "codingWorkbench.attach.rejected.run-budget":
+    "Die Dateien ergeben zusammen mehr als 1 MiB für diese Aufgabe. Entferne eine Datei oder hänge eine kleinere an.",
+  "codingWorkbench.attach.rejected.too-many":
+    "Ein Prompt trägt höchstens 16 Dateien. Entferne eine Datei, um eine weitere anzuhängen.",
+  "codingWorkbench.attach.rejected.unreadable":
+    "Die Datei konnte nicht gelesen werden. Füge sie erneut hinzu.",
   "codingWorkbench.schedules.title": "Geplante Fortsetzungen",
   "codingWorkbench.schedules.unnamed": "Geplante Fortsetzung",
   "codingWorkbench.schedules.next": "{label} · nächste {time}",
@@ -22,6 +34,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.pause": "Pausieren",
   "codingWorkbench.schedules.resume": "Fortsetzen",
   "codingWorkbench.schedules.delete": "Löschen",
+  "codingWorkbench.schedules.waitsForRun": "Wartet, bis der laufende Lauf fertig ist.",
   "codingWorkbench.schedules.error":
     "Die Zeitpläne konnten nicht gelesen oder geändert werden. Bitte erneut versuchen.",
   "codingWorkbench.history.scheduled": "Geplante Fortsetzung",
@@ -1438,7 +1451,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.runtime":
     "Keiko hat den Lauf nach den angezeigten Aktionen wegen eines internen Fehlers beendet. Starte die Aufgabe erneut. Tritt der Fehler wieder auf, erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.event.failure.invalid-intent":
-    "Keiko hat die Aufgabe abgelehnt, bevor sie lief, zum Beispiel weil eine mit @ referenzierte Datei fehlt, außerhalb des Arbeitsbereichs liegt oder geschützt ist, oder weil der Slash-Befehl nicht verfügbar ist. Prüfe die referenzierten Dateien und den Befehl und starte die Aufgabe dann erneut.",
+    "Keiko hat die Aufgabe abgelehnt, bevor sie lief, zum Beispiel weil eine mit @ referenzierte Datei fehlt, außerhalb des Arbeitsbereichs liegt oder geschützt ist, weil eine angehängte Datei kein Bild oder PDF ist, das das gewählte Modell annimmt, oder weil der Slash-Befehl nicht verfügbar ist. Prüfe die referenzierten und angehängten Dateien und den Befehl und starte die Aufgabe dann erneut.",
   "codingWorkbench.event.failure.workspace-unqualified":
     "Keiko lässt in diesem Ordner keinen Agenten arbeiten, weil er Keikos eigene Installation enthält, die der Agent sonst verändern könnte. Wähle einen Projektordner außerhalb der Keiko-Installation und starte die Aufgabe dann erneut.",
   "codingWorkbench.event.failure.runtime-supervisor-grants-acl":
@@ -1617,6 +1630,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.command": "Befehl",
   "codingWorkbench.activity.prompt": "Auftrag",
   "codingWorkbench.activity.agentMessage": "Meldung an den Agenten",
+  "codingWorkbench.activity.attachments": "Mit dieser Nachricht gesendet",
+  "codingWorkbench.activity.subagentReport": "Bericht",
   "codingWorkbench.activity.output": "Ausgabe",
   "codingWorkbench.activity.hiddenLines": "{count} Zeilen ausgeblendet",
   "codingWorkbench.activity.hiddenLines.one": "1 Zeile ausgeblendet",

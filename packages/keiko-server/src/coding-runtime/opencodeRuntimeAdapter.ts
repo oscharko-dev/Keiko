@@ -1785,7 +1785,7 @@ function nativeWebSearchProviderSource(): readonly string[] {
     `          const timeout = AbortSignal.timeout(${String(OPEN_CODE_TOOL_CLIENT_TIMEOUT_MS)});`,
     "          const signal = options && options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;",
     '          const body = JSON.stringify({ action: "web-search", runId, query: String(input.query) });',
-    '          const response = await fetch(endpoint, { method: "POST", redirect: "manual", signal, headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',
+    '          const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal, headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',
     "          const text = await response.text();",
     `          if (text.length > ${String(CODING_TOOL_MAX_BODY_BYTES)}) throw new Error("keiko-websearch-oversized");`,
     "          const answer = JSON.parse(text);",
@@ -2088,7 +2088,9 @@ function v2GovernedAskSource(): readonly string[] {
     '  const id = "per_" + Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("").slice(0, 32);',
     // #3612: the ask names its tool call, so the server can settle the call with the decision.
     "  const body = JSON.stringify({ action: 'permission-request', runId, actionId: seed, properties: { id, sessionID: context.sessionID, permission: governedPermission, patterns: request.patterns, always: [], metadata } });",
-    `  const response = await fetch(endpoint, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(${String(GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS + GOVERNED_TOOL_SETTLEMENT_GRACE_MS)}), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });`,
+    // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
+    // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
+    `  const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(${String(GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS + GOVERNED_TOOL_SETTLEMENT_GRACE_MS)}), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });`,
     "  if (response.status === 409) return refusalResult(response);",
     '  if (!response.ok || response.type === "opaqueredirect") throw new Error("keiko-tool-denied");',
     "}",
@@ -2253,7 +2255,9 @@ function toolSource(
     ...format.subscribeAbort,
     "    const timeout = setTimeout(abort, TIMEOUT_MS);",
     "    try {",
-    '      const response = await fetch(endpoint, { method: "POST", redirect: "manual", signal: controller.signal, headers: { Authorization: `Bearer ${capability}`, "Content-Type": "application/json" }, body });',
+    // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
+    // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
+    '      const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: controller.signal, headers: { Authorization: `Bearer ${capability}`, "Content-Type": "application/json" }, body });',
     '      if (!response.ok || response.type === "opaqueredirect" || response.body === null) throw new Error("keiko-tool-denied");',
     "      const reader = response.body.getReader();",
     "      const chunks = [];",

@@ -1958,6 +1958,10 @@ function WorkbenchHeader({
   readonly columns: Omit<WorkbenchContentProps, "alert" | "workbenchLabel">;
 }): ReactNode {
   const { repositoryRoot, runIsActive, runWorkspace, state, activeWorkspace } = columns;
+  const { refreshRun } = columns.actions;
+  // A schedule's wake may have started a run here; reading it is background work, so a failed read
+  // never shows a refresh error the person did not ask for (U-14).
+  const followWakeRun = useCallback((): Promise<void> => refreshRun(true), [refreshRun]);
   return (
     <header className={styles["cmp-workbench-header"]}>
       <div className={styles.cmpHeaderRow}>
@@ -1978,7 +1982,11 @@ function WorkbenchHeader({
         runRevision={state.run.value?.revision}
         pauseReason={state.run.value?.pauseReason}
       />
-      <CodingWorkbenchSchedules taskId={columns.history.detail?.task.id} runActive={runIsActive} />
+      <CodingWorkbenchSchedules
+        taskId={columns.history.detail?.task.id}
+        runActive={runIsActive}
+        onWakeMayHaveRun={followWakeRun}
+      />
     </header>
   );
 }

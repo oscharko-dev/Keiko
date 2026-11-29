@@ -2,8 +2,11 @@ import { createHash } from "node:crypto";
 import { isAbsolute, relative, resolve, sep, basename, extname } from "node:path";
 
 import {
+  CODING_WORKBENCH_PROMPT_RUN_FILES_MAX_BYTES,
   CODING_WORKBENCH_RUNTIME_INBOX_PREVIEW_MAX_CHARS,
+  isCodingWorkbenchPromptAttachedFile,
   isCodingWorkbenchPromptReferencePath,
+  type CodingWorkbenchPromptAttachedFile,
   type CodingWorkbenchPromptDelivery,
   type CodingWorkbenchPromptMentions,
   type CodingWorkbenchPromptMentionSpan,
@@ -57,7 +60,7 @@ export const OPENCODE_PROMPT_FILES_MAX_BYTES = 3 * OPENCODE_PROMPT_FILE_MAX_BYTE
  * and the Workbench reads that history back whole, so an unbounded sum would let a long session
  * outgrow the history read instead of being refused at the prompt that crossed the bound.
  */
-export const OPENCODE_PROMPT_RUN_FILES_MAX_BYTES = 1024 * 1024;
+export const OPENCODE_PROMPT_RUN_FILES_MAX_BYTES = CODING_WORKBENCH_PROMPT_RUN_FILES_MAX_BYTES;
 
 /**
  * The prompt inputs an OpenCode tool profile can honour. Only the native service governs them: it
@@ -313,6 +316,40 @@ function readBoundedMedia(root: string, real: string, medium: PromptMedium): Res
   };
 }
 
+const ATTACHABLE_MEDIA: readonly PromptMedium[] = [...new Set(PROMPT_MEDIA.values())];
+
+/** The medium the bytes' own signature names; neither a name nor the browser's claim decides it. */
+function sniffedMedium(bytes: Buffer): PromptMedium | undefined {
+  return ATTACHABLE_MEDIA.find((medium) => medium.signature(bytes));
+}
+
+/**
+ * An image or PDF the human attached from outside the workspace: it reaches the runtime only as an
+ * image or PDF the run's model accepts, under the bound of one `@` medium. Its content digest is
+ * its identity, so the same picture dropped twice is attached, and charged, once.
+ */
+function resolveAttachedFile(
+  reference: CodingWorkbenchPromptAttachedFile,
+  media: PromptMediaInputs,
+): ResolvedReference {
+  const bytes = Buffer.from(reference.attached.data, "base64");
+  if (bytes.length > OPENCODE_PROMPT_MEDIA_MAX_BYTES) {
+    throw new PromptInputsRefused("reference-too-large");
+  }
+  const medium = sniffedMedium(bytes);
+  if (medium === undefined) throw new PromptInputsRefused("reference-not-media");
+  if (!media[medium.kind]) throw new PromptInputsRefused("reference-media-unsupported");
+  return {
+    real: `attached:${createHash("sha256").update(bytes).digest("hex")}`,
+    bytes: bytes.length,
+    text: false,
+    attachment: {
+      uri: openCodeV2PromptFileData(bytes, medium.mime),
+      name: stripUnsafeFormatChars(reference.attached.name).trim() || "attachment",
+    },
+  };
+}
+
 /**
  * Resolves one reference against the canonical workspace root. The lexical shape and the sensitive
  * names are judged on the path as written AND on the real path it resolves to, so a link inside the
@@ -324,6 +361,7 @@ function resolveReference(
   reference: CodingWorkbenchPromptReference,
   media: PromptMediaInputs,
 ): ResolvedReference {
+  if (isCodingWorkbenchPromptAttachedFile(reference)) return resolveAttachedFile(reference, media);
   if (!isCodingWorkbenchPromptReferencePath(reference.path)) {
     throw new PromptInputsRefused("reference-invalid");
   }

@@ -29,6 +29,7 @@ import { CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION } from "@oscharko-dev/keiko-c
 import { parseCodingWorkbenchRuntimeReadinessRequest } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { resolveEffectiveCodingWorkbenchMode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import {
+  CODING_WORKBENCH_PROMPT_REQUEST_MAX_BYTES,
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
@@ -371,14 +372,28 @@ function logMutationRefusal(
   logRuntimeOperationRefusal(deps, ctx.correlationId, operation, runId, reason);
 }
 
-function readBody(req: IncomingMessage): Promise<unknown> {
+// A request that carries a prompt may carry the images and PDFs the human attached to it, inline;
+// every other mutation is a small control body.
+const PROMPT_OPERATIONS: ReadonlySet<RuntimeMutationOperationName> = new Set([
+  "start",
+  "retry",
+  "follow-up",
+]);
+
+function bodyLimitOf(operation: RuntimeMutationOperationName): number {
+  return PROMPT_OPERATIONS.has(operation)
+    ? CODING_WORKBENCH_PROMPT_REQUEST_MAX_BYTES
+    : MAX_BODY_BYTES;
+}
+
+function readBody(req: IncomingMessage, limit: number = MAX_BODY_BYTES): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
     let capped = false;
     req.on("data", (chunk: Buffer) => {
       total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
+      if (total > limit) {
         if (!capped) {
           capped = true;
           chunks.length = 0;
@@ -529,7 +544,7 @@ async function mutation(
     return notFound(ctx.correlationId);
   return withBody(
     async () => {
-      const body = await readBody(ctx.req);
+      const body = await readBody(ctx.req, bodyLimitOf(operationName));
       if (body === undefined) {
         logMutationRefusal(deps, ctx, operationName, runId, "invalid-intent");
         return failureResult("invalid-intent", ctx.correlationId);

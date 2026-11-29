@@ -3556,6 +3556,29 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
     expect(container.querySelector(".cmp-model")).toHaveClass("cmp-model-compact");
   });
 
+  // 2026-11-29: a screenshot pasted into the chat composer is attached like a dropped one.
+  it("attaches a pasted image through the same intake as a dropped one", async () => {
+    const model = { ...chatModelCapability("test-chat-1"), supportsImageInput: true };
+    const session = makeSession({
+      models: [model],
+      selectedModel: model.id,
+      activeChat: makeChat({ selectedModel: model.id }),
+    });
+    render(
+      <ChatSessionProvider value={session}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    const image = new File([new Uint8Array([0x89, 0x50])], "image.png", { type: "image/png" });
+    const composer = screen.getByRole("textbox", { name: "Chat message" });
+    fireEvent.paste(composer, {
+      clipboardData: { files: [image], items: [], types: ["Files"], getData: () => "" },
+    });
+    await waitFor(() => {
+      expect(session.addPendingAttachment).toHaveBeenCalledWith(image);
+    });
+  });
+
   it("keeps attach and model controls left while action buttons stay right", () => {
     const model = {
       ...chatModelCapability("test-chat-1"),

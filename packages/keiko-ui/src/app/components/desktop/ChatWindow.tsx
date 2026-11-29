@@ -4123,6 +4123,8 @@ function ComposerCoreImpl({
           }
           // Keep editing the next draft while the preceding answer streams.
           aboveInput={<AttachDropZone enabled={attachEnabled} onFiles={handleFiles} />}
+          // A pasted screenshot or file joins the attachments like a dropped one.
+          onPasteFiles={attachEnabled ? handleFiles : undefined}
           belowInput={
             <>
               {repositoryPickerOpen ? (

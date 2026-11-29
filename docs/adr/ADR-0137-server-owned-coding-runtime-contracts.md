@@ -2151,7 +2151,14 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   `reference-media-unsupported` or `reference-not-media`. One medium may hold 512 KiB
   (`OPENCODE_PROMPT_MEDIA_MAX_BYTES`), counts against the run's 1 MiB budget and not against the
   prompt's text bound, and the original runtime hands it to the model as its own user-message
-  `image_url` or `file` part (`opencodeNativeMediaInput.real.test.ts`). A `file://` URI is
+  `image_url` or `file` part (`opencodeNativeMediaInput.real.test.ts`). An image or PDF from
+  outside the workspace (attach button, drop or paste in the composer) rides the prompt as an
+  attached file, `{ attached: { name, data } }` with base64 bytes of at most 512 KiB: the server
+  decides its medium from the bytes' own signature, never from the name or a declared type, under
+  the same model gate, bounds and refusals, and names it `attached:<sha256>` in its evidence. Only
+  start, retry and follow-up read a body of up to 2 MiB to carry them; every other control route
+  keeps its 64 KiB bound. The sent user message names its images and PDFs (name and kind) in the
+  safe activity feed, never their bytes. A `file://` URI is
   never sent (the client refuses it before a byte leaves), because the runtime would reopen the
   path after Keiko's check and a hard link swapped in between would reach the model instead (#3897
   review; the real-binary control replaces the path after admission). The typed text stays the visible message and the file content stays
