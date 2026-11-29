@@ -550,7 +550,7 @@ const deprecatedScannerProperties = new Map([["sonar.ws.timeout", "sonar.scanner
 
 function deprecatedPropertyFailures(properties) {
   return activePropertyLines(properties)
-    .map(propertyKey)
+    .map((line) => propertyKey(line))
     .filter((key) => deprecatedScannerProperties.has(key))
     .map(
       (key) =>
