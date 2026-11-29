@@ -217,6 +217,21 @@ describe("production coding runtime turn ports", () => {
       ]);
     });
 
+    it("hands the run port's live schedules to the turn, and none to a port without them", () => {
+      const submitTask = vi.fn<OpenCodeRunPort["submitTask"]>(() => Promise.resolve(true));
+      const listSchedules = vi.fn(() => []);
+      const withSchedules = createOpenCodeRuntimeTurnPort({
+        ...openCodeRunPort(submitTask),
+        listSchedules,
+      });
+
+      expect(withSchedules.listSchedules?.("run-live")).toEqual([]);
+      expect(listSchedules).toHaveBeenCalledExactlyOnceWith("run-live");
+      expect(
+        createOpenCodeRuntimeTurnPort(openCodeRunPort(submitTask)).listSchedules,
+      ).toBeUndefined();
+    });
+
     it("hands a replacement's agent to the turn once the predecessor settled", async () => {
       const submitTurn = vi.fn<ProductionRuntimeRunRecord["turnPort"]["submitTurn"]>(() =>
         Promise.resolve(true),
@@ -2874,6 +2889,31 @@ describe("held run admission (#3904 AC3)", () => {
     await expect(dispatcher.commitRevert?.("run-plain")).resolves.toBe("none");
     await expect(dispatcher.commitRevert?.("run-missing")).resolves.toBe("none");
     expect(commitStagedRevert).toHaveBeenCalledExactlyOnceWith("run-h");
+  });
+
+  it("reads a held run's live schedules through its port, and none without one", () => {
+    const rows = [
+      {
+        id: "aut_1",
+        status: "done",
+        cadence: "at",
+        runCount: 1,
+        failures: 0,
+        consentMode: "governed-assist",
+      },
+    ] as const;
+    const listSchedules = vi.fn(() => rows);
+    const dispatcher = createProductionRuntimeTaskDispatcher(
+      new Map([
+        ["run-h", heldRecord("run-h", { listSchedules }, () => true)],
+        ["run-plain", heldRecord("run-plain", {}, () => true)],
+      ]),
+    );
+
+    expect(dispatcher.schedules?.("run-h")).toBe(rows);
+    expect(dispatcher.schedules?.("run-plain")).toBeUndefined();
+    expect(dispatcher.schedules?.("run-missing")).toBeUndefined();
+    expect(listSchedules).toHaveBeenCalledExactlyOnceWith("run-h");
   });
 });
 

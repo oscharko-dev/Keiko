@@ -17621,6 +17621,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "integrity-failed",
           "schema-unknown",
           "run-active",
+          "undo-window",
           "unavailable",
         ],
       },
@@ -17640,6 +17641,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: false,
+      },
+      scheduleSource: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["live", "retained"],
       },
       frames: {
         type: "string-array",

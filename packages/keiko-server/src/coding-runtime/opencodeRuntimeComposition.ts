@@ -83,6 +83,7 @@ import {
 } from "./codingRuntimeManager.js";
 import type { CodingRuntimeTurnOrigin } from "./codingRuntimeRevert.js";
 import { holdRunScheduler, startScheduledWakeTurn } from "./opencodeScheduledWakeTurn.js";
+import { listLiveSchedules, type RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import type { CodingToolApprovalBridge } from "./codingToolApprovalBridge.js";
 import {
   CODING_TOOL_MAX_BODY_BYTES,
@@ -948,6 +949,12 @@ export interface OpenCodeRunPort {
   readonly revertState?: OpenCodeRevertRunPort["revertState"] | undefined;
   readonly commitStagedRevert?: OpenCodeRevertRunPort["commitStagedRevert"] | undefined;
   /**
+   * The schedules in the run's live database while the run holds its task's session, running or
+   * held for undo (`listLiveSchedules`); `undefined` for a run without a bound session or database,
+   * or once it is gone. Throws when the database cannot be read.
+   */
+  readonly listSchedules?: ((runId: string) => readonly RetainedSchedule[] | undefined) | undefined;
+  /**
    * How the armed turn ended (`OpenCodeTurnOutcome`): `true` succeeded, `false` failed or was
    * abandoned, `"interrupted"` the runtime ended it at a human's refusal of a question.
    */
@@ -1359,9 +1366,18 @@ function createRunPort(
       return finishNativeTurn(run, signal, profile, diagnostics, activityLog);
     },
     turnWaitExpired: (runId) => readyRun(runId)?.runtimeAdapter.turnWaitExpired?.() === true,
+    listSchedules: (runId) => liveRunSchedules(runs.get(runId)),
     replyPermission: createReplyPermission(readyRun, diagnostics, approvals),
     ...createQuestionRunPort(readyRun, diagnostics, activityLog),
   };
+}
+
+// The live schedules of a run whose session is bound, also once it is held for undo (a held run is
+// no longer ready for a turn, but its database is the newest copy); none for a run that is gone.
+function liveRunSchedules(run: PreparedRun | undefined): readonly RetainedSchedule[] | undefined {
+  return run?.sessionId === undefined
+    ? undefined
+    : listLiveSchedules(runtimeDatabasePath(run.runRoot), run.sessionId);
 }
 
 /**

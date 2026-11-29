@@ -400,6 +400,7 @@ interface OpenCodeRuntimeComposition {
       | undefined;
     readonly waitForTerminal: (runId: string, signal: AbortSignal) => Promise<boolean>;
     readonly turnWaitExpired?: (runId: string) => boolean;
+    readonly listSchedules?: (runId: string) => readonly { readonly id: string }[] | undefined;
     readonly listQuestions: (runId: string) => Promise<readonly TestQuestionRequest[]>;
     readonly answerQuestion: (
       runId: string,
@@ -3198,6 +3199,49 @@ describe("private OpenCode run control", () => {
       const serialized = JSON.stringify(records);
       expect(serialized).not.toContain("bounded failing task");
       expect(serialized).not.toContain("SENTINEL_PROVIDER_DETAIL");
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  // C09: while a run holds its task's session, the Workbench lists the run's live schedules.
+  it("lists a bound or held run's live schedules from its own database, none for an unknown run", async () => {
+    const fixture = await startBridgeFixture({
+      execute: () => Promise.resolve({ status: "observed", evidence: [] }),
+    });
+    try {
+      const runId = fixture.preparation.runId;
+      const stateDir = join(fixture.stateBaseRoot, runId, "state");
+      mkdirSync(stateDir, { recursive: true });
+      const database = new DatabaseSync(join(stateDir, "opencode.db"));
+      try {
+        database.exec(
+          "CREATE TABLE IF NOT EXISTS automation (id, session_id, status, name, trigger, action, next_due_at, retry_at, run_count, failures, expires_at, state, event_position, last_output, time_created, time_updated)",
+        );
+        database
+          .prepare(
+            "INSERT INTO automation (id, session_id, status, trigger, action, run_count, failures, time_created) VALUES (?, ?, 'done', ?, ?, 1, 0, 1)",
+          )
+          .run(
+            "aut_live1",
+            "ses_tool",
+            JSON.stringify({ type: "at", at: 1 }),
+            JSON.stringify({ type: "prompt", prompt: "p", to: { session: "ses_tool" } }),
+          );
+      } finally {
+        database.close();
+      }
+
+      const live = [
+        expect.objectContaining({ id: "aut_live1", status: "done", cadence: "at", runCount: 1 }),
+      ];
+      expect(fixture.runtime.runPort.listSchedules?.(runId)).toEqual(live);
+      // A run held for undo takes no turn, but its database is still the task's newest copy.
+      await fixture.runtime.runPort.waitForTerminal(runId, AbortSignal.abort());
+      await expect(fixture.runtime.manager.hold?.(runId)).resolves.toMatchObject({ ok: true });
+      await expect(fixture.runtime.runPort.submitTask(runId, "no turn")).resolves.toBe(false);
+      expect(fixture.runtime.runPort.listSchedules?.(runId)).toEqual(live);
+      expect(fixture.runtime.runPort.listSchedules?.("run-missing")).toBeUndefined();
     } finally {
       await fixture.stop();
     }

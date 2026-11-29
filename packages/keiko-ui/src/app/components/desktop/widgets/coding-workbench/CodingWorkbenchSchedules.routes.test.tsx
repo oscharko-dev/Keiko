@@ -86,15 +86,15 @@ describe("CodingWorkbenchSchedules against the server's schedule routes", () => 
       body: undefined,
     });
 
-    fireEvent.click(within(row).getByRole("button", { name: "Pause" }));
+    fireEvent.click(within(row).getByRole("button", { name: /^Pause: /u }));
     await waitFor(() => {
       expect(screen.getByRole("listitem")).toHaveTextContent("Check the build again · paused");
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Resume: /u }));
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: /^Pause: /u })).toBeEnabled();
     });
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Delete: /u }));
     await waitFor(() => {
       expect(screen.queryByRole("listitem")).toBeNull();
     });
@@ -117,12 +117,12 @@ describe("CodingWorkbenchSchedules against the server's schedule routes", () => 
     serve(server);
     render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Pause: /u }));
     await waitFor(() => {
       expect(reportClientDiagnostic).toHaveBeenCalledTimes(1);
     });
     expect(vi.mocked(reportClientDiagnostic).mock.calls[0]?.[0]).toContain("pause failed");
-    expect(await screen.findByRole("button", { name: "Pause" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: /^Pause: /u })).toBeEnabled();
     await waitFor(() => {
       expect(server.requests.filter((request) => request.method === "GET")).toHaveLength(2);
     });
@@ -130,7 +130,7 @@ describe("CodingWorkbenchSchedules against the server's schedule routes", () => 
     expect(screen.getByRole("listitem")).toHaveTextContent("Check the build again");
 
     server.failAction = "delete";
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Delete: /u }));
     await waitFor(() => {
       expect(reportClientDiagnostic).toHaveBeenCalledTimes(2);
     });
@@ -139,7 +139,7 @@ describe("CodingWorkbenchSchedules against the server's schedule routes", () => 
     expect(screen.getByRole("alert")).toBeInTheDocument();
 
     server.failAction = undefined;
-    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Pause: /u }));
     await waitFor(() => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });

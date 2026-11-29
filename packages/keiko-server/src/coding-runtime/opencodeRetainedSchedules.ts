@@ -1,7 +1,12 @@
-import type { DatabaseSync } from "node:sqlite";
+import { existsSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
 
+import {
+  RETAINED_SCHEDULE_MAX,
+  UNADMITTED_AUTOMATION_PREDICATE,
+} from "./opencodeAutomationRows.js";
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 
 import type {
@@ -39,6 +44,11 @@ export const RETAINED_SCHEDULE_ACTIONS: readonly RetainedScheduleAction[] = [
 /** The longest cadence text and name shown; the audit bounds the stored values already. */
 const CADENCE_MAX_CHARS = 128;
 const NAME_MAX_CHARS = 256;
+const SCHEDULE_COLUMNS =
+  "id, name, status, trigger, action, next_due_at, retry_at, run_count, failures";
+// The live read is synchronous on a request: it waits briefly for the runtime's write lock, never
+// long enough to stall the server, and a read still locked out shows the retained copy instead.
+const LIVE_READ_BUSY_TIMEOUT_MS = 250;
 
 export interface RetainedSchedule {
   readonly id: string;
@@ -165,7 +175,10 @@ function promptField(row: ScheduleRow): Pick<RetainedSchedule, "prompt"> {
 }
 
 // A schedule the ledger does not name was never consented to in any mode but the narrowest.
-function consentOf(id: string, manifest: RetainedSessionManifest): CodingWorkbenchMode {
+function consentOf(
+  id: string,
+  manifest: Pick<RetainedSessionManifest, "scheduleModes">,
+): CodingWorkbenchMode {
   const modes = manifest.scheduleModes;
   return (
     (modes !== undefined && Object.hasOwn(modes, id) ? modes[id] : undefined) ?? "governed-assist"
@@ -174,7 +187,7 @@ function consentOf(id: string, manifest: RetainedSessionManifest): CodingWorkben
 
 function scheduleOf(
   row: ScheduleRow,
-  manifest: RetainedSessionManifest,
+  manifest: Pick<RetainedSessionManifest, "scheduleModes">,
 ): RetainedSchedule | undefined {
   const status = statusOf(row.status);
   if (typeof row.id !== "string" || status === undefined) return undefined;
@@ -199,7 +212,7 @@ function readSchedules(
   if (!hasScheduleTable(database)) return [];
   const rows = database
     .prepare(
-      "SELECT id, name, status, trigger, action, next_due_at, retry_at, run_count, failures FROM automation WHERE session_id = ? ORDER BY time_created, id",
+      `SELECT ${SCHEDULE_COLUMNS} FROM automation WHERE session_id = ? ORDER BY time_created, id`,
     )
     .all(manifest.sessionId) as readonly ScheduleRow[];
   const schedules: RetainedSchedule[] = [];
@@ -208,6 +221,37 @@ function readSchedules(
     if (schedule !== undefined) schedules.push(schedule);
   }
   return schedules;
+}
+
+/**
+ * The schedules in the live database of a run that holds its task's session: running, or held for
+ * undo after it settled. The task's retained copy is then the one from before that run, so a
+ * listing reads these rows instead; they reach the retained entry when the run leaves it. Only rows
+ * the retention audit would admit are read (`UNADMITTED_AUTOMATION_PREDICATE`), at most as many as
+ * a retained copy may carry. No consent ledger names them yet, so each carries the narrowest mode;
+ * a wake never starts from this read. Read-only: the runtime may be writing the database.
+ * `undefined` when the run has no database.
+ */
+export function listLiveSchedules(
+  path: string,
+  sessionId: string,
+): readonly RetainedSchedule[] | undefined {
+  // No database is no live state (a run being disposed has just retained it): the entry is current.
+  // A file removed between this check and the open fails the read, which shows the entry as well.
+  if (!existsSync(path)) return undefined;
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    database.exec(`PRAGMA busy_timeout = ${String(LIVE_READ_BUSY_TIMEOUT_MS)}`);
+    if (!hasScheduleTable(database)) return [];
+    const rows = database
+      .prepare(
+        `SELECT ${SCHEDULE_COLUMNS} FROM automation WHERE NOT (${UNADMITTED_AUTOMATION_PREDICATE}) ORDER BY time_created, id LIMIT ${String(RETAINED_SCHEDULE_MAX)}`,
+      )
+      .all(sessionId, sessionId) as readonly ScheduleRow[];
+    return rows.flatMap((row) => scheduleOf(row, {}) ?? []);
+  } finally {
+    database.close();
+  }
 }
 
 /**

@@ -12,6 +12,7 @@ import type {
 
 import type { CodingRuntimeHost } from "./codingRuntimeControlPlane.js";
 import type { CodingRuntimeMentionables } from "./opencodeCommands.js";
+import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import type { CodingRuntimeInboxItems, CodingRuntimeInboxResult } from "./codingRuntimeInbox.js";
 import type {
   CodingRuntimeRevertResult,
@@ -154,6 +155,12 @@ export interface CodingRuntimeTaskDispatcher {
    */
   readonly commitRevert?:
     ((runId: string) => Promise<CodingRuntimeStagedRevertOutcome>) | undefined;
+  /**
+   * The schedules in the run's live database while the run holds its task's session, running or
+   * held for undo; `undefined` when the run offers none or is gone. Throws when the database
+   * cannot be read.
+   */
+  readonly schedules?: ((runId: string) => readonly RetainedSchedule[] | undefined) | undefined;
   /**
    * The messages the operator sent into the running turn that the runtime has not handed to the
    * model yet, or `undefined` when the run offers none (S07). Never rejects; the run port records

@@ -120,6 +120,7 @@ import {
   type ScheduledWakeRefusal,
   type ScheduledWakeStart,
 } from "./codingScheduledWakes.js";
+import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import {
   auxiliaryEventFacts,
   CodingRuntimeOrchestratorState,
@@ -4611,6 +4612,8 @@ export class CodingRuntimeOrchestrator {
       taskAdmitted: (taskId): boolean => this.scheduledTaskAdmitted(taskId),
       taskOwned: (taskId): boolean => this.deps.history?.previousRunId(taskId) !== undefined,
       liveTaskId: (): string | undefined => this.liveTaskId(),
+      liveSchedules: (taskId): readonly RetainedSchedule[] | undefined =>
+        this.liveSchedules(taskId),
       start: (plan): Promise<ScheduledWakeStart> => this.startScheduledWake(plan),
       serial: <T>(work: () => T): Promise<T> => this.serialValue(work),
     };
@@ -4645,6 +4648,13 @@ export class CodingRuntimeOrchestrator {
   private liveTaskId(): string | undefined {
     const runId = this.activeRunId ?? this.undoWindow.heldRunId();
     return runId === undefined ? undefined : this.deps.history?.forRun(runId)?.id;
+  }
+
+  // While a run holds the task's session its live rows are the schedules; the retained copy is older.
+  private liveSchedules(taskId: string): readonly RetainedSchedule[] | undefined {
+    const runId = this.activeRunId ?? this.undoWindow.heldRunId();
+    if (runId === undefined || this.deps.history?.forRun(runId)?.id !== taskId) return undefined;
+    return this.deps.taskDispatcher.schedules?.(runId);
   }
 
   private startScheduledWake(plan: ScheduledWakePlan): Promise<ScheduledWakeStart> {

@@ -40,7 +40,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.pause": "Pausieren",
   "codingWorkbench.schedules.resume": "Fortsetzen",
   "codingWorkbench.schedules.delete": "Löschen",
-  "codingWorkbench.schedules.waitsForRun": "Wartet, bis der laufende Lauf fertig ist.",
+  "codingWorkbench.schedules.actionFor": "{action}: {label}",
+  "codingWorkbench.schedules.waitsFor.run": "Wartet, bis der laufende Lauf fertig ist.",
+  "codingWorkbench.schedules.waitsFor.undo":
+    "Die Änderung wurde zurückgehalten, solange der letzte Durchgang rückgängig gemacht werden konnte. Versuche es erneut, sobald „Letzten Durchgang rückgängig machen“ nicht mehr angeboten wird, zum Beispiel wenn der nächste Lauf startet.",
   "codingWorkbench.schedules.error":
     "Die Zeitpläne konnten nicht gelesen oder geändert werden. Bitte erneut versuchen.",
   "codingWorkbench.history.scheduled": "Geplante Fortsetzung",

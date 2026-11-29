@@ -3272,7 +3272,14 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     - *The Workbench.* A task's schedules are listed by `GET /api/coding-workbench/runtime/schedules`
       and paused, resumed or deleted by `POST .../schedules/:scheduleId/:action`, both on the app
       session; the prompt never leaves the server, and no change is made while the task's run or
-      wake holds its entry. Coding History marks the wake run's message as a scheduled continuation.
+      wake holds its entry. While a run holds the task's session (running, or held for undo after it
+      settled) its retained entry is the copy from before that run, so the listing reads the run's
+      live database instead, admitting only the rows a retain would carry; a one-shot that fired in
+      a wake run therefore shows as done at once, not as due until the undo window closes. A change
+      refused while the task's settled run is held for undo answers `CODING_SCHEDULE_UNDO_WINDOW`
+      (reason `undo-window`), apart from `CODING_SCHEDULE_RUN_ACTIVE`, and the Workbench keeps saying
+      that the change waits until the undo is no longer offered. Each action button names its
+      schedule. Coding History marks the wake run's message as a scheduled continuation.
     - *Evidence.* `coding-runtime.schedule.wake`, `coding-runtime.schedule.control` and
       `coding-runtime.schedule.lease` record closed outcomes, counts, durations and digests of the
       task and the schedule; never an id, a name, a cadence or a prompt.

@@ -163,6 +163,35 @@ describe("a schedule change while a run holds the task", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  // C09 lab walk: a scheduled run that changed files is held for undo, so a Delete right after it
+  // was refused and the notice vanished at once, because a run read showed no run.
+  it("keeps an undo hold's notice past a run read that shows no run, until the next run", async () => {
+    lists([schedule(600_000, 0)]);
+    vi.mocked(controlCodingSchedule).mockRejectedValue(
+      new ApiError("CODING_SCHEDULE_UNDO_WINDOW", "undo window", 409),
+    );
+    const follow = vi.fn(() => Promise.resolve(true));
+    const view = render(
+      <CodingWorkbenchSchedules taskId="task-9" runActive={false} onWakeMayHaveRun={follow} />,
+    );
+    await flush();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Pause/ }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "The change was held back while the last turn could still be undone. Try again once Undo last turn is no longer offered",
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    // The undo hold ends with no run to follow: nothing reads the run for it.
+    expect(follow).not.toHaveBeenCalled();
+
+    view.rerender(<CodingWorkbenchSchedules taskId="task-9" runActive onWakeMayHaveRun={follow} />);
+    await flush();
+    expect(screen.queryByText(/could still be undone/u)).toBeNull();
+  });
+
   it("still reports any other refusal as an error", async () => {
     lists([schedule(600_000, 0)]);
     vi.mocked(controlCodingSchedule).mockRejectedValue(new ApiError("INTERNAL", "boom", 500));
@@ -258,6 +287,41 @@ describe("a schedule change while a run holds the task", () => {
     await flush();
     expect(follow).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("lifts the wait notice on a later background run read, with no second change", async () => {
+    // The list read after the held change shows the wake ran: that background read recovers.
+    lists([schedule(600_000, 0)], [schedule(600_000, 1)]);
+    vi.mocked(controlCodingSchedule).mockRejectedValue(
+      new ApiError("CODING_SCHEDULE_RUN_ACTIVE", "run active", 409),
+    );
+    let admit: (shown: boolean) => void = () => undefined;
+    const follow = vi
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            admit = resolve;
+          }),
+      );
+    render(
+      <CodingWorkbenchSchedules taskId="task-9" runActive={false} onWakeMayHaveRun={follow} />,
+    );
+    await flush();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Pause/ }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(follow).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("status")).toHaveTextContent("Waits until the current run finishes.");
+    await act(async () => {
+      admit(true);
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(controlCodingSchedule).toHaveBeenCalledTimes(1);
   });
 
   it("lifts the wait notice once a run is shown and settles", async () => {

@@ -26,6 +26,7 @@ import {
   type ScheduledWakeStart,
 } from "./codingScheduledWakes.js";
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
+import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import {
   createRetainedSessionStore,
@@ -102,6 +103,8 @@ interface Harness {
     admitted: boolean;
     owned: boolean;
     live: string | undefined;
+    /** The rows the holding run's live database shows; `undefined` while no run holds the task. */
+    liveRows: readonly RetainedSchedule[] | undefined;
     next: ScheduledWakeStart;
   };
   readonly wakes: CodingScheduledWakes;
@@ -119,6 +122,7 @@ function scriptedHost(
     taskAdmitted: (): boolean => state.admitted,
     taskOwned: (): boolean => state.owned,
     liveTaskId: (): string | undefined => state.live,
+    liveSchedules: (): readonly RetainedSchedule[] | undefined => state.liveRows,
     start: (plan: ScheduledWakePlan): Promise<ScheduledWakeStart> => {
       starts.push(plan);
       return Promise.resolve(state.next);
@@ -144,6 +148,7 @@ function harness(): Harness {
     admitted: true,
     owned: true,
     live: undefined,
+    liveRows: undefined,
     next: { ok: true, runId: "run-wake-1", mode: "supervised-coding" },
   };
   let sources = 0;
@@ -266,6 +271,83 @@ describe("waking a task when its schedule is due", () => {
       ok: true,
       schedules: [{ id: "aut_a", wait }],
     });
+  });
+
+  it("lists the holding run's live rows, not the copy retained before that run", () => {
+    const h = harness();
+    h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+    // The wake run fired the one-shot and settled; its undo window still holds the session.
+    Object.assign(h.state, {
+      block: "undo-window",
+      live: TASK,
+      liveRows: [
+        {
+          id: "aut_a",
+          status: "done",
+          cadence: "at",
+          runCount: 1,
+          failures: 0,
+          prompt: PROMPT,
+          consentMode: "governed-assist",
+        },
+      ],
+    });
+
+    const held = h.wakes.list(TASK, "corr-list-held");
+    expect(held).toEqual({
+      ok: true,
+      schedules: [{ id: "aut_a", status: "done", cadence: "at", runCount: 1 }],
+    });
+
+    // Once the run left the session the retained entry is current again.
+    Object.assign(h.state, { block: undefined, live: undefined, liveRows: undefined });
+    expect(h.wakes.list(TASK, "corr-list-retained")).toMatchObject({
+      ok: true,
+      schedules: [{ id: "aut_a", status: "active", runCount: 0 }],
+    });
+    expect(
+      lines(h, "coding-runtime.schedule.control").map((line) => [
+        line.correlationId,
+        line.scheduleSource,
+        line.scheduleCount,
+      ]),
+    ).toEqual([
+      ["corr-list-held", "live", 1],
+      ["corr-list-retained", "retained", 1],
+    ]);
+  });
+
+  it("shows the retained copy and records one failed line when the live rows cannot be read", () => {
+    const h = harness();
+    h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+    h.state.live = TASK;
+    Object.defineProperty(h.state, "liveRows", {
+      get: (): never => {
+        throw new Error("database is locked");
+      },
+    });
+
+    expect(h.wakes.list(TASK, "corr-list-busy")).toMatchObject({
+      ok: true,
+      schedules: [{ id: "aut_a", status: "active", runCount: 0 }],
+    });
+    expect(lines(h, "coding-runtime.schedule.control")).toEqual([
+      expect.objectContaining({
+        correlationId: "corr-list-busy",
+        action: "list",
+        outcome: "failed",
+        reason: "unavailable",
+        scheduleSource: "live",
+        causeChain: expect.any(Array) as unknown,
+      }),
+      expect.objectContaining({
+        correlationId: "corr-list-busy",
+        outcome: "listed",
+        scheduleSource: "retained",
+        scheduleCount: 1,
+      }),
+    ]);
+    expect(h.sink.events[0]).toMatchObject({ level: "warn", errorKind: "internal" });
   });
 
   it("starts nothing and records nothing while Keiko shuts down", async () => {
@@ -575,6 +657,7 @@ describe("listing and controlling a task's schedules", () => {
         initiator: "human",
         taskDigest: retainedSessionKey(TASK),
         scheduleCount: 1,
+        scheduleSource: "retained",
         correlationId: "corr-list-3",
       },
     ]);
@@ -643,6 +726,27 @@ describe("listing and controlling a task's schedules", () => {
       ok: false,
       reason: "run-active",
     });
+  });
+
+  it("names a change held back by the task's undo window apart from one held by a run", async () => {
+    const h = harness();
+    h.retain([{ id: "aut_a" }]);
+    Object.assign(h.state, { live: TASK, block: "undo-window" });
+    await expect(h.wakes.control(TASK, "aut_a", "delete", "corr-c-undo")).resolves.toEqual({
+      ok: false,
+      reason: "undo-window",
+    });
+    h.state.block = "run-active";
+    await expect(h.wakes.control(TASK, "aut_a", "delete", "corr-c-run")).resolves.toEqual({
+      ok: false,
+      reason: "run-active",
+    });
+    expect(
+      lines(h, "coding-runtime.schedule.control").map((line) => [line.correlationId, line.reason]),
+    ).toEqual([
+      ["corr-c-undo", "undo-window"],
+      ["corr-c-run", "run-active"],
+    ]);
   });
 
   it("records a change that fails as failed and unavailable", async () => {

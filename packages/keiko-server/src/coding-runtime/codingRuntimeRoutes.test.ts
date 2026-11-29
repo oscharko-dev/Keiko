@@ -2941,6 +2941,7 @@ describe("scheduled continuation routes (#4271, ADR-0137 D10)", () => {
     ["no-retained-state", 404],
     ["not-applicable", 409],
     ["run-active", 409],
+    ["undo-window", 409],
     ["integrity-failed", 409],
     ["schema-unknown", 409],
     ["unavailable", 503],

@@ -186,6 +186,43 @@ describe("registry install smoke waits for the served tarball", () => {
     expect(caps.every((cap) => typeof cap === "number" && cap > 0 && cap <= 20_000)).toBe(true);
   });
 
+  it("hands every read a whole-millisecond timeout on a fractional clock, none under one", async () => {
+    // performance.now() is fractional; AbortSignal.timeout throws ERR_OUT_OF_RANGE on a fraction,
+    // which would read as an unreachable registry and end the wait before its last request.
+    let at = 0.25;
+    const deadline = at + 2_001.7;
+    const caps = [];
+    const capped = (timeoutMs) => {
+      // Each read is bounded by what is left of the wait, never by a fresh budget.
+      expect(timeoutMs).toBeLessThanOrEqual(deadline - at);
+      caps.push(timeoutMs);
+      globalThis.AbortSignal.timeout(timeoutMs);
+      at += 0.5;
+    };
+    const run = waitForServedTarball({
+      registryUrl: "https://registry.example.test",
+      spec: "@scope/pkg@1.2.3",
+      readJson: (_url, timeoutMs) => {
+        capped(timeoutMs);
+        return Promise.resolve(packument(TARBALL));
+      },
+      status: (_url, timeoutMs) => {
+        capped(timeoutMs);
+        return Promise.resolve(404);
+      },
+      sleep: (ms) => {
+        at += ms - 0.4;
+        return Promise.resolve();
+      },
+      now: () => at,
+      maxWaitMs: 2_001.7,
+      pollMs: 1_000,
+    });
+    await expect(run).rejects.toThrow("is not served (last 404)");
+    expect(caps.length).toBeGreaterThan(2);
+    expect(caps.every((cap) => Number.isInteger(cap) && cap >= 1)).toBe(true);
+  });
+
   // Review 2026-11-29: a redirect is checked against the transport rule before it is requested.
   describe("following a redirect", () => {
     const { httpStatus } = registryInstallSmokeInternalsForTest;

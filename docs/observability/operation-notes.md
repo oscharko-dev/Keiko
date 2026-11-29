@@ -876,7 +876,9 @@ task at the due time while Keiko runs. The wake line records `started`, `waiting
 `run-active`, `workspace-inactive`, `retrying`), `refused`, `fired`, `missed`, `auto-paused`,
 `removed`, `retain-lost` or `failed`, with the task and schedule digests, the wake run's id and mode,
 counts and the due lag; the control line records a human's pause, resume, delete or list, or the
-pause after three missed wakes (`initiator` `missed-wakes`); the lease line records Keiko's hold on
+pause after three missed wakes (`initiator` `missed-wakes`), and a listing names its closed
+`scheduleSource`: `live` when the task's run held its session and the rows came from that run's
+database, `retained` otherwise; the lease line records Keiko's hold on
 the runtime's scheduler, its release in the wake run and the re-hold once the schedule fired. Lines
 of one wake run carry its run id as correlation; lines that belong to no run carry a correlation
 derived from the schedule's digest. Never a schedule id, name, cadence or prompt.

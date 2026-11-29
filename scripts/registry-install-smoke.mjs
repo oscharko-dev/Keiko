@@ -367,7 +367,9 @@ async function waitForServedTarball(overrides = {}) {
   const { registryUrl, spec, readJson, status, sleep, now, maxWaitMs, pollMs } =
     tarballWaitSettings(overrides);
   const deadline = now() + maxWaitMs;
-  const remaining = () => Math.min(REGISTRY_READ_TIMEOUT_MS, deadline - now());
+  // Whole milliseconds: the monotonic clock is fractional, and a read timeout must be an integer
+  // (`AbortSignal.timeout` throws on a fraction). Under one millisecond left is no time left.
+  const remaining = () => Math.min(REGISTRY_READ_TIMEOUT_MS, Math.floor(deadline - now()));
   let last = "unlisted";
   for (;;) {
     const observed = await /* NOSONAR javascript:S9382 -- one read per poll */ tarballObservation(

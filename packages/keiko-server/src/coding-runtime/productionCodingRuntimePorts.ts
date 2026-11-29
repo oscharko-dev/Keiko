@@ -90,6 +90,7 @@ import {
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { CodingRuntimeMentionables } from "./opencodeCommands.js";
+import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
 
 const CODING_RUNTIME_TASK_REPLACEMENT_REASON_FIELD = {
   type: "string",
@@ -269,6 +270,8 @@ export interface ProductionRuntimeTurnPort {
   /** Commits an undo left staged when the post-completion undo window closes (#3904 AC3). */
   readonly commitStagedRevert?:
     ((runId: string) => Promise<CodingRuntimeStagedRevertOutcome>) | undefined;
+  /** The schedules in the run's live database while it holds its task's session (C09). */
+  readonly listSchedules?: ((runId: string) => readonly RetainedSchedule[] | undefined) | undefined;
   /**
    * The messages the operator sent into the running turn that the runtime has not handed to the
    * model yet, and the withdrawal or promotion of one (S07, ADR-0137 D10). Absent for a port that
@@ -680,14 +683,22 @@ export function createOpenCodeRuntimeTurnPort(runPort: OpenCodeRunPort): Product
       return signal.aborted || outcome === "interrupted" ? "cancelled" : "failed";
     },
     ...revertMembers(runPort),
+    ...scheduleMembers(runPort),
     ...(runPort.listInbox === undefined || runPort.actOnInbox === undefined
       ? {}
       : { listInbox: runPort.listInbox, actOnInbox: runPort.actOnInbox }),
   };
 }
 
+/** The live-schedule reader of a turn port, when its run port has one (C09). */
+function scheduleMembers(
+  port: Pick<OpenCodeRunPort, "listSchedules">,
+): Pick<ProductionRuntimeTurnPort, "listSchedules"> {
+  return port.listSchedules === undefined ? {} : { listSchedules: port.listSchedules };
+}
+
 /** The undo members of a turn port: all of them, or none for a runtime without snapshots. */
-export function revertMembers(
+function revertMembers(
   port: Pick<ProductionRuntimeTurnPort, "revertTurn" | "revertState" | "commitStagedRevert">,
 ): Pick<ProductionRuntimeTurnPort, "revertTurn" | "revertState" | "commitStagedRevert"> {
   const { revertTurn, revertState, commitStagedRevert } = port;
@@ -817,6 +828,7 @@ export function createProductionRuntimeTaskDispatcher(
       runs.get(runId)?.turnPort.revertState?.(runId) ?? Promise.resolve(undefined),
     commitRevert: (runId) =>
       runs.get(runId)?.turnPort.commitStagedRevert?.(runId) ?? Promise.resolve("none"),
+    schedules: (runId) => runs.get(runId)?.turnPort.listSchedules?.(runId),
     inbox: (runId, correlationId) =>
       runs.get(runId)?.turnPort.listInbox?.(runId, correlationId) ?? Promise.resolve(undefined),
     inboxAction: (request) => inboxRuntimeAction(runs, request, diagnostics),

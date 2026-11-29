@@ -18271,6 +18271,12 @@
               "required": false
             },
             {
+              "name": "scheduleSource",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "status",
               "type": "string",
               "dataClass": "closed-enum",

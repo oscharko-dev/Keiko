@@ -37,7 +37,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.pause": "Pause",
   "codingWorkbench.schedules.resume": "Resume",
   "codingWorkbench.schedules.delete": "Delete",
-  "codingWorkbench.schedules.waitsForRun": "Waits until the current run finishes.",
+  "codingWorkbench.schedules.actionFor": "{action}: {label}",
+  "codingWorkbench.schedules.waitsFor.run": "Waits until the current run finishes.",
+  "codingWorkbench.schedules.waitsFor.undo":
+    "The change was held back while the last turn could still be undone. Try again once Undo last turn is no longer offered, for example when the next run starts.",
   "codingWorkbench.schedules.error": "The schedules could not be read or changed. Try again.",
   "codingWorkbench.history.scheduled": "Scheduled continuation",
   "codingWorkbench.history.title": "Coding History",

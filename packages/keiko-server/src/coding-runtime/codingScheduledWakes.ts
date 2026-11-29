@@ -80,6 +80,12 @@ export interface ScheduledWakeHost {
   readonly taskOwned: (taskId: string) => boolean;
   /** The task whose run is live or held for undo, if any: its retained entry is not edited. */
   readonly liveTaskId: () => string | undefined;
+  /**
+   * The schedules in the live database of the run that holds the task's session, running or held
+   * for undo; `undefined` when no run holds it (the retained entry is then current).
+   */
+  readonly liveSchedules?:
+    ((taskId: string) => readonly RetainedSchedule[] | undefined) | undefined;
   readonly start: (plan: ScheduledWakePlan) => Promise<ScheduledWakeStart>;
   /** Runs `work` in the orchestrator's serial lane, so no start checks the entry out meanwhile. */
   readonly serial: <T>(work: () => T) => Promise<T>;
@@ -227,12 +233,19 @@ const SCHEDULE_CONTROL_OPERATION = defineActivityLogOperation({
         "integrity-failed",
         "schema-unknown",
         "run-active",
+        "undo-window",
         "unavailable",
       ],
     },
     taskDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
     scheduleDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     scheduleCount: { type: "integer", dataClass: "count", required: false },
+    scheduleSource: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["live", "retained"],
+    },
     frames: {
       type: "string-array",
       dataClass: "opaque-id",
@@ -347,6 +360,7 @@ function wakeCountFields(record: ScheduleWakeRecord): {
 export type ScheduleControlReason =
   | Extract<RetainedScheduleControlResult, { readonly ok: false }>["reason"]
   | "run-active"
+  | "undo-window"
   | "unavailable";
 
 export interface ScheduleControlRecord {
@@ -359,6 +373,8 @@ export interface ScheduleControlRecord {
   readonly status?: CodingWorkbenchScheduleChangedStatus | "deleted" | undefined;
   readonly reason?: ScheduleControlReason | undefined;
   readonly scheduleCount?: number | undefined;
+  /** Where a listing read the schedules: the holding run's live database or the retained entry. */
+  readonly scheduleSource?: "live" | "retained" | undefined;
   readonly error?: unknown;
 }
 
@@ -385,6 +401,7 @@ export function recordScheduleControl(
         ...(record.status === undefined ? {} : { status: record.status }),
         ...(record.reason === undefined ? {} : { reason: record.reason }),
         ...(record.scheduleCount === undefined ? {} : { scheduleCount: record.scheduleCount }),
+        ...(record.scheduleSource === undefined ? {} : { scheduleSource: record.scheduleSource }),
         ...errorFields(error),
       },
     ),
@@ -798,8 +815,10 @@ export class CodingScheduledWakes {
     const store = this.options.store();
     if (store === undefined) return { ok: false, reason: "unavailable" };
     if (!this.options.host.taskOwned(taskId)) return { ok: false, reason: "not-found" };
-    const listed = listRetainedSchedules(store, taskId);
-    const schedules = (listed?.schedules ?? []).map((schedule) => this.view(taskId, schedule));
+    // A run that holds the session has not retained it yet: its live rows are the newer ones.
+    const live = this.liveRows(taskId, correlationId);
+    const rows = live ?? listRetainedSchedules(store, taskId)?.schedules ?? [];
+    const schedules = rows.map((schedule) => this.view(taskId, schedule));
     recordScheduleControl(this.options.activityLog, {
       correlationId,
       action: "list",
@@ -807,8 +826,33 @@ export class CodingScheduledWakes {
       initiator: "human",
       taskId,
       scheduleCount: schedules.length,
+      scheduleSource: live === undefined ? "retained" : "live",
     });
     return { ok: true, schedules };
+  }
+
+  /**
+   * The holding run's live rows, or `undefined` for the retained entry. Not in the serial lane: the
+   * run may leave the session between the check and the read, which then finds no database and
+   * falls back to the entry that run just retained. A read that fails (a database busy past its
+   * timeout, a damaged file) is one failed line, and the listing shows the retained entry.
+   */
+  private liveRows(taskId: string, correlationId: string): readonly RetainedSchedule[] | undefined {
+    try {
+      return this.options.host.liveSchedules?.(taskId);
+    } catch (error) {
+      recordScheduleControl(this.options.activityLog, {
+        correlationId,
+        action: "list",
+        outcome: "failed",
+        initiator: "human",
+        taskId,
+        reason: "unavailable",
+        scheduleSource: "live",
+        error,
+      });
+      return undefined;
+    }
   }
 
   private view(taskId: string, schedule: RetainedSchedule): CodingWorkbenchSchedule {
@@ -890,8 +934,14 @@ export class CodingScheduledWakes {
     const store = this.options.store();
     if (store === undefined) return { ok: false, reason: "unavailable" };
     if (!this.options.host.taskOwned(taskId)) return { ok: false, reason: "not-found" };
-    if (this.options.host.liveTaskId() === taskId || this.pending?.taskId === taskId)
-      return { ok: false, reason: "run-active" };
+    if (this.pending?.taskId === taskId) return { ok: false, reason: "run-active" };
+    // A settled run held for undo keeps the session until that window closes: a later retain
+    // would overwrite the change, so it waits for that, not for a run.
+    if (this.options.host.liveTaskId() === taskId)
+      return {
+        ok: false,
+        reason: this.options.host.blocked() === "undo-window" ? "undo-window" : "run-active",
+      };
     return controlRetainedSchedule(store, taskId, scheduleId, action, this.now());
   }
 }

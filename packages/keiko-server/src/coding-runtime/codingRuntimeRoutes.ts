@@ -1244,6 +1244,7 @@ const SCHEDULE_REFUSAL_STATUS: Readonly<Record<ScheduleControlReason, number>> =
   "not-found": 404,
   "not-applicable": 409,
   "run-active": 409,
+  "undo-window": 409,
   "no-retained-state": 404,
   "integrity-failed": 409,
   "schema-unknown": 409,

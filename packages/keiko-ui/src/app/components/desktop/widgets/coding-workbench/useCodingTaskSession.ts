@@ -152,9 +152,9 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const scopeTasks = useScopeTasks(detail);
   useTaskUpdates(controller.setDetail);
   const newTask = useNewTask(latest, ignoredRun, awaitingRun, controller, scopeTasks);
-  const switchTo = useTaskSwitch(latest, controller);
+  const { switchTo, syncScope } = useTaskSwitch(latest, controller);
   useSessionSelection(input, { load, switchTo, newTask }, ignoredRun, awaitingRun, scopeTasks);
-  useScopeRestore(latest, scopeTasks, switchTo);
+  useScopeRestore(latest, scopeTasks, switchTo, syncScope);
   const { finish, retry } = useFinishAndRetry(
     input.active,
     JSON.stringify([root, options.workspace?.activeInstance?.workspaceId]),
@@ -788,16 +788,20 @@ function useScopeRestore(
   latest: { current: SessionInput },
   scopeTasks: ScopeTasks,
   load: LoadTask,
+  syncScope: () => void,
 ): void {
   const root = latest.current.root;
   const workspaceId = latest.current.workspace?.activeInstance?.workspaceId;
   useEffect(() => {
     const current = latest.current;
+    // A run in progress keeps its scope; a selection opens its own task through the switch.
+    if (current.active || current.selection !== undefined) return;
     const task = root === undefined ? undefined : scopeTasks.current.get(root);
-    if (task === undefined || current.active || current.selection !== undefined) return;
-    if (workspaceId !== undefined && workspaceId !== task.workspaceId) return;
-    void load(task.taskId, false, "refresh");
-  }, [root, workspaceId, latest, scopeTasks, load]);
+    if (task !== undefined && (workspaceId === undefined || workspaceId === task.workspaceId))
+      void load(task.taskId, false, "refresh");
+    // With nothing to return to the scope still takes the shown task off the screen, and its draft.
+    syncScope();
+  }, [root, workspaceId, latest, scopeTasks, load, syncScope]);
 }
 
 /** The followed task, unless this window already showed it under another repository. */
@@ -812,28 +816,50 @@ function inRepository(
   return taskId;
 }
 
+interface TaskSwitch {
+  /** Opens a task, leaving the shown one's draft behind when it is another task. */
+  readonly switchTo: LoadTask;
+  /**
+   * Leaves the shown task's draft behind when the current scope no longer shows that task; a task the
+   * scope shows again may be left again.
+   */
+  readonly syncScope: () => void;
+}
+
 /**
  * Opens a task the person chose, from Coding History or by returning to a repository: a task other
  * than the shown one leaves the shown task's draft behind, its text and files, as New task does
  * (#4491 review). The load takes the shown task off the screen at once, so the draft goes with it.
- * Reading the shown task again, or opening a task while none is shown (a draft that belongs to no
- * task yet), leaves the draft alone; a run the window follows is read through `load`, never here.
+ * A repository or workspace switch that hides the shown task with no task to return to leaves its
+ * draft the same way. Reading the shown task again, or opening a task while none is shown (a draft
+ * that belongs to no task yet), leaves the draft alone; a run the window follows is read through
+ * `load`, never here. One shown task is left once, however many switches race the next render.
  */
-function useTaskSwitch(latest: { current: SessionInput }, controller: TaskLoader): LoadTask {
-  const shown = useRef<string | undefined>(undefined);
-  shown.current = controller.detail?.task.id;
+function useTaskSwitch(latest: { current: SessionInput }, controller: TaskLoader): TaskSwitch {
+  const shown = useRef<CodingHistoryDetail | null>(null);
+  const left = useRef<CodingHistoryDetail | null>(null);
+  shown.current = controller.detail;
+  // Once another task, or none, is on screen, a later display of the left task is a new one.
+  if (left.current !== shown.current) left.current = null;
+  const leave = useCallback((): void => {
+    if (shown.current === null || shown.current === left.current) return;
+    left.current = shown.current;
+    reportTaskLeft(latest.current);
+  }, [latest]);
   const { load } = controller;
-  return useCallback(
+  const switchTo = useCallback<LoadTask>(
     (id, activate, followed) => {
-      if (shown.current !== undefined && id !== shown.current) {
-        reportTaskLeft(latest.current);
-        // The shown task is gone at once; a second switch before the next render leaves nothing.
-        shown.current = undefined;
-      }
+      if (shown.current !== null && id !== shown.current.task.id) leave();
       return load(id, activate, followed);
     },
-    [latest, load],
+    [leave, load],
   );
+  const syncScope = useCallback((): void => {
+    if (shown.current === null) return;
+    if (!taskScopeMatches(shown.current, latest.current, false)) leave();
+    else if (shown.current === left.current) left.current = null;
+  }, [latest, leave]);
+  return { switchTo, syncScope };
 }
 
 // What leaving the displayed task records: a discarded draft and a recovery left behind.

@@ -65,6 +65,7 @@ export function CodingWorkbenchSchedules({
             <span>{scheduleSummary(schedule, t)}</span>
             <ScheduleActions
               schedule={schedule}
+              label={scheduleLabel(schedule, t)}
               disabled={runActive || busy}
               onAct={(action): void => {
                 void act(schedule.id, action);
@@ -74,20 +75,32 @@ export function CodingWorkbenchSchedules({
         ))}
       </ul>
       {failed ? <p role="alert">{t("codingWorkbench.schedules.error")}</p> : null}
-      {!failed && waiting ? <output>{t("codingWorkbench.schedules.waitsForRun")}</output> : null}
+      {!failed && waiting !== undefined ? (
+        <output>{t(`codingWorkbench.schedules.waitsFor.${waiting}`)}</output>
+      ) : null}
     </section>
   );
 }
 
-/** The server refuses a change while a run holds the task; that is a wait, not a failure. */
-function heldByRunRefusal(error: unknown): boolean {
-  return error instanceof ApiError && error.code === "CODING_SCHEDULE_RUN_ACTIVE";
+/** What holds a change back: a run that holds the task, or the undo offered for its last turn. */
+type ScheduleHold = "run" | "undo";
+
+/**
+ * The server refuses a change while a run holds the task, or while the task's settled run is held
+ * so its last turn can be undone; either is a wait, not a failure. A run's hold lifts once a run
+ * read shows the run gone. The undo hold has no run to read: its notice says the change was held
+ * back and when to retry, and stays until a run is shown or a retry succeeds.
+ */
+function heldBy(error: unknown): ScheduleHold | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  if (error.code === "CODING_SCHEDULE_RUN_ACTIVE") return "run";
+  return error.code === "CODING_SCHEDULE_UNDO_WINDOW" ? "undo" : undefined;
 }
 
 interface ScheduleView {
   readonly schedules: readonly CodingWorkbenchSchedule[];
   readonly failed: boolean;
-  readonly waiting: boolean;
+  readonly waiting: ScheduleHold | undefined;
   readonly busy: boolean;
   readonly act: (scheduleId: string, action: CodingWorkbenchScheduleAction) => Promise<void>;
 }
@@ -108,7 +121,7 @@ function useTaskSchedules(
   const reread = useCallback((): void => {
     setRevision((current) => current + 1);
   }, []);
-  const followRun = useFollowRun(onWakeMayHaveRun);
+  const { followRun, runReads } = useFollowRun(onWakeMayHaveRun);
   const listed = useWakeFollow(followRun);
   const showSchedules = useCallback(
     (next: readonly CodingWorkbenchSchedule[]): void => {
@@ -129,30 +142,34 @@ function useTaskSchedules(
     followRun();
   }, [reread, followRun]);
   useWakeReread(taskId === undefined ? NO_SCHEDULES : schedules, settledReads, rereadDue);
-  const action = useScheduleAction(taskId, runActive, followRun, reread);
+  const action = useScheduleAction(taskId, runActive, { followRun, runReads }, reread);
   return { schedules, ...action, failed: listFailed || action.failed };
 }
 
+interface RunFollow {
+  /** Reads the run status again. */
+  readonly followRun: () => void;
+  /** Counts the reads, from any caller, that put the run status on screen. */
+  readonly runReads: number;
+}
+
 // A wake or a held change may have started a run this window does not show yet: read the run again.
-// `onRead` hears only of a read that put the run status on screen; a quiet read that failed, timed
-// out or was superseded resolves false and leaves a held change's wait in place.
-function useFollowRun(
-  onWakeMayHaveRun: (() => Promise<boolean>) | undefined,
-): (onRead?: () => void) => void {
-  return useCallback(
-    (onRead?: () => void): void => {
-      if (onWakeMayHaveRun === undefined) return;
-      onWakeMayHaveRun().then(
-        (admitted) => {
-          if (admitted) onRead?.();
-        },
-        (error: unknown) => {
-          reportScheduleFailure("run refresh", error);
-        },
-      );
-    },
-    [onWakeMayHaveRun],
-  );
+// Only a read that put the run status on screen counts; a quiet read that failed, timed out or was
+// superseded resolves false and leaves a held change's wait in place.
+function useFollowRun(onWakeMayHaveRun: (() => Promise<boolean>) | undefined): RunFollow {
+  const [runReads, setRunReads] = useState(0);
+  const followRun = useCallback((): void => {
+    if (onWakeMayHaveRun === undefined) return;
+    onWakeMayHaveRun().then(
+      (admitted) => {
+        if (admitted) setRunReads((count) => count + 1);
+      },
+      (error: unknown) => {
+        reportScheduleFailure("run refresh", error);
+      },
+    );
+  }, [onWakeMayHaveRun]);
+  return { followRun, runReads };
 }
 
 // Pause, resume or delete one schedule. The task whose last change failed keeps its alert through
@@ -161,14 +178,19 @@ function useFollowRun(
 function useScheduleAction(
   taskId: string | undefined,
   runActive: boolean,
-  followRun: (onRead?: () => void) => void,
+  { followRun, runReads }: RunFollow,
   reread: () => void,
 ): Omit<ScheduleView, "schedules"> {
   const [failedFor, setFailedFor] = useState<string | undefined>(undefined);
-  const [waitingFor, setWaitingFor] = useState<string | undefined>(undefined);
+  // `reads` is the count of shown run reads when the change was held: a later one settles it.
+  const [heldFor, setHeldFor] = useState<
+    { readonly taskId: string; readonly hold: ScheduleHold; readonly reads: number } | undefined
+  >(undefined);
   const [busy, setBusy] = useState(false);
-  // Counts run reads that answered after a held change: each settles the wait against them.
-  const [runReads, setRunReads] = useState(0);
+  const shownReads = useRef(runReads);
+  useEffect(() => {
+    shownReads.current = runReads;
+  }, [runReads]);
   const act = useCallback(
     async (scheduleId: string, action: CodingWorkbenchScheduleAction): Promise<void> => {
       if (taskId === undefined) return;
@@ -176,18 +198,14 @@ function useScheduleAction(
       try {
         await controlCodingSchedule(taskId, scheduleId, action);
         setFailedFor(undefined);
-        setWaitingFor(undefined);
+        setHeldFor(undefined);
       } catch (error) {
-        if (heldByRunRefusal(error)) {
-          setFailedFor(undefined);
-          setWaitingFor(taskId);
-          followRun(() => {
-            setRunReads((count) => count + 1);
-          });
-        } else {
-          setFailedFor(taskId);
-          reportScheduleFailure(action, error);
-        }
+        const hold = heldBy(error);
+        setFailedFor(hold === undefined ? taskId : undefined);
+        setHeldFor(hold === undefined ? undefined : { taskId, hold, reads: shownReads.current });
+        if (hold === undefined) reportScheduleFailure(action, error);
+        // Only a run's hold ends with a run this window can read; the undo hold waits for a start.
+        else if (hold === "run") followRun();
       } finally {
         setBusy(false);
         reread();
@@ -195,16 +213,18 @@ function useScheduleAction(
     },
     [taskId, followRun, reread],
   );
-  // The wait ends once the run is shown, or once a fresh run read shows none: a wake run that ended
-  // before this window saw it start leaves nothing to wait for.
+  // The wait ends once the run is shown, or once any later run read shows none, the background
+  // reads after a wake included: a wake run that ended before this window saw it start leaves
+  // nothing to wait for.
   useEffect(() => {
-    if (runActive || runReads > 0) setWaitingFor(undefined);
+    if (runActive) setHeldFor(undefined);
+    else setHeldFor((held) => (held?.hold === "run" && runReads > held.reads ? undefined : held));
   }, [runActive, runReads]);
   return {
     act,
     busy,
     failed: taskId !== undefined && failedFor === taskId,
-    waiting: taskId !== undefined && waitingFor === taskId,
+    waiting: taskId !== undefined && heldFor?.taskId === taskId ? heldFor.hold : undefined,
   };
 }
 
@@ -340,10 +360,13 @@ function reportScheduleFailure(operation: string, error: unknown): void {
 
 function ScheduleActions({
   schedule,
+  label,
   disabled,
   onAct,
 }: {
   readonly schedule: CodingWorkbenchSchedule;
+  /** Names the schedule in each button's accessible name: a list holds several Delete buttons. */
+  readonly label: string;
   readonly disabled: boolean;
   readonly onAct: (action: CodingWorkbenchScheduleAction) => void;
 }): ReactNode {
@@ -363,6 +386,10 @@ function ScheduleActions({
           type="button"
           className={styles.cmpMessageFork}
           disabled={disabled}
+          aria-label={t("codingWorkbench.schedules.actionFor", {
+            action: t(`codingWorkbench.schedules.${action}`),
+            label,
+          })}
           onClick={(): void => {
             onAct(action);
           }}
@@ -374,8 +401,12 @@ function ScheduleActions({
   );
 }
 
+function scheduleLabel(schedule: CodingWorkbenchSchedule, t: CodingWorkbenchTranslate): string {
+  return schedule.name ?? schedule.cadenceText ?? t("codingWorkbench.schedules.unnamed");
+}
+
 function scheduleSummary(schedule: CodingWorkbenchSchedule, t: CodingWorkbenchTranslate): string {
-  const label = schedule.name ?? schedule.cadenceText ?? t("codingWorkbench.schedules.unnamed");
+  const label = scheduleLabel(schedule, t);
   if (schedule.status === "paused") return t("codingWorkbench.schedules.paused", { label });
   if (schedule.status === "done") return t("codingWorkbench.schedules.done", { label });
   if (schedule.status === "removed") return t("codingWorkbench.schedules.removed", { label });
