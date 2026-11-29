@@ -1216,9 +1216,10 @@ function subagentReportCandidates(
       callId: launch.callId,
       tool: "subagent",
       state,
-      // A tool row keeps the instant its call was made, as every other history row does; the
-      // report's own time would move the settled row below later prompts.
-      occurredAt: launch.occurredAt ?? eventTime(message),
+      // The settlement happens when the report arrives; the row stays where its call was made, as
+      // every other history row does, since the report's time would move it below later prompts.
+      occurredAt: eventTime(message),
+      ...(launch.occurredAt === undefined ? {} : { placedAt: launch.occurredAt }),
       ...(output === undefined ? {} : { presentation: { output } }),
     }),
   );
@@ -1226,8 +1227,11 @@ function subagentReportCandidates(
 
 // 2.4.2 reports a child that finished its turn while its own background work still runs with
 // `metadata.state: "completed"` and the envelope's `state="running"` (`subagent-completion.ts`):
-// the envelope is the report's effective state, and "running" is an intermediate report.
-const REPORT_ENVELOPE_STATE = /^\s*<background-result\b[^>]*\bstate="([a-z]+)"/u;
+// the envelope is the report's effective state, and "running" is an intermediate report. Only the
+// producer's own leading attributes are read: it appends the model's description verbatim after
+// them, so a quoted `state="…"` in that description never decides the state.
+const REPORT_ENVELOPE_STATE =
+  /^\s*<background-result kind="[a-z-]+" sessionID="[^"\s]*" state="([a-z]+)"/u;
 
 function effectiveReportState(message: Readonly<Record<string, unknown>>): unknown {
   const text = typeof message.text === "string" ? message.text : "";

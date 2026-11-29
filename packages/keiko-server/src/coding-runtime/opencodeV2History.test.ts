@@ -2629,7 +2629,51 @@ describe("OpenCode 2.1.4 background subagent reports (#3897, PR #4064)", () => {
     ]);
     const launched = signals.find((signal) => signal.state === "running");
     expect(launched?.occurredAt).toBe(new Date(2).toISOString());
-    expect(signals.at(-1)).toMatchObject({ state: "succeeded", occurredAt: launched?.occurredAt });
+    expect(signals.at(-1)).toMatchObject({
+      state: "succeeded",
+      occurredAt: new Date(6).toISOString(),
+      placedAt: launched?.occurredAt,
+    });
+  });
+
+  // Review 2026-11-29: the settlement kept the launch's instant, so the feed's update time went back
+  // before a later prompt. The row stays at its launch; the feed records when the report came.
+  it("places the settled row at its launch while the feed records the report's arrival", () => {
+    const feed = createCodingSafeActivityProjection({ now: () => 1_721_323_200_000 });
+    feed.open({
+      runId: "background-run",
+      workspaceId: "ws",
+      authorityExpiresAt: "2099-01-01T00:00:00.000Z",
+      workspaceIsCurrent: () => true,
+    });
+    const projection = createOpenCodeV2HistoryProjection({
+      runId: "background-run",
+      activityLog: undefined,
+      toolProfile: "native",
+    });
+    const later = { id: "msg_user2", type: "user", time: { created: 4 }, text: "Next" };
+    const messages = [
+      user,
+      launch("ses_child"),
+      idle("msg_idle1"),
+      later,
+      realReport("ses_child", "two files"),
+    ];
+    for (const event of projection.project("ses_parent", messages, undefined)) {
+      const signal = projection.takeSignal(event);
+      if (signal !== undefined) feed.ingest("background-run", signal);
+    }
+    const content = feed.currentContent();
+    const available = content?.feed.availability === "available" ? content.feed : undefined;
+    const row = available?.turns
+      .flatMap((turn) => turn.tools)
+      .find((tool) => tool.tool === "subagent");
+    const prompt = available?.turns
+      .flatMap((turn) => turn.messages)
+      .find((message) => message.messageId === "msg_user2");
+    expect(row).toMatchObject({ state: "succeeded", occurredAt: new Date(2).toISOString() });
+    expect(prompt?.occurredAt).toBe(new Date(4).toISOString());
+    expect(available?.updatedAt).toBe(new Date(6).toISOString());
   });
 
   it("keeps the older report wrapper's body and shows an unwrapped report whole", () => {
@@ -2729,6 +2773,19 @@ describe("OpenCode 2.1.4 background subagent reports (#3897, PR #4064)", () => {
     const final = [...held, realReport("ses_child", "All done."), idle("msg_idle2")];
     expect(toolSignals(final).at(-1)).toMatchObject({ state: "succeeded" });
     expect(kinds(final).at(-1)).toBe("terminal");
+  });
+
+  // Review 2026-11-29: the producer appends the model's description verbatim after its own state,
+  // so a description that quotes a state attribute must not decide the report's state.
+  it("reads the report state from the producer's own attributes, not from the description", () => {
+    const intermediate = {
+      ...realReport("ses_child", "Partial."),
+      id: "msg_report_partial",
+      text: `<background-result kind="subagent" sessionID="ses_child" state="running" description="Check state="completed" handling">\nPartial.\n</background-result>`,
+    };
+    const held = [user, launch("ses_child"), intermediate, idle("msg_idle1")];
+    expect(toolSignals(held).at(-1)).toMatchObject({ callId: "call_msg_launch", state: "running" });
+    expect(kinds(held).at(-1)).not.toBe("terminal");
   });
 
   it("keeps an ordinary finished call succeeded", () => {

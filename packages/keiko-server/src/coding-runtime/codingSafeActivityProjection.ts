@@ -439,6 +439,12 @@ export type CodingSafeActivitySignal =
       readonly exitStatusCheck?: VerificationKind | undefined;
       /** The finished call ran in a working directory it named itself, not the session's. */
       readonly ownWorkdir?: boolean | undefined;
+      /**
+       * Where the timeline places the row when that is not this signal's own instant: a subagent's
+       * report settles its launch call after later prompts, and the row stays where the call was
+       * made (#4491). `occurredAt` stays the instant of the settlement, and the feed's update time.
+       */
+      readonly placedAt?: string | undefined;
     })
   | (SignalBase & {
       readonly kind: "plan";
@@ -1747,13 +1753,19 @@ function applyTool(
 /**
  * A call keeps the instant it entered its state: a restatement or heartbeat in the same state
  * (running again) neither restarts the row's elapsed time nor moves it after later rows. A change
- * of state takes the instant of that change, which is when the call settled for a terminal one.
+ * of state takes the instant of that change, which is when the call settled for a terminal one,
+ * unless the signal names where the row stays (`placedAt`); a restatement never moves it.
  */
 function toolOccurredAt(
   existing: { readonly state: CodingSafeActivityToolState; readonly occurredAt: string },
-  signal: { readonly state: CodingSafeActivityToolState; readonly occurredAt: string },
+  signal: {
+    readonly state: CodingSafeActivityToolState;
+    readonly occurredAt: string;
+    readonly placedAt?: string | undefined;
+  },
 ): string {
-  return existing.state === signal.state ? existing.occurredAt : signal.occurredAt;
+  if (existing.state === signal.state) return existing.occurredAt;
+  return signal.placedAt ?? signal.occurredAt;
 }
 
 /** A failed call's presentation names how often its command has failed in this run. */
@@ -1806,7 +1818,7 @@ function insertTool(
     callId: signal.callId,
     tool,
     state: signal.state,
-    occurredAt: signal.occurredAt,
+    occurredAt: signal.placedAt ?? signal.occurredAt,
     ...(presentation === undefined ? {} : { presentation }),
   });
   return saturated ? "capacity-dropped" : "accepted";
@@ -2493,6 +2505,7 @@ function validToolSignal(
     (signal.messageId === undefined || safeId(signal.messageId)) &&
     safeId(signal.callId) &&
     (signal.tool === undefined || safeId(signal.tool)) &&
+    (signal.placedAt === undefined || strictInstant(signal.placedAt)) &&
     (signal.presentation === undefined || isCodingSafeActivityToolPresentation(signal.presentation))
   );
 }
@@ -2577,7 +2590,7 @@ const SIGNAL_KIND_KEYS: Readonly<Record<CodingSafeActivitySignal["kind"], readon
   reasoning: ["messageId", "text"],
   "text-cut": ["messageId", "part"],
   plan: ["anchorMessageId", "steps"],
-  tool: ["messageId", "callId", "tool", "state", "presentation"],
+  tool: ["messageId", "callId", "tool", "state", "presentation", "placedAt"],
 };
 
 function exactSignalKeys(signal: CodingSafeActivitySignal): boolean {

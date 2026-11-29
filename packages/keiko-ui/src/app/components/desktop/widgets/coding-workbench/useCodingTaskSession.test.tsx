@@ -893,6 +893,58 @@ describe("coding task selection", () => {
   });
 });
 
+describe("leaving the shown task for another existing one", () => {
+  // Review 2026-11-29: only New task reset the draft, so a file added to one task rode along into
+  // another task picked from Coding History.
+  it("resets the draft when Coding History opens another task, never for the shown one", async () => {
+    read.mockImplementation((id: string) =>
+      Promise.resolve({ ...detail, task: { ...detail.task, id } }),
+    );
+    const onDraftReset = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ selection }: { readonly selection: string | undefined }) =>
+        useCodingTaskSession({
+          snapshot: snapshot("chat-one"),
+          active: false,
+          root: "/repo",
+          workspace: activeWorkspace(),
+          selection,
+          onDraftReset,
+        }),
+      { initialProps: { selection: undefined as string | undefined } },
+    );
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+    expect(onDraftReset).not.toHaveBeenCalled();
+    rerender({ selection: "chat-two" });
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-two"));
+    expect(onDraftReset).toHaveBeenCalledOnce();
+    rerender({ selection: undefined });
+    rerender({ selection: "chat-two" });
+    await waitFor(() => expect(read).toHaveBeenLastCalledWith("chat-two", expect.anything()));
+    expect(onDraftReset).toHaveBeenCalledOnce();
+  });
+
+  // Audit 2026-11-29: a draft typed while no task is shown belongs to no task, so opening one keeps it.
+  it("keeps a draft that belongs to no task when Coding History opens one", async () => {
+    read.mockImplementation((id: string) =>
+      Promise.resolve({ ...detail, task: { ...detail.task, id } }),
+    );
+    const onDraftReset = vi.fn();
+    const { result } = renderHook(() =>
+      useCodingTaskSession({
+        snapshot: null,
+        active: false,
+        root: "/repo",
+        workspace: activeWorkspace(),
+        selection: "chat-two",
+        onDraftReset,
+      }),
+    );
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-two"));
+    expect(onDraftReset).not.toHaveBeenCalled();
+  });
+});
+
 describe("pending history activation scope", () => {
   it("rejects a stale selection before passive scope effects run", async () => {
     const workspace = activeWorkspace();

@@ -606,6 +606,23 @@ describe("useCodingWorkbenchRuntimeResources runtime and run refresh", () => {
     );
     expect(reportClientDiagnostic).not.toHaveBeenCalled();
   });
+
+  // Review 2026-11-29: a quiet read swallows its failure, so its caller learns from the result alone
+  // whether the run state reached the window.
+  it("says whether a quiet run read put the run state on screen", async () => {
+    vi.mocked(getCodingWorkbenchRuntimeStatus)
+      .mockRejectedValueOnce(new ApiError("CODING_RUNTIME_UNAVAILABLE", "offline", 503))
+      .mockResolvedValueOnce(snapshot({ state: "running" }));
+    const { resources, dispatch } = renderResources(runtimeState());
+
+    await expect(act(() => resources.readRunQuietly())).resolves.toBe(false);
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "resource-failed" }));
+    await expect(act(() => resources.readRunQuietly())).resolves.toBe(true);
+    expect(dispatch).toHaveBeenCalledWith({
+      kind: "run-set",
+      snapshot: snapshot({ state: "running" }),
+    });
+  });
 });
 
 describe("useCodingWorkbenchRuntimeMutations", () => {
@@ -702,6 +719,47 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
         correlationId: "run-1",
       },
     );
+  });
+
+  // Review 2026-11-29: a Retry from an acknowledged recovery reaches the same history begin.
+  it("fails a retry whose run failed before it had a task, keeping it a failed request", async () => {
+    vi.mocked(retryCodingWorkbenchRuntime).mockResolvedValue(
+      snapshot({ runId: "run-2", state: "failed", failureCode: "runtime-failed" }),
+    );
+    const { mutations, dispatch } = renderMutations(
+      readyRunState(snapshot({ state: "recovery-required", recoveryAcknowledged: true }), {
+        canRetry: true,
+      }),
+    );
+    await act(() => mutations.retry("try again", EXPECTED_ROOT));
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "mutation-failed",
+        error: expect.objectContaining({
+          code: "CODING_RUNTIME_TASK_HISTORY_FAILED",
+          correlationId: "run-2",
+        }),
+      }),
+    );
+    expect(dispatch).not.toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "mutation-complete" }),
+    );
+  });
+
+  it("completes a retry whose failed run has its task", async () => {
+    vi.mocked(retryCodingWorkbenchRuntime).mockResolvedValue(
+      snapshot({ runId: "run-2", state: "failed", conversationId: "task-1" }),
+    );
+    const { mutations, dispatch } = renderMutations(
+      readyRunState(snapshot({ state: "recovery-required", recoveryAcknowledged: true }), {
+        canRetry: true,
+      }),
+    );
+    await act(() => mutations.retry("try again", EXPECTED_ROOT));
+    expect(dispatch).toHaveBeenCalledWith({
+      kind: "mutation-complete",
+      acknowledgedRunId: "run-2",
+    });
   });
 
   it.each([

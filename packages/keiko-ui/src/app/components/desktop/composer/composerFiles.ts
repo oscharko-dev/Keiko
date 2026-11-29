@@ -5,14 +5,20 @@
 /**
  * The files of a paste: the clipboard's own file list, or the file items of a paste that carries
  * them only as items (a screenshot copied from the system). A paste that carries text has none.
+ * `pastesMarkdown` says whether the input pastes Markdown: the rich editor does, a plain text field
+ * does not.
  */
-export function clipboardFiles(data: DataTransfer | null): readonly File[] {
+export function clipboardFiles(data: DataTransfer | null, pastesMarkdown = true): readonly File[] {
   if (data === null) return [];
   // A paste that carries text is a text paste, even where the source also put a picture of it on
   // the clipboard (a spreadsheet's cells, a document's selection): the text is pasted, no file taken.
   // Empty cells still carry their tabs; a lone line break beside a picture is no text of its own.
-  // Markdown counts as text too: the rich editor pastes it even where no plain text comes along.
-  if (carriesText(data.getData("text/plain")) || carriesText(data.getData("text/markdown"))) {
+  // Markdown counts as text where the input pastes it, even where no plain text comes along; in a
+  // plain text field it would insert nothing, so the picture is taken instead.
+  if (
+    carriesText(data.getData("text/plain")) ||
+    (pastesMarkdown && carriesText(data.getData("text/markdown")))
+  ) {
     return [];
   }
   const listed = Array.from(data.files);
@@ -94,6 +100,102 @@ export async function fitImageWithin(
       ).catch(() => undefined);
     if (smaller === undefined) return undefined;
     if (smaller.size <= maxBytes) return smaller;
+  }
+  return undefined;
+}
+
+/**
+ * The most pixels a picture may have before anything decodes it: a decode holds width × height × 4
+ * bytes, which the compressed size does not bound (a small PNG can name a huge canvas). 8192 × 8192
+ * covers every phone and screen capture.
+ */
+const IMAGE_SOURCE_MAX_PIXELS = 8192 * 8192;
+
+// The header bytes read for the size; a JPEG's frame header follows its metadata segments.
+const IMAGE_HEADER_READ_BYTES = 256 * 1024;
+
+interface PixelSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * The picture's size as its own header states it, read before any decode; undefined when the
+ * header names none (not a PNG, JPEG, GIF or WebP, or cut short).
+ */
+export async function imageHeaderSize(file: Blob): Promise<PixelSize | undefined> {
+  const head = new Uint8Array(await file.slice(0, IMAGE_HEADER_READ_BYTES).arrayBuffer());
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  return pngSize(view) ?? gifSize(view) ?? webpSize(view) ?? jpegSize(view);
+}
+
+/**
+ * Whether the picture may be decoded: its header names a size within `IMAGE_SOURCE_MAX_PIXELS`, a
+ * larger one, or none at all (no picture this composer can read).
+ */
+export async function imagePixelVerdict(file: Blob): Promise<"within" | "too-many" | "unreadable"> {
+  const size = await imageHeaderSize(file);
+  if (size === undefined || size.width === 0 || size.height === 0) return "unreadable";
+  return size.width * size.height <= IMAGE_SOURCE_MAX_PIXELS ? "within" : "too-many";
+}
+
+function startsWith(view: DataView, offset: number, ascii: string): boolean {
+  if (view.byteLength < offset + ascii.length) return false;
+  for (let index = 0; index < ascii.length; index += 1) {
+    if (view.getUint8(offset + index) !== ascii.codePointAt(index)) return false;
+  }
+  return true;
+}
+
+function pngSize(view: DataView): PixelSize | undefined {
+  if (view.byteLength < 24 || view.getUint32(0) !== 0x89504e47 || !startsWith(view, 12, "IHDR"))
+    return undefined;
+  return { width: view.getUint32(16), height: view.getUint32(20) };
+}
+
+function gifSize(view: DataView): PixelSize | undefined {
+  if (view.byteLength < 10 || !startsWith(view, 0, "GIF8")) return undefined;
+  return { width: view.getUint16(6, true), height: view.getUint16(8, true) };
+}
+
+function webpSize(view: DataView): PixelSize | undefined {
+  if (view.byteLength < 31 || !startsWith(view, 0, "RIFF") || !startsWith(view, 8, "WEBP"))
+    return undefined;
+  if (startsWith(view, 12, "VP8X")) {
+    const width = 1 + (view.getUint32(24, true) & 0xffffff);
+    const height = 1 + (view.getUint32(27, true) & 0xffffff);
+    return { width, height };
+  }
+  if (startsWith(view, 12, "VP8L")) {
+    const bits = view.getUint32(21, true);
+    return { width: 1 + (bits & 0x3fff), height: 1 + ((bits >>> 14) & 0x3fff) };
+  }
+  if (startsWith(view, 12, "VP8 ")) {
+    return { width: view.getUint16(26, true) & 0x3fff, height: view.getUint16(28, true) & 0x3fff };
+  }
+  return undefined;
+}
+
+// Start-of-frame markers name the frame's size; DHT (C4), JPG (C8) and DAC (CC) share the range.
+function isFrameMarker(marker: number): boolean {
+  return marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+}
+
+function jpegSize(view: DataView): PixelSize | undefined {
+  if (view.byteLength < 4 || view.getUint16(0) !== 0xffd8) return undefined;
+  let offset = 2;
+  while (offset + 9 <= view.byteLength) {
+    if (view.getUint8(offset) !== 0xff) return undefined;
+    const marker = view.getUint8(offset + 1);
+    // A marker may be preceded by fill bytes.
+    if (marker === 0xff) {
+      offset += 1;
+      continue;
+    }
+    if (isFrameMarker(marker)) {
+      return { width: view.getUint16(offset + 7), height: view.getUint16(offset + 5) };
+    }
+    offset += 2 + view.getUint16(offset + 2);
   }
   return undefined;
 }

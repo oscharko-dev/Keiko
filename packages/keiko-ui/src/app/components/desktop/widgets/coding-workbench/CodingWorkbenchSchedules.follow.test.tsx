@@ -60,7 +60,7 @@ afterEach(() => {
 describe("following a scheduled wake run in the open task", () => {
   it("reads the run status again when the wake is due", async () => {
     lists([schedule(5_000, 0)], [schedule(3_600_000, 1)]);
-    const follow = vi.fn(() => Promise.resolve());
+    const follow = vi.fn(() => Promise.resolve(true));
     render(
       <CodingWorkbenchSchedules taskId="task-9" runActive={false} onWakeMayHaveRun={follow} />,
     );
@@ -75,7 +75,7 @@ describe("following a scheduled wake run in the open task", () => {
 
   it("reads the run status again when a later list shows the wake ran", async () => {
     lists([schedule(600_000, 0)], [schedule(600_000, 1, "run-active")]);
-    const follow = vi.fn(() => Promise.resolve());
+    const follow = vi.fn(() => Promise.resolve(true));
     const { rerender } = render(
       <CodingWorkbenchSchedules taskId="task-9" runActive={false} onWakeMayHaveRun={follow} />,
     );
@@ -87,7 +87,7 @@ describe("following a scheduled wake run in the open task", () => {
 
   it("does not read the run status for an unchanged list", async () => {
     lists([schedule(600_000, 0)]);
-    const follow = vi.fn(() => Promise.resolve());
+    const follow = vi.fn(() => Promise.resolve(true));
     const { rerender } = render(
       <CodingWorkbenchSchedules taskId="task-9" runActive={false} onWakeMayHaveRun={follow} />,
     );
@@ -123,7 +123,7 @@ describe("a schedule change while a run holds the task", () => {
       new ApiError("CODING_SCHEDULE_RUN_ACTIVE", "run active", 409),
     );
     // The run read is still on its way: until it answers, the change waits.
-    const follow = vi.fn(() => new Promise<void>(() => undefined));
+    const follow = vi.fn(() => new Promise<boolean>(() => undefined));
     render(
       <CodingWorkbenchSchedules taskId="task-9" runActive={false} onWakeMayHaveRun={follow} />,
     );
@@ -206,8 +206,10 @@ describe("a schedule change while a run holds the task", () => {
     let answer = (): void => undefined;
     const follow = vi.fn(
       () =>
-        new Promise<void>((resolve) => {
-          answer = resolve;
+        new Promise<boolean>((resolve) => {
+          answer = (): void => {
+            resolve(true);
+          };
         }),
     );
     render(
@@ -227,6 +229,35 @@ describe("a schedule change while a run holds the task", () => {
     await flush();
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByRole("button", { name: /Pause/ })).toBeEnabled();
+  });
+
+  // Review 2026-11-29: the quiet run read swallows its failure, so only a read that put the run
+  // state on screen may settle the wait; a failed one leaves it, and the next good read lifts it.
+  it("keeps the wait notice through a failed run read and lifts it on the next good one", async () => {
+    lists([schedule(600_000, 0)]);
+    vi.mocked(controlCodingSchedule).mockRejectedValue(
+      new ApiError("CODING_SCHEDULE_RUN_ACTIVE", "run active", 409),
+    );
+    const follow = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(false);
+    render(
+      <CodingWorkbenchSchedules taskId="task-9" runActive={false} onWakeMayHaveRun={follow} />,
+    );
+    await flush();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Pause/ }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(follow).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Waits until the current run finishes.");
+    follow.mockResolvedValueOnce(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Pause/ }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(follow).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("lifts the wait notice once a run is shown and settles", async () => {

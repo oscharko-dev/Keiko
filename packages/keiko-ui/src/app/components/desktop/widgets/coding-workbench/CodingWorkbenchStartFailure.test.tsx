@@ -308,13 +308,39 @@ function otherWindowRunResponse(url: string, init: RequestInit | undefined): Res
 
 function routeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  const other = otherWindowRunResponse(url, init);
+  const other = otherWindowRunResponse(url, init) ?? historyResponse(url, init);
   return other === undefined ? routeBaseFetch(url, init) : Promise.resolve(other);
+}
+
+function historyResponse(url: string, init: RequestInit | undefined): Response | undefined {
+  const task = /\/api\/coding-workbench\/history\/(task-(?:one|two))$/u.exec(url)?.[1];
+  if ((init?.method ?? "GET").toUpperCase() !== "GET" || task === undefined) return undefined;
+  return jsonResponse(200, historyDetail(task));
 }
 
 // U-20: the server answers a start only after it launched the runtime, which takes seconds. While
 // `hold` is set the start request stays open until `release` answers it (with the usual refusal).
 const heldStart = { hold: false, release: (): void => undefined };
+
+// Two tasks of the bound repository, as Coding History opens them.
+function historyDetail(id: string): unknown {
+  return {
+    task: {
+      id,
+      title: id,
+      projectPath: "/repo/.keiko-task-workspaces/ws-1",
+      modelId: "gpt-5.4",
+      branch: "issue/2835",
+      workspaceId: "ws-1",
+      taskId: "task-1",
+      status: "active",
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    messages: [],
+    truncated: false,
+  };
+}
 
 function refusedStartResponse(): Response {
   return jsonResponse(403, {
@@ -349,6 +375,13 @@ function routeBaseFetch(url: string, init?: RequestInit): Promise<Response> {
     return Promise.resolve(jsonResponse(200, { session: "paired", manifests: [] }));
   }
   return Promise.resolve(jsonResponse(404, { error: { code: "NOT_FOUND", message: url } }));
+}
+
+function historyReads(): readonly string[] {
+  return vi
+    .mocked(fetch)
+    .mock.calls.map(([url]) => /\/history\/([^/?]+)$/u.exec(String(url))?.[1])
+    .filter((id): id is string => id !== undefined);
 }
 
 describe("CodingWorkbenchWindow start failure surfacing (F-09a)", (): void => {
@@ -533,6 +566,33 @@ describe("CodingWorkbenchWindow start failure surfacing (F-09a)", (): void => {
     await waitFor(() => {
       expect(screen.queryByText(/CODING_RUNTIME_AUTHORITY_RESOLUTION_FAILED/)).toBeNull();
     });
+  });
+
+  // Review 2026-11-29: only New task left the draft behind; a task opened from Coding History
+  // carried the previous task's text and staged files into it.
+  it("leaves the shown task's draft behind when Coding History opens another task", async (): Promise<void> => {
+    const user = userEvent.setup();
+    const { rerender } = render(<CodingWorkbenchWindow historySelection="task-one" />);
+    await waitFor(() => expect(historyReads()).toContain("task-one"));
+    await user.type(screen.getByLabelText("Task instructions"), "Fix the flaky retry loop");
+    expect(screen.getByLabelText("Task instructions")).toHaveValue("Fix the flaky retry loop");
+
+    rerender(<CodingWorkbenchWindow historySelection="task-two" />);
+
+    await waitFor(() => expect(screen.getByLabelText("Task instructions")).toHaveValue(""));
+  });
+
+  // Audit 2026-11-29: a draft typed while no task is shown belongs to no task; a selection that
+  // arrives then (a restored window, a failed read) must not wipe it, nor the shared draft.
+  it("keeps a draft that belongs to no task when Coding History opens one", async (): Promise<void> => {
+    const user = userEvent.setup();
+    const { rerender } = render(<CodingWorkbenchWindow />);
+    await user.type(screen.getByLabelText("Task instructions"), "Fix the flaky retry loop");
+
+    rerender(<CodingWorkbenchWindow historySelection="task-two" />);
+
+    await waitFor(() => expect(historyReads()).toContain("task-two"));
+    expect(screen.getByLabelText("Task instructions")).toHaveValue("Fix the flaky retry loop");
   });
 
   it("keeps the typed task and says why when another window's run refuses the start (U-14)", async (): Promise<void> => {

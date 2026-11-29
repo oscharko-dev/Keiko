@@ -462,6 +462,32 @@ describe("governed remote publish (Node) — interactive route, remote-alias pin
     GIT_INTEGRATION_TIMEOUT_MS,
   );
 
+  // Review 2026-11-29: a configured upstream whose remote has no fetch mapping does not resolve to a
+  // tracking ref, yet it is still the operator's choice and is never redirected.
+  it(
+    "keeps a configured upstream whose remote has no fetch mapping",
+    async () => {
+      const verifiedCommitSha = git(work, ["rev-parse", "HEAD"]).trim();
+      git(work, ["remote", "add", "backup", remote]);
+      git(work, ["config", "--unset-all", "remote.backup.fetch"]);
+      git(work, ["config", "branch.feat/x.remote", "backup"]);
+      git(work, ["config", "branch.feat/x.merge", "refs/heads/review"]);
+      const result = await interactivePublishAdapter().publish({
+        remoteAlias: "origin",
+        sourceBranchName: "feat/x",
+        remoteBranchName: "feat/x",
+        setUpstreamTracking: true,
+        verifiedCommitSha,
+      });
+      expect(result.outcome).toBe("succeeded");
+      expect(git(work, ["config", "--get", "branch.feat/x.remote"]).trim()).toBe("backup");
+      expect(git(work, ["config", "--get", "branch.feat/x.merge"]).trim()).toBe(
+        "refs/heads/review",
+      );
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+
   it(
     "still reports the push as succeeded even if the best-effort tracking follow-up cannot run, and reports the failure through onUpstreamTrackingFailure",
     async () => {

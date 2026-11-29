@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import { pathToFileURL, URL } from "node:url";
@@ -250,10 +251,12 @@ const REGISTRY_READ_TIMEOUT_MS = 20_000;
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 
 // A registry or CDN may redirect, so redirects are followed by hand: every hop is checked against
-// the transport rule before it is requested, and the chain is bounded.
+// the transport rule before it is requested, and the chain is bounded. One deadline covers the whole
+// read, every hop and the final response body, so a late hop never gets a fresh budget.
 const REGISTRY_REDIRECTS_MAX = 5;
 
 async function fetchUnderTransportRule(url, init, timeoutMs) {
+  const signal = globalThis.AbortSignal.timeout(timeoutMs);
   let target = url;
   for (let hop = 0; hop <= REGISTRY_REDIRECTS_MAX; hop += 1) {
     if (!admittedRegistryUrl(target)) return undefined;
@@ -261,7 +264,7 @@ async function fetchUnderTransportRule(url, init, timeoutMs) {
       await /* NOSONAR javascript:S9382 -- each hop follows the last */ globalThis.fetch(target, {
         ...init,
         redirect: "manual",
-        signal: globalThis.AbortSignal.timeout(timeoutMs),
+        signal,
       });
     const location = response.headers.get("location");
     if (response.status < 300 || response.status >= 400 || location === null) return response;
@@ -346,7 +349,8 @@ function tarballWaitSettings(overrides) {
     readJson: readRegistryJson,
     status: (url, timeoutMs) => httpStatus(url, "HEAD", timeoutMs),
     sleep: (ms) => delay(ms),
-    now: () => Date.now(),
+    // Monotonic: a wall-clock step on the host neither stretches nor cuts the bound.
+    now: () => performance.now(),
     maxWaitMs: TARBALL_SERVED_WAIT_MAX_MS,
     pollMs: TARBALL_SERVED_POLL_MS,
     ...overrides,

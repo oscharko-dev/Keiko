@@ -83,6 +83,8 @@ export interface CodingWorkbenchRuntimeActions extends RuntimeMutationActions {
   readonly refreshRuntime: () => Promise<void>;
   /** `quiet` reads the run in the background: a failed read leaves no refresh error on screen. */
   readonly refreshRun: (quiet?: boolean) => Promise<void>;
+  /** A background run read that resolves true only when it put the server's run state on screen. */
+  readonly readRunQuietly: () => Promise<boolean>;
 }
 
 interface RuntimeActionInput {
@@ -259,6 +261,7 @@ function createCodingWorkbenchRuntimeActions({
   const {
     prepareCodexSetup,
     profileSequence,
+    readRunQuietly,
     refreshProfile,
     refreshRun,
     refreshRuntime,
@@ -321,6 +324,7 @@ function createCodingWorkbenchRuntimeActions({
     refreshSource,
     refreshRuntime,
     refreshRun,
+    readRunQuietly,
     start: (taskIntent, options) =>
       startAfterModelCheck(
         { stateRef, refreshSource, start, intent: intent.current, dispatch },
@@ -349,6 +353,7 @@ export function useCodingWorkbenchRuntimeActions(
   const {
     prepareCodexSetup,
     profileSequence,
+    readRunQuietly,
     refreshProfile,
     refreshRun,
     refreshRuntime,
@@ -379,6 +384,7 @@ export function useCodingWorkbenchRuntimeActions(
         resources: {
           prepareCodexSetup,
           profileSequence,
+          readRunQuietly,
           refreshProfile,
           refreshRun,
           refreshRuntime,
@@ -411,6 +417,7 @@ export function useCodingWorkbenchRuntimeActions(
       pause,
       prepareCodexSetup,
       profileSequence,
+      readRunQuietly,
       refreshProfile,
       refreshRun,
       refreshRuntime,

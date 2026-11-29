@@ -543,6 +543,18 @@ describe("a Code Mode program row is named by the calls the runtime reports", ()
     },
   );
 
+  // Review 2026-11-29: the pinned Code Mode runtime sets no nested-call limit, so a schedule write
+  // after many reads still names the row, wherever it stands in the reported order.
+  it("names a schedule change made after more than 64 other calls", () => {
+    const reads = Array.from({ length: 64 }, () => call("automation.list"));
+    expect(ran({ toolCalls: [...reads, call("automation.create")] }).programKind).toBe("schedule");
+    expect(ran({ toolCalls: [...reads, call("shell")] }).programKind).toBe("command");
+    const unnamed = Array.from({ length: 64 }, () => ({}));
+    expect(ran({ toolCalls: [...unnamed, call("automation.create")] }).programKind).toBe(
+      "schedule",
+    );
+  });
+
   it("names a command when one call ran a shell, else a tool", () => {
     expect(ran({ toolCalls: [call("fixture.echo"), call("shell")] }).programKind).toBe("command");
     expect(ran({ toolCalls: [call("fixture.echo")] }).programKind).toBe("tool");
@@ -557,11 +569,6 @@ describe("a Code Mode program row is named by the calls the runtime reports", ()
   ])("names no kind for %s, whatever the source mentions", (_name, metadata) => {
     const detail = ran(metadata, 'return await tools.automation.create({ name: "x" });');
     expect(detail).not.toHaveProperty("programKind");
-  });
-
-  it("names no kind for a call reported past the read bound", () => {
-    const calls = [...Array.from({ length: 64 }, () => ({})), call("automation.create")];
-    expect(ran({ toolCalls: calls })).not.toHaveProperty("programKind");
   });
 
   it("names no kind on any other tool, and carries nothing of a call's input", () => {

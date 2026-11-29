@@ -4,6 +4,8 @@ import {
   blobBase64,
   clipboardFiles,
   fitImageWithin,
+  imageHeaderSize,
+  imagePixelVerdict,
   type ImageReencoder,
 } from "./composerFiles";
 
@@ -91,5 +93,101 @@ describe("the files of a paste", () => {
       getData: (type: string): string => (type === "text/markdown" ? "- item" : ""),
     } as unknown as DataTransfer;
     expect(clipboardFiles(markdown)).toEqual([]);
+  });
+});
+
+function bytes(...parts: readonly (string | readonly number[])[]): Blob {
+  const out: number[] = [];
+  for (const part of parts) {
+    if (typeof part === "string") for (const char of part) out.push(char.codePointAt(0) ?? 0);
+    else out.push(...part);
+  }
+  return new Blob([new Uint8Array(out)]);
+}
+
+const be32 = (value: number): number[] => [
+  (value >>> 24) & 0xff,
+  (value >>> 16) & 0xff,
+  (value >>> 8) & 0xff,
+  value & 0xff,
+];
+const le16 = (value: number): number[] => [value & 0xff, (value >>> 8) & 0xff];
+const le24 = (value: number): number[] => [...le16(value), (value >>> 16) & 0xff];
+
+function pngHeader(width: number, height: number): Blob {
+  return bytes(
+    [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+    be32(13),
+    "IHDR",
+    be32(width),
+    be32(height),
+    [8, 6, 0, 0, 0],
+  );
+}
+
+describe("the size a picture's header names", () => {
+  it("reads PNG and GIF headers", async () => {
+    await expect(imageHeaderSize(pngHeader(4, 3))).resolves.toEqual({ width: 4, height: 3 });
+    await expect(imageHeaderSize(bytes("GIF89a", le16(640), le16(480)))).resolves.toEqual({
+      width: 640,
+      height: 480,
+    });
+  });
+
+  it("finds a JPEG frame after its metadata segments and fill bytes", async () => {
+    const app1 = [0xff, 0xe1, 0x00, 0x06, 1, 2, 3, 4];
+    const dht = [0xff, 0xc4, 0x00, 0x04, 0, 0];
+    const sof2 = [0xff, 0xff, 0xff, 0xc2, 0x00, 0x11, 8, 0x01, 0xe0, 0x02, 0x80, 3];
+    const jpeg = bytes([0xff, 0xd8], app1, dht, sof2, new Array<number>(12).fill(0));
+    await expect(imageHeaderSize(jpeg)).resolves.toEqual({ width: 640, height: 480 });
+  });
+
+  it("reads the three WebP forms", async () => {
+    const riff = (chunk: string, body: readonly number[]): Blob =>
+      bytes("RIFF", [0, 0, 0, 0], "WEBP", chunk, [0, 0, 0, 0], body, new Array<number>(8).fill(0));
+    const vp8x = riff("VP8X", [0, 0, 0, 0, ...le24(1919), ...le24(1079)]);
+    const vp8l = riff("VP8L", [
+      0x2f,
+      ...[
+        99 & 0xff,
+        ((99 >>> 8) & 0x3f) | ((49 & 0x03) << 6),
+        (49 >>> 2) & 0xff,
+        (49 >>> 10) & 0x0f,
+      ],
+    ]);
+    const vp8 = riff("VP8 ", [0, 0, 0, 0x9d, 0x01, 0x2a, ...le16(320), ...le16(200)]);
+    await expect(imageHeaderSize(vp8x)).resolves.toEqual({ width: 1920, height: 1080 });
+    await expect(imageHeaderSize(vp8l)).resolves.toEqual({ width: 100, height: 50 });
+    await expect(imageHeaderSize(vp8)).resolves.toEqual({ width: 320, height: 200 });
+  });
+
+  it.each([
+    ["no bytes", bytes()],
+    ["a text file", bytes("hello, this is not a picture at all")],
+    [
+      "a PNG cut inside its header",
+      bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], be32(13), "IHDR"),
+    ],
+    ["a JPEG whose segments run out", bytes([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x40, 1, 2, 3])],
+    [
+      "a JPEG with a broken segment chain",
+      bytes([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x00, 0, 0, 0, 0, 0, 0]),
+    ],
+    ["a RIFF that is no WebP", bytes("RIFF", [0, 0, 0, 0], "WAVE", new Array<number>(24).fill(0))],
+  ])("names no size for %s", async (_name, blob) => {
+    await expect(imageHeaderSize(blob)).resolves.toBeUndefined();
+  });
+});
+
+describe("whether a picture may be decoded", () => {
+  it("allows up to the pixel bound and refuses a picture past it", async () => {
+    await expect(imagePixelVerdict(pngHeader(8192, 8192))).resolves.toBe("within");
+    await expect(imagePixelVerdict(pngHeader(8193, 8192))).resolves.toBe("too-many");
+    await expect(imagePixelVerdict(pngHeader(0xffffffff, 0xffffffff))).resolves.toBe("too-many");
+  });
+
+  it("calls a picture without a readable or a zero size unreadable", async () => {
+    await expect(imagePixelVerdict(bytes("not a picture"))).resolves.toBe("unreadable");
+    await expect(imagePixelVerdict(pngHeader(0, 10))).resolves.toBe("unreadable");
   });
 });

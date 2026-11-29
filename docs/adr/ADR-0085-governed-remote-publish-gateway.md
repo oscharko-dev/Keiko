@@ -90,9 +90,14 @@ runVerifiedPush(...)`), and both now share the mandatory-pinning invariant:
   --set-upstream-to=<remoteAlias>/<remoteBranchName> <sourceBranchName>` (`buildSetUpstreamToArgv`)
   — run through the SAME sandboxed publish executor immediately after a successful pinned push
   (`applyUpstreamTrackingIfRequested`). It sets tracking only where the branch has none, read
-  through the same executor immediately before the write (`buildUpstreamReadArgv`), so an upstream
-  the operator configured is never redirected; a read that fails writes nothing and reports the
-  failure below. The follow-up is best-effort: its failure never undoes or
+  through the same executor immediately before the write (`buildUpstreamRead`), so an upstream
+  the operator configured is never redirected. The read takes the branch's configured merge target
+  (`git config --default "" --get branch.<source>.merge`), not the tracking ref it resolves to, so
+  an upstream whose remote has no fetch mapping still counts. It runs under its own rule set, which
+  widens nothing the push allowlist admits and denies every scope and write flag; because
+  `git config <key> <value>` writes without a flag, that rule set is not exported on its own and is
+  handed out only together with the fixed, frozen read argv. A read that fails writes nothing and
+  reports the failure below. The follow-up is best-effort: its failure never undoes or
   fails the push, which has already succeeded by the time it runs. A failure (thrown, or a plain
   non-zero exit — `onTerminated` does not fire here, since it only covers a run the harness itself
   force-terminated, never an ordinary exit) is reported through the dedicated, content-free

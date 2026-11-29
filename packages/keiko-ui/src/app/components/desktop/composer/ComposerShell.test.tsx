@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
@@ -56,7 +57,10 @@ describe("ComposerShell paste of files", () => {
     type: "image/png",
   });
 
-  function renderPasting(onPasteFiles?: (files: readonly File[]) => void): HTMLElement {
+  function renderPasting(
+    onPasteFiles?: (files: readonly File[]) => void,
+    input?: ReactNode,
+  ): HTMLElement {
     render(
       <ComposerShell
         value=""
@@ -65,6 +69,7 @@ describe("ComposerShell paste of files", () => {
         onChange={() => undefined}
         footer={null}
         onPasteFiles={onPasteFiles}
+        input={input}
       />,
     );
     return screen.getByRole("textbox", { name: "Message" });
@@ -80,18 +85,20 @@ describe("ComposerShell paste of files", () => {
     expect(pasted).toBe(false);
   });
 
+  const markdownBesideImage = {
+    files: [image],
+    items: [],
+    getData: (type: string): string => (type === "text/markdown" ? "# Notes" : ""),
+  };
+
   // Review 2026-11-29: the rich editor pastes Markdown even where no plain text comes along, and an
   // editor that already handled the paste keeps it; no file may ride along with that text.
-  it("leaves Markdown beside a file to the text, and a paste the editor already handled", () => {
+  it("leaves Markdown beside a file to the rich editor, and a paste the editor already handled", () => {
     const onPasteFiles = vi.fn();
+    const editor = renderPasting(onPasteFiles, <div role="textbox" aria-label="Message" />);
+    fireEvent.paste(editor, { clipboardData: markdownBesideImage });
+    cleanup();
     const textarea = renderPasting(onPasteFiles);
-    fireEvent.paste(textarea, {
-      clipboardData: {
-        files: [image],
-        items: [],
-        getData: (type: string): string => (type === "text/markdown" ? "# Notes" : ""),
-      },
-    });
     const handled = new Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(handled, "clipboardData", {
       value: { files: [image], items: [], getData: (): string => "" },
@@ -99,6 +106,16 @@ describe("ComposerShell paste of files", () => {
     textarea.addEventListener("paste", (event) => event.preventDefault());
     textarea.dispatchEvent(handled);
     expect(onPasteFiles).not.toHaveBeenCalled();
+  });
+
+  // Review 2026-11-29: the plain text field pastes no Markdown, so Markdown alone beside a
+  // screenshot would leave both the text and the picture out; the picture is taken instead.
+  it("takes the file of a Markdown-only paste into the plain text field", () => {
+    const onPasteFiles = vi.fn();
+    const textarea = renderPasting(onPasteFiles);
+    const pasted = fireEvent.paste(textarea, { clipboardData: markdownBesideImage });
+    expect(onPasteFiles).toHaveBeenCalledWith([image]);
+    expect(pasted).toBe(false);
   });
 
   it("takes a screenshot the clipboard carries only as a file item", () => {

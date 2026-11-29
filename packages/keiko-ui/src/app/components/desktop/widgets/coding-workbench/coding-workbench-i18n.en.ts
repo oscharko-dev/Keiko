@@ -13,6 +13,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This file type cannot be attached here. Attach a PNG, JPEG, GIF or WebP image, or a PDF; reference workspace files with @.",
   "codingWorkbench.attach.rejected.model":
     "The selected model does not accept this kind of file. Choose a model that takes images or PDFs.",
+  "codingWorkbench.attach.rejected.model-changed":
+    "The selected model does not accept a file you added. Remove that file, or choose a model that takes it, then send again.",
+  "codingWorkbench.attach.rejected.dimensions":
+    "This picture has more than 8192 × 8192 pixels. Attach a smaller picture.",
   "codingWorkbench.attach.rejected.too-large":
     "This file is larger than 512 KiB and could not be made smaller. Attach a smaller file.",
   "codingWorkbench.attach.rejected.run-budget":

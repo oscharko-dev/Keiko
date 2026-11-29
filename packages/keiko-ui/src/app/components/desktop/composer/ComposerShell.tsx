@@ -125,11 +125,12 @@ function ComposerTextarea({
 // the editor already handled (it inserted the text) is that editor's, and no file rides along.
 function pastedFilesHandler(
   onPasteFiles: ComposerShellProps["onPasteFiles"],
+  pastesMarkdown: boolean,
 ): ((event: ClipboardEvent<HTMLDivElement>) => void) | undefined {
   if (onPasteFiles === undefined) return undefined;
   return (event) => {
     if (event.defaultPrevented) return;
-    const files = clipboardFiles(event.clipboardData);
+    const files = clipboardFiles(event.clipboardData, pastesMarkdown);
     if (files.length === 0) return;
     event.preventDefault();
     onPasteFiles(files);
@@ -146,7 +147,11 @@ export function ComposerShell({
 }: ComposerShellProps): ReactNode {
   return (
     <>
-      <div className="cmp-input-stack" onPaste={pastedFilesHandler(onPasteFiles)}>
+      {/* Only a supplied input (the rich editor) pastes Markdown; the fallback textarea does not. */}
+      <div
+        className="cmp-input-stack"
+        onPaste={pastedFilesHandler(onPasteFiles, input !== undefined && input !== null)}
+      >
         {aboveInput}
         <div className="cmp-input-combobox">{input ?? <ComposerTextarea {...textarea} />}</div>
         {belowInput}

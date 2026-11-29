@@ -44,7 +44,7 @@ export function CodingWorkbenchSchedules({
 }: {
   readonly taskId: string | undefined;
   readonly runActive: boolean;
-  readonly onWakeMayHaveRun?: (() => Promise<void>) | undefined;
+  readonly onWakeMayHaveRun?: (() => Promise<boolean>) | undefined;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const { schedules, failed, waiting, busy, act } = useTaskSchedules(
@@ -95,7 +95,7 @@ interface ScheduleView {
 function useTaskSchedules(
   taskId: string | undefined,
   runActive: boolean,
-  onWakeMayHaveRun: (() => Promise<void>) | undefined,
+  onWakeMayHaveRun: (() => Promise<boolean>) | undefined,
 ): ScheduleView {
   const [schedules, setSchedules] = useState<readonly CodingWorkbenchSchedule[]>([]);
   const [listFailed, setListFailed] = useState(false);
@@ -134,16 +134,22 @@ function useTaskSchedules(
 }
 
 // A wake or a held change may have started a run this window does not show yet: read the run again.
-// `onRead` hears of a read that succeeded, whose run status is then on screen.
+// `onRead` hears only of a read that put the run status on screen; a quiet read that failed, timed
+// out or was superseded resolves false and leaves a held change's wait in place.
 function useFollowRun(
-  onWakeMayHaveRun: (() => Promise<void>) | undefined,
+  onWakeMayHaveRun: (() => Promise<boolean>) | undefined,
 ): (onRead?: () => void) => void {
   return useCallback(
     (onRead?: () => void): void => {
       if (onWakeMayHaveRun === undefined) return;
-      onWakeMayHaveRun().then(onRead, (error: unknown) => {
-        reportScheduleFailure("run refresh", error);
-      });
+      onWakeMayHaveRun().then(
+        (admitted) => {
+          if (admitted) onRead?.();
+        },
+        (error: unknown) => {
+          reportScheduleFailure("run refresh", error);
+        },
+      );
     },
     [onWakeMayHaveRun],
   );

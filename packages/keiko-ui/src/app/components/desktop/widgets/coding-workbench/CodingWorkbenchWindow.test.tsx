@@ -361,6 +361,7 @@ function actions(): CodingWorkbenchRuntimeActions {
     refreshSource: vi.fn(() => Promise.resolve()),
     refreshRuntime: vi.fn(() => Promise.resolve()),
     refreshRun: vi.fn(() => Promise.resolve()),
+    readRunQuietly: vi.fn(() => Promise.resolve(true)),
     start: vi.fn(() => Promise.resolve()),
     cancelStart: vi.fn(),
     decideApproval: vi.fn(() => Promise.resolve()),

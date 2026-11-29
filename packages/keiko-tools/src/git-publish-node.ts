@@ -31,7 +31,8 @@ import { GIT_DELIVERY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runti
 import {
   buildPushArgv,
   buildSetUpstreamToArgv,
-  buildUpstreamReadArgv,
+  buildUpstreamRead,
+  type GitUpstreamRead,
   classifyGitPublishRejection,
   GIT_PUBLISH_COMMAND_RULES,
   gitPublishRejectionToErrorCode,
@@ -281,10 +282,10 @@ async function applyUpstreamTrackingIfRequested(
   onUpstreamTrackingFailure: (() => void) | undefined,
 ): Promise<void> {
   let argv: readonly string[];
-  let readArgv: readonly string[];
+  let read: GitUpstreamRead;
   try {
     argv = buildSetUpstreamToArgv(req.remoteAlias, req.remoteBranchName, req.sourceBranchName);
-    readArgv = buildUpstreamReadArgv(req.sourceBranchName);
+    read = buildUpstreamRead(req.sourceBranchName);
   } catch {
     onUpstreamTrackingFailure?.();
     return;
@@ -292,7 +293,10 @@ async function applyUpstreamTrackingIfRequested(
   // Tracking is established where the branch has none, read immediately before the write: an
   // upstream the operator configured, perhaps another branch or remote, is never redirected. A read
   // that fails says nothing about it, so nothing is written then either.
-  const current = await runPush(ctx, readArgv);
+  const current = await runPush(
+    { ...ctx, runDeps: { ...ctx.runDeps, commandRules: read.commandRules } },
+    read.argv,
+  );
   if (current.exec.outcome !== "succeeded") {
     onUpstreamTrackingFailure?.();
     return;

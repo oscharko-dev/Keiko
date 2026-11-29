@@ -15,6 +15,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Dieser Dateityp kann hier nicht angehängt werden. Hänge ein PNG-, JPEG-, GIF- oder WebP-Bild oder ein PDF an; Dateien aus dem Arbeitsbereich verweist du mit @.",
   "codingWorkbench.attach.rejected.model":
     "Das gewählte Modell nimmt diese Art Datei nicht an. Wähle ein Modell, das Bilder oder PDFs annimmt.",
+  "codingWorkbench.attach.rejected.model-changed":
+    "Das gewählte Modell nimmt eine hinzugefügte Datei nicht an. Entferne diese Datei oder wähle ein Modell, das sie annimmt, und sende dann erneut.",
+  "codingWorkbench.attach.rejected.dimensions":
+    "Dieses Bild hat mehr als 8192 × 8192 Pixel. Hänge ein kleineres Bild an.",
   "codingWorkbench.attach.rejected.too-large":
     "Die Datei ist größer als 512 KiB und ließ sich nicht verkleinern. Hänge eine kleinere Datei an.",
   "codingWorkbench.attach.rejected.run-budget":

@@ -80,13 +80,11 @@ function programDetail(
 /** The automation calls that only read; a program made of them changed no schedule. */
 const AUTOMATION_READS: ReadonlySet<string> = new Set(["automation.list", "automation.get"]);
 
-/** At most this many reported nested calls are read; the kind is settled long before. */
-const PROGRAM_CALLS_READ_MAX = 64;
-
 /**
  * What a Code Mode program did, from the runtime's own list of the nested calls it made: a schedule
  * change if one call was an automation, a command if one ran a shell, else a tool. No reported call
- * names no kind, and the row keeps the neutral label.
+ * names no kind, and the row keeps the neutral label. The whole admitted list is read: the pinned
+ * runtime sets no nested-call limit, so a schedule write may follow any number of other calls.
  */
 function reportedProgramKind(
   state: Readonly<Record<string, unknown>>,
@@ -94,7 +92,7 @@ function reportedProgramKind(
   const calls = record(state.metadata)?.toolCalls;
   if (!Array.isArray(calls)) return undefined;
   let kind: CodingSafeActivityProgramKind | undefined;
-  for (const call of calls.slice(0, PROGRAM_CALLS_READ_MAX)) {
+  for (const call of calls) {
     const callKind = nestedCallKind(record(call));
     if (callKind === "schedule") return "schedule";
     if (callKind === "command") kind = "command";

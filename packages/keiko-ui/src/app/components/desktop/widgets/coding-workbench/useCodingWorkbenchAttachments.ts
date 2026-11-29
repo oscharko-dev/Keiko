@@ -12,7 +12,12 @@ import {
 import type { ModelCapability } from "@/lib/types";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorSummary } from "@/lib/client-error-summary";
-import { blobBase64, fitImageWithin, type ImageReencoder } from "../../composer/composerFiles";
+import {
+  blobBase64,
+  fitImageWithin,
+  imagePixelVerdict,
+  type ImageReencoder,
+} from "../../composer/composerFiles";
 import type { PendingAttachment } from "../../hooks/useChatSession";
 
 /**
@@ -22,9 +27,19 @@ import type { PendingAttachment } from "../../hooks/useChatSession";
  * server still decides from the bytes themselves (`opencodePromptInputs.ts`).
  */
 
-/** Why a file was not added; closed, so the notice names the reason without the file. */
+/**
+ * Why a file was not added, or why the added files cannot go with the prompt (`model-changed`: the
+ * model chosen since takes one of them no longer); closed, so the notice names it without the file.
+ */
 type WorkbenchAttachmentRejection =
-  "unsupported" | "model" | "too-large" | "run-budget" | "too-many" | "unreadable";
+  | "unsupported"
+  | "model"
+  | "model-changed"
+  | "too-large"
+  | "dimensions"
+  | "run-budget"
+  | "too-many"
+  | "unreadable";
 
 interface WorkbenchAttachment extends PendingAttachment {
   readonly reference: CodingWorkbenchPromptAttachedFile;
@@ -55,6 +70,8 @@ export interface WorkbenchAttachments {
 interface SendableFiles {
   readonly ids: readonly string[];
   readonly references: readonly CodingWorkbenchPromptAttachedFile[];
+  /** Whether the selected model takes every added file; one it does not take holds the prompt. */
+  readonly acceptedByModel: boolean;
 }
 
 const IMAGE_TYPES: ReadonlySet<string> = new Set([
@@ -111,10 +128,8 @@ async function prepared(
   const medium = mediumOf(file);
   if (medium === undefined) return "unsupported";
   if (!modelTakes(model, medium)) return "model";
-  const max = CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES;
-  const sent =
-    medium === "image" ? await fitImageWithin(file, max, reencode) : withinMax(file, max);
-  if (sent === undefined || sent.size === 0) return sent === undefined ? "too-large" : "unreadable";
+  const sent = await sentBytes(file, medium, reencode);
+  if (typeof sent === "string") return sent;
   const name = sentName(file, sent, medium);
   // The bytes are read before a preview exists, so a failed read leaves no object URL behind.
   const data = await blobBase64(sent);
@@ -128,6 +143,29 @@ async function prepared(
     ...(medium === "image" ? { previewUrl: URL.createObjectURL(sent) } : {}),
     reference: { attached: { name, data } },
   };
+}
+
+/** The bytes sent for the file, or why there are none. */
+async function sentBytes(
+  file: File,
+  medium: Medium,
+  reencode: ImageReencoder | undefined,
+): Promise<Blob | WorkbenchAttachmentRejection> {
+  const max = CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES;
+  const sent = medium === "image" ? await fittedImage(file, max, reencode) : withinMax(file, max);
+  if (sent === undefined) return "too-large";
+  return typeof sent !== "string" && sent.size === 0 ? "unreadable" : sent;
+}
+
+// The header's own size is checked before anything decodes the picture, the preview included.
+async function fittedImage(
+  file: File,
+  max: number,
+  reencode: ImageReencoder | undefined,
+): Promise<Blob | WorkbenchAttachmentRejection | undefined> {
+  const pixels = await imagePixelVerdict(file);
+  if (pixels !== "within") return pixels === "too-many" ? "dimensions" : "unreadable";
+  return fitImageWithin(file, max, reencode);
 }
 
 /** A document is sent as it is, or not at all when it exceeds the per-file bound. */
@@ -175,14 +213,17 @@ function admitted(
 }
 
 // The files of one intake, read and drawn one after another, so a large batch never decodes many
-// pictures at once.
+// pictures at once. A file is started only while its draft still owns the intake: a draft left
+// meanwhile (New task, another task, a closed composer) stops the rest of the batch.
 async function preparedInTurn(
   files: readonly File[],
   model: ModelCapability | undefined,
   reencode: ImageReencoder | undefined,
+  owned: () => boolean,
 ): Promise<readonly (WorkbenchAttachment | WorkbenchAttachmentRejection)[]> {
   const results: (WorkbenchAttachment | WorkbenchAttachmentRejection)[] = [];
   for (const file of files) {
+    if (!owned()) break;
     results.push(
       await /* NOSONAR typescript:S9382 -- one file at a time bounds the decode work. */ preparedOrUnreadable(
         file,
@@ -257,6 +298,11 @@ interface Intake {
   readonly generation: RefObject<number>;
   /** The files being prepared, counted against the list's bound before any is read. */
   readonly reserved: RefObject<number>;
+  /**
+   * The one queue every intake of this composer joins: intakes are prepared and admitted in the
+   * order they were added, and only one picture is ever decoded at a time.
+   */
+  readonly queue: RefObject<Promise<void>>;
   readonly inFlight: number;
   readonly setInFlight: (update: (count: number) => number) => void;
 }
@@ -264,12 +310,14 @@ interface Intake {
 function useIntake(): Intake {
   const generation = useRef(0);
   const reserved = useRef(0);
+  const queue = useRef<Promise<void>>(Promise.resolve());
   const [inFlight, setInFlight] = useState(0);
-  return { generation, reserved, inFlight, setInFlight };
+  return { generation, reserved, queue, inFlight, setInFlight };
 }
 
 // Files a person adds: only as many as the list still has room for are read at all, one at a time;
-// the rest are refused before any of their bytes is decoded.
+// the rest are refused before any of their bytes is decoded. Each intake waits for the ones added
+// before it, so a later batch never takes the room of an earlier one.
 function useAdd(
   input: { readonly enabled: boolean; readonly model: ModelCapability | undefined },
   reencode: ImageReencoder | undefined,
@@ -278,7 +326,7 @@ function useAdd(
 ): (files: readonly File[]) => void {
   const { enabled, model } = input;
   const { latest, mounted, show } = list;
-  const { generation, reserved, setInFlight } = intake;
+  const { generation, reserved, queue, setInFlight } = intake;
   return useCallback(
     (files: readonly File[]): void => {
       if (!enabled || files.length === 0) return;
@@ -291,25 +339,29 @@ function useAdd(
         return;
       }
       const owner = generation.current;
+      const owned = (): boolean => mounted.current && owner === generation.current;
       reserved.current += taken.length;
       setInFlight((count) => count + 1);
-      void preparedInTurn(taken, model, reencode)
-        .then((results) => {
-          // Files read after the composer closed or the task was left are never shown.
-          if (!mounted.current || owner !== generation.current) {
-            revokeAll(results);
-            return;
-          }
-          const { next, rejection: refused } = admitted(latest.current, results);
-          show(next, refused ?? overflow);
-        })
-        .finally(() => {
-          if (owner !== generation.current) return;
-          reserved.current -= taken.length;
-          if (mounted.current) setInFlight((count) => count - 1);
-        });
+      const prepareAndShow = async (): Promise<void> => {
+        const results = await preparedInTurn(taken, model, reencode, owned);
+        // Files read after the composer closed or the task was left are never shown.
+        if (!owned()) {
+          revokeAll(results);
+          return;
+        }
+        const { next, rejection: refused } = admitted(latest.current, results);
+        show(next, refused ?? overflow);
+      };
+      const settle = (): void => {
+        if (owner !== generation.current) return;
+        reserved.current -= taken.length;
+        if (mounted.current) setInFlight((count) => count - 1);
+      };
+      // `prepareAndShow` never rejects: every file's failure is its own `unreadable` result.
+      const turn = queue.current.then(prepareAndShow, prepareAndShow).finally(settle);
+      queue.current = turn;
     },
-    [enabled, model, reencode, latest, mounted, show, generation, reserved, setInFlight],
+    [enabled, model, reencode, latest, mounted, show, generation, reserved, queue, setInFlight],
   );
 }
 
@@ -340,14 +392,19 @@ function useOwnerReset(
 function useSentFiles(
   list: AttachmentList,
   armed: RefObject<readonly string[] | null>,
+  model: ModelCapability | undefined,
 ): Pick<WorkbenchAttachments, "sendable" | "sent" | "settled" | "refuse"> {
   const { latest, show } = list;
+  // The model may have changed since a file was added: what it takes is read again at the send.
   const sendable = useCallback(
     (): SendableFiles => ({
       ids: latest.current.map((one) => one.id),
       references: latest.current.map((one) => one.reference),
+      acceptedByModel: latest.current.every((one) =>
+        modelTakes(model, one.kind === "image" ? "image" : "pdf"),
+      ),
     }),
-    [latest],
+    [latest, model],
   );
   const sent = useCallback(
     (ids: readonly string[]): void => {
@@ -408,7 +465,7 @@ export function useCodingWorkbenchAttachments(input: {
     },
     [latest, show],
   );
-  const { sendable, sent, settled, refuse } = useSentFiles(list, armed);
+  const { sendable, sent, settled, refuse } = useSentFiles(list, armed, model);
   return {
     enabled,
     attachments: list.attachments,

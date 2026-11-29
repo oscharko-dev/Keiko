@@ -70,7 +70,7 @@ interface RefreshSequences {
   readonly source: RefObject<number>;
   readonly runtime: RefObject<number>;
   readonly run: RefObject<number>;
-  readonly runRefresh: RefObject<Promise<void> | null>;
+  readonly runRefresh: RefObject<Promise<boolean> | null>;
 }
 
 export interface RuntimeResources {
@@ -78,7 +78,12 @@ export interface RuntimeResources {
   readonly refreshSource: SourceRefresh;
   readonly prepareCodexSetup: (method: CodingWorkbenchCodexAuthMethod) => Promise<void>;
   readonly refreshRuntime: () => Promise<void>;
-  readonly refreshRun: () => Promise<void>;
+  readonly refreshRun: (quiet?: boolean) => Promise<void>;
+  /**
+   * Reads the run in the background, as a quiet `refreshRun`, and resolves true only when the read
+   * put the server's run state on screen: a failed or superseded read resolves false.
+   */
+  readonly readRunQuietly: () => Promise<boolean>;
   readonly profileSequence: RefObject<number>;
   readonly sourceSequence: RefObject<number>;
 }
@@ -125,7 +130,7 @@ function useRefreshSequences(): RefreshSequences {
     source: useRef(0),
     runtime: useRef(0),
     run: useRef(0),
-    runRefresh: useRef<Promise<void> | null>(null),
+    runRefresh: useRef<Promise<boolean> | null>(null),
   };
 }
 
@@ -390,14 +395,14 @@ function useRuntimeRefresh(
 // one more read after it; further calls in the meantime join that one. Reads never overlap.
 function useRunRefresh(
   runSequence: RefObject<number>,
-  runRefresh: RefObject<Promise<void> | null>,
+  runRefresh: RefObject<Promise<boolean> | null>,
   dispatch: RuntimeDispatch,
-): (quiet?: boolean) => Promise<void> {
+): (quiet?: boolean) => Promise<boolean> {
   const followUp = useRef(false);
   // A read is quiet only while every caller that joined it asked for one.
   const quietRead = useRef(false);
   return useCallback(
-    (quiet = false): Promise<void> => {
+    (quiet = false): Promise<boolean> => {
       if (runRefresh.current !== null) {
         followUp.current = true;
         quietRead.current &&= quiet;
@@ -405,17 +410,21 @@ function useRunRefresh(
       }
       quietRead.current = quiet;
       if (!quiet) dispatch({ kind: "resource-loading", resource: "run" });
-      const pending = (async (): Promise<void> => {
+      // Resolves with the last read's outcome, the one every joined caller waited for.
+      const pending = (async (): Promise<boolean> => {
+        let admitted = false;
         do {
           followUp.current = false;
           runSequence.current += 1;
-          await /* NOSONAR typescript:S9382 -- coalesced re-reads run one after another by design. */ readRun(
-            runSequence.current,
-            runSequence,
-            dispatch,
-            quietRead.current,
-          );
+          admitted =
+            await /* NOSONAR typescript:S9382 -- coalesced re-reads run one after another by design. */ readRun(
+              runSequence.current,
+              runSequence,
+              dispatch,
+              quietRead.current,
+            );
         } while (followUp.current);
+        return admitted;
       })();
       runRefresh.current = pending;
       void pending.then(() => {
@@ -434,12 +443,14 @@ async function readRun(
   runSequence: RefObject<number>,
   dispatch: RuntimeDispatch,
   quiet: boolean,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const snapshot = await getCodingWorkbenchRuntimeStatus();
-    if (runSequence.current === sequence) dispatch({ kind: "run-set", snapshot });
+    if (runSequence.current !== sequence) return false;
+    dispatch({ kind: "run-set", snapshot });
+    return true;
   } catch (error) {
-    if (runSequence.current !== sequence) return;
+    if (runSequence.current !== sequence) return false;
     const mapped = codingWorkbenchRuntimeApiError(error);
     // A read that hit its own deadline is already recorded by the API layer with its call kind and
     // deadline (`client.coding-workbench.request-timed-out`); a generic note would only repeat it.
@@ -451,13 +462,14 @@ async function readRun(
         ...(mapped.correlationId === undefined ? {} : { correlationId: mapped.correlationId }),
       });
     }
-    if (quiet) return;
+    if (quiet) return false;
     dispatch({
       kind: "resource-failed",
       resource: "run",
       status: codingWorkbenchFailureStatus(mapped),
       error: mapped,
     });
+    return false;
   }
 }
 
@@ -470,13 +482,21 @@ export function useCodingWorkbenchRuntimeResources(
   const refreshSource = useSourceRefresh(sequences.source, stateRef, dispatch);
   const prepareCodexSetup = useCodexSetup(dispatch, refreshProfile);
   const refreshRuntime = useRuntimeRefresh(sequences.runtime, stateRef, dispatch);
-  const refreshRun = useRunRefresh(sequences.run, sequences.runRefresh, dispatch);
+  const readRunState = useRunRefresh(sequences.run, sequences.runRefresh, dispatch);
+  const refreshRun = useCallback(
+    async (quiet = false): Promise<void> => {
+      await readRunState(quiet);
+    },
+    [readRunState],
+  );
+  const readRunQuietly = useCallback((): Promise<boolean> => readRunState(true), [readRunState]);
   return {
     refreshProfile,
     refreshSource,
     prepareCodexSetup,
     refreshRuntime,
     refreshRun,
+    readRunQuietly,
     profileSequence: sequences.profile,
     sourceSequence: sequences.source,
   };
@@ -586,6 +606,9 @@ function reportMutationFailure(error: unknown, signal: AbortSignal): void {
 /** A started run that failed before its task history existed (#4491): there is no task to open. */
 const START_WITHOUT_TASK_CODE = "CODING_RUNTIME_TASK_HISTORY_FAILED";
 
+// A retry starts a fresh run through the same server path as a start, so it fails the same way.
+const STARTING_MUTATIONS: ReadonlySet<CodingWorkbenchMutationKind> = new Set(["start", "retry"]);
+
 // The server answers such a start with the failed run, not a refusal, and the window only shows a
 // run of the task it opens, so the person would see nothing happen and lose the draft. It is a
 // failed start: the draft stays and the alert names the run's id, which keys the server's own
@@ -595,8 +618,8 @@ function refuseStartWithoutTask(
   kind: CodingWorkbenchMutationKind,
   snapshot: CodingWorkbenchRuntimeSnapshot,
 ): void {
-  if (kind !== "start" || snapshot.state !== "failed" || snapshot.conversationId !== undefined)
-    return;
+  if (!STARTING_MUTATIONS.has(kind)) return;
+  if (snapshot.state !== "failed" || snapshot.conversationId !== undefined) return;
   const refusal = new ApiError(
     START_WITHOUT_TASK_CODE,
     "The run failed before its task history existed.",

@@ -152,8 +152,9 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const scopeTasks = useScopeTasks(detail);
   useTaskUpdates(controller.setDetail);
   const newTask = useNewTask(latest, ignoredRun, awaitingRun, controller, scopeTasks);
-  useSessionSelection(input, load, newTask, ignoredRun, awaitingRun, scopeTasks);
-  useScopeRestore(latest, scopeTasks, load);
+  const switchTo = useTaskSwitch(latest, controller);
+  useSessionSelection(input, { load, switchTo, newTask }, ignoredRun, awaitingRun, scopeTasks);
+  useScopeRestore(latest, scopeTasks, switchTo);
   const { finish, retry } = useFinishAndRetry(
     input.active,
     JSON.stringify([root, options.workspace?.activeInstance?.workspaceId]),
@@ -811,6 +812,30 @@ function inRepository(
   return taskId;
 }
 
+/**
+ * Opens a task the person chose, from Coding History or by returning to a repository: a task other
+ * than the shown one leaves the shown task's draft behind, its text and files, as New task does
+ * (#4491 review). The load takes the shown task off the screen at once, so the draft goes with it.
+ * Reading the shown task again, or opening a task while none is shown (a draft that belongs to no
+ * task yet), leaves the draft alone; a run the window follows is read through `load`, never here.
+ */
+function useTaskSwitch(latest: { current: SessionInput }, controller: TaskLoader): LoadTask {
+  const shown = useRef<string | undefined>(undefined);
+  shown.current = controller.detail?.task.id;
+  const { load } = controller;
+  return useCallback(
+    (id, activate, followed) => {
+      if (shown.current !== undefined && id !== shown.current) {
+        reportTaskLeft(latest.current);
+        // The shown task is gone at once; a second switch before the next render leaves nothing.
+        shown.current = undefined;
+      }
+      return load(id, activate, followed);
+    },
+    [latest, load],
+  );
+}
+
 // What leaving the displayed task records: a discarded draft and a recovery left behind.
 function reportTaskLeft(current: SessionInput): void {
   if (current.onDraftReset !== undefined) {
@@ -886,8 +911,15 @@ async function provisionNewTask(current: SessionInput): Promise<boolean | undefi
 
 function useSessionSelection(
   input: SessionInput,
-  load: (id: string, activate: boolean) => Promise<void>,
-  newTask: () => Promise<void>,
+  {
+    load,
+    switchTo,
+    newTask,
+  }: {
+    readonly load: LoadTask;
+    readonly switchTo: LoadTask;
+    readonly newTask: () => Promise<void>;
+  },
   ignoredRun: { current: string | undefined },
   awaitingRun: { current: AwaitedRun },
   scopeTasks: ScopeTasks,
@@ -911,14 +943,14 @@ function useSessionSelection(
     else {
       ignoredRun.current = snapshot?.runId;
       awaitingRun.current = statusRead ? undefined : { taskId: selection };
-      void load(selection, true);
+      void switchTo(selection, true);
     }
   }, [
     selection,
     active,
     statusRead,
     snapshot?.runId,
-    load,
+    switchTo,
     newTask,
     ignoredRun,
     awaitingRun,

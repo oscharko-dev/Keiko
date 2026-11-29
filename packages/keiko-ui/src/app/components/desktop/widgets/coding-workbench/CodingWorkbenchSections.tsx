@@ -455,7 +455,8 @@ function useFilesFollowSettlement(
 }
 
 // The prompt's files as it will be sent, or why it cannot be sent yet: added files still being
-// prepared wait, and the workspace references and attached files share one bound.
+// prepared wait, a file the model chosen since no longer takes holds the prompt with the draft and
+// its files kept, and the workspace references and attached files share one bound.
 function filesForPrompt(
   lists: ComposerLists,
   draft: string,
@@ -466,11 +467,13 @@ function filesForPrompt(
       readonly references: readonly CodingWorkbenchPromptReference[];
     }
   | "preparing"
+  | "model-changed"
   | "too-many" {
   const workspace = lists.picker.referencesFor(draft);
   if (!sendsPrompt) return { ids: [], references: workspace };
   if (lists.attachments.preparing) return "preparing";
   const files = lists.attachments.sendable();
+  if (!files.acceptedByModel) return "model-changed";
   if (workspace.length + files.references.length > CODING_WORKBENCH_PROMPT_REFERENCES_MAX)
     return "too-many";
   return { ids: files.ids, references: [...workspace, ...files.references] };
@@ -485,7 +488,7 @@ function sentReferences(
   held: (preparing: boolean) => void,
 ): readonly CodingWorkbenchPromptReference[] | undefined {
   const files = filesForPrompt(lists, draft, sendsPrompt);
-  if (files === "too-many") lists.attachments.refuse(files);
+  if (files === "too-many" || files === "model-changed") lists.attachments.refuse(files);
   if (typeof files === "string") {
     held(files === "preparing");
     return undefined;

@@ -204,6 +204,26 @@ describe("registry install smoke waits for the served tarball", () => {
       }
     });
 
+    // Review 2026-11-29: a hop that starts late must not get a fresh read budget of its own.
+    it("bounds the whole chain by one read deadline", async () => {
+      const served = vi.fn((url) =>
+        Promise.resolve(
+          url === TARBALL
+            ? redirect("https://cdn.example.test/pkg.tgz")
+            : new globalThis.Response(null, { status: 200 }),
+        ),
+      );
+      vi.stubGlobal("fetch", served);
+      try {
+        await expect(httpStatus(TARBALL, "HEAD", 5_000)).resolves.toBe(200);
+        const [first, second] = served.mock.calls.map(([, init]) => init.signal);
+        expect(first).toBeInstanceOf(globalThis.AbortSignal);
+        expect(second).toBe(first);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it("follows an admitted hop, and gives up after a bounded chain", async () => {
       const served = vi.fn((url) =>
         Promise.resolve(
@@ -227,6 +247,26 @@ describe("registry install smoke waits for the served tarball", () => {
         vi.unstubAllGlobals();
       }
     });
+  });
+
+  // Review 2026-11-29: a wall-clock step on the host must not stretch or cut the bound.
+  it("measures the wait on a monotonic clock, never on the wall clock", async () => {
+    const wallClock = vi.spyOn(Date, "now").mockImplementation(() => {
+      throw new Error("the wall clock was read");
+    });
+    try {
+      await expect(
+        waitForServedTarball({
+          registryUrl: "https://registry.example.test",
+          spec: "@scope/pkg@1.2.3",
+          readJson: () => Promise.resolve(packument(TARBALL)),
+          status: () => Promise.resolve(200),
+          sleep: () => Promise.resolve(),
+        }),
+      ).resolves.toBeUndefined();
+    } finally {
+      wallClock.mockRestore();
+    }
   });
 
   it("refuses a spec without a version", async () => {

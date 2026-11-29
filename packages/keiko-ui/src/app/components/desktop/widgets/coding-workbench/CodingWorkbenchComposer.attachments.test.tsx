@@ -43,7 +43,11 @@ const IMAGE_MODEL: ModelCapability = {
 };
 
 const TEXT_MODEL: ModelCapability = { ...IMAGE_MODEL, id: "text-only", supportsImageInput: false };
-const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+// A PNG whose header names a 4 × 3 picture: the composer reads that size before anything decodes it.
+const PNG_BYTES = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 4,
+  0, 0, 0, 3, 8, 6, 0, 0, 0,
+]);
 
 function png(name = "image.png", bytes: Uint8Array<ArrayBuffer> = PNG_BYTES): File {
   return new File([bytes], name, { type: "image/png" });
@@ -439,6 +443,113 @@ describe("attaching images to a Workbench prompt", () => {
     });
     expect(references).toBeUndefined();
     expect(screen.getByText(/still being prepared/)).toBeInTheDocument();
+  });
+
+  // Review 2026-11-29: each intake ran on its own, so a later, faster batch took the room of an
+  // earlier one and several pictures decoded at once.
+  it("admits intakes in the order they were added, one picture at a time", async () => {
+    renderComposer();
+    const first = deferredPng("first.png");
+    const second = png("second.png");
+    const secondRead = vi.spyOn(second, "arrayBuffer");
+    await paste([first.file]);
+    await paste([second]);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(secondRead).not.toHaveBeenCalled();
+    await act(async () => {
+      first.release();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+        expect.stringContaining("first.png"),
+        expect.stringContaining("second.png"),
+      ]);
+    });
+  });
+
+  // Review 2026-11-29: a batch whose draft was left kept reading and drawing its other files.
+  it("stops reading the rest of a batch once its task is left", async () => {
+    renderComposer();
+    const first = deferredPng("first.png");
+    const rest = [png("rest-1.png"), png("rest-2.png")];
+    const restReads = rest.map((file) => vi.spyOn(file, "arrayBuffer"));
+    await paste([first.file, ...rest]);
+    fireEvent.click(screen.getByRole("button", { name: "Leave the task" }));
+    await act(async () => {
+      first.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(restReads.every((spy) => spy.mock.calls.length === 0)).toBe(true);
+    expect(screen.queryByRole("listitem")).toBeNull();
+  });
+
+  // Review 2026-11-29: the compressed size does not bound a picture's pixels, and a decode holds them
+  // all; the header's own size is read first.
+  it("refuses a picture whose header names more pixels than may be decoded, before any decode", async () => {
+    const reencode = vi.fn(() => Promise.resolve(undefined));
+    renderComposer();
+    const huge = new Uint8Array(PNG_BYTES);
+    new DataView(huge.buffer).setUint32(16, 20_000);
+    new DataView(huge.buffer).setUint32(20, 20_000);
+    const file = png("huge-canvas.png", huge);
+    const read = vi.spyOn(file, "arrayBuffer");
+    await paste([file]);
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("more than 8192 × 8192 pixels");
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(reencode).not.toHaveBeenCalled();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it("reports a picture whose header names no size as unreadable, without drawing it", async () => {
+    renderComposer();
+    await paste([png("renamed.png", new TextEncoder().encode("this is a text file"))]);
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("The file could not be read");
+    });
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(screen.queryByRole("listitem")).toBeNull();
+  });
+
+  // Review 2026-11-29: a model chosen after a file was added may not take it; the server would refuse
+  // the prompt, so the composer names the conflict and keeps the draft and its files.
+  it("holds a send whose file the model chosen since no longer takes", async () => {
+    const taskActions = actions();
+    const pdfModel = { ...IMAGE_MODEL, id: "pdf-and-image", supportsDocumentInput: true };
+    const view = render(
+      <Harness
+        runState="idle"
+        taskActions={taskActions}
+        initialDraft="Summarise the report"
+        overrides={{ models: [pdfModel, IMAGE_MODEL], selectedModelId: pdfModel.id }}
+        clearButton
+      />,
+    );
+    const pdf = new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" });
+    await paste([pdf]);
+    await screen.findByText("report.pdf");
+    view.rerender(
+      <Harness
+        runState="idle"
+        taskActions={taskActions}
+        initialDraft="Summarise the report"
+        overrides={{ models: [pdfModel, IMAGE_MODEL], selectedModelId: IMAGE_MODEL.id }}
+        clearButton
+      />,
+    );
+    fireEvent.submit(textbox().closest("form")!);
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "The selected model does not accept a file you added",
+      );
+    });
+    expect(taskActions.onStart).not.toHaveBeenCalled();
+    expect(screen.getByText("report.pdf")).toBeInTheDocument();
+    expect(textbox()).toHaveValue("Summarise the report");
   });
 
   // Review 2026-11-29: a batch over the bound decoded every file before refusing the excess.
