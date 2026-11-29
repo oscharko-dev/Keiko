@@ -535,6 +535,22 @@ describe("Sonar analysis scope", () => {
         properties: `${repositorySonarProperties}\n# sonar.ws.timeout=300 is deprecated\n`,
       }),
     ).toEqual([]);
+    for (const declaration of ["  sonar.ws.timeout : 300", "sonar.ws.timeout 300"]) {
+      expect(
+        analysisScopeFailures({
+          files: [],
+          nativeEntries: [],
+          properties: `${repositorySonarProperties}\n${declaration}\n`,
+        }),
+      ).toEqual(failures);
+    }
+    expect(
+      analysisScopeFailures({
+        files: [],
+        nativeEntries: [],
+        properties: `${repositorySonarProperties}\n! sonar.ws.timeout=300\n`,
+      }),
+    ).toEqual([]);
   });
 
   it("fails on missing properties, missing native files, and unclassified native sources", () => {
