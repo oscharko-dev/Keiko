@@ -9,6 +9,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.progress.paused": "Pausiert",
   "codingWorkbench.progress.review": "Jetzt prüfen",
   "codingWorkbench.progress.answer": "Frage beantworten",
+  "codingWorkbench.attach.preparing":
+    "Deine Dateien werden noch vorbereitet. Sende gleich noch einmal.",
   "codingWorkbench.attach.rejected.unsupported":
     "Dieser Dateityp kann hier nicht angehängt werden. Hänge ein PNG-, JPEG-, GIF- oder WebP-Bild oder ein PDF an; Dateien aus dem Arbeitsbereich verweist du mit @.",
   "codingWorkbench.attach.rejected.model":

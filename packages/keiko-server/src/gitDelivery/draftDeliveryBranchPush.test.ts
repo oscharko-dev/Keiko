@@ -108,6 +108,24 @@ describe("issue-free branch push to a local bare origin", () => {
     GIT_FIXTURE_TIMEOUT_MS,
   );
 
+  // 2026-11-29 (UI walk on #4581): the agent pushed its task branch, yet the Git window still offered
+  // "Publish upstream" for it, because the push left the local branch without upstream tracking. A
+  // delivered task branch tracks the remote branch it was pushed to, as `git push -u` would.
+  it(
+    "leaves the pushed task branch tracking its remote branch",
+    async () => {
+      const subject = await branchFixture();
+      const proposal = await subject.service.proposePush();
+      await approveAndExecute(subject, proposal);
+
+      expect(subject.remoteHead(subject.branch)).toBe(subject.git(["rev-parse", "HEAD"]));
+      expect(subject.git(["rev-parse", "--abbrev-ref", `${subject.branch}@{upstream}`])).toBe(
+        `origin/${subject.branch}`,
+      );
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
+
   // AC3 lab T17 (round I, #3907): Full access committed the staged candidate beside the untracked
   // package-lock.json its own `npm install` had left, and then every push was refused as
   // remote-drift because the push re-read demanded a tree with no untracked file at all. The push

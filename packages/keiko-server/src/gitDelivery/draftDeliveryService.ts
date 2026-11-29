@@ -400,7 +400,9 @@ export class DraftDeliveryController implements DraftDeliveryService {
       remoteAlias: "origin",
       remoteBranchName: binding.headRef,
       forcePush: false,
-      setUpstreamTracking: false,
+      // The delivered task branch tracks what it was pushed to, as `git push -u` would; without it
+      // the Git window offered "Publish upstream" for a branch already on origin (2026-11-29).
+      setUpstreamTracking: true,
     };
     const record = proposalRecord(this.options, binding, command, prior);
     storeDraft(this.options, context, record, prior?.revision ?? null);

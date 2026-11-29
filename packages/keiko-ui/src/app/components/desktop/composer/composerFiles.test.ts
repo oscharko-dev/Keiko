@@ -56,11 +56,14 @@ describe("the files of a paste", () => {
 
   it("takes the files of a paste that carries only files", () => {
     expect(clipboardFiles(clipboard("", [image]))).toEqual([image]);
-    expect(clipboardFiles(clipboard("  ", [image]))).toEqual([image]);
+    // Office and screenshot tools may put a bare line break beside the picture.
+    expect(clipboardFiles(clipboard("\n", [image]))).toEqual([image]);
+    expect(clipboardFiles(clipboard(" ", [image]))).toEqual([image]);
   });
 
   // Audit 2026-11-29: a spreadsheet's copied cells carry their text and a picture of them.
   it("leaves a paste that carries text to the text, even beside a picture of it", () => {
     expect(clipboardFiles(clipboard("A1\tB1", [image]))).toEqual([]);
+    expect(clipboardFiles(clipboard("\t\n", [image]))).toEqual([]);
   });
 });

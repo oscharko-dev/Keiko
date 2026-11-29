@@ -386,44 +386,25 @@ function bodyLimitOf(operation: RuntimeMutationOperationName): number {
     : MAX_BODY_BYTES;
 }
 
-function readBody(req: IncomingMessage, limit: number = MAX_BODY_BYTES): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let capped = false;
-    req.on("data", (chunk: Buffer) => {
-      total += chunk.length;
-      if (total > limit) {
-        if (!capped) {
-          capped = true;
-          chunks.length = 0;
-          reject(new BodyTooLargeError());
-          req.resume();
-        }
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => {
-      if (capped) return;
-      const raw = Buffer.concat(chunks).toString("utf8");
-      if (raw.length === 0) {
-        resolve({});
-        return;
-      }
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        resolve(
-          parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-            ? parsed
-            : undefined,
-        );
-      } catch {
-        resolve(undefined);
-      }
-    });
-    req.on("error", reject);
-  });
+async function readBody(req: IncomingMessage, limit: number = MAX_BODY_BYTES): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  // The whole request is read either way, so a client that sent too much still receives the 413.
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    total += chunk.length;
+    if (total <= limit) chunks.push(chunk);
+  }
+  if (total > limit) throw new BodyTooLargeError();
+  const raw = Buffer.concat(chunks).toString("utf8");
+  if (raw.length === 0) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function withBody(

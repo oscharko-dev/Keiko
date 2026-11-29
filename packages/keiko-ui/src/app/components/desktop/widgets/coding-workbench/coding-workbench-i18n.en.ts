@@ -7,6 +7,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.progress.paused": "Paused",
   "codingWorkbench.progress.review": "Review now",
   "codingWorkbench.progress.answer": "Answer question",
+  "codingWorkbench.attach.preparing":
+    "Your files are still being prepared. Send again in a moment.",
   "codingWorkbench.attach.rejected.unsupported":
     "This file type cannot be attached here. Attach a PNG, JPEG, GIF or WebP image, or a PDF; reference workspace files with @.",
   "codingWorkbench.attach.rejected.model":

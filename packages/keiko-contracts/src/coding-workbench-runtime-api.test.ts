@@ -2803,7 +2803,7 @@ describe("attached prompt files", () => {
       {
         attached: {
           name: "a.png",
-          data: "A".repeat(4 * Math.ceil((CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES + 3) / 3)),
+          data: Buffer.alloc(CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES + 3).toString("base64"),
         },
       },
     ],
@@ -2812,7 +2812,7 @@ describe("attached prompt files", () => {
   });
 
   it("admits data exactly at the media bound", () => {
-    const data = "A".repeat(4 * Math.ceil(CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES / 3));
+    const data = Buffer.alloc(CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES).toString("base64");
     expect(parse({ attached: { name: "a.png", data } }).ok).toBe(true);
   });
 

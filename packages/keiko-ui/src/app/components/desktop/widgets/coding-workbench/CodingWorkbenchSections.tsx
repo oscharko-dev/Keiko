@@ -28,6 +28,7 @@ import type {
   CodingWorkbenchPromptMentions,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
+import { CODING_WORKBENCH_PROMPT_REFERENCES_MAX } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { reportTaskSubmission } from "./codingWorkbenchTaskSubmission";
 import { WorkbenchAttachButton, WorkbenchAttachmentIntake } from "./CodingWorkbenchAttachments";
 import {
@@ -413,17 +414,57 @@ interface ComposerSubmit {
 }
 
 // The files go with the prompt they were sent with: an accepted prompt empties the draft and takes
-// them along, while a refused or failed send keeps the draft and its files for another try.
-function useFilesFollowSentDraft(clear: () => void, taskIntent: string): () => void {
-  const sent = useRef(false);
+// exactly those along, while a refused or failed send keeps the draft and its files for another
+// try. A file added while the prompt was on its way stays for the next one.
+function useFilesFollowSentDraft(
+  drop: (ids: readonly string[]) => void,
+  taskIntent: string,
+): (ids: readonly string[]) => void {
+  const sent = useRef<readonly string[]>([]);
   useEffect(() => {
-    if (!sent.current || taskIntent.trim().length > 0) return;
-    sent.current = false;
-    clear();
-  }, [clear, taskIntent]);
-  return useCallback((): void => {
-    sent.current = true;
+    if (sent.current.length === 0 || taskIntent.trim().length > 0) return;
+    const taken = sent.current;
+    sent.current = [];
+    drop(taken);
+  }, [drop, taskIntent]);
+  return useCallback((ids: readonly string[]): void => {
+    sent.current = ids;
   }, []);
+}
+
+// The prompt's files as it will be sent, or why it cannot be sent yet: added files still being
+// prepared wait, and the workspace references and attached files share one bound.
+function filesForPrompt(
+  lists: ComposerLists,
+  draft: string,
+  sendsPrompt: boolean,
+):
+  | {
+      readonly ids: readonly string[];
+      readonly references: readonly CodingWorkbenchPromptReference[];
+    }
+  | "preparing"
+  | "too-many" {
+  const workspace = lists.picker.referencesFor(draft);
+  if (!sendsPrompt) return { ids: [], references: workspace };
+  if (lists.attachments.preparing) return "preparing";
+  const files = lists.attachments.sendable();
+  if (workspace.length + files.references.length > CODING_WORKBENCH_PROMPT_REFERENCES_MAX)
+    return "too-many";
+  return { ids: files.ids, references: [...workspace, ...files.references] };
+}
+
+// Why a submit attempt was not sent. Send now and Queue are blocked by an empty draft, which a plain
+// submit while running is not; files still being prepared hold every send.
+function submitFeedbackReason(
+  input: TaskStartSectionProps,
+  t: CodingWorkbenchTranslate,
+  blockedReason: string | null,
+  preparing: boolean,
+): string | null {
+  if (blockedReason !== null) return blockedReason;
+  if (preparing) return t("codingWorkbench.attach.preparing");
+  return canDeliver(input) ? submitBlockedReason(input, t, "steer") : null;
 }
 
 function useComposerSubmit(
@@ -435,11 +476,9 @@ function useComposerSubmit(
   const { onTaskIntentChange, taskIntent } = input;
   const { picker, menu } = lists;
   const [blockedSubmitAttempted, setBlockedSubmitAttempted] = useState(false);
-  const markFilesSent = useFilesFollowSentDraft(lists.attachments.clear, taskIntent);
+  const markFilesSent = useFilesFollowSentDraft(lists.attachments.drop, taskIntent);
   const blockedReason = submitBlockedReason(input, t, undefined, menu.inspect(taskIntent));
-  // Send now and Queue are blocked by an empty draft, which a plain submit while running is not.
-  const feedbackReason =
-    blockedReason ?? (canDeliver(input) ? submitBlockedReason(input, t, "steer") : null);
+  const feedbackReason = submitFeedbackReason(input, t, blockedReason, lists.attachments.preparing);
   const submit = (mode?: CodingWorkbenchPromptDelivery): void => {
     const displayedDraft = textareaRef.current?.value ?? taskIntent;
     if (displayedDraft !== taskIntent) onTaskIntentChange(displayedDraft);
@@ -454,10 +493,15 @@ function useComposerSubmit(
     // The mentions name the tokens of exactly the text that is sent: the command's arguments for a
     // command, the draft otherwise, trimmed as the request trims it.
     const sent = (draftCommand.submission?.text ?? displayedDraft).trim();
-    const attached = submitSendsPrompt(input, displayedDraft) ? lists.attachments.references() : [];
-    if (attached.length > 0) markFilesSent();
+    const files = filesForPrompt(lists, displayedDraft, submitSendsPrompt(input, displayedDraft));
+    if (files === "too-many") lists.attachments.refuse(files);
+    if (typeof files === "string") {
+      setBlockedSubmitAttempted(files === "preparing");
+      return;
+    }
+    markFilesSent(files.ids);
     const attachments: PromptAttachments = {
-      references: [...picker.referencesFor(displayedDraft), ...attached],
+      references: files.references,
       mentions: lists.mentions.mentionsFor(displayedDraft, sent, picker.agentsFor(displayedDraft)),
     };
     submitTask(input, displayedDraft, mode, attachments, draftCommand.submission);
@@ -468,7 +512,7 @@ function useComposerSubmit(
   }, [feedbackShown]);
   return {
     submit,
-    submitBlocked: blockedReason !== null,
+    submitBlocked: blockedReason !== null || lists.attachments.preparing,
     submitFeedback: blockedSubmitAttempted ? feedbackReason : null,
   };
 }

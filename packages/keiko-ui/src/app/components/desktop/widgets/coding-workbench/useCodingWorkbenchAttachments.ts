@@ -35,12 +35,21 @@ export interface WorkbenchAttachments {
   readonly enabled: boolean;
   readonly attachments: readonly WorkbenchAttachment[];
   readonly rejection: WorkbenchAttachmentRejection | undefined;
+  /** Whether added files are still being read or drawn smaller; a prompt waits for them. */
+  readonly preparing: boolean;
   readonly add: (files: readonly File[]) => void;
   readonly remove: (id: string) => void;
   /** What the next prompt sends; the list stays until the prompt is accepted. */
-  readonly references: () => readonly CodingWorkbenchPromptAttachedFile[];
-  /** Empties the list: the accepted prompt took its files along. */
-  readonly clear: () => void;
+  readonly sendable: () => SendableFiles;
+  /** Removes the files an accepted prompt took along; files added since then stay. */
+  readonly drop: (ids: readonly string[]) => void;
+  /** Names why the files cannot go with the prompt as it stands, keeping them. */
+  readonly refuse: (rejection: WorkbenchAttachmentRejection) => void;
+}
+
+interface SendableFiles {
+  readonly ids: readonly string[];
+  readonly references: readonly CodingWorkbenchPromptAttachedFile[];
 }
 
 const IMAGE_TYPES: ReadonlySet<string> = new Set([
@@ -221,6 +230,39 @@ function useAttachmentList(): AttachmentList {
   return { attachments, rejection, latest, mounted, show };
 }
 
+// What a prompt takes along, and the list's answer once it is accepted or cannot go as it stands.
+function useSentFiles(
+  latest: RefObject<readonly WorkbenchAttachment[]>,
+  show: AttachmentList["show"],
+): Pick<WorkbenchAttachments, "sendable" | "drop" | "refuse"> {
+  const sendable = useCallback(
+    (): SendableFiles => ({
+      ids: latest.current.map((one) => one.id),
+      references: latest.current.map((one) => one.reference),
+    }),
+    [latest],
+  );
+  const drop = useCallback(
+    (ids: readonly string[]): void => {
+      const taken = new Set(ids);
+      if (!latest.current.some((one) => taken.has(one.id))) return;
+      revokeAll(latest.current.filter((one) => taken.has(one.id)));
+      show(
+        latest.current.filter((one) => !taken.has(one.id)),
+        undefined,
+      );
+    },
+    [latest, show],
+  );
+  const refuse = useCallback(
+    (refused: WorkbenchAttachmentRejection): void => {
+      show(latest.current, refused);
+    },
+    [latest, show],
+  );
+  return { sendable, drop, refuse };
+}
+
 export function useCodingWorkbenchAttachments(input: {
   readonly enabled: boolean;
   readonly model: ModelCapability | undefined;
@@ -230,18 +272,24 @@ export function useCodingWorkbenchAttachments(input: {
   const { model, reencode } = input;
   const enabled = input.enabled && workbenchModelTakesFiles(model);
   const { attachments, rejection, latest, mounted, show } = useAttachmentList();
+  const [inFlight, setInFlight] = useState(0);
   const add = useCallback(
     (files: readonly File[]): void => {
       if (!enabled || files.length === 0) return;
-      void preparedAll(files, model, reencode).then((results) => {
-        // Files read after the composer closed are never shown; their previews end with it.
-        if (!mounted.current) {
-          revokeAll(results);
-          return;
-        }
-        const { next, rejection: refused } = admitted(latest.current, results);
-        show(next, refused);
-      });
+      setInFlight((count) => count + 1);
+      void preparedAll(files, model, reencode)
+        .then((results) => {
+          // Files read after the composer closed are never shown; their previews end with it.
+          if (!mounted.current) {
+            revokeAll(results);
+            return;
+          }
+          const { next, rejection: refused } = admitted(latest.current, results);
+          show(next, refused);
+        })
+        .finally(() => {
+          if (mounted.current) setInFlight((count) => count - 1);
+        });
     },
     [enabled, model, reencode, latest, mounted, show],
   );
@@ -255,14 +303,7 @@ export function useCodingWorkbenchAttachments(input: {
     },
     [latest, show],
   );
-  const references = useCallback(
-    (): readonly CodingWorkbenchPromptAttachedFile[] => latest.current.map((one) => one.reference),
-    [latest],
-  );
-  const clear = useCallback((): void => {
-    if (latest.current.length === 0) return;
-    revokeAll(latest.current);
-    show([], undefined);
-  }, [latest, show]);
-  return { enabled, attachments, rejection, add, remove, references, clear };
+  const { sendable, drop, refuse } = useSentFiles(latest, show);
+  const preparing = inFlight > 0;
+  return { enabled, attachments, rejection, preparing, add, remove, sendable, drop, refuse };
 }

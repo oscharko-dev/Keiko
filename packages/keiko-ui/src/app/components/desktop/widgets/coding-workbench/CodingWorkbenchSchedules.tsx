@@ -163,6 +163,7 @@ function useScheduleAction(
         setWaitingFor(undefined);
       } catch (error) {
         if (heldByRunRefusal(error)) {
+          setFailedFor(undefined);
           setWaitingFor(taskId);
           followRun();
         } else {

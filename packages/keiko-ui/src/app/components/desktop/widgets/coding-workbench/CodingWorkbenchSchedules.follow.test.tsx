@@ -167,6 +167,25 @@ describe("a schedule change while a run holds the task", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  // Review 2026-11-29: an earlier failed change kept its alert and hid the wait notice that followed.
+  it("replaces an earlier error with the wait notice", async () => {
+    lists([schedule(600_000, 0)]);
+    vi.mocked(controlCodingSchedule)
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "boom", 500))
+      .mockRejectedValueOnce(new ApiError("CODING_SCHEDULE_RUN_ACTIVE", "run active", 409));
+    render(<CodingWorkbenchSchedules taskId="task-9" runActive={false} />);
+    await flush();
+    for (const expected of ["alert", "status"] as const) {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Pause/ }));
+        await Promise.resolve();
+      });
+      await flush();
+      expect(screen.getByRole(expected)).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("lifts the wait notice once a run is shown and settles", async () => {
     lists([schedule(600_000, 0)]);
     vi.mocked(controlCodingSchedule).mockRejectedValue(

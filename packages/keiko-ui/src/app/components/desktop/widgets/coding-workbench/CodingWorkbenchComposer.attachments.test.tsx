@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
 import {
@@ -12,7 +13,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return { ...actual, fetchFilesSearch: searchMock };
 });
 
-import { Harness, actions, textbox } from "./_composerPromptTestSupport";
+import { Harness, ROOT, actions, searchResult, textbox } from "./_composerPromptTestSupport";
 
 // 2026-11-29 owner order: images reach the Workbench composer by the button, by a drop and by a
 // paste, as in the chat; each is sent with the prompt as an attached file the server checks.
@@ -202,6 +203,75 @@ describe("attaching images to a Workbench prompt", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("at most 16 files");
     });
     expect(screen.getAllByRole("listitem")).toHaveLength(CODING_WORKBENCH_PROMPT_REFERENCES_MAX);
+  });
+
+  // Review 2026-11-29: a screenshot still being prepared was left behind by a prompt sent at once,
+  // and then rode along with the next one.
+  it("holds a send until the added files are prepared", async () => {
+    const { taskActions } = renderComposer();
+    fireEvent.paste(textbox(), {
+      clipboardData: { files: [png("late.png")], items: [], getData: (): string => "" },
+    });
+    fireEvent.submit(textbox().closest("form")!);
+    expect(taskActions.onStart).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Your files are still being prepared. Send again in a moment."),
+    ).toBeInTheDocument();
+    await screen.findByText("late.png");
+    fireEvent.submit(textbox().closest("form")!);
+    expect(taskActions.onStart.mock.calls[0]?.[1]?.references).toHaveLength(1);
+  });
+
+  // Review 2026-11-29: accepting a prompt cleared a file added while it was on its way.
+  it("keeps a file added after the send for the next prompt", async () => {
+    renderComposer();
+    await paste([png("sent.png")]);
+    await screen.findByText("sent.png");
+    fireEvent.submit(textbox().closest("form")!);
+    await paste([png("next.png")]);
+    await screen.findByText("next.png");
+    fireEvent.click(screen.getByRole("button", { name: /Clear draft from outside/ }));
+    await waitFor(() => {
+      expect(screen.queryByText("sent.png")).toBeNull();
+    });
+    expect(screen.getByRole("list", { name: /attach/i })).toHaveTextContent("next.png");
+  });
+
+  // Review 2026-11-29: workspace references and attached files share the prompt's one bound.
+  it.each([
+    [CODING_WORKBENCH_PROMPT_REFERENCES_MAX - 1, true],
+    [CODING_WORKBENCH_PROMPT_REFERENCES_MAX, false],
+  ])("with %i workspace files beside one attached file, sends: %s", async (count, sends) => {
+    const paths = Array.from({ length: count }, (_, index) => `f${String(index)}.ts`);
+    searchMock.mockImplementation((_root: string, query: string) =>
+      Promise.resolve({
+        root: ROOT,
+        query,
+        results: paths
+          .filter((path) => path === query || path.startsWith(`${query}.`))
+          .map((path) => searchResult(path)),
+        truncated: false,
+        scannedFileCount: paths.length,
+      }),
+    );
+    const { taskActions } = renderComposer();
+    const user = userEvent.setup();
+    await user.click(textbox());
+    for (const path of paths) {
+      await user.type(textbox(), ` @${path.replace(/\.ts$/u, "")}`);
+      await screen.findByRole("button", { name: `Reference ${path}` });
+      await user.keyboard("{Enter}");
+    }
+    await paste([png("shot.png")]);
+    await screen.findByText("shot.png");
+    fireEvent.submit(textbox().closest("form")!);
+    if (sends) {
+      expect(taskActions.onStart.mock.calls[0]?.[1]?.references).toHaveLength(count + 1);
+      return;
+    }
+    expect(taskActions.onStart).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("at most 16 files");
+    expect(screen.getByRole("list", { name: /attach/i })).toHaveTextContent("shot.png");
   });
 
   it("removes a chip with its remove button", async () => {

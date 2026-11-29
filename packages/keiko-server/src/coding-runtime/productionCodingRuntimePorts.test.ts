@@ -2095,6 +2095,21 @@ describe("createProductionWorkbenchDescriptionDispatcher (#3401)", () => {
     expect(outcome).toEqual({ reason: "stale-snapshot" });
   });
 
+  // 2026-11-29 (UI walk on #4581): an issue-free run pushed to a plain Git remote, which has no
+  // GitHub identity, and the Workbench then showed a stale pull request description card at once.
+  // A remote that cannot host a pull request is a missing capability, not drift.
+  it("maps a capture without a GitHub remote identity to generation-unavailable", async () => {
+    const { remoteDigest: _absent, ...foreign } = snapshotFixture();
+    const dispatcher = createProductionWorkbenchDescriptionDispatcher(
+      fakeDeps({
+        snapshots: fakeSnapshots(() => Promise.resolve({ reference: "ref-1", snapshot: foreign })),
+      }),
+    );
+    const outcome = await dispatcher.generate(SCOPE, new AbortController().signal);
+    expect(outcome).toEqual({ reason: "generation-unavailable" });
+    expect(generatePrDescriptionMock).not.toHaveBeenCalled();
+  });
+
   it("denies model egress and never calls the Model Gateway when no description authority admits the scope", async () => {
     const dispatcher = createProductionWorkbenchDescriptionDispatcher(
       fakeDeps({

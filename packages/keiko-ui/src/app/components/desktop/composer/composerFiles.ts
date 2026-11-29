@@ -10,7 +10,8 @@ export function clipboardFiles(data: DataTransfer | null): readonly File[] {
   if (data === null) return [];
   // A paste that carries text is a text paste, even where the source also put a picture of it on
   // the clipboard (a spreadsheet's cells, a document's selection): the text is pasted, no file taken.
-  if (data.getData("text/plain").trim().length > 0) return [];
+  // Empty cells still carry their tabs; a lone line break beside a picture is no text of its own.
+  if (carriesText(data.getData("text/plain"))) return [];
   const listed = Array.from(data.files);
   if (listed.length > 0) return listed;
   return Array.from(data.items).flatMap((item) => {
@@ -18,6 +19,10 @@ export function clipboardFiles(data: DataTransfer | null): readonly File[] {
     const file = item.getAsFile();
     return file === null ? [] : [file];
   });
+}
+
+function carriesText(text: string): boolean {
+  return text.trim().length > 0 || text.includes("\t");
 }
 
 /** Draws an image smaller and encodes it; injectable so the bound search is testable anywhere. */

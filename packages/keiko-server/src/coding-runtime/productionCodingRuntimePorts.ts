@@ -1598,6 +1598,21 @@ function unavailableCaptureOutcome(
   return { reason: drifted ? "stale-snapshot" : "generation-unavailable" };
 }
 
+// The snapshot names a remote only when it is a GitHub repository; any other origin cannot host a
+// pull request, so there is no description to write rather than a drifted one (2026-11-29). A
+// remote, base or head that moved since the scope was bound is drift.
+function capturedScopeMismatch(
+  captured: Pick<GitChangeSnapshot, "remoteDigest" | "baseSha" | "headSha">,
+  scope: WorkbenchDescriptionScope,
+): ProductionWorkbenchDescriptionOutcome | undefined {
+  if (captured.remoteDigest === undefined) return { reason: "generation-unavailable" };
+  const moved =
+    captured.remoteDigest !== scope.remoteDigest ||
+    captured.baseSha !== scope.baseSha ||
+    captured.headSha !== scope.headSha;
+  return moved ? { reason: "stale-snapshot" } : undefined;
+}
+
 async function dispatchWorkbenchDescription(
   deps: ProductionWorkbenchDescriptionDeps,
   scope: WorkbenchDescriptionScope,
@@ -1620,10 +1635,8 @@ async function dispatchWorkbenchDescription(
   if (captured.outcome === "failed") return { reason: "provider-failed" };
   if (captured.outcome === "unavailable") return unavailableCaptureOutcome(captured.reason);
   if (capture.reference === undefined) return { reason: "generation-unavailable" };
-  if (captured.remoteDigest !== scope.remoteDigest) return { reason: "stale-snapshot" };
-  if (captured.baseSha !== scope.baseSha || captured.headSha !== scope.headSha) {
-    return { reason: "stale-snapshot" };
-  }
+  const unusable = capturedScopeMismatch(captured, scope);
+  if (unusable !== undefined) return unusable;
   return admitAndGenerate(deps, scope, captured, capture.reference, captureInput, signal);
 }
 
