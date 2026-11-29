@@ -501,13 +501,12 @@ interface SideSources {
 // Every index entry carries the repository's object format in its id length; with no entry Git
 // itself is asked (`rev-parse --show-object-format`), which does not read HEAD: an unreadable HEAD
 // neither fails the preview nor is read a second time, and the answer is never a SHA-1 guess.
-async function repositoryHashLength(
+function repositoryHashLength(
   deps: ReturnType<typeof runtimeGitReadDeps>,
   entries: readonly SideEntry[],
 ): Promise<number> {
   const first = entries[0];
-  if (first !== undefined) return first.objectId.length;
-  return readGitObjectIdLength(deps);
+  return first === undefined ? readGitObjectIdLength(deps) : Promise.resolve(first.objectId.length);
 }
 
 async function readSideSources(
