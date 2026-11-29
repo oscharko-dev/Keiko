@@ -455,13 +455,17 @@ function dueOfTask(
     (narrowest, schedule) => narrowerMode(narrowest, schedule.consentMode),
     first.consentMode,
   );
-  const runCounts = new Map(schedules.map((schedule) => [schedule.id, schedule.runCount]));
+  const runCounts = runCountsOf(schedules);
   return active.flatMap((schedule) => {
     const { dueAtMs } = schedule;
     return dueAtMs !== undefined && dueAtMs <= nowMs
       ? [{ taskId, schedule: { ...schedule, dueAtMs }, consentMode, runCounts }]
       : [];
   });
+}
+
+function runCountsOf(schedules: readonly RetainedSchedule[]): ReadonlyMap<string, number> {
+  return new Map(schedules.map((schedule) => [schedule.id, schedule.runCount]));
 }
 
 /** Which schedules ran since the wake started, and how many runs they made between them. */
@@ -614,10 +618,46 @@ export class CodingScheduledWakes {
     return this.options.host.taskAdmitted(candidate.taskId) ? undefined : "workspace-inactive";
   }
 
-  // The task whose wake run holds the slot is not waiting for it: that run fires its due schedules.
+  // The wake run that holds the slot fires its task's due schedules, until the first of them fired.
   private noteWaits(store: RetainedSessionStore, wait: CodingWorkbenchScheduleWait): void {
-    for (const candidate of this.dueSchedules(store))
-      if (candidate.taskId !== this.pending?.taskId) this.noteWait(candidate, wait);
+    for (const candidate of this.waitingCandidates(store))
+      if (!this.wakeCanFire(candidate.taskId, candidate.runCounts)) this.noteWait(candidate, wait);
+  }
+
+  /**
+   * Every due schedule; the wake task's from the holding run's live rows, which are the newer ones
+   * (the retained copy still shows a schedule that run already fired as due).
+   */
+  private waitingCandidates(store: RetainedSessionStore): readonly DueSchedule[] {
+    const due = this.dueSchedules(store);
+    const taskId = this.pending?.taskId;
+    if (taskId === undefined) return due;
+    const live = this.liveRows(taskId, (error) => {
+      recordScheduleWake(this.options.activityLog, {
+        correlationId: this.pending?.runId ?? "",
+        outcome: "failed",
+        taskId,
+        error,
+      });
+    });
+    if (live === undefined) return due;
+    return [
+      ...due.filter((candidate) => candidate.taskId !== taskId),
+      ...dueOfTask(taskId, live, this.now()),
+    ];
+  }
+
+  /**
+   * Whether the task's own wake run can still fire its due schedules: it waits for nothing then.
+   * Once one fired, the runtime takes the scheduler lease back, so a schedule that comes due while
+   * that run keeps working (or while its undo window is open) waits like any other.
+   */
+  private wakeCanFire(taskId: string, counts: ReadonlyMap<string, number>): boolean {
+    const pending = this.pending;
+    if (pending?.taskId !== taskId) return false;
+    for (const [id, count] of counts)
+      if (count > (pending.runCountsBefore.get(id) ?? 0)) return false;
+    return true;
   }
 
   private noteWait(candidate: DueSchedule, wait: CodingWorkbenchScheduleWait): void {
@@ -818,9 +858,21 @@ export class CodingScheduledWakes {
     if (store === undefined) return { ok: false, reason: "unavailable" };
     if (!this.options.host.taskOwned(taskId)) return { ok: false, reason: "not-found" };
     // A run that holds the session has not retained it yet: its live rows are the newer ones.
-    const live = this.liveRows(taskId, correlationId);
+    const live = this.liveRows(taskId, (error) => {
+      recordScheduleControl(this.options.activityLog, {
+        correlationId,
+        action: "list",
+        outcome: "failed",
+        initiator: "human",
+        taskId,
+        reason: "unavailable",
+        scheduleSource: "live",
+        error,
+      });
+    });
     const rows = live ?? listRetainedSchedules(store, taskId)?.schedules ?? [];
-    const schedules = rows.map((schedule) => this.view(taskId, schedule));
+    const counts = runCountsOf(rows);
+    const schedules = rows.map((schedule) => this.view(taskId, schedule, counts));
     recordScheduleControl(this.options.activityLog, {
       correlationId,
       action: "list",
@@ -839,26 +891,24 @@ export class CodingScheduledWakes {
    * falls back to the entry that run just retained. A read that fails (a database busy past its
    * timeout, a damaged file) is one failed line, and the listing shows the retained entry.
    */
-  private liveRows(taskId: string, correlationId: string): readonly RetainedSchedule[] | undefined {
+  private liveRows(
+    taskId: string,
+    recordFailure: (error: unknown) => void,
+  ): readonly RetainedSchedule[] | undefined {
     try {
       return this.options.host.liveSchedules?.(taskId);
     } catch (error) {
-      recordScheduleControl(this.options.activityLog, {
-        correlationId,
-        action: "list",
-        outcome: "failed",
-        initiator: "human",
-        taskId,
-        reason: "unavailable",
-        scheduleSource: "live",
-        error,
-      });
+      recordFailure(error);
       return undefined;
     }
   }
 
-  private view(taskId: string, schedule: RetainedSchedule): CodingWorkbenchSchedule {
-    const wait = this.viewWait(taskId, schedule);
+  private view(
+    taskId: string,
+    schedule: RetainedSchedule,
+    counts: ReadonlyMap<string, number>,
+  ): CodingWorkbenchSchedule {
+    const wait = this.viewWait(taskId, schedule, counts);
     return {
       id: schedule.id,
       ...(schedule.name === undefined ? {} : { name: schedule.name }),
@@ -876,13 +926,13 @@ export class CodingScheduledWakes {
   private viewWait(
     taskId: string,
     schedule: RetainedSchedule,
+    counts: ReadonlyMap<string, number>,
   ): CodingWorkbenchScheduleWait | undefined {
     if (
       schedule.status !== "active" ||
       schedule.dueAtMs === undefined ||
       schedule.dueAtMs > this.now() ||
-      // The task's own wake run is the one that fires it: it waits for nothing.
-      this.pending?.taskId === taskId
+      this.wakeCanFire(taskId, counts)
     )
       return undefined;
     if (this.options.host.blocked() !== undefined) return "run-active";

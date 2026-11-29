@@ -26,6 +26,7 @@ import {
   openCodeNativeVerificationKind,
   openCodeExternalDirectoryAsk,
   openCodeExternalReadCovered,
+  openCodeExternalTargetContained,
 } from "./opencodeNativePolicy.js";
 import { openCodeNativeMcpAdmission } from "./opencodeNativeMcp.js";
 import {
@@ -1466,50 +1467,116 @@ describe("one approval for one external read (parity row C08)", () => {
   const ask = (
     permission: string,
     resources: readonly string[],
-    searchPath?: string,
+    fields: Partial<OpenCodeNativePolicyRequest> = {},
   ): OpenCodeNativePolicyRequest => ({
     runId: "run_1",
     sessionID: "ses_1",
     permission,
     resources,
-    ...(searchPath === undefined ? {} : { searchPath }),
+    ...fields,
   });
-  const approved = ["/ext/docs"];
+  function external(): { readonly root: string; readonly docs: string; readonly note: string } {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-external-c08-")));
+    const docs = join(root, "docs");
+    mkdirSync(docs);
+    const note = join(docs, "a.md");
+    writeFileSync(note, "marker\n");
+    return { root, docs, note };
+  }
 
-  it("names the directories of an external_directory ask only", () => {
-    expect(openCodeExternalDirectoryAsk(ask("external_directory", ["/ext/docs/*"]))).toEqual([
-      "/ext/docs",
-    ]);
-    expect(openCodeExternalDirectoryAsk(ask("external_directory", ["docs/*"]))).toBeUndefined();
-    expect(openCodeExternalDirectoryAsk(ask("external_directory", []))).toBeUndefined();
-    expect(openCodeExternalDirectoryAsk(ask("external_directory", ["/*"]))).toBeUndefined();
+  it("names the concrete target and the directories of an external_directory ask only", () => {
+    const target = { externalTarget: "/ext/docs/a.md" };
     expect(
-      openCodeExternalDirectoryAsk(ask("external_directory", ["/ext/docs/*", "rel/*"])),
+      openCodeExternalDirectoryAsk(ask("external_directory", ["/ext/docs/*"], target)),
+    ).toEqual({ target: "/ext/docs/a.md", directories: ["/ext/docs"] });
+    // Without the target the card cannot name what it approves: nothing is carried.
+    expect(
+      openCodeExternalDirectoryAsk(ask("external_directory", ["/ext/docs/*"])),
     ).toBeUndefined();
-    expect(openCodeExternalDirectoryAsk(ask("read", ["/ext/docs/a.md"]))).toBeUndefined();
-  });
-
-  it("covers a read, list or search inside the approved directory", () => {
-    expect(openCodeExternalReadCovered(ask("read", ["/ext/docs/a.md"]), approved)).toBe(true);
-    expect(openCodeExternalReadCovered(ask("list", ["/ext/docs/sub"]), approved)).toBe(true);
-    expect(openCodeExternalReadCovered(ask("grep", ["TODO"], "/ext/docs"), approved)).toBe(true);
-    expect(openCodeExternalReadCovered(ask("glob", ["*.md"], "/ext/docs/sub"), approved)).toBe(
-      true,
-    );
-  });
-
-  it("covers nothing outside it, nothing relative and no other action", () => {
-    expect(openCodeExternalReadCovered(ask("read", ["/ext/other/a.md"]), approved)).toBe(false);
-    expect(openCodeExternalReadCovered(ask("read", ["/ext/docs/../x.md"]), approved)).toBe(false);
-    expect(openCodeExternalReadCovered(ask("read", ["/ext/docsx/a.md"]), approved)).toBe(false);
-    expect(openCodeExternalReadCovered(ask("read", ["a.md"]), approved)).toBe(false);
     expect(
-      openCodeExternalReadCovered(ask("read", ["/ext/docs/a.md", "/etc/hosts"]), approved),
-    ).toBe(false);
-    expect(openCodeExternalReadCovered(ask("read", []), approved)).toBe(false);
-    expect(openCodeExternalReadCovered(ask("grep", ["TODO"]), approved)).toBe(false);
-    expect(openCodeExternalReadCovered(ask("edit", ["/ext/docs/a.md"]), approved)).toBe(false);
-    expect(openCodeExternalReadCovered(ask("shell", ["cat /ext/docs/a.md"]), approved)).toBe(false);
+      openCodeExternalDirectoryAsk(
+        ask("external_directory", ["/ext/docs/*"], { externalTarget: "docs/a.md" }),
+      ),
+    ).toBeUndefined();
+    for (const resources of [["docs/*"], [], ["/*"], ["/ext/docs/*", "rel/*"]])
+      expect(
+        openCodeExternalDirectoryAsk(ask("external_directory", resources, target)),
+      ).toBeUndefined();
+    expect(openCodeExternalDirectoryAsk(ask("read", ["/ext/docs/a.md"], target))).toBeUndefined();
+  });
+
+  it("shows the concrete target on the external directory card", () => {
+    const { root, docs, note } = external();
+    try {
+      const decision = decideOpenCodeNativePolicy({
+        mode: "supervised-coding",
+        workspaceRoot: join(root, "workspace"),
+        externalRoots: [docs],
+        request: ask("external_directory", [`${docs}/*`], { externalTarget: note }),
+        nowMs: NOW,
+      });
+      if (decision.effect !== "ask") throw new Error("expected ask");
+      expect(decision.event.nativeAction?.resources).toEqual([note]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("covers a read or list of exactly the approved target inside the approved directory", () => {
+    const { root, docs, note } = external();
+    try {
+      const approval = { target: note, directories: [docs] };
+      expect(openCodeExternalReadCovered(ask("read", [note]), approval)).toBe(true);
+      expect(
+        openCodeExternalReadCovered(ask("list", [docs]), { target: docs, directories: [docs] }),
+      ).toBe(true);
+      expect(openCodeExternalTargetContained(approval)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("covers no other file, no search, no other action and nothing outside it", () => {
+    const { root, docs, note } = external();
+    try {
+      const other = join(docs, "b.md");
+      writeFileSync(other, "other\n");
+      const approval = { target: note, directories: [docs] };
+      expect(openCodeExternalReadCovered(ask("read", [other]), approval)).toBe(false);
+      expect(openCodeExternalReadCovered(ask("read", [note, other]), approval)).toBe(false);
+      expect(openCodeExternalReadCovered(ask("read", []), approval)).toBe(false);
+      // A search names a pattern the first card did not show: it is asked on its own.
+      expect(
+        openCodeExternalReadCovered(ask("grep", ["TODO"], { searchPath: docs }), approval),
+      ).toBe(false);
+      expect(openCodeExternalReadCovered(ask("glob", [note], { searchPath: docs }), approval)).toBe(
+        false,
+      );
+      expect(openCodeExternalReadCovered(ask("edit", [note]), approval)).toBe(false);
+      expect(openCodeExternalReadCovered(ask("shell", [`cat ${note}`]), approval)).toBe(false);
+      // A target that is gone, or that is not inside the approved directory, is not carried.
+      const gone = { target: join(docs, "gone.md"), directories: [docs] };
+      expect(openCodeExternalReadCovered(ask("read", [gone.target]), gone)).toBe(false);
+      const outside = { target: note, directories: [join(root, "elsewhere")] };
+      expect(openCodeExternalReadCovered(ask("read", [note]), outside)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not carry a target that is a link out of the approved directory", (testContext) => {
+    const { root, docs } = external();
+    try {
+      const secret = join(root, "secret.txt");
+      writeFileSync(secret, "outside\n");
+      const link = join(docs, "link.md");
+      plantSymlinkOrSkip(testContext, secret, link);
+      const approval = { target: link, directories: [docs] };
+      expect(openCodeExternalTargetContained(approval)).toBe(false);
+      expect(openCodeExternalReadCovered(ask("read", [link]), approval)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

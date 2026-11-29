@@ -29,6 +29,7 @@ import { csvParser } from "./parsers/csv-parser.js";
 import { docxParser } from "./parsers/docx-parser.js";
 import { htmlParser } from "./parsers/html-parser.js";
 import { pdfParser } from "./parsers/pdf-parser.js";
+import { pptxParser } from "./parsers/pptx-parser.js";
 import { buildParserOptions } from "./parsers/registry.js";
 import type {
   AsyncParserAdapter,
@@ -41,7 +42,7 @@ import { xlsxParser } from "./parsers/xlsx-parser.js";
 
 // ─── Public contract ───────────────────────────────────────────────────────────
 
-export type BoundedDocumentFormat = "docx" | "xlsx" | "pdf" | "html" | "csv";
+export type BoundedDocumentFormat = "docx" | "xlsx" | "pptx" | "pdf" | "html" | "csv";
 
 export type BoundedDocumentExtractionOutcome =
   // Text was extracted (possibly truncated to the output cap).
@@ -111,6 +112,7 @@ const DEFAULT_DOCUMENT_ID = "bounded-document" as DocumentId;
 
 const DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const XLSX_MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const PPTX_MEDIA = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const PDF_MEDIA = "application/pdf";
 const CSV_MEDIA = "text/csv";
 const TSV_MEDIA = "text/tab-separated-values";
@@ -137,6 +139,7 @@ interface FormatCandidate extends FormatBinding {
 const FORMAT_CANDIDATES: readonly FormatCandidate[] = Object.freeze([
   { format: "docx", parser: docxParser, extensions: ["docx"], mediaTypes: [DOCX_MEDIA] },
   { format: "xlsx", parser: xlsxParser, extensions: ["xlsx"], mediaTypes: [XLSX_MEDIA] },
+  { format: "pptx", parser: pptxParser, extensions: ["pptx"], mediaTypes: [PPTX_MEDIA] },
   {
     format: "csv",
     parser: csvParser,

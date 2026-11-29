@@ -227,6 +227,7 @@ import {
   decideOpenCodeNativePolicy,
   openCodeExternalDirectoryAsk,
   openCodeExternalReadCovered,
+  openCodeExternalTargetContained,
   nativeAuthorityRefusalMessage,
   openCodeNativeEditFiles,
   openCodeNativeVerificationKind,
@@ -234,6 +235,7 @@ import {
   recordOpenCodeNativePolicyDecision,
   type OpenCodeNativeActionClassification,
   type OpenCodeNativeAuthorityEvidence,
+  type OpenCodeExternalTargetApproval,
   type OpenCodeNativePolicyDecision,
   type OpenCodeNativePolicyOutcome,
   type OpenCodeNativeSessionRelation,
@@ -1012,7 +1014,7 @@ interface PreparedRun {
    * The external directories a person approved, by the tool call that asked (parity row C08). The
    * same call's read, list or search inside one is approved with no second card; used once.
    */
-  approvedExternalCalls?: Map<string, readonly string[]> | undefined;
+  approvedExternalCalls?: Map<string, OpenCodeExternalTargetApproval> | undefined;
   /** What the last question list line counted (`opencodeNativeQuestions.ts`; a line per change). */
   questionList?: { signature?: string | undefined } | undefined;
   /**
@@ -4834,19 +4836,16 @@ async function settleNativePolicyOutcome(
     request,
     signal,
   );
+  const carried = decided.approvalCarried === true ? { approvalCarried: true as const } : {};
   if (!admission.ok)
-    return { outcome: "authority-refused", authority: { reason: admission.reason } };
+    return { outcome: "authority-refused", authority: { reason: admission.reason }, ...carried };
   if (!prepareNativeMcpMutation(run, request, deps.mcpMutations))
-    return { outcome: "authority-refused" };
+    return { outcome: "authority-refused", ...carried };
   noteAdmittedEditTargets(run, request);
   noteAdmittedEditEvidence(run, request, decision.classification, { deps, sessionRelation });
   noteAdmittedVerification(run, deps, request);
   noteApprovedExternalDirectory(run, request, outcome);
-  return {
-    outcome,
-    authority: { charge: admission.charge },
-    ...(decided.approvalCarried === true ? { approvalCarried: true } : {}),
-  };
+  return { outcome, authority: { charge: admission.charge }, ...carried };
 }
 
 /** At most this many approved external directories wait for their call's read at once. */
@@ -4865,31 +4864,35 @@ function noteApprovedExternalDirectory(
   request: OpenCodeNativePolicyRequest,
   outcome: OpenCodeNativePolicyOutcome,
 ): void {
-  const directories = openCodeExternalDirectoryAsk(request);
+  const approval = openCodeExternalDirectoryAsk(request);
   const key = nativeCallKey(request);
-  if (outcome !== "approved" || directories === undefined || key === undefined) return;
+  if (outcome !== "approved" || approval === undefined || key === undefined) return;
   const calls = (run.approvedExternalCalls ??= new Map());
   calls.delete(key);
-  calls.set(key, directories);
+  calls.set(key, approval);
   for (const oldest of calls.keys()) {
     if (calls.size <= APPROVED_EXTERNAL_CALLS_MAX) break;
     calls.delete(oldest);
   }
 }
 
-/** Whether the call's approved external directory covers this ask; the approval is used once. */
+/**
+ * The call's approved external target when it covers this ask, used once; `undefined` otherwise,
+ * so the ask gets a card of its own.
+ */
 function carriedExternalApproval(
   run: PreparedRun,
   request: OpenCodeNativePolicyRequest,
   decision: OpenCodeNativePolicyDecision,
-): boolean {
+): OpenCodeExternalTargetApproval | undefined {
   const key = nativeCallKey(request);
-  if (decision.effect !== "ask" || decision.classification.scope !== "external-file") return false;
-  const directories = key === undefined ? undefined : run.approvedExternalCalls?.get(key);
-  if (key === undefined || directories === undefined) return false;
-  if (!openCodeExternalReadCovered(request, directories)) return false;
+  if (decision.effect !== "ask" || decision.classification.scope !== "external-file")
+    return undefined;
+  const approval = key === undefined ? undefined : run.approvedExternalCalls?.get(key);
+  if (key === undefined || approval === undefined) return undefined;
+  if (!openCodeExternalReadCovered(request, approval)) return undefined;
   run.approvedExternalCalls?.delete(key);
-  return true;
+  return approval;
 }
 
 /**
@@ -4975,8 +4978,9 @@ async function humanDecidedOutcome(
   if (templateRefusal !== undefined)
     return { outcome: "template-refused", refusal: templateRefusal };
   const carried = carriedExternalApproval(run, request, decision);
-  let outcome: OpenCodeNativePolicyOutcome = carried ? "approved" : "allowed";
-  if (decision.effect === "ask" && !carried)
+  if (carried !== undefined) return carriedOutcome(carried, decision, context.recheck);
+  let outcome: OpenCodeNativePolicyOutcome = "allowed";
+  if (decision.effect === "ask")
     outcome = await nativePolicyHumanDecision(
       run,
       withJiraWriteReview(decision, run, request, deps),
@@ -4986,12 +4990,28 @@ async function humanDecidedOutcome(
     );
   noteDeniedVerification(deps, request, outcome);
   if (outcome !== "allowed" && outcome !== "approved") return { outcome };
-  return (
-    staleAfterHumanDecision(decision, context.recheck) ?? {
-      outcome,
-      ...(carried ? { approvalCarried: true } : {}),
-    }
-  );
+  return staleAfterHumanDecision(decision, context.recheck) ?? { outcome };
+}
+
+/**
+ * A read the person approved on its call's external directory card: the policy runs once more, as
+ * after any decision, and the target must still resolve inside the approved directory. Every
+ * settlement keeps where its approval came from, a refusal too, so no card is invented for it.
+ */
+function carriedOutcome(
+  carried: OpenCodeExternalTargetApproval,
+  decision: OpenCodeNativePolicyDecision,
+  recheck: () => OpenCodeNativePolicyDecision,
+): NativePolicySettlement {
+  const stale = staleAfterHumanDecision(decision, recheck);
+  if (stale !== undefined) return { ...stale, approvalCarried: true };
+  if (!openCodeExternalTargetContained(carried))
+    return {
+      outcome: "workspace-escape",
+      refusal: "Keiko refused this action: the file is no longer inside the approved directory.",
+      approvalCarried: true,
+    };
+  return { outcome: "approved", approvalCarried: true };
 }
 
 /**

@@ -4973,9 +4973,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.healthScan.kind.danglingReviewItem": "Dangling review item",
   "chat.grounded.cancel": "Cancel grounded request",
   "attachment.rejection.textOnly":
-    "The selected model can't accept this attachment type. Choose a model that supports images or documents.",
+    "The selected model cannot see images. Choose a model that takes images, or describe the picture in your message.",
   "attachment.rejection.unsupported":
-    "Unsupported file type{mime}. Supported types: images (image/*), PDF, plain text, markdown, JSON, YAML.",
+    "This picture cannot be attached{mime}. SVG pictures are refused; attach it as a PNG or JPEG image. Every other file is accepted.",
   "attachment.rejection.oversized":
     "File is larger than the 8 MiB limit. Choose a smaller file or summarize the content as text.",
   "attachment.rejection.empty": "Empty file. Add a file with content to attach.",

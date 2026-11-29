@@ -76,6 +76,12 @@ export interface OpenCodeNativePolicyRequest {
   /** The directory a `glob`/`grep` searches (its permission metadata); resources are patterns. */
   readonly searchPath?: string | undefined;
   /**
+   * The one file or directory an `external_directory` ask is raised for (its permission metadata,
+   * `filepath`): the concrete target the person approves, where the resources name only the
+   * directory's pattern.
+   */
+  readonly externalTarget?: string | undefined;
+  /**
    * The UTF-8 size of the unified diff the producer computed for a proposed `edit` (its permission
    * metadata), measured by the plugin so no content leaves the runtime. The run's patch budget is
    * charged with it before the effect (#3897 review). Absent when the producer attached no diff,
@@ -684,18 +690,36 @@ function parseTargetSession(value: unknown): string | undefined | null {
 /** The optional request fields; `undefined` when any present one is malformed. */
 function parseOptionalFields(
   record: Readonly<Record<string, unknown>>,
-): Pick<OpenCodeNativePolicyRequest, "agent" | "source" | "searchPath" | "patchBytes"> | undefined {
+):
+  | Pick<
+      OpenCodeNativePolicyRequest,
+      "agent" | "source" | "searchPath" | "patchBytes" | "externalTarget"
+    >
+  | undefined {
   const agent = parseAgent(record.agent);
   const source = parseSource(record.source);
-  const searchPath = parseSearchPath(record.searchPath);
+  const paths = parseMetadataPaths(record);
   const patchBytes = parsePatchBytes(record.patchBytes);
-  if (agent === null || source === null || searchPath === null || patchBytes === null)
+  if (agent === null || source === null || paths === undefined || patchBytes === null)
     return undefined;
   return {
     ...(agent === undefined ? {} : { agent }),
     ...(source === undefined ? {} : { source }),
-    ...(searchPath === undefined ? {} : { searchPath }),
+    ...paths,
     ...(patchBytes === undefined ? {} : { patchBytes }),
+  };
+}
+
+/** The paths a permission's metadata names; `undefined` when a present one is malformed. */
+function parseMetadataPaths(
+  record: Readonly<Record<string, unknown>>,
+): Pick<OpenCodeNativePolicyRequest, "searchPath" | "externalTarget"> | undefined {
+  const searchPath = parseSearchPath(record.searchPath);
+  const externalTarget = parseSearchPath(record.externalTarget);
+  if (searchPath === null || externalTarget === null) return undefined;
+  return {
+    ...(searchPath === undefined ? {} : { searchPath }),
+    ...(externalTarget === undefined ? {} : { externalTarget }),
   };
 }
 
@@ -1558,46 +1582,61 @@ function externalDirectoryPaths(resources: readonly string[]): readonly string[]
   return resources.map((resource) => resource.trim().replace(/[\\/]\*$/u, ""));
 }
 
+/** What a person approves on an `external_directory` card: one concrete target in its directories. */
+export interface OpenCodeExternalTargetApproval {
+  readonly target: string;
+  readonly directories: readonly string[];
+}
+
 /**
- * The directories an `external_directory` ask names, or `undefined` for every other ask. OpenCode
- * asks it before a read, list or search outside the workspace and then asks that tool's own
- * permission from the same call, so below Full access one read of an accepted external reference
- * reached the person as two cards (parity row C08).
+ * The concrete target and the directories of an `external_directory` ask, or `undefined` for every
+ * other ask and for one that names no absolute target. OpenCode asks it before a read, list or
+ * search outside the workspace and then asks that tool's own permission from the same call, so
+ * below Full access one read of an accepted external reference reached the person as two cards
+ * (parity row C08). The card names the target, so the approval covers that target only.
  */
 export function openCodeExternalDirectoryAsk(
   request: OpenCodeNativePolicyRequest,
-): readonly string[] | undefined {
+): OpenCodeExternalTargetApproval | undefined {
   if (request.permission !== "external_directory") return undefined;
+  const target = request.externalTarget?.trim();
   const directories = externalDirectoryPaths(request.resources);
-  return directories.length > 0 && directories.every((directory) => isAbsolute(directory))
-    ? directories
+  if (target === undefined || !isAbsolute(target) || directories.length === 0) return undefined;
+  return directories.every((directory) => isAbsolute(directory))
+    ? { target, directories }
     : undefined;
 }
 
 /**
- * Whether a person's approval of a call's external directory covers this ask of the same call: a
- * read or list of absolute paths, or a search of an absolute directory, all inside one of the
- * approved directories. Every other action, and any path outside them, is decided on its own.
+ * Whether a person's approval of a call's external target covers this ask of the same call: a read
+ * or list of exactly that target, which resolves physically inside one of the approved directories
+ * (a link that leaves them needs a decision of its own). A search names a pattern the first card
+ * did not show, and every other action is not a read: each is decided on its own.
  */
 export function openCodeExternalReadCovered(
   request: OpenCodeNativePolicyRequest,
-  approvedDirectories: readonly string[],
+  approval: OpenCodeExternalTargetApproval,
 ): boolean {
-  const paths = externalReadPaths(request);
+  if (request.permission !== "read" && request.permission !== "list") return false;
+  const [path, ...rest] = request.resources;
   return (
-    paths.length > 0 &&
-    paths.every(
-      (path) =>
-        isAbsolute(path.trim()) &&
-        approvedDirectories.some((directory) => workspaceRelative(path, directory) !== undefined),
-    )
+    path !== undefined &&
+    rest.length === 0 &&
+    path.trim() === approval.target &&
+    openCodeExternalTargetContained(approval)
   );
 }
 
-function externalReadPaths(request: OpenCodeNativePolicyRequest): readonly string[] {
-  if (SEARCH_ACTIONS.has(request.permission))
-    return request.searchPath === undefined ? [] : [request.searchPath];
-  return request.permission === "read" || request.permission === "list" ? request.resources : [];
+/** Whether the approved target still resolves inside one of its approved directories. */
+export function openCodeExternalTargetContained(approval: OpenCodeExternalTargetApproval): boolean {
+  const physical = physicalPathIfPresent(approval.target);
+  return (
+    physical !== undefined &&
+    approval.directories.some((directory) => {
+      const root = physicalPathIfPresent(directory);
+      return root !== undefined && workspaceRelative(physical, root) !== undefined;
+    })
+  );
 }
 
 /**
@@ -1953,9 +1992,15 @@ function askEvent(
     ...(classification.kind === "command-execution" || classification.label === "native-mcp"
       ? { commandLabel: classification.label }
       : {}),
-    nativeAction: { permission: request.permission, resources: request.resources },
+    nativeAction: { permission: request.permission, resources: cardResources(request) },
     ...(request.source === undefined ? {} : { callId: request.source.id }),
   };
+}
+
+/** An external directory card names the concrete file or directory, not the directory pattern. */
+function cardResources(request: OpenCodeNativePolicyRequest): readonly string[] {
+  const asked = openCodeExternalDirectoryAsk(request);
+  return asked === undefined ? request.resources : [asked.target];
 }
 
 function deny(

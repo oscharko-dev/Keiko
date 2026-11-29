@@ -5213,9 +5213,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.healthScan.kind.danglingReviewItem": "Hängender Review-Eintrag",
   "chat.grounded.cancel": "Grounded-Anfrage abbrechen",
   "attachment.rejection.textOnly":
-    "Das ausgewählte Modell kann diesen Anhangstyp nicht verarbeiten. Wähle ein Modell mit Bild- oder Dokumentunterstützung.",
+    "Das ausgewählte Modell kann keine Bilder sehen. Wähle ein Modell, das Bilder annimmt, oder beschreibe das Bild in deiner Nachricht.",
   "attachment.rejection.unsupported":
-    "Nicht unterstützter Dateityp{mime}. Unterstützte Typen: Bilder (image/*), PDF, Klartext, Markdown, JSON, YAML.",
+    "Dieses Bild kann nicht angehängt werden{mime}. SVG-Bilder werden abgelehnt; hänge es als PNG- oder JPEG-Bild an. Jede andere Datei wird angenommen.",
   "attachment.rejection.oversized":
     "Die Datei ist größer als das Limit von 8 MiB. Wähle eine kleinere Datei oder fasse den Inhalt als Text zusammen.",
   "attachment.rejection.empty": "Leere Datei. Füge eine Datei mit Inhalt hinzu.",

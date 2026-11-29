@@ -798,9 +798,12 @@ the `permission` class the runtime asked about (an `edit` permission covers edit
 Code Mode program), `schedule`, `session`, `worktree`, `mcp` or `other`. It is derived from the
 evaluated permission (an MCP tool by its classification), never from a path, command or argument, so
 a log tells a command from a file edit or a scheduled-task change without any body.
-A read, list or search of an accepted external reference that the same call's approved
-`external_directory` ask already covers is recorded with `effect` `ask`, `outcome` `approved`,
-`approvalCarried` `external-directory` and no `requestId`: no second card was shown for it.
+A read or list of an accepted external reference that the same call's approved
+`external_directory` card already named (exactly that target, still inside the approved directory)
+is recorded with `effect` `ask`, `outcome` `approved`, `approvalCarried` `external-directory` and no
+`requestId`: no second card was shown for it. A refusal after such a carried approval (an authority
+refusal, a re-check that found the target left the directory) keeps `approvalCarried` and also has
+no `requestId`. A search is never carried: it gets a card of its own.
 
 `coding-runtime.tool-output.shortened` records one line per tool call whose result the runtime kept
 only the start of for the model (its `tool_output` cap, 51,200 bytes and 2,000 lines, protects the
@@ -1503,6 +1506,19 @@ Chat draft persistence uses `chat.draft.operation` for read/save lifecycle and s
 Coding Workbench composer reuses that store per Workbench window (`surface: "coding-workbench"`).
 Draft text belongs to the authenticated, chat-bound private UiStore and never enters logs or
 browser persistence; stale revisions fail closed (ADR-0114 D1).
+
+## Attachment text
+
+`desktop.attachment.text` records one read of an attached file's text by
+`POST /api/desktop/attachments/text` (owner decision 2026-11-29: every attachment format is
+accepted). It carries the closed `outcome` (`extracted`, `oversized`, `unsupported-format`,
+`no-text-layer`, `malformed`, `encrypted`, `empty`, `timed-out`, or `invalid-request` for a body
+that is not one bounded request), the closed `format` that yielded the text (`docx`, `xlsx`,
+`pptx`, `pdf`, `html`, `csv`, `text`), `inputBytes`, `extractedBytes`, `truncated` and
+`durationMs`. A refusal is a `warn` line under the request's correlation. File names, types and
+text never enter the line; a browser-side failure to reach the reader is a body-free client
+diagnostic. Chat shows the reason a document gave no text; the Workbench names it as a refused
+attachment.
 
 ## Central MCP settings
 

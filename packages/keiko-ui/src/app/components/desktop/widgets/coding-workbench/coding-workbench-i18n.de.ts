@@ -12,15 +12,23 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.attach.preparing":
     "Deine Dateien werden noch vorbereitet. Sende gleich noch einmal.",
   "codingWorkbench.attach.rejected.unsupported":
-    "Dieser Dateityp kann hier nicht angehängt werden. Hänge ein PNG-, JPEG-, GIF- oder WebP-Bild oder ein PDF an; Dateien aus dem Arbeitsbereich verweist du mit @.",
+    "Aus dieser Datei ließ sich kein Text lesen. Hänge sie in einem anderen Format an oder verweise mit @ auf eine Datei im Arbeitsbereich.",
   "codingWorkbench.attach.rejected.model":
-    "Das gewählte Modell nimmt diese Art Datei nicht an. Wähle ein Modell, das Bilder oder PDFs annimmt.",
+    "Das gewählte Modell kann keine Bilder sehen. Wähle ein Modell, das Bilder annimmt, oder beschreibe das Bild in deinem Prompt.",
   "codingWorkbench.attach.rejected.model-changed":
     "Das gewählte Modell nimmt eine hinzugefügte Datei nicht an. Entferne diese Datei oder wähle ein Modell, das sie annimmt, und sende dann erneut.",
   "codingWorkbench.attach.rejected.dimensions":
     "Dieses Bild hat mehr als 8192 × 8192 Pixel. Hänge ein kleineres Bild an.",
   "codingWorkbench.attach.rejected.too-large":
-    "Die Datei ist größer als 512 KiB und ließ sich nicht verkleinern. Hänge eine kleinere Datei an.",
+    "Die Datei ist zu groß zum Anhängen und ließ sich nicht verkleinern. Hänge eine kleinere Datei an.",
+  "codingWorkbench.attach.rejected.svg":
+    "SVG-Bilder können nicht angehängt werden. Hänge das Bild als PNG- oder JPEG-Bild an.",
+  "codingWorkbench.attach.rejected.text-budget":
+    "Der Text dieser Dateien ergibt zusammen mehr als 192 KiB für einen Prompt. Entferne eine Datei oder sende sie mit dem nächsten Prompt.",
+  "codingWorkbench.attach.rejected.no-text":
+    "Diese Datei enthält keinen lesbaren Text (etwa ein Scan oder ein Bild). Hänge das Bild als Bild an ein Modell an, das Bilder annimmt.",
+  "codingWorkbench.attach.rejected.protected":
+    "Diese Datei ist passwortgeschützt. Entferne den Schutz und hänge sie erneut an.",
   "codingWorkbench.attach.rejected.run-budget":
     "Die Dateien ergeben zusammen mehr als 1 MiB für diese Aufgabe. Entferne eine Datei oder hänge eine kleinere an.",
   "codingWorkbench.attach.rejected.too-many":

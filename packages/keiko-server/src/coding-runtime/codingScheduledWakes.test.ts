@@ -769,6 +769,46 @@ describe("listing and controlling a task's schedules", () => {
     ).toEqual([]);
   });
 
+  // Review 2026-11-29 (P2): once the wake fired its first schedule the runtime takes the lease
+  // back, so a second schedule that comes due while that run keeps working waits like any other.
+  it("records the wait of a schedule that comes due after the wake run fired its first", async () => {
+    const h = harness();
+    h.retain([
+      { id: "aut_a", dueAt: NOW - 1 },
+      { id: "aut_b", dueAt: NOW + 60_000 },
+    ]);
+    await h.wakes.tick();
+    h.clock.value = NOW + 120_000;
+    const row = (id: string, runCount: number, dueAtMs: number): RetainedSchedule => ({
+      id,
+      status: "active",
+      cadence: "every",
+      runCount,
+      failures: 0,
+      dueAtMs,
+      prompt: PROMPT,
+      consentMode: "supervised-coding",
+    });
+    Object.assign(h.state, {
+      live: TASK,
+      block: "run-active",
+      liveRows: [row("aut_a", 1, NOW + 1_800_000), row("aut_b", 0, NOW + 60_000)],
+    });
+    await h.wakes.tick();
+
+    const listed = h.wakes.list(TASK, "corr-list-second");
+    if (!listed.ok) throw new Error("expected a listing");
+    expect(listed.schedules.map((schedule) => [schedule.id, schedule.wait])).toEqual([
+      ["aut_a", undefined],
+      ["aut_b", "run-active"],
+    ]);
+    expect(
+      lines(h, "coding-runtime.schedule.wake")
+        .filter((line) => line.outcome === "waiting")
+        .map((line) => [line.scheduleDigest, line.wait]),
+    ).toEqual([[scheduleDigest("aut_b"), "run-active"]]);
+  });
+
   it("names the undo hold of a settled wake run, and a run for a wake still running", async () => {
     const h = harness();
     h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);

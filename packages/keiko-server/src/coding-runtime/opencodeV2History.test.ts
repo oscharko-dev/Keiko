@@ -2639,6 +2639,21 @@ describe("OpenCode 2.1.4 background subagent reports (#3897, PR #4064)", () => {
     }
   });
 
+  // Review 2026-11-29: the whole-line header heuristic took a legacy inline wrapper's first report
+  // line for the header; only the runtime's `<background-result>` keeps its body on its own line.
+  it("keeps the first line of a legacy inline subagent report", () => {
+    const legacy = {
+      ...report("ses_child"),
+      description: undefined,
+      text: '<subagent sessionID="ses_child" state="completed">Updated <main>\nAll checks passed.\n</subagent>',
+    };
+    const signals = toolSignals([user, launch("ses_child"), idle("msg_idle1"), legacy]);
+    expect(signals.at(-1)?.presentation?.output).toMatchObject({
+      head: "Updated <main>\nAll checks passed.",
+      lineCount: 2,
+    });
+  });
+
   // Review 2026-11-29: a line break after a `>`, or the closing tag itself, in the description still
   // left header fragments; 2.4.2 keeps the exact description in `message.description`.
   it("ends the header exactly at the description the runtime kept apart", () => {

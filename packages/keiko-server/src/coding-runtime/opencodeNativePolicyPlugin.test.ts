@@ -203,6 +203,22 @@ describe("generated native policy plugin forwarding and precedence (#3897 audit)
     });
   });
 
+  // Parity row C08: the external directory card names the one file the call reads.
+  it("forwards the target of an external directory ask, and only of that ask", async () => {
+    const harness = await pluginHarness();
+    const metadata = { filepath: "/ext/docs/a.md", parentDir: "/ext/docs" };
+    await harness.evaluate({ ...event(["/ext/docs/*"]), action: "external_directory", metadata });
+    await harness.evaluate({ ...event(["/ext/docs/a.md"]), action: "read", metadata });
+    await harness.evaluate({
+      ...event(["/ext/docs/*"]),
+      action: "external_directory",
+      metadata: { filepath: "x".repeat(OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS + 1) },
+    });
+    expect(harness.requests[0]).toMatchObject({ externalTarget: "/ext/docs/a.md" });
+    expect(harness.requests[1]).not.toHaveProperty("externalTarget");
+    expect(harness.requests[2]).not.toHaveProperty("externalTarget");
+  });
+
   it("forwards only the UTF-8 size of the producer's diff of an edit, never the diff", async () => {
     const patch = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+n\u00e9w\n";
     const harness = await pluginHarness();

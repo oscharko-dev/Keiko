@@ -1644,10 +1644,13 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   read to the policy, and the producer's own local `references` (named `external-1`, …). The
   policy decides each read there as an `external-file` action of the run's mode (asked below Full
   access), keeps the workspace's sensitive-path and hard-link refusals, and refuses every write.
-  OpenCode asks `external_directory` and then the tool's own permission from the same call; the
-  person's approval of the directory covers that one call's read, list or search inside it, once,
-  so one read is one card (parity row C08). Every other action of that call is decided on its own,
-  and the decision line names the carried approval (`approvalCarried`). The
+  OpenCode asks `external_directory` and then the tool's own permission from the same call. The
+  directory card names the concrete file or directory the call opens (the permission's
+  `filepath`), and the person's approval covers that call's read or list of exactly that target,
+  once, while it still resolves physically inside the approved directory, so one read is one card
+  (parity row C08). A search names a pattern the card did not show, and every other action, file
+  or link out of the directory is decided on its own. The decision line names the carried approval
+  (`approvalCarried`), a refusal after it too, and carries no request id of its own. The
   Linux mount allowlist names no external root yet, so none is admitted there; repository
   references would leave the machine and stay refused.
 - **Web search runs through the search integration the operator admitted (T15, #3903 AC3,
@@ -2160,7 +2163,12 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   attached file, `{ attached: { name, data } }` with base64 bytes decoding to at most 512 KiB (the
   contract computes the decoded size from the length and padding): the server
   decides its medium from the bytes' own signature, never from the name or a declared type, under
-  the same model gate, bounds and refusals, and names it `attached:<sha256>` in its evidence. Only
+  the same model gate, bounds and refusals, and names it `attached:<sha256>` in its evidence. Any
+  other attached file, and a PDF for a model without document input, arrives as its text (owner
+  decision 2026-11-29, read in the browser or by `POST /api/desktop/attachments/text`) and is
+  admitted like a workspace text file: valid UTF-8 without NUL bytes, at most 64 KiB, inside the
+  prompt's 192 KiB text budget (`CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES`,
+  `CODING_WORKBENCH_PROMPT_TEXT_MAX_BYTES`), `reference-not-media` otherwise. Only
   start, retry and follow-up read a body of up to 2 MiB to carry them; every other control route
   keeps its 64 KiB bound; the shared bounded reader refuses a larger body the moment it crosses the
   bound. The composer's files belong to the draft: leaving the task discards them, an accepted

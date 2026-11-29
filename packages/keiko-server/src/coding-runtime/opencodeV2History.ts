@@ -1188,8 +1188,10 @@ function attachmentName(name: unknown): string | undefined {
 // 2.4.2 writes the model's description verbatim into the opening tag and the body on the next line
 // (`subagent-completion.ts`), so a `>` or a quote in the description belongs to the header: the
 // header is the whole first line. A wrapper on one line ends at its first `>`.
+// Only the runtime's own `<background-result>` puts its body on a line of its own; a legacy inline
+// `<subagent>` wrapper keeps its first report line on the tag's line and takes the wrapper path.
 const SUBAGENT_REPORT_HEADER_LINE =
-  /^\s*(<(background-result|subagent)\b[^\n]*>)\n([\s\S]*?)\n?<\/\2>\s*$/u;
+  /^\s*(<background-result\b[^\n]*>)\n([\s\S]*?)\n?<\/background-result>\s*$/u;
 const SUBAGENT_REPORT_WRAPPER =
   /^\s*<(background-result|subagent)\b[^>]*>\n?([\s\S]*?)\n?<\/\1>\s*$/u;
 
@@ -1216,9 +1218,8 @@ function subagentReportBody(text: string, description?: unknown): string {
 function headerLineBody(text: string): string | undefined {
   const lines = SUBAGENT_REPORT_HEADER_LINE.exec(text);
   const header = lines?.[1];
-  const tag = lines?.[2];
-  if (header === undefined || tag === undefined || header.includes(`</${tag}>`)) return undefined;
-  return lines?.[3];
+  if (header === undefined || header.includes(BACKGROUND_RESULT_CLOSE)) return undefined;
+  return lines?.[2];
 }
 
 function wrappedBody(text: string): string {

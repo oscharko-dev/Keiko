@@ -928,6 +928,10 @@ export const EN_MESSAGES = {
     '"{name}" won\'t be sent — only the first {max} documents are included.',
   "attachment.notice.nonTextDocument":
     "Couldn't extract text from \"{name}\" — your message will be sent without document text and the model won't receive the file itself.",
+  "attachment.notice.noTextLayer":
+    '"{name}" holds no readable text (a scan or a picture, for example) — your message will be sent without it. Attach the picture as an image to a model that takes images.',
+  "attachment.notice.protectedDocument":
+    '"{name}" is password-protected — your message will be sent without it. Remove the protection and attach it again.',
   "attachment.notice.imageUndeliverable":
     '"{name}" won\'t be sent — the model does not receive image attachments in this conversation. Describe what matters about it in your message instead.',
   "settings.models.retrievalEmbeddingUnavailable":

@@ -10,15 +10,23 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.attach.preparing":
     "Your files are still being prepared. Send again in a moment.",
   "codingWorkbench.attach.rejected.unsupported":
-    "This file type cannot be attached here. Attach a PNG, JPEG, GIF or WebP image, or a PDF; reference workspace files with @.",
+    "No text could be read from this file. Attach it in another format, or reference a workspace file with @.",
   "codingWorkbench.attach.rejected.model":
-    "The selected model does not accept this kind of file. Choose a model that takes images or PDFs.",
+    "The selected model cannot see images. Choose a model that takes images, or describe the picture in your prompt.",
   "codingWorkbench.attach.rejected.model-changed":
     "The selected model does not accept a file you added. Remove that file, or choose a model that takes it, then send again.",
   "codingWorkbench.attach.rejected.dimensions":
     "This picture has more than 8192 × 8192 pixels. Attach a smaller picture.",
   "codingWorkbench.attach.rejected.too-large":
-    "This file is larger than 512 KiB and could not be made smaller. Attach a smaller file.",
+    "This file is too large to attach and could not be made smaller. Attach a smaller file.",
+  "codingWorkbench.attach.rejected.svg":
+    "SVG pictures cannot be attached. Attach the picture as a PNG or JPEG image.",
+  "codingWorkbench.attach.rejected.text-budget":
+    "The text of these files adds up to more than 192 KiB for one prompt. Remove a file, or send it with the next prompt.",
+  "codingWorkbench.attach.rejected.no-text":
+    "This file holds no readable text (a scan or a picture, for example). Attach the picture as an image to a model that takes images.",
+  "codingWorkbench.attach.rejected.protected":
+    "This file is password-protected. Remove the protection and attach it again.",
   "codingWorkbench.attach.rejected.run-budget":
     "These files add up to more than 1 MiB for this task. Remove a file or attach a smaller one.",
   "codingWorkbench.attach.rejected.too-many":

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
 
@@ -620,10 +620,20 @@ describe("listLiveSchedules (C09: a run that holds its task's session)", () => {
     const f = fixture();
     const path = f.source([schedule("aut_1")]);
     const writer = new DatabaseSync(path);
+    // A positive busy timeout also ends in `locked`, only after blocking the server for it: the
+    // read must set none, before any statement can wait on the lock.
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec");
     try {
       writer.exec("BEGIN EXCLUSIVE");
+      exec.mockClear();
       expect(() => listLiveSchedules(path, SESSION_ID)).toThrow(/locked/u);
+      const timeouts = exec.mock.calls
+        .map(([sql]) => /^PRAGMA busy_timeout = (\d+)$/u.exec(sql)?.[1])
+        .filter((value) => value !== undefined);
+      expect(timeouts).toEqual(["0"]);
+      expect(exec.mock.calls[0]?.[0]).toMatch(/^PRAGMA busy_timeout/u);
     } finally {
+      exec.mockRestore();
       writer.exec("ROLLBACK");
       writer.close();
     }

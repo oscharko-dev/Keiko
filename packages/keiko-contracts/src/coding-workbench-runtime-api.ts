@@ -195,6 +195,14 @@ export function isCodingWorkbenchPromptAttachedFile(
 /** One attached file's bound, before base64: the runtime's own bound for one image or PDF. */
 export const CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES = 512 * 1024;
 /**
+ * One attached file sent as its text (any file that is not an image or a PDF the model reads), in
+ * UTF-8 bytes: the bound of one `@` workspace text file. What one prompt's text files add up to is
+ * three of them.
+ */
+export const CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES = 64 * 1024;
+export const CODING_WORKBENCH_PROMPT_TEXT_MAX_BYTES =
+  3 * CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES;
+/**
  * What all the files a run's prompts attach may add up to. Every attachment stays in the session's
  * history and the Workbench reads that history back whole, so the sum is bounded; the browser checks
  * it before sending, the server decides.

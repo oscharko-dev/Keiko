@@ -8,18 +8,7 @@ import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { WorkbenchAttachments } from "./useCodingWorkbenchAttachments";
 
 // The Workbench reuses the chat's attachment parts (the button, the drop zone and the chip strip),
-// so a file is added the same way in both composers; only what it accepts is the Workbench's own.
-const WORKBENCH_ACCEPT = "image/png,image/jpeg,image/gif,image/webp,application/pdf";
-
-function acceptFor(model: ModelCapability | undefined): string {
-  return WORKBENCH_ACCEPT.split(",")
-    .filter((type) =>
-      type === "application/pdf"
-        ? model?.supportsDocumentInput === true
-        : model?.supportsImageInput === true,
-    )
-    .join(",");
-}
+// so a file is added the same way in both composers, and both take every file (2026-11-29).
 
 /** The drop target, the chips of the added files and why the last file was not added. */
 export function WorkbenchAttachmentIntake({
@@ -50,5 +39,5 @@ export function WorkbenchAttachButton({
   readonly model: ModelCapability | undefined;
 }): ReactNode {
   if (!attachments.enabled) return null;
-  return <AttachButton model={model} accept={acceptFor(model)} onFiles={attachments.add} />;
+  return <AttachButton model={model} onFiles={attachments.add} />;
 }

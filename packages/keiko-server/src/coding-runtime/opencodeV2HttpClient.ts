@@ -10,6 +10,7 @@ import {
   isCodingWorkbenchBuiltInAgent,
   isCodingWorkbenchCommandName,
   CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES,
+  CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES,
   isCodingWorkbenchMentionName,
   isCodingWorkbenchPromptDelivery,
   parseCodingWorkbenchPromptMentions,
@@ -35,7 +36,7 @@ const MAX_JSON_BYTES = OPENCODE_HISTORY_RESPONSE_MAX_BYTES;
  */
 export const OPENCODE_PROMPT_TEXT_MAX_BYTES = 65_536;
 /** One referenced file's ceiling, in the file's own bytes. */
-export const OPENCODE_PROMPT_FILE_MAX_BYTES = 64 * 1024;
+export const OPENCODE_PROMPT_FILE_MAX_BYTES = CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES;
 /**
  * One image or PDF attachment (#3906 AC1). Larger than a text file because a screenshot is; the
  * run's attachment budget still bounds what all of them add up to.

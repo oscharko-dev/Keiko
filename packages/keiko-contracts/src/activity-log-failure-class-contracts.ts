@@ -358,6 +358,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "attachment-text-extraction",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["desktop.attachment.text"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["desktop.attachment.text"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["desktop.attachment.text"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["desktop.attachment.text"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "markdown-skill-library",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

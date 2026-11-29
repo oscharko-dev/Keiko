@@ -4,7 +4,18 @@
 // 256 KiB aggregate cap, max 16 entries, basename-only display names. These tests pin the
 // byte-budget math and the truncation marker so a one-line mutation to either is caught.
 
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const readTextMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return { ...actual, readAttachmentText: readTextMock };
+});
+
+beforeEach(() => {
+  readTextMock.mockReset();
+  readTextMock.mockResolvedValue({ outcome: "unsupported-format" });
+});
 import {
   DOCUMENT_TRUNCATION_MARKER,
   MAX_AGGREGATE_DOCUMENT_BYTES,
@@ -243,7 +254,7 @@ describe("extractDocumentContext — aggregate budget", () => {
     expect(failures.join(" ")).toContain("first 16 documents");
   });
 
-  it("stays silent for genuinely empty files but discloses binary (PDF) text skips", async () => {
+  it("stays silent for genuinely empty files but discloses a document no text came from", async () => {
     const { entries, failures } = await extractDocumentContext(
       [
         makeDoc({ id: "empty", name: "empty.txt", text: "" }),
@@ -259,6 +270,66 @@ describe("extractDocumentContext — aggregate budget", () => {
     expect(failures[0]).toContain('"spec.pdf"');
     expect(failures[0]).toContain("without document text");
     expect(failures[0]).not.toContain("/Users/");
+  });
+});
+
+// Owner decision 2026-11-29: every format is accepted. A document the browser cannot read is read
+// by Keiko's attachment reader, so its text reaches every model, whether or not it reads files.
+describe("extractDocumentContext — documents read by Keiko's attachment reader", () => {
+  const pdf = (name = "spec.pdf"): PendingDocument => ({
+    ...makeDoc({ id: "pdf", name, text: "%PDF-1.7" }),
+    mimeType: "application/pdf",
+  });
+
+  it("puts a PDF's text into the context, sent once to the reader", async () => {
+    readTextMock.mockResolvedValue({ outcome: "extracted", format: "pdf", text: "Revenue 42" });
+    const { entries, failures } = await extractDocumentContext([pdf()], t);
+    expect(failures).toEqual([]);
+    expect(entries).toEqual([
+      expect.objectContaining({ displayName: "spec.pdf", text: "Revenue 42", truncated: false }),
+    ]);
+    expect(readTextMock).toHaveBeenCalledTimes(1);
+    expect(readTextMock.mock.calls[0]?.[0]).toMatchObject({
+      name: "spec.pdf",
+      mimeType: "application/pdf",
+      contentBase64: btoa("%PDF-1.7"),
+    });
+  });
+
+  it("marks a text the reader already cut as truncated", async () => {
+    readTextMock.mockResolvedValue({ outcome: "extracted", text: "head", truncated: true });
+    const { entries } = await extractDocumentContext([pdf()], t);
+    expect(entries[0]).toMatchObject({
+      text: "head",
+      truncated: true,
+      truncationMarker: DOCUMENT_TRUNCATION_MARKER,
+    });
+  });
+
+  it.each([
+    ["no-text-layer", "holds no readable text"],
+    ["empty", "holds no readable text"],
+    ["encrypted", "password-protected"],
+    ["malformed", "without document text"],
+    ["unsupported-format", "without document text"],
+  ])("names why no text came from a %s document", async (outcome, notice) => {
+    readTextMock.mockResolvedValue({ outcome });
+    const { entries, failures } = await extractDocumentContext([pdf("/Users/secret/a.pdf")], t);
+    expect(entries).toEqual([]);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toContain('"a.pdf"');
+    expect(failures[0]).toContain(notice);
+    expect(failures[0]).not.toContain("/Users/");
+  });
+
+  it("drops a document whose reading failed, naming it, and keeps the others", async () => {
+    readTextMock.mockRejectedValue(new Error("network down"));
+    const { entries, failures } = await extractDocumentContext(
+      [pdf(), makeDoc({ id: "t", name: "notes.txt", text: "kept" })],
+      t,
+    );
+    expect(entries.map((entry) => entry.displayName)).toEqual(["notes.txt"]);
+    expect(failures[0]).toContain('"spec.pdf"');
   });
 });
 

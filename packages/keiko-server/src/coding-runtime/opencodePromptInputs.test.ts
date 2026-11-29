@@ -567,6 +567,7 @@ describe("attached images and PDFs", () => {
   const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("jfif body")]);
   const PDF = Buffer.from("%PDF-1.4\nsynthetic document\n%%EOF\n", "latin1");
   const BOTH = { image: true, pdf: true } as const;
+  const NONE = { image: false, pdf: false } as const;
   const attached = (name: string, bytes: Buffer): { attached: { name: string; data: string } } => ({
     attached: { name, data: bytes.toString("base64") },
   });
@@ -600,9 +601,47 @@ describe("attached images and PDFs", () => {
       ok: true,
       files: [{ uri: `data:image/jpeg;base64,${JPEG.toString("base64")}` }],
     });
-    expect(resolveAttached([attached("notes.png", Buffer.from("plain text"))])).toEqual({
+    // Owner decision 2026-11-29: a file that is no image or PDF goes as its text, whatever its
+    // name says, and only when it is text.
+    const asText = resolveAttached([attached("notes.png", Buffer.from("plain text"))]);
+    expect(asText).toMatchObject({ ok: true, files: [{ name: "notes.png" }] });
+    expect(asText.ok && asText.files[0]?.uri.startsWith("data:text/plain")).toBe(true);
+    expect(resolveAttached([attached("blob.png", Buffer.from([0xff, 0xfe, 0x00]))])).toEqual({
       ok: false,
       reason: "reference-not-media",
+    });
+  });
+
+  // Owner decision 2026-11-29: every format is accepted. Any other file arrives as its text (read
+  // in the browser or by Keiko's attachment reader) and is admitted like a workspace text file.
+  it("admits an attached text file like a workspace text file, and refuses what is not text", () => {
+    const text = Buffer.from("Revenue 42\n");
+    expect(resolveAttached([attached("report.pdf.txt", text)], NONE)).toMatchObject({
+      ok: true,
+      files: [{ name: "report.pdf.txt" }],
+      bytes: text.length,
+    });
+    for (const bytes of [Buffer.alloc(0), Buffer.from("a\u0000b"), Buffer.from([0xc3, 0x28])]) {
+      expect(resolveAttached([attached("x.txt", bytes)], NONE)).toEqual({
+        ok: false,
+        reason: "reference-not-media",
+      });
+    }
+  });
+
+  it("bounds an attached text file at one text file's ceiling and a prompt's text budget", () => {
+    const exact = Buffer.alloc(OPENCODE_PROMPT_FILE_MAX_BYTES, "a");
+    expect(resolveAttached([attached("exact.txt", exact)], NONE)).toMatchObject({ ok: true });
+    expect(
+      resolveAttached([attached("over.txt", Buffer.concat([exact, Buffer.from("a")]))], NONE),
+    ).toEqual({ ok: false, reason: "reference-too-large" });
+    const parts = ["a", "b", "c", "d"].map((fill) =>
+      attached(`${fill}.txt`, Buffer.alloc(OPENCODE_PROMPT_FILE_MAX_BYTES, fill)),
+    );
+    expect(resolveAttached(parts.slice(0, 3), NONE)).toMatchObject({ ok: true });
+    expect(resolveAttached(parts, NONE)).toEqual({
+      ok: false,
+      reason: "references-prompt-budget",
     });
   });
 

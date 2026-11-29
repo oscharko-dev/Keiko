@@ -11,6 +11,9 @@
 
 import type { ConversationDocumentContextWire } from "@/lib/types";
 import type { I18nTranslate } from "@/lib/i18n";
+import { clientErrorEvidence } from "@/lib/client-error-evidence";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { readAttachmentTextOf, type AttachmentTextFailure } from "../composer/attachmentText";
 
 // Mirror the server constants EXACTLY. A divergence here would let the client ship context the
 // server silently drops (or vice versa), so these are intentionally duplicated, not approximated.
@@ -19,9 +22,9 @@ export const MAX_AGGREGATE_DOCUMENT_BYTES = 262_144; // across all entries, UTF-
 export const MAX_DOCUMENT_CONTEXT_ENTRIES = 16;
 export const DOCUMENT_TRUNCATION_MARKER = "\n…[truncated]";
 
-// Only text-decodable formats are extracted client-side. Binary documents (PDF) flow through the
-// metadata-only attachments path — running file.text() on a PDF would yield garbage, so we skip
-// them rather than ship corrupt context. Mirrors the document MIME allowlist in AttachmentStrip.
+// Only text-decodable formats are read client-side; running file.text() on a PDF would yield
+// garbage. Every other document is read by Keiko's attachment reader on the local server (owner
+// decision 2026-11-29: every format is accepted), so its text reaches the model too.
 const TEXT_EXTRACTABLE_PREFIXES = ["text/"] as const;
 const TEXT_EXTRACTABLE_EXACT = new Set([
   "application/json",
@@ -49,14 +52,14 @@ export interface DocumentExtractionResult {
 
 const encoder = new TextEncoder();
 
-function utf8ByteLength(text: string): number {
+export function utf8ByteLength(text: string): number {
   return encoder.encode(text).length;
 }
 
 // Returns the longest prefix of `text` whose UTF-8 byte length is <= budget, never splitting a
 // Unicode code point. Iterating code points (the string iterator yields whole code points, not
 // UTF-16 units) guarantees we stop on a character boundary so the result re-encodes cleanly.
-function truncateToUtf8Budget(text: string, budget: number): string {
+export function truncateToUtf8Budget(text: string, budget: number): string {
   if (budget <= 0) return "";
   if (utf8ByteLength(text) <= budget) return text;
   let used = 0;
@@ -110,8 +113,15 @@ function countSkipMessage(displayName: string, t: I18nTranslate): string {
 
 // 0.3.0 release audit — the old wording ("it will be sent without document text") read as if the
 // file itself still travelled. It does not: the send wire carries a metadata descriptor only, so a
-// binary document contributes nothing at all to the prompt. Say that.
-function nonTextDocumentMessage(displayName: string, t: I18nTranslate): string {
+// document no text came from contributes nothing at all to the prompt. Say that, and say why.
+function unreadDocumentMessage(
+  displayName: string,
+  reason: AttachmentTextFailure,
+  t: I18nTranslate,
+): string {
+  if (reason === "no-text") return t("attachment.notice.noTextLayer", { name: displayName });
+  if (reason === "protected")
+    return t("attachment.notice.protectedDocument", { name: displayName });
   return t("attachment.notice.nonTextDocument", { name: displayName });
 }
 
@@ -153,13 +163,15 @@ interface ExtractionState {
 
 function buildEntry(
   doc: PendingDocument,
-  text: string,
+  read: DocumentText,
   perEntryBudget: number,
 ): {
   readonly entry: ConversationDocumentContextWire;
   readonly consumed: number;
 } {
-  const truncated = utf8ByteLength(text) > perEntryBudget;
+  const { text } = read;
+  // The reader's own cut counts too: its text fits the budget but is not the whole document.
+  const truncated = utf8ByteLength(text) > perEntryBudget || read.truncated;
   const boundedText = truncated ? truncateToUtf8Budget(text, perEntryBudget) : text;
   const extractedBytes = utf8ByteLength(boundedText);
   const markerBytes = truncated ? utf8ByteLength(DOCUMENT_TRUNCATION_MARKER) : 0;
@@ -176,16 +188,21 @@ function buildEntry(
   return { entry, consumed: extractedBytes + markerBytes };
 }
 
-async function readDocumentInto(
-  state: ExtractionState,
+interface DocumentText {
+  readonly text: string;
+  /** The reader already cut the text; a browser-read prefix leaves this to the budget check. */
+  readonly truncated: boolean;
+}
+
+/** A text file's budgeted prefix from the browser, any other document's text from the server. */
+async function documentText(
   doc: PendingDocument,
   t: I18nTranslate,
-): Promise<string | undefined> {
-  // Audit C075 — every complete drop must surface a message; only genuinely empty files stay
-  // silent (nothing was lost). The returned failure flows into the same setError pipeline as
-  // read failures (useChatSession.buildDocumentContext).
-  if (state.remainingAggregate <= 0) return budgetSkipMessage(basename(doc.name), t);
-  let raw: string;
+): Promise<DocumentText | string> {
+  if (!isTextExtractableMime(doc.mimeType)) {
+    const read = await readAttachmentTextOf(doc.file, doc.mimeType);
+    return read.ok ? read : unreadDocumentMessage(basename(doc.name), read.reason, t);
+  }
   try {
     // GEN-PERF-CHAT-013 — read only the budgeted prefix instead of the whole file. The per-entry
     // budget never exceeds MAX_DOCUMENT_CONTEXT_TEXT_BYTES, so slicing that many bytes plus a small
@@ -195,26 +212,59 @@ async function readDocumentInto(
     // ~64 KiB per document regardless of the underlying file size.
     const prefixBudget =
       MAX_DOCUMENT_CONTEXT_TEXT_BYTES + utf8ByteLength(DOCUMENT_TRUNCATION_MARKER) + 4;
-    raw = await doc.file.slice(0, prefixBudget).text();
-  } catch {
-    // Never throw — surface a fixed, path-safe failure so the send proceeds without this doc.
+    return { text: await doc.file.slice(0, prefixBudget).text(), truncated: false };
+  } catch (error) {
+    // Never throw — surface a fixed, path-safe failure so the send proceeds without this doc. The
+    // diagnostic is body-free: the error's class, never the file's name or content.
+    reportClientDiagnostic("Document text could not be read in the browser.", {
+      kind: "other",
+      errorEvidence: clientErrorEvidence(error),
+    });
     return failureMessage(basename(doc.name), t);
   }
+}
+
+async function readDocumentInto(
+  state: ExtractionState,
+  doc: PendingDocument,
+  t: I18nTranslate,
+): Promise<string | undefined> {
+  // Audit C075 — every complete drop must surface a message; only genuinely empty files stay
+  // silent (nothing was lost). The returned failure flows into the same setError pipeline as
+  // read failures (useChatSession.buildDocumentContext).
+  if (state.remainingAggregate <= 0) return budgetSkipMessage(basename(doc.name), t);
+  const read = await documentText(doc, t);
+  if (typeof read === "string") return read;
   // The per-entry budget is the smaller of the fixed cap and what the aggregate has left, minus
   // the marker cost so a truncated entry's text + marker still fits the remaining aggregate.
   const aggregateRoom = state.remainingAggregate - utf8ByteLength(DOCUMENT_TRUNCATION_MARKER);
   const perEntryBudget = Math.min(MAX_DOCUMENT_CONTEXT_TEXT_BYTES, Math.max(aggregateRoom, 0));
   if (perEntryBudget <= 0) return budgetSkipMessage(basename(doc.name), t);
-  const { entry, consumed } = buildEntry(doc, raw, perEntryBudget);
+  const { entry, consumed } = buildEntry(doc, read, perEntryBudget);
   if (entry.text.length === 0) {
-    return raw.length === 0 ? undefined : budgetSkipMessage(basename(doc.name), t);
+    return read.text.length === 0 ? undefined : budgetSkipMessage(basename(doc.name), t);
   }
   state.entries.push(entry);
   state.remainingAggregate -= consumed;
   return undefined;
 }
 
-// Extracts text from the text-decodable documents in array order, enforcing per-entry and
+/** One document after the other, so earlier documents win the aggregate budget. */
+async function readEachInto(
+  state: ExtractionState,
+  documents: readonly PendingDocument[],
+  index: number,
+  failures: string[],
+  t: I18nTranslate,
+): Promise<void> {
+  const doc = documents[index];
+  if (doc === undefined) return;
+  const failure = await readDocumentInto(state, doc, t);
+  if (failure !== undefined) failures.push(failure);
+  await readEachInto(state, documents, index + 1, failures, t);
+}
+
+// Extracts text from the documents in array order, enforcing per-entry and
 // aggregate UTF-8 byte budgets and a 16-entry cap. Deterministic: earlier documents win the
 // aggregate budget; later ones are truncated or dropped. Never throws.
 export async function extractDocumentContext(
@@ -222,24 +272,11 @@ export async function extractDocumentContext(
   t: I18nTranslate,
 ): Promise<DocumentExtractionResult> {
   const failures: string[] = [];
-  const extractable: PendingDocument[] = [];
-  for (const doc of documents) {
-    if (isTextExtractableMime(doc.mimeType)) {
-      extractable.push(doc);
-    } else {
-      failures.push(nonTextDocumentMessage(basename(doc.name), t));
-    }
-  }
-  const included = extractable.slice(0, MAX_DOCUMENT_CONTEXT_ENTRIES);
+  const included = documents.slice(0, MAX_DOCUMENT_CONTEXT_ENTRIES);
   const state: ExtractionState = { entries: [], remainingAggregate: MAX_AGGREGATE_DOCUMENT_BYTES };
-  for (const doc of included) {
-    const failure = await readDocumentInto(state, doc, t);
-    if (failure !== undefined) failures.push(failure);
-  }
-  // Audit C075 — documents beyond the 16-entry cap were sliced away without any hint. Binary
-  // documents (PDF) are reported above because metadata-only attachment routing still needs
-  // user-visible disclosure that no document text was extracted.
-  for (const doc of extractable.slice(MAX_DOCUMENT_CONTEXT_ENTRIES)) {
+  await readEachInto(state, included, 0, failures, t);
+  // Audit C075 — documents beyond the 16-entry cap were sliced away without any hint.
+  for (const doc of documents.slice(MAX_DOCUMENT_CONTEXT_ENTRIES)) {
     failures.push(countSkipMessage(basename(doc.name), t));
   }
   return { entries: state.entries, failures };

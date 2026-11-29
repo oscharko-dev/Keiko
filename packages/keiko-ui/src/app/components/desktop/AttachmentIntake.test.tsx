@@ -23,12 +23,7 @@ import {
   type AttachmentRejectionReason,
   type PendingAttachment,
 } from "./hooks/useChatSession";
-import {
-  AttachButton,
-  AttachRejectionAlert,
-  buildAcceptString,
-  rejectionMessage,
-} from "./AttachmentStrip";
+import { AttachButton, AttachRejectionAlert, rejectionMessage } from "./AttachmentStrip";
 import * as api from "@/lib/api";
 import type { Chat, ModelCapability } from "@/lib/types";
 
@@ -186,15 +181,19 @@ describe("AC #1 — text-only model blocks image upload", () => {
     expect(screen.getByText("photo.png")).toBeInTheDocument();
   });
 
-  it("hides the attachment picker when the selected model supports no attachments", () => {
+  // Owner decision 2026-11-29: every format is accepted; a document reaches a text-only model as
+  // its text, so the picker stays and offers every file.
+  it("offers every file even when the selected model takes neither images nor PDFs", () => {
     const session = makeSession({
       models: [makeModelCapability({ supportsImageInput: false, supportsDocumentInput: false })],
     });
 
     renderWindow(session);
 
-    expect(screen.queryByRole("button", { name: "Attach file" })).not.toBeInTheDocument();
-    expect(document.querySelector('input[type="file"]')).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Attach file" })).toBeEnabled();
+    const input = document.querySelector('input[type="file"]');
+    expect(input).toBeInTheDocument();
+    expect(input).not.toHaveAttribute("accept");
   });
 
   it("attach button is NOT aria-disabled when model supports images", () => {
@@ -260,10 +259,10 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
 
   it("AttachRejectionAlert renders role='alert' with the rejection message (AC #2)", () => {
     // Test the alert component directly — it is the sole source of rejection announcements.
-    render(<AttachRejectionAlert reason="unsupported-type" mimeType="application/octet-stream" />);
+    render(<AttachRejectionAlert reason="unsupported-type" mimeType="image/svg+xml" />);
     const alert = screen.getByRole("alert");
-    expect(alert.textContent).toContain("Unsupported file type");
-    expect(alert.textContent).toContain("application/octet-stream");
+    expect(alert.textContent).toContain("cannot be attached");
+    expect(alert.textContent).toContain("image/svg+xml");
   });
 });
 
@@ -589,10 +588,17 @@ describe("Accessibility", () => {
     expect(dropZone).toHaveAttribute("data-active", "false");
   });
 
-  it("drop zone is not rendered at all when the model has no attachment support (F040 C207)", () => {
+  it("drop zone is rendered for a text-only model too: its documents go as text (2026-11-29)", () => {
     const session = makeSession({
       models: [makeModelCapability({ supportsImageInput: false, supportsDocumentInput: false })],
     });
+    renderWindow(session);
+
+    expect(document.querySelector(".attach-drop-zone")).not.toBeNull();
+  });
+
+  it("drop zone is not rendered before a model is selected", () => {
+    const session = makeSession({ models: [] });
     renderWindow(session);
 
     expect(document.querySelector(".attach-drop-zone")).toBeNull();
@@ -618,6 +624,8 @@ describe("Accessibility", () => {
         onFiles={onFiles}
       />,
     );
+    expect(screen.getByRole("button", { name: "Attach file" })).toBeEnabled();
+    rerender(<AttachButton model={undefined} onFiles={onFiles} />);
     expect(screen.queryByRole("button", { name: "Attach file" })).not.toBeInTheDocument();
     expect(document.querySelector('input[type="file"]')).not.toBeInTheDocument();
     expect(onFiles).not.toHaveBeenCalled();
@@ -666,29 +674,6 @@ describe("rejectionMessage", () => {
   it("empty reason mentions empty file", () => {
     const msg = rejectionMessage("empty");
     expect(msg).toMatch(/empty/i);
-  });
-});
-
-describe("buildAcceptString", () => {
-  it("returns empty string when model is undefined", () => {
-    expect(buildAcceptString(undefined)).toBe("");
-  });
-
-  it("returns 'image/*' when only image supported", () => {
-    const m = makeModelCapability({ supportsImageInput: true, supportsDocumentInput: false });
-    expect(buildAcceptString(m)).toBe("image/*");
-  });
-
-  it("returns document extensions when only document supported", () => {
-    const m = makeModelCapability({ supportsImageInput: false, supportsDocumentInput: true });
-    expect(buildAcceptString(m)).toContain(".pdf");
-  });
-
-  it("returns both when both supported", () => {
-    const m = makeModelCapability({ supportsImageInput: true, supportsDocumentInput: true });
-    const result = buildAcceptString(m);
-    expect(result).toContain("image/*");
-    expect(result).toContain(".pdf");
   });
 });
 

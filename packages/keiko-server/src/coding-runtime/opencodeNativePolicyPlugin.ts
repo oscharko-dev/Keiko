@@ -190,10 +190,7 @@ function pluginConstantsSource(programReviewed: boolean): readonly string[] {
     ...modeFlagsSource(),
     ...patchBytesSource(),
     ...managementSource(),
-    "function searchPath(event) {",
-    '  const path = event.metadata && typeof event.metadata === "object" ? event.metadata.path : undefined;',
-    '  return typeof path === "string" && path.length > 0 && path.length <= MAX_RESOURCE_CHARS ? path : undefined;',
-    "}",
+    ...metadataPathSource(),
     "function boundedResources(resources) {",
     "  if (resources === undefined || resources === null) return [];",
     "  if (!Array.isArray(resources) || resources.length > MAX_RESOURCES) return null;",
@@ -218,6 +215,22 @@ function pluginConstantsSource(programReviewed: boolean): readonly string[] {
     "function source(value) {",
     '  if (!value || typeof value !== "object" || value.type !== "tool") return null;',
     '  return { type: "tool", messageID: String(value.messageID ?? ""), id: String(value.id ?? "") };',
+    "}",
+  ];
+}
+
+/** The paths a permission's metadata names, bounded like every resource. */
+function metadataPathSource(): readonly string[] {
+  return [
+    "function searchPath(event) {",
+    '  const path = event.metadata && typeof event.metadata === "object" ? event.metadata.path : undefined;',
+    '  return typeof path === "string" && path.length > 0 && path.length <= MAX_RESOURCE_CHARS ? path : undefined;',
+    "}",
+    "// The one target an external directory ask is raised for: the card names it (parity row C08).",
+    "function externalTarget(event) {",
+    '  if (String(event.action) !== "external_directory") return undefined;',
+    '  const path = event.metadata && typeof event.metadata === "object" ? event.metadata.filepath : undefined;',
+    '  return typeof path === "string" && path.length > 0 && path.length <= MAX_RESOURCE_CHARS ? path : undefined;',
     "}",
   ];
 }
@@ -296,7 +309,7 @@ function policyEvaluationSource(): readonly string[] {
     "  const resources = boundedResources(event.resources);",
     '  if (resources === null) return { effect: "deny", message: OVERSIZED_MESSAGE };',
     "  try {",
-    '    const body = JSON.stringify({ action: ACTION, runId, sessionID: event.sessionID, agent: typeof event.agent === "string" ? event.agent : null, permission: String(event.action), resources, source: source(event.source), searchPath: searchPath(event), patchBytes: patchBytes(event), targetSessionID: event.targetSessionID ?? null, configured: event.effect, mcpInput: mcpInput(event) });',
+    '    const body = JSON.stringify({ action: ACTION, runId, sessionID: event.sessionID, agent: typeof event.agent === "string" ? event.agent : null, permission: String(event.action), resources, source: source(event.source), searchPath: searchPath(event), externalTarget: externalTarget(event), patchBytes: patchBytes(event), targetSessionID: event.targetSessionID ?? null, configured: event.effect, mcpInput: mcpInput(event) });',
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
     '    const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(WAIT_MS), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',

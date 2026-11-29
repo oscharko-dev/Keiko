@@ -3122,12 +3122,10 @@ function ComposerRepositoryPickerInline(props: RepositoryFilePickerPanelProps): 
 }
 
 // Extracted from ComposerCoreImpl (SonarCloud S3776) — whether the attachment drop zone /
-// picker is enabled: only once a model is selected and it supports at least one attachment kind.
+// picker is enabled: once a model is selected. A document reaches every model as its text (owner
+// decision 2026-11-29), so no model capability closes the picker.
 function composerAttachEnabled(selectedModelCapability: ModelCapability | undefined): boolean {
-  return (
-    selectedModelCapability !== undefined &&
-    (selectedModelCapability.supportsImageInput || selectedModelCapability.supportsDocumentInput)
-  );
+  return selectedModelCapability !== undefined;
 }
 
 interface ComposerDictationVisibility {

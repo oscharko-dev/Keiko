@@ -60,9 +60,9 @@ function rejectionMessageFor(
     ((key, values) => {
       switch (key) {
         case "attachment.rejection.textOnly":
-          return "The selected model can't accept this attachment type. Choose a model that supports images or documents.";
+          return "The selected model cannot see images. Choose a model that takes images, or describe the picture in your message.";
         case "attachment.rejection.unsupported":
-          return `Unsupported file type${String(values?.mime ?? "")}. Supported types: images (image/*), PDF, plain text, markdown, JSON, YAML.`;
+          return `This picture cannot be attached${String(values?.mime ?? "")}. SVG pictures are refused; attach it as a PNG or JPEG image. Every other file is accepted.`;
         case "attachment.rejection.oversized":
           return "File is larger than the 8 MiB limit. Choose a smaller file or summarize the content as text.";
         case "attachment.rejection.empty":
@@ -89,16 +89,6 @@ function rejectionMessageFor(
         "The image could not be stored or authorized for delivery. Add it again and retry."
       );
   }
-}
-
-// ─── Derived accept string from model capabilities ─────────────────────────────
-
-export function buildAcceptString(model: ModelCapability | undefined): string {
-  if (model === undefined) return "";
-  const parts: string[] = [];
-  if (model.supportsImageInput) parts.push("image/*");
-  if (model.supportsDocumentInput) parts.push(".pdf,.txt,.md,.csv,.json,.yaml,.yml");
-  return parts.join(",");
 }
 
 // ─── Formatters ────────────────────────────────────────────────────────────────
@@ -290,17 +280,15 @@ export function AttachDropZone({ enabled, onFiles }: AttachDropZoneProps): React
 interface AttachButtonProps {
   readonly model: ModelCapability | undefined;
   readonly onFiles: (files: readonly File[]) => void;
-  /** The picker's file types where a surface takes fewer than the chat (the Workbench: media). */
-  readonly accept?: string | undefined;
 }
 
-export function AttachButton({ model, onFiles, accept: only }: AttachButtonProps): ReactNode {
+// The picker offers every file (owner decision 2026-11-29): a document reaches every model as its
+// text, and an image a model cannot see is refused with the reason when it is added.
+export function AttachButton({ model, onFiles }: AttachButtonProps): ReactNode {
   const t = useTranslate();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const supportsAny =
-    model !== undefined && (model.supportsImageInput || model.supportsDocumentInput);
-  const accept = only ?? buildAcceptString(model);
+  const supportsAny = model !== undefined;
 
   const handleClick = useCallback(() => {
     if (!supportsAny) return;
@@ -325,7 +313,6 @@ export function AttachButton({ model, onFiles, accept: only }: AttachButtonProps
         ref={fileInputRef}
         type="file"
         multiple
-        accept={accept}
         className="sr-only"
         tabIndex={-1}
         aria-hidden="true"

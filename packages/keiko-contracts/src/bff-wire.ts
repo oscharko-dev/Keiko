@@ -1558,25 +1558,47 @@ export const DEFAULT_UI_PORT = 1983;
 // (GEN-DUP-SEMANTIC-013 / GEN-DUP-SEMANTIC-014). Both the keiko-ui composer (useChatSession)
 // and the keiko-server conversation validator had re-declared this policy inline and drifted:
 // the server accepted a 7-literal document superset the client did not. This adopts the
-// SERVER's current superset as canonical so both sides classify identically — a UX fix, not a
-// security loosening (the server behaviour is unchanged). SVG is denied even though it is
-// `image/*` because it is a script-carrying vector.
+// SERVER's current superset as canonical so both sides classify identically. Since the owner
+// decision of 2026-11-29 every non-image file is a document, delivered to a model as its text only;
+// SVG is still denied even though it is `image/*` because it is a script-carrying vector.
 export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024; // 8 MiB, per-attachment ceiling
+/**
+ * The most text one attached file contributes once Keiko has read it (owner decision 2026-11-29:
+ * every format is accepted). It equals one Chat document context entry, so a read file is one entry.
+ */
+export const ATTACHMENT_TEXT_MAX_BYTES = 65_536;
+
+/**
+ * The answer of `POST /api/desktop/attachments/text`: the text of a file the browser cannot read
+ * itself, or the closed reason no text came from it. `truncated` says the text was cut to
+ * `ATTACHMENT_TEXT_MAX_BYTES` or the reader stopped early; the composer shows it, never silently.
+ */
+export interface AttachmentTextResponseWire {
+  readonly outcome:
+    | "extracted"
+    | "oversized"
+    | "unsupported-format"
+    | "no-text-layer"
+    | "malformed"
+    | "encrypted"
+    | "empty"
+    | "timed-out";
+  readonly format?: "docx" | "xlsx" | "pptx" | "pdf" | "html" | "csv" | "text" | undefined;
+  readonly text?: string | undefined;
+  readonly truncated?: boolean | undefined;
+}
+
+/** The request of `POST /api/desktop/attachments/text`: one file's name, type and bytes. */
+export interface AttachmentTextRequestWire {
+  readonly name: string;
+  readonly mimeType: string;
+  readonly contentBase64: string;
+}
+
 // Canonical MIME values are ASCII and travel in bindings plus provider data URLs. 255 bytes is far
 // above the registered values Keiko accepts while bounding attacker-controlled metadata everywhere.
 export const MAX_ATTACHMENT_MIME_BYTES = 255;
 export const ALLOWED_IMAGE_MIME_PREFIXES = ["image/"] as const;
-export const ALLOWED_DOCUMENT_MIME_PREFIXES = ["text/"] as const;
-export const ALLOWED_DOCUMENT_MIME_LITERALS: ReadonlySet<string> = new Set([
-  "application/json",
-  "application/x-yaml",
-  "application/yaml",
-  "application/xml",
-  "application/javascript",
-  "application/typescript",
-  "application/pdf",
-]);
-
 // Keiko intentionally accepts a strict URI-unreserved subset of MIME's wider `token` grammar.
 // Structured suffixes and other reserved characters remain unsupported until product policy
 // explicitly admits them; broadening syntax here would also broaden the image/* allowlist.
@@ -1612,11 +1634,10 @@ export function classifyAttachmentMime(mimeType: string): "image" | "document" |
   // is already refused by the intentionally narrower normalizer above.
   if (normalized === "image/svg") return "unsupported";
   if (normalized.startsWith(ALLOWED_IMAGE_MIME_PREFIXES[0])) return "image";
-  if (normalized.startsWith(ALLOWED_DOCUMENT_MIME_PREFIXES[0])) {
-    return "document";
-  }
-  if (ALLOWED_DOCUMENT_MIME_LITERALS.has(normalized)) return "document";
-  return "unsupported";
+  // Owner decision 2026-11-29: every other file is a document. A document reaches a model as its
+  // text (read in the browser, or by `POST /api/desktop/attachments/text` for any other format), so
+  // its type no longer gates it; a file no reader yields text from is refused by that reader.
+  return "document";
 }
 
 // Issue #148 — wire shape for POST /api/desktop/chat. Authored here (not inside keiko-server)

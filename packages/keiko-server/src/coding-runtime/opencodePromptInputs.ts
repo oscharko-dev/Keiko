@@ -3,6 +3,7 @@ import { isAbsolute, relative, resolve, sep, basename, extname } from "node:path
 
 import {
   CODING_WORKBENCH_PROMPT_RUN_FILES_MAX_BYTES,
+  CODING_WORKBENCH_PROMPT_TEXT_MAX_BYTES,
   CODING_WORKBENCH_RUNTIME_INBOX_PREVIEW_MAX_CHARS,
   isCodingWorkbenchPromptAttachedFile,
   isCodingWorkbenchPromptReferencePath,
@@ -54,7 +55,7 @@ import {
  */
 
 /** What one prompt's references may add up to; one file's ceiling is the client's. */
-export const OPENCODE_PROMPT_FILES_MAX_BYTES = 3 * OPENCODE_PROMPT_FILE_MAX_BYTES;
+export const OPENCODE_PROMPT_FILES_MAX_BYTES = CODING_WORKBENCH_PROMPT_TEXT_MAX_BYTES;
 /**
  * What all the references of one run may add up to. Every attachment stays in the session's history
  * and the Workbench reads that history back whole, so an unbounded sum would let a long session
@@ -324,9 +325,12 @@ function sniffedMedium(bytes: Buffer): PromptMedium | undefined {
 }
 
 /**
- * An image or PDF the human attached from outside the workspace: it reaches the runtime only as an
- * image or PDF the run's model accepts, under the bound of one `@` medium. Its content digest is
- * its identity, so the same picture dropped twice is attached, and charged, once.
+ * A file the human attached from outside the workspace. An image or PDF reaches the runtime only as
+ * an image or PDF the run's model accepts, under the bound of one `@` medium. Any other file arrives
+ * as its text (the browser reads a text file, Keiko's attachment reader every other format, owner
+ * decision 2026-11-29) and is admitted like a workspace text file: valid UTF-8 without NUL bytes,
+ * within one text file's bound and the prompt's text budget. Its content digest is its identity, so
+ * the same file dropped twice is attached, and charged, once.
  */
 function resolveAttachedFile(
   reference: CodingWorkbenchPromptAttachedFile,
@@ -337,14 +341,44 @@ function resolveAttachedFile(
     throw new PromptInputsRefused("reference-too-large");
   }
   const medium = sniffedMedium(bytes);
-  if (medium === undefined) throw new PromptInputsRefused("reference-not-media");
+  if (medium === undefined) return attachedText(reference, bytes);
   if (!media[medium.kind]) throw new PromptInputsRefused("reference-media-unsupported");
+  return attachedResolution(reference, bytes, {
+    uri: openCodeV2PromptFileData(bytes, medium.mime),
+    text: false,
+  });
+}
+
+function attachedText(
+  reference: CodingWorkbenchPromptAttachedFile,
+  bytes: Buffer,
+): ResolvedReference {
+  if (bytes.length > OPENCODE_PROMPT_FILE_MAX_BYTES) {
+    throw new PromptInputsRefused("reference-too-large");
+  }
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new PromptInputsRefused("reference-not-media");
+  }
+  if (text.length === 0 || text.includes("\u0000")) {
+    throw new PromptInputsRefused("reference-not-media");
+  }
+  return attachedResolution(reference, bytes, { uri: openCodeV2PromptFileData(bytes), text: true });
+}
+
+function attachedResolution(
+  reference: CodingWorkbenchPromptAttachedFile,
+  bytes: Buffer,
+  sent: { readonly uri: string; readonly text: boolean },
+): ResolvedReference {
   return {
     real: `attached:${createHash("sha256").update(bytes).digest("hex")}`,
     bytes: bytes.length,
-    text: false,
+    text: sent.text,
     attachment: {
-      uri: openCodeV2PromptFileData(bytes, medium.mime),
+      uri: sent.uri,
       name: stripUnsafeFormatChars(reference.attached.name).trim() || "attachment",
     },
   };

@@ -8,9 +8,11 @@
 //
 // Rule order mirrors the threat model in epic #142:
 //   1. Model existence + chat-kind   — embedding/OCR/unknown models never get a send through.
-//   2. Modality flags                — text-only models reject image AND document attachments.
-//   3. Mime type allowlist           — images must be image/*; documents must be text/* or a
-//                                       small literal set; nothing else reaches the model.
+//   2. Modality flags                — text-only models reject image attachments. A document
+//                                       reaches the model as its extracted text, so every chat
+//                                       model takes it (owner decision 2026-11-29).
+//   3. Mime type                     — images must be image/* (never SVG); a document is any
+//                                       other well-formed type, read as text before the send.
 //   4. Per-attachment size cap       — 8 MiB single-file ceiling.
 //   5. Aggregate document context    — 256 KiB across all extracted-text blocks.
 //
@@ -89,9 +91,8 @@ function checkAttachment(
   if (attachment.kind === "image" && !capability.supportsImageInput) {
     return fail("CONVERSATION_UNSUPPORTED_MODALITY", MSG_UNSUPPORTED_MODALITY);
   }
-  if (attachment.kind === "document" && !capability.supportsDocumentInput) {
-    return fail("CONVERSATION_UNSUPPORTED_MODALITY", MSG_UNSUPPORTED_MODALITY);
-  }
+  // A Chat document reaches the model as its extracted text (`documentContext`), never as a file
+  // part, so any chat model takes it (owner decision 2026-11-29).
   return checkAttachmentSafety(attachment);
 }
 

@@ -4,13 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
 import {
   CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES,
+  CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES,
   CODING_WORKBENCH_PROMPT_REFERENCES_MAX,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 const searchMock = vi.hoisted(() => vi.fn());
+const readTextMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, fetchFilesSearch: searchMock };
+  return { ...actual, fetchFilesSearch: searchMock, readAttachmentText: readTextMock };
 });
 
 import { createRef } from "react";
@@ -101,6 +103,8 @@ async function paste(files: readonly File[]): Promise<void> {
 }
 
 beforeEach(() => {
+  readTextMock.mockReset();
+  readTextMock.mockResolvedValue({ outcome: "unsupported-format" });
   searchMock.mockReset();
   searchMock.mockResolvedValue({ root: "/", query: "", results: [], truncated: false });
   let next = 0;
@@ -164,7 +168,8 @@ describe("attaching images to a Workbench prompt", () => {
     const { taskActions } = renderComposer();
     const button = screen.getByRole("button", { name: "Attach file" });
     const input = button.previousElementSibling as HTMLInputElement;
-    expect(input.accept).toBe("image/png,image/jpeg,image/gif,image/webp");
+    // Owner decision 2026-11-29: the picker offers every file.
+    expect(input.hasAttribute("accept")).toBe(false);
     await act(async () => {
       fireEvent.change(input, { target: { files: [png("diagram.png")] } });
       await Promise.resolve();
@@ -194,22 +199,99 @@ describe("attaching images to a Workbench prompt", () => {
     });
   });
 
-  it("offers nothing to attach to a model without image input, and refuses a paste there", async () => {
+  // Owner decision 2026-11-29: a model without image input still takes files as their text; only
+  // a picture, which it cannot see, is refused, and the notice says so.
+  it("takes a text file for a model without image input, and refuses a pasted picture there", async () => {
     const { taskActions } = renderComposer(TEXT_MODEL);
-    expect(screen.queryByRole("button", { name: "Attach file" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Attach file" })).toBeEnabled();
     await paste([png()]);
-    expect(screen.queryByRole("list", { name: /attach/i })).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("cannot see images");
+    });
+    await paste([new File(["a = 1\n"], "notes.txt", { type: "text/plain" })]);
+    await screen.findByText("notes.txt");
     fireEvent.submit(textbox().closest("form")!);
-    expect(taskActions.onStart).toHaveBeenCalledWith("What does this screenshot show?");
+    expect(taskActions.onStart.mock.calls[0]?.[1]?.references).toEqual([
+      { attached: { name: "notes.txt", data: Buffer.from("a = 1\n").toString("base64") } },
+    ]);
+    expect(readTextMock).not.toHaveBeenCalled();
   });
 
   it("names why a file was not added, and keeps the ones that fit", async () => {
     renderComposer();
-    await paste([png("ok.png"), new File(["x"], "notes.txt", { type: "text/plain" })]);
+    await paste([png("ok.png"), new File([new Uint8Array([0, 1, 2])], "blob.bin")]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("This file type cannot be attached here");
+      expect(screen.getByRole("alert")).toHaveTextContent("No text could be read from this file");
     });
     expect(screen.getByRole("list", { name: /attach/i })).toHaveTextContent("ok.png");
+    expect(readTextMock).toHaveBeenCalledTimes(1);
+  });
+
+  // A PDF goes as itself to a model that reads PDFs, and as its text to one that does not.
+  it.each([
+    [false, "report.pdf.txt"],
+    [true, "report.pdf"],
+  ])("sends a PDF for a model whose PDF input is %s as %s", async (pdf, name) => {
+    readTextMock.mockResolvedValue({ outcome: "extracted", format: "pdf", text: "Revenue 42" });
+    const { taskActions } = renderComposer({ ...IMAGE_MODEL, supportsDocumentInput: pdf });
+    const bytes = new TextEncoder().encode("%PDF-1.7\n");
+    await paste([new File([bytes], "report.pdf", { type: "application/pdf" })]);
+    await screen.findByText(name);
+    fireEvent.submit(textbox().closest("form")!);
+    const data = pdf ? Buffer.from(bytes).toString("base64") : btoa("Revenue 42");
+    expect(taskActions.onStart.mock.calls[0]?.[1]?.references).toEqual([
+      { attached: { name, data } },
+    ]);
+    expect(readTextMock).toHaveBeenCalledTimes(pdf ? 0 : 1);
+  });
+
+  it("refuses an SVG picture under any type the browser names for it", async () => {
+    renderComposer();
+    await paste([new File(["<svg/>"], "logo.svg", { type: "" })]);
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("SVG pictures cannot be attached");
+    });
+    expect(readTextMock).not.toHaveBeenCalled();
+  });
+
+  it("names a password-protected document and a scan without text", async () => {
+    renderComposer();
+    readTextMock.mockResolvedValueOnce({ outcome: "encrypted" });
+    await paste([new File(["x"], "locked.docx", { type: "application/msword" })]);
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("password-protected");
+    });
+    readTextMock.mockResolvedValueOnce({ outcome: "no-text-layer" });
+    await paste([new File(["x"], "scan.pdf", { type: "application/pdf" })]);
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("holds no readable text");
+    });
+    expect(screen.queryByRole("list", { name: /attach/i })).toBeNull();
+  });
+
+  it("cuts a long text to one attached text file's bound and marks the cut", async () => {
+    const { taskActions } = renderComposer();
+    const long = "a".repeat(CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES + 10);
+    await paste([new File([long], "long.log", { type: "text/plain" })]);
+    await screen.findByText("long.log");
+    fireEvent.submit(textbox().closest("form")!);
+    const [reference] = taskActions.onStart.mock.calls[0]?.[1]?.references ?? [];
+    const sent = Buffer.from((reference as { attached: { data: string } }).attached.data, "base64");
+    expect(sent.length).toBeLessThanOrEqual(CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES);
+    expect(sent.toString("utf8").endsWith("\n…[truncated]")).toBe(true);
+  });
+
+  it("refuses text beyond what one prompt's text files may add up to", async () => {
+    renderComposer();
+    const full = "a".repeat(CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES);
+    const files = [1, 2, 3, 4].map(
+      (index) => new File([full], `part-${String(index)}.txt`, { type: "text/plain" }),
+    );
+    await paste(files);
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("more than 192 KiB");
+    });
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
   });
 
   it("refuses an image it cannot draw smaller than one attachment's bound", async () => {
@@ -219,7 +301,7 @@ describe("attaching images to a Workbench prompt", () => {
     // jsdom has no image decoder, so the oversized picture cannot be drawn smaller.
     await paste([png("huge.png", large)]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("larger than 512 KiB");
+      expect(screen.getByRole("alert")).toHaveTextContent("too large to attach");
     });
   });
 

@@ -4383,12 +4383,13 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
     },
   );
 
-  it("asks once for an external read: the call's approved directory covers its read (C08)", async () => {
+  it("asks once for an external read: the card naming the file covers that read only (C08)", async () => {
     const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
     const activityLog = createBufferedServerLogSink();
     const childSessions: Record<string, unknown>[] = [];
     const external = realpathSync(mkdtempSync(join(tmpdir(), "keiko-external-root-")));
-    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+    const admit = vi.fn<NativeAdmit>(() => CHARGED);
+    const fixture = await startBridgeFixture(facadeWith(admit), undefined, {
       mode: "supervised-coding",
       runtimeEvents,
       activityLog,
@@ -4407,6 +4408,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       permission: string,
       resources: readonly string[],
       sessionID = "ses_tool",
+      fields: Readonly<Record<string, unknown>> = {},
     ): Promise<{ readonly body: string }> =>
       fixture.runtime.toolBridge.handle({
         method: "POST",
@@ -4416,6 +4418,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
             nativeAsk(sessionID, permission, { messageID: "msg_1", id: "call_1" }),
           ) as object),
           resources,
+          ...fields,
         }),
       });
     const cards = (): CodingWorkbenchRuntimeEvent[] =>
@@ -4431,10 +4434,16 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
     const effectOf = async (answer: Promise<{ readonly body: string }>): Promise<unknown> =>
       (JSON.parse((await answer).body) as { readonly effect?: unknown }).effect;
     const note = join(external, "note.txt");
-    try {
-      const directory = ask("external_directory", [`${external}/*`]);
-      await approveCard(1);
+    writeFileSync(join(external, "other.txt"), "other\n");
+    const approveDirectory = async (count: number): Promise<void> => {
+      const directory = ask("external_directory", [`${external}/*`], "ses_tool", {
+        externalTarget: note,
+      });
+      await approveCard(count);
       expect(await effectOf(directory)).toBe("allow");
+    };
+    try {
+      await approveDirectory(1);
       // A refusal still wins inside the approved directory, and uses no approval.
       expect(await effectOf(ask("read", [join(external, ".env")]))).toBe("deny");
       // Another session's call with the same ids is its own action: asked again.
@@ -4447,6 +4456,20 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       const again = ask("read", [note]);
       await approveCard(3);
       expect(await effectOf(again)).toBe("allow");
+      // A different file, or a search with a pattern the card did not show, gets its own card.
+      await approveDirectory(4);
+      const other = ask("read", [join(external, "other.txt")]);
+      await approveCard(5);
+      expect(await effectOf(other)).toBe("allow");
+      await approveDirectory(6);
+      const search = ask("grep", ["TODO"], "ses_tool", { searchPath: external });
+      await approveCard(7);
+      expect(await effectOf(search)).toBe("allow");
+      // A refusal after a carried approval keeps where its approval came from: no request id.
+      await approveDirectory(8);
+      admit.mockReturnValueOnce({ ok: false, reason: "authority-budget-exceeded" });
+      expect(await effectOf(ask("read", [note]))).toBe("deny");
+      expect(cards()).toHaveLength(8);
       const decided = activityLog.events
         .filter((event) => event.op === "coding-runtime.native-policy.decided")
         .map((event) => event.extra);
@@ -4456,14 +4479,23 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
         "approved",
         "approved",
         "approved",
+        "approved",
+        "approved",
+        "approved",
+        "approved",
+        "approved",
+        "authority-refused",
       ]);
-      expect(decided[3]).toMatchObject({
-        permission: "read",
-        effect: "ask",
-        approvalCarried: "external-directory",
-      });
-      expect(decided[3]).not.toHaveProperty("requestId");
-      for (const index of [0, 2, 4]) expect(decided[index]).not.toHaveProperty("approvalCarried");
+      for (const index of [3, 10]) {
+        expect(decided[index]).toMatchObject({
+          permission: "read",
+          effect: "ask",
+          approvalCarried: "external-directory",
+        });
+        expect(decided[index]).not.toHaveProperty("requestId");
+      }
+      for (const index of [0, 2, 4, 5, 6, 7, 8, 9])
+        expect(decided[index]).not.toHaveProperty("approvalCarried");
     } finally {
       rmSync(external, { recursive: true, force: true });
       await fixture.stop();
