@@ -570,3 +570,27 @@ files against `v1.5.10` was checked: every changed line is a `version` field or 
 input digests were updated in the four proofs; the other digests, the Linux captures, the rendered
 CSS digest, the measurements, the tolerances and the accessibility records are unchanged, and no
 producer was rerun.
+
+## PR #4579 dependency input refresh — 2026-11-29
+
+Dependabot #4577 changes three of the declared shared inputs (`package.json`, `package-lock.json`
+and `packages/keiko-ui/package.json`) with real producer inputs: autoprefixer 10.7.0, the
+ProseMirror composer packages and `@napi-rs/canvas` 1.2.0 among them; Playwright stays on 1.64.1
+(#4524). All four original producers were rerun from `62b56d738300d6879e3af5d9a88dd7f63161ace3` in
+the isolated Linux arm64 gates container with Node 26.13.1, npm 11.20.0 and the locked Playwright
+1.64.1 Chromium.
+
+Component fidelity passed with zero gated differences and no missing selectors. Editor fidelity
+passed its gated probes and all 14 reference captures with no capture errors; its previously
+documented accent and reference-only differences remain recorded. The seven accessibility modes
+reported zero serious or critical violations and zero unresolved incomplete findings. All 108 browser
+captures have zero page errors, unexpected API requests, missing selectors, crashed windows, visible
+error notices or unavailable workspace-trust states. The rendered CSS bundle digest moved with
+autoprefixer 10.7.0; the shared stylesheet digest is unchanged.
+
+The 101 recaptured PNGs were committed as produced. The previous captures date from 2026-11-22, and
+the product UI they show changed since then: the Editor window now carries its own folder field and
+Git file tree, and it opens inside the visible canvas instead of reaching past its lower
+edge. Representative captures of each scenario were inspected; the remaining differences are glyph
+anti-aliasing. No producer assertion, tolerance, disposition, fixture or budget changed. These remain
+synthetic fixture proofs.
