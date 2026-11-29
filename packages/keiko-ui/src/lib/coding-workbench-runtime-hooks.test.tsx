@@ -672,6 +672,53 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
     });
   });
 
+  // #4491: a run that failed before its task history existed has no task the window can open.
+  it("fails a start whose run failed before it had a task, naming the run as support id", async () => {
+    vi.mocked(startCodingWorkbenchRuntime).mockResolvedValue(
+      snapshot({ state: "failed", failureCode: "runtime-failed" }),
+    );
+    const { mutations, dispatch } = renderMutations(readyRunState(null, { canStart: true }));
+    await act(() =>
+      mutations.start("task", { projectMemoryEnabled: true, expectedWorkspaceRoot: EXPECTED_ROOT }),
+    );
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "mutation-failed",
+        error: expect.objectContaining({
+          code: "CODING_RUNTIME_TASK_HISTORY_FAILED",
+          correlationId: "run-1",
+          retryable: true,
+        }),
+      }),
+    );
+    expect(dispatch).not.toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "mutation-complete" }),
+    );
+    expect(reportClientDiagnostic).toHaveBeenCalledWith(
+      "[keiko] coding workbench run control failed",
+      {
+        kind: "other",
+        errorKind: "internal",
+        correlationId: "run-1",
+      },
+    );
+  });
+
+  it.each([
+    ["a failed run that has its task", { state: "failed", conversationId: "task-1" }],
+    ["a run that is starting", { state: "starting" }],
+  ] as const)("completes a start answered with %s", async (_name, fields) => {
+    vi.mocked(startCodingWorkbenchRuntime).mockResolvedValue(snapshot(fields));
+    const { mutations, dispatch } = renderMutations(readyRunState(null, { canStart: true }));
+    await act(() =>
+      mutations.start("task", { projectMemoryEnabled: true, expectedWorkspaceRoot: EXPECTED_ROOT }),
+    );
+    expect(dispatch).toHaveBeenCalledWith({
+      kind: "mutation-complete",
+      acknowledgedRunId: "run-1",
+    });
+  });
+
   it("reports a mutation failure when the readiness gate rejects the start", async () => {
     const { mutations, dispatch } = renderMutations(readyRunState(null, { canStart: false }));
     await act(() =>

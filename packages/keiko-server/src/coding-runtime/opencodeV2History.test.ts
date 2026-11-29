@@ -2618,6 +2618,20 @@ describe("OpenCode 2.1.4 background subagent reports (#3897, PR #4064)", () => {
     expect(JSON.stringify(signals.at(-1))).not.toContain("background-result");
   });
 
+  // 2026-11-29 matrix walk: a report that arrived after a queued prompt carried its own time, and the
+  // settled launch row moved below that later prompt; it settles where the call was made.
+  it("settles the launch row at the instant of the call, not of the later report", () => {
+    const signals = toolSignals([
+      user,
+      launch("ses_child"),
+      idle("msg_idle1"),
+      realReport("ses_child", "two files"),
+    ]);
+    const launched = signals.find((signal) => signal.state === "running");
+    expect(launched?.occurredAt).toBe(new Date(2).toISOString());
+    expect(signals.at(-1)).toMatchObject({ state: "succeeded", occurredAt: launched?.occurredAt });
+  });
+
   it("keeps the older report wrapper's body and shows an unwrapped report whole", () => {
     const older = toolSignals([user, launch("ses_child"), idle("msg_idle1"), report("ses_child")]);
     expect(older.at(-1)?.presentation?.output?.head).toBe("done");

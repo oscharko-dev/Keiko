@@ -1216,7 +1216,9 @@ function subagentReportCandidates(
       callId: launch.callId,
       tool: "subagent",
       state,
-      occurredAt: eventTime(message),
+      // A tool row keeps the instant its call was made, as every other history row does; the
+      // report's own time would move the settled row below later prompts.
+      occurredAt: launch.occurredAt ?? eventTime(message),
       ...(output === undefined ? {} : { presentation: { output } }),
     }),
   );
@@ -1281,6 +1283,8 @@ interface BackgroundChildren {
 interface LaunchCall {
   readonly messageId: string;
   readonly callId: string;
+  /** When the call was made: the report settles the row there, not at the report's own time. */
+  readonly occurredAt?: string | undefined;
 }
 
 const BACKGROUND_CHILD_SESSION_ID = /^ses_[A-Za-z0-9_-]{1,251}$/u;
@@ -1347,6 +1351,13 @@ function observeBackgroundChildren(
   }
 }
 
+function launchTime(part: unknown): string | undefined {
+  const created = record(record(part)?.time)?.created;
+  return typeof created === "number" && Number.isSafeInteger(created) && created >= 0
+    ? new Date(created).toISOString()
+    : undefined;
+}
+
 function observeLaunch(part: unknown, messageId: unknown, children: BackgroundChildren): void {
   const launched = backgroundLaunch(part);
   if (launched === undefined) return;
@@ -1356,7 +1367,10 @@ function observeLaunch(part: unknown, messageId: unknown, children: BackgroundCh
   // joins a running round is settled by that round's report, with the calls before it.
   const round = children.reported.has(launched) ? [] : (children.launchCalls.get(launched) ?? []);
   if (typeof callId === "string" && typeof messageId === "string")
-    children.launchCalls.set(launched, [...round, { messageId, callId }]);
+    children.launchCalls.set(launched, [
+      ...round,
+      { messageId, callId, occurredAt: launchTime(part) },
+    ]);
   children.reported.delete(launched);
 }
 

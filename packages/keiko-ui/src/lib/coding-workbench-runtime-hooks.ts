@@ -583,6 +583,29 @@ function reportMutationFailure(error: unknown, signal: AbortSignal): void {
   });
 }
 
+/** A started run that failed before its task history existed (#4491): there is no task to open. */
+const START_WITHOUT_TASK_CODE = "CODING_RUNTIME_TASK_HISTORY_FAILED";
+
+// The server answers such a start with the failed run, not a refusal, and the window only shows a
+// run of the task it opens, so the person would see nothing happen and lose the draft. It is a
+// failed start: the draft stays and the alert names the run's id, which keys the server's own
+// `runtime-history-failed` diagnostic. A served Workbench always records history; only a
+// composition without a history store answers every run without a task.
+function refuseStartWithoutTask(
+  kind: CodingWorkbenchMutationKind,
+  snapshot: CodingWorkbenchRuntimeSnapshot,
+): void {
+  if (kind !== "start" || snapshot.state !== "failed" || snapshot.conversationId !== undefined)
+    return;
+  const refusal = new ApiError(
+    START_WITHOUT_TASK_CODE,
+    "The run failed before its task history existed.",
+    500,
+  );
+  if (snapshot.runId !== undefined) refusal.correlationId = snapshot.runId;
+  throw refusal;
+}
+
 async function runMutation(
   context: RuntimeMutationQueueInput,
   { kind, controller: { signal } }: PendingMutation,
@@ -600,6 +623,7 @@ async function runMutation(
     if (wasPreempted(signal)) return;
     await applyMutationResult(context, command, snapshot, signal);
     if (wasPreempted(signal)) return;
+    refuseStartWithoutTask(kind, snapshot);
     // The run the response acknowledged, whichever run the re-read above went on to show.
     context.dispatch({
       kind: "mutation-complete",
