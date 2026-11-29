@@ -934,14 +934,13 @@ export class CodingScheduledWakes {
     const store = this.options.store();
     if (store === undefined) return { ok: false, reason: "unavailable" };
     if (!this.options.host.taskOwned(taskId)) return { ok: false, reason: "not-found" };
-    if (this.pending?.taskId === taskId) return { ok: false, reason: "run-active" };
     // A settled run held for undo keeps the session until that window closes: a later retain
-    // would overwrite the change, so it waits for that, not for a run.
-    if (this.options.host.liveTaskId() === taskId)
-      return {
-        ok: false,
-        reason: this.options.host.blocked() === "undo-window" ? "undo-window" : "run-active",
-      };
+    // would overwrite the change, so it waits for that, not for a run. A wake run stays pending
+    // until a look settles it, which waits for that window too, so the hold is named first.
+    const live = this.options.host.liveTaskId() === taskId;
+    if (live && this.options.host.blocked() === "undo-window")
+      return { ok: false, reason: "undo-window" };
+    if (live || this.pending?.taskId === taskId) return { ok: false, reason: "run-active" };
     return controlRetainedSchedule(store, taskId, scheduleId, action, this.now());
   }
 }

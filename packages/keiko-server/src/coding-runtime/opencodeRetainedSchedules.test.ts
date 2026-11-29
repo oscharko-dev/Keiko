@@ -614,6 +614,22 @@ describe("listLiveSchedules (C09: a run that holds its task's session)", () => {
     expect(listLiveSchedules(f.source(rows), SESSION_ID)).toHaveLength(RETAINED_SCHEDULE_MAX);
   });
 
+  // Review 2026-11-29: a wait for the runtime's write lock stalls the server's event loop, so a
+  // locked database fails the read at once and the listing falls back to the retained copy.
+  it("fails a read the runtime's write lock holds out instead of waiting for it", () => {
+    const f = fixture();
+    const path = f.source([schedule("aut_1")]);
+    const writer = new DatabaseSync(path);
+    try {
+      writer.exec("BEGIN EXCLUSIVE");
+      expect(() => listLiveSchedules(path, SESSION_ID)).toThrow(/locked/u);
+    } finally {
+      writer.exec("ROLLBACK");
+      writer.close();
+    }
+    expect(listLiveSchedules(path, SESSION_ID)).toHaveLength(1);
+  });
+
   it("lists nothing for a run without a database or without the automation table", () => {
     const f = fixture();
     expect(listLiveSchedules(join(f.root, "run", "absent.db"), SESSION_ID)).toBeUndefined();

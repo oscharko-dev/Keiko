@@ -46,9 +46,10 @@ const CADENCE_MAX_CHARS = 128;
 const NAME_MAX_CHARS = 256;
 const SCHEDULE_COLUMNS =
   "id, name, status, trigger, action, next_due_at, retry_at, run_count, failures";
-// The live read is synchronous on a request: it waits briefly for the runtime's write lock, never
-// long enough to stall the server, and a read still locked out shows the retained copy instead.
-const LIVE_READ_BUSY_TIMEOUT_MS = 250;
+// The live read is synchronous on a request, so it never waits for the runtime's write lock: any
+// wait would stall every request and stream of the server. A locked read fails at once and the
+// listing shows the retained copy instead.
+const LIVE_READ_BUSY_TIMEOUT_MS = 0;
 
 export interface RetainedSchedule {
   readonly id: string;

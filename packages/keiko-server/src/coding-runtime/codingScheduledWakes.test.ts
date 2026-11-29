@@ -749,6 +749,25 @@ describe("listing and controlling a task's schedules", () => {
     ]);
   });
 
+  // Review 2026-11-29: a wake run stays pending until a look settles it, and no look does while the
+  // undo window blocks, so a change after a wake named the run instead of the undo hold.
+  it("names the undo hold of a settled wake run, and a run for a wake still running", async () => {
+    const h = harness();
+    h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+    await h.wakes.tick();
+    h.state.live = TASK;
+    await expect(h.wakes.control(TASK, "aut_a", "pause", "corr-c-wake-run")).resolves.toEqual({
+      ok: false,
+      reason: "run-active",
+    });
+    h.state.block = "undo-window";
+    await h.wakes.tick();
+    await expect(h.wakes.control(TASK, "aut_a", "pause", "corr-c-wake-undo")).resolves.toEqual({
+      ok: false,
+      reason: "undo-window",
+    });
+  });
+
   it("records a change that fails as failed and unavailable", async () => {
     const h = harness();
     h.retain([{ id: "aut_a" }]);
