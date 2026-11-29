@@ -532,6 +532,17 @@ describe("a Code Mode program row is named by the calls the runtime reports", ()
     ).toBe("schedule");
   });
 
+  // Review 2026-11-29: a denied or failed nested automation write inside a program that itself
+  // completed changed no schedule, so the row must not claim one.
+  it.each(["error", "running", undefined])(
+    "names a program whose automation write ended %s a tool, not a schedule change",
+    (status) => {
+      const write = { tool: "automation.create", input: {}, ...(status ? { status } : {}) };
+      expect(ran({ toolCalls: [write] }).programKind).toBe("tool");
+      expect(ran({ toolCalls: [write, call("shell")] }).programKind).toBe("command");
+    },
+  );
+
   it("names a command when one call ran a shell, else a tool", () => {
     expect(ran({ toolCalls: [call("fixture.echo"), call("shell")] }).programKind).toBe("command");
     expect(ran({ toolCalls: [call("fixture.echo")] }).programKind).toBe("tool");

@@ -121,12 +121,14 @@ function ComposerTextarea({
 }
 
 // The paste reaches the stack from the textarea or the rich editor alike, as paste events bubble;
-// only a paste that carries files is taken, so its text is never pasted as a file name too.
+// only a paste that carries files is taken, so its text is never pasted as a file name too. A paste
+// the editor already handled (it inserted the text) is that editor's, and no file rides along.
 function pastedFilesHandler(
   onPasteFiles: ComposerShellProps["onPasteFiles"],
 ): ((event: ClipboardEvent<HTMLDivElement>) => void) | undefined {
   if (onPasteFiles === undefined) return undefined;
   return (event) => {
+    if (event.defaultPrevented) return;
     const files = clipboardFiles(event.clipboardData);
     if (files.length === 0) return;
     event.preventDefault();

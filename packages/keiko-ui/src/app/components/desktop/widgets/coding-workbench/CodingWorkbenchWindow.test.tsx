@@ -4720,7 +4720,7 @@ describe("CodingWorkbenchWindow", () => {
       const liveActions = renderWorkbench(recoveryState(true));
       await user.type(screen.getByLabelText("Task instructions"), "Try again");
       await user.click(screen.getByRole("button", { name: "Retry as a fresh run" }));
-      expect(liveActions.retry).toHaveBeenCalledWith("Try again", "/repo");
+      expect(liveActions.retry).toHaveBeenCalledWith("Try again", "/repo", []);
     });
   });
 

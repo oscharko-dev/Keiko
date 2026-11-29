@@ -163,6 +163,8 @@ import {
   TaskStartSection,
   Timeline,
   WorkbenchWelcome,
+  type ComposerHandle,
+  type DraftSettlement,
 } from "./CodingWorkbenchSections";
 import {
   CodingWorkbenchSetup,
@@ -488,6 +490,27 @@ function useClearTaskIntentOnMutationSuccess(
       submittedRef.current = null;
     }
   }, [mutation, setTaskIntent, taskIntent]);
+}
+
+/**
+ * The answer to each draft-consuming request (start, follow-up, retry) once it settles: accepted when
+ * it completed, refused when it failed or was cancelled. The composer's added files follow it, so a
+ * file leaves with the request that carried it, whatever happens to the draft's text meanwhile.
+ */
+function useDraftSettlement(mutation: CodingWorkbenchMutationState): DraftSettlement {
+  const [settlement, setSettlement] = useState<DraftSettlement>({ seq: 0, accepted: false });
+  const previousRef = useRef(mutation);
+  useEffect(() => {
+    const previous = previousRef.current;
+    previousRef.current = mutation;
+    if (!consumesTaskIntent(previous) || consumesTaskIntent(mutation)) return;
+    const accepted =
+      mutation.status === "idle" &&
+      mutation.cancelled !== true &&
+      mutation.supersededFailure === undefined;
+    setSettlement((last) => ({ seq: last.seq + 1, accepted }));
+  }, [mutation]);
+  return settlement;
 }
 
 function resumableModes(currentMode: CodingWorkbenchMode): readonly CodingWorkbenchMode[] {
@@ -1299,6 +1322,12 @@ export function CodingWorkbenchWindow({
     setTaskIntent: setDraftIntent,
   });
   const { taskIntent, onDraftReset: setTaskIntentEmpty } = activeRunConflict;
+  // The draft's owner: leaving the task resets its text and discards the files added to it.
+  const [draftOwner, setDraftOwner] = useState(0);
+  const onDraftReset = useCallback((): void => {
+    setTaskIntentEmpty();
+    setDraftOwner((owner) => owner + 1);
+  }, [setTaskIntentEmpty]);
   // New task leaves the previous task's refused or failed action behind with the task (U-42).
   const { dismissRefusal } = actions;
   const leaveRun = useCallback(
@@ -1321,7 +1350,7 @@ export function CodingWorkbenchWindow({
     ),
     selection: historySelection,
     onSelectionHandled: onHistorySelectionHandled,
-    onDraftReset: setTaskIntentEmpty,
+    onDraftReset,
     leftRun,
     onLeftRun: leaveRun,
   });
@@ -1457,6 +1486,7 @@ export function CodingWorkbenchWindow({
         selectedRoot={selectedRoot}
         selectedBranch={selectedBranch}
         taskIntent={taskIntent}
+        draftOwner={draftOwner}
         onTaskIntentChange={activeRunConflict.onTaskIntentChange}
         activeRunElsewhere={activeRunConflict.visible}
         focusRef={focusRef}
@@ -1756,6 +1786,8 @@ interface WorkbenchContentProps {
   readonly location: WorkbenchExecutionLocation;
   readonly locationState: WorkbenchExecutionLocationState;
   readonly taskIntent: string;
+  /** Who the draft belongs to; counted up each time the task is left and the draft reset. */
+  readonly draftOwner: number;
   readonly onTaskIntentChange: (taskIntent: string) => void;
   /** Another window of this installation holds the active run; the typed task was kept (U-14). */
   readonly activeRunElsewhere: boolean;
@@ -2074,6 +2106,7 @@ function WorkbenchColumns(
     location,
     locationState,
     taskIntent,
+    draftOwner,
     onTaskIntentChange,
     activeRunElsewhere,
     focusRef,
@@ -2096,6 +2129,8 @@ function WorkbenchColumns(
   } = props;
   const runIsActive = runIsActiveFrom(state);
   const t = useCodingWorkbenchTranslate();
+  const composerHandle = useRef<ComposerHandle | null>(null);
+  const draftSettlement = useDraftSettlement(state.mutation);
   const [projectMemoryEnabled, setProjectMemoryEnabled] = useState(true);
   const connectors = useCodingWorkbenchConnectors();
   const issueIntake = useCodingWorkbenchIssueIntake(
@@ -2227,7 +2262,6 @@ function WorkbenchColumns(
     runWorkspace,
     expectedRoot: repositoryRoot,
     promptDelivery,
-    taskIntent,
     projectMemoryEnabled,
     jiraPodId: connectors.jiraPodId,
     connectorScopes: connectors.connectorScopes,
@@ -2246,6 +2280,9 @@ function WorkbenchColumns(
       runId={runId}
       continuesConversation={history.conversationId !== undefined || history.fork !== null}
       deliveryNotice={promptDelivery.notice}
+      draftOwner={draftOwner}
+      draftSettlement={draftSettlement}
+      composerHandle={composerHandle}
       canStart={canStartAtLocation(state, locationState, taskBranchMove)}
       runState={state.run.value?.state}
       canResume={operatorResumeAvailable(resumeMode, pausedRun?.pauseReason)}
@@ -2437,6 +2474,7 @@ function WorkbenchColumns(
             <RecoveryPanel
               state={state}
               taskIntent={taskIntent}
+              composerHandle={composerHandle}
               actions={actions}
               expectedRoot={repositoryRoot}
               onNewTask={() => void history.newTask()}
@@ -2512,7 +2550,7 @@ function WorkbenchColumns(
         <CodingWorkbenchIssueIntake
           state={issueIntake.state}
           onCancel={issueIntake.cancel}
-          onRetry={taskActions.retryStart}
+          onRetry={(): void => composerHandle.current?.submit()}
           repositoryPath={repositoryRoot ?? ""}
         />
         <CodexSubscriptionAuthCard state={state} actions={actions} />
@@ -3673,6 +3711,18 @@ function ApprovalFact({
   );
 }
 
+type RecoveryPanelProps = LiveSectionProps & {
+  /** The composer whose added files and references the retry carries with the draft. */
+  readonly composerHandle?: RefObject<ComposerHandle | null> | undefined;
+  /** Whether the run's activity shows a started tool; undefined when it cannot say. */
+  readonly anyToolStarted: boolean | undefined;
+  readonly taskIntent: string;
+  /** The repository the Workbench shows; a retry states it like a start. */
+  readonly expectedRoot: string | null;
+  readonly onNewTask: () => void;
+  readonly newTaskPending: boolean;
+};
+
 function RecoveryPanel({
   state,
   taskIntent,
@@ -3681,15 +3731,8 @@ function RecoveryPanel({
   onNewTask,
   newTaskPending,
   anyToolStarted: toolStarted,
-}: LiveSectionProps & {
-  /** Whether the run's activity shows a started tool; undefined when it cannot say. */
-  readonly anyToolStarted: boolean | undefined;
-  readonly taskIntent: string;
-  /** The repository the Workbench shows; a retry states it like a start. */
-  readonly expectedRoot: string | null;
-  readonly onNewTask: () => void;
-  readonly newTaskPending: boolean;
-}): ReactNode {
+  composerHandle,
+}: RecoveryPanelProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const snapshot = state.run.value;
   if (snapshot?.state !== "recovery-required") return null;
@@ -3709,6 +3752,7 @@ function RecoveryPanel({
         retryDisabled={busy || !state.canRetry || intentEmpty}
         retryIntent={taskIntent}
         expectedRoot={expectedRoot}
+        composerHandle={composerHandle}
       />
       <button
         className={styles.button}
@@ -3761,8 +3805,10 @@ function RecoveryButtons({
   retryDisabled,
   retryIntent,
   expectedRoot,
+  composerHandle,
 }: Pick<LiveSectionProps, "actions"> & {
   readonly expectedRoot: string | null;
+  readonly composerHandle?: RefObject<ComposerHandle | null> | undefined;
   readonly acknowledged: boolean;
   readonly busy: boolean;
   readonly retryDisabled: boolean;
@@ -3778,7 +3824,11 @@ function RecoveryButtons({
           disabled={retryDisabled || expectedRoot === null}
           aria-busy={busy}
           onClick={() => {
-            if (expectedRoot !== null) void actions.retry(retryIntent, expectedRoot);
+            if (expectedRoot === null) return;
+            // The retry sends the draft the composer shows, with its `@` files and added files.
+            const composer = composerHandle?.current;
+            const references = composer ? composer.retryReferences() : [];
+            if (references !== undefined) void actions.retry(retryIntent, expectedRoot, references);
           }}
         >
           {t("codingWorkbench.recovery.retry")}

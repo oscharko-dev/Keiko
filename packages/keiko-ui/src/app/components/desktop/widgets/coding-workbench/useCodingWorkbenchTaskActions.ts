@@ -1,6 +1,5 @@
 "use client";
 
-import { useRef } from "react";
 import type {
   CodingWorkbenchConnectorScope,
   CodingWorkbenchMode,
@@ -14,7 +13,6 @@ import type { CodingTaskForkSource } from "./useCodingTaskSession";
 import type { useCodingWorkbenchIssueIntake } from "./useCodingWorkbenchIssueIntake";
 import type { CodingWorkbenchRunWorkspaceBinding } from "./useCodingWorkbenchRunWorkspace";
 import type { PromptDeliveryNoticeController } from "./usePromptDeliveryNotice";
-import { reportTaskSubmission } from "./codingWorkbenchTaskSubmission";
 
 export interface TaskActionsInput {
   readonly actions: CodingWorkbenchRuntimeActions;
@@ -26,8 +24,6 @@ export interface TaskActionsInput {
    */
   readonly expectedRoot: string | null;
   readonly promptDelivery: PromptDeliveryNoticeController;
-  /** The composer's draft, which a retry of the last start is compared with. */
-  readonly taskIntent: string;
   readonly projectMemoryEnabled: boolean;
   /** The Jira Pod picked in the composer for the next start; absent starts without Jira. */
   readonly jiraPodId?: string | undefined;
@@ -46,13 +42,6 @@ export interface TaskActionsInput {
 
 export interface TaskActions {
   readonly composer: TaskComposerActions;
-  /** Starts again with what the last start submitted, when the draft is still that text. */
-  readonly retryStart: () => void;
-}
-
-interface LastStart {
-  readonly draft: string;
-  readonly inputs: TaskStartInputs | undefined;
 }
 
 /** What the first prompt carries beside its text; both fields are absent for the ordinary start. */
@@ -126,23 +115,9 @@ function sendFollowUp(
  * files and slash command ride along on the start and the follow-up (ADR-0137 D10).
  */
 export function useTaskComposerActions(input: TaskActionsInput): TaskActions {
-  const { actions, promptDelivery, resumeMode, taskIntent } = input;
-  const lastStart = useRef<LastStart | null>(null);
-  const startTask = (draft: string, inputs?: TaskStartInputs): void => {
-    lastStart.current = { draft, inputs };
-    beginStart(input, draft, inputs);
-  };
-  const retryStart = (): void => {
-    const last = lastStart.current;
-    const unchanged = last !== null && last.draft.trim() === taskIntent.trim();
-    // #3877: a retried start submits the task the composer shows, like a typed start, so it records
-    // the same digests of the shown and the submitted text on the Activity Log.
-    reportTaskSubmission(taskIntent, taskIntent, "start");
-    if (unchanged) startTask(last.draft, last.inputs);
-    else startTask(taskIntent);
-  };
+  const { actions, promptDelivery, resumeMode } = input;
   const composer: TaskComposerActions = {
-    onStart: startTask,
+    onStart: (draft, inputs): void => beginStart(input, draft, inputs),
     onPause: () => void actions.pause(),
     onStop: () => void actions.stop(),
     onCancelStart: actions.cancelStart,
@@ -164,5 +139,5 @@ export function useTaskComposerActions(input: TaskActionsInput): TaskActions {
       });
     },
   };
-  return { composer, retryStart };
+  return { composer };
 }

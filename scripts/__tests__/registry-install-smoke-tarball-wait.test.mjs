@@ -48,8 +48,11 @@ describe("registry install smoke waits for the served tarball", () => {
   it("starts at once when the tarball is already served", async () => {
     const { run, status, readJson, sleep } = subject([200]);
     await expect(run).resolves.toBeUndefined();
-    expect(readJson).toHaveBeenCalledWith("https://registry.example.test/%40scope%2Fpkg");
-    expect(status).toHaveBeenCalledWith(TARBALL);
+    expect(readJson).toHaveBeenCalledWith(
+      "https://registry.example.test/%40scope%2Fpkg",
+      expect.any(Number),
+    );
+    expect(status).toHaveBeenCalledWith(TARBALL, expect.any(Number));
     expect(sleep).not.toHaveBeenCalled();
   });
 
@@ -65,8 +68,8 @@ describe("registry install smoke waits for the served tarball", () => {
     await expect(run).rejects.toThrow(
       "registry tarball for @scope/pkg@1.2.3 is not served (last 404) after 90 s.",
     );
-    // Reads at 0, 30, 60 and 90 s: the last one still falls inside the bound.
-    expect(status).toHaveBeenCalledTimes(4);
+    // Reads at 0, 30 and 60 s: one at 90 s would have no time left inside the bound.
+    expect(status).toHaveBeenCalledTimes(3);
   });
 
   it("treats a version the packument does not yet list as pending, never as served", async () => {
@@ -147,6 +150,83 @@ describe("registry install smoke waits for the served tarball", () => {
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+
+  // Review 2026-11-29: the requests count against the bound, not only the sleeps between them.
+  it("charges the time of every request to the bound and caps each read by what is left", async () => {
+    let at = 0;
+    // A request takes 19.5 s unless its cap is shorter; an uncapped read takes the full time.
+    const read = (ms) => {
+      at += Math.min(19_500, ms ?? 19_500);
+    };
+    const caps = [];
+    const run = waitForServedTarball({
+      registryUrl: "https://registry.example.test",
+      spec: "@scope/pkg@1.2.3",
+      readJson: (_url, timeoutMs) => {
+        caps.push(timeoutMs);
+        read(timeoutMs);
+        return Promise.resolve(packument(TARBALL));
+      },
+      status: (_url, timeoutMs) => {
+        caps.push(timeoutMs);
+        read(timeoutMs);
+        return Promise.resolve(404);
+      },
+      sleep: (ms) => {
+        at += ms;
+        return Promise.resolve();
+      },
+      now: () => at,
+      maxWaitMs: 900_000,
+      pollMs: 30_000,
+    });
+    await expect(run).rejects.toThrow("is not served (last 404) after 900 s.");
+    expect(at).toBeLessThanOrEqual(900_000);
+    expect(caps.every((cap) => typeof cap === "number" && cap > 0 && cap <= 20_000)).toBe(true);
+  });
+
+  // Review 2026-11-29: a redirect is checked against the transport rule before it is requested.
+  describe("following a redirect", () => {
+    const { httpStatus } = registryInstallSmokeInternalsForTest;
+    const redirect = (location) =>
+      new globalThis.Response(null, { status: 302, headers: { location } });
+
+    it("never requests a hop outside HTTPS or loopback HTTP", async () => {
+      const fetch = vi.fn(() => Promise.resolve(redirect("http://registry.example.test/pkg.tgz")));
+      vi.stubGlobal("fetch", fetch);
+      try {
+        await expect(httpStatus(TARBALL, "HEAD")).resolves.toBe(0);
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(fetch.mock.calls[0]?.[1]).toMatchObject({ redirect: "manual" });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("follows an admitted hop, and gives up after a bounded chain", async () => {
+      const served = vi.fn((url) =>
+        Promise.resolve(
+          url === TARBALL
+            ? redirect("https://cdn.example.test/pkg.tgz")
+            : new globalThis.Response(null, { status: 200 }),
+        ),
+      );
+      vi.stubGlobal("fetch", served);
+      try {
+        await expect(httpStatus(TARBALL, "HEAD")).resolves.toBe(200);
+        expect(served.mock.calls.map(([url]) => url)).toEqual([
+          TARBALL,
+          "https://cdn.example.test/pkg.tgz",
+        ]);
+        const loop = vi.fn(() => Promise.resolve(redirect(TARBALL)));
+        vi.stubGlobal("fetch", loop);
+        await expect(httpStatus(TARBALL, "HEAD")).resolves.toBe(0);
+        expect(loop.mock.calls.length).toBeLessThanOrEqual(6);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
   });
 
   it("refuses a spec without a version", async () => {

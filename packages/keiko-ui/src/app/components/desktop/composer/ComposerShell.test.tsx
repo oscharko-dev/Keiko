@@ -80,6 +80,27 @@ describe("ComposerShell paste of files", () => {
     expect(pasted).toBe(false);
   });
 
+  // Review 2026-11-29: the rich editor pastes Markdown even where no plain text comes along, and an
+  // editor that already handled the paste keeps it; no file may ride along with that text.
+  it("leaves Markdown beside a file to the text, and a paste the editor already handled", () => {
+    const onPasteFiles = vi.fn();
+    const textarea = renderPasting(onPasteFiles);
+    fireEvent.paste(textarea, {
+      clipboardData: {
+        files: [image],
+        items: [],
+        getData: (type: string): string => (type === "text/markdown" ? "# Notes" : ""),
+      },
+    });
+    const handled = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(handled, "clipboardData", {
+      value: { files: [image], items: [], getData: (): string => "" },
+    });
+    textarea.addEventListener("paste", (event) => event.preventDefault());
+    textarea.dispatchEvent(handled);
+    expect(onPasteFiles).not.toHaveBeenCalled();
+  });
+
   it("takes a screenshot the clipboard carries only as a file item", () => {
     const onPasteFiles = vi.fn();
     const textarea = renderPasting(onPasteFiles);

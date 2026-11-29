@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { blobBase64, clipboardFiles, fitImageWithin, type ImageReencoder } from "./composerFiles";
+import {
+  IMAGE_SOURCE_MAX_BYTES,
+  blobBase64,
+  clipboardFiles,
+  fitImageWithin,
+  type ImageReencoder,
+} from "./composerFiles";
 
 function blobOf(size: number): Blob {
   return new Blob([new Uint8Array(size)], { type: "image/png" });
@@ -19,6 +25,17 @@ describe("fitting a pasted image within a bound", () => {
     const fitted = await fitImageWithin(blobOf(1_000), 200, reencode);
     expect(fitted?.size).toBe(150);
     expect(reencode).toHaveBeenCalledTimes(3);
+  });
+
+  // Review 2026-11-29: a huge source is refused before it is decoded at its full dimensions.
+  it("never decodes a picture over the source bound, and draws one at the bound", async () => {
+    const reencode = vi.fn<ImageReencoder>(() => Promise.resolve(blobOf(10)));
+    const oversized = { size: IMAGE_SOURCE_MAX_BYTES + 1, type: "image/png" } as Blob;
+    await expect(fitImageWithin(oversized, 100, reencode)).resolves.toBeUndefined();
+    expect(reencode).not.toHaveBeenCalled();
+    const atBound = { size: IMAGE_SOURCE_MAX_BYTES, type: "image/png" } as Blob;
+    await expect(fitImageWithin(atBound, 100, reencode)).resolves.toMatchObject({ size: 10 });
+    expect(reencode).toHaveBeenCalledOnce();
   });
 
   it("gives up after a bounded number of attempts, or when the image cannot be drawn", async () => {
@@ -65,5 +82,14 @@ describe("the files of a paste", () => {
   it("leaves a paste that carries text to the text, even beside a picture of it", () => {
     expect(clipboardFiles(clipboard("A1\tB1", [image]))).toEqual([]);
     expect(clipboardFiles(clipboard("\t\n", [image]))).toEqual([]);
+  });
+
+  it("leaves a Markdown paste to the text, though it carries no plain text", () => {
+    const markdown = {
+      files: [image],
+      items: [],
+      getData: (type: string): string => (type === "text/markdown" ? "- item" : ""),
+    } as unknown as DataTransfer;
+    expect(clipboardFiles(markdown)).toEqual([]);
   });
 });

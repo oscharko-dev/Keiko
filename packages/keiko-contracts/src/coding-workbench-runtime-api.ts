@@ -224,13 +224,23 @@ export function isCodingWorkbenchPromptAttachmentName(value: unknown): value is 
   );
 }
 
+// The bound is on the decoded bytes: 512 KiB and 512 KiB + 1 both encode to the same length, so the
+// length alone admits one byte too many. The decoded size follows from the length and the padding.
 function isAttachmentData(value: unknown): value is string {
   return (
     typeof value === "string" &&
     value.length > 0 &&
     value.length <= CODING_WORKBENCH_PROMPT_ATTACHMENT_DATA_MAX_CHARS &&
-    BASE64.test(value)
+    BASE64.test(value) &&
+    decodedBase64Bytes(value) <= CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES
   );
+}
+
+function decodedBase64Bytes(encoded: string): number {
+  let padding = 0;
+  if (encoded.endsWith("==")) padding = 2;
+  else if (encoded.endsWith("=")) padding = 1;
+  return (encoded.length / 4) * 3 - padding;
 }
 
 /** At most this many files ride on one prompt. */

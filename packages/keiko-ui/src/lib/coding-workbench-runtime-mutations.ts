@@ -488,6 +488,7 @@ export function createRetryMutation(
   taskIntent: string,
   current: CodingWorkbenchRuntimeState,
   expectedWorkspaceRoot: string,
+  references: readonly CodingWorkbenchPromptReference[] = [],
 ): CodingWorkbenchMutationCommand {
   const snapshot = current.run.value;
   const runId = snapshot?.runId;
@@ -509,6 +510,7 @@ export function createRetryMutation(
           runtimePreference: current.runtimePreference,
           ...managedGatewayModelSelection(current),
           ...startAgentSelection(current),
+          ...(references.length === 0 ? {} : { references }),
         },
         signal,
       ),

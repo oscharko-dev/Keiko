@@ -2098,15 +2098,27 @@ describe("createProductionWorkbenchDescriptionDispatcher (#3401)", () => {
   // 2026-11-29 (UI walk on #4581): an issue-free run pushed to a plain Git remote, which has no
   // GitHub identity, and the Workbench then showed a stale pull request description card at once.
   // A remote that cannot host a pull request is a missing capability, not drift.
-  it("maps a capture without a GitHub remote identity to generation-unavailable", async () => {
+  // 2026-11-29: a run bound to a repository on another host (or none) has no pull request to describe;
+  // review: a GitHub origin removed or replaced since the run stays visible as drift.
+  it.each([
+    [
+      "the repository the run was bound to, without GitHub",
+      SCOPE.remoteDigest,
+      "generation-unavailable",
+    ],
+    ["a repository whose GitHub origin was removed or replaced", "f".repeat(64), "stale-snapshot"],
+  ])("maps a capture without a GitHub remote identity in %s", async (_case, live, reason) => {
     const { remoteDigest: _absent, ...foreign } = snapshotFixture();
-    const dispatcher = createProductionWorkbenchDescriptionDispatcher(
-      fakeDeps({
+    const repositoryDigestAt = vi.fn(() => Promise.resolve(live));
+    const dispatcher = createProductionWorkbenchDescriptionDispatcher({
+      ...fakeDeps({
         snapshots: fakeSnapshots(() => Promise.resolve({ reference: "ref-1", snapshot: foreign })),
       }),
-    );
+      repositoryDigestAt,
+    });
     const outcome = await dispatcher.generate(SCOPE, new AbortController().signal);
-    expect(outcome).toEqual({ reason: "generation-unavailable" });
+    expect(outcome).toEqual({ reason });
+    expect(repositoryDigestAt).toHaveBeenCalledOnce();
     expect(generatePrDescriptionMock).not.toHaveBeenCalled();
   });
 

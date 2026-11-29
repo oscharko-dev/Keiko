@@ -13,7 +13,12 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return { ...actual, fetchFilesSearch: searchMock };
 });
 
+import { createRef } from "react";
+import { setClientDiagnosticWriter, resetClientDiagnosticWriter } from "@/lib/client-diagnostics";
+import type { ClientDiagnosticMeta } from "@/lib/client-diagnostics";
+import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
 import { Harness, ROOT, actions, searchResult, textbox } from "./_composerPromptTestSupport";
+import type { ComposerHandle } from "./CodingWorkbenchSections";
 
 // 2026-11-29 owner order: images reach the Workbench composer by the button, by a drop and by a
 // paste, as in the chat; each is sent with the prompt as an attached file the server checks.
@@ -49,8 +54,10 @@ function renderComposer(
   runState = "idle" as const,
 ): {
   readonly taskActions: ReturnType<typeof actions>;
+  readonly handle: { readonly current: ComposerHandle | null };
 } {
   const taskActions = actions();
+  const handle = createRef<ComposerHandle>();
   render(
     <Harness
       runState={runState}
@@ -58,9 +65,28 @@ function renderComposer(
       initialDraft="What does this screenshot show?"
       overrides={{ models: [model], selectedModelId: model.id }}
       clearButton
+      handle={handle}
     />,
   );
-  return { taskActions };
+  return { taskActions, handle };
+}
+
+const attachedNames = (references: readonly unknown[] | undefined): readonly string[] =>
+  (references ?? []).flatMap((one) =>
+    typeof one === "object" && one !== null && "attached" in one
+      ? [(one as { attached: { name: string } }).attached.name]
+      : [],
+  );
+
+/** A picture whose bytes arrive only when the test lets them. */
+function deferredPng(name: string): { readonly file: File; readonly release: () => void } {
+  const file = png(name);
+  let release = (): void => undefined;
+  const bytes = new Promise<ArrayBuffer>((resolve) => {
+    release = (): void => resolve(PNG_BYTES.buffer);
+  });
+  Object.defineProperty(file, "arrayBuffer", { value: () => bytes });
+  return { file, release: () => release() };
 }
 
 async function paste(files: readonly File[]): Promise<void> {
@@ -101,8 +127,8 @@ describe("attaching images to a Workbench prompt", () => {
         },
       ],
     });
-    // An accepted prompt empties the draft and takes its files along; the next starts without them.
-    fireEvent.click(screen.getByRole("button", { name: /Clear draft from outside/ }));
+    // An accepted prompt takes its files along; the next starts without them.
+    fireEvent.click(screen.getByRole("button", { name: "Accept the send" }));
     await waitFor(() => {
       expect(screen.queryByRole("list", { name: /attach/i })).toBeNull();
     });
@@ -230,7 +256,7 @@ describe("attaching images to a Workbench prompt", () => {
     fireEvent.submit(textbox().closest("form")!);
     await paste([png("next.png")]);
     await screen.findByText("next.png");
-    fireEvent.click(screen.getByRole("button", { name: /Clear draft from outside/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept the send" }));
     await waitFor(() => {
       expect(screen.queryByText("sent.png")).toBeNull();
     });
@@ -280,5 +306,158 @@ describe("attaching images to a Workbench prompt", () => {
     const remove = await screen.findByRole("button", { name: /one\.png/ });
     fireEvent.click(remove);
     expect(screen.queryByRole("list", { name: /attach/i })).toBeNull();
+  });
+
+  // Review 2026-11-29 (P1): files staged in one task rode along with the next task's first prompt.
+  it("discards a ready file when the task is left, and the next prompt carries none", async () => {
+    const { taskActions } = renderComposer();
+    await paste([png("old-task.png")]);
+    await screen.findByText("old-task.png");
+    fireEvent.click(screen.getByRole("button", { name: "Leave the task" }));
+    await waitFor(() => {
+      expect(screen.queryByText("old-task.png")).toBeNull();
+    });
+    fireEvent.change(textbox(), { target: { value: "A new task" } });
+    fireEvent.submit(textbox().closest("form")!);
+    expect(taskActions.onStart).toHaveBeenCalledWith("A new task");
+  });
+
+  it("never shows a file whose read finishes after the task was left", async () => {
+    renderComposer();
+    const late = deferredPng("late-old.png");
+    await paste([late.file]);
+    fireEvent.click(screen.getByRole("button", { name: "Leave the task" }));
+    await act(async () => {
+      late.release();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByText("late-old.png")).toBeNull();
+    // The intake of the left task no longer holds a send.
+    fireEvent.change(textbox(), { target: { value: "Next" } });
+    expect(screen.queryByText(/still being prepared/)).toBeNull();
+  });
+
+  // Review 2026-11-29: the files follow the answer to the send, never the draft's text.
+  it("keeps the file of a refused send although the draft text was deleted", async () => {
+    const { taskActions } = renderComposer();
+    await paste([png("keep.png")]);
+    await screen.findByText("keep.png");
+    fireEvent.submit(textbox().closest("form")!);
+    fireEvent.click(screen.getByRole("button", { name: "Refuse the send" }));
+    fireEvent.click(screen.getByRole("button", { name: /Clear draft from outside/ }));
+    expect(screen.getByRole("list", { name: /attach/i })).toHaveTextContent("keep.png");
+    fireEvent.change(textbox(), { target: { value: "Rewritten" } });
+    fireEvent.submit(textbox().closest("form")!);
+    expect(attachedNames(taskActions.onStart.mock.calls[1]?.[1]?.references)).toEqual(["keep.png"]);
+  });
+
+  it("takes the files of an accepted send along although the draft text changed meanwhile", async () => {
+    const { taskActions } = renderComposer();
+    await paste([png("gone.png")]);
+    await screen.findByText("gone.png");
+    fireEvent.submit(textbox().closest("form")!);
+    fireEvent.change(textbox(), { target: { value: "dictated while sending" } });
+    fireEvent.click(screen.getByRole("button", { name: "Accept the send" }));
+    await waitFor(() => {
+      expect(screen.queryByText("gone.png")).toBeNull();
+    });
+    fireEvent.submit(textbox().closest("form")!);
+    expect(taskActions.onStart.mock.calls[1]?.[1]).toBeUndefined();
+  });
+
+  // Review 2026-11-29 (P1): the Issue Retry reused the first start's files after the person changed
+  // them; it now sends what the composer shows.
+  it("retries a start with the files shown now, not those of the failed start", async () => {
+    const { taskActions, handle } = renderComposer();
+    await paste([png("a.png")]);
+    await screen.findByText("a.png");
+    fireEvent.submit(textbox().closest("form")!);
+    fireEvent.click(screen.getByRole("button", { name: "Refuse the send" }));
+    fireEvent.click(await screen.findByRole("button", { name: /a\.png/ }));
+    await paste([png("b.png")]);
+    await screen.findByText("b.png");
+    act(() => handle.current?.submit());
+    expect(attachedNames(taskActions.onStart.mock.calls[1]?.[1]?.references)).toEqual(["b.png"]);
+  });
+
+  // #3877, relocated with the Issue Retry: a retried start records the digests of the shown and
+  // the submitted text, like a typed start.
+  it("records the submitted task's digests on the Issue Retry", () => {
+    const submissions: ClientDiagnosticMeta["composerSubmission"][] = [];
+    setClientDiagnosticWriter((_message, meta) => {
+      if (meta?.composerSubmission !== undefined) submissions.push(meta.composerSubmission);
+    });
+    try {
+      const { taskActions, handle } = renderComposer();
+      act(() => handle.current?.submit());
+      const submitted = taskActions.onStart.mock.calls[0]?.[0] ?? "";
+      expect(submissions).toEqual([
+        expect.objectContaining({
+          kind: "start",
+          outcome: "attempted",
+          displayedDigest: sha256Hex("What does this screenshot show?"),
+          submittedDigest: sha256Hex(submitted),
+          draftMatchesInput: true,
+        }),
+      ]);
+    } finally {
+      resetClientDiagnosticWriter();
+    }
+  });
+
+  // Review 2026-11-29: the Recovery Retry started without the files the composer showed.
+  it("gives the Recovery Retry the shown files and records them as sent", async () => {
+    const { handle } = renderComposer();
+    await paste([png("recover.png")]);
+    await screen.findByText("recover.png");
+    let references: readonly unknown[] | undefined;
+    act(() => {
+      references = handle.current?.retryReferences();
+    });
+    expect(attachedNames(references)).toEqual(["recover.png"]);
+    fireEvent.click(screen.getByRole("button", { name: "Accept the send" }));
+    await waitFor(() => {
+      expect(screen.queryByText("recover.png")).toBeNull();
+    });
+  });
+
+  it("holds the Recovery Retry while a file is still being prepared", () => {
+    const { handle } = renderComposer();
+    fireEvent.paste(textbox(), {
+      clipboardData: {
+        files: [deferredPng("slow.png").file],
+        items: [],
+        getData: (): string => "",
+      },
+    });
+    let references: readonly unknown[] | undefined = [];
+    act(() => {
+      references = handle.current?.retryReferences();
+    });
+    expect(references).toBeUndefined();
+    expect(screen.getByText(/still being prepared/)).toBeInTheDocument();
+  });
+
+  // Review 2026-11-29: a batch over the bound decoded every file before refusing the excess.
+  it("never reads the files of a batch beyond the list's room", async () => {
+    renderComposer();
+    const files = Array.from({ length: CODING_WORKBENCH_PROMPT_REFERENCES_MAX + 4 }, (_, index) =>
+      png(`batch-${String(index)}.png`),
+    );
+    const reads = files.map((file) => vi.spyOn(file, "arrayBuffer"));
+    await paste(files);
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("at most 16 files");
+    });
+    const read = reads.filter((spy) => spy.mock.calls.length > 0).length;
+    expect(read).toBe(CODING_WORKBENCH_PROMPT_REFERENCES_MAX);
+    // A second batch into a full list reads nothing at all.
+    const extra = png("extra.png");
+    const extraRead = vi.spyOn(extra, "arrayBuffer");
+    await paste([extra]);
+    expect(extraRead).not.toHaveBeenCalled();
   });
 });

@@ -11,7 +11,10 @@ export function clipboardFiles(data: DataTransfer | null): readonly File[] {
   // A paste that carries text is a text paste, even where the source also put a picture of it on
   // the clipboard (a spreadsheet's cells, a document's selection): the text is pasted, no file taken.
   // Empty cells still carry their tabs; a lone line break beside a picture is no text of its own.
-  if (carriesText(data.getData("text/plain"))) return [];
+  // Markdown counts as text too: the rich editor pastes it even where no plain text comes along.
+  if (carriesText(data.getData("text/plain")) || carriesText(data.getData("text/markdown"))) {
+    return [];
+  }
   const listed = Array.from(data.files);
   if (listed.length > 0) return listed;
   return Array.from(data.items).flatMap((item) => {
@@ -66,9 +69,13 @@ const canvasImageReencoder: ImageReencoder = async (file, scale, quality) => {
   }
 };
 
+/** The largest picture that is drawn smaller at all; a larger one is refused before it is decoded. */
+export const IMAGE_SOURCE_MAX_BYTES = 20 * 1024 * 1024;
+
 /**
  * The image as it fits `maxBytes`: unchanged when it already does, else the first smaller JPEG that
- * fits, or undefined when none of the bounded attempts does or the image cannot be drawn.
+ * fits, or undefined when none of the bounded attempts does, the image cannot be drawn or it is too
+ * large to decode.
  */
 export async function fitImageWithin(
   file: Blob,
@@ -76,6 +83,7 @@ export async function fitImageWithin(
   reencode: ImageReencoder = canvasImageReencoder,
 ): Promise<Blob | undefined> {
   if (file.size <= maxBytes) return file;
+  if (file.size > IMAGE_SOURCE_MAX_BYTES) return undefined;
   for (const [scale, quality] of ATTEMPTS) {
     // Each attempt depends on the last one's size, so they run one after another.
     const smaller =

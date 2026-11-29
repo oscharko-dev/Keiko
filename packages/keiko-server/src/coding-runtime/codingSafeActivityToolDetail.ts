@@ -95,7 +95,7 @@ function reportedProgramKind(
   if (!Array.isArray(calls)) return undefined;
   let kind: CodingSafeActivityProgramKind | undefined;
   for (const call of calls.slice(0, PROGRAM_CALLS_READ_MAX)) {
-    const callKind = nestedCallKind(record(call)?.tool);
+    const callKind = nestedCallKind(record(call));
     if (callKind === "schedule") return "schedule";
     if (callKind === "command") kind = "command";
     else if (callKind === "tool") kind ??= "tool";
@@ -103,10 +103,18 @@ function reportedProgramKind(
   return kind;
 }
 
-/** One reported nested call's kind; an entry without a tool name counts as nothing. */
-function nestedCallKind(tool: unknown): CodingSafeActivityProgramKind | undefined {
+/**
+ * One reported nested call's kind; an entry without a tool name counts as nothing. An automation
+ * write changed a schedule only when that call itself completed: a denied or failed one is a tool.
+ */
+function nestedCallKind(
+  call: Readonly<Record<string, unknown>> | undefined,
+): CodingSafeActivityProgramKind | undefined {
+  const tool = call?.tool;
   if (typeof tool !== "string") return undefined;
-  if (tool.startsWith("automation.") && !AUTOMATION_READS.has(tool)) return "schedule";
+  if (tool.startsWith("automation.") && !AUTOMATION_READS.has(tool)) {
+    return call?.status === "completed" ? "schedule" : "tool";
+  }
   return tool === "shell" || tool === "bash" ? "command" : "tool";
 }
 

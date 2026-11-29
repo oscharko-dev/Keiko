@@ -2228,6 +2228,33 @@ describe("coding runtime routes", () => {
     });
   });
 
+  // Review 2026-11-29: a client that crosses the limit and then stops sending still gets its 413 at
+  // once; the refusal never waits for the end of a body it will not read.
+  it("answers 413 as soon as a body crosses the limit, without waiting for its end", async () => {
+    const session = pairedAppSession();
+    const req = new PassThrough();
+    const ctx = context(
+      "{}",
+      { runId: "run-1" },
+      "/api/coding-workbench/runtime/runs",
+      session.cookie,
+    );
+    (ctx as { req: unknown }).req = Object.assign(req, { headers: { cookie: session.cookie } });
+    req.write("x".repeat(64 * 1024 + 1));
+    // A handler that waited for the body's end would never answer: the test would time out.
+    try {
+      const stopped = await handleCodingRuntimeStop(
+        ctx,
+        runtime({ codingAppSessionChannel: session.channel }),
+      );
+      // The body never ended while the refusal was formed: the answer did not wait for it.
+      expect(req.writableEnded).toBe(false);
+      expect(stopped).toMatchObject({ status: 413 });
+    } finally {
+      req.end();
+    }
+  });
+
   // Images and PDFs ride inline on a prompt-carrying request; every other mutation stays a small
   // control body under the 64 KiB bound.
   it("reads a prompt-carrying body above the control bound, and only that one", async () => {

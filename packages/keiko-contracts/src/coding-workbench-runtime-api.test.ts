@@ -2807,12 +2807,33 @@ describe("attached prompt files", () => {
         },
       },
     ],
+    // Review 2026-11-29: 512 KiB + 1 encodes to the same length as 512 KiB.
+    [
+      "data 1 byte above the media bound",
+      {
+        attached: {
+          name: "a.png",
+          data: Buffer.alloc(CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES + 1).toString("base64"),
+        },
+      },
+    ],
+    [
+      "data 2 bytes above the media bound",
+      {
+        attached: {
+          name: "a.png",
+          data: Buffer.alloc(CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES + 2).toString("base64"),
+        },
+      },
+    ],
   ])("refuses %s", (_name, entry) => {
     expect(parse(entry).ok).toBe(false);
   });
 
-  it("admits data exactly at the media bound", () => {
-    const data = Buffer.alloc(CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES).toString("base64");
+  it.each([0, 1, 2])("admits data exactly at the media bound, less %i byte(s)", (under) => {
+    const data = Buffer.alloc(CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES - under).toString(
+      "base64",
+    );
     expect(parse({ attached: { name: "a.png", data } }).ok).toBe(true);
   });
 

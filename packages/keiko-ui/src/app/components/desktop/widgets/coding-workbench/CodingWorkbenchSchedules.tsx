@@ -18,10 +18,12 @@ import styles from "./CodingHistory.module.css";
  * A scheduled wake is started by the server, not by this window, so no run of this window changes
  * when it fires (U-57). The list is therefore read again once the next active wake is due, after
  * this grace (longer than the server's 15 s look at its schedules), and again while that wake stays
- * overdue, at most this many times until the list changes.
+ * overdue: at most this many times at that pace until the list changes, then at the slower pace,
+ * because a wake may wait much longer for an inactive workspace or another task's run.
  */
 export const SCHEDULE_REREAD_GRACE_MS = 16_000;
 export const SCHEDULE_REREAD_MAX_ATTEMPTS = 20;
+export const SCHEDULE_REREAD_SLOW_MS = 5 * 60 * 1_000;
 const SCHEDULE_REREAD_MAX_ARM_MS = 24 * 60 * 60 * 1_000;
 
 /**
@@ -51,9 +53,9 @@ export function CodingWorkbenchSchedules({
     onWakeMayHaveRun,
   );
   if (taskId === undefined || schedules.length === 0) return null;
-  // A run the window shows, or one the server names, holds the actions; a held change only waits,
-  // so the person may try again once the run has ended.
-  const heldByRun = runActive || schedules.some((one) => one.wait === "run-active");
+  // The run this window shows holds the actions. A schedule's `run-active` wait says only that some
+  // run holds the runtime, perhaps another task's, so it never locks this task's controls; a change
+  // the server holds back is a wait the person may try again.
   return (
     <section className={styles.cmpSchedules} aria-label={t("codingWorkbench.schedules.title")}>
       <strong>{t("codingWorkbench.schedules.title")}</strong>
@@ -63,7 +65,7 @@ export function CodingWorkbenchSchedules({
             <span>{scheduleSummary(schedule, t)}</span>
             <ScheduleActions
               schedule={schedule}
-              disabled={heldByRun || busy}
+              disabled={runActive || busy}
               onAct={(action): void => {
                 void act(schedule.id, action);
               }}
@@ -132,13 +134,19 @@ function useTaskSchedules(
 }
 
 // A wake or a held change may have started a run this window does not show yet: read the run again.
-function useFollowRun(onWakeMayHaveRun: (() => Promise<void>) | undefined): () => void {
-  return useCallback((): void => {
-    if (onWakeMayHaveRun === undefined) return;
-    onWakeMayHaveRun().catch((error: unknown) => {
-      reportScheduleFailure("run refresh", error);
-    });
-  }, [onWakeMayHaveRun]);
+// `onRead` hears of a read that succeeded, whose run status is then on screen.
+function useFollowRun(
+  onWakeMayHaveRun: (() => Promise<void>) | undefined,
+): (onRead?: () => void) => void {
+  return useCallback(
+    (onRead?: () => void): void => {
+      if (onWakeMayHaveRun === undefined) return;
+      onWakeMayHaveRun().then(onRead, (error: unknown) => {
+        reportScheduleFailure("run refresh", error);
+      });
+    },
+    [onWakeMayHaveRun],
+  );
 }
 
 // Pause, resume or delete one schedule. The task whose last change failed keeps its alert through
@@ -147,12 +155,14 @@ function useFollowRun(onWakeMayHaveRun: (() => Promise<void>) | undefined): () =
 function useScheduleAction(
   taskId: string | undefined,
   runActive: boolean,
-  followRun: () => void,
+  followRun: (onRead?: () => void) => void,
   reread: () => void,
 ): Omit<ScheduleView, "schedules"> {
   const [failedFor, setFailedFor] = useState<string | undefined>(undefined);
   const [waitingFor, setWaitingFor] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  // Counts run reads that answered after a held change: each settles the wait against them.
+  const [runReads, setRunReads] = useState(0);
   const act = useCallback(
     async (scheduleId: string, action: CodingWorkbenchScheduleAction): Promise<void> => {
       if (taskId === undefined) return;
@@ -165,7 +175,9 @@ function useScheduleAction(
         if (heldByRunRefusal(error)) {
           setFailedFor(undefined);
           setWaitingFor(taskId);
-          followRun();
+          followRun(() => {
+            setRunReads((count) => count + 1);
+          });
         } else {
           setFailedFor(taskId);
           reportScheduleFailure(action, error);
@@ -177,10 +189,11 @@ function useScheduleAction(
     },
     [taskId, followRun, reread],
   );
+  // The wait ends once the run is shown, or once a fresh run read shows none: a wake run that ended
+  // before this window saw it start leaves nothing to wait for.
   useEffect(() => {
-    if (!runActive) return;
-    setWaitingFor(undefined);
-  }, [runActive]);
+    if (runActive || runReads > 0) setWaitingFor(undefined);
+  }, [runActive, runReads]);
   return {
     act,
     busy,
@@ -261,7 +274,8 @@ function nextWakeAt(schedules: readonly CodingWorkbenchSchedule[]): number | und
 // the first moment this window can learn that a wake the server started has run. A timer never
 // waits longer than SCHEDULE_REREAD_MAX_ARM_MS: a farther wake is reached in bounded steps, each
 // of which only checks the clock. The next timer is armed after every finished read, a failed one
-// included, so the bounded retries do not depend on the list changing.
+// included, so the retries do not depend on the list changing; past the fast budget an overdue
+// wake is still read, at the slow pace, until the list changes.
 function useWakeReread(
   schedules: readonly CodingWorkbenchSchedule[],
   settledReads: number,
@@ -279,20 +293,21 @@ function useWakeReread(
       seen.current = signature;
       attempts.current = 0;
     }
-    if (wakeAt === undefined || attempts.current >= SCHEDULE_REREAD_MAX_ATTEMPTS) return;
+    if (wakeAt === undefined) return;
     const untilWake = Math.max(wakeAt - Date.now(), 0);
     // No delay exceeds what a timer holds: a larger one fires at once and would burn every attempt.
-    const timer = window.setTimeout(
-      () => {
-        if (Date.now() < wakeAt) {
-          setClockChecks((current) => current + 1);
-          return;
-        }
-        attempts.current += 1;
-        reread();
-      },
-      Math.min(untilWake + SCHEDULE_REREAD_GRACE_MS, SCHEDULE_REREAD_MAX_ARM_MS),
-    );
+    const delay =
+      attempts.current < SCHEDULE_REREAD_MAX_ATTEMPTS
+        ? Math.min(untilWake + SCHEDULE_REREAD_GRACE_MS, SCHEDULE_REREAD_MAX_ARM_MS)
+        : SCHEDULE_REREAD_SLOW_MS;
+    const timer = window.setTimeout(() => {
+      if (Date.now() < wakeAt) {
+        setClockChecks((current) => current + 1);
+        return;
+      }
+      attempts.current += 1;
+      reread();
+    }, delay);
     return (): void => {
       window.clearTimeout(timer);
     };

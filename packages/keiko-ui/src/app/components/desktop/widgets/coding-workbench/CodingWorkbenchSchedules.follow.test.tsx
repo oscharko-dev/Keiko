@@ -97,12 +97,21 @@ describe("following a scheduled wake run in the open task", () => {
     expect(follow).not.toHaveBeenCalled();
   });
 
-  it("holds the actions while a schedule waits for a run", async () => {
+  // Review 2026-11-29: `run-active` names the global runtime slot, perhaps another task's run, so a
+  // due schedule of this task waiting for it keeps this task's controls usable.
+  it("keeps the actions usable while a due schedule waits for another task's run", async () => {
     lists([schedule(-1_000, 1, "run-active")]);
     render(<CodingWorkbenchSchedules taskId="task-9" runActive={false} />);
     await flush();
+    expect(screen.getByRole("button", { name: /Pause/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Delete/ })).toBeEnabled();
+  });
+
+  it("holds the actions while this task's own run is shown", async () => {
+    lists([schedule(-1_000, 1, "run-active")]);
+    render(<CodingWorkbenchSchedules taskId="task-9" runActive />);
+    await flush();
     expect(screen.getByRole("button", { name: /Pause/ })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /Delete/ })).toBeDisabled();
   });
 });
 
@@ -113,7 +122,8 @@ describe("a schedule change while a run holds the task", () => {
     vi.mocked(controlCodingSchedule).mockRejectedValue(
       new ApiError("CODING_SCHEDULE_RUN_ACTIVE", "run active", 409),
     );
-    const follow = vi.fn(() => Promise.resolve());
+    // The run read is still on its way: until it answers, the change waits.
+    const follow = vi.fn(() => new Promise<void>(() => undefined));
     render(
       <CodingWorkbenchSchedules taskId="task-9" runActive={false} onWakeMayHaveRun={follow} />,
     );
@@ -184,6 +194,39 @@ describe("a schedule change while a run holds the task", () => {
       expect(screen.getByRole(expected)).toBeInTheDocument();
     }
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // Review 2026-11-29: a wake run that ended before the run read never shows as active, so the
+  // fresh read itself settles the wait.
+  it("lifts the wait notice when the fresh run read shows no run", async () => {
+    lists([schedule(600_000, 0)]);
+    vi.mocked(controlCodingSchedule).mockRejectedValue(
+      new ApiError("CODING_SCHEDULE_RUN_ACTIVE", "run active", 409),
+    );
+    let answer = (): void => undefined;
+    const follow = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    render(
+      <CodingWorkbenchSchedules taskId="task-9" runActive={false} onWakeMayHaveRun={follow} />,
+    );
+    await flush();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Pause/ }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    await act(async () => {
+      answer();
+      await Promise.resolve();
+    });
+    await flush();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("button", { name: /Pause/ })).toBeEnabled();
   });
 
   it("lifts the wait notice once a run is shown and settles", async () => {

@@ -1207,7 +1207,8 @@ function subagentReportCandidates(
   const calls = child === undefined ? undefined : children.launchCalls.get(child);
   if (calls === undefined || calls.length === 0 || typeof message.text !== "string") return [];
   const output = toolOutputPreview(subagentReportBody(message.text));
-  const state = reportedChildState(record(message.metadata)?.state);
+  const effective = effectiveReportState(message);
+  const state = effective === "running" ? "running" : reportedChildState(effective);
   return calls.map((launch, index) =>
     candidate(`${id}:subagent-report:${String(index)}`, "observation", message.text, {
       kind: "tool",
@@ -1219,6 +1220,16 @@ function subagentReportCandidates(
       ...(output === undefined ? {} : { presentation: { output } }),
     }),
   );
+}
+
+// 2.4.2 reports a child that finished its turn while its own background work still runs with
+// `metadata.state: "completed"` and the envelope's `state="running"` (`subagent-completion.ts`):
+// the envelope is the report's effective state, and "running" is an intermediate report.
+const REPORT_ENVELOPE_STATE = /^\s*<background-result\b[^>]*\bstate="([a-z]+)"/u;
+
+function effectiveReportState(message: Readonly<Record<string, unknown>>): unknown {
+  const text = typeof message.text === "string" ? message.text : "";
+  return REPORT_ENVELOPE_STATE.exec(text)?.[1] ?? record(message.metadata)?.state;
 }
 
 // How the child's round ended, as the runtime's report names it; an unnamed end is not a success.
@@ -1324,7 +1335,8 @@ function observeBackgroundChildren(
 ): void {
   if (message.type === "user") children.jobs.clear();
   const reported = backgroundReport(message);
-  if (reported !== undefined) children.reported.add(reported);
+  if (reported !== undefined && effectiveReportState(message) !== "running")
+    children.reported.add(reported);
   const ended = backgroundShellReport(message);
   if (ended !== undefined) children.jobs.delete(ended);
   if (message.type !== "assistant" || !Array.isArray(message.content)) return;

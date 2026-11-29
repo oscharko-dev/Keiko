@@ -2153,11 +2153,16 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   prompt's text bound, and the original runtime hands it to the model as its own user-message
   `image_url` or `file` part (`opencodeNativeMediaInput.real.test.ts`). An image or PDF from
   outside the workspace (attach button, drop or paste in the composer) rides the prompt as an
-  attached file, `{ attached: { name, data } }` with base64 bytes of at most 512 KiB: the server
+  attached file, `{ attached: { name, data } }` with base64 bytes decoding to at most 512 KiB (the
+  contract computes the decoded size from the length and padding): the server
   decides its medium from the bytes' own signature, never from the name or a declared type, under
   the same model gate, bounds and refusals, and names it `attached:<sha256>` in its evidence. Only
   start, retry and follow-up read a body of up to 2 MiB to carry them; every other control route
-  keeps its 64 KiB bound. The sent user message names its images and PDFs (name and kind) in the
+  keeps its 64 KiB bound; the shared bounded reader refuses a larger body the moment it crosses the
+  bound. The composer's files belong to the draft: leaving the task discards them, an accepted
+  request takes along exactly the files it carried and a refused one keeps them, whatever happens
+  to the text, and the Issue Retry and the Recovery Retry send the files the composer shows. The
+  sent user message names its images and PDFs (name and kind) in the
   safe activity feed, never their bytes. A `file://` URI is
   never sent (the client refuses it before a byte leaves), because the runtime would reopen the
   path after Keiko's check and a hard link swapped in between would reach the model instead (#3897

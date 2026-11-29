@@ -2662,9 +2662,12 @@ describe("OpenCode 2.1.4 background subagent reports (#3897, PR #4064)", () => {
       ["cancelled", "cancelled"],
       [undefined, "failed"],
     ] as const) {
+      // The producer writes the same end into the metadata and the envelope (`subagent-completion.ts`).
       const ended = realReport("ses_child", "stopped");
       const metadata = { ...(ended.metadata as Record<string, unknown>), state: reported };
-      const signals = toolSignals([user, launch("ses_child"), { ...ended, metadata }]);
+      const envelope = reported === undefined ? "" : ` state="${reported}"`;
+      const text = `<background-result kind="subagent" sessionID="ses_child"${envelope}>\nstopped\n</background-result>`;
+      const signals = toolSignals([user, launch("ses_child"), { ...ended, metadata, text }]);
       expect(signals.at(-1)).toMatchObject({ state: shown });
     }
   });
@@ -2694,6 +2697,24 @@ describe("OpenCode 2.1.4 background subagent reports (#3897, PR #4064)", () => {
       presentation: { output: { head: "second" } },
     });
     expect(rounds.filter((signal) => signal.state === "succeeded")).toHaveLength(2);
+  });
+
+  // Review 2026-11-29 (OpenCode 2.4.2 `subagent-completion.ts`): a child that finished its turn while
+  // its own background work still runs is reported with `metadata.state: "completed"` but the
+  // envelope's `state="running"`. That report is intermediate: the launch row keeps running and the
+  // parent's idle is held until the final report.
+  it("treats a report whose envelope says running as intermediate, not as the child's end", () => {
+    const intermediate = {
+      ...realReport("ses_child", "Partial.\n\nBackground work still running:\n- shell (npm test)"),
+      id: "msg_report_partial",
+      text: `<background-result kind="subagent" sessionID="ses_child" state="running" description="Explore the repository.">\nPartial.\n</background-result>`,
+    };
+    const held = [user, launch("ses_child"), intermediate, idle("msg_idle1")];
+    expect(toolSignals(held).at(-1)).toMatchObject({ callId: "call_msg_launch", state: "running" });
+    expect(kinds(held).at(-1)).not.toBe("terminal");
+    const final = [...held, realReport("ses_child", "All done."), idle("msg_idle2")];
+    expect(toolSignals(final).at(-1)).toMatchObject({ state: "succeeded" });
+    expect(kinds(final).at(-1)).toBe("terminal");
   });
 
   it("keeps an ordinary finished call succeeded", () => {

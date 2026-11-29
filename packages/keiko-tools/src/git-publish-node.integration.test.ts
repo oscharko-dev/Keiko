@@ -437,6 +437,31 @@ describe("governed remote publish (Node) — interactive route, remote-alias pin
     GIT_INTEGRATION_TIMEOUT_MS,
   );
 
+  // Review 2026-11-29: tracking is set where the branch has none; an upstream the operator chose,
+  // here another branch, is never redirected by a delivery push.
+  it(
+    "keeps an existing upstream that names another branch, and sets one where none exists",
+    async () => {
+      const verifiedCommitSha = git(work, ["rev-parse", "HEAD"]).trim();
+      git(work, ["push", "origin", `${verifiedCommitSha}:refs/heads/feat/kept-target`]);
+      git(work, ["fetch", "origin"]);
+      git(work, ["branch", "--set-upstream-to=origin/feat/kept-target", "feat/x"]);
+      const result = await interactivePublishAdapter().publish({
+        remoteAlias: "origin",
+        sourceBranchName: "feat/x",
+        remoteBranchName: "feat/x",
+        setUpstreamTracking: true,
+        verifiedCommitSha,
+      });
+      expect(result.outcome).toBe("succeeded");
+      expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(verifiedCommitSha);
+      expect(git(work, ["rev-parse", "--abbrev-ref", "feat/x@{upstream}"]).trim()).toBe(
+        "origin/feat/kept-target",
+      );
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+
   it(
     "still reports the push as succeeded even if the best-effort tracking follow-up cannot run, and reports the failure through onUpstreamTrackingFailure",
     async () => {

@@ -410,6 +410,12 @@ export function buildSetUpstreamToArgv(
   return ["branch", `--set-upstream-to=${remote}/${target}`, source];
 }
 
+/** Reads the branch's configured upstream (empty when it has none) before tracking is set. */
+export function buildUpstreamReadArgv(sourceBranchName: string): readonly string[] {
+  const source = assertRef(sourceBranchName, "sourceBranchName");
+  return ["branch", "--list", "--format=%(upstream)", source];
+}
+
 // ─── Lifecycle orchestration ─────────────────────────────────────────────────────────────────
 
 export interface GitPublishRequest {

@@ -89,7 +89,10 @@ runVerifiedPush(...)`), and both now share the mandatory-pinning invariant:
   established as a separate, local-only, no-network follow-up — `git branch
   --set-upstream-to=<remoteAlias>/<remoteBranchName> <sourceBranchName>` (`buildSetUpstreamToArgv`)
   — run through the SAME sandboxed publish executor immediately after a successful pinned push
-  (`applyUpstreamTrackingIfRequested`). The follow-up is best-effort: its failure never undoes or
+  (`applyUpstreamTrackingIfRequested`). It sets tracking only where the branch has none, read
+  through the same executor immediately before the write (`buildUpstreamReadArgv`), so an upstream
+  the operator configured is never redirected; a read that fails writes nothing and reports the
+  failure below. The follow-up is best-effort: its failure never undoes or
   fails the push, which has already succeeded by the time it runs. A failure (thrown, or a plain
   non-zero exit — `onTerminated` does not fire here, since it only covers a run the harness itself
   force-terminated, never an ordinary exit) is reported through the dedicated, content-free

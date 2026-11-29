@@ -41,8 +41,13 @@ export interface WorkbenchAttachments {
   readonly remove: (id: string) => void;
   /** What the next prompt sends; the list stays until the prompt is accepted. */
   readonly sendable: () => SendableFiles;
-  /** Removes the files an accepted prompt took along; files added since then stay. */
-  readonly drop: (ids: readonly string[]) => void;
+  /** Records the files a sent prompt carried; they leave when that prompt is accepted. */
+  readonly sent: (ids: readonly string[]) => void;
+  /**
+   * The answer to the last sent prompt: accepted removes the files it carried (files added since
+   * then stay), refused or failed keeps them for another try. The text of the draft plays no part.
+   */
+  readonly settled: (accepted: boolean) => void;
   /** Names why the files cannot go with the prompt as it stands, keeping them. */
   readonly refuse: (rejection: WorkbenchAttachmentRejection) => void;
 }
@@ -169,22 +174,38 @@ function admitted(
   return rejection === undefined ? { next } : { next, rejection };
 }
 
-function preparedAll(
+// The files of one intake, read and drawn one after another, so a large batch never decodes many
+// pictures at once.
+async function preparedInTurn(
   files: readonly File[],
   model: ModelCapability | undefined,
   reencode: ImageReencoder | undefined,
 ): Promise<readonly (WorkbenchAttachment | WorkbenchAttachmentRejection)[]> {
-  return Promise.all(
-    files.map((file) =>
-      prepared(file, model, reencode).catch((error: unknown) => {
-        // Body-free: the summary names the failure class, never the file or its bytes.
-        reportClientDiagnostic(
-          `[keiko] coding workbench attachment could not be read: ${clientErrorSummary(error)}`,
-        );
-        return "unreadable" as const;
-      }),
-    ),
-  );
+  const results: (WorkbenchAttachment | WorkbenchAttachmentRejection)[] = [];
+  for (const file of files) {
+    results.push(
+      await /* NOSONAR typescript:S9382 -- one file at a time bounds the decode work. */ preparedOrUnreadable(
+        file,
+        model,
+        reencode,
+      ),
+    );
+  }
+  return results;
+}
+
+function preparedOrUnreadable(
+  file: File,
+  model: ModelCapability | undefined,
+  reencode: ImageReencoder | undefined,
+): Promise<WorkbenchAttachment | WorkbenchAttachmentRejection> {
+  return prepared(file, model, reencode).catch((error: unknown) => {
+    // Body-free: the summary names the failure class, never the file or its bytes.
+    reportClientDiagnostic(
+      `[keiko] coding workbench attachment could not be read: ${clientErrorSummary(error)}`,
+    );
+    return "unreadable" as const;
+  });
 }
 
 function revokeAll(list: readonly (WorkbenchAttachment | WorkbenchAttachmentRejection)[]): void {
@@ -230,11 +251,97 @@ function useAttachmentList(): AttachmentList {
   return { attachments, rejection, latest, mounted, show };
 }
 
-// What a prompt takes along, and the list's answer once it is accepted or cannot go as it stands.
+/** The intakes still being prepared, and which draft owner they were started for. */
+interface Intake {
+  /** Bumped when the draft's owner changes: an intake of an earlier owner is never shown. */
+  readonly generation: RefObject<number>;
+  /** The files being prepared, counted against the list's bound before any is read. */
+  readonly reserved: RefObject<number>;
+  readonly inFlight: number;
+  readonly setInFlight: (update: (count: number) => number) => void;
+}
+
+function useIntake(): Intake {
+  const generation = useRef(0);
+  const reserved = useRef(0);
+  const [inFlight, setInFlight] = useState(0);
+  return { generation, reserved, inFlight, setInFlight };
+}
+
+// Files a person adds: only as many as the list still has room for are read at all, one at a time;
+// the rest are refused before any of their bytes is decoded.
+function useAdd(
+  input: { readonly enabled: boolean; readonly model: ModelCapability | undefined },
+  reencode: ImageReencoder | undefined,
+  list: AttachmentList,
+  intake: Intake,
+): (files: readonly File[]) => void {
+  const { enabled, model } = input;
+  const { latest, mounted, show } = list;
+  const { generation, reserved, setInFlight } = intake;
+  return useCallback(
+    (files: readonly File[]): void => {
+      if (!enabled || files.length === 0) return;
+      const room =
+        CODING_WORKBENCH_PROMPT_REFERENCES_MAX - latest.current.length - reserved.current;
+      const taken = files.slice(0, Math.max(0, room));
+      const overflow = taken.length < files.length ? "too-many" : undefined;
+      if (taken.length === 0) {
+        show(latest.current, overflow);
+        return;
+      }
+      const owner = generation.current;
+      reserved.current += taken.length;
+      setInFlight((count) => count + 1);
+      void preparedInTurn(taken, model, reencode)
+        .then((results) => {
+          // Files read after the composer closed or the task was left are never shown.
+          if (!mounted.current || owner !== generation.current) {
+            revokeAll(results);
+            return;
+          }
+          const { next, rejection: refused } = admitted(latest.current, results);
+          show(next, refused ?? overflow);
+        })
+        .finally(() => {
+          if (owner !== generation.current) return;
+          reserved.current -= taken.length;
+          if (mounted.current) setInFlight((count) => count - 1);
+        });
+    },
+    [enabled, model, reencode, latest, mounted, show, generation, reserved, setInFlight],
+  );
+}
+
+// The files belong to the draft they were added to: leaving the task (New task, another task)
+// discards them and every intake still on its way, as it discards the draft's text.
+function useOwnerReset(
+  owner: unknown,
+  list: AttachmentList,
+  intake: Intake,
+  armed: RefObject<readonly string[] | null>,
+): void {
+  const { latest, show } = list;
+  const { generation, reserved, setInFlight } = intake;
+  const shownOwner = useRef(owner);
+  useEffect(() => {
+    if (Object.is(shownOwner.current, owner)) return;
+    shownOwner.current = owner;
+    generation.current += 1;
+    reserved.current = 0;
+    armed.current = null;
+    setInFlight(() => 0);
+    revokeAll(latest.current);
+    show([], undefined);
+  }, [owner, latest, show, generation, reserved, setInFlight, armed]);
+}
+
+// What a prompt takes along, and the list's answer once that prompt is accepted or refused.
 function useSentFiles(
-  latest: RefObject<readonly WorkbenchAttachment[]>,
-  show: AttachmentList["show"],
-): Pick<WorkbenchAttachments, "sendable" | "drop" | "refuse"> {
+  list: AttachmentList,
+  armed: RefObject<readonly string[] | null>,
+): Pick<WorkbenchAttachments, "sendable" | "sent" | "settled" | "refuse"> {
+  const { latest, show } = list;
   const sendable = useCallback(
     (): SendableFiles => ({
       ids: latest.current.map((one) => one.id),
@@ -242,8 +349,17 @@ function useSentFiles(
     }),
     [latest],
   );
-  const drop = useCallback(
+  const sent = useCallback(
     (ids: readonly string[]): void => {
+      armed.current = ids;
+    },
+    [armed],
+  );
+  const settled = useCallback(
+    (accepted: boolean): void => {
+      const ids = armed.current;
+      armed.current = null;
+      if (!accepted || ids === null) return;
       const taken = new Set(ids);
       if (!latest.current.some((one) => taken.has(one.id))) return;
       revokeAll(latest.current.filter((one) => taken.has(one.id)));
@@ -252,7 +368,7 @@ function useSentFiles(
         undefined,
       );
     },
-    [latest, show],
+    [armed, latest, show],
   );
   const refuse = useCallback(
     (refused: WorkbenchAttachmentRejection): void => {
@@ -260,39 +376,28 @@ function useSentFiles(
     },
     [latest, show],
   );
-  return { sendable, drop, refuse };
+  return { sendable, sent, settled, refuse };
 }
 
 export function useCodingWorkbenchAttachments(input: {
   readonly enabled: boolean;
   readonly model: ModelCapability | undefined;
+  /**
+   * Who the draft belongs to; a change (New task, another task) discards the files and every intake
+   * still being prepared. Absent keeps one owner for the composer's life.
+   */
+  readonly owner?: unknown;
   /** Test seam: how an oversized image is drawn smaller; the browser canvas by default. */
   readonly reencode?: ImageReencoder | undefined;
 }): WorkbenchAttachments {
   const { model, reencode } = input;
   const enabled = input.enabled && workbenchModelTakesFiles(model);
-  const { attachments, rejection, latest, mounted, show } = useAttachmentList();
-  const [inFlight, setInFlight] = useState(0);
-  const add = useCallback(
-    (files: readonly File[]): void => {
-      if (!enabled || files.length === 0) return;
-      setInFlight((count) => count + 1);
-      void preparedAll(files, model, reencode)
-        .then((results) => {
-          // Files read after the composer closed are never shown; their previews end with it.
-          if (!mounted.current) {
-            revokeAll(results);
-            return;
-          }
-          const { next, rejection: refused } = admitted(latest.current, results);
-          show(next, refused);
-        })
-        .finally(() => {
-          if (mounted.current) setInFlight((count) => count - 1);
-        });
-    },
-    [enabled, model, reencode, latest, mounted, show],
-  );
+  const list = useAttachmentList();
+  const intake = useIntake();
+  const armed = useRef<readonly string[] | null>(null);
+  const add = useAdd({ enabled, model }, reencode, list, intake);
+  useOwnerReset(input.owner, list, intake, armed);
+  const { latest, show } = list;
   const remove = useCallback(
     (id: string): void => {
       revokeAll(latest.current.filter((one) => one.id === id));
@@ -303,7 +408,17 @@ export function useCodingWorkbenchAttachments(input: {
     },
     [latest, show],
   );
-  const { sendable, drop, refuse } = useSentFiles(latest, show);
-  const preparing = inFlight > 0;
-  return { enabled, attachments, rejection, preparing, add, remove, sendable, drop, refuse };
+  const { sendable, sent, settled, refuse } = useSentFiles(list, armed);
+  return {
+    enabled,
+    attachments: list.attachments,
+    rejection: list.rejection,
+    preparing: intake.inFlight > 0,
+    add,
+    remove,
+    sendable,
+    sent,
+    settled,
+    refuse,
+  };
 }

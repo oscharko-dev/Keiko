@@ -47,6 +47,7 @@ import {
   defineActivityLogOperation,
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { RequestBodyTooLargeError, readBoundedRequestBody } from "../bounded-request-body.js";
 import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
 import { holdAppSessionForCodingRun } from "../coding-app-session/codingRunSessionLease.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
@@ -228,8 +229,6 @@ function runtimeRefusalErrorKind(reason: RuntimeMutationRefusalReason): Activity
   return RUNTIME_REFUSAL_ERROR_KINDS[reason] ?? "internal";
 }
 
-class BodyTooLargeError extends Error {}
-
 interface RuntimeDeps {
   readonly orchestrator: CodingRuntimeOrchestrator;
   readonly eventHub: CodingRuntimeEventHub;
@@ -386,16 +385,10 @@ function bodyLimitOf(operation: RuntimeMutationOperationName): number {
     : MAX_BODY_BYTES;
 }
 
+// The shared bounded reader refuses a body the moment it crosses the limit, drops what it buffered
+// and drains the rest through the request's own lifecycle, so the client gets its 413 at once.
 async function readBody(req: IncomingMessage, limit: number = MAX_BODY_BYTES): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  // The whole request is read either way, so a client that sent too much still receives the 413.
-  for await (const chunk of req as AsyncIterable<Buffer>) {
-    total += chunk.length;
-    if (total <= limit) chunks.push(chunk);
-  }
-  if (total > limit) throw new BodyTooLargeError();
-  const raw = Buffer.concat(chunks).toString("utf8");
+  const raw = await readBoundedRequestBody(req, limit);
   if (raw.length === 0) return {};
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -415,7 +408,7 @@ async function withBody(
   try {
     return await work();
   } catch (error) {
-    if (error instanceof BodyTooLargeError) {
+    if (error instanceof RequestBodyTooLargeError) {
       onTooLarge?.();
       return {
         status: 413,

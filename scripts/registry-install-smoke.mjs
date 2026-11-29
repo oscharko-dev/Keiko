@@ -249,10 +249,30 @@ function packageSpecParts(spec) {
 const REGISTRY_READ_TIMEOUT_MS = 20_000;
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 
-async function httpStatus(url, method) {
+// A registry or CDN may redirect, so redirects are followed by hand: every hop is checked against
+// the transport rule before it is requested, and the chain is bounded.
+const REGISTRY_REDIRECTS_MAX = 5;
+
+async function fetchUnderTransportRule(url, init, timeoutMs) {
+  let target = url;
+  for (let hop = 0; hop <= REGISTRY_REDIRECTS_MAX; hop += 1) {
+    if (!admittedRegistryUrl(target)) return undefined;
+    const response =
+      await /* NOSONAR javascript:S9382 -- each hop follows the last */ globalThis.fetch(target, {
+        ...init,
+        redirect: "manual",
+        signal: globalThis.AbortSignal.timeout(timeoutMs),
+      });
+    const location = response.headers.get("location");
+    if (response.status < 300 || response.status >= 400 || location === null) return response;
+    target = new URL(location, target).href;
+  }
+  return undefined;
+}
+
+async function httpStatus(url, method, timeoutMs = REGISTRY_READ_TIMEOUT_MS) {
   try {
-    const signal = globalThis.AbortSignal.timeout(REGISTRY_READ_TIMEOUT_MS);
-    return (await globalThis.fetch(url, { method, redirect: "follow", signal })).status;
+    return (await fetchUnderTransportRule(url, { method }, timeoutMs))?.status ?? 0;
   } catch {
     // No answer at all is not npm's propagation lag; the installs report the unreachable registry.
     return 0;
@@ -261,12 +281,14 @@ async function httpStatus(url, method) {
 
 // The version's packument; null when the registry answers 404 (not listed yet), undefined when it
 // gives no usable answer.
-async function readRegistryJson(url) {
+async function readRegistryJson(url, timeoutMs = REGISTRY_READ_TIMEOUT_MS) {
   try {
-    const response = await globalThis.fetch(url, {
-      headers: { accept: "application/vnd.npm.install-v1+json" },
-      signal: globalThis.AbortSignal.timeout(REGISTRY_READ_TIMEOUT_MS),
-    });
+    const response = await fetchUnderTransportRule(
+      url,
+      { headers: { accept: "application/vnd.npm.install-v1+json" } },
+      timeoutMs,
+    );
+    if (response === undefined) return undefined;
     if (response.status === 404) return null;
     return response.ok ? await response.json() : undefined;
   } catch {
@@ -275,8 +297,8 @@ async function readRegistryJson(url) {
   }
 }
 
-// The tarball is polled under the script's own transport rule: HTTPS, or HTTP on loopback only.
-function pollableTarballUrl(value) {
+// Every registry read follows the script's own transport rule: HTTPS, or HTTP on loopback only.
+function admittedRegistryUrl(value) {
   if (typeof value !== "string") return false;
   try {
     const url = new URL(value);
@@ -292,17 +314,27 @@ function pollableTarballUrl(value) {
 
 // What the registry says about the version's tarball now. Only "unlisted" (the packument does not
 // name the version yet) and 404 (the CDN does not serve the named tarball yet) are propagation lag.
-// A tag or range has no single tarball to wait for and is left to the installs.
-async function tarballObservation(registryUrl, spec, readJson, status) {
+// A tag or range has no single tarball to wait for and is left to the installs. Each read gets
+// what is left of the wait's deadline, and none starts once it is spent.
+async function tarballObservation(registryUrl, spec, readJson, status, remaining) {
   const { name, version } = packageSpecParts(spec);
   if (!EXACT_VERSION.test(version)) return "unpinned";
+  const listed = await listedTarball(registryUrl, name, version, readJson, remaining);
+  if (listed.observation !== undefined) return listed.observation;
+  if (remaining() <= 0) return "deadline";
+  return String(await status(listed.tarball, remaining()));
+}
+
+// The tarball URL the packument names for the version, or the observation that ends the read.
+async function listedTarball(registryUrl, name, version, readJson, remaining) {
   const base = registryUrl.endsWith("/") ? registryUrl : `${registryUrl}/`;
-  const packument = await readJson(`${base}${encodeURIComponent(name)}`);
-  if (packument === undefined) return "unreachable";
+  if (remaining() <= 0) return { observation: "deadline" };
+  const packument = await readJson(`${base}${encodeURIComponent(name)}`, remaining());
+  if (packument === undefined) return { observation: "unreachable" };
   const tarball = packument?.versions?.[version]?.dist?.tarball;
-  if (tarball === undefined) return "unlisted";
-  if (!pollableTarballUrl(tarball)) return "unpollable";
-  return String(await status(tarball));
+  if (tarball === undefined) return { observation: "unlisted" };
+  if (!admittedRegistryUrl(tarball)) return { observation: "unpollable" };
+  return { tarball };
 }
 
 const TARBALL_PENDING = new Set(["unlisted", "404"]);
@@ -312,7 +344,7 @@ function tarballWaitSettings(overrides) {
     registryUrl: registry,
     spec: packageSpec,
     readJson: readRegistryJson,
-    status: (url) => httpStatus(url, "HEAD"),
+    status: (url, timeoutMs) => httpStatus(url, "HEAD", timeoutMs),
     sleep: (ms) => delay(ms),
     now: () => Date.now(),
     maxWaitMs: TARBALL_SERVED_WAIT_MAX_MS,
@@ -323,24 +355,30 @@ function tarballWaitSettings(overrides) {
 
 /**
  * Waits while the registry answers that the version's tarball is not served yet. Every read is a
- * fresh request; the wait is bounded by `maxWaitMs` and fails closed with the last observation.
- * Any other answer ends the wait at once: the installs that follow prove or refuse the package.
+ * fresh request; the wait, its requests included, is bounded by `maxWaitMs` and fails closed with
+ * the last observation. Any other answer ends the wait at once: the installs that follow prove or
+ * refuse the package.
  */
 async function waitForServedTarball(overrides = {}) {
   const { registryUrl, spec, readJson, status, sleep, now, maxWaitMs, pollMs } =
     tarballWaitSettings(overrides);
   const deadline = now() + maxWaitMs;
+  const remaining = () => Math.min(REGISTRY_READ_TIMEOUT_MS, deadline - now());
+  let last = "unlisted";
   for (;;) {
     const observed = await /* NOSONAR javascript:S9382 -- one read per poll */ tarballObservation(
       registryUrl,
       spec,
       readJson,
       status,
+      remaining,
     );
-    if (!TARBALL_PENDING.has(observed)) return;
-    if (now() + pollMs > deadline) {
+    if (observed !== "deadline" && !TARBALL_PENDING.has(observed)) return;
+    if (observed !== "deadline") last = observed;
+    // A read after the next poll would have no time left inside the bound.
+    if (observed === "deadline" || now() + pollMs >= deadline) {
       throw new SmokeGateFailure(
-        `registry tarball for ${spec} is not served (last ${observed}) ` +
+        `registry tarball for ${spec} is not served (last ${last}) ` +
           `after ${String(Math.round(maxWaitMs / 1000))} s.`,
       );
     }
@@ -461,10 +499,10 @@ async function yarnSmoke(yarnLocator, timeoutMs) {
   }
 }
 
-async function runRegistryInstallSmokeWithLocator(yarnLocator) {
+async function runRegistryInstallSmokeWithLocator(yarnLocator, waitForTarball) {
   const timeoutMs = registryInstallTimeoutMs();
   assertTlsVerificationEnabled();
-  await waitForServedTarball();
+  await waitForTarball();
   await npmSmoke(timeoutMs);
   await yarnSmoke(yarnLocator, timeoutMs);
 
@@ -472,11 +510,15 @@ async function runRegistryInstallSmokeWithLocator(yarnLocator) {
 }
 
 export async function runRegistryInstallSmoke() {
-  await runRegistryInstallSmokeWithLocator(registryYarnLocator());
+  await runRegistryInstallSmokeWithLocator(registryYarnLocator(), waitForServedTarball);
 }
 
+// The test entry proves the installs against stubbed installers and never reads a registry over the
+// network: the tarball wait has its own suite, its real HTTP path against a loopback registry.
 export async function runRegistryInstallSmokeForTest(yarnLocator) {
-  await runRegistryInstallSmokeWithLocator(testRegistryYarnLocator(yarnLocator));
+  await runRegistryInstallSmokeWithLocator(testRegistryYarnLocator(yarnLocator), () =>
+    Promise.resolve(),
+  );
 }
 
 export const registryInstallSmokeInternalsForTest = {
@@ -493,6 +535,7 @@ export const registryInstallSmokeInternalsForTest = {
   run,
   smokeGateYarnPackageManager,
   testRegistryYarnLocator,
+  httpStatus,
   waitForServedTarball,
   writeYarnSmokeConfiguration,
   writeYarnSmokeManifest,
