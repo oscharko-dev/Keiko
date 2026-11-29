@@ -5135,7 +5135,7 @@
       "oneClickEligible": true,
       "releaseNoteBullets": [
         "Coding Workbench: images and PDFs from outside the workspace are attached by the button, by drag and drop or by paste; the server decides the medium from the file's own bytes and applies the selected model's limits, and the sent message names its files. #4491",
-        "Chat and the Coding Workbench: a model that does not read a document format itself receives the file's text from Keiko's attachment reader (PDF, Word, Excel, PowerPoint, HTML, CSV and any plain-text file); other formats, such as OpenDocument, are refused as unsupported and the composer names why; a PDF goes as a document only to a model that reads documents, images still need an image model, and an SVG is sent as its XML text, never drawn.",
+        "Chat and the Coding Workbench: a model that does not read a document format itself receives the file's text from Keiko's attachment reader (PDF, Word .docx, Excel .xlsx, PowerPoint .pptx, HTML, CSV and any plain-text file); other formats, such as OpenDocument and the legacy binary .doc, .xls and .ppt, are refused as unsupported and the composer names why; a PDF goes as a document only to a model that reads documents, images still need an image model, and an SVG is sent as its XML text, never drawn.",
         "Subagents: the launch row keeps running until the child's report arrives, shows that report and settles as it names it.",
         "Scheduled continuations: a change refused while a run holds the task waits for that run instead of failing, a wake's run appears without a reload, and Code Mode program rows are named by the calls they made.",
         "Reading one file outside the workspace asks once, and the approved directory covers that read.",
