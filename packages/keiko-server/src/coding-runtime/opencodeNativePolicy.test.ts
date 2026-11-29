@@ -24,6 +24,8 @@ import {
   type OpenCodeNativePolicyRequest,
   openCodeNativeCreditedKinds,
   openCodeNativeVerificationKind,
+  openCodeExternalDirectoryAsk,
+  openCodeExternalReadCovered,
 } from "./opencodeNativePolicy.js";
 import { openCodeNativeMcpAdmission } from "./opencodeNativeMcp.js";
 import {
@@ -1460,6 +1462,53 @@ describe("accepted external references (#3900 AC5)", () => {
 // output directory and tells the model where. Reading it back is the model's own output, so it is a
 // plain read in every mode; nothing else outside the workspace opens, it is never writable, and the
 // sensitive-path, link and hard-link refusals hold inside it.
+describe("one approval for one external read (parity row C08)", () => {
+  const ask = (
+    permission: string,
+    resources: readonly string[],
+    searchPath?: string,
+  ): OpenCodeNativePolicyRequest => ({
+    runId: "run_1",
+    sessionID: "ses_1",
+    permission,
+    resources,
+    ...(searchPath === undefined ? {} : { searchPath }),
+  });
+  const approved = ["/ext/docs"];
+
+  it("names the directories of an external_directory ask only", () => {
+    expect(openCodeExternalDirectoryAsk(ask("external_directory", ["/ext/docs/*"]))).toEqual([
+      "/ext/docs",
+    ]);
+    expect(openCodeExternalDirectoryAsk(ask("external_directory", ["docs/*"]))).toBeUndefined();
+    expect(openCodeExternalDirectoryAsk(ask("external_directory", []))).toBeUndefined();
+    expect(openCodeExternalDirectoryAsk(ask("read", ["/ext/docs/a.md"]))).toBeUndefined();
+  });
+
+  it("covers a read, list or search inside the approved directory", () => {
+    expect(openCodeExternalReadCovered(ask("read", ["/ext/docs/a.md"]), approved)).toBe(true);
+    expect(openCodeExternalReadCovered(ask("list", ["/ext/docs/sub"]), approved)).toBe(true);
+    expect(openCodeExternalReadCovered(ask("grep", ["TODO"], "/ext/docs"), approved)).toBe(true);
+    expect(openCodeExternalReadCovered(ask("glob", ["*.md"], "/ext/docs/sub"), approved)).toBe(
+      true,
+    );
+  });
+
+  it("covers nothing outside it, nothing relative and no other action", () => {
+    expect(openCodeExternalReadCovered(ask("read", ["/ext/other/a.md"]), approved)).toBe(false);
+    expect(openCodeExternalReadCovered(ask("read", ["/ext/docs/../x.md"]), approved)).toBe(false);
+    expect(openCodeExternalReadCovered(ask("read", ["/ext/docsx/a.md"]), approved)).toBe(false);
+    expect(openCodeExternalReadCovered(ask("read", ["a.md"]), approved)).toBe(false);
+    expect(
+      openCodeExternalReadCovered(ask("read", ["/ext/docs/a.md", "/etc/hosts"]), approved),
+    ).toBe(false);
+    expect(openCodeExternalReadCovered(ask("read", []), approved)).toBe(false);
+    expect(openCodeExternalReadCovered(ask("grep", ["TODO"]), approved)).toBe(false);
+    expect(openCodeExternalReadCovered(ask("edit", ["/ext/docs/a.md"]), approved)).toBe(false);
+    expect(openCodeExternalReadCovered(ask("shell", ["cat /ext/docs/a.md"]), approved)).toBe(false);
+  });
+});
+
 describe("the saved full output of a shortened tool result (PERF-2)", () => {
   function saved(): { readonly root: string; readonly output: string; readonly workspace: string } {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-native-tool-output-")));

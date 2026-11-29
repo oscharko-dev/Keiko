@@ -13605,6 +13605,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      approvalCarried: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["external-directory"],
+      },
     },
     causal: "correlation",
     lifecycle: "state",

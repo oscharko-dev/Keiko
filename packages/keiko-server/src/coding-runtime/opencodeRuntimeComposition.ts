@@ -225,6 +225,8 @@ import {
 import { openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
 import {
   decideOpenCodeNativePolicy,
+  openCodeExternalDirectoryAsk,
+  openCodeExternalReadCovered,
   nativeAuthorityRefusalMessage,
   openCodeNativeEditFiles,
   openCodeNativeVerificationKind,
@@ -1006,6 +1008,11 @@ interface PreparedRun {
   childSessionIds?: Set<string> | undefined;
   /** The directories the run's sessions were admitted to move to (#3903 AC4). */
   sessionLocations?: Set<string> | undefined;
+  /**
+   * The external directories a person approved, by the tool call that asked (parity row C08). The
+   * same call's read, list or search inside one is approved with no second card; used once.
+   */
+  approvedExternalCalls?: Map<string, readonly string[]> | undefined;
   /** What the last question list line counted (`opencodeNativeQuestions.ts`; a line per change). */
   questionList?: { signature?: string | undefined } | undefined;
   /**
@@ -4669,6 +4676,7 @@ async function answerNativePolicy(
     sessionRelation: settled.sessionRelation,
     ...(settled.authority === undefined ? {} : { authority: settled.authority }),
     ...(worktree === undefined ? {} : { worktree: worktree.disposition }),
+    ...(settled.approvalCarried === true ? { approvalCarried: true } : {}),
   });
   return worktree === undefined
     ? nativePolicyResult(settled, decision)
@@ -4833,7 +4841,55 @@ async function settleNativePolicyOutcome(
   noteAdmittedEditTargets(run, request);
   noteAdmittedEditEvidence(run, request, decision.classification, { deps, sessionRelation });
   noteAdmittedVerification(run, deps, request);
-  return { outcome, authority: { charge: admission.charge } };
+  noteApprovedExternalDirectory(run, request, outcome);
+  return {
+    outcome,
+    authority: { charge: admission.charge },
+    ...(decided.approvalCarried === true ? { approvalCarried: true } : {}),
+  };
+}
+
+/** At most this many approved external directories wait for their call's read at once. */
+const APPROVED_EXTERNAL_CALLS_MAX = 32;
+
+function nativeCallKey(request: OpenCodeNativePolicyRequest): string | undefined {
+  const { source } = request;
+  return source === undefined
+    ? undefined
+    : JSON.stringify([request.sessionID, source.messageID, source.id]);
+}
+
+/** A person approved a call's external directory: the call's own read inside it needs no card. */
+function noteApprovedExternalDirectory(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  outcome: OpenCodeNativePolicyOutcome,
+): void {
+  const directories = openCodeExternalDirectoryAsk(request);
+  const key = nativeCallKey(request);
+  if (outcome !== "approved" || directories === undefined || key === undefined) return;
+  const calls = (run.approvedExternalCalls ??= new Map());
+  calls.delete(key);
+  calls.set(key, directories);
+  for (const oldest of calls.keys()) {
+    if (calls.size <= APPROVED_EXTERNAL_CALLS_MAX) break;
+    calls.delete(oldest);
+  }
+}
+
+/** Whether the call's approved external directory covers this ask; the approval is used once. */
+function carriedExternalApproval(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  decision: OpenCodeNativePolicyDecision,
+): boolean {
+  const key = nativeCallKey(request);
+  if (decision.effect !== "ask" || decision.classification.scope !== "external-file") return false;
+  const directories = key === undefined ? undefined : run.approvedExternalCalls?.get(key);
+  if (key === undefined || directories === undefined) return false;
+  if (!openCodeExternalReadCovered(request, directories)) return false;
+  run.approvedExternalCalls?.delete(key);
+  return true;
 }
 
 /**
@@ -4918,19 +4974,24 @@ async function humanDecidedOutcome(
     decision.effect === "ask" ? await jiraTemplateRefusal(run, request, deps) : undefined;
   if (templateRefusal !== undefined)
     return { outcome: "template-refused", refusal: templateRefusal };
-  const outcome: OpenCodeNativePolicyOutcome =
-    decision.effect === "ask"
-      ? await nativePolicyHumanDecision(
-          run,
-          withJiraWriteReview(decision, run, request, deps),
-          signal,
-          deps,
-          context.approvals,
-        )
-      : "allowed";
+  const carried = carriedExternalApproval(run, request, decision);
+  let outcome: OpenCodeNativePolicyOutcome = carried ? "approved" : "allowed";
+  if (decision.effect === "ask" && !carried)
+    outcome = await nativePolicyHumanDecision(
+      run,
+      withJiraWriteReview(decision, run, request, deps),
+      signal,
+      deps,
+      context.approvals,
+    );
   noteDeniedVerification(deps, request, outcome);
   if (outcome !== "allowed" && outcome !== "approved") return { outcome };
-  return staleAfterHumanDecision(decision, context.recheck) ?? { outcome };
+  return (
+    staleAfterHumanDecision(decision, context.recheck) ?? {
+      outcome,
+      ...(carried ? { approvalCarried: true } : {}),
+    }
+  );
 }
 
 /**
@@ -5173,6 +5234,8 @@ interface NativePolicySettlement {
   readonly authority?: OpenCodeNativeAuthorityEvidence;
   /** The model-facing reason of a refusal found after the human's decision (a re-check). */
   readonly refusal?: string;
+  /** Approved by the call's approved external directory, with no card of its own (C08). */
+  readonly approvalCarried?: true;
 }
 
 function nativeEffectAdmission(

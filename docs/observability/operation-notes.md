@@ -798,6 +798,9 @@ the `permission` class the runtime asked about (an `edit` permission covers edit
 Code Mode program), `schedule`, `session`, `worktree`, `mcp` or `other`. It is derived from the
 evaluated permission (an MCP tool by its classification), never from a path, command or argument, so
 a log tells a command from a file edit or a scheduled-task change without any body.
+A read, list or search of an accepted external reference that the same call's approved
+`external_directory` ask already covers is recorded with `effect` `ask`, `outcome` `approved`,
+`approvalCarried` `external-directory` and no `requestId`: no second card was shown for it.
 
 `coding-runtime.tool-output.shortened` records one line per tool call whose result the runtime kept
 only the start of for the model (its `tool_output` cap, 51,200 bytes and 2,000 lines, protects the

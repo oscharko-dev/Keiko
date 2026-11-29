@@ -14975,6 +14975,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "approvalCarried",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "authorityReason",
               "type": "string",
               "dataClass": "closed-enum",

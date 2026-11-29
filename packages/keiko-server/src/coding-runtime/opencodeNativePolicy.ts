@@ -1537,7 +1537,7 @@ function admittedRelative(resource: string, roots: AdmittedRoots): string | unde
  * (#3900 AC5); every other external directory stays a hard denial.
  */
 function externalDirectory(resources: readonly string[], roots: AdmittedRoots): Classified {
-  const directories = resources.map((resource) => resource.trim().replace(/[\\/]\*$/u, ""));
+  const directories = externalDirectoryPaths(resources);
   const within = (root: string | undefined): boolean =>
     root !== undefined &&
     directories.length > 0 &&
@@ -1552,6 +1552,52 @@ function externalDirectory(resources: readonly string[], roots: AdmittedRoots): 
     reason: "workspace-escape",
     message: "Keiko refused this action: files outside the task workspace are not accessible.",
   };
+}
+
+function externalDirectoryPaths(resources: readonly string[]): readonly string[] {
+  return resources.map((resource) => resource.trim().replace(/[\\/]\*$/u, ""));
+}
+
+/**
+ * The directories an `external_directory` ask names, or `undefined` for every other ask. OpenCode
+ * asks it before a read, list or search outside the workspace and then asks that tool's own
+ * permission from the same call, so below Full access one read of an accepted external reference
+ * reached the person as two cards (parity row C08).
+ */
+export function openCodeExternalDirectoryAsk(
+  request: OpenCodeNativePolicyRequest,
+): readonly string[] | undefined {
+  if (request.permission !== "external_directory") return undefined;
+  const directories = externalDirectoryPaths(request.resources);
+  return directories.length > 0 && directories.every((directory) => isAbsolute(directory))
+    ? directories
+    : undefined;
+}
+
+/**
+ * Whether a person's approval of a call's external directory covers this ask of the same call: a
+ * read or list of absolute paths, or a search of an absolute directory, all inside one of the
+ * approved directories. Every other action, and any path outside them, is decided on its own.
+ */
+export function openCodeExternalReadCovered(
+  request: OpenCodeNativePolicyRequest,
+  approvedDirectories: readonly string[],
+): boolean {
+  const paths = externalReadPaths(request);
+  return (
+    paths.length > 0 &&
+    paths.every(
+      (path) =>
+        isAbsolute(path.trim()) &&
+        approvedDirectories.some((directory) => workspaceRelative(path, directory) !== undefined),
+    )
+  );
+}
+
+function externalReadPaths(request: OpenCodeNativePolicyRequest): readonly string[] {
+  if (SEARCH_ACTIONS.has(request.permission))
+    return request.searchPath === undefined ? [] : [request.searchPath];
+  return request.permission === "read" || request.permission === "list" ? request.resources : [];
 }
 
 /**
@@ -2056,6 +2102,14 @@ export const CODING_RUNTIME_NATIVE_POLICY_DECIDED_OPERATION = defineActivityLogO
     },
     // The UTF-8 size of the producer's diff for a proposed edit, charged to the patch budget.
     patchBytes: { type: "integer", dataClass: "count", required: false },
+    // An ask approved with no card of its own: the person's approval of the same call's external
+    // directory covers its read, list or search inside that directory (parity row C08).
+    approvalCarried: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["external-directory"],
+    },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -2157,11 +2211,12 @@ export function recordOpenCodeNativePolicyDecision(
     readonly sessionRelation?: OpenCodeNativeSessionRelation | undefined;
     readonly authority?: OpenCodeNativeAuthorityEvidence | undefined;
     readonly worktree?: NativeWorktreeDisposition | undefined;
+    /** The approval came from the call's approved external directory; no card was shown. */
+    readonly approvalCarried?: boolean | undefined;
   },
 ): void {
   const { request, decision } = input;
   const risk = decision.classification?.risk;
-  const requestId = decision.effect === "ask" ? decision.event.requestId : undefined;
   sink.write(
     activityLogEvent(
       CODING_RUNTIME_NATIVE_POLICY_DECIDED_OPERATION,
@@ -2178,11 +2233,20 @@ export function recordOpenCodeNativePolicyDecision(
         resourceDigest: createHash("sha256")
           .update(JSON.stringify(request.resources), "utf8")
           .digest("hex"),
-        ...(requestId === undefined ? {} : { requestId }),
+        ...approvalFields(decision, input.approvalCarried === true),
         ...(request.patchBytes === undefined ? {} : { patchBytes: request.patchBytes }),
         ...(input.worktree === undefined ? {} : { worktree: input.worktree }),
         ...authorityEvidenceFields(input.authority),
       },
     ),
   );
+}
+
+/** The card an ask raised, or the carried approval that raised none (parity row C08). */
+function approvalFields(
+  decision: OpenCodeNativePolicyDecision,
+  carried: boolean,
+): { readonly requestId?: string; readonly approvalCarried?: "external-directory" } {
+  if (carried) return { approvalCarried: "external-directory" };
+  return decision.effect === "ask" ? { requestId: decision.event.requestId } : {};
 }

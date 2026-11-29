@@ -1643,7 +1643,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   and credential names still win inside it), an `external_directory` rule per root that hands each
   read to the policy, and the producer's own local `references` (named `external-1`, …). The
   policy decides each read there as an `external-file` action of the run's mode (asked below Full
-  access), keeps the workspace's sensitive-path and hard-link refusals, and refuses every write. The
+  access), keeps the workspace's sensitive-path and hard-link refusals, and refuses every write.
+  OpenCode asks `external_directory` and then the tool's own permission from the same call; the
+  person's approval of the directory covers that one call's read, list or search inside it, once,
+  so one read is one card (parity row C08). Every other action of that call is decided on its own,
+  and the decision line names the carried approval (`approvalCarried`). The
   Linux mount allowlist names no external root yet, so none is admitted there; repository
   references would leave the machine and stay refused.
 - **Web search runs through the search integration the operator admitted (T15, #3903 AC3,

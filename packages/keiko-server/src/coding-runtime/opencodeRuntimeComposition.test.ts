@@ -817,6 +817,8 @@ interface StartBridgeControl {
   readonly repositoryInstructions?: InstructionsCopyPort;
   /** The managed owner for an approved Code Mode `worktree_create` (#3903 AC4). */
   readonly nativeWorktrees?: NativeWorktreeProvisionPort;
+  /** The operator's accepted external references the run's policy admits (#3900 AC5). */
+  readonly externalReadRoots?: readonly string[];
   /** #3900 AC4 / #3903 AC1: the run's configuration documents and the gateway's further models. */
   readonly configDocuments?: () => Promise<readonly Readonly<Record<string, unknown>>[]>;
   readonly agentModelCatalog?: () => OpenCodeAgentModelCatalog | undefined;
@@ -1212,11 +1214,15 @@ function optionalRepositoryInstructions(control: StartBridgeControl | undefined)
 
 function optionalNativeWorktrees(control: StartBridgeControl | undefined): {
   readonly nativeWorktrees?: NativeWorktreeProvisionPort;
+  readonly externalReadRoots?: readonly string[];
   readonly configDocuments?: () => Promise<readonly Readonly<Record<string, unknown>>[]>;
   readonly agentModelCatalog?: () => OpenCodeAgentModelCatalog | undefined;
 } {
   return {
     ...(control?.nativeWorktrees === undefined ? {} : { nativeWorktrees: control.nativeWorktrees }),
+    ...(control?.externalReadRoots === undefined
+      ? {}
+      : { externalReadRoots: control.externalReadRoots }),
     ...(control?.configDocuments === undefined ? {} : { configDocuments: control.configDocuments }),
     ...(control?.agentModelCatalog === undefined
       ? {}
@@ -4376,6 +4382,69 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       }
     },
   );
+
+  it("asks once for an external read: the call's approved directory covers its read (C08)", async () => {
+    const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+    const activityLog = createBufferedServerLogSink();
+    const external = mkdtempSync(join(tmpdir(), "keiko-external-root-"));
+    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "supervised-coding",
+      runtimeEvents,
+      activityLog,
+      externalReadRoots: [external],
+    });
+    writeFileSync(join(external, "note.txt"), "marker\n");
+    const ask = (
+      permission: string,
+      resources: readonly string[],
+      id: string,
+    ): Promise<{ readonly body: string }> =>
+      fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body: JSON.stringify({
+          ...(JSON.parse(nativeAsk("ses_tool", permission, { messageID: "msg_1", id })) as object),
+          resources,
+        }),
+      });
+    const cards = (): CodingWorkbenchRuntimeEvent[] =>
+      runtimeEvents.filter((event) => event.kind === "permission-requested");
+    const approveCard = async (count: number): Promise<void> => {
+      await vi.waitFor(() => {
+        expect(cards()).toHaveLength(count);
+      });
+      const permission = cards()[count - 1]?.permissionRequest;
+      if (permission === undefined || Array.isArray(permission)) throw new Error("expected ask");
+      await fixture.runtime.runPort.replyPermission(FIXTURE_RUN_ID, permission.requestId, "once");
+    };
+    try {
+      const directory = ask("external_directory", [`${external}/*`], "call_1");
+      await approveCard(1);
+      expect(JSON.parse((await directory).body)).toMatchObject({ effect: "allow" });
+      const read = await ask("read", [join(external, "note.txt")], "call_1");
+      expect(JSON.parse(read.body)).toMatchObject({ effect: "allow" });
+      expect(cards()).toHaveLength(1);
+      // The approval is used once, and only by its own call: another call's read is asked again.
+      const again = ask("read", [join(external, "note.txt")], "call_2");
+      await approveCard(2);
+      expect(JSON.parse((await again).body)).toMatchObject({ effect: "allow" });
+      const decided = activityLog.events
+        .filter((event) => event.op === "coding-runtime.native-policy.decided")
+        .map((event) => event.extra);
+      expect(decided).toHaveLength(3);
+      expect(decided[1]).toMatchObject({
+        permission: "read",
+        effect: "ask",
+        outcome: "approved",
+        approvalCarried: "external-directory",
+      });
+      expect(decided[1]).not.toHaveProperty("requestId");
+      expect(decided[2]).not.toHaveProperty("approvalCarried");
+    } finally {
+      rmSync(external, { recursive: true, force: true });
+      await fixture.stop();
+    }
+  });
 
   // #4271 A2: the human may take minutes; a link swapped in meanwhile must not ride the approval.
   it("re-checks the paths after the human approved, so a link swapped in while waiting is refused", async (testContext) => {
