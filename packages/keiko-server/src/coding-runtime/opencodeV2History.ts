@@ -1193,12 +1193,35 @@ const SUBAGENT_REPORT_HEADER_LINE =
 const SUBAGENT_REPORT_WRAPPER =
   /^\s*<(background-result|subagent)\b[^>]*>\n?([\s\S]*?)\n?<\/\1>\s*$/u;
 
-function subagentReportBody(text: string): string {
+// 2.4.2 also keeps the description apart (`message.description`): with it the header's end is
+// exact, whatever the description holds (a `>`, a line break, the closing tag), and the heuristic
+// below serves only reports without it.
+const BACKGROUND_RESULT_OPEN = /^\s*<background-result\b/u;
+const BACKGROUND_RESULT_CLOSE = "</background-result>";
+
+function exactReportBody(text: string, description: unknown): string | undefined {
+  if (typeof description !== "string" || !BACKGROUND_RESULT_OPEN.test(text)) return undefined;
+  const header = ` description="${description}">`;
+  const start = text.indexOf(header);
+  const report = text.trimEnd();
+  if (start < 0 || !report.endsWith(BACKGROUND_RESULT_CLOSE)) return undefined;
+  const body = report.slice(start + header.length, report.length - BACKGROUND_RESULT_CLOSE.length);
+  return body.replace(/^\n/u, "").replace(/\n$/u, "");
+}
+
+function subagentReportBody(text: string, description?: unknown): string {
+  return exactReportBody(text, description) ?? headerLineBody(text) ?? wrappedBody(text);
+}
+
+function headerLineBody(text: string): string | undefined {
   const lines = SUBAGENT_REPORT_HEADER_LINE.exec(text);
   const header = lines?.[1];
   const tag = lines?.[2];
-  if (header !== undefined && tag !== undefined && !header.includes(`</${tag}>`))
-    return lines?.[3] ?? text;
+  if (header === undefined || tag === undefined || header.includes(`</${tag}>`)) return undefined;
+  return lines?.[3];
+}
+
+function wrappedBody(text: string): string {
   return SUBAGENT_REPORT_WRAPPER.exec(text)?.[2] ?? text;
 }
 
@@ -1216,7 +1239,7 @@ function subagentReportCandidates(
   const child = backgroundReport(message);
   const calls = child === undefined ? undefined : children.launchCalls.get(child);
   if (calls === undefined || calls.length === 0 || typeof message.text !== "string") return [];
-  const output = toolOutputPreview(subagentReportBody(message.text));
+  const output = toolOutputPreview(subagentReportBody(message.text, message.description));
   const effective = effectiveReportState(message);
   const state = effective === "running" ? "running" : reportedChildState(effective);
   return calls.map((launch, index) =>

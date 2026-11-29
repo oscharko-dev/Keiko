@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f62f58e11fcc473735cd631b604dbe867a6c7246bc74a995482dfcb7feaae19c",
+    "catalogDigest": "6a212994ab95fdc842cd44371c554b0aade44f9017aa85554b19f4be22b8b26a",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -12408,7 +12408,7 @@
         "proofIds": ["coding-runtime.history-projection.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeV2History.ts:69",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeV2History.ts:1810"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeV2History.ts:1833"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -14201,7 +14201,7 @@
         "proofIds": ["coding-runtime.native-question.observed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeV2History.ts:148",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeV2History.ts:1783"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeV2History.ts:1806"]
       },
       {
         "contractKind": "activity-log-operation",
