@@ -598,21 +598,69 @@ async function convertEach(
   await convertEach(conversion, visited);
 }
 
-async function readTextOnce(
-  conversion: Conversion,
-  pdf: WorkbenchAttachment,
+/** Pauses before another read after a transient reader failure; the draft's end cuts it short. */
+const READ_RETRY_PAUSES_MS = [300, 900] as const;
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
+
+async function readText(
   source: File,
-): Promise<WorkbenchAttachment | "none"> {
-  const read = await preparedText(source, conversion.draft.signal).catch((error: unknown) => {
+  signal: AbortSignal,
+): Promise<WorkbenchAttachment | WorkbenchAttachmentRejection> {
+  return preparedText(source, signal).catch((error: unknown) => {
     reportClientDiagnostic(
       `[keiko] coding workbench attachment could not be read: ${clientErrorSummary(error)}`,
     );
     return "unreadable" as const;
   });
+}
+
+/** Reads `source`, and after an `unreadable` answer pauses and tries again while pauses remain. */
+async function readTextWithRetry(
+  draft: DraftTurn,
+  source: File,
+  attempt: number,
+): Promise<WorkbenchAttachment | WorkbenchAttachmentRejection> {
+  const read = await readText(source, draft.signal);
+  const ms = READ_RETRY_PAUSES_MS[attempt];
+  if (read !== "unreadable" || ms === undefined || !draft.owned()) return read;
+  await pause(ms, draft.signal);
+  return draft.owned() ? readTextWithRetry(draft, source, attempt + 1) : read;
+}
+
+/**
+ * A staged PDF's text, read with a bounded retry: a document outcome (no text, protected, too large,
+ * unsupported) is kept for the draft, while a reader that could not answer (`unreadable`: a timeout or
+ * a dropped connection) is tried again a few times and never kept, so a later change of the list or
+ * the model reads the file once more.
+ */
+async function readTextOnce(
+  conversion: Conversion,
+  pdf: WorkbenchAttachment,
+  source: File,
+): Promise<WorkbenchAttachment | "none"> {
+  const { draft, texts } = conversion;
+  const read = await readTextWithRetry(draft, source, 0);
   // A read the draft's end cancelled is no outcome of the file: it stays unread.
-  if (!conversion.draft.owned()) return "none";
+  if (!draft.owned() || read === "unreadable") return "none";
   const text = typeof read === "string" ? "none" : read;
-  conversion.texts.set(pdf, text);
+  texts.set(pdf, text);
   return text;
 }
 

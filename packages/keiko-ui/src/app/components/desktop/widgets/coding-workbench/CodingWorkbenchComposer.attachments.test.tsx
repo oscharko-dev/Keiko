@@ -821,6 +821,30 @@ describe("attaching images to a Workbench prompt", () => {
     expect(readTextMock).toHaveBeenCalledTimes(4);
   });
 
+  // Review of #4581: a reader that failed once (a timeout, a dropped connection) was cached like a
+  // document without text, so the staged PDF stayed blocked until it was added again.
+  it("sends a PDF as its text after the reader failed once and recovered", async () => {
+    readTextMock
+      .mockRejectedValueOnce(new Error("connection reset"))
+      .mockResolvedValue({ outcome: "extracted", format: "pdf", text: "Revenue 42" });
+    const pdfModel = { ...IMAGE_MODEL, id: "pdf-and-image", supportsDocumentInput: true };
+    const harness = (selectedModelId: string): React.JSX.Element => (
+      <Harness
+        runState="idle"
+        taskActions={actions()}
+        initialDraft="Summarise"
+        overrides={{ models: [pdfModel, IMAGE_MODEL], selectedModelId }}
+        clearButton
+      />
+    );
+    const view = render(harness(pdfModel.id));
+    await paste([new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" })]);
+    await screen.findByText("report.pdf");
+    view.rerender(harness(IMAGE_MODEL.id));
+    await screen.findByText("report.pdf.txt", undefined, { timeout: 3000 });
+    expect(readTextMock).toHaveBeenCalledTimes(2);
+  });
+
   // Review of #4581: a PDF still being read when the model changed was admitted as a PDF the new
   // model does not read, and the prompt was refused.
   it("sends a PDF as its text when the model changed while it was still being read", async () => {
