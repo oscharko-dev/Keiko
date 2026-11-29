@@ -41,6 +41,9 @@ export interface VerificationRuntimeTargetInput {
   readonly onTerminated?: RunCommandDeps["onTerminated"];
   // #4496: the probe runs under the same backend as a step.
   readonly windowsStepSupervisor?: RunCommandDeps["windowsStepSupervisor"];
+  // The backends the run's steps select from: a Docker that is installed but not served must not
+  // take the probe when the steps run under the Windows step backend.
+  readonly sandboxAvailability?: RunCommandDeps["sandboxAvailability"];
 }
 
 export async function resolveVerificationRuntimeTarget(
@@ -82,6 +85,9 @@ export async function resolveVerificationRuntimeTarget(
       ...(input.windowsStepSupervisor === undefined
         ? {}
         : { windowsStepSupervisor: input.windowsStepSupervisor }),
+      ...(input.sandboxAvailability === undefined
+        ? {}
+        : { sandboxAvailability: input.sandboxAvailability }),
     },
   );
   if (input.signal.aborted) throw new CommandCancelledError("Runtime target probe cancelled");

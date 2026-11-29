@@ -515,6 +515,7 @@ function targetedProjectFailureHandler(
 function verificationRuntimeTargetResolver(
   args: ExecuteVerificationArgs,
   windowsStepSupervisor: VerificationDeps["windowsStepSupervisor"],
+  sandboxAvailability: VerificationDeps["sandboxAvailability"],
 ): NonNullable<VerificationDeps["resolveDependencyInstallTarget"]> {
   return async () => {
     try {
@@ -523,6 +524,7 @@ function verificationRuntimeTargetResolver(
         signal: args.signal,
         ...(args.fs === undefined ? {} : { fs: args.fs }),
         ...(windowsStepSupervisor === undefined ? {} : { windowsStepSupervisor }),
+        ...(sandboxAvailability === undefined ? {} : { sandboxAvailability }),
         onTerminated: verificationTerminationHandler(
           args.activityLog ?? processServerLogSink(),
           args.correlationId,
@@ -725,15 +727,20 @@ function verificationDeps(
   stepCopy: PrivateStepWorkspace | undefined,
   installed: BackendAvailability | undefined,
 ): VerificationDeps {
+  const runDeps = windowsStepRunDeps(probe, windowsStepSupervisor, installed);
   return {
     workspace: args.workspace,
-    resolveDependencyInstallTarget: verificationRuntimeTargetResolver(args, windowsStepSupervisor),
+    resolveDependencyInstallTarget: verificationRuntimeTargetResolver(
+      args,
+      windowsStepSupervisor,
+      runDeps.sandboxAvailability,
+    ),
     ...(windowsStepSupervisor === undefined ? {} : { windowsStepSupervisor }),
     ...(stepCopy === undefined ? {} : { stepWorkspace: stepCopy.workspace }),
     ...(args.fs === undefined ? {} : { fs: args.fs }),
     signal: args.signal,
     networkEnforcement: VERIFICATION_NETWORK_ENFORCEMENT,
-    ...windowsStepRunDeps(probe, windowsStepSupervisor, installed),
+    ...runDeps,
     // Deps-level termination-evidence port (PR #3354 review, 3887021650): a verification step's
     // timeout/abort leaves its verified Windows tree-kill disposition in the log.
     onTerminated: verificationTerminationHandler(activityLog, args.correlationId),

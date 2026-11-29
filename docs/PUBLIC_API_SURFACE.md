@@ -1,4 +1,4 @@
-# Public API surface — 1.5.10
+# Public API surface — 1.5.11
 
 This document summarizes the current approved customer-facing surface for
 `@oscharko-dev/keiko`. It is current-state only: the heading names the product version whose surface
@@ -111,13 +111,18 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
-- 1.5.10: CLI entrypoints and UI stores are unchanged. The root barrel only adds exports:
-  `scriptTableDigest`, `SCRIPTS_CHANGED_DENIAL_PREFIX`, `SCRIPTS_UNBOUND_DENIAL_PREFIX`,
-  `SCRIPT_BINDING_OUTCOMES` and the types `BoundScriptRefusal` and `ScriptBindingOutcome`, the closed
-  vocabulary of a verification step whose approved package
-  scripts cannot be run unbound. The Git status response gains the optional `stagedDigest` field,
-  which older clients ignore, and `keiko start` and `keiko restart` refuse a state directory
-  inside the start folder (#4491).
+- 1.5.11: CLI entrypoints and UI stores are unchanged. The root barrel only adds exports:
+  `scriptTableDigest`, `previewLifecycleScripts`, `SCRIPTS_CHANGED_DENIAL_PREFIX`,
+  `SCRIPTS_UNBOUND_DENIAL_PREFIX`, `SCRIPT_BINDING_OUTCOMES` and the types `PreviewLifecycleScripts`,
+  `BoundScriptRefusal` and `ScriptBindingOutcome`, the approved package scripts of a verification
+  step and the closed vocabulary for scripts that cannot be run unbound (#4491). The MCP Settings API
+  gains `POST /api/mcp/servers/import`, which previews a batch and saves it against the preview's
+  revision, and the Git commit draft route gains the closed `GIT_DELIVERY_COMMIT_DRAFT_PATH_DENIED`
+  and `GIT_DELIVERY_COMMIT_WORKSPACE_AUTHORITY_REVOKED` codes; `@oscharko-dev/keiko-model-gateway`
+  adds the internal `./internal/generated-json` subpath (#4575).
+- 1.5.10: CLI entrypoints, root exports and UI stores are unchanged. The Git status response gains
+  the optional `stagedDigest` field, which older clients ignore, and `keiko start` and
+  `keiko restart` refuse a state directory inside the start folder (#4491).
 - 1.5.9: CLI entrypoints are unchanged. The root barrel only adds exports: the connected-folder
   Chat tool (`createConnectedFolderToolBudget`, `executeConnectedFolderToolRequest` and their
   types), the turn-scoped workspace index, the workspace path-case and ignore helpers

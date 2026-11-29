@@ -9,6 +9,7 @@ import * as verification from "@oscharko-dev/keiko-verification";
 import * as tools from "@oscharko-dev/keiko-tools";
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
+import type { WindowsStepSupervisor } from "@oscharko-dev/keiko-contracts";
 import { resolveVerificationRuntimeTarget } from "./verificationRuntimeTarget.js";
 import { createActivityLogSink, closeFileServerLogSinks } from "../observability/index.js";
 import {
@@ -17,7 +18,11 @@ import {
   readPersistedActivityLog,
 } from "../../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
-import { executeVerificationEnforced, probeNetworkIsolation } from "./verificationExecution.js";
+import {
+  executeVerificationEnforced,
+  probeNetworkIsolation,
+  type NetworkIsolationProbe,
+} from "./verificationExecution.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -334,6 +339,13 @@ it.each(["docker-local-context-unavailable", "docker-context-unsupported"] as co
   },
 );
 
+// On Windows a Docker that is installed but not served leaves the probe to the Windows step
+// backend, which runs the runtime target only under the run's step supervisor (proven by "measures
+// the runtime target with the backends the steps run under"). A direct call without that
+// supervisor proves nothing there.
+const WINDOWS_STEP_BACKEND_SKIP =
+  "The probe chose the Windows step backend; the runtime target runs there only under the run's step supervisor.";
+
 // Preserve the real command and all admission assertions. A failed live probe must identify which
 // closed output guard refused it without printing command arguments, paths, environment or bodies.
 async function resolveObservedRuntimeTarget(
@@ -562,6 +574,65 @@ it.each([
   ).rejects.toThrow("VERIFICATION_RUNTIME_TARGET_INVALID");
 });
 
+const STEP_SUPERVISOR: WindowsStepSupervisor = {
+  acquire: () => ({ path: "supervisor.exe", drives: [], release: () => 0, refused: () => 0 }),
+  readRoots: [],
+  profile: String.raw`C:\Users\dev`,
+  admitReadRoot: (directory) => directory,
+};
+
+async function runtimeTargetDeps(
+  probe: NetworkIsolationProbe,
+): Promise<Parameters<typeof tools.runCommand>[1] | undefined> {
+  const workspace = fixture();
+  const run = vi.spyOn(tools, "runCommand").mockResolvedValue(result(workspace));
+  const empty = { workspaceRoot: workspace.root, steps: [] };
+  const report = await verification.runVerification(empty, { workspace });
+  vi.spyOn(verification, "runVerification").mockImplementation(async (_plan, deps) => {
+    await deps.resolveDependencyInstallTarget?.();
+    return report;
+  });
+  await executeVerificationEnforced({
+    workspace,
+    plan: empty,
+    signal: new AbortController().signal,
+    dependencyBootstrap: "auto",
+    activityLog: { write: (): void => undefined },
+    isolation: {
+      probe,
+      durationMs: 0,
+      windowsStep: { supervisor: STEP_SUPERVISOR },
+      installed: {
+        bubblewrap: false,
+        unshare: false,
+        seatbelt: false,
+        docker: true,
+        podman: false,
+      },
+    },
+  });
+  expect(run).toHaveBeenCalledOnce();
+  return run.mock.calls[0]?.[1];
+}
+
+it("measures the runtime target with the backends the steps run under, so an unserved Docker never takes it", async () => {
+  const deps = await runtimeTargetDeps({ available: true, backend: "windows-appcontainer" });
+  expect(deps?.sandboxAvailability).toEqual({
+    bubblewrap: false,
+    unshare: false,
+    seatbelt: false,
+    docker: false,
+    podman: false,
+    windowsAppContainer: true,
+  });
+  expect(deps?.windowsStepSupervisor).toBeDefined();
+});
+
+it("leaves the runtime target's backend choice to the host when the probe chose another backend", async () => {
+  const deps = await runtimeTargetDeps({ available: true, backend: "container-docker" });
+  expect(deps?.sandboxAvailability).toBeUndefined();
+});
+
 it("logs only measured target digest within actual held workspace admission", async () => {
   const workspace = fixture();
   const observed = result(workspace);
@@ -602,6 +673,7 @@ it(
   async (context) => {
     const workspace = fixture();
     const probe = probeNetworkIsolation(workspace.root);
+    if (probe.backend === "windows-appcontainer") context.skip(WINDOWS_STEP_BACKEND_SKIP);
     if ((await realDockerEngine(workspace, probe)) === "windows")
       context.skip(
         "Measured Windows container engine cannot provide the Linux execution-root policy; separate real refusal proof applies.",
@@ -889,6 +961,7 @@ it(
     const workspace = fixture();
     const probe = probeNetworkIsolation(workspace.root);
     if (!probe.available) context.skip("No enforcing execution-root backend is available.");
+    if (probe.backend === "windows-appcontainer") context.skip(WINDOWS_STEP_BACKEND_SKIP);
     if ((await realDockerEngine(workspace, probe)) === "windows")
       context.skip(
         "Measured Windows container engine cannot run the positive runtime-metadata qualification.",
@@ -913,6 +986,7 @@ it(
     const workspace = fixture();
     const probe = probeNetworkIsolation(workspace.root);
     if (!probe.available) context.skip("No enforcing execution-root backend is available.");
+    if (probe.backend === "windows-appcontainer") context.skip(WINDOWS_STEP_BACKEND_SKIP);
     if ((await realDockerEngine(workspace, probe)) === "windows")
       context.skip(
         "Measured Windows container engine cannot run the positive baseline required for credential-scrub qualification.",

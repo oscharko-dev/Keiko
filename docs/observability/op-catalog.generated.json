@@ -133224,14 +133224,14 @@
     {
       "op": "verification.step-node-copy",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/verificationExecution.ts:604",
+      "site": "packages/keiko-server/src/editor/verificationExecution.ts:606",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "verification.step-node-copy",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/verificationExecution.ts:672",
+      "site": "packages/keiko-server/src/editor/verificationExecution.ts:674",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
