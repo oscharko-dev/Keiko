@@ -19,8 +19,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This picture has more than 8192 × 8192 pixels. Attach a smaller picture.",
   "codingWorkbench.attach.rejected.too-large":
     "This file is too large to attach and could not be made smaller. Attach a smaller file.",
-  "codingWorkbench.attach.rejected.svg":
-    "SVG pictures cannot be attached. Attach the picture as a PNG or JPEG image.",
   "codingWorkbench.attach.rejected.text-budget":
     "The text of these files adds up to more than 192 KiB for one prompt. Remove a file, or send it with the next prompt.",
   "codingWorkbench.attach.rejected.no-text":

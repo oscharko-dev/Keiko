@@ -3462,6 +3462,25 @@ function ComposerVoiceOverlay({
   );
 }
 
+/** The refusal of the files last added, and the message count when they were added. */
+interface AttachmentRefusal {
+  readonly reason: AttachmentRejectionReason | undefined;
+  readonly mime: string | undefined;
+  readonly atMessageCount: number;
+}
+
+/** A refusal belongs to the files added since the last message: once a message is sent it is old. */
+function shownRefusal(
+  refusal: AttachmentRefusal | undefined,
+  messageCount: number,
+): {
+  readonly reason: AttachmentRejectionReason | undefined;
+  readonly mimeType: string | undefined;
+} {
+  if (refusal?.atMessageCount !== messageCount) return { reason: undefined, mimeType: undefined };
+  return { reason: refusal.reason, mimeType: refusal.mime };
+}
+
 function ComposerCoreImpl({
   ready,
   placeholder,
@@ -3502,8 +3521,7 @@ function ComposerCoreImpl({
   const taRef = inputRef;
 
   // Rejection state for the inline alert (AC #2 / Part 2).
-  const [rejectionReason, setRejectionReason] = useState<AttachmentRejectionReason | undefined>();
-  const [rejectionMime, setRejectionMime] = useState<string | undefined>();
+  const [refusal, setRefusal] = useState<AttachmentRefusal | undefined>();
 
   const selectedModelCapability = models.find((m) => m.id === selectedModel);
   const canonicalVoiceTargetModelId =
@@ -3520,10 +3538,9 @@ function ComposerCoreImpl({
   const handleFiles = useCallback(
     async (files: readonly File[]) => {
       const { reason, mime } = await collectFirstAttachmentRejection(files, addPendingAttachment);
-      setRejectionReason(reason);
-      setRejectionMime(mime);
+      setRefusal({ reason, mime, atMessageCount: messages.length });
     },
-    [addPendingAttachment],
+    [addPendingAttachment, messages.length],
   );
 
   // Issue #495 — capability-gated composer dictation. The probe is non-blocking: the composer
@@ -4151,7 +4168,7 @@ function ComposerCoreImpl({
                 onRemove={removePendingAttachment}
               />
               {/* Inline rejection alert — role="alert" announces immediately (AC #2) */}
-              <AttachRejectionAlert reason={rejectionReason} mimeType={rejectionMime} />
+              <AttachRejectionAlert {...shownRefusal(refusal, messages.length)} />
               {/* Issue #152 / AC#1 + AC#4 — lifecycle status announcement next to the textarea so
                 SR users hear the state without losing composer focus. Issue #495 — dictation
                 inline dictation error. */}

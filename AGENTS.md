@@ -121,7 +121,7 @@ before you change that area.
   "Prüfung nachholen" button; failed or unstartable checks and spent budgets still fail (ADR-0137).
 - **Every attachment format (2026-11-29):** Chat and Workbench accept every document format; a
   model that does not read a format gets the file's text from Keiko's attachment reader, never a
-  blanket "supports documents"; images still need an image model, and SVG stays refused.
+  blanket "supports documents"; images still need an image model; an SVG goes as its text, never as a picture.
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
 - **Linux is a community tier (2026-11-12):** feature parity is promised for macOS and Windows

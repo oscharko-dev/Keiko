@@ -3564,9 +3564,9 @@ describe("useChatSession pending attachment validation", () => {
   });
 
   // Audit 2026-11-29: a structured type the strict normalizer refuses (`application/ld+json`) or a
-  // malformed one is still a file of unknown type; only an SVG picture stays refused, under any
-  // type the browser names for it.
-  it("accepts a structured or malformed type as a document, and refuses an SVG by name", async () => {
+  // malformed one is still a file of unknown type. An SVG file is a document of its XML text under
+  // any type the browser names for it (owner question 2026-11-29), never a picture.
+  it("accepts a structured or malformed type as a document, and an SVG as its text", async () => {
     const { result } = await setupAttachmentSession();
 
     await act(async () => {
@@ -3578,16 +3578,15 @@ describe("useChatSession pending attachment validation", () => {
         new File(["<svg/>"], "logo.svg", { type: "" }),
         new File(["<svg/>"], "logo.png", { type: "image/svg+xml" }),
       ]) {
-        expect(await result.current.addPendingAttachment(file)).toEqual({
-          ok: false,
-          reason: "unsupported-type",
-        });
+        expect(await result.current.addPendingAttachment(file)).toEqual({ ok: true });
       }
     });
 
-    expect(result.current.pendingAttachments.map((one) => one.mimeType)).toEqual([
-      "application/octet-stream",
-      "application/octet-stream",
+    expect(result.current.pendingAttachments.map((one) => [one.kind, one.mimeType])).toEqual([
+      ["document", "application/octet-stream"],
+      ["document", "application/octet-stream"],
+      ["document", "text/xml"],
+      ["document", "text/xml"],
     ]);
   });
 
@@ -3610,9 +3609,9 @@ describe("useChatSession pending attachment validation", () => {
     expect(result.current.pendingAttachments[0]?.kind).toBe("document");
   });
 
-  // GEN-DUP-SEMANTIC-013 — image/svg+xml is script-carrying and stays rejected client-side even
-  // for an image-capable model, matching the server's SVG deny.
-  it("rejects image/svg+xml even for an image-capable model", async () => {
+  // GEN-DUP-SEMANTIC-013 — image/svg+xml can carry script: even for an image-capable model it is
+  // never an image (no preview, no upload), only a document of its text.
+  it("takes image/svg+xml as a document, never an image, even for an image-capable model", async () => {
     const { result } = await setupAttachmentSession([
       model({ id: "chat-a", supportsImageInput: true }),
     ]);
@@ -3621,10 +3620,15 @@ describe("useChatSession pending attachment validation", () => {
       const outcome = await result.current.addPendingAttachment(
         new File(["<svg/>"], "vector.svg", { type: "image/svg+xml" }),
       );
-      expect(outcome).toEqual({ ok: false, reason: "unsupported-type" });
+      expect(outcome).toEqual({ ok: true });
     });
 
-    expect(result.current.pendingAttachments).toHaveLength(0);
+    expect(result.current.pendingAttachments).toHaveLength(1);
+    expect(result.current.pendingAttachments[0]).toMatchObject({
+      kind: "document",
+      mimeType: "text/xml",
+    });
+    expect(result.current.pendingAttachments[0]?.previewUrl).toBeUndefined();
   });
 
   it("rejects image attachments when the selected model is text-only", async () => {

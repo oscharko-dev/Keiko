@@ -23,6 +23,9 @@ import {
   MAX_DOCUMENT_CONTEXT_TEXT_BYTES,
   extractDocumentContext,
   isTextExtractableMime,
+  readPlainText,
+  readsAsPlainText,
+  strictUtf8,
   undeliverableAttachmentNotices,
   type PendingDocument,
 } from "./documentContext";
@@ -94,6 +97,51 @@ describe("isTextExtractableMime", () => {
   });
 });
 
+// Review of #4581: the browser reads a plain-text file as strict UTF-8 and decides truncation from
+// the bytes, and the formats Keiko's reader parses never go raw, whichever type the system names.
+describe("readsAsPlainText", () => {
+  it("sends HTML and CSV to Keiko's reader under every type and reads other text itself", () => {
+    expect(readsAsPlainText("page.html", "text/html")).toBe(false);
+    expect(readsAsPlainText("page.htm", "text/plain")).toBe(false);
+    expect(readsAsPlainText("rows.csv", "text/csv")).toBe(false);
+    expect(readsAsPlainText("rows.CSV", "application/vnd.ms-excel")).toBe(false);
+    expect(readsAsPlainText("export", "text/csv")).toBe(false);
+    expect(readsAsPlainText("notes.md", "text/markdown")).toBe(true);
+    expect(readsAsPlainText("data.json", "application/json")).toBe(true);
+    expect(readsAsPlainText("report.pdf", "application/pdf")).toBe(false);
+  });
+});
+
+describe("strictUtf8 and readPlainText", () => {
+  const bytes = (...values: number[]): Uint8Array<ArrayBuffer> => new Uint8Array(values);
+
+  it("refuses Latin-1 bytes instead of replacing them", async () => {
+    expect(strictUtf8(bytes(0x63, 0x61, 0x66, 0xe9), false)).toBeUndefined();
+    const file = new File([bytes(0x63, 0x61, 0x66, 0xe9)], "latin1.txt", { type: "text/plain" });
+    await expect(readPlainText(file, 1_024)).resolves.toBe("not-utf8");
+  });
+
+  it("drops a byte-order mark and reports no truncation for a whole small file", async () => {
+    const file = new File([bytes(0xef, 0xbb, 0xbf, 0x68, 0x69)], "bom.txt", { type: "text/plain" });
+    await expect(readPlainText(file, 1_024)).resolves.toEqual({ text: "hi", truncated: false });
+  });
+
+  it("keeps a genuine U+FFFD and leaves out a code point the bound cut in half", async () => {
+    expect(strictUtf8(new TextEncoder().encode("a\uFFFDb"), false)).toBe("a\uFFFDb");
+    const file = new File(["aé"], "cut.txt", { type: "text/plain" });
+    await expect(readPlainText(file, 2)).resolves.toEqual({ text: "a", truncated: true });
+    // The same open tail in a whole file is malformed: the file, not the bound, ends there.
+    expect(strictUtf8(bytes(0x61, 0xc3), false)).toBeUndefined();
+    expect(strictUtf8(bytes(0x61, 0xc3), true)).toBe("a");
+  });
+
+  it("refuses a malformed byte at the end of a cut read and an overlong encoding", () => {
+    expect(strictUtf8(bytes(0x61, 0x80), true)).toBeUndefined();
+    expect(strictUtf8(bytes(0xc0, 0xaf), false)).toBeUndefined();
+    expect(strictUtf8(bytes(0xed, 0xa0, 0x80), false)).toBeUndefined();
+  });
+});
+
 // 0.3.0 release audit — the conversation send wire carries attachment METADATA only, so a staged
 // image contributes nothing to the prompt. It used to be accepted, previewed, modality-validated
 // and then dropped without a word. These pin the disclosure that replaces the silence.
@@ -157,6 +205,33 @@ describe("extractDocumentContext — single document", () => {
       t,
     );
     expect(entries[0]?.displayName).toBe("notes.txt");
+  });
+});
+
+// Review of #4581: Chat's browser read is the Workbench's: strict UTF-8, and HTML through the reader.
+describe("extractDocumentContext — plain text read", () => {
+  it("names a Latin-1 file as unreadable and reads an HTML page through Keiko's reader", async () => {
+    const latin1: PendingDocument = {
+      id: "l1",
+      name: "latin1.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      file: new File([new Uint8Array([0x63, 0x61, 0x66, 0xe9])], "latin1.txt", {
+        type: "text/plain",
+      }),
+    };
+    readTextMock.mockResolvedValueOnce({ outcome: "extracted", format: "html", text: "Policy" });
+    const page = makeDoc({
+      id: "h1",
+      name: "page.html",
+      mimeType: "text/html",
+      text: "<h1>x</h1>",
+    });
+    const { entries, failures } = await extractDocumentContext([latin1, page], t);
+    expect(entries.map((entry) => [entry.id, entry.text])).toEqual([["h1", "Policy"]]);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toContain("latin1.txt");
+    expect(readTextMock).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -330,6 +405,22 @@ describe("extractDocumentContext — documents read by Keiko's attachment reader
     );
     expect(entries.map((entry) => entry.displayName)).toEqual(["notes.txt"]);
     expect(failures[0]).toContain('"spec.pdf"');
+  });
+  // Review 2026-11-29: a cancelled send kept uploading and reading every later attachment.
+  it("passes the send's signal to the reader and starts no file after a cancel", async () => {
+    const controller = new AbortController();
+    readTextMock.mockImplementation(async (_input: unknown, signal?: AbortSignal) => {
+      expect(signal).toBe(controller.signal);
+      controller.abort();
+      throw new DOMException("aborted", "AbortError");
+    });
+    const { entries } = await extractDocumentContext(
+      [pdf(), pdf("second.pdf"), makeDoc({ id: "t", name: "notes.txt", text: "later" })],
+      t,
+      controller.signal,
+    );
+    expect(readTextMock).toHaveBeenCalledTimes(1);
+    expect(entries).toEqual([]);
   });
 });
 

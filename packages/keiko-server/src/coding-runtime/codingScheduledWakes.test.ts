@@ -809,6 +809,46 @@ describe("listing and controlling a task's schedules", () => {
     ).toEqual([[scheduleDigest("aut_b"), "run-active"]]);
   });
 
+  // Review of #4581: neither a failed live read nor a wake run held for undo proves the wake can
+  // still fire, so neither leaves a due schedule's wait out; a working wake run read live does.
+  it("keeps the wait of a due schedule when the live read fails or the wake run is held for undo", async () => {
+    const h = harness();
+    let failing = false;
+    const wakes = new CodingScheduledWakes({
+      store: (): RetainedSessionStore => h.store,
+      activityLog: h.sink,
+      now: (): number => h.clock.value,
+      host: scriptedHost(h.state, h.starts, {
+        liveSchedules: (): readonly RetainedSchedule[] | undefined => {
+          if (failing) throw new Error("database is locked");
+          return h.state.liveRows;
+        },
+      }),
+    });
+    h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+    await wakes.tick();
+    Object.assign(h.state, { live: TASK, block: "run-active" });
+    const waitsOf = (correlationId: string): readonly unknown[] => {
+      const listed = wakes.list(TASK, correlationId);
+      if (!listed.ok) throw new Error("expected a listing");
+      return listed.schedules.map((schedule) => schedule.wait);
+    };
+    expect(waitsOf("corr-list-working")).toEqual([undefined]);
+
+    failing = true;
+    expect(waitsOf("corr-list-busy")).toEqual(["run-active"]);
+    await wakes.tick();
+    const waiting = (): readonly unknown[] =>
+      lines(h, "coding-runtime.schedule.wake")
+        .filter((line) => line.outcome === "waiting")
+        .map((line) => line.scheduleDigest);
+    expect(waiting()).toEqual([scheduleDigest("aut_a")]);
+
+    failing = false;
+    h.state.block = "undo-window";
+    expect(waitsOf("corr-list-undo")).toEqual(["run-active"]);
+  });
+
   it("names the undo hold of a settled wake run, and a run for a wake still running", async () => {
     const h = harness();
     h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);

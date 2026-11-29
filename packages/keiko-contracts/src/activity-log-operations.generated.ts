@@ -20928,6 +20928,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "empty",
           "timed-out",
           "invalid-request",
+          "cancelled",
         ],
       },
       format: {

@@ -62,7 +62,7 @@ function rejectionMessageFor(
         case "attachment.rejection.textOnly":
           return "The selected model cannot see images. Choose a model that takes images, or describe the picture in your message.";
         case "attachment.rejection.unsupported":
-          return `This picture cannot be attached${String(values?.mime ?? "")}. SVG pictures are refused; attach it as a PNG or JPEG image. Every other file is accepted.`;
+          return `This picture cannot be attached${String(values?.mime ?? "")}. Attach it as a PNG or JPEG image.`;
         case "attachment.rejection.oversized":
           return "File is larger than the 8 MiB limit. Choose a smaller file or summarize the content as text.";
         case "attachment.rejection.empty":

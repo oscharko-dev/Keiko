@@ -217,6 +217,41 @@ describe("attaching images to a Workbench prompt", () => {
     expect(readTextMock).not.toHaveBeenCalled();
   });
 
+  // Review of #4581: a text file is decoded as strict UTF-8 from its own bytes, so Latin-1 bytes
+  // are refused rather than sent as U+FFFD, and a byte-order mark is no cut.
+  it("refuses a Latin-1 text file and sends a small file with a byte-order mark uncut", async () => {
+    const { taskActions } = renderComposer();
+    const latin1 = new Uint8Array([0x63, 0x61, 0x66, 0xe9]);
+    await paste([new File([latin1], "latin1.txt", { type: "text/plain" })]);
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("No text could be read from this file");
+    });
+    const bom = new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69]);
+    await paste([new File([bom], "bom.txt", { type: "text/plain" })]);
+    await screen.findByText("bom.txt");
+    fireEvent.submit(textbox().closest("form")!);
+    expect(taskActions.onStart.mock.calls[0]?.[1]?.references).toEqual([
+      { attached: { name: "bom.txt", data: btoa("hi") } },
+    ]);
+    expect(readTextMock).not.toHaveBeenCalled();
+  });
+
+  // Review of #4581: HTML and CSV go through Keiko's reader under every type the system names.
+  it.each([
+    ["page.html", "text/html"],
+    ["rows.csv", ""],
+  ])("reads %s typed %j through Keiko's reader", async (name, type) => {
+    readTextMock.mockResolvedValue({ outcome: "extracted", format: "html", text: "Policy" });
+    const { taskActions } = renderComposer();
+    await paste([new File(["<h1>Policy</h1>"], name, { type })]);
+    await screen.findByText(`${name}.txt`);
+    fireEvent.submit(textbox().closest("form")!);
+    expect(taskActions.onStart.mock.calls[0]?.[1]?.references).toEqual([
+      { attached: { name: `${name}.txt`, data: btoa("Policy") } },
+    ]);
+    expect(readTextMock).toHaveBeenCalledTimes(1);
+  });
+
   it("names why a file was not added, and keeps the ones that fit", async () => {
     renderComposer();
     await paste([png("ok.png"), new File([new Uint8Array([0, 1, 2])], "blob.bin")]);
@@ -245,14 +280,23 @@ describe("attaching images to a Workbench prompt", () => {
     expect(readTextMock).toHaveBeenCalledTimes(pdf ? 0 : 1);
   });
 
-  it("refuses an SVG picture under any type the browser names for it", async () => {
-    renderComposer();
-    await paste([new File(["<svg/>"], "logo.svg", { type: "" })]);
-    await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("SVG pictures cannot be attached");
-    });
-    expect(readTextMock).not.toHaveBeenCalled();
-  });
+  // Owner question 2026-11-29: an SVG file is XML text; it goes as that text, read in the browser,
+  // under any type the browser names for it, and never as a picture, even for an image model.
+  it.each(["", "image/svg+xml"])(
+    "sends an SVG file typed %j as its text, never as a picture",
+    async (type) => {
+      const { taskActions } = renderComposer(IMAGE_MODEL);
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>V7</text></svg>';
+      await paste([new File([svg], "logo.svg", { type })]);
+      await screen.findByText("logo.svg");
+      expect(screen.queryByRole("img")).toBeNull();
+      fireEvent.submit(textbox().closest("form")!);
+      expect(taskActions.onStart.mock.calls[0]?.[1]?.references).toEqual([
+        { attached: { name: "logo.svg", data: Buffer.from(svg).toString("base64") } },
+      ]);
+      expect(readTextMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("names a password-protected document and a scan without text", async () => {
     renderComposer();
@@ -598,7 +642,8 @@ describe("attaching images to a Workbench prompt", () => {
   });
 
   // Review 2026-11-29: a model chosen after a file was added may not take it; the server would refuse
-  // the prompt, so the composer names the conflict and keeps the draft and its files.
+  // the prompt, so the composer names the conflict and keeps the draft and its files. A PDF goes as
+  // its text instead (below); this one yields none.
   it("holds a send whose file the model chosen since no longer takes", async () => {
     const taskActions = actions();
     const pdfModel = { ...IMAGE_MODEL, id: "pdf-and-image", supportsDocumentInput: true };
@@ -623,15 +668,51 @@ describe("attaching images to a Workbench prompt", () => {
         clearButton
       />,
     );
-    fireEvent.submit(textbox().closest("form")!);
+    // The PDF is tried as text for the new model first; once that settled, a send is held.
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "The selected model does not accept a file you added",
-      );
+      expect(readTextMock).toHaveBeenCalledTimes(1);
     });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.submit(textbox().closest("form")!);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The selected model does not accept a file you added",
+    );
+    expect(readTextMock).toHaveBeenCalledTimes(1);
     expect(taskActions.onStart).not.toHaveBeenCalled();
     expect(screen.getByText("report.pdf")).toBeInTheDocument();
     expect(textbox()).toHaveValue("Summarise the report");
+  });
+
+  // Review of #4581: a PDF added for a model that reads PDFs goes as its text once the chosen model
+  // does not, as it would when added now; removing and re-adding it is no longer needed.
+  it("sends a staged PDF as its text after a switch to a model without PDF input", async () => {
+    readTextMock.mockResolvedValue({ outcome: "extracted", format: "pdf", text: "Revenue 42" });
+    const taskActions = actions();
+    const pdfModel = { ...IMAGE_MODEL, id: "pdf-and-image", supportsDocumentInput: true };
+    const harness = (selectedModelId: string): React.JSX.Element => (
+      <Harness
+        runState="idle"
+        taskActions={taskActions}
+        initialDraft="Summarise the report"
+        overrides={{ models: [pdfModel, IMAGE_MODEL], selectedModelId }}
+        clearButton
+      />
+    );
+    const view = render(harness(pdfModel.id));
+    await paste([new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" })]);
+    await screen.findByText("report.pdf");
+    expect(readTextMock).not.toHaveBeenCalled();
+    view.rerender(harness(IMAGE_MODEL.id));
+    await screen.findByText("report.pdf.txt");
+    fireEvent.submit(textbox().closest("form")!);
+    await waitFor(() => {
+      expect(taskActions.onStart).toHaveBeenCalledTimes(1);
+    });
+    expect(taskActions.onStart.mock.calls[0]?.[1]?.references).toEqual([
+      { attached: { name: "report.pdf.txt", data: btoa("Revenue 42") } },
+    ]);
   });
 
   // Review 2026-11-29: a batch over the bound decoded every file before refusing the excess.

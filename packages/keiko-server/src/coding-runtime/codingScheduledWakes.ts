@@ -464,6 +464,9 @@ function dueOfTask(
   });
 }
 
+/** A live read that failed: the holding run's state is unknown, not the retained entry's. */
+const LIVE_READ_FAILED = Symbol("live-read-failed");
+
 function runCountsOf(schedules: readonly RetainedSchedule[]): ReadonlyMap<string, number> {
   return new Map(schedules.map((schedule) => [schedule.id, schedule.runCount]));
 }
@@ -620,18 +623,24 @@ export class CodingScheduledWakes {
 
   // The wake run that holds the slot fires its task's due schedules, until the first of them fired.
   private noteWaits(store: RetainedSessionStore, wait: CodingWorkbenchScheduleWait): void {
-    for (const candidate of this.waitingCandidates(store))
-      if (!this.wakeCanFire(candidate.taskId, candidate.runCounts)) this.noteWait(candidate, wait);
+    const { due, current } = this.waitingCandidates(store);
+    for (const candidate of due)
+      if (!current || !this.wakeCanFire(candidate.taskId, candidate.runCounts))
+        this.noteWait(candidate, wait);
   }
 
   /**
    * Every due schedule; the wake task's from the holding run's live rows, which are the newer ones
-   * (the retained copy still shows a schedule that run already fired as due).
+   * (the retained copy still shows a schedule that run already fired as due). `current` is false
+   * when that live read failed: the retained counts are then no proof the wake can still fire.
    */
-  private waitingCandidates(store: RetainedSessionStore): readonly DueSchedule[] {
+  private waitingCandidates(store: RetainedSessionStore): {
+    readonly due: readonly DueSchedule[];
+    readonly current: boolean;
+  } {
     const due = this.dueSchedules(store);
     const taskId = this.pending?.taskId;
-    if (taskId === undefined) return due;
+    if (taskId === undefined) return { due, current: true };
     const live = this.liveRows(taskId, (error) => {
       recordScheduleWake(this.options.activityLog, {
         correlationId: this.pending?.runId ?? "",
@@ -640,21 +649,28 @@ export class CodingScheduledWakes {
         error,
       });
     });
-    if (live === undefined) return due;
-    return [
-      ...due.filter((candidate) => candidate.taskId !== taskId),
-      ...dueOfTask(taskId, live, this.now()),
-    ];
+    if (live === LIVE_READ_FAILED) return { due, current: false };
+    if (live === undefined) return { due, current: true };
+    return {
+      due: [
+        ...due.filter((candidate) => candidate.taskId !== taskId),
+        ...dueOfTask(taskId, live, this.now()),
+      ],
+      current: true,
+    };
   }
 
   /**
    * Whether the task's own wake run can still fire its due schedules: it waits for nothing then.
-   * Once one fired, the runtime takes the scheduler lease back, so a schedule that comes due while
-   * that run keeps working (or while its undo window is open) waits like any other.
+   * Only current state proves it: the run still works (a run held for undo fires nothing more) and
+   * none of its schedules fired since it started. Once one fired, the runtime takes the scheduler
+   * lease back, so a schedule that comes due while that run keeps working waits like any other.
+   * `counts` is `undefined` when the live read failed: unknown state keeps the wait.
    */
-  private wakeCanFire(taskId: string, counts: ReadonlyMap<string, number>): boolean {
+  private wakeCanFire(taskId: string, counts: ReadonlyMap<string, number> | undefined): boolean {
     const pending = this.pending;
-    if (pending?.taskId !== taskId) return false;
+    if (pending?.taskId !== taskId || counts === undefined) return false;
+    if (this.options.host.blocked() === "undo-window") return false;
     for (const [id, count] of counts)
       if (count > (pending.runCountsBefore.get(id) ?? 0)) return false;
     return true;
@@ -870,8 +886,9 @@ export class CodingScheduledWakes {
         error,
       });
     });
-    const rows = live ?? listRetainedSchedules(store, taskId)?.schedules ?? [];
-    const counts = runCountsOf(rows);
+    const read = live === LIVE_READ_FAILED ? undefined : live;
+    const rows = read ?? listRetainedSchedules(store, taskId)?.schedules ?? [];
+    const counts = live === LIVE_READ_FAILED ? undefined : runCountsOf(rows);
     const schedules = rows.map((schedule) => this.view(taskId, schedule, counts));
     recordScheduleControl(this.options.activityLog, {
       correlationId,
@@ -880,7 +897,7 @@ export class CodingScheduledWakes {
       initiator: "human",
       taskId,
       scheduleCount: schedules.length,
-      scheduleSource: live === undefined ? "retained" : "live",
+      scheduleSource: read === undefined ? "retained" : "live",
     });
     return { ok: true, schedules };
   }
@@ -889,24 +906,25 @@ export class CodingScheduledWakes {
    * The holding run's live rows, or `undefined` for the retained entry. Not in the serial lane: the
    * run may leave the session between the check and the read, which then finds no database and
    * falls back to the entry that run just retained. A read that fails (a database busy past its
-   * timeout, a damaged file) is one failed line, and the listing shows the retained entry.
+   * timeout, a damaged file) is one failed line and `LIVE_READ_FAILED`: the listing shows the
+   * retained entry, and no wait is left out on the strength of it.
    */
   private liveRows(
     taskId: string,
     recordFailure: (error: unknown) => void,
-  ): readonly RetainedSchedule[] | undefined {
+  ): readonly RetainedSchedule[] | undefined | typeof LIVE_READ_FAILED {
     try {
       return this.options.host.liveSchedules?.(taskId);
     } catch (error) {
       recordFailure(error);
-      return undefined;
+      return LIVE_READ_FAILED;
     }
   }
 
   private view(
     taskId: string,
     schedule: RetainedSchedule,
-    counts: ReadonlyMap<string, number>,
+    counts: ReadonlyMap<string, number> | undefined,
   ): CodingWorkbenchSchedule {
     const wait = this.viewWait(taskId, schedule, counts);
     return {
@@ -926,7 +944,7 @@ export class CodingScheduledWakes {
   private viewWait(
     taskId: string,
     schedule: RetainedSchedule,
-    counts: ReadonlyMap<string, number>,
+    counts: ReadonlyMap<string, number> | undefined,
   ): CodingWorkbenchScheduleWait | undefined {
     if (
       schedule.status !== "active" ||

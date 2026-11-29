@@ -10,7 +10,10 @@ import { createRunRegistry } from "./runs.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
-import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
+import {
+  APP_SESSION_COOKIE_NAME,
+  APP_SESSION_DESKTOP_COOKIE_PATH,
+} from "./coding-app-session/sessionCookie.js";
 import {
   createFakeSessionPairingPort,
   fakePairingRequestBody,
@@ -43,12 +46,12 @@ function context(req: IncomingMessage): RouteContext {
     req,
     res: new ServerResponse(req),
     params: {},
-    url: new URL("http://localhost/api/desktop/attachments/text"),
+    url: new URL("http://localhost/api/desktop/chat/attachments/text"),
     correlationId: CORRELATION_ID,
   };
 }
 
-function fixture(): {
+function fixture(redactor?: UiHandlerDeps["redactor"]): {
   readonly deps: UiHandlerDeps;
   readonly cookie: string;
   readonly sink: ReturnType<typeof createBufferedServerLogSink>;
@@ -73,7 +76,7 @@ function fixture(): {
         delete: () => undefined,
       },
       env: {},
-      redactor: buildRedactor({}),
+      redactor: redactor ?? buildRedactor({}),
       registry: createRunRegistry(),
       modelPortFactory: () => undefined,
       store: createInMemoryUiStore(),
@@ -117,14 +120,24 @@ function lines(fx: ReturnType<typeof fixture>): readonly Record<string, unknown>
     });
 }
 
-describe("POST /api/desktop/attachments/text", () => {
+describe("POST /api/desktop/chat/attachments/text", () => {
   it("is registered as a route", () => {
     expect(
       API_ROUTES.some(
         (route) =>
           route.method === "POST" &&
-          route.pattern === "/api/desktop/attachments/text" &&
+          route.pattern === "/api/desktop/chat/attachments/text" &&
           route.handler === handleAttachmentText,
+      ),
+    ).toBe(true);
+  });
+
+  // Lab walk 2026-11-29: under /api/desktop/attachments the browser never sent the session cookie,
+  // whose path is the desktop chat's, so every paired read answered 404.
+  it("lies under the path the browser sends the desktop session cookie to", () => {
+    expect(
+      API_ROUTES.find((route) => route.handler === handleAttachmentText)?.pattern.startsWith(
+        `${APP_SESSION_DESKTOP_COOKIE_PATH}/`,
       ),
     ).toBe(true);
   });
@@ -250,6 +263,47 @@ describe("POST /api/desktop/attachments/text", () => {
     expect(result.status).toBe(400);
     expect(JSON.stringify(result.body)).toContain(CORRELATION_ID);
     expect(lines(fx)).toEqual([expect.objectContaining({ outcome: "invalid-request" })]);
+  });
+
+  // Review 2026-11-29: the text was cut to its bound before it was redacted, and a configured secret
+  // matches only whole, so a secret across the cut came back as an unredacted prefix.
+  it("redacts a configured secret the attachment text bound cuts through", async () => {
+    const configured = "configured-" + "S".repeat(40);
+    const fx = fixture((value) =>
+      typeof value === "string" ? value.replaceAll(configured, "[REDACTED]") : value,
+    );
+    const text = "a".repeat(ATTACHMENT_TEXT_MAX_BYTES - 20) + configured + " tail";
+    const result = await handleAttachmentText(
+      context(request(body("notes.log", "application/octet-stream", text), fx.cookie)),
+      fx.deps,
+    );
+    const answer = result.body as { text: string; truncated: boolean };
+    expect(answer.text).toContain("[REDACTED]");
+    expect(answer.text).not.toContain("configured-");
+    expect(answer.truncated).toBe(false);
+    expect(Buffer.byteLength(answer.text, "utf8")).toBeLessThanOrEqual(ATTACHMENT_TEXT_MAX_BYTES);
+  });
+
+  it("stops reading once the browser left and records the cancelled read", async () => {
+    const fx = fixture();
+    const ctx = context(
+      request(
+        body(
+          "broken.docx",
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          "x",
+        ),
+        fx.cookie,
+      ),
+    );
+    const pending = handleAttachmentText(ctx, fx.deps);
+    ctx.res.emit("close");
+    const result = await pending;
+    expect(result.status).toBe(499);
+    expect(lines(fx)).toEqual([expect.objectContaining({ outcome: "cancelled", inputBytes: 1 })]);
+    expect(fx.sink.events.find((event) => event.op === "desktop.attachment.text")?.level).toBe(
+      "info",
+    );
   });
 
   // The text keeps the deployment's content projection: the credential floor by default.

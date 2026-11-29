@@ -520,8 +520,8 @@ describe("OpenCode V2 history: turns Keiko dispatched itself", () => {
   });
 });
 
-// 2026-11-29: an image or a PDF a person sent with a prompt is named on that message, by the name
-// and kind its chip shows; the bytes the runtime stores with it never reach the feed.
+// 2026-11-29: an image, a PDF or a text file a person sent with a prompt is named on that message, by
+// the name and kind its chip shows; the bytes the runtime stores with it never reach the feed.
 describe("OpenCode V2 history: files sent with a user message", () => {
   function sentWith(files: unknown): CodingSafeActivitySignal | undefined {
     const projection = createOpenCodeV2HistoryProjection({
@@ -556,10 +556,26 @@ describe("OpenCode V2 history: files sent with a user message", () => {
     expect(JSON.stringify(signal)).not.toContain("iVBORw0KGgo");
   });
 
+  // Review 2026-11-29: a text file or a document sent as its text left no trace once its chip cleared.
+  it("names a sent text file and a document sent as its text, and never their bytes", () => {
+    const signal = sentWith([
+      inline("notes.md", "text/markdown"),
+      inline("report.docx", "text/plain"),
+    ]);
+    expect(signal).toMatchObject({
+      attachments: [
+        { name: "notes.md", kind: "document" },
+        { name: "report.docx", kind: "document" },
+      ],
+    });
+    expect(JSON.stringify(signal)).not.toContain("iVBORw0KGgo");
+  });
+
   it.each([
     ["no files", undefined],
     ["an empty list", []],
-    ["a referenced text file", [inline("notes.md", "text/markdown")]],
+    ["a file of no media type", [inline("notes.md", undefined)]],
+    ["a file of a media type no chip shows", [inline("blob.bin", "application/octet-stream")]],
     ["a file without a name", [inline("", "image/png")]],
     ["a malformed entry", ["diagram.png", 7, null]],
   ])("names nothing for %s", (_label, files) => {

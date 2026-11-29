@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "92ac5c24779e65f6bad46f1eb46641acedb6c270be63c6b84f855879aea5b67a",
+    "catalogDigest": "d6a000a2a15e427972400b365bb88970549879b458044b04f4f62fcf1f2544eb",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -12408,7 +12408,7 @@
         "proofIds": ["coding-runtime.history-projection.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeV2History.ts:69",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeV2History.ts:1834"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeV2History.ts:1835"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -14207,7 +14207,7 @@
         "proofIds": ["coding-runtime.native-question.observed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeV2History.ts:148",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeV2History.ts:1807"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeV2History.ts:1808"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -21766,7 +21766,8 @@
               "encrypted",
               "empty",
               "timed-out",
-              "invalid-request"
+              "invalid-request",
+              "cancelled"
             ]
           },
           "format": {
@@ -21802,8 +21803,8 @@
         "failureClasses": ["attachment-text-extraction"],
         "proofIds": ["desktop.attachment.text.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/attachment-text-routes.ts:46",
-        "emitterSites": ["packages/keiko-server/src/attachment-text-routes.ts:105"]
+        "registrationSite": "packages/keiko-server/src/attachment-text-routes.ts:52",
+        "emitterSites": ["packages/keiko-server/src/attachment-text-routes.ts:112"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -130683,7 +130684,7 @@
     {
       "op": "desktop.attachment.text",
       "category": "process",
-      "site": "packages/keiko-server/src/attachment-text-routes.ts:49",
+      "site": "packages/keiko-server/src/attachment-text-routes.ts:55",
       "package": "keiko-server"
     },
     {

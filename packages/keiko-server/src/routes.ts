@@ -815,7 +815,7 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   },
   // Owner decision 2026-11-29: Chat and the Coding Workbench accept every format; this reads the
   // text of a file the browser cannot read itself.
-  { method: "POST", pattern: "/api/desktop/attachments/text", handler: handleAttachmentText },
+  { method: "POST", pattern: "/api/desktop/chat/attachments/text", handler: handleAttachmentText },
   { method: "POST", pattern: "/api/desktop/chat", handler: handleSendDesktopChat },
   { method: "POST", pattern: "/api/desktop/chat/regenerate", handler: handleRegenerateDesktopChat },
   { method: "POST", pattern: "/api/desktop/chat/stream", handler: handleSendDesktopChatStream },

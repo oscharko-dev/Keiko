@@ -34,7 +34,7 @@ import {
   MAX_ATTACHMENT_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import { useTranslate } from "@/lib/i18n";
-import { isSvgFile } from "../composer/attachmentText";
+import { isSvgFile, SVG_TEXT_MIME } from "../composer/attachmentText";
 import {
   clearChatScopeTransitions,
   useChatScopeCancellation,
@@ -141,7 +141,7 @@ type PendingAttachmentKind = "image" | "document";
 // show human-readable messages per reason without string matching.
 export type AttachmentRejectionReason =
   | "text-only-model" // model capability forbids this attachment kind
-  | "unsupported-type" // an SVG picture (script-carrying) or an image type the browser malformed
+  | "unsupported-type" // an image type the browser malformed
   | "oversized" // exceeds MAX_ATTACHMENT_BYTES (8 MiB)
   | "empty" // file.size === 0
   | "delivery-refused";
@@ -194,19 +194,22 @@ export { MAX_ATTACHMENT_BYTES };
 // Map the shared 'image'|'document'|'unsupported' classification onto this hook's attachment
 // union. Adopting the contracts classifier widens the client document allowlist to match the
 // server it previously under-approximated (application/xml, application/javascript,
-// application/typescript now classify as documents); image/svg+xml stays rejected.
-function classifyMime(mimeType: string): PendingAttachmentKind | "unsupported-type" {
-  const classification = classifyAttachmentMime(attachmentMimeOf(mimeType));
+// application/typescript now classify as documents).
+function classifyMime(file: File): PendingAttachmentKind | "unsupported-type" {
+  const classification = classifyAttachmentMime(attachmentMimeOf(file));
   return classification === "unsupported" ? "unsupported-type" : classification;
 }
 
 // The browser names no type for many files (`.ts`, `.log`, a file without an extension), and some
 // types the strict normalizer refuses (`application/ld+json`); such a file is a document of unknown
-// type, whose text Keiko's attachment reader takes out. Only an image keeps its own type, so an SVG
-// picture stays refused (owner decision 2026-11-29).
-function attachmentMimeOf(mimeType: string): string {
-  if (mimeType.trim().toLowerCase().startsWith("image/")) return mimeType;
-  return classifyAttachmentMime(mimeType) === "unsupported" ? "application/octet-stream" : mimeType;
+// type, whose text Keiko's attachment reader takes out. An SVG file is a document of its XML text,
+// never a picture (owner decision 2026-11-29); every other image keeps its own type.
+function attachmentMimeOf(file: Pick<File, "name" | "type">): string {
+  if (isSvgFile(file)) return SVG_TEXT_MIME;
+  if (file.type.trim().toLowerCase().startsWith("image/")) return file.type;
+  return classifyAttachmentMime(file.type) === "unsupported"
+    ? "application/octet-stream"
+    : file.type;
 }
 
 // COMP-5: true when the model identified by `modelId` accepts the attachment's
@@ -279,8 +282,7 @@ function validatePendingAttachment(
 ): PendingAttachmentValidation {
   if (file.size === 0) return { ok: false, reason: "empty" };
   if (file.size > MAX_ATTACHMENT_BYTES) return { ok: false, reason: "oversized" };
-  if (isSvgFile(file)) return { ok: false, reason: "unsupported-type" };
-  const kind = classifyMime(file.type);
+  const kind = classifyMime(file);
   if (kind === "unsupported-type") return { ok: false, reason: kind };
   if (kind === "image" && selectedModel?.supportsImageInput === false) {
     return { ok: false, reason: "text-only-model" };
@@ -3792,7 +3794,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         id: crypto.randomUUID(),
         kind: validation.kind,
         name: file.name,
-        mimeType: attachmentMimeOf(file.type),
+        mimeType: attachmentMimeOf(file),
         sizeBytes: file.size,
         previewUrl: prepared.previewUrl,
         ...(validation.kind === "document" ? { file } : {}),
@@ -3873,6 +3875,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const buildDocumentContext = useCallback(
     async (
       staged: readonly PendingAttachment[],
+      signal?: AbortSignal,
     ): Promise<{
       readonly entries: readonly ConversationDocumentContextWire[];
       readonly disclosures: readonly SentDocumentDisclosure[];
@@ -3890,10 +3893,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         documents.length === 0
           ? { entries: [] as readonly ConversationDocumentContextWire[], failures: [] }
           : await import("./documentContext").then(({ extractDocumentContext }) =>
-              extractDocumentContext(documents, t),
+              extractDocumentContext(documents, t, signal),
             );
       const notices = extracted.failures;
-      if (notices.length > 0) setError(notices.join(" "));
+      // A cancelled send reads no further file and reports no notice for the one it stopped.
+      if (notices.length > 0 && signal?.aborted !== true) setError(notices.join(" "));
       const disclosures = extracted.entries.map((e) => ({
         id: e.id,
         displayName: e.displayName,
@@ -5138,7 +5142,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const staged = canonicalTarget?.attachments ?? pendingAttachments;
       const documentBundle = grounded
         ? { entries: [] as readonly ConversationDocumentContextWire[], disclosures: [] }
-        : await buildDocumentContext(staged);
+        : await buildDocumentContext(staged, signal);
       const attachments: readonly ConversationAttachmentDescriptorWire[] = grounded
         ? []
         : buildAttachmentDescriptors(staged);

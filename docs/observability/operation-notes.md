@@ -1510,12 +1510,15 @@ browser persistence; stale revisions fail closed (ADR-0114 D1).
 ## Attachment text
 
 `desktop.attachment.text` records one read of an attached file's text by
-`POST /api/desktop/attachments/text` (owner decision 2026-11-29: every attachment format is
+`POST /api/desktop/chat/attachments/text` (owner decision 2026-11-29: every attachment format is
 accepted). It carries the closed `outcome` (`extracted`, `oversized`, `unsupported-format`,
-`no-text-layer`, `malformed`, `encrypted`, `empty`, `timed-out`, or `invalid-request` for a body
-that is not one bounded request), the closed `format` that yielded the text (`docx`, `xlsx`,
+`no-text-layer`, `malformed`, `encrypted`, `empty`, `timed-out`, `invalid-request` for a body
+that is not one bounded request, or `cancelled` once the browser left before the answer, which
+stops the parse and answers 499), the closed `format` that yielded the text (`docx`, `xlsx`,
 `pptx`, `pdf`, `html`, `csv`, `text`), `inputBytes`, `extractedBytes`, `truncated` and
-`durationMs`. A refusal is a `warn` line under the request's correlation. File names, types and
+`durationMs`. The text is redacted before it is cut to the attachment text bound, so a configured
+secret the cut crosses never returns as a prefix. A refusal is a `warn` line under the request's
+correlation; a cancelled read is an `info` line. A cancelled Chat send starts no later file. File names, types and
 text never enter the line; a browser-side failure to reach the reader is a body-free client
 diagnostic. Chat shows the reason a document gave no text; the Workbench names it as a refused
 attachment.

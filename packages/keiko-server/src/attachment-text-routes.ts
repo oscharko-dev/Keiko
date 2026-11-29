@@ -15,6 +15,7 @@ import {
   extractBoundedDocumentText,
   type BoundedDocumentExtractionResult,
 } from "@oscharko-dev/keiko-local-knowledge";
+import { CancelledError } from "@oscharko-dev/keiko-security";
 import { readBoundedRequestBody, RequestBodyTooLargeError } from "./bounded-request-body.js";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 import { currentContentRedactor } from "./content-redactor.js";
@@ -38,6 +39,11 @@ const MAX_BODY_BYTES = Math.ceil((MAX_ATTACHMENT_BYTES * 4) / 3) + 4_096;
 const NAME_MAX_CHARS = 255;
 const PARSE_TIMEOUT_MS = 15_000;
 const PARSE_MAX_UNITS = 20_000;
+/**
+ * A parser keeps twice the attachment text bound, so a secret its own cut crosses lies wholly past
+ * the bound the redacted text is then cut to; only a secret longer than that bound could reach back.
+ */
+const PARSE_MAX_OUTPUT_BYTES = 2 * ATTACHMENT_TEXT_MAX_BYTES;
 const MIME_MAX_CHARS = 255;
 
 type Outcome = AttachmentTextResponseWire["outcome"];
@@ -65,6 +71,7 @@ const ATTACHMENT_TEXT_OPERATION = defineActivityLogOperation({
         "empty",
         "timed-out",
         "invalid-request",
+        "cancelled",
       ],
     },
     format: {
@@ -87,7 +94,7 @@ const ATTACHMENT_TEXT_OPERATION = defineActivityLogOperation({
 });
 
 interface AttachmentTextLog {
-  readonly outcome: Outcome | "invalid-request";
+  readonly outcome: Outcome | "invalid-request" | "cancelled";
   readonly format?: Format | undefined;
   readonly inputBytes?: number | undefined;
   readonly extractedBytes?: number | undefined;
@@ -104,7 +111,11 @@ function recordAttachmentText(
   log?.write(
     activityLogEvent(
       ATTACHMENT_TEXT_OPERATION,
-      { correlationId, level: line.outcome === "extracted" ? "info" : "warn" },
+      // A person who stopped the send cancelled the read; that is no refusal.
+      {
+        correlationId,
+        level: line.outcome === "extracted" || line.outcome === "cancelled" ? "info" : "warn",
+      },
       {
         outcome: line.outcome,
         ...(format === undefined ? {} : { format }),
@@ -169,7 +180,7 @@ function clampedText(text: string): { readonly text: string; readonly truncated:
   const encoded = Buffer.from(text, "utf8");
   if (encoded.length <= ATTACHMENT_TEXT_MAX_BYTES) return { text, truncated: false };
   const cut = new TextDecoder("utf-8").decode(encoded.subarray(0, ATTACHMENT_TEXT_MAX_BYTES));
-  return { text: cut.replace(/�$/u, ""), truncated: true };
+  return { text: cut.replace(/\uFFFD$/u, ""), truncated: true };
 }
 
 async function parsed(
@@ -180,7 +191,7 @@ async function parsed(
     { bytes: request.bytes, extension: request.extension, mediaType: request.mimeType },
     {
       maxInputBytes: MAX_ATTACHMENT_BYTES,
-      maxOutputBytes: ATTACHMENT_TEXT_MAX_BYTES,
+      maxOutputBytes: PARSE_MAX_OUTPUT_BYTES,
       maxUnits: PARSE_MAX_UNITS,
       timeoutMs: PARSE_TIMEOUT_MS,
       now: () => Date.now(),
@@ -206,7 +217,35 @@ async function extracted(
   const text = plainText(request.bytes);
   if (text === undefined) return { outcome: "unsupported-format" };
   if (text.trim().length === 0) return { outcome: "empty" };
-  return { outcome: "extracted", format: "text", ...clampedText(text) };
+  return { outcome: "extracted", format: "text", text, truncated: false };
+}
+
+/** Aborts once the person's browser left before the answer was written (a Stop, a closed chat). */
+function clientGone(ctx: RouteContext): AbortSignal {
+  const controller = new AbortController();
+  ctx.res.once("close", () => {
+    if (!ctx.res.writableEnded) controller.abort();
+  });
+  return controller.signal;
+}
+
+/** The answer, or `undefined` once the browser left: the parse stops and one line says so. */
+async function answerFor(
+  request: AttachmentTextRequest,
+  signal: AbortSignal,
+  deps: UiHandlerDeps,
+  correlationId: string,
+): Promise<AttachmentTextResponseWire | undefined> {
+  try {
+    return await extracted(request, signal);
+  } catch (error) {
+    if (!(error instanceof CancelledError)) throw error;
+    recordAttachmentText(deps.activityLog, correlationId, {
+      outcome: "cancelled",
+      inputBytes: request.bytes.length,
+    });
+    return undefined;
+  }
 }
 
 function oversized(
@@ -236,13 +275,19 @@ export async function handleAttachmentText(
       status: 404,
       body: errorBody("NOT_FOUND", "Attachment text is unavailable.", ctx.correlationId),
     };
+  const gone = clientGone(ctx);
   const request = await readRequest(ctx.req);
   if (request === "oversized") return oversized(deps, correlationId, undefined);
   if (request === undefined || request.bytes.length === 0) return invalid(deps, correlationId);
   if (request.bytes.length > MAX_ATTACHMENT_BYTES)
     return oversized(deps, correlationId, request.bytes.length);
   const started = Date.now();
-  const answer = await extracted(request, undefined);
+  const answer = await answerFor(request, gone, deps, correlationId);
+  if (answer === undefined)
+    return {
+      status: 499,
+      body: errorBody("REQUEST_CANCELLED", "The attachment read was cancelled.", correlationId),
+    };
   const body = projected(answer, deps);
   recordAttachmentText(deps.activityLog, correlationId, {
     outcome: body.outcome,
@@ -255,12 +300,21 @@ export async function handleAttachmentText(
   return { status: 200, body };
 }
 
-/** The text keeps only the deployment's content projection, never the raw credential floor. */
+/**
+ * The text keeps only the deployment's content projection, never the raw credential floor. It is
+ * redacted before it is cut to the attachment text bound: a configured secret matches only whole,
+ * so a secret the cut crossed would otherwise come back as an unredacted prefix.
+ */
 function projected(
   answer: AttachmentTextResponseWire,
   deps: UiHandlerDeps,
 ): AttachmentTextResponseWire {
   if (answer.text === undefined) return answer;
   const redacted = currentContentRedactor(deps)(answer.text);
-  return { ...answer, text: typeof redacted === "string" ? redacted : "" };
+  const clamped = clampedText(typeof redacted === "string" ? redacted : "");
+  return {
+    ...answer,
+    text: clamped.text,
+    truncated: answer.truncated === true || clamped.truncated,
+  };
 }

@@ -37,30 +37,37 @@ const FAILURES: Readonly<Record<string, AttachmentTextFailure>> = {
 };
 
 /**
- * An SVG picture is refused wherever a file is attached, under any type the browser names for it:
- * it can carry script, and as text it is no picture a model sees (owner decision 2026-11-29).
+ * An SVG file is XML text, and it is attached as that text under any type the browser names for it,
+ * never as a picture: drawn it could run script, and image models do not take SVG (owner decision
+ * 2026-11-29). Keiko never draws an attached SVG and never sends it as an image part.
  */
 export function isSvgFile(file: Pick<File, "name" | "type">): boolean {
   const type = file.type.trim().toLowerCase();
   return type.startsWith("image/svg") || /\.svgz?$/iu.test(file.name);
 }
 
+/** The type an attached SVG file is sent under: its XML text, read in the browser like any text. */
+export const SVG_TEXT_MIME = "text/xml";
+
 /** The browser names no type for many text files (`.ts`, `.log`); the reader decides from bytes. */
 function sentType(file: File): string {
   return file.type.length > 0 ? file.type : "application/octet-stream";
 }
 
-/** `mimeType` is the type the caller decided the file's route by; the browser's own by default. */
+/**
+ * `mimeType` is the type the caller decided the file's route by; the browser's own by default. A
+ * `signal` the send aborted stops the upload, and a cancelled read is no failure to report.
+ */
 export async function readAttachmentTextOf(
   file: File,
   mimeType: string = sentType(file),
+  signal?: AbortSignal,
 ): Promise<AttachmentTextRead> {
   try {
-    const answer = await readAttachmentText({
-      name: file.name,
-      mimeType,
-      contentBase64: await blobBase64(file),
-    });
+    const answer = await readAttachmentText(
+      { name: file.name, mimeType, contentBase64: await blobBase64(file) },
+      signal,
+    );
     if (answer.outcome === "extracted" && answer.text !== undefined)
       return {
         ok: true,
@@ -70,6 +77,7 @@ export async function readAttachmentTextOf(
       };
     return { ok: false, reason: FAILURES[answer.outcome] ?? "failed" };
   } catch (error) {
+    if (signal?.aborted === true) return { ok: false, reason: "failed" };
     reportClientDiagnostic("Attachment text could not be read.", {
       kind: "other",
       correlationId: error instanceof ApiError ? error.correlationId : undefined,

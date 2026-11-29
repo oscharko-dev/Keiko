@@ -1560,7 +1560,8 @@ export const DEFAULT_UI_PORT = 1983;
 // the server accepted a 7-literal document superset the client did not. This adopts the
 // SERVER's current superset as canonical so both sides classify identically. Since the owner
 // decision of 2026-11-29 every non-image file is a document, delivered to a model as its text only;
-// SVG is still denied even though it is `image/*` because it is a script-carrying vector.
+// SVG is still denied as an image even though it is `image/*` because it is a script-carrying
+// vector; the composers attach an SVG file as its XML text (`text/xml`) instead.
 export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024; // 8 MiB, per-attachment ceiling
 /**
  * The most text one attached file contributes once Keiko has read it (owner decision 2026-11-29:
@@ -1569,7 +1570,7 @@ export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024; // 8 MiB, per-attachment ce
 export const ATTACHMENT_TEXT_MAX_BYTES = 65_536;
 
 /**
- * The answer of `POST /api/desktop/attachments/text`: the text of a file the browser cannot read
+ * The answer of `POST /api/desktop/chat/attachments/text`: the text of a file the browser cannot read
  * itself, or the closed reason no text came from it. `truncated` says the text was cut to
  * `ATTACHMENT_TEXT_MAX_BYTES` or the reader stopped early; the composer shows it, never silently.
  */
@@ -1588,7 +1589,7 @@ export interface AttachmentTextResponseWire {
   readonly truncated?: boolean | undefined;
 }
 
-/** The request of `POST /api/desktop/attachments/text`: one file's name, type and bytes. */
+/** The request of `POST /api/desktop/chat/attachments/text`: one file's name, type and bytes. */
 export interface AttachmentTextRequestWire {
   readonly name: string;
   readonly mimeType: string;
@@ -1635,7 +1636,7 @@ export function classifyAttachmentMime(mimeType: string): "image" | "document" |
   if (normalized === "image/svg") return "unsupported";
   if (normalized.startsWith(ALLOWED_IMAGE_MIME_PREFIXES[0])) return "image";
   // Owner decision 2026-11-29: every other file is a document. A document reaches a model as its
-  // text (read in the browser, or by `POST /api/desktop/attachments/text` for any other format), so
+  // text (read in the browser, or by `POST /api/desktop/chat/attachments/text` for any other format), so
   // its type no longer gates it; a file no reader yields text from is refused by that reader.
   return "document";
 }

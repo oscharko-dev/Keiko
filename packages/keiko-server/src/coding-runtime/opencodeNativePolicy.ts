@@ -76,9 +76,9 @@ export interface OpenCodeNativePolicyRequest {
   /** The directory a `glob`/`grep` searches (its permission metadata); resources are patterns. */
   readonly searchPath?: string | undefined;
   /**
-   * The one file or directory an `external_directory` ask is raised for (its permission metadata,
-   * `filepath`): the concrete target the person approves, where the resources name only the
-   * directory's pattern.
+   * The one file or directory an `external_directory` ask is raised for: the path the same `read`
+   * call names, which the policy plugin takes from the call before it runs, since the producer's
+   * ask names only the directory's pattern. The concrete target the person approves.
    */
   readonly externalTarget?: string | undefined;
   /**

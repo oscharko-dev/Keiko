@@ -1150,8 +1150,9 @@ function messageCandidates(
   return [candidate(`${id}:other`, "observation", message.type)];
 }
 
-// The images and PDFs a user message carried, by the name and kind its chip shows. The runtime
-// stores each file with its bytes (`data`); only the name and the media type are read from it.
+// The images, PDFs and text files a user message carried, by the name and kind its chip shows; a
+// document Keiko's attachment reader read goes as its text (`text/plain`). The runtime stores each
+// file with its bytes (`data`); only the name and the media type are read from it.
 function sentAttachments(files: unknown): {
   readonly attachments?: readonly CodingSafeActivityMessageAttachment[];
 } {
@@ -1170,7 +1171,7 @@ function sentAttachments(files: unknown): {
 function attachmentKind(mime: unknown): CodingSafeActivityMessageAttachment["kind"] | undefined {
   if (typeof mime !== "string") return undefined;
   if (mime.startsWith("image/")) return "image";
-  return mime === "application/pdf" ? "document" : undefined;
+  return mime === "application/pdf" || mime.startsWith("text/") ? "document" : undefined;
 }
 
 // A chip shows one line of printable text under the credential floor every tool text keeps,

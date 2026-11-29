@@ -5215,7 +5215,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "attachment.rejection.textOnly":
     "Das ausgewählte Modell kann keine Bilder sehen. Wähle ein Modell, das Bilder annimmt, oder beschreibe das Bild in deiner Nachricht.",
   "attachment.rejection.unsupported":
-    "Dieses Bild kann nicht angehängt werden{mime}. SVG-Bilder werden abgelehnt; hänge es als PNG- oder JPEG-Bild an. Jede andere Datei wird angenommen.",
+    "Dieses Bild kann nicht angehängt werden{mime}. Hänge es als PNG- oder JPEG-Bild an.",
   "attachment.rejection.oversized":
     "Die Datei ist größer als das Limit von 8 MiB. Wähle eine kleinere Datei oder fasse den Inhalt als Text zusammen.",
   "attachment.rejection.empty": "Leere Datei. Füge eine Datei mit Inhalt hinzu.",

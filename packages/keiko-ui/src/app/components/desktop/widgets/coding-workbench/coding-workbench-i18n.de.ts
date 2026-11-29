@@ -21,8 +21,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Dieses Bild hat mehr als 8192 × 8192 Pixel. Hänge ein kleineres Bild an.",
   "codingWorkbench.attach.rejected.too-large":
     "Die Datei ist zu groß zum Anhängen und ließ sich nicht verkleinern. Hänge eine kleinere Datei an.",
-  "codingWorkbench.attach.rejected.svg":
-    "SVG-Bilder können nicht angehängt werden. Hänge das Bild als PNG- oder JPEG-Bild an.",
   "codingWorkbench.attach.rejected.text-budget":
     "Der Text dieser Dateien ergibt zusammen mehr als 192 KiB für einen Prompt. Entferne eine Datei oder sende sie mit dem nächsten Prompt.",
   "codingWorkbench.attach.rejected.no-text":

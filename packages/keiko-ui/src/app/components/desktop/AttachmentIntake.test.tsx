@@ -257,6 +257,41 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     expect(result).toEqual({ ok: false, reason: "unsupported-type" });
   });
 
+  // Lab walk 2026-11-29: a refusal stayed under the composer after the next message was sent.
+  it("clears a refusal notice once the next message is sent", async () => {
+    const session = makeSession({
+      addPendingAttachment: vi.fn().mockResolvedValue({ ok: false, reason: "oversized" }),
+    });
+    const view = render(
+      <ChatSessionProvider value={session}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    if (input === null) throw new Error("file input missing");
+    fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
+    expect(await screen.findByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+
+    const sent = {
+      id: "sent-user",
+      chatId: "chat-1",
+      role: "user" as const,
+      content: "next question",
+      timestamp: 3,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    };
+    view.rerender(
+      <ChatSessionProvider value={{ ...session, messages: [sent] }}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    expect(screen.queryByText(/8 MiB/u)).toBeNull();
+  });
+
   it("AttachRejectionAlert renders role='alert' with the rejection message (AC #2)", () => {
     // Test the alert component directly — it is the sole source of rejection announcements.
     render(<AttachRejectionAlert reason="unsupported-type" mimeType="image/svg+xml" />);

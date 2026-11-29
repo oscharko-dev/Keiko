@@ -17,6 +17,7 @@ interface PermissionEvent {
   effect: "allow" | "ask" | "deny";
   message?: string;
   metadata?: Record<string, unknown>;
+  source?: Record<string, unknown>;
 }
 
 interface ShellEvent {
@@ -102,6 +103,7 @@ async function pluginHarness(
     TextEncoder,
     JSON,
     Set,
+    Map,
     Array,
     String,
     Object,
@@ -203,20 +205,50 @@ describe("generated native policy plugin forwarding and precedence (#3897 audit)
     });
   });
 
-  // Parity row C08: the external directory card names the one file the call reads.
-  it("forwards the target of an external directory ask, and only of that ask", async () => {
+  // Parity row C08, review of #4581: the pinned producer's external directory ask carries only the
+  // directory (`FileAccess.authorizeRead` passes no metadata), so the plugin takes the path the
+  // `read` call names before it runs and forwards it with that call's own directory ask only.
+  it("forwards the path a read call names with that call's external directory ask only", async () => {
     const harness = await pluginHarness();
-    const metadata = { filepath: "/ext/docs/a.md", parentDir: "/ext/docs" };
-    await harness.evaluate({ ...event(["/ext/docs/*"]), action: "external_directory", metadata });
-    await harness.evaluate({ ...event(["/ext/docs/a.md"]), action: "read", metadata });
-    await harness.evaluate({
-      ...event(["/ext/docs/*"]),
-      action: "external_directory",
-      metadata: { filepath: "x".repeat(OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS + 1) },
-    });
+    const call = { sessionID: "ses_plugin", agent: "build", messageID: "msg_1", id: "call_1" };
+    const source = { type: "tool", messageID: "msg_1", id: "call_1" };
+    await harness.toolBefore({ ...call, tool: "read", input: { path: "/ext/docs/a.md" } });
+    const directory = { ...event(["/ext/docs/*"]), action: "external_directory", source };
+    await harness.evaluate(directory);
+    await harness.evaluate({ ...event(["/ext/docs/a.md"]), action: "read", source });
+    // Another call, another session, a search, a path over the bound: no target.
+    await harness.evaluate({ ...directory, source: { ...source, id: "call_2" } });
+    await harness.evaluate({ ...directory, sessionID: "ses_other" });
+    await harness.toolBefore({ ...call, id: "call_3", tool: "glob", input: { path: "/ext" } });
+    await harness.evaluate({ ...directory, source: { ...source, id: "call_3" } });
+    const long = "x".repeat(OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS + 1);
+    await harness.toolBefore({ ...call, id: "call_4", tool: "read", input: { path: long } });
+    await harness.evaluate({ ...directory, source: { ...source, id: "call_4" } });
     expect(harness.requests[0]).toMatchObject({ externalTarget: "/ext/docs/a.md" });
-    expect(harness.requests[1]).not.toHaveProperty("externalTarget");
-    expect(harness.requests[2]).not.toHaveProperty("externalTarget");
+    for (const request of harness.requests.slice(1))
+      expect(request).not.toHaveProperty("externalTarget");
+    expect(harness.requests).toHaveLength(6);
+  });
+
+  it("forgets the oldest call's path beyond its bound", async () => {
+    const harness = await pluginHarness();
+    const call = { sessionID: "ses_plugin", agent: "build", messageID: "msg_1" };
+    for (let index = 0; index <= 64; index += 1)
+      await harness.toolBefore({
+        ...call,
+        id: `call_${String(index)}`,
+        tool: "read",
+        input: { path: `/ext/${String(index)}.md` },
+      });
+    const ask = (id: string): PermissionEvent => ({
+      ...event(["/ext/*"]),
+      action: "external_directory",
+      source: { type: "tool", messageID: "msg_1", id },
+    });
+    await harness.evaluate(ask("call_0"));
+    await harness.evaluate(ask("call_64"));
+    expect(harness.requests[0]).not.toHaveProperty("externalTarget");
+    expect(harness.requests[1]).toMatchObject({ externalTarget: "/ext/64.md" });
   });
 
   it("forwards only the UTF-8 size of the producer's diff of an edit, never the diff", async () => {

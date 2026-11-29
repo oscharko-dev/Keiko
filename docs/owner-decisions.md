@@ -118,12 +118,14 @@ read PDFs would fail or invent content. So the format never refuses a document; 
 input does not either. A PDF goes as itself only to a Workbench model that declares document input
 (`supportsDocumentInput`); every other document, and a PDF for any other model, reaches the model
 as its text. The browser reads a text file itself; any other file is read once by
-`POST /api/desktop/attachments/text`, which uses the Local Knowledge parsers (PDF, Word, Excel,
+`POST /api/desktop/chat/attachments/text`, which uses the Local Knowledge parsers (PDF, Word, Excel,
 PowerPoint, HTML, CSV) and takes a file none of them reads as text when it is valid UTF-8 without
 NUL bytes. A file no text comes from (a scan, a password-protected or a binary file) is named to the
 person with its reason and left out of the message, never sent as a file the model cannot read.
-Images still need a model that takes images, because Keiko does not read text out of pictures; SVG
-stays refused. The reader stores nothing and keeps the content projection (the credential floor by
+Images still need a model that takes images, because Keiko does not read text out of pictures. An
+SVG file is XML text and goes as that text, read in the browser, never as a picture: Keiko never
+draws an attached SVG (it can carry script) and never sends it as an image part, which image models
+do not take anyway. The reader stores nothing and keeps the content projection (the credential floor by
 default). The text is not copied into the Workbench's working folder: writing into the person's
 repository would change their Git state.
 

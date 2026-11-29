@@ -20,7 +20,6 @@ import {
   type ImageReencoder,
 } from "../../composer/composerFiles";
 import type { PendingAttachment } from "../../hooks/useChatSession";
-import { isSvgFile } from "../../composer/attachmentText";
 import { workbenchTextOf } from "./workbenchAttachmentText";
 
 /**
@@ -44,7 +43,6 @@ type WorkbenchAttachmentRejection =
   | "dimensions"
   | "run-budget"
   | "too-many"
-  | "svg"
   | "text-budget"
   | "no-text"
   | "protected"
@@ -53,6 +51,8 @@ type WorkbenchAttachmentRejection =
 interface WorkbenchAttachment extends PendingAttachment {
   readonly medium: Medium;
   readonly reference: CodingWorkbenchPromptAttachedFile;
+  /** The PDF a model reads itself, kept so it goes as its text once the chosen model does not. */
+  readonly source?: File;
 }
 
 export interface WorkbenchAttachments {
@@ -137,7 +137,6 @@ async function prepared(
   model: ModelCapability | undefined,
   reencode: ImageReencoder | undefined,
 ): Promise<WorkbenchAttachment | WorkbenchAttachmentRejection> {
-  if (isSvgFile(file)) return "svg";
   const medium = mediumOf(file, model);
   if (medium === "text") return await preparedText(file);
   if (!modelTakes(model, medium)) return "model";
@@ -154,7 +153,7 @@ async function prepared(
     name,
     mimeType: sent.type,
     sizeBytes: sent.size,
-    ...(medium === "image" ? { previewUrl: URL.createObjectURL(sent) } : {}),
+    ...(medium === "image" ? { previewUrl: URL.createObjectURL(sent) } : { source: file }),
     reference: { attached: { name, data } },
   };
 }
@@ -486,6 +485,77 @@ function useSentFiles(
   return { sendable, sent, settled, refuse };
 }
 
+/** A PDF the chosen model no longer reads itself, which can still go as its text. */
+function needsText(attachment: WorkbenchAttachment, model: ModelCapability | undefined): boolean {
+  return (
+    attachment.medium === "pdf" && attachment.source !== undefined && !modelTakes(model, "pdf")
+  );
+}
+
+function unchanged(
+  before: readonly WorkbenchAttachment[],
+  after: readonly WorkbenchAttachment[],
+): boolean {
+  return before.length === after.length && after.every((one, index) => one === before[index]);
+}
+
+interface Reresolved {
+  readonly next: readonly WorkbenchAttachment[];
+  readonly rejection?: WorkbenchAttachmentRejection;
+}
+
+/**
+ * The list with each PDF the model no longer reads replaced by its text, one file after the other,
+ * in place and under its id. A PDF no text comes from stays as it is: the send then names the model
+ * change, which is the one thing the person can act on.
+ */
+async function reresolved(
+  current: readonly WorkbenchAttachment[],
+  model: ModelCapability | undefined,
+  index = 0,
+  done: readonly WorkbenchAttachment[] = [],
+): Promise<Reresolved> {
+  const one = current[index];
+  if (one === undefined) return admitted([], done);
+  const text =
+    needsText(one, model) && one.source !== undefined ? await preparedText(one.source) : one;
+  const kept = typeof text === "string" ? one : { ...text, id: one.id };
+  return await reresolved(current, model, index + 1, [...done, kept]);
+}
+
+// Review of #4581: a PDF added while the chosen model read PDFs goes as its text once the chosen
+// model does not, as it would when added now; the prompt waits for that like for any intake.
+function useTextFallback(
+  model: ModelCapability | undefined,
+  list: AttachmentList,
+  intake: Intake,
+): void {
+  const { latest, mounted, show } = list;
+  const { generation, queue, setInFlight } = intake;
+  useEffect(() => {
+    if (!latest.current.some((one) => needsText(one, model))) return;
+    const owner = generation.current;
+    const owned = (): boolean => mounted.current && owner === generation.current;
+    setInFlight((count) => count + 1);
+    const convert = async (): Promise<void> => {
+      if (!owned()) return;
+      const result = await reresolved(latest.current, model).catch((error: unknown) => {
+        reportClientDiagnostic(
+          `[keiko] coding workbench attachment could not be read: ${clientErrorSummary(error)}`,
+        );
+        return undefined;
+      });
+      // Nothing converted leaves the list and its notice alone (a send may have named the change).
+      if (result === undefined || !owned() || unchanged(latest.current, result.next)) return;
+      show(result.next, result.rejection);
+    };
+    const settle = (): void => {
+      if (owned()) setInFlight((count) => count - 1);
+    };
+    queue.current = queue.current.then(convert, convert).finally(settle);
+  }, [model, latest, mounted, show, generation, queue, setInFlight]);
+}
+
 export function useCodingWorkbenchAttachments(input: {
   readonly enabled: boolean;
   readonly model: ModelCapability | undefined;
@@ -504,6 +574,7 @@ export function useCodingWorkbenchAttachments(input: {
   const armed = useRef<readonly string[] | null>(null);
   const add = useAdd({ enabled, model }, reencode, list, intake);
   useOwnerReset(input.owner, list, intake, armed);
+  useTextFallback(model, list, intake);
   const { latest, show } = list;
   const remove = useCallback(
     (id: string): void => {

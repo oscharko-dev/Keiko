@@ -2,10 +2,10 @@
   "releaseEvidenceVersion": 1,
   "staticExport": {
     "root": "dist/ui/static",
-    "fileCount": 419
+    "fileCount": 420
   },
   "b1": {
-    "firstLoadScriptCount": 20,
+    "firstLoadScriptCount": 21,
     "monacoMarkersInFirstLoad": 0,
     "ok": true
   },
@@ -78,5 +78,5 @@
       "workerLabel": "editor"
     }
   ],
-  "measurementSha256": "4ee42c34e52d00d6b2c39b7006bc29de0e43cb9b57cd2d6c9c82c05665736d33"
+  "measurementSha256": "9abcb00578b77c269a9ff130260ef73f10d41604cab84efbf7e75b4f6f590422"
 }

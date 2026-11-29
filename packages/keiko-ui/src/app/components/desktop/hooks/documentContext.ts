@@ -37,6 +37,48 @@ export function isTextExtractableMime(mimeType: string): boolean {
   return TEXT_EXTRACTABLE_EXACT.has(mimeType);
 }
 
+// The text formats Keiko's attachment reader parses: what reaches the model is the text a person
+// reads (no markup, rows kept whole), so the browser never reads them raw, whatever type it names.
+const PARSED_TEXT_TYPES: ReadonlySet<string> = new Set(["text/html", "text/csv"]);
+const PARSED_TEXT_NAME = /\.(?:html?|csv)$/iu;
+
+/** Whether the browser reads a file as plain text itself; a parsed format goes to Keiko's reader. */
+export function readsAsPlainText(name: string, mimeType: string): boolean {
+  if (PARSED_TEXT_TYPES.has(mimeType) || PARSED_TEXT_NAME.test(name)) return false;
+  return isTextExtractableMime(mimeType);
+}
+
+/** A plain-text file's text, or `not-utf8` when its bytes are not UTF-8. */
+export type PlainTextRead = { readonly text: string; readonly truncated: boolean } | "not-utf8";
+
+/**
+ * A plain-text file's text within `maxBytes` of its bytes, decoded as strict UTF-8: a byte that is
+ * not UTF-8 refuses the file instead of turning into U+FFFD, a byte-order mark is no text, and a
+ * code point the bound cuts in half is left out. `truncated` says the file has bytes beyond the
+ * bound; it never comes from the decoded text's length.
+ */
+export async function readPlainText(file: Blob, maxBytes: number): Promise<PlainTextRead> {
+  const bytes = new Uint8Array(await file.slice(0, maxBytes).arrayBuffer());
+  const truncated = file.size > bytes.length;
+  const text = strictUtf8(bytes, truncated);
+  return text === undefined ? "not-utf8" : { text, truncated };
+}
+
+/**
+ * The bytes' UTF-8 text without a leading byte-order mark, or `undefined` when they are not UTF-8.
+ * `cut` allows the last code point to be incomplete: the bound cut it, the file did not. Decoded
+ * with its mark kept, well-formed UTF-8 encodes back to exactly its own bytes; a malformed byte
+ * decodes to U+FFFD, whose encoding differs, so the comparison refuses it without a decoder error.
+ */
+export function strictUtf8(bytes: Uint8Array, cut: boolean): string | undefined {
+  const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes, { stream: cut });
+  const encoded = new TextEncoder().encode(text);
+  const openTail = bytes.length - encoded.length;
+  if (openTail < 0 || openTail > (cut ? 3 : 0)) return undefined;
+  if (encoded.some((byte, index) => byte !== bytes[index])) return undefined;
+  return text.startsWith("\uFEFF") ? text.slice(1) : text;
+}
+
 export interface PendingDocument {
   readonly id: string;
   readonly name: string;
@@ -198,9 +240,10 @@ interface DocumentText {
 async function documentText(
   doc: PendingDocument,
   t: I18nTranslate,
+  signal: AbortSignal | undefined,
 ): Promise<DocumentText | string> {
-  if (!isTextExtractableMime(doc.mimeType)) {
-    const read = await readAttachmentTextOf(doc.file, doc.mimeType);
+  if (!readsAsPlainText(doc.name, doc.mimeType)) {
+    const read = await readAttachmentTextOf(doc.file, doc.mimeType, signal);
     return read.ok ? read : unreadDocumentMessage(basename(doc.name), read.reason, t);
   }
   try {
@@ -212,7 +255,8 @@ async function documentText(
     // ~64 KiB per document regardless of the underlying file size.
     const prefixBudget =
       MAX_DOCUMENT_CONTEXT_TEXT_BYTES + utf8ByteLength(DOCUMENT_TRUNCATION_MARKER) + 4;
-    return { text: await doc.file.slice(0, prefixBudget).text(), truncated: false };
+    const read = await readPlainText(doc.file, prefixBudget);
+    return read === "not-utf8" ? unreadDocumentMessage(basename(doc.name), "unsupported", t) : read;
   } catch (error) {
     // Never throw — surface a fixed, path-safe failure so the send proceeds without this doc. The
     // diagnostic is body-free: the error's class, never the file's name or content.
@@ -228,12 +272,13 @@ async function readDocumentInto(
   state: ExtractionState,
   doc: PendingDocument,
   t: I18nTranslate,
+  signal: AbortSignal | undefined,
 ): Promise<string | undefined> {
   // Audit C075 — every complete drop must surface a message; only genuinely empty files stay
   // silent (nothing was lost). The returned failure flows into the same setError pipeline as
   // read failures (useChatSession.buildDocumentContext).
   if (state.remainingAggregate <= 0) return budgetSkipMessage(basename(doc.name), t);
-  const read = await documentText(doc, t);
+  const read = await documentText(doc, t, signal);
   if (typeof read === "string") return read;
   // The per-entry budget is the smaller of the fixed cap and what the aggregate has left, minus
   // the marker cost so a truncated entry's text + marker still fits the remaining aggregate.
@@ -249,19 +294,23 @@ async function readDocumentInto(
   return undefined;
 }
 
-/** One document after the other, so earlier documents win the aggregate budget. */
+/**
+ * One document after the other, so earlier documents win the aggregate budget. A send the person
+ * cancelled starts no later document.
+ */
 async function readEachInto(
   state: ExtractionState,
   documents: readonly PendingDocument[],
   index: number,
   failures: string[],
   t: I18nTranslate,
+  signal: AbortSignal | undefined,
 ): Promise<void> {
   const doc = documents[index];
-  if (doc === undefined) return;
-  const failure = await readDocumentInto(state, doc, t);
+  if (doc === undefined || signal?.aborted === true) return;
+  const failure = await readDocumentInto(state, doc, t, signal);
   if (failure !== undefined) failures.push(failure);
-  await readEachInto(state, documents, index + 1, failures, t);
+  await readEachInto(state, documents, index + 1, failures, t, signal);
 }
 
 // Extracts text from the documents in array order, enforcing per-entry and
@@ -270,11 +319,12 @@ async function readEachInto(
 export async function extractDocumentContext(
   documents: readonly PendingDocument[],
   t: I18nTranslate,
+  signal?: AbortSignal,
 ): Promise<DocumentExtractionResult> {
   const failures: string[] = [];
   const included = documents.slice(0, MAX_DOCUMENT_CONTEXT_ENTRIES);
   const state: ExtractionState = { entries: [], remainingAggregate: MAX_AGGREGATE_DOCUMENT_BYTES };
-  await readEachInto(state, included, 0, failures, t);
+  await readEachInto(state, included, 0, failures, t, signal);
   // Audit C075 — documents beyond the 16-entry cap were sliced away without any hint.
   for (const doc of documents.slice(MAX_DOCUMENT_CONTEXT_ENTRIES)) {
     failures.push(countSkipMessage(basename(doc.name), t));

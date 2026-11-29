@@ -1494,7 +1494,7 @@ export async function readAttachmentText(
   input: AttachmentTextRequestWire,
   signal?: AbortSignal,
 ): Promise<AttachmentTextResponseWire> {
-  return fetchJson("/api/desktop/attachments/text", {
+  return fetchJson("/api/desktop/chat/attachments/text", {
     method: "POST",
     body: JSON.stringify(input),
     ...(signal === undefined ? {} : { signal }),
