@@ -13,7 +13,8 @@ vi.mock("@/lib/coding-schedules-api", () => ({
 }));
 vi.mock("@/lib/client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));
 
-const DUE = "2026-11-07T09:30:00.000Z";
+// Ahead of any clock the suite runs on: a time already passed reads "due now".
+const DUE = "2099-11-07T09:30:00.000Z";
 
 function schedule(overrides: Partial<CodingWorkbenchSchedule> = {}): CodingWorkbenchSchedule {
   return { id: "aut_one", status: "active", cadence: "in", runCount: 0, ...overrides };
@@ -78,6 +79,16 @@ describe("CodingWorkbenchSchedules", () => {
       "Delete: Held",
       "Delete: Finished",
     ]);
+  });
+
+  // 2026-11-29 matrix walk: a due schedule that waits for nothing is being fired by its wake run.
+  it("shows a due schedule that waits for nothing as due now", async () => {
+    listed([
+      schedule({ id: "aut_a", name: "Tick", dueAt: new Date(Date.now() - 1_000).toISOString() }),
+    ]);
+    render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
+    const items = await screen.findAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Tick · due now");
   });
 
   // #4546: a schedule retained under the previous runtime never wakes the task again.

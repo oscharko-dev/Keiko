@@ -873,7 +873,8 @@ user-level files are read.
 `coding-runtime.schedule.wake`, `coding-runtime.schedule.control` and `coding-runtime.schedule.lease`
 record scheduled continuations (#4271, ADR-0137): a schedule a native run's model created wakes its
 task at the due time while Keiko runs. The wake line records `started`, `waiting` (closed `wait`:
-`run-active`, `workspace-inactive`, `retrying`), `refused`, `fired`, `missed`, `auto-paused`,
+`run-active`, `workspace-inactive`, `retrying`; never for the task whose own wake run holds the
+slot, since that run fires its due schedules), `refused`, `fired`, `missed`, `auto-paused`,
 `removed`, `retain-lost` or `failed`, with the task and schedule digests, the wake run's id and mode,
 counts and the due lag; the control line records a human's pause, resume, delete or list, or the
 pause after three missed wakes (`initiator` `missed-wakes`), and a listing names its closed

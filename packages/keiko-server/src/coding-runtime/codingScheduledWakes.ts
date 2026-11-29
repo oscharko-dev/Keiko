@@ -614,8 +614,10 @@ export class CodingScheduledWakes {
     return this.options.host.taskAdmitted(candidate.taskId) ? undefined : "workspace-inactive";
   }
 
+  // The task whose wake run holds the slot is not waiting for it: that run fires its due schedules.
   private noteWaits(store: RetainedSessionStore, wait: CodingWorkbenchScheduleWait): void {
-    for (const candidate of this.dueSchedules(store)) this.noteWait(candidate, wait);
+    for (const candidate of this.dueSchedules(store))
+      if (candidate.taskId !== this.pending?.taskId) this.noteWait(candidate, wait);
   }
 
   private noteWait(candidate: DueSchedule, wait: CodingWorkbenchScheduleWait): void {
@@ -878,7 +880,9 @@ export class CodingScheduledWakes {
     if (
       schedule.status !== "active" ||
       schedule.dueAtMs === undefined ||
-      schedule.dueAtMs > this.now()
+      schedule.dueAtMs > this.now() ||
+      // The task's own wake run is the one that fires it: it waits for nothing.
+      this.pending?.taskId === taskId
     )
       return undefined;
     if (this.options.host.blocked() !== undefined) return "run-active";

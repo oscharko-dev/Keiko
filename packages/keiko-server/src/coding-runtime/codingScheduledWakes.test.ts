@@ -751,6 +751,24 @@ describe("listing and controlling a task's schedules", () => {
 
   // Review 2026-11-29: a wake run stays pending until a look settles it, and no look does while the
   // undo window blocks, so a change after a wake named the run instead of the undo hold.
+  // 2026-11-29 matrix walk: while the wake run itself ran, its due schedule read "waits for the
+  // current run" and the log recorded that wait, although that run is the one firing it.
+  it("records no wait for the schedule the task's own wake run is firing", async () => {
+    const h = harness();
+    h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+    await h.wakes.tick();
+    Object.assign(h.state, { live: TASK, block: "run-active" });
+    await h.wakes.tick();
+
+    expect(h.wakes.list(TASK, "corr-list-waking")).toEqual({
+      ok: true,
+      schedules: [expect.not.objectContaining({ wait: expect.anything() as unknown })],
+    });
+    expect(
+      lines(h, "coding-runtime.schedule.wake").filter((line) => line.outcome === "waiting"),
+    ).toEqual([]);
+  });
+
   it("names the undo hold of a settled wake run, and a run for a wake still running", async () => {
     const h = harness();
     h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);

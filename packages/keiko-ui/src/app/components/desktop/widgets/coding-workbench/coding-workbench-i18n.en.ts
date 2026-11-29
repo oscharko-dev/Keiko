@@ -27,6 +27,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.title": "Scheduled continuations",
   "codingWorkbench.schedules.unnamed": "Scheduled continuation",
   "codingWorkbench.schedules.next": "{label} · next {time}",
+  "codingWorkbench.schedules.dueNow": "{label} · due now",
   "codingWorkbench.schedules.paused": "{label} · paused",
   "codingWorkbench.schedules.done": "{label} · done",
   "codingWorkbench.schedules.removed": "{label} · removed by the runtime update",

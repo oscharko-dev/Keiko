@@ -30,6 +30,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.title": "Geplante Fortsetzungen",
   "codingWorkbench.schedules.unnamed": "Geplante Fortsetzung",
   "codingWorkbench.schedules.next": "{label} · nächste {time}",
+  "codingWorkbench.schedules.dueNow": "{label} · jetzt fällig",
   "codingWorkbench.schedules.paused": "{label} · pausiert",
   "codingWorkbench.schedules.done": "{label} · erledigt",
   "codingWorkbench.schedules.removed": "{label} · durch das Laufzeit-Update entfernt",

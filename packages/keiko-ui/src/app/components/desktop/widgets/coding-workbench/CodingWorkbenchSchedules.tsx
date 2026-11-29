@@ -413,6 +413,9 @@ function scheduleSummary(schedule: CodingWorkbenchSchedule, t: CodingWorkbenchTr
   if (schedule.wait !== undefined)
     return t(`codingWorkbench.schedules.wait.${schedule.wait}`, { label });
   if (schedule.dueAt === undefined) return label;
+  // Due and waiting for nothing: the wake run firing it is under way.
+  if (Date.parse(schedule.dueAt) <= Date.now())
+    return t("codingWorkbench.schedules.dueNow", { label });
   return t("codingWorkbench.schedules.next", {
     label,
     time: new Date(schedule.dueAt).toLocaleString(),

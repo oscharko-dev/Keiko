@@ -20,7 +20,8 @@ vi.mock("@/lib/coding-app-session-client", () => ({
 vi.mock("@/lib/http", () => ({ bffFetchJson: vi.fn() }));
 vi.mock("@/lib/client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));
 
-const DUE = "2026-11-26T09:30:00.000Z";
+// Ahead of any clock the suite runs on: a time already passed reads "due now".
+const DUE = "2099-11-26T09:30:00.000Z";
 
 /** A prompt automation as the schedule route returns it: the runtime's id, a `at` trigger. */
 const AUTOMATION: CodingWorkbenchSchedule = {
