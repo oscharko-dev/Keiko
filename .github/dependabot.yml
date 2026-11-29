@@ -31,6 +31,15 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@vitest/coverage-v8"
         update-types: ["version-update:semver-major"]
+      # `@testing-library/jest-dom` 8 declares `vitest >=5 <6`; against the deferred Vitest 4 line it
+      # failed `npm dedupe` with ERESOLVE and broke the typed lint of every test file (#4577). It
+      # moves together with the Vitest 5 major.
+      - dependency-name: "@testing-library/jest-dom"
+        update-types: ["version-update:semver-major"]
+      # typescript-eslint 8.73 adds `no-unsafe-class-instance-assignment` to `strictTypeChecked`
+      # (214 sites, #4577). Adopting the rule is its own change, which removes this entry.
+      - dependency-name: typescript-eslint
+        versions: [">=8.73.0"]
       # TypeScript 7 is `major-deferred` in the same closeout document (the programmatic API lane,
       # #2269/#2270). Proposed inside the daily group it made `npm ci` fail with ERESOLVE in every
       # job, because typescript-eslint 8.x accepts `typescript >=4.8.4 <6.1.0`; the whole group's
