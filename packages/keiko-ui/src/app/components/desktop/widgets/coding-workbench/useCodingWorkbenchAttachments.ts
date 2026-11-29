@@ -388,12 +388,14 @@ function useIntake(): Intake {
   const queue = useRef<Promise<void>>(Promise.resolve());
   const abort = useRef(new AbortController());
   const [inFlight, setInFlight] = useState(0);
-  useEffect(
-    () => (): void => {
+  useEffect(() => {
+    // A remount (React's StrictMode mounts, unmounts and mounts again) starts with a live signal:
+    // the unmount aborted the previous controller for good.
+    if (abort.current.signal.aborted) abort.current = new AbortController();
+    return (): void => {
       abort.current.abort();
-    },
-    [],
-  );
+    };
+  }, []);
   return { generation, reserved, queue, inFlight, setInFlight, abort };
 }
 
@@ -556,31 +558,62 @@ interface Conversion {
   readonly draft: DraftTurn;
   /** The model the prompt goes to now, which may have changed while a file was being read. */
   readonly model: () => ModelCapability | undefined;
-  /** The staged PDFs already tried, so a PDF no text comes from is not read again and again. */
-  readonly tried: WeakSet<WorkbenchAttachment>;
+  /**
+   * What each staged PDF's read gave: its text, kept until it fits the prompt's budget, or `"none"`
+   * when no text came from it, so a PDF is read at most once and one without text is not read again.
+   */
+  readonly texts: WeakMap<WorkbenchAttachment, WorkbenchAttachment | "none">;
+}
+
+/** A staged PDF that still needs its text and may yet get it: unread, or read with text kept. */
+function awaitsText(
+  attachment: WorkbenchAttachment,
+  model: ModelCapability | undefined,
+  texts: Conversion["texts"],
+): boolean {
+  return needsText(attachment, model) && texts.get(attachment) !== "none";
 }
 
 /**
  * The staged PDFs the model no longer reads, each replaced by its text one after the other, in place
  * and under its id. Each conversion is committed against the list as it is then: a PDF removed or
  * replaced meanwhile stays out, and every other change the person made stays. A PDF no text comes
- * from stays as it is: the send then names the model change, the one thing the person can act on.
+ * from stays as it is: the send then names the model change, the one thing the person can act on. A
+ * text over the budget is kept and committed by a later turn, once the person freed room.
  */
-async function convertEach(conversion: Conversion): Promise<void> {
-  const { list, draft, model, tried } = conversion;
+async function convertEach(
+  conversion: Conversion,
+  visited: Set<WorkbenchAttachment> = new Set(),
+): Promise<void> {
+  const { list, draft, model, texts } = conversion;
   if (!draft.owned()) return;
-  const one = list.latest.current.find((each) => needsText(each, model()) && !tried.has(each));
+  const one = list.latest.current.find(
+    (each) => awaitsText(each, model(), texts) && !visited.has(each),
+  );
   if (one?.source === undefined) return;
-  tried.add(one);
-  const text = await preparedText(one.source, draft.signal).catch((error: unknown) => {
+  visited.add(one);
+  const text = texts.get(one) ?? (await readTextOnce(conversion, one, one.source));
+  if (!draft.owned()) return;
+  if (text !== "none") commitConversion(conversion, one, text);
+  await convertEach(conversion, visited);
+}
+
+async function readTextOnce(
+  conversion: Conversion,
+  pdf: WorkbenchAttachment,
+  source: File,
+): Promise<WorkbenchAttachment | "none"> {
+  const read = await preparedText(source, conversion.draft.signal).catch((error: unknown) => {
     reportClientDiagnostic(
       `[keiko] coding workbench attachment could not be read: ${clientErrorSummary(error)}`,
     );
     return "unreadable" as const;
   });
-  if (!draft.owned()) return;
-  if (typeof text !== "string") commitConversion(conversion, one, text);
-  await convertEach(conversion);
+  // A read the draft's end cancelled is no outcome of the file: it stays unread.
+  if (!conversion.draft.owned()) return "none";
+  const text = typeof read === "string" ? "none" : read;
+  conversion.texts.set(pdf, text);
+  return text;
 }
 
 function commitConversion(
@@ -622,18 +655,18 @@ function useTextFallback(
   const { generation, abort, queue, setInFlight } = intake;
   const current = useRef(model);
   current.current = model;
-  const tried = useRef(new WeakSet<WorkbenchAttachment>());
+  const texts = useRef(new WeakMap<WorkbenchAttachment, WorkbenchAttachment | "none">());
   // One conversion turn waiting in the queue reads every PDF the list holds when it starts.
   const waiting = useRef(false);
   useEffect(() => {
     if (waiting.current) return;
-    if (!attachments.some((one) => needsText(one, model) && !tried.current.has(one))) return;
+    if (!attachments.some((one) => awaitsText(one, model, texts.current))) return;
     const draft = draftTurn({ generation, abort }, mounted);
     const conversion: Conversion = {
       list: { latest, show },
       draft,
       model: () => current.current,
-      tried: tried.current,
+      texts: texts.current,
     };
     waiting.current = true;
     setInFlight((count) => count + 1);

@@ -1652,8 +1652,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   once, while it still resolves physically inside the approved directory, so one read is one card.
   "Exactly" follows the host's path rules: the call names its path as the system spells it and
   OpenCode writes its resource with `/`, so on Windows two spellings of one absolute path, also in
-  another case, are the same target
-  (parity row C08). A search names a pattern the card did not show, and every other action, file
+  another case, are the same target; a spelling with a `.` or `..` segment never is, because the
+  system resolves `..` after a link, not by text (parity row C08). A search names a pattern the card did not show, and every other action, file
   or link out of the directory is decided on its own. The decision line names the carried approval
   (`approvalCarried`), a refusal after it too, and carries no request id of its own. The
   Linux mount allowlist names no external root yet, so none is admitted there; repository

@@ -1541,12 +1541,24 @@ describe("one approval for one external read (parity row C08)", () => {
   // `/`, so a raw string compare raised the second card for every ordinary Windows path.
   it("takes two spellings of one absolute path as the same under the host's rules", () => {
     expect(openCodeSameExternalPath("C:\\ext\\docs\\a.md", "C:/ext/docs/a.md", win32)).toBe(true);
-    expect(openCodeSameExternalPath("c:\\EXT\\docs\\a.md", "C:/ext/docs/./a.md", win32)).toBe(true);
+    expect(openCodeSameExternalPath("c:\\EXT\\docs\\a.md", "C:/ext/docs/a.md", win32)).toBe(true);
+    expect(openCodeSameExternalPath("C:\\ext\\docs\\a.md", "C:/ext/docs/", win32)).toBe(false);
     expect(openCodeSameExternalPath("C:\\ext\\docs\\a.md", "C:/ext/docs/b.md", win32)).toBe(false);
     expect(openCodeSameExternalPath("docs\\a.md", "C:/ext/docs/a.md", win32)).toBe(false);
-    expect(openCodeSameExternalPath("/ext/docs/a.md", "/ext/docs/../docs/a.md", posix)).toBe(true);
+    expect(openCodeSameExternalPath("/ext/docs/a.md", "/ext/docs//a.md", posix)).toBe(true);
     expect(openCodeSameExternalPath("/ext/docs/A.md", "/ext/docs/a.md", posix)).toBe(false);
     expect(openCodeSameExternalPath("ext/docs/a.md", "/ext/docs/a.md", posix)).toBe(false);
+  });
+
+  // Audit 2026-11-29: resolving `..` by text names the parent of a link's own folder, while the
+  // system opens the parent of the link's target; a dot segment is therefore never the same path.
+  it("never takes a path with a dot segment as the approved one", () => {
+    expect(openCodeSameExternalPath("/ext/link/../a.md", "/ext/a.md", posix)).toBe(false);
+    expect(openCodeSameExternalPath("/ext/a.md", "/ext/link/../a.md", posix)).toBe(false);
+    expect(openCodeSameExternalPath("/ext/./a.md", "/ext/a.md", posix)).toBe(false);
+    expect(openCodeSameExternalPath("C:\\ext\\link\\..\\a.md", "C:/ext/a.md", win32)).toBe(false);
+    expect(openCodeSameExternalPath("C:\\ext\\a.md", "C:/ext/./a.md", win32)).toBe(false);
+    expect(openCodeSameExternalPath("/ext/a..md", "/ext/a..md", posix)).toBe(true);
   });
 
   it("covers no other file, no search, no other action and nothing outside it", () => {

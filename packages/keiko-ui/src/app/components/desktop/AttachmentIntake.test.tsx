@@ -292,6 +292,29 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     expect(screen.queryByText(/8 MiB/u)).toBeNull();
   });
 
+  // Review of #4581: the composer stays mounted across a chat switch, so a refusal bound only to
+  // the turn count showed chat A's notice in chat B with as many turns.
+  it("drops a refusal notice when another chat becomes active", async () => {
+    const session = makeSession({
+      addPendingAttachment: vi.fn().mockResolvedValue({ ok: false, reason: "oversized" }),
+    });
+    const view = render(
+      <ChatSessionProvider value={session}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    if (input === null) throw new Error("file input missing");
+    fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
+    expect(await screen.findByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+    view.rerender(
+      <ChatSessionProvider value={{ ...session, activeChat: makeChat({ id: "chat-2" }) }}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    expect(screen.queryByText(/8 MiB/u)).toBeNull();
+  });
+
   // Review of #4581: the notice of a file refused for the next turn vanished when the running answer
   // completed, although the person had sent nothing.
   it("keeps a refusal notice while an answer completes, until the next turn is sent", async () => {

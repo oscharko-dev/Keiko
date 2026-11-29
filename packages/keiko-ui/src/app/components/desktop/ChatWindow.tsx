@@ -3462,11 +3462,21 @@ function ComposerVoiceOverlay({
   );
 }
 
-/** The refusal of the files last added, and how many turns the person had sent when they were. */
+/**
+ * The refusal of the files last added, the chat they were added in, and how many turns the person had
+ * sent there when they were.
+ */
 interface AttachmentRefusal {
   readonly reason: AttachmentRejectionReason | undefined;
   readonly mime: string | undefined;
+  readonly chatId: string | undefined;
   readonly atUserTurns: number;
+}
+
+/** Where the composer stands now: the active chat and the turns the person sent in it. */
+interface ComposerTurn {
+  readonly chatId: string | undefined;
+  readonly userTurns: number;
 }
 
 /** The turns the person sent; an answer that completes adds none. */
@@ -3475,17 +3485,23 @@ function userTurnCount(messages: readonly { readonly role: string }[]): number {
 }
 
 /**
- * A refusal belongs to the files added for the next turn: once the person sends that turn it is
- * old. An answer completing meanwhile keeps it, since the person has not sent anything yet.
+ * A refusal belongs to the files added for the next turn of its chat: once the person sends that
+ * turn, or another chat becomes active (the composer stays mounted), it is old. An answer completing
+ * meanwhile keeps it, since the person has not sent anything yet.
  */
 function shownRefusal(
   refusal: AttachmentRefusal | undefined,
-  userTurns: number,
+  turn: ComposerTurn,
 ): {
   readonly reason: AttachmentRejectionReason | undefined;
   readonly mimeType: string | undefined;
 } {
-  if (refusal?.atUserTurns !== userTurns) return { reason: undefined, mimeType: undefined };
+  if (
+    refusal === undefined ||
+    refusal.chatId !== turn.chatId ||
+    refusal.atUserTurns !== turn.userTurns
+  )
+    return { reason: undefined, mimeType: undefined };
   return { reason: refusal.reason, mimeType: refusal.mime };
 }
 
@@ -3544,12 +3560,13 @@ function ComposerCoreImpl({
   const attachEnabled = composerAttachEnabled(selectedModelCapability);
 
   const userTurns = userTurnCount(messages);
+  const activeChatId = activeChat?.id;
   const handleFiles = useCallback(
     async (files: readonly File[]) => {
       const { reason, mime } = await collectFirstAttachmentRejection(files, addPendingAttachment);
-      setRefusal({ reason, mime, atUserTurns: userTurns });
+      setRefusal({ reason, mime, chatId: activeChatId, atUserTurns: userTurns });
     },
-    [addPendingAttachment, userTurns],
+    [addPendingAttachment, activeChatId, userTurns],
   );
 
   // Issue #495 — capability-gated composer dictation. The probe is non-blocking: the composer
@@ -4177,7 +4194,9 @@ function ComposerCoreImpl({
                 onRemove={removePendingAttachment}
               />
               {/* Inline rejection alert — role="alert" announces immediately (AC #2) */}
-              <AttachRejectionAlert {...shownRefusal(refusal, userTurns)} />
+              <AttachRejectionAlert
+                {...shownRefusal(refusal, { chatId: activeChatId, userTurns })}
+              />
               {/* Issue #152 / AC#1 + AC#4 — lifecycle status announcement next to the textarea so
                 SR users hear the state without losing composer focus. Issue #495 — dictation
                 inline dictation error. */}

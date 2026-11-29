@@ -1636,7 +1636,10 @@ const HOST_PATH: HostPath = sep === "\\" ? win32 : posix;
  * Whether two absolute spellings name the same path under the host's own rules. The read call names
  * its path as the person's system spells it, while OpenCode writes a permission resource with `/`
  * (`FileAccess`), so on Windows `C:\ext\a.md` and `C:/ext/a.md` are one file, as are two spellings that
- * differ only in case. A relative or a differently resolving spelling is never the same.
+ * differ only in case (a Windows short name or a stripped trailing dot is not folded, so such a
+ * spelling is asked again). A relative spelling, or one with a `.` or `..` segment, is never the
+ * same: resolving `..` by text names the parent of a link's own folder, while the system opens the
+ * parent of the link's target.
  */
 export function openCodeSameExternalPath(
   left: string,
@@ -1644,9 +1647,15 @@ export function openCodeSameExternalPath(
   host: HostPath = HOST_PATH,
 ): boolean {
   if (!host.isAbsolute(left) || !host.isAbsolute(right)) return false;
+  if (hasDotSegment(left, host) || hasDotSegment(right, host)) return false;
   const a = host.resolve(left);
   const b = host.resolve(right);
   return host.sep === "\\" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function hasDotSegment(path: string, host: HostPath): boolean {
+  const separators = host.sep === "\\" ? /[\\/]/u : /\//u;
+  return path.split(separators).some((segment) => segment === "." || segment === "..");
 }
 
 /** Whether the approved target still resolves inside one of its approved directories. */

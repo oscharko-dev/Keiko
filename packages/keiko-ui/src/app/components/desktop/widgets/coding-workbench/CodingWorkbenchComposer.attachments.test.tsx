@@ -15,7 +15,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return { ...actual, fetchFilesSearch: searchMock, readAttachmentText: readTextMock };
 });
 
-import { createRef } from "react";
+import { StrictMode, createRef } from "react";
 import { setClientDiagnosticWriter, resetClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import type { ClientDiagnosticMeta } from "@/lib/client-diagnostics";
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
@@ -790,6 +790,37 @@ describe("attaching images to a Workbench prompt", () => {
     expect(screen.getByText("d.pdf")).toBeInTheDocument();
   });
 
+  // Review of #4581: a PDF whose text did not fit the budget was marked as tried for good, so it
+  // stayed a PDF the model does not read even after the person freed room.
+  it("sends a PDF as its text once room is freed after a text budget refusal, reading it once", async () => {
+    readTextMock.mockResolvedValue({
+      outcome: "extracted",
+      format: "pdf",
+      text: "x".repeat(70_000),
+    });
+    const pdfModel = { ...IMAGE_MODEL, id: "pdf-and-image", supportsDocumentInput: true };
+    const harness = (selectedModelId: string): React.JSX.Element => (
+      <Harness
+        runState="idle"
+        taskActions={actions()}
+        initialDraft="Summarise"
+        overrides={{ models: [pdfModel, IMAGE_MODEL], selectedModelId }}
+        clearButton
+      />
+    );
+    const view = render(harness(pdfModel.id));
+    const names = ["a.pdf", "b.pdf", "c.pdf", "d.pdf"];
+    await paste(names.map((name) => new File(["%PDF-1.4"], name, { type: "application/pdf" })));
+    await screen.findByText("d.pdf");
+    view.rerender(harness(IMAGE_MODEL.id));
+    expect(await screen.findByRole("alert")).toHaveTextContent("more than 192 KiB");
+    expect(screen.getByText("d.pdf")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove attachment a.pdf.txt" }));
+    await screen.findByText("d.pdf.txt");
+    expect(screen.queryByText("d.pdf")).toBeNull();
+    expect(readTextMock).toHaveBeenCalledTimes(4);
+  });
+
   // Review of #4581: a PDF still being read when the model changed was admitted as a PDF the new
   // model does not read, and the prompt was refused.
   it("sends a PDF as its text when the model changed while it was still being read", async () => {
@@ -860,6 +891,36 @@ describe("attaching images to a Workbench prompt", () => {
     await screen.findByText("new.docx.txt");
     expect(signals[1]?.aborted).toBe(false);
     expect(screen.queryByText("old.docx.txt")).toBeNull();
+  });
+
+  // Audit 2026-11-29: StrictMode mounts, unmounts and mounts again; the unmount aborted the one
+  // controller for good, so every later read went out with an aborted signal and failed.
+  it("reads a file through the reader after a StrictMode remount", async () => {
+    const signals: AbortSignal[] = [];
+    readTextMock.mockImplementation((_input: unknown, signal?: AbortSignal) => {
+      if (signal !== undefined) signals.push(signal);
+      return Promise.resolve({ outcome: "extracted", format: "docx", text: "strict" });
+    });
+    const taskActions = actions();
+    render(
+      <StrictMode>
+        <Harness
+          runState="idle"
+          taskActions={taskActions}
+          initialDraft="What does this document say?"
+          overrides={{ models: [IMAGE_MODEL], selectedModelId: IMAGE_MODEL.id }}
+          clearButton
+        />
+      </StrictMode>,
+    );
+    await paste([
+      new File(["PK"], "strict.docx", {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      }),
+    ]);
+    await screen.findByText("strict.docx.txt");
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
   });
 
   // Review 2026-11-29: a batch over the bound decoded every file before refusing the excess.

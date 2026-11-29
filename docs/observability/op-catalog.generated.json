@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0d6fe275d35fde3043104788421689b9dfd0b1a637dafbc26101eb3d4db744e2",
+    "catalogDigest": "56d7e3d1979e7531ba5177a3565492c69db3752f5acfe2f1a2f6cc13bed94267",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -14160,8 +14160,8 @@
         "failureClasses": ["coding-runtime-native-policy"],
         "proofIds": ["coding-runtime.native-policy.decided.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2042",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2288"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2051",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2297"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -129818,7 +129818,7 @@
     {
       "op": "coding-runtime.native-policy.decided",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2045",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2054",
       "package": "keiko-server"
     },
     {
