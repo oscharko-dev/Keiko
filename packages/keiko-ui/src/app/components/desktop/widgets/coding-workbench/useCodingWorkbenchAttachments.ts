@@ -136,9 +136,10 @@ async function prepared(
   file: File,
   model: ModelCapability | undefined,
   reencode: ImageReencoder | undefined,
+  signal: AbortSignal,
 ): Promise<WorkbenchAttachment | WorkbenchAttachmentRejection> {
   const medium = mediumOf(file, model);
-  if (medium === "text") return await preparedText(file);
+  if (medium === "text") return await preparedText(file, signal);
   if (!modelTakes(model, medium)) return "model";
   const sent = await sentBytes(file, medium, reencode);
   if (typeof sent === "string") return sent;
@@ -161,8 +162,9 @@ async function prepared(
 /** A file sent as its text; a file that is not plain text itself is named for its text. */
 async function preparedText(
   file: File,
+  signal: AbortSignal,
 ): Promise<WorkbenchAttachment | WorkbenchAttachmentRejection> {
-  const read = await workbenchTextOf(file);
+  const read = await workbenchTextOf(file, signal);
   if (typeof read === "string") return read;
   const sent = new Blob([read.text], { type: "text/plain" });
   const name = safeName(read.plain ? file.name : `${file.name}.txt`, "document.txt");
@@ -270,16 +272,17 @@ async function preparedInTurn(
   files: readonly File[],
   model: ModelCapability | undefined,
   reencode: ImageReencoder | undefined,
-  owned: () => boolean,
+  draft: DraftTurn,
 ): Promise<readonly (WorkbenchAttachment | WorkbenchAttachmentRejection)[]> {
   const results: (WorkbenchAttachment | WorkbenchAttachmentRejection)[] = [];
   for (const file of files) {
-    if (!owned()) break;
+    if (!draft.owned()) break;
     results.push(
       await /* NOSONAR typescript:S9382 -- one file at a time bounds the decode work. */ preparedOrUnreadable(
         file,
         model,
         reencode,
+        draft.signal,
       ),
     );
   }
@@ -290,8 +293,9 @@ function preparedOrUnreadable(
   file: File,
   model: ModelCapability | undefined,
   reencode: ImageReencoder | undefined,
+  signal: AbortSignal,
 ): Promise<WorkbenchAttachment | WorkbenchAttachmentRejection> {
-  return prepared(file, model, reencode).catch((error: unknown) => {
+  return prepared(file, model, reencode, signal).catch((error: unknown) => {
     // Body-free: the summary names the failure class, never the file or its bytes.
     reportClientDiagnostic(
       `[keiko] coding workbench attachment could not be read: ${clientErrorSummary(error)}`,
@@ -356,14 +360,61 @@ interface Intake {
   readonly queue: RefObject<Promise<void>>;
   readonly inFlight: number;
   readonly setInFlight: (update: (count: number) => number) => void;
+  /** Aborted when the draft's owner changes or the composer closes: uploads and parses stop. */
+  readonly abort: RefObject<AbortController>;
+}
+
+/** One intake's hold on its draft: whether the draft still owns it, and the draft's signal. */
+interface DraftTurn {
+  readonly owned: () => boolean;
+  readonly signal: AbortSignal;
+}
+
+function draftTurn(
+  intake: Pick<Intake, "generation" | "abort">,
+  mounted: RefObject<boolean>,
+): DraftTurn {
+  const { generation, abort } = intake;
+  const owner = generation.current;
+  return {
+    owned: (): boolean => mounted.current && owner === generation.current,
+    signal: abort.current.signal,
+  };
 }
 
 function useIntake(): Intake {
   const generation = useRef(0);
   const reserved = useRef(0);
   const queue = useRef<Promise<void>>(Promise.resolve());
+  const abort = useRef(new AbortController());
   const [inFlight, setInFlight] = useState(0);
-  return { generation, reserved, queue, inFlight, setInFlight };
+  useEffect(
+    () => (): void => {
+      abort.current.abort();
+    },
+    [],
+  );
+  return { generation, reserved, queue, inFlight, setInFlight, abort };
+}
+
+/** One intake's files, read in turn and admitted beside the files shown then. */
+async function preparedAndShown(batch: {
+  readonly taken: readonly File[];
+  readonly overflow: WorkbenchAttachmentRejection | undefined;
+  readonly model: ModelCapability | undefined;
+  readonly reencode: ImageReencoder | undefined;
+  readonly draft: DraftTurn;
+  readonly list: Pick<AttachmentList, "latest" | "show">;
+}): Promise<void> {
+  const { taken, overflow, model, reencode, draft, list } = batch;
+  const results = await preparedInTurn(taken, model, reencode, draft);
+  // Files read after the composer closed or the task was left are never shown.
+  if (!draft.owned()) {
+    revokeAll(results);
+    return;
+  }
+  const { next, rejection: refused } = admitted(list.latest.current, results);
+  list.show(next, refused ?? overflow);
 }
 
 // Files a person adds: only as many as the list still has room for are read at all, one at a time;
@@ -377,32 +428,25 @@ function useAdd(
 ): (files: readonly File[]) => void {
   const { enabled, model } = input;
   const { latest, mounted, show } = list;
-  const { generation, reserved, queue, setInFlight } = intake;
+  const { generation, reserved, queue, setInFlight, abort } = intake;
   return useCallback(
     (files: readonly File[]): void => {
       if (!enabled || files.length === 0) return;
       const room =
         CODING_WORKBENCH_PROMPT_REFERENCES_MAX - latest.current.length - reserved.current;
       const taken = files.slice(0, Math.max(0, room));
-      const overflow = taken.length < files.length ? "too-many" : undefined;
+      const overflow: WorkbenchAttachmentRejection | undefined =
+        taken.length < files.length ? "too-many" : undefined;
       if (taken.length === 0) {
         show(latest.current, overflow);
         return;
       }
       const owner = generation.current;
-      const owned = (): boolean => mounted.current && owner === generation.current;
+      const draft = draftTurn({ generation, abort }, mounted);
       reserved.current += taken.length;
       setInFlight((count) => count + 1);
-      const prepareAndShow = async (): Promise<void> => {
-        const results = await preparedInTurn(taken, model, reencode, owned);
-        // Files read after the composer closed or the task was left are never shown.
-        if (!owned()) {
-          revokeAll(results);
-          return;
-        }
-        const { next, rejection: refused } = admitted(latest.current, results);
-        show(next, refused ?? overflow);
-      };
+      const batch = { taken, overflow, model, reencode, draft, list: { latest, show } };
+      const prepareAndShow = (): Promise<void> => preparedAndShown(batch);
       const settle = (): void => {
         if (owner !== generation.current) return;
         reserved.current -= taken.length;
@@ -412,7 +456,19 @@ function useAdd(
       const turn = queue.current.then(prepareAndShow, prepareAndShow).finally(settle);
       queue.current = turn;
     },
-    [enabled, model, reencode, latest, mounted, show, generation, reserved, queue, setInFlight],
+    [
+      enabled,
+      model,
+      reencode,
+      latest,
+      mounted,
+      show,
+      generation,
+      reserved,
+      queue,
+      setInFlight,
+      abort,
+    ],
   );
 }
 
@@ -425,18 +481,21 @@ function useOwnerReset(
   armed: RefObject<readonly string[] | null>,
 ): void {
   const { latest, show } = list;
-  const { generation, reserved, setInFlight } = intake;
+  const { generation, reserved, setInFlight, abort } = intake;
   const shownOwner = useRef(owner);
   useEffect(() => {
     if (Object.is(shownOwner.current, owner)) return;
     shownOwner.current = owner;
     generation.current += 1;
+    // The left draft's uploads and parses stop, so the new draft's files wait behind nothing.
+    abort.current.abort();
+    abort.current = new AbortController();
     reserved.current = 0;
     armed.current = null;
     setInFlight(() => 0);
     revokeAll(latest.current);
     show([], undefined);
-  }, [owner, latest, show, generation, reserved, setInFlight, armed]);
+  }, [owner, latest, show, generation, reserved, setInFlight, abort, armed]);
 }
 
 // What a prompt takes along, and the list's answer once that prompt is accepted or refused.
@@ -492,68 +551,101 @@ function needsText(attachment: WorkbenchAttachment, model: ModelCapability | und
   );
 }
 
-function unchanged(
-  before: readonly WorkbenchAttachment[],
-  after: readonly WorkbenchAttachment[],
-): boolean {
-  return before.length === after.length && after.every((one, index) => one === before[index]);
-}
-
-interface Reresolved {
-  readonly next: readonly WorkbenchAttachment[];
-  readonly rejection?: WorkbenchAttachmentRejection;
+interface Conversion {
+  readonly list: Pick<AttachmentList, "latest" | "show">;
+  readonly draft: DraftTurn;
+  /** The model the prompt goes to now, which may have changed while a file was being read. */
+  readonly model: () => ModelCapability | undefined;
+  /** The staged PDFs already tried, so a PDF no text comes from is not read again and again. */
+  readonly tried: WeakSet<WorkbenchAttachment>;
 }
 
 /**
- * The list with each PDF the model no longer reads replaced by its text, one file after the other,
- * in place and under its id. A PDF no text comes from stays as it is: the send then names the model
- * change, which is the one thing the person can act on.
+ * The staged PDFs the model no longer reads, each replaced by its text one after the other, in place
+ * and under its id. Each conversion is committed against the list as it is then: a PDF removed or
+ * replaced meanwhile stays out, and every other change the person made stays. A PDF no text comes
+ * from stays as it is: the send then names the model change, the one thing the person can act on.
  */
-async function reresolved(
-  current: readonly WorkbenchAttachment[],
-  model: ModelCapability | undefined,
-  index = 0,
-  done: readonly WorkbenchAttachment[] = [],
-): Promise<Reresolved> {
-  const one = current[index];
-  if (one === undefined) return admitted([], done);
-  const text =
-    needsText(one, model) && one.source !== undefined ? await preparedText(one.source) : one;
-  const kept = typeof text === "string" ? one : { ...text, id: one.id };
-  return await reresolved(current, model, index + 1, [...done, kept]);
+async function convertEach(conversion: Conversion): Promise<void> {
+  const { list, draft, model, tried } = conversion;
+  if (!draft.owned()) return;
+  const one = list.latest.current.find((each) => needsText(each, model()) && !tried.has(each));
+  if (one?.source === undefined) return;
+  tried.add(one);
+  const text = await preparedText(one.source, draft.signal).catch((error: unknown) => {
+    reportClientDiagnostic(
+      `[keiko] coding workbench attachment could not be read: ${clientErrorSummary(error)}`,
+    );
+    return "unreadable" as const;
+  });
+  if (!draft.owned()) return;
+  if (typeof text !== "string") commitConversion(conversion, one, text);
+  await convertEach(conversion);
+}
+
+function commitConversion(
+  conversion: Conversion,
+  pdf: WorkbenchAttachment,
+  text: WorkbenchAttachment,
+): void {
+  const current = conversion.list.latest.current;
+  // The very PDF read, still staged under its id and source, and still not read by the model.
+  const at = current.indexOf(pdf);
+  if (at < 0 || !needsText(pdf, conversion.model())) return;
+  const replaced = current.map((each, index) => (index === at ? { ...text, id: pdf.id } : each));
+  // The list changes whole or not at all: a text over the prompt's budget keeps every file as it is
+  // and names the budget, never drops one the person added.
+  const refusal = budgetRefusal(replaced);
+  if (refusal === undefined) conversion.list.show(replaced, undefined);
+  else conversion.list.show(current, refusal);
+}
+
+/** Why a list as a whole exceeds the run's bytes or the prompt's text, or `undefined`. */
+function budgetRefusal(
+  list: readonly WorkbenchAttachment[],
+): "run-budget" | "text-budget" | undefined {
+  const bytes = list.reduce((sum, one) => sum + one.sizeBytes, 0);
+  const textBytes = list.reduce((sum, one) => sum + textBytesOf(one), 0);
+  if (bytes > CODING_WORKBENCH_PROMPT_RUN_FILES_MAX_BYTES) return "run-budget";
+  return textBytes > CODING_WORKBENCH_PROMPT_TEXT_MAX_BYTES ? "text-budget" : undefined;
 }
 
 // Review of #4581: a PDF added while the chosen model read PDFs goes as its text once the chosen
-// model does not, as it would when added now; the prompt waits for that like for any intake.
+// model does not, as it would when added now; the prompt waits for that like for any intake. It runs
+// on every change of the model or of the staged files, so a PDF admitted after a switch is caught.
 function useTextFallback(
   model: ModelCapability | undefined,
   list: AttachmentList,
   intake: Intake,
 ): void {
-  const { latest, mounted, show } = list;
-  const { generation, queue, setInFlight } = intake;
+  const { attachments, latest, mounted, show } = list;
+  const { generation, abort, queue, setInFlight } = intake;
+  const current = useRef(model);
+  current.current = model;
+  const tried = useRef(new WeakSet<WorkbenchAttachment>());
+  // One conversion turn waiting in the queue reads every PDF the list holds when it starts.
+  const waiting = useRef(false);
   useEffect(() => {
-    if (!latest.current.some((one) => needsText(one, model))) return;
-    const owner = generation.current;
-    const owned = (): boolean => mounted.current && owner === generation.current;
+    if (waiting.current) return;
+    if (!attachments.some((one) => needsText(one, model) && !tried.current.has(one))) return;
+    const draft = draftTurn({ generation, abort }, mounted);
+    const conversion: Conversion = {
+      list: { latest, show },
+      draft,
+      model: () => current.current,
+      tried: tried.current,
+    };
+    waiting.current = true;
     setInFlight((count) => count + 1);
-    const convert = async (): Promise<void> => {
-      if (!owned()) return;
-      const result = await reresolved(latest.current, model).catch((error: unknown) => {
-        reportClientDiagnostic(
-          `[keiko] coding workbench attachment could not be read: ${clientErrorSummary(error)}`,
-        );
-        return undefined;
-      });
-      // Nothing converted leaves the list and its notice alone (a send may have named the change).
-      if (result === undefined || !owned() || unchanged(latest.current, result.next)) return;
-      show(result.next, result.rejection);
+    const convert = (): Promise<void> => {
+      waiting.current = false;
+      return convertEach(conversion);
     };
     const settle = (): void => {
-      if (owned()) setInFlight((count) => count - 1);
+      if (draft.owned()) setInFlight((count) => count - 1);
     };
     queue.current = queue.current.then(convert, convert).finally(settle);
-  }, [model, latest, mounted, show, generation, queue, setInFlight]);
+  }, [attachments, model, latest, show, mounted, generation, abort, queue, setInFlight]);
 }
 
 export function useCodingWorkbenchAttachments(input: {

@@ -1,4 +1,4 @@
-# Public API surface — 1.5.11
+# Public API surface — 1.5.12
 
 This document summarizes the current approved customer-facing surface for
 `@oscharko-dev/keiko`. It is current-state only: the heading names the product version whose surface
@@ -111,6 +111,15 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
+- 1.5.12: CLI entrypoints, root exports and UI stores are unchanged. The
+  `@oscharko-dev/keiko-contracts` barrel adds the attached-file prompt reference types
+  `CodingWorkbenchPromptAttachedFile` and `CodingWorkbenchPromptWorkspaceReference` and the coding
+  activity message attachment types `CodingSafeActivityAttachmentKind` and
+  `CodingSafeActivityMessageAttachment`, and drops `ALLOWED_DOCUMENT_MIME_PREFIXES` and
+  `ALLOWED_DOCUMENT_MIME_LITERALS`, because every document format is accepted. Its
+  `./runtime/bff-wire` subpath adds the attachment reader wire types `AttachmentTextRequestWire` and
+  `AttachmentTextResponseWire` with `ATTACHMENT_TEXT_MAX_BYTES` and `ATTACHMENT_TEXT_PARSED_FORMATS`,
+  and the server adds `POST /api/desktop/chat/attachments/text` (#4491).
 - 1.5.11: CLI entrypoints and UI stores are unchanged. The root barrel only adds exports:
   `scriptTableDigest`, `previewLifecycleScripts`, `SCRIPTS_CHANGED_DENIAL_PREFIX`,
   `SCRIPTS_UNBOUND_DENIAL_PREFIX`, `SCRIPT_BINDING_OUTCOMES` and the types `PreviewLifecycleScripts`,

@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { validateCodingWorkbenchPermissionRequest } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
@@ -27,6 +27,7 @@ import {
   openCodeExternalDirectoryAsk,
   openCodeExternalReadCovered,
   openCodeExternalTargetContained,
+  openCodeSameExternalPath,
 } from "./opencodeNativePolicy.js";
 import { openCodeNativeMcpAdmission } from "./opencodeNativeMcp.js";
 import {
@@ -1534,6 +1535,18 @@ describe("one approval for one external read (parity row C08)", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  // Review of #4581: on Windows the read call names `C:\\…` while OpenCode writes its resources with
+  // `/`, so a raw string compare raised the second card for every ordinary Windows path.
+  it("takes two spellings of one absolute path as the same under the host's rules", () => {
+    expect(openCodeSameExternalPath("C:\\ext\\docs\\a.md", "C:/ext/docs/a.md", win32)).toBe(true);
+    expect(openCodeSameExternalPath("c:\\EXT\\docs\\a.md", "C:/ext/docs/./a.md", win32)).toBe(true);
+    expect(openCodeSameExternalPath("C:\\ext\\docs\\a.md", "C:/ext/docs/b.md", win32)).toBe(false);
+    expect(openCodeSameExternalPath("docs\\a.md", "C:/ext/docs/a.md", win32)).toBe(false);
+    expect(openCodeSameExternalPath("/ext/docs/a.md", "/ext/docs/../docs/a.md", posix)).toBe(true);
+    expect(openCodeSameExternalPath("/ext/docs/A.md", "/ext/docs/a.md", posix)).toBe(false);
+    expect(openCodeSameExternalPath("ext/docs/a.md", "/ext/docs/a.md", posix)).toBe(false);
   });
 
   it("covers no other file, no search, no other action and nothing outside it", () => {

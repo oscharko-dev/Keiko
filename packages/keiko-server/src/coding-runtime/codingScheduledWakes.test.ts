@@ -849,6 +849,33 @@ describe("listing and controlling a task's schedules", () => {
     expect(waitsOf("corr-list-undo")).toEqual(["run-active"]);
   });
 
+  // Review of #4581: another task's run took the slot after the wake run released it and before a
+  // tick settled the wake; the wake task's unchanged counts hid a wait nothing could end.
+  it("keeps the wake task's wait while another task's run holds the slot", async () => {
+    const h = harness();
+    const wakes = new CodingScheduledWakes({
+      store: (): RetainedSessionStore => h.store,
+      activityLog: h.sink,
+      now: (): number => h.clock.value,
+      host: scriptedHost(h.state, h.starts, {
+        liveSchedules: (taskId): readonly RetainedSchedule[] | undefined =>
+          taskId === h.state.live ? h.state.liveRows : undefined,
+      }),
+    });
+    h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+    await wakes.tick();
+    const waitsOf = (correlationId: string): readonly unknown[] => {
+      const listed = wakes.list(TASK, correlationId);
+      if (!listed.ok) throw new Error("expected a listing");
+      return listed.schedules.map((schedule) => schedule.wait);
+    };
+    // Positive control: the wake task's own run holds the slot and can still fire.
+    Object.assign(h.state, { live: TASK, block: "run-active" });
+    expect(waitsOf("corr-list-own")).toEqual([undefined]);
+    Object.assign(h.state, { live: "task-other", block: "run-active" });
+    expect(waitsOf("corr-list-other")).toEqual(["run-active"]);
+  });
+
   it("names the undo hold of a settled wake run, and a run for a wake still running", async () => {
     const h = harness();
     h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);

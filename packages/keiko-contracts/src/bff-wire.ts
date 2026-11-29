@@ -1570,6 +1570,22 @@ export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024; // 8 MiB, per-attachment ce
 export const ATTACHMENT_TEXT_MAX_BYTES = 65_536;
 
 /**
+ * The text formats Keiko's attachment reader parses instead of taking them as they are: tables keep
+ * whole rows, a page loses its markup. One list for the reader's format table and both composers,
+ * so a file the reader parses is never read raw by the browser, whatever type the system names.
+ */
+export const ATTACHMENT_TEXT_PARSED_FORMATS = Object.freeze({
+  csv: Object.freeze({
+    extensions: Object.freeze(["csv", "tsv", "tab"] as const),
+    mediaTypes: Object.freeze(["text/csv", "text/tab-separated-values"] as const),
+  }),
+  html: Object.freeze({
+    extensions: Object.freeze(["html", "htm"] as const),
+    mediaTypes: Object.freeze(["text/html", "application/xhtml+xml"] as const),
+  }),
+});
+
+/**
  * The answer of `POST /api/desktop/chat/attachments/text`: the text of a file the browser cannot read
  * itself, or the closed reason no text came from it. `truncated` says the text was cut to
  * `ATTACHMENT_TEXT_MAX_BYTES` or the reader stopped early; the composer shows it, never silently.

@@ -34,7 +34,7 @@ import {
   MAX_ATTACHMENT_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import { useTranslate } from "@/lib/i18n";
-import { isSvgFile, SVG_TEXT_MIME } from "../composer/attachmentText";
+import { isSvgFile, SVG_TEXT_MIME } from "../composer/svgAttachment";
 import {
   clearChatScopeTransitions,
   useChatScopeCancellation,

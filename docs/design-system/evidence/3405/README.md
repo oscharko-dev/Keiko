@@ -978,3 +978,13 @@ window, validation, generic failure) and the MCP import preview labels changed t
 German optional message catalogs after the merge of `dev`. The updater cases passed in the Linux
 gate container (Chromium, Node 26.13.1), and the three producer records bind the updated catalogs.
 The fourteen committed updater captures retain their existing renderer.
+
+## Attachment reader route and attachment notices — 2026-11-29
+
+Every attachment format reaches the model through Keiko's attachment reader (owner decision
+2026-11-29): `api.ts` gained the reader's client call under the desktop chat path, and the English
+and German catalogs changed the attachment notices. The freshness gate rejected those digests. On
+2026-11-29 (UTC) the original nine updater cases passed in 1.7 minutes in the Linux gates image
+(Node 26.13.1, `KEIKO_WRITE_TRACKED_EVIDENCE=1`), including the real BFF outage case, and
+`npm run check:update-ui-evidence` passed there. Only the three producer records were kept; the
+fourteen committed captures, updater assertions and harness inputs retain their existing values.

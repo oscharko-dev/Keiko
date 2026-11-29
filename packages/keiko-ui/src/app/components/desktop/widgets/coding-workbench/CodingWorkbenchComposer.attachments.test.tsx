@@ -715,6 +715,153 @@ describe("attaching images to a Workbench prompt", () => {
     ]);
   });
 
+  // Review of #4581 (P1): a conversion that finished after the person removed its PDF put the PDF
+  // back, and the next prompt sent the removed file.
+  it("keeps a removed PDF out when its conversion finishes afterwards", async () => {
+    let finish = (): void => undefined;
+    readTextMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = (): void => resolve({ outcome: "extracted", format: "pdf", text: "Revenue 42" });
+        }),
+    );
+    const taskActions = actions();
+    const pdfModel = { ...IMAGE_MODEL, id: "pdf-and-image", supportsDocumentInput: true };
+    const harness = (selectedModelId: string): React.JSX.Element => (
+      <Harness
+        runState="idle"
+        taskActions={taskActions}
+        initialDraft="Summarise"
+        overrides={{ models: [pdfModel, IMAGE_MODEL], selectedModelId }}
+        clearButton
+      />
+    );
+    const view = render(harness(pdfModel.id));
+    await paste([
+      new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" }),
+      new File(["kept"], "notes.txt", { type: "text/plain" }),
+    ]);
+    await screen.findByText("notes.txt");
+    view.rerender(harness(IMAGE_MODEL.id));
+    await waitFor(() => {
+      expect(readTextMock).toHaveBeenCalledTimes(1);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Remove attachment report.pdf" }));
+    await act(async () => {
+      finish();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByText("report.pdf")).toBeNull();
+    expect(screen.queryByText("report.pdf.txt")).toBeNull();
+    fireEvent.submit(textbox().closest("form")!);
+    await waitFor(() => {
+      expect(taskActions.onStart).toHaveBeenCalledTimes(1);
+    });
+    expect(attachedNames(taskActions.onStart.mock.calls[0]?.[1]?.references)).toEqual([
+      "notes.txt",
+    ]);
+  });
+
+  // Review of #4581: four PDFs fit the run's bytes, but their texts exceed the prompt's text budget;
+  // the conversion dropped the fourth file from the draft.
+  it("keeps every file when the converted texts exceed the prompt's text budget", async () => {
+    readTextMock.mockResolvedValue({
+      outcome: "extracted",
+      format: "pdf",
+      text: "x".repeat(70_000),
+    });
+    const pdfModel = { ...IMAGE_MODEL, id: "pdf-and-image", supportsDocumentInput: true };
+    const harness = (selectedModelId: string): React.JSX.Element => (
+      <Harness
+        runState="idle"
+        taskActions={actions()}
+        initialDraft="Summarise"
+        overrides={{ models: [pdfModel, IMAGE_MODEL], selectedModelId }}
+        clearButton
+      />
+    );
+    const view = render(harness(pdfModel.id));
+    const names = ["a.pdf", "b.pdf", "c.pdf", "d.pdf"];
+    await paste(names.map((name) => new File(["%PDF-1.4"], name, { type: "application/pdf" })));
+    await screen.findByText("d.pdf");
+    view.rerender(harness(IMAGE_MODEL.id));
+    expect(await screen.findByRole("alert")).toHaveTextContent("more than 192 KiB");
+    expect(screen.getAllByRole("listitem")).toHaveLength(4);
+    expect(screen.getByText("d.pdf")).toBeInTheDocument();
+  });
+
+  // Review of #4581: a PDF still being read when the model changed was admitted as a PDF the new
+  // model does not read, and the prompt was refused.
+  it("sends a PDF as its text when the model changed while it was still being read", async () => {
+    readTextMock.mockResolvedValue({ outcome: "extracted", format: "pdf", text: "Revenue 42" });
+    const taskActions = actions();
+    const pdfModel = { ...IMAGE_MODEL, id: "pdf-and-image", supportsDocumentInput: true };
+    const harness = (selectedModelId: string): React.JSX.Element => (
+      <Harness
+        runState="idle"
+        taskActions={taskActions}
+        initialDraft="Summarise"
+        overrides={{ models: [pdfModel, IMAGE_MODEL], selectedModelId }}
+        clearButton
+      />
+    );
+    const pdf = new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" });
+    let release = (): void => undefined;
+    const bytes = new Promise<ArrayBuffer>((resolve) => {
+      release = (): void => resolve(new TextEncoder().encode("%PDF-1.4").buffer);
+    });
+    Object.defineProperty(pdf, "arrayBuffer", { value: () => bytes });
+    const view = render(harness(pdfModel.id));
+    await paste([pdf]);
+    view.rerender(harness(IMAGE_MODEL.id));
+    await act(async () => {
+      release();
+      await Promise.resolve();
+    });
+    await screen.findByText("report.pdf.txt");
+    fireEvent.submit(textbox().closest("form")!);
+    await waitFor(() => {
+      expect(taskActions.onStart).toHaveBeenCalledTimes(1);
+    });
+    expect(taskActions.onStart.mock.calls[0]?.[1]?.references).toEqual([
+      { attached: { name: "report.pdf.txt", data: btoa("Revenue 42") } },
+    ]);
+  });
+
+  // Review of #4581: leaving a task kept the old draft's upload and parse running, and the next
+  // task's file waited behind them.
+  it("stops the reader's upload when the task is left, and the next task's file goes at once", async () => {
+    const signals: AbortSignal[] = [];
+    readTextMock.mockImplementation(
+      (_input: unknown, signal?: AbortSignal) =>
+        new Promise((resolve, reject) => {
+          if (signal !== undefined) signals.push(signal);
+          if (signals.length > 1) {
+            resolve({ outcome: "extracted", format: "docx", text: "second" });
+            return;
+          }
+          signal?.addEventListener("abort", () => {
+            reject(new DOMException("aborted", "AbortError"));
+          });
+        }),
+    );
+    renderComposer();
+    const docx = (name: string): File =>
+      new File(["PK"], name, {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      });
+    await paste([docx("old.docx")]);
+    await waitFor(() => {
+      expect(signals).toHaveLength(1);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Leave the task" }));
+    expect(signals[0]?.aborted).toBe(true);
+    await paste([docx("new.docx")]);
+    await screen.findByText("new.docx.txt");
+    expect(signals[1]?.aborted).toBe(false);
+    expect(screen.queryByText("old.docx.txt")).toBeNull();
+  });
+
   // Review 2026-11-29: a batch over the bound decoded every file before refusing the excess.
   it("never reads the files of a batch beyond the list's room", async () => {
     renderComposer();

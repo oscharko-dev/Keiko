@@ -36,19 +36,6 @@ const FAILURES: Readonly<Record<string, AttachmentTextFailure>> = {
   "timed-out": "failed",
 };
 
-/**
- * An SVG file is XML text, and it is attached as that text under any type the browser names for it,
- * never as a picture: drawn it could run script, and image models do not take SVG (owner decision
- * 2026-11-29). Keiko never draws an attached SVG and never sends it as an image part.
- */
-export function isSvgFile(file: Pick<File, "name" | "type">): boolean {
-  const type = file.type.trim().toLowerCase();
-  return type.startsWith("image/svg") || /\.svgz?$/iu.test(file.name);
-}
-
-/** The type an attached SVG file is sent under: its XML text, read in the browser like any text. */
-export const SVG_TEXT_MIME = "text/xml";
-
 /** The browser names no type for many text files (`.ts`, `.log`); the reader decides from bytes. */
 function sentType(file: File): string {
   return file.type.length > 0 ? file.type : "application/octet-stream";

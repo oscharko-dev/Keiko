@@ -1,10 +1,7 @@
 import { MAX_ATTACHMENT_BYTES } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import { CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import {
-  isSvgFile,
-  readAttachmentTextOf,
-  type AttachmentTextFailure,
-} from "../../composer/attachmentText";
+import { readAttachmentTextOf, type AttachmentTextFailure } from "../../composer/attachmentText";
+import { isSvgFile } from "../../composer/svgAttachment";
 import {
   DOCUMENT_TRUNCATION_MARKER,
   readPlainText,
@@ -48,7 +45,11 @@ function fitted(text: string, truncated: boolean): string {
   return cut + DOCUMENT_TRUNCATION_MARKER;
 }
 
-export async function workbenchTextOf(file: File): Promise<WorkbenchText | WorkbenchTextFailure> {
+/** `signal` ends with the draft the file was added to: its upload and the reader's parse stop. */
+export async function workbenchTextOf(
+  file: File,
+  signal?: AbortSignal,
+): Promise<WorkbenchText | WorkbenchTextFailure> {
   if (file.size > MAX_ATTACHMENT_BYTES) return "too-large";
   // An SVG file is its XML text, never a picture (owner decision 2026-11-29). Only the bound is
   // read: the rest is cut anyway, so a large log stays cheap.
@@ -59,7 +60,7 @@ export async function workbenchTextOf(file: File): Promise<WorkbenchText | Workb
     if (read.text.trim().length === 0) return "no-text";
     return { text: fitted(read.text, read.truncated), plain: true };
   }
-  const read = await readAttachmentTextOf(file);
+  const read = await readAttachmentTextOf(file, undefined, signal);
   if (!read.ok) return FAILURES[read.reason];
   return { text: fitted(read.text, read.truncated), plain: read.plain };
 }

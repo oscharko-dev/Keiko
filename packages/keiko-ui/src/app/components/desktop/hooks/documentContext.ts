@@ -13,6 +13,7 @@ import type { ConversationDocumentContextWire } from "@/lib/types";
 import type { I18nTranslate } from "@/lib/i18n";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { ATTACHMENT_TEXT_PARSED_FORMATS } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import { readAttachmentTextOf, type AttachmentTextFailure } from "../composer/attachmentText";
 
 // Mirror the server constants EXACTLY. A divergence here would let the client ship context the
@@ -37,15 +38,32 @@ export function isTextExtractableMime(mimeType: string): boolean {
   return TEXT_EXTRACTABLE_EXACT.has(mimeType);
 }
 
-// The text formats Keiko's attachment reader parses: what reaches the model is the text a person
-// reads (no markup, rows kept whole), so the browser never reads them raw, whatever type it names.
-const PARSED_TEXT_TYPES: ReadonlySet<string> = new Set(["text/html", "text/csv"]);
-const PARSED_TEXT_NAME = /\.(?:html?|csv)$/iu;
+// The text formats Keiko's attachment reader parses (`ATTACHMENT_TEXT_PARSED_FORMATS`, the list the
+// reader's own format table reads): what reaches the model is the text a person reads (no markup,
+// rows kept whole), so the browser never reads them raw, whatever type the system names.
+const PARSED_FORMATS = Object.values(ATTACHMENT_TEXT_PARSED_FORMATS);
+const PARSED_TEXT_TYPES: ReadonlySet<string> = new Set(
+  PARSED_FORMATS.flatMap((format) => format.mediaTypes),
+);
+const PARSED_TEXT_EXTENSIONS: ReadonlySet<string> = new Set(
+  PARSED_FORMATS.flatMap((format) => format.extensions),
+);
+
+/** A media type without its parameters and case (`text/HTML; charset=utf-8` is `text/html`). */
+function mediaEssence(mimeType: string): string {
+  return (mimeType.toLowerCase().split(";")[0] ?? "").trim();
+}
+
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
+}
 
 /** Whether the browser reads a file as plain text itself; a parsed format goes to Keiko's reader. */
 export function readsAsPlainText(name: string, mimeType: string): boolean {
-  if (PARSED_TEXT_TYPES.has(mimeType) || PARSED_TEXT_NAME.test(name)) return false;
-  return isTextExtractableMime(mimeType);
+  const media = mediaEssence(mimeType);
+  if (PARSED_TEXT_TYPES.has(media) || PARSED_TEXT_EXTENSIONS.has(extensionOf(name))) return false;
+  return isTextExtractableMime(media);
 }
 
 /** A plain-text file's text, or `not-utf8` when its bytes are not UTF-8. */

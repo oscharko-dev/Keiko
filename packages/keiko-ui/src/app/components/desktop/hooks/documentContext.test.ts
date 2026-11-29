@@ -110,6 +110,18 @@ describe("readsAsPlainText", () => {
     expect(readsAsPlainText("data.json", "application/json")).toBe(true);
     expect(readsAsPlainText("report.pdf", "application/pdf")).toBe(false);
   });
+
+  // Review of #4581: the reader parses tab-separated tables and parameterized types too; the browser
+  // read them raw and cut a row in half.
+  it("sends every format the reader parses there, by any type spelling or extension", () => {
+    expect(readsAsPlainText("rows.tsv", "text/tab-separated-values")).toBe(false);
+    expect(readsAsPlainText("rows.tab", "text/plain")).toBe(false);
+    expect(readsAsPlainText("export", "text/Tab-Separated-Values")).toBe(false);
+    expect(readsAsPlainText("page", "text/HTML; charset=utf-8")).toBe(false);
+    expect(readsAsPlainText("page", "application/xhtml+xml")).toBe(false);
+    expect(readsAsPlainText("notes.txt", "text/plain; charset=utf-8")).toBe(true);
+    expect(readsAsPlainText("data", "application/json; charset=utf-8")).toBe(true);
+  });
 });
 
 describe("strictUtf8 and readPlainText", () => {

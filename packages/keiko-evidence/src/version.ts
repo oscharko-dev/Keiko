@@ -1,1 +1,1 @@
-export const KEIKO_EVIDENCE_VERSION = "1.5.11" as const;
+export const KEIKO_EVIDENCE_VERSION = "1.5.12" as const;

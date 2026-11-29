@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  assertFrequencyFloor,
   checkProperty,
   propertySettings,
   type Random,
@@ -59,8 +60,10 @@ describe("strictUtf8", () => {
       },
     });
     expect(checked).toBe(settings.runs);
-    // Both outcomes occur, so neither branch of the property is vacuous.
-    expect(refused).toBeGreaterThan(0);
-    expect(refused).toBeLessThan(checked);
+    // Vacuity, validated at the default 200 runs: accepted and refused bytes each occur often. A
+    // replay with fewer runs (one generated case) is decided by the property's own assertion.
+    const floor = { runs: settings.runs, validatedRuns: 200, share: 1 / 10 };
+    assertFrequencyFloor({ ...floor, what: "refused bytes", count: refused });
+    assertFrequencyFloor({ ...floor, what: "accepted bytes", count: checked - refused });
   });
 });

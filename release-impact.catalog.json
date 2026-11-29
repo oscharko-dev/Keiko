@@ -5081,6 +5081,75 @@
         "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4575#7247469231",
         "rationale": "On 2026-11-28 the repository owner ordered pull request #4575 audited, merged into dev and released once dev builds cleanly with zero SonarCloud issues, followed by a Windows smoke test and a macOS functional test of the released build. The protected dev checks, resolved reviews and the exact-commit release workflow govern publication."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-11-29-keiko-1.5.12-opencode-functions-every-attachment",
+      "packageVersion": "1.5.12",
+      "releaseTag": "v1.5.12",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11"
+      ],
+      "releaseNoteCategory": "new-additions",
+      "releaseNotePriority": "high",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "The Coding Workbench reaches every OpenCode 2.4.2 function it runs: images and PDFs by button, drag and drop or paste, subagent reports, scheduled continuations and external reads; Chat and the Workbench accept every document format through Keiko's attachment reader, and an approval left open no longer ends after five minutes.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": [],
+      "stateImpact": [],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "Coding Workbench: images and PDFs from outside the workspace are attached by the button, by drag and drop or by paste; the server decides the medium from the file's own bytes and applies the selected model's limits, and the sent message names its files. #4491",
+        "Chat and the Coding Workbench accept every document format. A model that does not read a format itself receives the file's text from Keiko's attachment reader (PDF, Word, Excel, PowerPoint, HTML, CSV and any plain-text file); a PDF goes as a document only to a model that reads documents, images still need an image model, and an SVG is sent as its XML text, never drawn.",
+        "Subagents: the launch row keeps running until the child's report arrives, shows that report and settles as it names it.",
+        "Scheduled continuations: a change refused while a run holds the task waits for that run instead of failing, a wake's run appears without a reload, and Code Mode program rows are named by the calls they made.",
+        "Reading one file outside the workspace asks once, and the approved directory covers that read.",
+        "A tool approval left open no longer ends after five minutes; the human-decision wait of 60 minutes applies again.",
+        "Git delivery: an agent's push sets upstream tracking, a push to a plain Git remote no longer shows a stale pull request description card, and the release smoke waits for npm to serve a published tarball. #4491"
+      ],
+      "review": {
+        "status": "reviewed",
+        "reviewer": "release-owner",
+        "reviewedAt": "2026-11-29",
+        "humanApproved": true,
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4581#7261086607",
+        "rationale": "On 2026-11-29 the repository owner ordered pull request #4581 merged into dev once CI is green on its exact head, every review conversation is resolved and SonarCloud reports zero issues, and Keiko 1.5.12 released from it by the next morning, followed by a Windows smoke test and a macOS functional test of the released build. The protected dev checks, resolved reviews and the exact-commit release workflow govern publication."
+      }
     }
   ]
 }

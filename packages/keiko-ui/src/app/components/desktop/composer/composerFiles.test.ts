@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import {
   IMAGE_SOURCE_MAX_BYTES,
   blobBase64,
-  clipboardFiles,
   fitImageWithin,
   imageHeaderSize,
   imagePixelVerdict,
   type ImageReencoder,
 } from "./composerFiles";
+import { clipboardFiles } from "./clipboardFiles";
 
 function blobOf(size: number): Blob {
   return new Blob([new Uint8Array(size)], { type: "image/png" });

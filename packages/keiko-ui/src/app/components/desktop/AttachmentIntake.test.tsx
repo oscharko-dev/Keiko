@@ -292,6 +292,54 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     expect(screen.queryByText(/8 MiB/u)).toBeNull();
   });
 
+  // Review of #4581: the notice of a file refused for the next turn vanished when the running answer
+  // completed, although the person had sent nothing.
+  it("keeps a refusal notice while an answer completes, until the next turn is sent", async () => {
+    const session = makeSession({
+      addPendingAttachment: vi.fn().mockResolvedValue({ ok: false, reason: "oversized" }),
+    });
+    const view = render(
+      <ChatSessionProvider value={session}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    if (input === null) throw new Error("file input missing");
+    fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
+    expect(await screen.findByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+    const message = (
+      id: string,
+      role: "user" | "assistant",
+      timestamp: number,
+    ): ChatSessionApi["messages"][number] => ({
+      id,
+      chatId: "chat-1",
+      role,
+      content: role === "user" ? "next question" : "the answer",
+      timestamp,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    });
+    const answered = [...session.messages, message("answer", "assistant", 3)];
+    view.rerender(
+      <ChatSessionProvider value={{ ...session, messages: answered }}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    expect(screen.getByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+    view.rerender(
+      <ChatSessionProvider
+        value={{ ...session, messages: [...answered, message("sent", "user", 4)] }}
+      >
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    expect(screen.queryByText(/8 MiB/u)).toBeNull();
+  });
+
   it("AttachRejectionAlert renders role='alert' with the rejection message (AC #2)", () => {
     // Test the alert component directly — it is the sole source of rejection announcements.
     render(<AttachRejectionAlert reason="unsupported-type" mimeType="image/svg+xml" />);

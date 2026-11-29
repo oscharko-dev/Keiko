@@ -665,12 +665,15 @@ export class CodingScheduledWakes {
    * Only current state proves it: the run still works (a run held for undo fires nothing more) and
    * none of its schedules fired since it started. Once one fired, the runtime takes the scheduler
    * lease back, so a schedule that comes due while that run keeps working waits like any other.
-   * `counts` is `undefined` when the live read failed: unknown state keeps the wait.
+   * `counts` is `undefined` when the live read failed: unknown state keeps the wait. The task's own
+   * run must hold the slot: once the wake run released it, or another task's run took it before a
+   * tick settled the wake, nothing of this task can fire.
    */
   private wakeCanFire(taskId: string, counts: ReadonlyMap<string, number> | undefined): boolean {
     const pending = this.pending;
     if (pending?.taskId !== taskId || counts === undefined) return false;
     if (this.options.host.blocked() === "undo-window") return false;
+    if (this.options.host.liveTaskId() !== taskId) return false;
     for (const [id, count] of counts)
       if (count > (pending.runCountsBefore.get(id) ?? 0)) return false;
     return true;

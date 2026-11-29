@@ -1,7 +1,7 @@
 import { parseNativeMcpAction } from "./opencodeNativeMcpActionIdentity.js";
 import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, realpathSync, statSync, type Stats } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 
 import type {
   CodingWorkbenchActionClass,
@@ -1622,9 +1622,31 @@ export function openCodeExternalReadCovered(
   return (
     path !== undefined &&
     rest.length === 0 &&
-    path.trim() === approval.target &&
+    openCodeSameExternalPath(path.trim(), approval.target) &&
     openCodeExternalTargetContained(approval)
   );
+}
+
+/** The host's path rules: `win32` on Windows, `posix` elsewhere. */
+type HostPath = typeof posix;
+
+const HOST_PATH: HostPath = sep === "\\" ? win32 : posix;
+
+/**
+ * Whether two absolute spellings name the same path under the host's own rules. The read call names
+ * its path as the person's system spells it, while OpenCode writes a permission resource with `/`
+ * (`FileAccess`), so on Windows `C:\ext\a.md` and `C:/ext/a.md` are one file, as are two spellings that
+ * differ only in case. A relative or a differently resolving spelling is never the same.
+ */
+export function openCodeSameExternalPath(
+  left: string,
+  right: string,
+  host: HostPath = HOST_PATH,
+): boolean {
+  if (!host.isAbsolute(left) || !host.isAbsolute(right)) return false;
+  const a = host.resolve(left);
+  const b = host.resolve(right);
+  return host.sep === "\\" ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
 /** Whether the approved target still resolves inside one of its approved directories. */

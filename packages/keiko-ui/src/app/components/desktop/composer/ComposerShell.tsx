@@ -10,7 +10,7 @@ import {
   type SyntheticEvent,
 } from "react";
 import type { ComposerKeyEvent } from "./composer-editor-types";
-import { clipboardFiles } from "./composerFiles";
+import { clipboardFiles } from "./clipboardFiles";
 
 /**
  * The one composer shell every conversational surface renders: the input stack (optional content

@@ -23,6 +23,7 @@
 //     no-text-layer, malformed, encrypted, empty, timed-out).
 
 import type { DocumentId, ParserDiagnostic } from "@oscharko-dev/keiko-contracts";
+import { ATTACHMENT_TEXT_PARSED_FORMATS } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import { CancelledError } from "@oscharko-dev/keiko-security";
 
 import { csvParser } from "./parsers/csv-parser.js";
@@ -114,10 +115,6 @@ const DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessing
 const XLSX_MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const PPTX_MEDIA = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const PDF_MEDIA = "application/pdf";
-const CSV_MEDIA = "text/csv";
-const TSV_MEDIA = "text/tab-separated-values";
-const HTML_MEDIA = "text/html";
-const XHTML_MEDIA = "application/xhtml+xml";
 
 interface FormatBinding {
   readonly format: BoundedDocumentFormat;
@@ -143,15 +140,13 @@ const FORMAT_CANDIDATES: readonly FormatCandidate[] = Object.freeze([
   {
     format: "csv",
     parser: csvParser,
-    extensions: ["csv", "tsv", "tab"],
-    mediaTypes: [CSV_MEDIA, TSV_MEDIA],
+    ...ATTACHMENT_TEXT_PARSED_FORMATS.csv,
   },
   { format: "pdf", parser: pdfParser, extensions: ["pdf"], mediaTypes: [PDF_MEDIA] },
   {
     format: "html",
     parser: htmlParser,
-    extensions: ["html", "htm"],
-    mediaTypes: [HTML_MEDIA, XHTML_MEDIA],
+    ...ATTACHMENT_TEXT_PARSED_FORMATS.html,
   },
 ] as const);
 
