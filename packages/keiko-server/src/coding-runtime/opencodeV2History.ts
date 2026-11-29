@@ -1185,10 +1185,20 @@ function attachmentName(name: unknown): string | undefined {
 
 // The report wrapper the runtime puts around a child's answer (2.4.x `<background-result …>`, 2.2.x
 // `<subagent …>`); its attributes repeat the child's id and description, so only the body is shown.
+// 2.4.2 writes the model's description verbatim into the opening tag and the body on the next line
+// (`subagent-completion.ts`), so a `>` or a quote in the description belongs to the header: the
+// header is the whole first line. A wrapper on one line ends at its first `>`.
+const SUBAGENT_REPORT_HEADER_LINE =
+  /^\s*(<(background-result|subagent)\b[^\n]*>)\n([\s\S]*?)\n?<\/\2>\s*$/u;
 const SUBAGENT_REPORT_WRAPPER =
   /^\s*<(background-result|subagent)\b[^>]*>\n?([\s\S]*?)\n?<\/\1>\s*$/u;
 
 function subagentReportBody(text: string): string {
+  const lines = SUBAGENT_REPORT_HEADER_LINE.exec(text);
+  const header = lines?.[1];
+  const tag = lines?.[2];
+  if (header !== undefined && tag !== undefined && !header.includes(`</${tag}>`))
+    return lines?.[3] ?? text;
   return SUBAGENT_REPORT_WRAPPER.exec(text)?.[2] ?? text;
 }
 

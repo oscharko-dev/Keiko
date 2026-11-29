@@ -2618,6 +2618,27 @@ describe("OpenCode 2.1.4 background subagent reports (#3897, PR #4064)", () => {
     expect(JSON.stringify(signals.at(-1))).not.toContain("background-result");
   });
 
+  // Review 2026-11-29: 2.4.2 writes the model's description verbatim into the opening tag, so a `>`
+  // in it ended the header early and the rest of the tag led the report.
+  it("strips the whole envelope when the description holds a `>` or a quote", () => {
+    const report = (description: string): Record<string, unknown> => ({
+      ...realReport("ses_child", "Version 3 is newer."),
+      text: `<background-result kind="subagent" sessionID="ses_child" state="completed" description="${description}">\nVersion 3 is newer.\n</background-result>`,
+    });
+    for (const description of ["Check version > 2", 'Read "a>b" in <main>']) {
+      const signals = toolSignals([
+        user,
+        launch("ses_child"),
+        idle("msg_idle1"),
+        report(description),
+      ]);
+      expect(signals.at(-1)?.presentation?.output).toMatchObject({
+        head: "Version 3 is newer.",
+        lineCount: 1,
+      });
+    }
+  });
+
   // 2026-11-29 matrix walk: a report that arrived after a queued prompt carried its own time, and the
   // settled launch row moved below that later prompt; it settles where the call was made.
   it("settles the launch row at the instant of the call, not of the later report", () => {
