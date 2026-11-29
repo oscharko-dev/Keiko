@@ -4386,24 +4386,35 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
   it("asks once for an external read: the call's approved directory covers its read (C08)", async () => {
     const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
     const activityLog = createBufferedServerLogSink();
-    const external = mkdtempSync(join(tmpdir(), "keiko-external-root-"));
+    const childSessions: Record<string, unknown>[] = [];
+    const external = realpathSync(mkdtempSync(join(tmpdir(), "keiko-external-root-")));
     const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
       mode: "supervised-coding",
       runtimeEvents,
       activityLog,
+      childSessions,
       externalReadRoots: [external],
     });
+    const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+    childSessions.push({
+      id: "ses_child",
+      parentID: "ses_tool",
+      location: { directory: workspaceRoot },
+    });
     writeFileSync(join(external, "note.txt"), "marker\n");
+    writeFileSync(join(external, ".env"), "TOKEN=x\n");
     const ask = (
       permission: string,
       resources: readonly string[],
-      id: string,
+      sessionID = "ses_tool",
     ): Promise<{ readonly body: string }> =>
       fixture.runtime.toolBridge.handle({
         method: "POST",
         headers: new Headers(authorized),
         body: JSON.stringify({
-          ...(JSON.parse(nativeAsk("ses_tool", permission, { messageID: "msg_1", id })) as object),
+          ...(JSON.parse(
+            nativeAsk(sessionID, permission, { messageID: "msg_1", id: "call_1" }),
+          ) as object),
           resources,
         }),
       });
@@ -4417,29 +4428,42 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       if (permission === undefined || Array.isArray(permission)) throw new Error("expected ask");
       await fixture.runtime.runPort.replyPermission(FIXTURE_RUN_ID, permission.requestId, "once");
     };
+    const effectOf = async (answer: Promise<{ readonly body: string }>): Promise<unknown> =>
+      (JSON.parse((await answer).body) as { readonly effect?: unknown }).effect;
+    const note = join(external, "note.txt");
     try {
-      const directory = ask("external_directory", [`${external}/*`], "call_1");
+      const directory = ask("external_directory", [`${external}/*`]);
       await approveCard(1);
-      expect(JSON.parse((await directory).body)).toMatchObject({ effect: "allow" });
-      const read = await ask("read", [join(external, "note.txt")], "call_1");
-      expect(JSON.parse(read.body)).toMatchObject({ effect: "allow" });
-      expect(cards()).toHaveLength(1);
-      // The approval is used once, and only by its own call: another call's read is asked again.
-      const again = ask("read", [join(external, "note.txt")], "call_2");
+      expect(await effectOf(directory)).toBe("allow");
+      // A refusal still wins inside the approved directory, and uses no approval.
+      expect(await effectOf(ask("read", [join(external, ".env")]))).toBe("deny");
+      // Another session's call with the same ids is its own action: asked again.
+      const child = ask("read", [note], "ses_child");
       await approveCard(2);
-      expect(JSON.parse((await again).body)).toMatchObject({ effect: "allow" });
+      expect(await effectOf(child)).toBe("allow");
+      expect(await effectOf(ask("read", [note]))).toBe("allow");
+      expect(cards()).toHaveLength(2);
+      // The approval is used once: the call's next read is asked again.
+      const again = ask("read", [note]);
+      await approveCard(3);
+      expect(await effectOf(again)).toBe("allow");
       const decided = activityLog.events
         .filter((event) => event.op === "coding-runtime.native-policy.decided")
         .map((event) => event.extra);
-      expect(decided).toHaveLength(3);
-      expect(decided[1]).toMatchObject({
+      expect(decided.map((line) => line?.outcome)).toEqual([
+        "approved",
+        "sensitive-path",
+        "approved",
+        "approved",
+        "approved",
+      ]);
+      expect(decided[3]).toMatchObject({
         permission: "read",
         effect: "ask",
-        outcome: "approved",
         approvalCarried: "external-directory",
       });
-      expect(decided[1]).not.toHaveProperty("requestId");
-      expect(decided[2]).not.toHaveProperty("approvalCarried");
+      expect(decided[3]).not.toHaveProperty("requestId");
+      for (const index of [0, 2, 4]) expect(decided[index]).not.toHaveProperty("approvalCarried");
     } finally {
       rmSync(external, { recursive: true, force: true });
       await fixture.stop();

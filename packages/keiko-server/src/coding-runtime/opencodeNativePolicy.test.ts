@@ -1482,6 +1482,10 @@ describe("one approval for one external read (parity row C08)", () => {
     ]);
     expect(openCodeExternalDirectoryAsk(ask("external_directory", ["docs/*"]))).toBeUndefined();
     expect(openCodeExternalDirectoryAsk(ask("external_directory", []))).toBeUndefined();
+    expect(openCodeExternalDirectoryAsk(ask("external_directory", ["/*"]))).toBeUndefined();
+    expect(
+      openCodeExternalDirectoryAsk(ask("external_directory", ["/ext/docs/*", "rel/*"])),
+    ).toBeUndefined();
     expect(openCodeExternalDirectoryAsk(ask("read", ["/ext/docs/a.md"]))).toBeUndefined();
   });
 
