@@ -118,6 +118,18 @@ allow-list entry. The Linux production export has zero first-load Monaco markers
 shipped lazy runtime against B2's 2,560-KiB budget, and a 108.3-KiB largest worker against B3's
 750-KiB budget. The detailed measured export is `docs/release/1209-bundle-evidence.json`.
 
+The first-load initial-page ceiling stays at 349,184 B after PR #4581 (epic #4491) reclaimed margin
+instead of raising it. Accepting every attachment format had pulled the attachment reader client
+(`composer/attachmentText.ts`) and the image fitting and base64 helpers (`composer/composerFiles.ts`)
+into the initial chunk: the first-load chat session imported the SVG route helpers from the reader
+module, and the first-load composer imported the paste helper from `composerFiles.ts`. CI/Linux
+measured 349,668 B at head 87f663f49, 484 B over the ceiling. The SVG route helpers are now the leaf
+`composer/svgAttachment.ts` and the paste helper the leaf `composer/clipboardFiles.ts`, so the reader
+and the image code load only with the lazily imported document extraction and the dynamically loaded
+Coding Workbench. The pinned Linux gates container measured 348,337 B in 20 initial scripts afterwards
+(-1,331 B, 847 B under the ceiling). The budget file is part of the D12 measurement toolchain digest,
+so this note lives here rather than in a `$comment` there.
+
 **Why the editor package is bundle-excluded from the published product tarball.** `keiko-editor` is a
 browser-tier workspace consumed by `keiko-ui`, whose runtime artifact is copied into `dist/ui/static`;
 it is intentionally listed in `EXPECTED_BUNDLE_EXCLUSIONS` in `check-package-surface.mjs` and is not
