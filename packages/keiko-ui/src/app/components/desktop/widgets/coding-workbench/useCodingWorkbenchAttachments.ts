@@ -46,6 +46,7 @@ type WorkbenchAttachmentRejection =
   | "text-budget"
   | "no-text"
   | "protected"
+  | "damaged"
   | "unreadable";
 
 interface WorkbenchAttachment extends PendingAttachment {
@@ -607,15 +608,14 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
       resolve();
       return;
     }
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true },
-    );
+    // Timer and listener settle together, so pauses that ran out leave no listener on the signal.
+    const settle = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", settle);
+      resolve();
+    };
+    const timer = setTimeout(settle, ms);
+    signal.addEventListener("abort", settle, { once: true });
   });
 }
 
@@ -631,24 +631,41 @@ async function readText(
   });
 }
 
-/** Reads `source`, and after an `unreadable` answer pauses and tries again while pauses remain. */
-async function readTextWithRetry(
-  draft: DraftTurn,
-  source: File,
-  attempt: number,
-): Promise<WorkbenchAttachment | WorkbenchAttachmentRejection> {
-  const read = await readText(source, draft.signal);
-  const ms = READ_RETRY_PAUSES_MS[attempt];
-  if (read !== "unreadable" || ms === undefined || !draft.owned()) return read;
-  await pause(ms, draft.signal);
-  return draft.owned() ? readTextWithRetry(draft, source, attempt + 1) : read;
+/** Whether the very PDF is still staged, still needs its text and its draft still holds the read. */
+function stillAwaited(conversion: Conversion, pdf: WorkbenchAttachment): boolean {
+  return (
+    conversion.draft.owned() &&
+    conversion.list.latest.current.includes(pdf) &&
+    needsText(pdf, conversion.model())
+  );
 }
 
 /**
- * A staged PDF's text, read with a bounded retry: a document outcome (no text, protected, too large,
- * unsupported) is kept for the draft, while a reader that could not answer (`unreadable`: a timeout or
- * a dropped connection) is tried again a few times and never kept, so a later change of the list or
- * the model reads the file once more.
+ * Reads `source`, and after an `unreadable` answer pauses and tries again while pauses remain and the
+ * PDF is still awaited: a PDF removed meanwhile, or one the chosen model reads itself again, is not
+ * read once more.
+ */
+async function readTextWithRetry(
+  conversion: Conversion,
+  pdf: WorkbenchAttachment,
+  source: File,
+  attempt: number,
+): Promise<WorkbenchAttachment | WorkbenchAttachmentRejection> {
+  const { signal } = conversion.draft;
+  const read = await readText(source, signal);
+  const ms = READ_RETRY_PAUSES_MS[attempt];
+  if (read !== "unreadable" || ms === undefined || !stillAwaited(conversion, pdf)) return read;
+  await pause(ms, signal);
+  return stillAwaited(conversion, pdf)
+    ? readTextWithRetry(conversion, pdf, source, attempt + 1)
+    : read;
+}
+
+/**
+ * A staged PDF's text, read with a bounded retry: a document outcome (no text, protected, damaged,
+ * too large, unsupported) is kept for the draft, while a reader that could not answer (`unreadable`:
+ * a timeout or a dropped connection) is tried again a few times and never kept, so a later change of
+ * the list or the model reads the file once more.
  */
 async function readTextOnce(
   conversion: Conversion,
@@ -656,7 +673,7 @@ async function readTextOnce(
   source: File,
 ): Promise<WorkbenchAttachment | "none"> {
   const { draft, texts } = conversion;
-  const read = await readTextWithRetry(draft, source, 0);
+  const read = await readTextWithRetry(conversion, pdf, source, 0);
   // A read the draft's end cancelled is no outcome of the file: it stays unread.
   if (!draft.owned() || read === "unreadable") return "none";
   const text = typeof read === "string" ? "none" : read;

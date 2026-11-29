@@ -19,7 +19,7 @@ import {
 
 /** Why no text came from the file; closed, so the composer's notice names it without the file. */
 export type WorkbenchTextFailure =
-  "unsupported" | "no-text" | "protected" | "too-large" | "unreadable";
+  "unsupported" | "no-text" | "protected" | "too-large" | "damaged" | "unreadable";
 
 export interface WorkbenchText {
   readonly text: string;
@@ -32,6 +32,7 @@ const FAILURES: Readonly<Record<AttachmentTextFailure, WorkbenchTextFailure>> = 
   "no-text": "no-text",
   protected: "protected",
   "too-large": "too-large",
+  malformed: "damaged",
   failed: "unreadable",
 };
 

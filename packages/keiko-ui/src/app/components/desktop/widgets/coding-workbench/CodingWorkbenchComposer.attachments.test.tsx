@@ -845,6 +845,98 @@ describe("attaching images to a Workbench prompt", () => {
     expect(readTextMock).toHaveBeenCalledTimes(2);
   });
 
+  // Review of #4581: a damaged PDF was read as a reader failure, so it was read three times and again
+  // on every later model change; a PDF removed, or read by the model again, was still retried; and
+  // each elapsed retry pause left an abort listener on the draft's signal.
+  describe("the reader's retry", () => {
+    const pdfModel = { ...IMAGE_MODEL, id: "pdf-and-image", supportsDocumentInput: true };
+    const harness = (selectedModelId: string): React.JSX.Element => (
+      <Harness
+        runState="idle"
+        taskActions={actions()}
+        initialDraft="Summarise"
+        overrides={{ models: [pdfModel, IMAGE_MODEL], selectedModelId }}
+        clearButton
+      />
+    );
+    const settle = async (): Promise<void> => {
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+    };
+    const stagedThenSwitched = async (): Promise<ReturnType<typeof render>> => {
+      const view = render(harness(pdfModel.id));
+      await paste([new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" })]);
+      await screen.findByText("report.pdf");
+      view.rerender(harness(IMAGE_MODEL.id));
+      await waitFor(() => {
+        expect(readTextMock).toHaveBeenCalledTimes(1);
+      });
+      return view;
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("reads a damaged PDF once and never again", async () => {
+      readTextMock.mockResolvedValue({ outcome: "malformed" });
+      const view = await stagedThenSwitched();
+      await settle();
+      expect(readTextMock).toHaveBeenCalledTimes(1);
+      view.rerender(harness(pdfModel.id));
+      view.rerender(harness(IMAGE_MODEL.id));
+      await settle();
+      expect(readTextMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("report.pdf")).toBeInTheDocument();
+    });
+
+    it("does not read a PDF again once the person removed it", async () => {
+      readTextMock.mockRejectedValue(new Error("connection reset"));
+      await stagedThenSwitched();
+      fireEvent.click(screen.getByRole("button", { name: "Remove attachment report.pdf" }));
+      await settle();
+      expect(readTextMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not read a PDF again once the chosen model reads it itself", async () => {
+      readTextMock.mockRejectedValue(new Error("connection reset"));
+      const view = await stagedThenSwitched();
+      view.rerender(harness(pdfModel.id));
+      await settle();
+      expect(readTextMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("report.pdf")).toBeInTheDocument();
+    });
+
+    it("leaves no abort listener behind after its pauses ran out", async () => {
+      const live = new Set<unknown>();
+      const add = vi.spyOn(AbortSignal.prototype, "addEventListener");
+      const remove = vi.spyOn(AbortSignal.prototype, "removeEventListener");
+      add.mockImplementation(function (this: AbortSignal, type, listener) {
+        if (type === "abort") live.add(listener);
+      });
+      remove.mockImplementation(function (this: AbortSignal, type, listener) {
+        if (type === "abort") live.delete(listener);
+      });
+      try {
+        readTextMock
+          .mockRejectedValueOnce(new Error("connection reset"))
+          .mockRejectedValueOnce(new Error("connection reset"))
+          .mockResolvedValue({ outcome: "extracted", format: "pdf", text: "Revenue 42" });
+        const before = live.size;
+        await stagedThenSwitched();
+        await settle();
+        expect(await screen.findByText("report.pdf.txt")).toBeInTheDocument();
+        expect(readTextMock).toHaveBeenCalledTimes(3);
+        expect(live.size).toBe(before);
+      } finally {
+        add.mockRestore();
+        remove.mockRestore();
+      }
+    });
+  });
+
   // Review of #4581: a PDF still being read when the model changed was admitted as a PDF the new
   // model does not read, and the prompt was refused.
   it("sends a PDF as its text when the model changed while it was still being read", async () => {

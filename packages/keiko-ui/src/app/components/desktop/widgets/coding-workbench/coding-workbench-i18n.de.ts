@@ -31,6 +31,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Dateien ergeben zusammen mehr als 1 MiB für diese Aufgabe. Entferne eine Datei oder hänge eine kleinere an.",
   "codingWorkbench.attach.rejected.too-many":
     "Ein Prompt trägt höchstens 16 Dateien. Entferne eine Datei, um eine weitere anzuhängen.",
+  "codingWorkbench.attach.rejected.damaged":
+    "Diese Datei ist beschädigt, daher konnte kein Text daraus gelesen werden. Repariere sie oder exportiere sie neu und hänge sie dann an.",
   "codingWorkbench.attach.rejected.unreadable":
     "Die Datei konnte nicht gelesen werden. Füge sie erneut hinzu.",
   "codingWorkbench.schedules.title": "Geplante Fortsetzungen",

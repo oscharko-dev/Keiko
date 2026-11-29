@@ -12,9 +12,13 @@ import { blobBase64 } from "./composerFiles";
  * A model therefore receives what is in the file whether or not it reads such files itself.
  */
 
-/** Why no text came from a file; closed, so a notice names it without the file's content. */
+/**
+ * Why no text came from a file; closed, so a notice names it without the file's content. `malformed`
+ * is the file's own outcome (the reader parsed it and found it damaged) and asking again gives the
+ * same answer; `failed` is a reader that could not answer (a timeout, a dropped connection).
+ */
 export type AttachmentTextFailure =
-  "unsupported" | "no-text" | "protected" | "too-large" | "failed";
+  "unsupported" | "no-text" | "protected" | "too-large" | "malformed" | "failed";
 
 export type AttachmentTextRead =
   | {
@@ -32,7 +36,7 @@ const FAILURES: Readonly<Record<string, AttachmentTextFailure>> = {
   empty: "no-text",
   encrypted: "protected",
   oversized: "too-large",
-  malformed: "failed",
+  malformed: "malformed",
   "timed-out": "failed",
 };
 

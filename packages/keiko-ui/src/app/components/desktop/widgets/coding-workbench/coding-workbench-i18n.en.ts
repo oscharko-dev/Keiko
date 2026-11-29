@@ -29,6 +29,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "These files add up to more than 1 MiB for this task. Remove a file or attach a smaller one.",
   "codingWorkbench.attach.rejected.too-many":
     "A prompt carries at most 16 files. Remove a file to add another.",
+  "codingWorkbench.attach.rejected.damaged":
+    "This file is damaged, so no text could be read from it. Repair or export it again, then attach it.",
   "codingWorkbench.attach.rejected.unreadable": "The file could not be read. Add it again.",
   "codingWorkbench.schedules.title": "Scheduled continuations",
   "codingWorkbench.schedules.unnamed": "Scheduled continuation",
