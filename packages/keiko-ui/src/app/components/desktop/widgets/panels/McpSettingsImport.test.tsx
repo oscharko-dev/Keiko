@@ -102,6 +102,11 @@ it("keeps an import failure when an earlier status poll answers after it", async
       </I18nProvider>,
     );
     await screen.findByText("No servers yet");
+    // The refresh interval is registered by a passive effect, which can run after the text is
+    // committed: advance the clock only once it exists, or the tick reaches no timer.
+    await vi.waitFor(() => {
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+    });
     act(() => {
       vi.advanceTimersByTime(10_000);
     });
