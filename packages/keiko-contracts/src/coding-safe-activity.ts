@@ -273,7 +273,31 @@ export const CODING_SAFE_ACTIVITY_MAX_TOOL_OUTPUT_PART_CHARS = 2_000;
  * Activity Log evidence; the closed `verificationOutcome` and `gitOutcome` alone are also recorded, body-free, on
  * `coding-runtime.tool-result-rendered`.
  */
-export interface CodingSafeActivityToolPresentation {
+/**
+ * The texts of one tool call that the live feed may shed under byte pressure (`detailOmitted`) and
+ * the per-call detail read returns. Untrusted content with the credential floor applied; rendered
+ * as text only and never part of the Activity Log or any evidence.
+ */
+export interface CodingSafeActivityToolDetailTexts {
+  /** The shell command line, as the model wrote it. */
+  readonly command?: CodingSafeActivityToolText;
+  /**
+   * The arguments the model passed to any tool but a shell (its `command`) or a subagent (its
+   * `taskPrompt`), as indented JSON.
+   */
+  readonly input?: CodingSafeActivityToolText;
+  /**
+   * What the call returned to the model, as its first and last lines: a shell's output, a file
+   * edit's diff, any other tool's result.
+   */
+  readonly output?: CodingSafeActivityToolOutput;
+  /** The error message the tool returned to the model when it failed. */
+  readonly errorText?: CodingSafeActivityToolText;
+  /** A subagent call's prompt. */
+  readonly taskPrompt?: CodingSafeActivityToolText;
+}
+
+export interface CodingSafeActivityToolPresentation extends CodingSafeActivityToolDetailTexts {
   /** The workspace-contained file a completed governed read actually returned. */
   readonly relativePath?: string;
   /** The authoritative file at which edit materialization refused; absent if unknown. */
@@ -307,29 +331,10 @@ export interface CodingSafeActivityToolPresentation {
   readonly durationMs?: number;
   /** How many times this call's command has failed in the run, this call included. */
   readonly failureCount?: number;
-  /**
-   * The shell command line, as the model wrote it. Untrusted content with the credential floor
-   * applied; rendered as text only and never part of the Activity Log or any evidence.
-   */
-  readonly command?: CodingSafeActivityToolText;
-  /**
-   * The arguments the model passed to any tool but a shell (its `command`) or a subagent (its
-   * `taskPrompt`), as indented JSON. Same rules as `command`.
-   */
-  readonly input?: CodingSafeActivityToolText;
-  /**
-   * What the call returned to the model, as its first and last lines: a shell's output, a file
-   * edit's diff, any other tool's result. Same rules.
-   */
-  readonly output?: CodingSafeActivityToolOutput;
-  /** The error message the tool returned to the model when it failed. Same rules. */
-  readonly errorText?: CodingSafeActivityToolText;
-  /** A subagent call's agent name (the model's argument). Same rules as `command`. */
+  /** A subagent call's agent name (the model's argument). Same rules as the detail texts. */
   readonly agentName?: CodingSafeActivityToolText;
-  /** A subagent call's short task description. Same rules. */
+  /** A subagent call's short task description. Same rules as the detail texts. */
   readonly taskDescription?: CodingSafeActivityToolText;
-  /** A subagent call's prompt; detail the live feed may shed with the command. Same rules. */
-  readonly taskPrompt?: CodingSafeActivityToolText;
   /** The live feed shed this call's command, output and error text to stay inside its budget. */
   readonly detailOmitted?: true;
   /** The runtime kept only the start of this call's result for the model; the whole result was saved. */
@@ -506,15 +511,10 @@ export interface CodingSafeActivityAnswerPage
  * row never loses the command it ran or what it printed. Untrusted text with the same rules as the
  * row's own texts; at least one text is present.
  */
-export interface CodingSafeActivityToolDetail {
+export interface CodingSafeActivityToolDetail extends CodingSafeActivityToolDetailTexts {
   readonly schemaVersion: typeof CODING_SAFE_ACTIVITY_CONTRACT_VERSION;
   readonly runId: string;
   readonly callId: string;
-  readonly command?: CodingSafeActivityToolText;
-  readonly input?: CodingSafeActivityToolText;
-  readonly output?: CodingSafeActivityToolOutput;
-  readonly errorText?: CodingSafeActivityToolText;
-  readonly taskPrompt?: CodingSafeActivityToolText;
 }
 
 export interface CodingSafeActivityTool {

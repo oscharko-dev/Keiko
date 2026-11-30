@@ -1932,26 +1932,43 @@ function ToolRow(props: ToolRowProps): ReactNode {
   return isCommandTool(props.item.tool) ? <CommandRow {...props} /> : <StepRow {...props} />;
 }
 
-function StepRow({
+interface ToolRowState extends ShownTool {
+  readonly rowRef: RefObject<HTMLLIElement | null>;
+  readonly shownState: ShownToolState;
+  readonly origin: CodingSafeActivityToolFailureOrigin | undefined;
+}
+
+// What every tool row derives from its item: its measurement, the shown call (with any shed
+// detail read back), the state it shows and where a failure came from.
+function useToolRowState({
   item,
   grouped = false,
-  position,
-  total,
-  t,
   measureRow,
   hasMeasured,
   measure,
-}: ToolRowProps): ReactNode {
+}: ToolRowProps): ToolRowState {
   const rowRef = useRowMeasurement(item.id, measureRow, hasMeasured, measure && !grouped);
-  const { tool, detail } = useShownTool(item.tool);
-  const shownState = useShownToolState(tool, item.superseded === true);
-  const origin = toolFailureOrigin(tool);
+  const shown = useShownTool(item.tool);
+  const shownState = useShownToolState(shown.tool, item.superseded === true);
+  return { ...shown, rowRef, shownState, origin: toolFailureOrigin(shown.tool) };
+}
+
+// The failure origin as a data attribute, absent when the call did not fail.
+function failureOriginAttribute(origin: CodingSafeActivityToolFailureOrigin | undefined): {
+  readonly "data-failure-origin"?: CodingSafeActivityToolFailureOrigin;
+} {
+  return origin === undefined ? {} : { "data-failure-origin": origin };
+}
+
+function StepRow(props: ToolRowProps): ReactNode {
+  const { item, position, total, t } = props;
+  const { rowRef, tool, detail, shownState, origin } = useToolRowState(props);
   return (
     <ToolRowItem rowRef={rowRef} position={position} total={total} state={shownState}>
       <details
         className={styles.toolCard}
         data-tool-state={shownState}
-        {...(origin === undefined ? {} : { "data-failure-origin": origin })}
+        {...failureOriginAttribute(origin)}
         open={opensWithFailure(origin) || OPEN_WITH_REASON_STATES.has(shownState)}
       >
         <summary
@@ -2013,20 +2030,9 @@ function ToolRowItem({
 // #4586: a shell call reads as the command line it ran, verbatim, with its exit status, duration
 // and line count beside it, and opens to its output as one console panel. A failure opens by
 // itself and shows what the command printed instead of a sentence about it.
-function CommandRow({
-  item,
-  grouped = false,
-  position,
-  total,
-  t,
-  measureRow,
-  hasMeasured,
-  measure,
-}: ToolRowProps): ReactNode {
-  const rowRef = useRowMeasurement(item.id, measureRow, hasMeasured, measure && !grouped);
-  const { tool, detail } = useShownTool(item.tool);
-  const shownState = useShownToolState(tool, item.superseded === true);
-  const origin = toolFailureOrigin(tool);
+function CommandRow(props: ToolRowProps): ReactNode {
+  const { position, total, t } = props;
+  const { rowRef, tool, detail, shownState, origin } = useToolRowState(props);
   const opens =
     shownState === "running" || opensWithFailure(origin) || OPEN_WITH_REASON_STATES.has(shownState);
   return (
@@ -2034,7 +2040,7 @@ function CommandRow({
       <details
         className={styles.cmpCmdCard}
         data-tool-state={shownState}
-        {...(origin === undefined ? {} : { "data-failure-origin": origin })}
+        {...failureOriginAttribute(origin)}
         open={opens}
       >
         <summary
