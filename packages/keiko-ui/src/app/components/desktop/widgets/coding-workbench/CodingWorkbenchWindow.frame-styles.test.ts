@@ -116,7 +116,33 @@ describe("Coding Workbench conversation width", () => {
     const sections = readFileSync(join(import.meta.dirname, "CodingWorkbenchSections.tsx"), "utf8");
     expect(sections).toContain('className="composer composer-compact"');
     const globals = readFileSync(join(import.meta.dirname, "../../../../globals.css"), "utf8");
-    const compact = globals.slice(globals.indexOf(".composer-compact {"));
-    expect(compact.slice(0, compact.indexOf("}"))).toMatch(/max-width: none;\s+margin: 0;/u);
+    // One composer for Chat and the Workbench (owner, 2026-11-30): the Workbench's form lifts the cap
+    // with exactly the declarations Chat's foot uses, so the two never differ in width or margin.
+    const declarations = (selector: string): string => {
+      const start = globals.indexOf(`${selector} {`);
+      expect(start, `missing global rule ${selector}`).toBeGreaterThanOrEqual(0);
+      return globals.slice(globals.indexOf("{", start) + 1, globals.indexOf("}", start)).trim();
+    };
+    expect(declarations(".composer-compact")).toBe(declarations(".chatw-foot .composer"));
+    expect(declarations(".composer-compact")).toMatch(/max-width: none;\s+margin: 0;/u);
+  });
+});
+
+// Owner, 2026-11-30: the Workbench's icons come from the design system (Icons.tsx), never a mark
+// drawn in CSS or a typed glyph. Every disclosure turns the one shared chevron.
+describe("Coding Workbench disclosure marks", () => {
+  it("draws no disclosure chevron or glyph of its own", () => {
+    expect(css).not.toMatch(/content:\s*"[⌄⌃▸▾›]"/u);
+    expect(css).not.toMatch(/Summary::after\s*\{[^}]*rotate\(45deg\)/u);
+    expect(css).not.toMatch(/\.toolIcon::before/u);
+    expect(cssBlock("summary:has(> .cmpDisclosureChevron)")).toContain("list-style: none;");
+  });
+
+  it("renders the design system's chevron in the shared disclosure mark", () => {
+    const source = readFileSync(
+      join(import.meta.dirname, "CodingWorkbenchDisclosureChevron.tsx"),
+      "utf8",
+    );
+    expect(source).toContain("<Icons.chevron");
   });
 });

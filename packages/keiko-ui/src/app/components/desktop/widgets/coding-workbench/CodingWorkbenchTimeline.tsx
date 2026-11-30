@@ -68,6 +68,8 @@ import {
 import { CodingWorkbenchQuestionsSurface } from "./CodingWorkbenchQuestions";
 import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
+import { Icons } from "../../Icons";
+import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { useSecondClock } from "./useSecondClock";
 import {
@@ -541,6 +543,7 @@ function RunDetailsToggle({
       }}
     >
       {t("codingWorkbench.timeline.details")}
+      <DisclosureChevron />
     </button>
   );
 }
@@ -1512,6 +1515,7 @@ function KeikoNote({
       <details className={styles.cmpKeikoNote}>
         <summary className={styles.cmpActivitySummary}>
           <span>{t("codingWorkbench.activity.role.keiko")}</span>
+          <DisclosureChevron />
         </summary>
         <p className={styles.cmpKeikoNoteText}>
           {message.segments.map((segment) => segment.text).join("")}
@@ -1599,6 +1603,7 @@ function ReasoningSummary({
         source={source}
         thinking={title === "codingWorkbench.activity.reasoning.thinking"}
       />
+      <DisclosureChevron />
     </summary>
   );
 }
@@ -1939,7 +1944,7 @@ function StepRow({
           onKeyDown={moveRowFocus}
           onClick={(event) => reportCodingWorkbenchSummaryActivated("tool", event)}
         >
-          <span className={styles.toolIcon} aria-hidden="true" />
+          <ToolStateIcon state={shownState} />
           <ToolRowTitle tool={tool} label={item.redeemedLabel} t={t} />
           {item.count > 1 ? (
             <span className={styles.toolCount}>
@@ -1947,6 +1952,7 @@ function StepRow({
             </span>
           ) : null}
           <ToolSummaryEnd tool={tool} state={shownState} origin={origin} t={t} />
+          <DisclosureChevron />
         </summary>
         <ToolRowBody
           tool={tool}
@@ -2023,6 +2029,7 @@ function CommandRow({
         >
           <CommandLine tool={tool} detail={detail} t={t} />
           <CommandMeta tool={tool} state={shownState} origin={origin} t={t} />
+          <DisclosureChevron />
         </summary>
         <CommandBody tool={tool} detail={detail} origin={origin} state={shownState} t={t} />
       </details>
@@ -2422,6 +2429,21 @@ type UnfinishedGitState = "not-done" | "waiting-for-approval" | "prepared";
 // A proposal that a completed execute step carried out: a commit reads "committed", any other
 // governed Git step "carried-out", never "prepared" beside the execute row that finished it.
 type RedeemedGitState = "committed" | "carried-out";
+// A tool row's state mark, from the design system's icons (#4586): done, working, or neither.
+function ToolStateIcon({ state }: { readonly state: ShownToolState }): ReactNode {
+  const Glyph = toolStateGlyph(state);
+  return (
+    <span className={styles.toolIcon} aria-hidden="true">
+      <Glyph size={14} />
+    </span>
+  );
+}
+
+function toolStateGlyph(state: ShownToolState): (typeof Icons)["check"] {
+  if (state === "succeeded") return Icons.check;
+  return state === "running" ? Icons.activity : Icons.dots;
+}
+
 type ShownToolState =
   | CodingSafeActivityTool["state"]
   | "exited"
@@ -2663,6 +2685,7 @@ function ToolGroupRow({
           }}
         >
           {toolGroupSummary(item.tools, t)}
+          <DisclosureChevron />
         </summary>
         {opened ? (
           <GroupedTools item={item} t={t} measureRow={measureRow} hasMeasured={hasMeasured} />
@@ -2742,6 +2765,7 @@ function PlanRow({
         >
           <p className={styles.timelineTitle}>{t("codingWorkbench.activity.plan.title")}</p>
           <PlanProgress steps={item.plan.steps} t={t} />
+          <DisclosureChevron />
         </summary>
         <ol className={styles.planSteps}>
           {item.plan.steps.map((step, index) => (
@@ -2807,6 +2831,7 @@ function EventRow({
           onClick={(event) => reportCodingWorkbenchSummaryActivated("event", event)}
         >
           {eventTitle(item.event, t)}
+          <DisclosureChevron />
         </summary>
         {detail.length > 0 ? <p className={styles.timelineDetail}>{detail}</p> : null}
         <VerificationDetail event={item.event} t={t} />

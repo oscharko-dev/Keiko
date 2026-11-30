@@ -15,6 +15,7 @@ import {
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
+import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 
@@ -76,6 +77,7 @@ export function McpServersView({ mcp }: { readonly mcp: UseCodingWorkbenchMcpRes
     <details className={styles["cmp-skills-disclosure"]} open={needsAttention(mcp)}>
       <summary className={styles["cmp-skills-summary"]} id={MCP_LABEL_ID}>
         {t("codingWorkbench.mcp.summary", { count: mcp.servers.length })}
+        <DisclosureChevron />
       </summary>
       <ul className={styles["cmp-skills-list"]} aria-labelledby={MCP_LABEL_ID}>
         {mcp.servers.map((server) => (

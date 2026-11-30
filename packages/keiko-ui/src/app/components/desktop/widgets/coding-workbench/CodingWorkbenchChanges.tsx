@@ -13,6 +13,8 @@ import {
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { Icons } from "../../Icons";
+import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const VIRTUAL_THRESHOLD = 80;
@@ -58,6 +60,7 @@ export function CodingWorkbenchChangesView({
         {changes.status === "ready"
           ? changedFilesText(changes.files.length, t, changes.totalFiles)
           : t("codingWorkbench.changes.title")}
+        <DisclosureChevron />
       </summary>
       <div className={styles.cmpChangesContent}>
         <ChangesContent changes={changes} pairing={pairing} t={t} />

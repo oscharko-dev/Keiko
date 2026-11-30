@@ -27,6 +27,7 @@ import {
   runStartedAt,
   type CodingWorkbenchRunPhase,
 } from "./codingWorkbenchRunFacts";
+import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchRunStatus.module.css";
 import { useSecondClock } from "./useSecondClock";
 
@@ -187,6 +188,7 @@ function ReadinessDetails({
     <details className={styles.cmpRunStatusReadiness}>
       <summary onClick={(event) => reportCodingWorkbenchSummaryActivated("readiness", event)}>
         {t("codingWorkbench.runStatus.readiness")}
+        <DisclosureChevron />
       </summary>
       <p data-testid="coding-runtime-readiness">{facts}</p>
     </details>

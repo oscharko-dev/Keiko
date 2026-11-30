@@ -8,6 +8,7 @@ import { JiraChatTools } from "../../JiraChatTools";
 import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
 import { Icons } from "../../Icons";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
+import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingHistory.module.css";
 
 const BranchIcon = Icons.branch;
@@ -347,7 +348,10 @@ function KeikoTranscriptNote({
     <article className={styles.cmpMessage} data-role="user" data-origin="keiko">
       {showText ? (
         <details>
-          <summary>{t("codingWorkbench.history.keiko")}</summary>
+          <summary>
+            {t("codingWorkbench.history.keiko")}
+            <DisclosureChevron />
+          </summary>
           <SafeMarkdownBoundary
             source={message.content}
             diagnosticMessageId={message.id}

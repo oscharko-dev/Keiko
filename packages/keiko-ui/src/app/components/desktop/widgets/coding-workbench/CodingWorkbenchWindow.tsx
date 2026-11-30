@@ -213,6 +213,7 @@ import {
   visibleAlertFailure,
   visibleStatusNotice,
 } from "./codingWorkbenchLabels";
+import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 import {
   CodingWorkbenchRunAnnouncement,
@@ -3092,7 +3093,10 @@ function ApprovalDetails({
 }): ReactNode {
   return (
     <details className={styles.cmpApprovalDetails}>
-      <summary>{t("codingWorkbench.approval.details")}</summary>
+      <summary>
+        {t("codingWorkbench.approval.details")}
+        <DisclosureChevron />
+      </summary>
       {native || request.actionKind === "verification-command" ? null : (
         <p className={styles.helpText}>{t(approvalHelpKey(request.actionKind))}</p>
       )}

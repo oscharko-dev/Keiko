@@ -1522,19 +1522,34 @@ details[open] > .cmpReasoningSummary > .cmpReasoningPreview {
   display: none;
 }
 
-.cmpActivitySummary::after {
-  content: "";
-  flex: 0 0 0.35rem;
-  width: 0.35rem;
-  height: 0.35rem;
+/* #4586: a disclosure opens with the design system's chevron (Icons.chevron), never a drawn mark. */
+.cmpDisclosureChevron {
+  display: inline-flex;
+  flex: none;
+  vertical-align: -0.15em;
   margin-inline: var(--space-1);
-  border-right: 1px solid currentColor;
-  border-bottom: 1px solid currentColor;
-  transform: rotate(45deg) translateY(-2px);
+  color: var(--text-tertiary);
+  transition: transform var(--dur-fast) var(--ease-standard);
 }
 
-details[open] > .cmpActivitySummary::after {
-  transform: rotate(225deg) translate(-1px, -1px);
+details[open] > summary > .cmpDisclosureChevron,
+[aria-expanded="true"] > .cmpDisclosureChevron {
+  transform: rotate(180deg);
+}
+
+/* A summary that carries the chevron drops the browser's own triangle. */
+summary:has(> .cmpDisclosureChevron) {
+  list-style: none;
+}
+
+summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmpDisclosureChevron {
+    transition: none;
+  }
 }
 
 .cmpActivitySummary:hover {
@@ -1555,46 +1570,24 @@ details[open] > .cmpActivitySummary::after {
 }
 
 .toolIcon {
-  display: grid;
-  place-items: center;
-  width: 1rem;
-  height: 1rem;
-  flex: 0 0 1rem;
+  display: inline-flex;
+  flex: 0 0 auto;
   color: var(--text-tertiary);
 }
 
-.toolIcon::before {
-  content: "";
-  width: 0.55rem;
-  height: 0.55rem;
-  border: 1.5px solid currentColor;
-  border-radius: 50%;
-}
-
-.toolCard[data-tool-state="running"] .toolIcon::before {
-  border-top-color: transparent;
+.toolCard[data-tool-state="running"] .toolIcon {
   color: var(--text-accent);
-  animation: workbench-tool-spin 1s linear infinite;
+  animation: workbench-tool-pulse 1.6s var(--ease-standard) infinite;
 }
 
-.toolCard[data-tool-state="succeeded"] .toolIcon::before {
-  width: 0.45rem;
-  height: 0.65rem;
-  border: 0;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  border-radius: 0;
-  transform: rotate(45deg) translateY(-1px);
-}
-
-@keyframes workbench-tool-spin {
-  to {
-    transform: rotate(360deg);
+@keyframes workbench-tool-pulse {
+  50% {
+    opacity: 0.45;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .toolCard[data-tool-state="running"] .toolIcon::before {
+  .toolCard[data-tool-state="running"] .toolIcon {
     animation: none;
   }
 }
@@ -1815,19 +1808,8 @@ details[open] > .cmpActivitySummary::after {
   display: none;
 }
 
-.cmpCmdSummary::after {
-  content: "";
-  flex: 0 0 0.35rem;
-  width: 0.35rem;
-  height: 0.35rem;
-  margin-top: 0.45rem;
-  border-right: 1px solid var(--text-tertiary);
-  border-bottom: 1px solid var(--text-tertiary);
-  transform: rotate(45deg) translateY(-2px);
-}
-
-details[open] > .cmpCmdSummary::after {
-  transform: rotate(225deg) translate(-1px, -1px);
+.cmpCmdSummary > .cmpDisclosureChevron {
+  margin-top: 0.15rem;
 }
 
 details[open] > .cmpCmdSummary {
@@ -2615,12 +2597,6 @@ details[open] > .cmpCmdSummary {
   font: inherit;
   font-size: var(--text-caption);
   cursor: pointer;
-}
-.cmpRunDetails::after {
-  content: "⌄";
-}
-.cmpRunDetails[aria-expanded="true"]::after {
-  content: "⌃";
 }
 .cmpRunDetails:focus-visible {
   outline: 2px solid var(--focus-ring);
