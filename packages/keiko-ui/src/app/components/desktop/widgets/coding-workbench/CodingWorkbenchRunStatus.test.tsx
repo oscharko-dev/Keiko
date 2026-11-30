@@ -174,6 +174,39 @@ describe("CodingWorkbenchRunStatus", () => {
     expect(indicator?.textContent).toBe("");
   });
 
+  // #4586: between the click on Start and the first run snapshot the previous run is still the
+  // snapshot; the line turns from the click and never shows that run's duration beside "Starting".
+  it("turns while the start request is pending and hides the previous run's duration", () => {
+    const settledAt = "2026-10-06T10:12:05.000Z";
+    const settled = runState(snapshot("succeeded", { revision: 9, updatedAt: settledAt }), [
+      status(0, "starting", STARTED),
+      status(8, "succeeded", settledAt),
+    ]);
+    const { rerender } = render(
+      <CodingWorkbenchRunStatus state={settled} researchGrant={null} phase={null} />,
+    );
+    expect(screen.getByRole("timer")).toHaveTextContent("Took 12 min 5 s");
+    rerender(
+      <CodingWorkbenchRunStatus state={settled} researchGrant={null} phase={null} starting />,
+    );
+    expect(screen.getByTestId("coding-runtime-status")).toHaveAttribute("data-working", "true");
+    expect(screen.queryByRole("timer")).toBeNull();
+  });
+
+  it("marks a decision and carries the way to it beside the sentence", () => {
+    render(
+      <CodingWorkbenchRunStatus
+        state={runState(snapshot("awaiting-approval"), RUNNING.events)}
+        researchGrant={null}
+        phase="decision"
+        action={<button type="button">Review now</button>}
+      />,
+    );
+    const line = screen.getByTestId("coding-runtime-status");
+    expect(line).toHaveAttribute("data-attention", "true");
+    expect(screen.getByRole("button", { name: "Review now" })).toBeInTheDocument();
+  });
+
   it("leads with the run state, elapsed time, revision and phase before readiness", async () => {
     const { container } = render(
       <CodingWorkbenchRunStatus state={RUNNING} researchGrant={null} phase="model" />,

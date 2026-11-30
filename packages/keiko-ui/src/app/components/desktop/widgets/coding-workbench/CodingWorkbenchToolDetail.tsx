@@ -290,29 +290,29 @@ export function CommandOutput({
   if (output === undefined) {
     return (
       <>
-        <p className={styles.cmdNoOutput}>{t("codingWorkbench.activity.commandRow.noOutput")}</p>
+        <p className={styles.cmpCmdNoOutput}>{t("codingWorkbench.activity.commandRow.noOutput")}</p>
         {shortened === undefined ? null : <ToolOutputShortenedHint shortened={shortened} t={t} />}
       </>
     );
   }
   return (
     <div
-      className={styles.cmdOutput}
+      className={styles.cmpCmdOutput}
       role="group"
       aria-label={t("codingWorkbench.activity.output")}
     >
-      <pre className={styles.cmdOutputText} translate="no">
+      <pre className={styles.cmpCmdOutputText} translate="no">
         {output.head}
       </pre>
       {output.hiddenLineCount > 0 ? (
-        <p className={styles.cmdHiddenLines}>
+        <p className={styles.cmpCmdHiddenLines}>
           {output.hiddenLineCount === 1
             ? t("codingWorkbench.activity.hiddenLines.one")
             : t("codingWorkbench.activity.hiddenLines", { count: output.hiddenLineCount })}
         </p>
       ) : null}
       {output.tail === "" ? null : (
-        <pre className={styles.cmdOutputText} translate="no">
+        <pre className={styles.cmpCmdOutputText} translate="no">
           {output.tail}
         </pre>
       )}
@@ -336,7 +336,7 @@ function CommandOutputFooter({
   if (!output.truncated && shortened === undefined) return null;
   const { keptLines, totalLines } = shortened ?? {};
   return (
-    <p className={styles.cmdOutputFooter}>
+    <p className={styles.cmpCmdOutputFooter}>
       {shortened === undefined ? null : (
         <span>
           {keptLines === undefined || totalLines === undefined
@@ -363,15 +363,15 @@ export function CommandError({
   const captionId = useId();
   if (text === undefined) return null;
   return (
-    <figure className={styles.cmdError} aria-labelledby={captionId}>
-      <figcaption id={captionId} className={styles.cmdErrorLabel}>
+    <figure className={styles.cmpCmdError} aria-labelledby={captionId}>
+      <figcaption id={captionId} className={styles.cmpCmdErrorLabel}>
         {t("codingWorkbench.activity.commandRow.error")}
       </figcaption>
-      <pre className={styles.cmdOutputText} translate="no">
+      <pre className={styles.cmpCmdOutputText} translate="no">
         {text.text}
       </pre>
       {text.truncated ? (
-        <p className={styles.cmdOutputFooter}>{t("codingWorkbench.activity.textShortened")}</p>
+        <p className={styles.cmpCmdOutputFooter}>{t("codingWorkbench.activity.textShortened")}</p>
       ) : null}
     </figure>
   );

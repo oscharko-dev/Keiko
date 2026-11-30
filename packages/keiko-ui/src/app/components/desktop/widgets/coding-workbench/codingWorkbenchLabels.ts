@@ -107,28 +107,39 @@ function runStateLabel(
 // its answer from the server (the runtime is launched first) and no run is shown until it arrives:
 // the line says so at once instead of "No active coding run.". A file change held for review
 // leaves the run `running` on the server (the review travels over the editor bridge, not the
-// permission flow), so the line says what the run waits for.
+// permission flow), so the line says what the run waits for. So does a question the model asked:
+// the run stays `running` while it waits for the answer, and a colour alone would not say so.
 function pendingStateLabel(
   state: CodingWorkbenchRuntimeState,
-  awaitingApproval: boolean,
+  awaits: CodingWorkbenchAwaitedDecision,
   t: CodingWorkbenchTranslate,
 ): string | undefined {
   const runState = state.run.value?.state;
   const starting = state.mutation.kind === "start" && state.mutation.status === "pending";
   if (starting && !activeRunState(runState)) return runStateLabel("starting", t);
-  return awaitingApproval && runState === "running"
-    ? runStateLabel("awaiting-approval", t)
-    : undefined;
+  if (runState !== "running") return undefined;
+  if (awaits.review) return runStateLabel("awaiting-approval", t);
+  return awaits.answer ? t("codingWorkbench.announcement.answerNeeded") : undefined;
 }
+
+/** What the person holds the run up with while the server still reports it `running`. */
+export interface CodingWorkbenchAwaitedDecision {
+  /** A file change waits for the person's review. */
+  readonly review: boolean;
+  /** A question of the model waits for the person's answer. */
+  readonly answer: boolean;
+}
+
+const NO_AWAITED_DECISION: CodingWorkbenchAwaitedDecision = { review: false, answer: false };
 
 function runAnnouncement(
   state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
-  awaitingApproval: boolean,
+  awaits: CodingWorkbenchAwaitedDecision,
 ): string {
   if (state.run.status === "loading") return t("codingWorkbench.announcement.runChecking");
   const snapshot = state.run.value;
-  const pending = pendingStateLabel(state, awaitingApproval, t);
+  const pending = pendingStateLabel(state, awaits, t);
   if (pending !== undefined) return pending;
   if (snapshot === null) return t("codingWorkbench.announcement.noActiveRun");
   if (snapshot.state === "idle" && !state.canStart) {
@@ -216,7 +227,7 @@ export function runStatusAnnouncement(
   t: CodingWorkbenchTranslate,
   researchGrant: CodingWorkbenchRuntimeResearchGrant | null = null,
   phase: CodingWorkbenchRunPhase | null = null,
-  awaitingApproval = false,
+  awaits: CodingWorkbenchAwaitedDecision = NO_AWAITED_DECISION,
 ): string {
   const snapshot = state.run.value;
   const recovery =
@@ -224,7 +235,7 @@ export function runStatusAnnouncement(
       ? t("codingWorkbench.announcement.recoveryComplete")
       : "";
   return joinedAnnouncements([
-    runAnnouncement(state, t, awaitingApproval),
+    runAnnouncement(state, t, awaits),
     phaseAnnouncement(phase, t),
     recovery,
     researchAnnouncement(researchGrant, t),

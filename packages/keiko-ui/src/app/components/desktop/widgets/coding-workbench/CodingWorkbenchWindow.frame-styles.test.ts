@@ -97,7 +97,7 @@ describe("Coding Workbench conversation width", () => {
     expect(cssBlock("\n.session")).toContain("--workbench-column: 64rem;");
     const block = cssBlock(".sessionStream > *");
 
-    expect(block).toContain("width: min(100%, var(--workbench-column));");
+    expect(block).toContain("width: min(100%, var(--workbench-column, 64rem));");
     expect(block).not.toMatch(/760px/u);
   });
 
@@ -107,12 +107,16 @@ describe("Coding Workbench conversation width", () => {
     const dock = cssBlock(".composerDock");
     const context = cssBlock(".composerContext");
 
-    expect(dock).toContain("width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column));");
+    expect(dock).toContain(
+      "width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 64rem));",
+    );
     expect(context).toContain("width: 100%;");
     expect(`${dock}${context}`).not.toMatch(/760px/u);
-    // The shared composer's global 760 px cap is lifted inside the dock, as in Chat's foot.
-    const composer = cssBlock(".composerDock :global(.composer)");
-    expect(composer).toContain("max-width: none;");
-    expect(composer).toContain("margin: 0;");
+    // The shared composer's global 760 px cap is lifted by its own compact form, as in Chat's foot.
+    const sections = readFileSync(join(import.meta.dirname, "CodingWorkbenchSections.tsx"), "utf8");
+    expect(sections).toContain('className="composer composer-compact"');
+    const globals = readFileSync(join(import.meta.dirname, "../../../../globals.css"), "utf8");
+    const compact = globals.slice(globals.indexOf(".composer-compact {"));
+    expect(compact.slice(0, compact.indexOf("}"))).toMatch(/max-width: none;\s+margin: 0;/u);
   });
 });

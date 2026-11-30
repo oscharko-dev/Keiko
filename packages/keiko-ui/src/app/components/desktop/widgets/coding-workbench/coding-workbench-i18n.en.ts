@@ -1,10 +1,6 @@
 import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 export const EN_CODING_WORKBENCH_MESSAGES = {
   ...EN_AUTONOMY_MODE_LABELS,
-  "codingWorkbench.progress.working": "Working",
-  "codingWorkbench.progress.approval": "Waiting for your approval",
-  "codingWorkbench.progress.question": "Your answer is needed",
-  "codingWorkbench.progress.paused": "Paused",
   "codingWorkbench.progress.review": "Review now",
   "codingWorkbench.progress.answer": "Answer question",
   "codingWorkbench.attach.preparing":
@@ -1351,6 +1347,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The check is still failing, and this run did not change it after Keiko asked. It may have been failing before this run started.",
   "codingWorkbench.resourceStatus.unavailable": "Unavailable",
   "codingWorkbench.announcement.runChecking": "Checking the run status.",
+  "codingWorkbench.announcement.answerNeeded": "Your answer is needed",
   "codingWorkbench.announcement.noActiveRun": "No active coding run.",
   "codingWorkbench.announcement.recoveryComplete": "Recovery acknowledgement complete.",
   "codingWorkbench.announcement.setupReady": "Authentication setup plan ready.",

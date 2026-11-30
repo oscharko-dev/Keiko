@@ -110,6 +110,19 @@ function followContentChanges(element: HTMLElement, onChange: () => void): () =>
   };
 }
 
+// The region's own box changing size (a window resized, a composer that grew) moves its end without
+// any content change or scroll event. A following region stays at its end; one box, never a row.
+function followRegionResize(element: HTMLElement, onResize: () => void): () => void {
+  if (typeof ResizeObserver === "undefined") return () => undefined;
+  const observer = new ResizeObserver(() => {
+    onResize();
+  });
+  observer.observe(element);
+  return (): void => {
+    observer.disconnect();
+  };
+}
+
 // The reader's own input in the region. A change that follows it (a row the reader opened, rows a
 // windowed list mounts for the reader's scroll) is theirs, so it does not bring the region to its
 // end; the next growth of the content resumes that.
@@ -140,7 +153,9 @@ function bindRegion(element: HTMLElement, binding: RegionBinding): () => void {
   const stopFollowingChanges = followContentChanges(element, () => {
     if (!readerActedRef.current) onContentChange();
   });
+  const stopFollowingResize = followRegionResize(element, onContentChange);
   return (): void => {
+    stopFollowingResize();
     stopFollowingChanges();
     for (const type of READER_INPUT_EVENTS) {
       element.removeEventListener(type, onReaderInput, { capture: true });

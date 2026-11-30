@@ -459,7 +459,7 @@
    dropping the 760 px column) and keeps row facts and chevrons next to what they describe instead
    of at the far edge of a wide window. `--workbench-column` is set on `.session`. */
 .sessionStream > * {
-  width: min(100%, var(--workbench-column));
+  width: min(100%, var(--workbench-column, 64rem));
   flex: 0 0 auto;
 }
 
@@ -626,20 +626,13 @@
   overflow-wrap: anywhere;
 }
 
-/* The composer is as wide as the stream above it, like Chat's (no 760 px global cap), so the
-   context line, the status line and the composer share one left edge (#4586). */
-.composerDock :global(.composer) {
-  max-width: none;
-  margin: 0;
-}
-
 .composerDock {
   position: relative;
   z-index: 2;
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
   /* The stream's reading column, inside the stream's gutter (#4586). */
-  width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column));
+  width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 64rem));
   min-width: 0;
   min-height: 0;
   max-height: 100%;
@@ -1790,7 +1783,7 @@ details[open] > .cmpActivitySummary::after {
 /* #4586: a shell call reads as its command line, verbatim, with the exit status, duration and line
    count beside it, and opens to its output as one inset console panel. The card carries the state:
    a failed command's border and exit code are marked, never colour alone. */
-.cmdCard {
+.cmpCmdCard {
   width: 100%;
   min-width: 0;
   margin-block: var(--space-1);
@@ -1799,19 +1792,19 @@ details[open] > .cmpActivitySummary::after {
   background: var(--ai-tool-surface, var(--surface-secondary));
 }
 
-.cmdCard[data-tool-state="exited"],
-.cmdCard[data-tool-state="failed"],
-.cmdCard[data-failure-origin="command-failed"],
-.cmdCard[data-failure-origin="keiko-refused"] {
+.cmpCmdCard[data-tool-state="exited"],
+.cmpCmdCard[data-tool-state="failed"],
+.cmpCmdCard[data-failure-origin="command-failed"],
+.cmpCmdCard[data-failure-origin="keiko-refused"] {
   border-color: color-mix(in oklch, var(--feedback-danger) 55%, var(--border-subtle));
 }
 
-.cmdCard[data-failure-origin="timed-out"],
-.cmdCard[data-failure-origin="tool-error"] {
+.cmpCmdCard[data-failure-origin="timed-out"],
+.cmpCmdCard[data-failure-origin="tool-error"] {
   border-color: color-mix(in oklch, var(--feedback-warning) 55%, var(--border-subtle));
 }
 
-.cmdSummary {
+.cmpCmdSummary {
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
@@ -1821,11 +1814,11 @@ details[open] > .cmpActivitySummary::after {
   list-style: none;
 }
 
-.cmdSummary::-webkit-details-marker {
+.cmpCmdSummary::-webkit-details-marker {
   display: none;
 }
 
-.cmdSummary::after {
+.cmpCmdSummary::after {
   content: "";
   flex: 0 0 0.35rem;
   width: 0.35rem;
@@ -1836,26 +1829,26 @@ details[open] > .cmpActivitySummary::after {
   transform: rotate(45deg) translateY(-2px);
 }
 
-details[open] > .cmdSummary::after {
+details[open] > .cmpCmdSummary::after {
   transform: rotate(225deg) translate(-1px, -1px);
 }
 
-details[open] > .cmdSummary {
+details[open] > .cmpCmdSummary {
   border-end-start-radius: 0;
   border-end-end-radius: 0;
 }
 
 /* The focus ring sits inside the card, so it outlines the row it belongs to and nothing wider. */
-.cmdSummary:focus-visible {
+.cmpCmdSummary:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 
-.cmdSummary:hover {
+.cmpCmdSummary:hover {
   background: color-mix(in oklch, var(--surface-inset) 45%, transparent);
 }
 
-.cmdLine {
+.cmpCmdLine {
   display: flex;
   flex: 1 1 auto;
   gap: var(--space-2);
@@ -1866,13 +1859,13 @@ details[open] > .cmdSummary {
   line-height: 1.55;
 }
 
-.cmdPrompt {
+.cmpCmdPrompt {
   flex: 0 0 auto;
   color: var(--text-accent);
   user-select: none;
 }
 
-.cmdText {
+.cmpCmdText {
   min-width: 0;
   padding: 0;
   color: inherit;
@@ -1883,12 +1876,12 @@ details[open] > .cmdSummary {
   overflow-wrap: anywhere;
 }
 
-.cmdPending {
+.cmpCmdPending {
   color: var(--text-tertiary);
   font-family: var(--font-ui);
 }
 
-.cmdMeta {
+.cmpCmdMeta {
   display: inline-flex;
   flex: 0 0 auto;
   flex-wrap: wrap;
@@ -1902,34 +1895,34 @@ details[open] > .cmdSummary {
   font-variant-numeric: tabular-nums;
 }
 
-.cmdMeta > * {
+.cmpCmdMeta > * {
   white-space: nowrap;
 }
 
-.cmdMeta .cmpToolDuration,
-.cmdMeta .cmpToolFailureLabels {
+.cmpCmdMeta .cmpToolDuration,
+.cmpCmdMeta .cmpToolFailureLabels {
   margin-inline-start: 0;
 }
 
-.cmdMeta .activityBadge {
+.cmpCmdMeta .activityBadge {
   border: 0;
   padding: 0;
   background: transparent;
 }
 
-.cmdExit {
+.cmpCmdExit {
   border-radius: var(--radius-control);
   padding: 0 var(--space-1);
   font-family: var(--font-mono);
 }
 
-.cmdExit[data-exit="non-zero"] {
+.cmpCmdExit[data-exit="non-zero"] {
   color: var(--feedback-danger);
   background: var(--feedback-danger-surface, transparent);
   font-weight: var(--weight-medium);
 }
 
-.cmdCard[data-tool-state="running"] .cmdPrompt {
+.cmpCmdCard[data-tool-state="running"] .cmpCmdPrompt {
   animation: workbench-command-pulse 1.4s ease-in-out infinite;
 }
 
@@ -1940,25 +1933,25 @@ details[open] > .cmdSummary {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cmdCard[data-tool-state="running"] .cmdPrompt {
+  .cmpCmdCard[data-tool-state="running"] .cmpCmdPrompt {
     animation: none;
   }
 }
 
-.cmdBody {
+.cmpCmdBody {
   display: grid;
   gap: var(--space-2);
   min-width: 0;
   padding: 0 var(--space-3) var(--space-3);
 }
 
-.cmdBody > .cmpToolOutcome,
-.cmdBody > .cmpToolHint,
-.cmdBody > .cmpToolFailure {
+.cmpCmdBody > .cmpToolOutcome,
+.cmpCmdBody > .cmpToolHint,
+.cmpCmdBody > .cmpToolFailure {
   margin: 0;
 }
 
-.cmdOutput {
+.cmpCmdOutput {
   min-width: 0;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
@@ -1966,7 +1959,7 @@ details[open] > .cmdSummary {
   background: var(--surface-inset);
 }
 
-.cmdOutputText {
+.cmpCmdOutputText {
   margin: 0;
   color: var(--text-primary);
   font-family: var(--font-mono);
@@ -1976,7 +1969,7 @@ details[open] > .cmdSummary {
   overflow-wrap: anywhere;
 }
 
-.cmdHiddenLines {
+.cmpCmdHiddenLines {
   margin: var(--space-1) 0;
   border-block: 1px dashed var(--border-subtle);
   padding-block: var(--space-1);
@@ -1984,7 +1977,7 @@ details[open] > .cmdSummary {
   font-size: var(--text-caption);
 }
 
-.cmdOutputFooter {
+.cmpCmdOutputFooter {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-3);
@@ -1995,14 +1988,14 @@ details[open] > .cmdSummary {
   font-size: var(--text-caption);
 }
 
-.cmdNoOutput {
+.cmpCmdNoOutput {
   margin: 0;
   color: var(--text-tertiary);
   font-size: var(--text-caption);
   font-style: italic;
 }
 
-.cmdError {
+.cmpCmdError {
   min-width: 0;
   margin: 0;
   border: 1px solid color-mix(in oklch, var(--feedback-danger) 45%, var(--border-subtle));
@@ -2011,7 +2004,7 @@ details[open] > .cmdSummary {
   background: var(--feedback-danger-surface, var(--surface-inset));
 }
 
-.cmdErrorLabel {
+.cmpCmdErrorLabel {
   display: block;
   margin-bottom: var(--space-1);
   color: var(--feedback-danger);
@@ -2019,7 +2012,7 @@ details[open] > .cmdSummary {
   font-weight: var(--weight-medium);
 }
 
-.cmdRetry {
+.cmpCmdRetry {
   border: 0;
   padding: 0;
   color: var(--text-accent);
@@ -2029,7 +2022,7 @@ details[open] > .cmdSummary {
   cursor: pointer;
 }
 
-.cmdRetry:focus-visible {
+.cmpCmdRetry:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
   border-radius: var(--radius-control);
@@ -2652,7 +2645,7 @@ details[open] > .cmdSummary {
 }
 
 /* #4586: one change card. It disappears while neither part has anything to say. */
-.changeCard {
+.cmpChangeCard {
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -2662,15 +2655,15 @@ details[open] > .cmdSummary {
   background: var(--ai-tool-surface);
 }
 
-.changeCard:empty {
+.cmpChangeCard:empty {
   display: none;
 }
 
-.changeCard > .cmpChangesDisclosure {
+.cmpChangeCard > .cmpChangesDisclosure {
   border-top: 0;
 }
 
-.changeCard > * + .cmpChangesDisclosure {
+.cmpChangeCard > * + .cmpChangesDisclosure {
   border-top: 1px solid var(--border-subtle);
 }
 

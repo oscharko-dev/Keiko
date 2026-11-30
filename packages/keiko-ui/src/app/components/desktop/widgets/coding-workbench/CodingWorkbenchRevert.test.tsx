@@ -213,6 +213,26 @@ describe("CodingWorkbenchRevertBar", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Applying…");
   });
 
+  it("#4586: another mutation in flight waits the Undo but keeps the turn's summary", () => {
+    render(<CodingWorkbenchRevertBar revert={NEWEST} busy applying={false} onRevert={vi.fn()} />);
+
+    expect(screen.getByRole("status")).not.toHaveTextContent("Applying…");
+    expect(screen.getByRole("button", { name: "Undo last turn" })).toBeDisabled();
+  });
+
+  it("#4586: another mutation in flight shows no bar for a turn without changed files", () => {
+    render(
+      <CodingWorkbenchRevertBar
+        revert={{ ...NEWEST, fileCount: 0, additions: 0, deletions: 0 }}
+        busy
+        applying={false}
+        onRevert={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("region", { name: "Last turn" })).toBeNull();
+  });
+
   it("offers an enabled Undo whenever the newest turn changed a file", () => {
     renderBar({ ...NEWEST, fileCount: 1 });
 

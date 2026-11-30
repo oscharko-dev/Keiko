@@ -3107,6 +3107,40 @@ describe("CodingWorkbenchTimeline long runs", () => {
     }
   });
 
+  // A finished run kept twitching at a customer: the list measured its rows without the gap between
+  // them, so every window shift moved the rows on screen by the gaps it hid or showed. The browser's
+  // scroll anchoring answered with a scroll, the scroll shifted the window back, and so on each frame.
+  it("lays every windowed row out where it sits in the whole list, the gap included", () => {
+    const geometry = installStreamGeometry();
+    onTestFinished(() => {
+      geometry.restore();
+    });
+    const timeline = (): ReactElement => (
+      <InStream>
+        <Timeline
+          active
+          events={[]}
+          activity={activityLike(feedWithMessages(300))}
+          questions={IDLE_QUESTIONS}
+        />
+      </InStream>
+    );
+    const view = render(timeline());
+    const list = view.container.querySelector<HTMLOListElement>("ol[data-virtual='true']");
+    if (list === null) throw new TypeError("expected the windowed list");
+    list.style.rowGap = "2px";
+    geometry.flush();
+    paintRowHeights(view.container, () => 100);
+    view.rerender(timeline());
+    geometry.scrollTo(5_000);
+    const first = list.querySelector("li:not([aria-hidden])");
+    const start = Number(first?.getAttribute("aria-posinset")) - 1;
+    const [head] = spacers(view.container);
+    expect(start).toBeGreaterThan(0);
+    // The head spacer and the gap after it stand for exactly the rows they hide, gaps included.
+    expect((head ?? 0) + 2).toBe(start * 102);
+  });
+
   it("stops reading the stream once the list is short again or gone", () => {
     const geometry = installStreamGeometry();
     try {

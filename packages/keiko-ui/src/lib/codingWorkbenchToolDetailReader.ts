@@ -35,11 +35,14 @@ function reportToolDetailFailure(runId: string, error: unknown): void {
 }
 
 /**
- * Holds one run's shed tool texts. A row asks for its call when it is shown; each call is read once,
- * at most `TOOL_DETAIL_READ_CONCURRENCY` at a time, and a failed read waits for an explicit retry.
+ * Holds one run's shed tool texts. A row asks for its call when it is shown; each call is read once
+ * per version of its row (its state: a call shed while running holds other texts once it settled),
+ * at most `TOOL_DETAIL_READ_CONCURRENCY` at a time. A failed read waits for an explicit retry or
+ * for its row's next version; a read that answers for a version the row has left is read again.
  */
 export class CodingWorkbenchToolDetailReader {
   private readonly states = new Map<string, CodingWorkbenchToolDetailState>();
+  private readonly versions = new Map<string, string>();
   private readonly queue: string[] = [];
   private readonly controller = new AbortController();
   private active = 0;
@@ -58,9 +61,16 @@ export class CodingWorkbenchToolDetailReader {
     this.queue.length = 0;
   }
 
-  /** A row whose texts the feed shed is shown: read them unless they are held or being read. */
-  public want(callId: string): void {
-    if (this.states.has(callId) || this.controller.signal.aborted) return;
+  /**
+   * A row whose texts the feed shed is shown: read them unless they are held for this version of
+   * the row or being read. A read in flight for an older version is read again once it answers.
+   */
+  public want(callId: string, version = ""): void {
+    if (this.controller.signal.aborted) return;
+    const held = this.states.get(callId);
+    const current = this.versions.get(callId) === version;
+    this.versions.set(callId, version);
+    if (held?.status === "reading" || (held !== undefined && current)) return;
     this.set(callId, { status: "reading" });
     this.queue.push(callId);
     this.pump();
@@ -70,7 +80,7 @@ export class CodingWorkbenchToolDetailReader {
   public retry(callId: string): void {
     if (this.states.get(callId)?.status !== "failed") return;
     this.states.delete(callId);
-    this.want(callId);
+    this.want(callId, this.versions.get(callId));
   }
 
   private pump(): void {
@@ -86,18 +96,27 @@ export class CodingWorkbenchToolDetailReader {
   }
 
   private async read(callId: string): Promise<void> {
+    const version = this.versions.get(callId);
     try {
       const { detail } = await getCodingAppSessionToolDetail(
         { runId: this.runId, callId },
         this.controller.signal,
       );
-      if (this.controller.signal.aborted) return;
+      if (this.controller.signal.aborted || this.readAgainWhenMoved(callId, version)) return;
       this.set(callId, detail === null ? { status: "gone" } : { status: "read", detail });
     } catch (error) {
       if (this.controller.signal.aborted) return;
-      this.set(callId, { status: "failed" });
       reportToolDetailFailure(this.runId, error);
+      if (this.readAgainWhenMoved(callId, version)) return;
+      this.set(callId, { status: "failed" });
     }
+  }
+
+  // A read answers for the version of the row it started for; a row that moved since is read again.
+  private readAgainWhenMoved(callId: string, version: string | undefined): boolean {
+    if (this.versions.get(callId) === version) return false;
+    this.queue.push(callId);
+    return true;
   }
 
   private set(callId: string, state: CodingWorkbenchToolDetailState): void {
@@ -107,6 +126,7 @@ export class CodingWorkbenchToolDetailReader {
       if (this.states.size <= TOOL_DETAIL_HELD_CALLS) break;
       if (held.status === "reading") continue;
       this.states.delete(oldest);
+      this.versions.delete(oldest);
     }
     if (!this.controller.signal.aborted) this.onChange(new Map(this.states));
   }

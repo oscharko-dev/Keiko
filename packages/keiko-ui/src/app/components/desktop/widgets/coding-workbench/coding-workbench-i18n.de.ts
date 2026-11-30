@@ -3,10 +3,6 @@ import type { CodingWorkbenchMessageCatalog } from "./coding-workbench-i18n.en";
 
 export const DE_CODING_WORKBENCH_MESSAGES = {
   ...DE_AUTONOMY_MODE_LABELS,
-  "codingWorkbench.progress.working": "Arbeitet",
-  "codingWorkbench.progress.approval": "Wartet auf deine Freigabe",
-  "codingWorkbench.progress.question": "Deine Antwort wird benötigt",
-  "codingWorkbench.progress.paused": "Pausiert",
   "codingWorkbench.progress.review": "Jetzt prüfen",
   "codingWorkbench.progress.answer": "Frage beantworten",
   "codingWorkbench.attach.preparing":
@@ -1397,6 +1393,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Prüfung schlägt weiterhin fehl, und dieser Lauf hat daran nach der Aufforderung durch Keiko nichts geändert. Sie kann schon vor diesem Lauf fehlgeschlagen sein.",
   "codingWorkbench.resourceStatus.unavailable": "Nicht verfügbar",
   "codingWorkbench.announcement.runChecking": "Laufstatus wird geprüft.",
+  "codingWorkbench.announcement.answerNeeded": "Deine Antwort wird benötigt",
   "codingWorkbench.announcement.noActiveRun": "Kein aktiver Coding-Lauf.",
   "codingWorkbench.announcement.recoveryComplete": "Wiederherstellungsbestätigung abgeschlossen.",
   "codingWorkbench.announcement.setupReady": "Authentifizierungseinrichtungsplan bereit.",

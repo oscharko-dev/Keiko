@@ -305,8 +305,6 @@ const NEUTRAL_RUNTIME_ASSURANCE_POSTURES: ReadonlySet<CodingWorkbenchSetupRuntim
   ["pending", "verified"],
 );
 
-/** Joins the run's live changed-file list to a bounded count + truncation flag (AC2) —
- * never a path, a diff or the underlying provider error detail. */
 // A question is a decision the run waits for: a new one brings the stream to its end even when the
 // reader had scrolled up into the history, so it never waits below the fold (#4586 moved this from
 // the long list's own scroller to the one stream that scrolls).
@@ -316,6 +314,8 @@ function useFollowOnQuestion(questionCount: number, followNewest: () => void): v
   }, [questionCount, followNewest]);
 }
 
+/** Joins the run's live changed-file list to a bounded count + truncation flag (AC2) —
+ * never a path, a diff or the underlying provider error detail. */
 function changedFilesSummary(
   changes: ReturnType<typeof useCodingWorkbenchChanges>,
 ): CodingWorkbenchJourneyChangedFilesSummary {
@@ -2395,6 +2395,16 @@ function WorkbenchColumns(
       })}
       failedCommandCount={failedCommandCount(activity.feed)}
       awaitingApproval={editorBridge.pendingReview !== null}
+      questionPending={questions.questions.length > 0}
+      starting={state.mutation.kind === "start" && state.mutation.status === "pending"}
+      action={
+        <CodingWorkbenchProgress
+          state={state.run.value?.state}
+          review={editorBridge.pendingReview !== null}
+          questions={questions.questions.length}
+          starting={state.mutation.kind === "start" && state.mutation.status === "pending"}
+        />
+      }
       answeredWithoutTools={answeredWithoutTools(
         state,
         activity.feed,
@@ -2430,14 +2440,6 @@ function WorkbenchColumns(
               shownRun={timeline.shownRun}
               onFork={runIsActive ? undefined : history.beginFork}
             />
-            <PermissionPrompt
-              // A new request is a new decision: remount so the previous request's focused Approve
-              // (and its review state) can never be reused to decide it.
-              key={pendingPermissionKey(state)}
-              state={state}
-              research={research}
-              onDecision={followAfter(followNewest, onDecision)}
-            />
             <CodingWorkbenchCiReadiness snapshot={state.run.value ?? undefined} />
             <CodingWorkbenchDraftDelivery
               snapshot={state.run.value ?? undefined}
@@ -2466,12 +2468,6 @@ function WorkbenchColumns(
             <CodingWorkbenchCommitResult
               result={state.run.value?.verifiedCommitResult}
               runId={runId}
-            />
-            <ChangesetReviewPanel
-              review={editorBridge.pendingReview}
-              onApprove={followAfter(followNewest, editorBridge.approve)}
-              onDeny={followAfter(followNewest, editorBridge.deny)}
-              onRetry={editorBridge.retry}
             />
             <RecoveryPanel
               state={state}
@@ -2520,12 +2516,29 @@ function WorkbenchColumns(
               }
               pausedForTrust={state.run.value?.pauseReason === "workspace-script-trust"}
             />
+            {/* #4586: a decision sits directly below the row it holds back and above the composer,
+                never at the top of a long stream the person would have to scroll back through. */}
+            <PermissionPrompt
+              // A new request is a new decision: remount so the previous request's focused Approve
+              // (and its review state) can never be reused to decide it.
+              key={pendingPermissionKey(state)}
+              state={state}
+              research={research}
+              onDecision={followAfter(followNewest, onDecision)}
+            />
+            <ChangesetReviewPanel
+              review={editorBridge.pendingReview}
+              onApprove={followAfter(followNewest, editorBridge.approve)}
+              onDeny={followAfter(followNewest, editorBridge.deny)}
+              onRetry={editorBridge.retry}
+            />
             {/* #4586: the run's changes are one card: its file list and the undo of the last
                 turn together, never two summaries one above the other. */}
-            <div className={styles.changeCard}>
+            <div className={styles.cmpChangeCard}>
               <CodingWorkbenchRevertBar
                 revert={revert.revert}
                 busy={state.mutation.status === "pending"}
+                applying={state.mutation.kind === "revert" && state.mutation.status === "pending"}
                 sendRefused={state.mutation.error?.code === "CODING_RUNTIME_INVALID_INTENT"}
                 onRevert={(action): void => void actions.revert(action)}
               />
@@ -2566,12 +2579,6 @@ function WorkbenchColumns(
             composer, instead of a header line far from it and a second "Working" here. */}
         {runStatus}
         <div className={styles.cmpRunActions}>
-          <CodingWorkbenchProgress
-            state={state.run.value?.state}
-            review={editorBridge.pendingReview !== null}
-            questions={questions.questions.length}
-            starting={state.mutation.kind === "start" && state.mutation.status === "pending"}
-          />
           <RuntimeControls
             state={state}
             resumeMode={resumeMode}

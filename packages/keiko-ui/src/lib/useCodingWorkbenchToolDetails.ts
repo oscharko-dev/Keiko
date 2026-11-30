@@ -16,8 +16,8 @@ const NO_DETAILS: CodingWorkbenchToolDetails = new Map();
 
 export interface UseCodingWorkbenchToolDetailsResult {
   readonly details: CodingWorkbenchToolDetails;
-  /** A row whose texts the feed shed is shown: read them. */
-  readonly readToolDetail: (callId: string) => void;
+  /** A row whose texts the feed shed is shown: read them, again once its state (`version`) moved. */
+  readonly readToolDetail: (callId: string, version?: string) => void;
   /** Read a call whose read failed again. */
   readonly retryToolDetail: (callId: string) => void;
 }
@@ -57,8 +57,8 @@ export function useCodingWorkbenchToolDetails(
     [runId],
   );
   const readToolDetail = useCallback(
-    (callId: string): void => {
-      readerFor()?.want(callId);
+    (callId: string, version?: string): void => {
+      readerFor()?.want(callId, version);
     },
     [readerFor],
   );

@@ -247,7 +247,7 @@ const HeldForTrustContext = createContext(false);
 // #4586: the texts of calls whose rows the feed shed, read per call when a row is shown.
 interface ToolDetailsView {
   readonly details: CodingWorkbenchToolDetails;
-  readonly read: (callId: string) => void;
+  readonly read: (callId: string, version?: string) => void;
   readonly retry: (callId: string) => void;
 }
 const NO_TOOL_DETAILS: ToolDetailsView = {
@@ -276,9 +276,10 @@ interface ShownTool {
 function useShownTool(feedTool: CodingSafeActivityTool): ShownTool {
   const { details, read } = useContext(ToolDetailsContext);
   const omitted = feedTool.presentation?.detailOmitted === true;
+  // A call shed while it ran holds other texts once it settled: its state is the read's version.
   useEffect(() => {
-    if (omitted) read(feedTool.callId);
-  }, [omitted, read, feedTool.callId]);
+    if (omitted) read(feedTool.callId, feedTool.state);
+  }, [omitted, read, feedTool.callId, feedTool.state]);
   const state = omitted ? (details.get(feedTool.callId) ?? READING) : undefined;
   return useMemo(
     () => ({
@@ -387,7 +388,6 @@ export function Timeline({
           t={t}
         />
         <QuestionSummary questions={questions} />
-        <FirstStepWait waitKey={awaitedFirstStep(activity.feed, generating)} t={t} />
         <TimelineContent
           items={items}
           timeline={timeline}
@@ -395,6 +395,7 @@ export function Timeline({
           restoreFocusRef={titleRef}
           t={t}
         />
+        <FirstStepWait waitKey={awaitedFirstStep(activity.feed, generating)} t={t} />
       </section>
     </TimelineContexts>
   );
@@ -450,7 +451,8 @@ function awaitedFirstStep(
 }
 
 // A run between the person's request and the model's first step says it waits, and after ten
-// seconds that the model is slow, so a quiet stream never reads as a stuck Workbench.
+// seconds that the model is slow, so a quiet stream never reads as a stuck Workbench. It follows the
+// request it answers, below the rows.
 function FirstStepWait({
   waitKey,
   t,
@@ -1073,9 +1075,11 @@ function offsetInStream(list: HTMLElement, scroller: HTMLElement): number {
  */
 function useStreamOffset(virtual: boolean): {
   readonly offset: number;
+  readonly gap: number;
   readonly listRef: RefCallback<HTMLElement>;
 } {
   const [offset, setOffset] = useState(Number.POSITIVE_INFINITY);
+  const [gap, setGap] = useState(0);
   const [list, setList] = useState<HTMLElement | null>(null);
   const listRef = useCallback((element: HTMLElement | null): void => {
     setList(element);
@@ -1083,12 +1087,15 @@ function useStreamOffset(virtual: boolean): {
   useEffect(() => {
     if (!virtual || list === null) return undefined;
     const scroller = streamScroller(list);
+    // The Workbench always hosts the list in its `role="log"` stream. Outside one there is nothing
+    // to window against, and the list keeps the newest rows a following stream opens at.
     if (scroller === null) return undefined;
     let frame: number | undefined;
     const read = (): void => {
       frame ??= requestAnimationFrame(() => {
         frame = undefined;
         setOffset(offsetInStream(list, scroller));
+        setGap(listGap(list));
       });
     };
     read();
@@ -1100,7 +1107,7 @@ function useStreamOffset(virtual: boolean): {
       window.removeEventListener("resize", read);
     };
   }, [virtual, list]);
-  return { offset, listRef };
+  return { offset, gap, listRef };
 }
 
 // The measured heights of the rows the virtualizer has laid out, by row id. Held in a ref so a
@@ -1129,7 +1136,7 @@ function useTimelineWindow(items: readonly TimelineItem[]): TimelineWindow {
   const { heightsRef, heightsVersion, measureRow, hasMeasured } = useRowHeights();
   const virtual = items.length > VIRTUAL_THRESHOLD;
   const cumulative = useCumulativeOffsets(items, heightsRef, heightsVersion, virtual);
-  const { offset, listRef } = useStreamOffset(virtual);
+  const { offset, gap, listRef } = useStreamOffset(virtual);
   const common = { listRef, measure: virtual, measureRow, hasMeasured };
   if (!virtual) {
     return {
@@ -1152,8 +1159,9 @@ function useTimelineWindow(items: readonly TimelineItem[]): TimelineWindow {
     start,
     visible: items.slice(start, end),
     end,
-    spacerBefore: cumulative[start] ?? 0,
-    spacerAfter: Math.max(0, totalHeight - (cumulative[end] ?? totalHeight)),
+    // Each offset holds the gap after its rows; a spacer is followed by a gap of its own.
+    spacerBefore: Math.max(0, (cumulative[start] ?? 0) - gap),
+    spacerAfter: Math.max(0, totalHeight - (cumulative[end] ?? totalHeight) - gap),
   };
 }
 
@@ -1350,7 +1358,8 @@ function useRowMeasurement(
     const node = ref.current;
     if (!enabled || node === null || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      if (node.offsetHeight > 0) measureRow(id, node.offsetHeight);
+      const slot = rowSlot(node);
+      if (slot > 0) measureRow(id, slot);
     });
     observer.observe(node);
     return (): void => observer.disconnect();
@@ -1364,10 +1373,25 @@ function useRowMeasurement(
     if (!enabled || hasMeasured(id)) return;
     const node = ref.current;
     if (node === null) return;
-    const height = node.offsetHeight;
-    if (height > 0) measureRow(id, height);
+    const slot = rowSlot(node);
+    if (slot > 0) measureRow(id, slot);
   });
   return ref;
+}
+
+// The space a row takes in the list: its exact box and the gap that follows it. Measured as a
+// rounded box without the gap, every window shift moved the rows on screen by what it hid or showed;
+// the browser's scroll anchoring answered with a scroll that shifted the window back, each frame.
+function rowSlot(node: HTMLElement): number {
+  const box = node.getBoundingClientRect().height;
+  const height = box > 0 ? box : node.offsetHeight;
+  return height > 0 ? height + listGap(node.parentElement) : 0;
+}
+
+function listGap(list: Element | null): number {
+  if (list === null) return 0;
+  const gap = Number.parseFloat(getComputedStyle(list).rowGap);
+  return Number.isFinite(gap) ? gap : 0;
 }
 
 // Memoized so a height measurement (which re-renders the list) leaves every row whose item,
@@ -1988,13 +2012,13 @@ function CommandRow({
   return (
     <ToolRowItem rowRef={rowRef} position={position} total={total} state={shownState}>
       <details
-        className={styles.cmdCard}
+        className={styles.cmpCmdCard}
         data-tool-state={shownState}
         {...(origin === undefined ? {} : { "data-failure-origin": origin })}
         open={opens}
       >
         <summary
-          className={styles.cmdSummary}
+          className={styles.cmpCmdSummary}
           data-timeline-row=""
           onKeyDown={moveRowFocus}
           onClick={(event) => reportCodingWorkbenchSummaryActivated("tool", event)}
@@ -2022,11 +2046,11 @@ function CommandLine({
   const command = tool.presentation?.command;
   if (command === undefined) {
     return (
-      <span className={styles.cmdLine} title={tool.tool}>
-        <span className={styles.cmdPrompt} aria-hidden="true">
+      <span className={styles.cmpCmdLine} title={tool.tool}>
+        <span className={styles.cmpCmdPrompt} aria-hidden="true">
           $
         </span>
-        <span className={styles.cmdPending} data-tool-title="">
+        <span className={styles.cmpCmdPending} data-tool-title="">
           {detail?.status === "reading"
             ? t("codingWorkbench.activity.commandRow.loading")
             : t("codingWorkbench.timeline.tool.shell")}
@@ -2035,11 +2059,11 @@ function CommandLine({
     );
   }
   return (
-    <span className={styles.cmdLine}>
-      <span className={styles.cmdPrompt} aria-hidden="true">
+    <span className={styles.cmpCmdLine}>
+      <span className={styles.cmpCmdPrompt} aria-hidden="true">
         $
       </span>{" "}
-      <code className={styles.cmdText} translate="no">
+      <code className={styles.cmpCmdText} translate="no">
         {command.truncated ? `${command.text}…` : command.text}
       </code>
     </span>
@@ -2057,7 +2081,7 @@ interface CommandFactsProps {
 // it printed.
 function CommandMeta(props: CommandFactsProps): ReactNode {
   return (
-    <span className={styles.cmdMeta}>
+    <span className={styles.cmpCmdMeta}>
       <CommandOutcomeFacts {...props} />
       <CommandRunFacts {...props} />
     </span>
@@ -2078,7 +2102,7 @@ function CommandOutcomeFacts({ tool, state, origin, t }: CommandFactsProps): Rea
         <ToolFailureLabel tool={tool} origin={failedOrigin} t={t} />
       )}
       {exitCode === undefined || exitCode === 0 ? null : (
-        <span className={styles.cmdExit} data-exit="non-zero">
+        <span className={styles.cmpCmdExit} data-exit="non-zero">
           {t("codingWorkbench.activity.commandRow.exit", { code: exitCode })}
         </span>
       )}
@@ -2111,7 +2135,7 @@ function CommandRunFacts({ tool, state, t }: CommandFactsProps): ReactNode {
   return (
     <>
       {lineCount === undefined ? null : (
-        <span className={styles.cmdFact}>
+        <span className={styles.cmpCmdFact}>
           {lineCount === 1
             ? t("codingWorkbench.activity.commandRow.lines.one")
             : t("codingWorkbench.activity.commandRow.lines", { count: lineCount })}
@@ -2138,17 +2162,32 @@ function CommandBody({
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   return (
-    <div className={styles.cmdBody}>
+    <div className={styles.cmpCmdBody}>
       <CommandWhy tool={tool} origin={origin} state={state} t={t} />
       <CommandDetailStatus tool={tool} detail={detail} t={t} />
       {detail === undefined || detail.status === "read" ? (
         <>
           <CommandError text={tool.presentation?.errorText} t={t} />
-          {state === "pending" ? null : <CommandOutput tool={tool} t={t} />}
+          {reportsOutput(tool, state) ? <CommandOutput tool={tool} t={t} /> : null}
         </>
       ) : null}
     </div>
   );
+}
+
+// A command that has not run, or never will, has no output to report, and neither has one still
+// running that printed nothing yet: "No output" there would read as a command that ran and printed
+// nothing.
+const UNRUN_COMMAND_STATES: ReadonlySet<ShownToolState> = new Set([
+  "pending",
+  "waiting-for-approval",
+  "waiting-for-trust",
+  "denied",
+]);
+
+function reportsOutput(tool: CodingSafeActivityTool, state: ShownToolState): boolean {
+  if (UNRUN_COMMAND_STATES.has(state)) return false;
+  return state !== "running" || tool.presentation?.output !== undefined;
 }
 
 // Why it ended as it did, where the output cannot say it, and how often the same command failed.
@@ -2191,7 +2230,7 @@ function CommandDetailStatus({
       {t("codingWorkbench.activity.commandRow.readFailed")}{" "}
       <button
         type="button"
-        className={styles.cmdRetry}
+        className={styles.cmpCmdRetry}
         onClick={() => {
           retry(tool.callId);
         }}

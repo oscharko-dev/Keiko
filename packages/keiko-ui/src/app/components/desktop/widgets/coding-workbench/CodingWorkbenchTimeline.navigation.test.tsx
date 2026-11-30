@@ -212,6 +212,16 @@ describe("the wait for the model's first step", () => {
     expect(screen.queryByText(/first step|slow to answer/u)).toBeNull();
   });
 
+  it("#4586: follows the request it answers, never above it", () => {
+    render(<TimelineOf feed={feedOf([], [userMessage("msg-1")])} active />);
+    const wait = screen.getByRole("status");
+    const request = document.querySelector<HTMLElement>('[data-timeline-kind="message"]');
+    expect(request).not.toBeNull();
+    expect((request?.compareDocumentPosition(wait) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
   it("is not shown for a run that no longer generates", () => {
     render(<TimelineOf feed={feedOf([], [userMessage("msg-1")])} />);
     expect(screen.queryByText("Waiting for the model's first step…")).toBeNull();

@@ -36,10 +36,6 @@ function progressDecisionId(status: CodingProgressState, review: boolean): strin
   return status === "question" ? "coding-workbench-questions-title" : "permission-title";
 }
 
-function progressMark(status: CodingProgressState): string {
-  return status === "approval" || status === "question" ? "!" : "";
-}
-
 export function CodingWorkbenchProgress({
   state,
   review,
@@ -54,33 +50,24 @@ export function CodingWorkbenchProgress({
   const t = useCodingWorkbenchTranslate();
   const status = codingProgressState(starting ? "starting" : state, review, questions);
   const decisionId = progressDecisionId(status, review);
-  const mark = progressMark(status);
   useEffect(() => {
     reportCodingWorkbenchInteraction({ interaction: "progress-state", progressState: status });
   }, [status]);
-  // #4586: a working run is shown once, by the run status line's indicator above the composer.
-  if (status === "ready" || status === "working") return null;
+  // #4586: the run status line above states the run's state, the decision included, and carries
+  // the one working indicator; this adds only the way to an open decision further up the stream.
+  if (status !== "approval" && status !== "question") return null;
   return (
-    <div className={styles.cmpBar} data-status={status}>
-      <span className={styles.cmpIndicator} aria-hidden="true">
-        {mark}
-      </span>
-      <div className={styles.cmpCopy} role="status" aria-live="polite" aria-atomic="true">
-        <strong>{t(`codingWorkbench.progress.${status}`)}</strong>
-      </div>
-      {status === "approval" || status === "question" ? (
-        <button
-          type="button"
-          className={styles.cmpAction}
-          onClick={() => focusDecision(decisionId)}
-        >
-          {t(
-            status === "question"
-              ? "codingWorkbench.progress.answer"
-              : "codingWorkbench.progress.review",
-          )}
-        </button>
-      ) : null}
-    </div>
+    <button
+      type="button"
+      className={styles.cmpAction}
+      data-status={status}
+      onClick={() => focusDecision(decisionId)}
+    >
+      {t(
+        status === "question"
+          ? "codingWorkbench.progress.answer"
+          : "codingWorkbench.progress.review",
+      )}
+    </button>
   );
 }

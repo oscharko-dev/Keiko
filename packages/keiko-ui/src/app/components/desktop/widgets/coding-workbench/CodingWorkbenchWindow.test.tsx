@@ -3962,6 +3962,16 @@ describe("CodingWorkbenchWindow", () => {
     expect(await axe(document.body)).toHaveNoViolations();
   });
 
+  it("#4586: puts the pending decision below the conversation it holds back", () => {
+    renderWorkbench(editApprovalState());
+
+    const decision = screen.getByRole("region", { name: "File edit" });
+    const conversation = screen.getByRole("region", { name: "Activity" });
+    expect(conversation.compareDocumentPosition(decision) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
   it("U-28: shows no scope line when the request is the listed files themselves", () => {
     approvalReviewHookMock.mockReturnValue({
       status: "ready",

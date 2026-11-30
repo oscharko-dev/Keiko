@@ -43,6 +43,11 @@
   animation: run-status-spin 0.9s linear infinite;
 }
 
+/* A run held for the person's decision marks its dot in the attention colour. */
+.cmpRunStatus[data-attention="true"] .cmpRunStatusIndicator {
+  background: var(--warn);
+}
+
 @keyframes run-status-spin {
   to {
     transform: rotate(360deg);

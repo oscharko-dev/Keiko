@@ -62,6 +62,65 @@ describe("CodingWorkbenchToolDetailReader (#4586)", () => {
     expect(detailRequest).toHaveBeenCalledWith({ runId: RUN, callId: "call-1" }, expect.anything());
   });
 
+  // Audit of #4586: a call shed while it ran was read and held with only its command; shed again
+  // once it settled, its output was never read, and a call once gone stayed gone for good.
+  it("reads a call again once its row's state moved, whether it was read or gone", async () => {
+    detailRequest.mockResolvedValueOnce({ schemaVersion: "1", detail: null });
+    reader.want("call-1", "running");
+    await settled();
+    expect(latest.get("call-1")).toEqual({ status: "gone" });
+    detailRequest.mockResolvedValueOnce({ schemaVersion: "1", detail: detail("call-1") });
+    reader.want("call-1", "succeeded");
+    await settled();
+    expect(latest.get("call-1")).toEqual({ status: "read", detail: detail("call-1") });
+    reader.want("call-1", "succeeded");
+    expect(detailRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads a call again when its row moved while the first read was in flight", async () => {
+    let answer: (value: Awaited<ReturnType<typeof getCodingAppSessionToolDetail>>) => void = () =>
+      undefined;
+    detailRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    reader.want("call-1", "running");
+    reader.want("call-1", "succeeded");
+    detailRequest.mockResolvedValueOnce({ schemaVersion: "1", detail: detail("call-1") });
+    answer({ schemaVersion: "1", detail: null });
+    await settled();
+    await settled();
+    expect(detailRequest).toHaveBeenCalledTimes(2);
+    expect(latest.get("call-1")).toEqual({ status: "read", detail: detail("call-1") });
+  });
+
+  // Audit of #4586: a read that broke for a version the row had already left marked the newer row
+  // as failed, and a failed row waited for a retry its next version should not need.
+  it("reads a call again when a broken read answered for an older version, or its row moved", async () => {
+    let fail: (reason: Error) => void = () => undefined;
+    detailRequest.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+    );
+    reader.want("call-1", "running");
+    reader.want("call-1", "succeeded");
+    detailRequest.mockRejectedValueOnce(new Error("network private-case"));
+    fail(new Error("network private-case"));
+    await settled();
+    await settled();
+    expect(detailRequest).toHaveBeenCalledTimes(2);
+    expect(latest.get("call-1")).toEqual({ status: "failed" });
+    detailRequest.mockResolvedValueOnce({ schemaVersion: "1", detail: detail("call-1") });
+    reader.want("call-1", "failed");
+    await settled();
+    expect(latest.get("call-1")).toEqual({ status: "read", detail: detail("call-1") });
+    expect(reports.join("")).not.toContain("call-1");
+  });
+
   it("marks a call the server no longer holds as gone, without a diagnostic", async () => {
     detailRequest.mockResolvedValue({ schemaVersion: "1", detail: null });
     reader.want("call-gone");
