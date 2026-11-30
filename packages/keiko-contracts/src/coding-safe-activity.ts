@@ -269,11 +269,6 @@ export const CODING_SAFE_ACTIVITY_TOOL_OUTPUT_TAIL_LINES = 20;
 export const CODING_SAFE_ACTIVITY_MAX_TOOL_OUTPUT_PART_CHARS = 2_000;
 
 /**
- * Canonical server facts only. Live authenticated presentation. Paths and byte counts never enter
- * Activity Log evidence; the closed `verificationOutcome` and `gitOutcome` alone are also recorded, body-free, on
- * `coding-runtime.tool-result-rendered`.
- */
-/**
  * The texts of one tool call that the live feed may shed under byte pressure (`detailOmitted`) and
  * the per-call detail read returns. Untrusted content with the credential floor applied; rendered
  * as text only and never part of the Activity Log or any evidence.
@@ -297,6 +292,11 @@ export interface CodingSafeActivityToolDetailTexts {
   readonly taskPrompt?: CodingSafeActivityToolText;
 }
 
+/**
+ * Canonical server facts only. Live authenticated presentation. Paths and byte counts never enter
+ * Activity Log evidence; the closed `verificationOutcome` and `gitOutcome` alone are also recorded, body-free, on
+ * `coding-runtime.tool-result-rendered`.
+ */
 export interface CodingSafeActivityToolPresentation extends CodingSafeActivityToolDetailTexts {
   /** The workspace-contained file a completed governed read actually returned. */
   readonly relativePath?: string;

@@ -759,7 +759,10 @@ are never logged: they carry model text.
 
 Every tool call carries what the model sent and what came back (#4586): a shell's command line, any
 other tool's arguments as indented JSON (`input`, up to 4,000 characters), its result as first and
-last lines (a file change's diff, any other call's returned content) and its error message. A
+last lines (a file change's diff, any other call's returned content) and its error message. These
+texts pass the credential floor, which masks recognised credential forms (such as private-key blocks,
+bearer tokens and provider key formats) and the deployment's own secret values; an arbitrary value under a JSON key such as `"password"` is not a recognised form and is
+shown as the model wrote it, as it is in a shell command. A
 settled call's command, arguments, output, error message and subagent prompt are kept the same way when the
 bounded feed sheds them from the row (`detailOmitted`, #4586): the projection holds the shed texts
 per call under a bound of 8 Mi characters per run, oldest call first, and releases them when the row
