@@ -757,6 +757,21 @@ of the run's retention bound, so a long chain of thought never pushes an answer 
 update's append-only `textDeltas` (at most 32 Ki characters each; a larger growth is read as pages)
 are never logged: they carry model text.
 
+A settled call's command, output, error message and subagent prompt are kept the same way when the
+bounded feed sheds them from the row (`detailOmitted`, #4586): the projection holds the shed texts
+per call under a bound of 8 Mi characters per run, oldest call first, and releases them when the row
+leaves the feed. The Workbench reads them back per call through the authenticated app-session
+channel, at most four reads at a time, and shows every command verbatim with its output.
+`coding-app-session.tool-detail.read` writes one line per read under the run's id:
+`outcome=served` with whether the detail carried a command, output, error text or task prompt
+(`hasCommand`, `hasOutput`, `hasErrorText`, `hasTaskPrompt`), its size as `detailChars` and the call
+only as `callIdSha256`. A refused read (`outcome=unavailable`: no such run, call or session, a call
+whose detail is no longer held, or an id that is not a safe identifier) is written at its 1st, 2nd,
+4th, 8th … occurrence with that running `occurrenceCount`. The texts are secret-redacted before they
+are served and never logged. The browser reports a failed read under the run's correlation
+(`errorKind=unavailable`) and offers a retry on the row; a call the server no longer holds reads
+"details no longer available".
+
 A tool update the projection refuses (`event=dropped reason=projection-rejected
 rejection=tool-transition-refused`) names the transition it refused: `refusedFromState` (the call's
 state in the feed, `absent` when the call is not listed), `refusedToState` (the state the update
