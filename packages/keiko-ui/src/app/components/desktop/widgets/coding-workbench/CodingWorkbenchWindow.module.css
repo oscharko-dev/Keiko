@@ -434,11 +434,6 @@
   overflow: clip;
 }
 
-.cmpSessionContent > :first-child {
-  min-height: 0;
-  overflow-y: auto;
-}
-
 .sessionStream {
   display: flex;
   width: 100%;

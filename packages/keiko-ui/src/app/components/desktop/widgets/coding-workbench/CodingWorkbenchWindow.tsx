@@ -2576,9 +2576,6 @@ function WorkbenchColumns(
         <TaskBranchMovedNotice move={taskBranchMove} />
         <DeploymentCeilingNotice state={state} />
         <EditorBridgeUnavailableNotice visible={editorBridge.bridgeUnavailable} />
-        {/* #4586: the run's one status line sits where the person reads and types, above the
-            composer, instead of a header line far from it and a second "Working" here. */}
-        {runStatus}
         <div className={styles.cmpRunActions}>
           <RuntimeControls
             state={state}
@@ -2605,6 +2602,11 @@ function WorkbenchColumns(
         />
         {/* The repository, location and branch the next task runs on head the composer. */}
         {repositorySelector}
+        {/* #4586: the run's one status line sits where the person reads and types, directly above
+            the composer, instead of a header line far from it and a second "Working" here. Below
+            the repository control, its growth (readiness, a wrapped announcement) never moves that
+            control while a gesture on it is under way, also when a small window overflows the dock. */}
+        {runStatus}
         {taskComposer}
       </div>
     </div>
