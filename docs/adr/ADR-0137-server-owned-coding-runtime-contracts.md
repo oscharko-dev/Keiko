@@ -975,6 +975,16 @@ the text it holds before it appends one. A redaction of the deployment's secrets
 update larger than it was first drops its deltas and then the changed rows' texts (`detailOmitted`),
 measured in UTF-8 bytes, so the channel never refuses a whole update over it. A restored answer above the memory bound names the bound and is marked cut.
 
+A tool row's command, output, error text and task prompt are never lost to the feed's byte budget
+(#4586). When the budget sheds them from a row (`detailOmitted`), the projection holds those texts
+beside the feed, per call, under a per-run memory bound of 8 Mi UTF-16 code units (the oldest held
+detail goes first), releases them with the row and rolls them back with the projection. A newer
+update for the call keeps the texts it does not carry. The Workbench reads a shed call's texts
+lazily, at most four at a time and again once the row's state moved, through the authenticated
+app-session channel, `GET /api/coding-workbench/app-session/channel/tool-detail`. That read applies
+the same secret redaction as the feed and fails closed to a detail-free reply for an unpaired
+session, an unknown run or call, or a run or call id that is not a safe identifier.
+
 A tool row says what happened and who caused it. The OpenCode history projection carries, beside a
 call's closed state, a shell call's command (1 000 characters), the first 5 and last 20 lines of
 what the call printed with the lines between counted (each part 2 000 characters), the error message

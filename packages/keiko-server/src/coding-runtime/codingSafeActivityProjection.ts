@@ -1779,7 +1779,11 @@ function applyTool(
     const presentation = withFailureCount(
       entry.toolFailures,
       { callId: signal.callId, tool: existing.tool },
-      settledPresentation(signal.state, existing.presentation, signal.presentation),
+      settledPresentation(
+        signal.state,
+        withHeldDetail(entry, existing, signal.presentation),
+        signal.presentation,
+      ),
     );
     // A row that carries its texts again needs no held copy of them.
     if (presentation?.detailOmitted !== true) releaseToolDetail(entry.toolDetails, signal.callId);
@@ -1869,6 +1873,25 @@ function insertTool(
     ...(presentation === undefined ? {} : { presentation }),
   });
   return saturated ? "capacity-dropped" : "accepted";
+}
+
+/**
+ * A shed row's held texts under a newer signal that brings texts of its own (#4586): a settle that
+ * carries only the output keeps the command the call ran, instead of a row whose omission the new
+ * texts end and whose held command is then released unread. A signal without texts leaves the row
+ * shed and its texts held.
+ */
+function withHeldDetail(
+  entry: ProjectionEntry,
+  existing: CodingSafeActivityTool,
+  newer: CodingSafeActivityToolPresentation | undefined,
+): CodingSafeActivityToolPresentation | undefined {
+  const earlier = existing.presentation;
+  if (earlier?.detailOmitted !== true || keepsOmission(true, newer)) return earlier;
+  const held = heldToolDetail(entry.toolDetails, existing.callId);
+  if (held === undefined) return earlier;
+  const { detailOmitted: _shed, ...facts } = earlier;
+  return { ...facts, ...held };
 }
 
 /**

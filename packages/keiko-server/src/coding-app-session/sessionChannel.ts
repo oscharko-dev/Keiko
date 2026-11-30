@@ -618,17 +618,13 @@ function rotateSession(
   };
 }
 
-export function createCodingAppSessionChannel(
-  deps: CodingAppSessionChannelDeps,
-): CodingAppSessionChannel {
-  const { registry, pairingPort, contentSource, diagnostics } = deps;
-  const admission = makeLiveSubscriptionAdmission();
+// The channel's reads, each for a verified session only: an unverified cookie gets that read's
+// content-free reply.
+function verifiedReads(
+  registry: CodingAppSessionChannelDeps["registry"],
+  contentSource: CodingAppSessionChannelDeps["contentSource"],
+): Pick<CodingAppSessionChannel, "snapshot" | "answerPage" | "toolDetail"> {
   return {
-    browserApproval: deps.browserApproval,
-    pair: (attestation: unknown, presentedProof?: string): CodingAppSessionPairResult =>
-      pairSession(registry, pairingPort, attestation, presentedProof),
-    ensureLocalSession: (cookieToken, observation): CodingAppSessionEnsureResult =>
-      ensureLocalSession(registry, cookieToken, observation),
     snapshot: (cookieToken, observation): CodingAppSessionChannelSnapshot => {
       const session = registry.verify(cookieToken, observation);
       if (session === undefined) return contentFreeCodingAppSessionChannelSnapshot();
@@ -644,6 +640,21 @@ export function createCodingAppSessionChannel(
       if (session === undefined) return contentFreeCodingAppSessionToolDetailResponse();
       return projectToolDetail(contentSource, request);
     },
+  };
+}
+
+export function createCodingAppSessionChannel(
+  deps: CodingAppSessionChannelDeps,
+): CodingAppSessionChannel {
+  const { registry, pairingPort, contentSource, diagnostics } = deps;
+  const admission = makeLiveSubscriptionAdmission();
+  return {
+    browserApproval: deps.browserApproval,
+    pair: (attestation: unknown, presentedProof?: string): CodingAppSessionPairResult =>
+      pairSession(registry, pairingPort, attestation, presentedProof),
+    ensureLocalSession: (cookieToken, observation): CodingAppSessionEnsureResult =>
+      ensureLocalSession(registry, cookieToken, observation),
+    ...verifiedReads(registry, contentSource),
     rotate: (cookieToken, correlationId = UNKNOWN_CORRELATION_ID): CodingAppSessionRotateResult =>
       rotateSession(registry, cookieToken, correlationId),
     signOut: (cookieToken, observation): boolean => {

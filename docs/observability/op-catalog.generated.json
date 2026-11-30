@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "fae983ae492b8bace1f0aa0bed35c23ec81a085dbfb3bfc5cbe76cd4aa698803",
+    "catalogDigest": "0c93b89fc5e5735a278092ef7df2b804cdf85657a9a402a7c340d6e912cdf3bc",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -9709,7 +9709,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:417",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:1001"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:1010"
         ]
       },
       {
@@ -9778,7 +9778,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:436",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:1021"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:1030"
         ]
       },
       {
@@ -9850,8 +9850,8 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:141",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:817",
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:827"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:830",
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:840"
         ]
       },
       {
@@ -130325,14 +130325,14 @@
     {
       "op": "coding-runtime.safe-activity",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:2771",
+      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:2794",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.safe-activity",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:2789",
+      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:2812",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

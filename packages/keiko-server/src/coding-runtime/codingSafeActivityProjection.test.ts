@@ -3128,6 +3128,30 @@ describe("failed tool rows", () => {
     expect(projection.toolDetail(RUN_ID, "call_plain")).toBeNull();
   });
 
+  // #4586 audit: a running call shed under pressure held its command; the settle that then brought
+  // only the output ended the omission and released the held command unread.
+  it("keeps a shed running call's command when its settle brings only the output", () => {
+    const projection = assistantTurn({ limits: { maxTurnBytes: 2_200, maxTotalBytes: 4_096 } });
+    const running = (callId: string): CodingSafeActivitySignal =>
+      shellCall(callId, "running", {
+        command: { text: `${callId} ${"c".repeat(800)}`, truncated: false },
+      });
+    projection.ingest(RUN_ID, running("call_1"));
+    projection.ingest(RUN_ID, running("call_2"));
+    projection.ingest(RUN_ID, running("call_3"));
+    expect(toolOf(projection, "call_1").presentation).toMatchObject({ detailOmitted: true });
+    projection.ingest(
+      RUN_ID,
+      shellCall("call_1", "succeeded", {
+        exitCode: 0,
+        output: { head: "done", tail: "", lineCount: 1, hiddenLineCount: 0, truncated: false },
+      }),
+    );
+    const detail = projection.toolDetail(RUN_ID, "call_1");
+    expect(detail?.command?.text).toBe(`call_1 ${"c".repeat(800)}`);
+    expect(detail?.output?.head).toBe("done");
+  });
+
   it("releases a shed call's held detail when its row leaves the feed", () => {
     const projection = assistantTurn({
       limits: { maxToolsPerTurn: 3, maxTurnBytes: 2_200, maxTotalBytes: 4_096 },

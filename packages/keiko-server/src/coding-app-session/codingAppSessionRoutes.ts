@@ -803,6 +803,19 @@ export function handleCodingAppSessionToolDetail(
 
 const unavailableToolDetailReads = new WeakMap<UiHandlerDeps, { count: number }>();
 
+// The served texts' size in UTF-16 code units, the unit the projection's retention bound counts.
+function servedDetailChars(
+  detail: NonNullable<CodingAppSessionToolDetailResponse["detail"]>,
+): number {
+  const { command, output, errorText, taskPrompt } = detail;
+  return (
+    (command?.text.length ?? 0) +
+    (output === undefined ? 0 : output.head.length + output.tail.length) +
+    (errorText?.text.length ?? 0) +
+    (taskPrompt?.text.length ?? 0)
+  );
+}
+
 function writeToolDetailLine(
   deps: UiHandlerDeps,
   detail: CodingAppSessionToolDetailResponse["detail"],
@@ -833,11 +846,7 @@ function writeToolDetailLine(
         hasOutput: output !== undefined,
         hasErrorText: errorText !== undefined,
         hasTaskPrompt: taskPrompt !== undefined,
-        detailChars:
-          (command?.text.length ?? 0) +
-          (output === undefined ? 0 : output.head.length + output.tail.length) +
-          (errorText?.text.length ?? 0) +
-          (taskPrompt?.text.length ?? 0),
+        detailChars: servedDetailChars(detail),
         callIdSha256: createHash("sha256").update(detail.callId).digest("hex"),
       },
     ),
