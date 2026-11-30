@@ -72,6 +72,7 @@ import type { CodingAppSessionChannel } from "./coding-app-session/sessionChanne
 import {
   contentFreeCodingAppSessionAnswerResponse,
   contentFreeCodingAppSessionChannelSnapshot,
+  contentFreeCodingAppSessionToolDetailResponse,
 } from "./coding-app-session/channelContract.js";
 import { editorAgentAuthorityRegistry } from "./editor/agentAuthorityRegistry.js";
 import { reserveAgentRunBudget } from "./agent-run-governance.js";
@@ -183,6 +184,7 @@ function testAppSessionChannel(paired: boolean): CodingAppSessionChannel {
       paired ? { status: "active", maxAgeSeconds: 3600 } : { status: "unavailable" },
     snapshot: () => contentFreeCodingAppSessionChannelSnapshot(),
     answerPage: () => contentFreeCodingAppSessionAnswerResponse(),
+    toolDetail: () => contentFreeCodingAppSessionToolDetailResponse(),
     rotate: () => ({ rotated: false }),
     signOut: () => false,
     sessionCount: () => (paired ? 1 : 0),
