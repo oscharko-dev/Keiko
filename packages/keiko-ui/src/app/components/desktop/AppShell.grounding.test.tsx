@@ -124,7 +124,6 @@ const mocks = vi.hoisted(() => ({
   gatewaySetupDialogModuleLoaded: vi.fn(),
   leftRailModuleLoaded: vi.fn(),
   newWindowDialogModuleLoaded: vi.fn(),
-  paletteModuleLoaded: vi.fn(),
   updateStartupNoticeModuleLoaded: vi.fn(),
   useKeyboardShortcuts: vi.fn(),
   pushUndo: vi.fn(),
@@ -398,11 +397,6 @@ vi.mock("./modals/NewWindowDialog", () => {
   };
 });
 
-vi.mock("./modals/Palette", (): { readonly Palette: () => ReactNode } => {
-  mocks.paletteModuleLoaded();
-  return { Palette: (): ReactNode => <div role="dialog" aria-label="Palette" /> };
-});
-
 // This suite owns grounding mutation diagnostics; the browser notice has its own lifecycle suite.
 vi.mock("./browser/BrowserApprovalNotice", () => ({
   BrowserApprovalNotice: (): ReactNode => null,
@@ -434,7 +428,6 @@ const gatewaySetupLoadsAtShellImport = mocks.gatewaySetupDialogModuleLoaded.mock
 // not evaluate any of them; a static import would run the mock factory here and make this non-zero.
 const gestureOnlyShellModuleLoadsAtImport = {
   newWindowDialog: mocks.newWindowDialogModuleLoaded.mock.calls.length,
-  palette: mocks.paletteModuleLoaded.mock.calls.length,
   updateStartupNotice: mocks.updateStartupNoticeModuleLoaded.mock.calls.length,
 };
 const leftRailModuleLoadsAtImport = mocks.leftRailModuleLoaded.mock.calls.length;
@@ -562,13 +555,13 @@ function workspaceApi(patch: Partial<WorkspaceApi> = {}): WorkspaceApi {
     linkedConnectorCapsuleIds: vi.fn(() => []),
     linkedConnectorCapsuleSetIds: vi.fn(() => []),
     linkedFigmaSnapshotRunIds: vi.fn(() => []),
-    zoomTo: vi.fn(),
-    fitView: vi.fn(),
-    resetView: vi.fn(),
     panBy: vi.fn(),
     rect: vi.fn(() => null),
     toggleLayoutLock: vi.fn(),
     currentView: vi.fn(() => ({ x: 0, y: 0, zoom: 1 })),
+    zoomTo: vi.fn(),
+    fitView: vi.fn(),
+    resetView: vi.fn(),
     ...patch,
   };
 }
@@ -1217,21 +1210,19 @@ describe("AppShell grounding connections", () => {
 
   // Issue #1207 (ADR-0042 D3.6) — the static-export first-load gzip ceiling is enforced by
   // `npm run check:editor-bundle-size -- --require-static-export`, which needs a real production
-  // build. This is the cheap unit-level guard for the same contract: the new-window dialog, the
-  // window-launcher palette and the startup update notice are gesture-only surfaces, so neither
+  // build. This is the cheap unit-level guard for the same contract: the new-window dialog and
+  // the startup update notice are gesture-only surfaces, so neither
   // importing AppShell nor an ordinary startup render may evaluate their modules. Restoring a
   // static import for any of them makes its factory run at import time and fails this test.
   it("does not load the gesture-only shell surfaces during ordinary shell startup", async () => {
     expect(gestureOnlyShellModuleLoadsAtImport).toStrictEqual({
       newWindowDialog: 0,
-      palette: 0,
       updateStartupNotice: 0,
     });
 
     await renderMounted();
 
     expect(mocks.newWindowDialogModuleLoaded).not.toHaveBeenCalled();
-    expect(mocks.paletteModuleLoaded).not.toHaveBeenCalled();
     expect(mocks.updateStartupNoticeModuleLoaded).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog", { name: "New window" })).toBeNull();
   });

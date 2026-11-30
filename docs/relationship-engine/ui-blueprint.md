@@ -173,7 +173,7 @@ The workspace already exposes a zoom level via the `View { zoom }` camera record
 | `0.5 ≤ zoom < 1.0` | **Standard.** Bundling on, individual edges render up to the density-mode cap. Animated badges visible.                                                                                                                                         |
 | `zoom ≥ 1.0`       | **Detailed.** No bundling; every edge renders individually. Density-mode cap still applies.                                                                                                                                                     |
 
-The thresholds correspond to the existing `.ws-zoom` chrome at `globals.css:696` and are read directly from `View.zoom`. **No additional zoom state is introduced.**
+The thresholds correspond to the workspace zoom control in the header (`Header.tsx`, `WorkspaceZoomTools`) and are read directly from `View.zoom`. **No additional zoom state is introduced.**
 
 ## Bounded rendering
 

@@ -3032,7 +3032,6 @@
     "keiko-ui/app/components/desktop/modals/GatewayConfigUpload",
     "keiko-ui/app/components/desktop/modals/GatewaySetupDialog",
     "keiko-ui/app/components/desktop/modals/NewWindowDialog",
-    "keiko-ui/app/components/desktop/modals/Palette",
     "keiko-ui/app/components/desktop/modals/PermControl",
     "keiko-ui/app/components/desktop/modals/RelationshipCreateDialog",
     "keiko-ui/app/components/desktop/modals/gatewayConfigParsing",

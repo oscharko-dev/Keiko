@@ -46,130 +46,55 @@ async function seedFilesWindow(
   );
 }
 
-async function expectControlOwnsHitPoint(page: Page, name: string): Promise<void> {
-  const control = page.getByRole("button", { name, exact: true });
-  await expect(control).toBeVisible();
-  const hit = await control.evaluate((element) => {
-    const box = element.getBoundingClientRect();
-    const x = box.x + box.width / 2;
-    const y = box.y + box.height / 2;
-    const top = document.elementFromPoint(x, y);
-    return {
-      owned: top !== null && element.contains(top),
-      windowIntercepts: top?.closest(".window") !== null,
-      windowUnderControl: document
-        .elementsFromPoint(x, y)
-        .some((candidate) => candidate.closest(".window") !== null),
-    };
-  });
-  // The control sits inside its bordered workspace frame, not on or across the frame's edge.
-  const insideWorkspaceFrame = await control.evaluate((element) => {
-    const box = element.getBoundingClientRect();
-    const frame = element.closest("fieldset")?.parentElement;
-    if (frame == null || getComputedStyle(frame).borderTopWidth === "0px") return false;
-    const bounds = frame.getBoundingClientRect();
-    return (
-      box.left > bounds.left &&
-      box.right < bounds.right &&
-      box.top > bounds.top &&
-      box.bottom < bounds.bottom
-    );
-  });
-  expect({ ...hit, insideWorkspaceFrame }, name).toEqual({
-    owned: true,
-    insideWorkspaceFrame: true,
-    windowIntercepts: false,
-    windowUnderControl: false,
-  });
-}
-
 for (const viewport of [
   { width: 1280, height: 430 },
   { width: 390, height: 860 },
 ]) {
-  test(`workspace controls @smoke — controls and window actions never cover each other at ${String(viewport.width)}px (#4416)`, async ({
+  test(`workspace canvas @smoke — the canvas fills its frame and window actions stay reachable at ${String(viewport.width)}px`, async ({
     page,
   }) => {
     await page.setViewportSize(viewport);
-    await page.emulateMedia({ reducedMotion: "no-preference" });
     await seedFilesWindow(page, { x: 0, y: 0, w: 2000, h: 1600 });
     await page.goto("/");
     const frame = page.locator('[data-window-id="issue-1426-files"]');
     await expect(frame).toBeVisible();
     await expect(frame).toHaveAttribute("data-max", "false");
-    for (const layout of [null, "Tile all windows", "Cascade windows"]) {
-      if (layout !== null) await page.getByRole("button", { name: layout, exact: true }).click();
-      for (const name of ["New window", "Zoom out", "Zoom in"]) {
-        await expectControlOwnsHitPoint(page, name);
-      }
+    // No window launcher; the workspace zoom sits in the header (owner decision 2026-11-30).
+    await expect(page.getByRole("button", { name: "New window", exact: true })).toHaveCount(0);
+    const header = page.locator("header");
+    for (const name of ["Zoom out", "Fit workspace to windows", "Zoom in"]) {
+      await expect(header.getByRole("button", { name, exact: true })).toBeVisible();
     }
-    const lockedControls = await page.evaluate(() => {
-      const root = document.documentElement;
-      root.setAttribute("data-keiko-modal-open", "true");
-      try {
-        return [".ws-fab", ".ws-zoom"].map((selector) => {
-          const element = document.querySelector(selector);
-          return element === null ? null : getComputedStyle(element).pointerEvents;
-        });
-      } finally {
-        root.removeAttribute("data-keiko-modal-open");
-      }
-    });
-    expect(lockedControls).toEqual(["none", "none"]);
-    await page.getByRole("button", { name: "New window", exact: true }).click();
-    const palette = page.getByRole("dialog", { name: "New window", exact: true });
-    await expect(palette).toBeVisible();
-    const paletteGeometry = await palette.evaluate(async (element) => {
-      // The visible entry animation moves the palette before it reaches its layout position.
-      await Promise.allSettled(
-        element
-          .getAnimations()
-          .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime))
-          .map((animation) => animation.finished),
-      );
-      const canvas = element.closest("main");
-      if (canvas === null) throw new Error("palette is outside its canvas");
-      const box = element.getBoundingClientRect();
-      const canvasBox = canvas.getBoundingClientRect();
-      return {
-        bottomGutter: canvasBox.bottom - box.bottom,
-        topGutter: box.top - canvasBox.top,
-        height: box.height,
-        canvasHeight: canvasBox.height,
-      };
-    });
-    expect(paletteGeometry.bottomGutter).toBeGreaterThanOrEqual(14);
-    expect(paletteGeometry.bottomGutter).toBeLessThanOrEqual(16);
-    expect(paletteGeometry.topGutter).toBeGreaterThanOrEqual(14);
-    if (viewport.height <= 430)
-      expect(paletteGeometry.height).toBeGreaterThanOrEqual(paletteGeometry.canvasHeight - 32);
-    await palette.press("Escape");
-    await expect(palette).toBeHidden();
     const canvas = page.getByRole("main", { name: "Workspace surface" });
+    // Nothing below the canvas reserves room: it reaches the bottom edge of its bordered frame.
+    const bottomGap = await canvas.evaluate((element) => {
+      const host = element.parentElement;
+      if (host === null) throw new Error("canvas has no frame");
+      const inner =
+        host.getBoundingClientRect().bottom - parseFloat(getComputedStyle(host).borderBottomWidth);
+      return inner - element.getBoundingClientRect().bottom;
+    });
+    expect(Math.abs(bottomGap)).toBeLessThanOrEqual(1);
     const normalCanvasHeight = await canvas.evaluate((element) => element.clientHeight);
     await frame.locator("[data-window-header]").dblclick({ position: { x: 100, y: 20 } });
     await expect(frame).toHaveAttribute("data-max", "true");
     expect(await canvas.evaluate((element) => element.clientHeight)).toBe(normalCanvasHeight);
-    for (const name of ["New window", "Zoom out", "Zoom in"]) {
-      await expectControlOwnsHitPoint(page, name);
-    }
-    await page.getByRole("button", { name: "Zoom in", exact: true }).click();
-    const reset = page.getByRole("button", { name: "120% - reset", exact: true });
-    await expect(reset).toBeVisible();
     const restore = frame.getByRole("button", { name: "Restore Files window", exact: true });
     // A maximized window remains usable while the workspace camera moves.
+    await header.getByRole("button", { name: "Zoom in", exact: true }).click();
+    const reset = header.getByRole("button", { name: "120% - reset", exact: true });
+    await expect(reset).toBeVisible();
     await restore.click({ trial: true });
     await reset.click();
-    await expect(page.getByRole("button", { name: "100% - reset", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "New window", exact: true }).click();
-    await expect(palette.getByRole("button", { name: /^Chat/u })).toBeVisible();
-    await palette.press("Escape");
-    await expect(frame).toHaveAttribute("data-max", "true");
+    await expect(header.getByRole("button", { name: "100% - reset", exact: true })).toBeVisible();
     await restore.click();
-    await expectControlOwnsHitPoint(page, "New window");
-    await expect
-      .poll(async () => canvas.evaluate((element) => element.clientHeight))
-      .toBe(normalCanvasHeight);
+    await expect(frame).toHaveAttribute("data-max", "false");
+    // Files opens from the left rail, right under New chat.
+    await page.getByRole("button", { name: "Files", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.press("Escape");
+    await expect(dialog).toBeHidden();
   });
 }
 

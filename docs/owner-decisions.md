@@ -291,3 +291,13 @@ in history accounting/compaction and the existing private recall index, and keep
 Publish staging keeps external ownership in vendor archives and the root, while the physical npm
 bundle omits equivalently promoted external edges. Preserve required/optional reachability and
 qualify project npm, isolated global npm and Yarn installs without bundling the external closure.
+
+## Workspace zoom in the header, no window launcher (2026-11-30)
+
+The workspace canvas fills its whole frame: no control row is reserved under it, and there is no
+"New window" button and no window-launcher dialog. The workspace zoom (zoom out, fit to windows,
+percentage with reset, zoom in) sits in the header, left of the layout tools. The left rail is
+where windows open: New chat, then Files (which asks for its folder in the New Window dialog),
+then Chat History and Coding History below a gap, then the tool groups. Editor and Knowledge Pod
+open from their rail entries. Do not bring back a launcher button, a launcher palette or a control
+row under the canvas.

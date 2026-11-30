@@ -1349,15 +1349,15 @@ function WindowFrameImpl({
   // which window is on top. Capture that frontmost window at interaction time and
   // prefer restoring focus to it — re-querying after the mutation can transiently
   // miss it while React re-commits data-top. Fall back to the post-mutation
-  // next-top / .ws-fab chain, and finally to any surviving window, so focus can
-  // never land on <body>.
+  // next-top window, then to the focusable workspace surface (the last window
+  // closed), and finally to any surviving window, so focus never lands on <body>.
   const restoreFocusAfterRemoval = useCallback((): void => {
     const priorTop = top ? null : document.querySelector<HTMLElement>('.window[data-top="true"]');
     requestAnimationFrame(() => {
       const target =
         (priorTop?.isConnected ? priorTop : null) ??
         document.querySelector<HTMLElement>('.window[data-top="true"]') ??
-        document.querySelector<HTMLElement>(".ws-fab") ??
+        document.querySelector<HTMLElement>("main.workspace") ??
         document.querySelector<HTMLElement>(".window[data-window-id]");
       target?.focus({ preventScroll: true });
     });

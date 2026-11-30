@@ -5,7 +5,8 @@
 function focusModalFallback(): void {
   const next =
     document.querySelector<HTMLElement>('.window[data-top="true"]') ??
-    document.querySelector<HTMLElement>(".ws-fab") ??
+    // The workspace surface is focusable (tabIndex 0) and always present once the shell renders.
+    document.querySelector<HTMLElement>("main.workspace") ??
     document.body;
   next.focus({ preventScroll: true });
 }

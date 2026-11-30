@@ -1,5 +1,4 @@
-/* The workspace frame covers the window viewport and the controls. The viewport
-   reserves the same space for the controls in every window layout. */
+/* The workspace frame holds the window viewport, which fills it completely. */
 .cmpWorkspaceLayout {
   position: relative;
   display: flex;
@@ -26,29 +25,6 @@
   z-index: 2;
 }
 
-.cmpWorkspaceViewport [aria-labelledby="palette-title"] {
-  bottom: 14px;
-  max-height: calc(100% - 28px);
-}
-
-.cmpWorkspaceDock {
-  position: relative;
-  flex: none;
-  height: 76px;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-html[data-keiko-modal-open="true"] .cmpWorkspaceDock {
-  pointer-events: none;
-}
-
-.cmpWorkspaceControl.cmpWorkspaceControl {
-  z-index: 3;
-}
-
 @media (max-width: 700px), (max-height: 430px) {
   .cmpWorkspaceLayout {
     border-radius: 12px;
@@ -58,7 +34,7 @@ html[data-keiko-modal-open="true"] .cmpWorkspaceDock {
     container-type: size;
   }
 
-  /* The actual canvas already excludes the controls and any browser approval notice. */
+  /* The actual canvas already excludes any browser approval notice. */
   .cmpViewportWindow.cmpViewportWindow {
     max-height: max(180px, 100cqh);
   }

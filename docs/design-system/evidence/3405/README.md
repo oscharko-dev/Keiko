@@ -988,3 +988,12 @@ and German catalogs changed the attachment notices. The freshness gate rejected 
 (Node 26.13.1, `KEIKO_WRITE_TRACKED_EVIDENCE=1`), including the real BFF outage case, and
 `npm run check:update-ui-evidence` passed there. Only the three producer records were kept; the
 fourteen committed captures, updater assertions and harness inputs retain their existing values.
+
+## Header workspace zoom and rail Files button — 2026-11-30
+
+The workspace zoom moved into the header, Files joined the left rail and the window launcher was
+removed (owner decision 2026-11-30, #4586): `globals.css` and the English and German catalogs
+changed, and the freshness gate rejected their digests. The nine Chromium updater cases passed in
+1.3 minutes on macOS arm64 with Node 26.13.1 (`KEIKO_WRITE_TRACKED_EVIDENCE=1`), including the real
+BFF outage case. Only the three producer records were kept; the fourteen committed captures,
+updater assertions and harness inputs retain their existing values.

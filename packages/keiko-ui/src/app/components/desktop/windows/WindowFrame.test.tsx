@@ -2026,9 +2026,7 @@ function FocusRestoreHarness({
           wsRef={wsRef}
         />
       ))}
-      <button type="button" className="ws-fab" aria-label="New window">
-        New window
-      </button>
+      <main className="workspace" tabIndex={-1} aria-label="Workspace surface" />
     </div>
   );
 }
@@ -2157,7 +2155,7 @@ describe("WindowFrame close/minimize focus restore (GEN-UI-FOCUS-012)", () => {
     });
   });
 
-  it("never leaves focus on <body> when the last window is closed (falls back to the FAB)", async () => {
+  it("never leaves focus on <body> when the last window is closed (falls back to the workspace surface)", async () => {
     const user = userEvent.setup();
     render(
       <FocusRestoreHarness
@@ -2170,7 +2168,7 @@ describe("WindowFrame close/minimize focus restore (GEN-UI-FOCUS-012)", () => {
     await waitFor(() => {
       const active = document.activeElement;
       expect(active).not.toBe(document.body);
-      expect(active).toHaveClass("ws-fab");
+      expect(active).toHaveClass("workspace");
     });
   });
 });

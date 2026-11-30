@@ -3056,7 +3056,10 @@ function InStream({ children }: { readonly children: ReactElement }): ReactEleme
 
 // A windowed list of 300 messages scrolled to 5,000 px, with the list's row gap and each row's laid
 // out height, if any: where its window starts and ends and how tall its two spacers are.
-function windowedAt(layout: { readonly gap?: string; readonly rowHeight?: number }): {
+function windowedAt(layout: {
+  readonly gap?: string | undefined;
+  readonly rowHeight?: number | undefined;
+}): {
   readonly start: number;
   readonly end: number;
   readonly head: number;

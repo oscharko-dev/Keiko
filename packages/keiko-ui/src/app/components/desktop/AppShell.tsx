@@ -27,7 +27,7 @@ import { ActiveWorkspaceProvider } from "./context/ActiveWorkspaceContext";
 import { AnnouncerProvider } from "./context/AnnouncerContext";
 import { useActiveWorkspaceState } from "./hooks/useActiveWorkspaceState";
 import { WsContext, type WsContextValue } from "./context/WsContext";
-import { Header, type HeaderStatusTone } from "./Header";
+import { Header, type HeaderStatusTone, type HeaderWorkspaceZoom } from "./Header";
 import { RightRail } from "./RightRail";
 import { Workspace } from "./Workspace";
 import { useLinkRevision } from "./hooks/useLinkRevision";
@@ -318,13 +318,6 @@ const NewWindowDialog = dynamic(
   () => import("./modals/NewWindowDialog").then((mod) => mod.NewWindowDialog),
   { ssr: false, loading: () => null },
 );
-
-// Issue #1207 (ADR-0042 D3.6) — same reasoning for the window-launcher palette: it renders only
-// while `palOpen` is true, so its card grid and roving-focus keyboard model are gesture-only code.
-const Palette = dynamic(() => import("./modals/Palette").then((mod) => mod.Palette), {
-  ssr: false,
-  loading: () => null,
-});
 
 function unavailableStartupNotice(
   error: unknown,
@@ -2969,7 +2962,6 @@ function AppShellInner(): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- workspaceLinkRevision is the cfg/conn-change signal; ws.wins/winsById/conns are read fresh when it bumps (geometry-only frames must not re-run the scan)
   }, [replaceFilesScope, ws.api, workspaceLinkRevision]);
 
-  const [palOpen, setPalOpen] = useState(false);
   const [pending, setPending] = useState<WindowType | null>(null);
   const [newWindowOpener, setNewWindowOpener] = useState<HTMLElement | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -2998,8 +2990,6 @@ function AppShellInner(): ReactNode {
     [chromeWindowsSignature, workspaceLinkRevision],
   );
   const wsContextValue: WsContextValue = useMemo(() => ({ active, winCount }), [active, winCount]);
-  const openPalette = useCallback((): void => setPalOpen(true), []);
-  const closePalette = useCallback((): void => setPalOpen(false), []);
   const openCommands = useCallback((): void => {
     setCommandPaletteOpener(focusedModalOpener());
     setCommandPaletteOpen(true);
@@ -3036,7 +3026,6 @@ function AppShellInner(): ReactNode {
   );
   const pick = useCallback(
     (type: WindowType): void => {
-      setPalOpen(false);
       if (opensDirectlyFromPalette(type)) {
         const createdId = ws.api.add(type);
         if (createdId !== null) focusCreatedWindow(createdId);
@@ -3177,6 +3166,19 @@ function AppShellInner(): ReactNode {
   );
 
   const onNewChat = useCallback((): void => pick("chat"), [pick]);
+  const viewZoom = ws.view.zoom;
+  const canFitView = footerWindows.some((win) => win.minimized !== true);
+  const workspaceZoom: HeaderWorkspaceZoom = useMemo(
+    () => ({
+      zoom: viewZoom,
+      canFit: canFitView,
+      onZoomTo: ws.api.zoomTo,
+      onFit: ws.api.fitView,
+      onReset: ws.api.resetView,
+    }),
+    [viewZoom, canFitView, ws.api],
+  );
+  const onOpenFiles = useCallback((): void => pick("files"), [pick]);
 
   // uiux-fix F008 C220 — some tool surfaces used to be full pages. Once the workspace is hydrated,
   // open their singleton window via the existing tool seam (idempotent: only when not already open)
@@ -3247,20 +3249,15 @@ function AppShellInner(): ReactNode {
     if (createdId !== null) focusCreatedWindow(createdId);
   }, [ws.api]);
 
-  const paletteNode = palOpen ? (
-    <Palette types={WIN_TYPES} order={WINDOW_LAUNCHER_TYPES} onAdd={pick} onClose={closePalette} />
-  ) : null;
-
   // GEN-UI-A11Y-003 — while a genuinely modal dialog is open, take the complete background shell out
   // of the accessibility tree and tab order. The modal dialogs render as later siblings OUTSIDE
   // `.app`, so inerting `.app` leaves them fully operable while the header, rails, workspace, and
-  // footer are all unavailable. The non-modal `Palette` deliberately stays inside the workspace and
-  // does not count here because it is designed to keep the shell interactive.
+  // footer are all unavailable.
   const nestedModalOpen = useModalInteractionLockState();
   const modalOpen = pending !== null || commandPaletteOpen || needsGatewaySetup || nestedModalOpen;
   // GEN-UI-A11Y-003 — toggle `inert` AND `aria-hidden` imperatively so the modal lifecycle owns
   // the exact presence of both attributes across supported renderers. aria-hidden must not live in
-  // JSX: React would commit it while the dialog's trigger (e.g. the workspace FAB) still holds
+  // JSX: React would commit it while the dialog's trigger (e.g. a rail button) still holds
   // focus inside `.app`, and Chrome blocks aria-hidden on an ancestor of the focused element.
   const backgroundRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -3290,6 +3287,7 @@ function AppShellInner(): ReactNode {
                     <h1 className="visually-hidden">{t("app.workspaceHeading")}</h1>
                     <Header
                       notice={BROWSER_APPROVAL_NOTICE}
+                      workspaceZoom={workspaceZoom}
                       layoutLocked={ws.layoutLocked}
                       onToggleLayoutLock={ws.api.toggleLayoutLock}
                       onTileAll={ws.api.tileAll}
@@ -3302,17 +3300,13 @@ function AppShellInner(): ReactNode {
                           openTools={openTools}
                           onTool={onTool}
                           onNewChat={onNewChat}
+                          onOpenFiles={onOpenFiles}
                           theme={theme}
                           onToggleTheme={toggleTheme}
                         />
                       )}
                       <div className="stage" id="main" tabIndex={-1}>
-                        <Workspace
-                          ws={ws}
-                          wsRef={wsRef}
-                          openPalette={openPalette}
-                          palette={paletteNode}
-                        >
+                        <Workspace ws={ws} wsRef={wsRef} onNewChat={onNewChat}>
                           <UpdateStartupNotice
                             ready={updateStartupReady}
                             openUpdates={openUpdatesFromStartup}
