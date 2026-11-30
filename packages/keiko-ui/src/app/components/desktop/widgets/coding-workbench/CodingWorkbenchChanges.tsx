@@ -46,6 +46,9 @@ export function CodingWorkbenchChangesView({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   if (changes.status === "idle" || changes.status === "loading") return null;
+  // #4586 (owner): no "0 changed files" card that opens to say nothing. A revision without changes
+  // shows no card; the run's status line and answer say what the run did.
+  if (changes.status === "ready" && changes.files.length === 0 && !changes.truncated) return null;
   return (
     <details
       className={styles.cmpChangesDisclosure}

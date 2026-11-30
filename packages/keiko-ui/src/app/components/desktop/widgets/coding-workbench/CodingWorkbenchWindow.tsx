@@ -2413,7 +2413,6 @@ function WorkbenchColumns(
   return (
     <div className={styles.session}>
       <div className={styles.cmpSessionContent}>
-        {runStatus}
         {showWelcome ? (
           <WorkbenchWelcome />
         ) : (
@@ -2521,13 +2520,17 @@ function WorkbenchColumns(
               }
               pausedForTrust={state.run.value?.pauseReason === "workspace-script-trust"}
             />
-            <CodingWorkbenchRevertBar
-              revert={revert.revert}
-              busy={state.mutation.status === "pending"}
-              sendRefused={state.mutation.error?.code === "CODING_RUNTIME_INVALID_INTENT"}
-              onRevert={(action): void => void actions.revert(action)}
-            />
-            <CodingWorkbenchChangesView changes={journeyChanges} pairing={state.pairing} />
+            {/* #4586: the run's changes are one card: its file list and the undo of the last
+                turn together, never two summaries one above the other. */}
+            <div className={styles.changeCard}>
+              <CodingWorkbenchRevertBar
+                revert={revert.revert}
+                busy={state.mutation.status === "pending"}
+                sendRefused={state.mutation.error?.code === "CODING_RUNTIME_INVALID_INTENT"}
+                onRevert={(action): void => void actions.revert(action)}
+              />
+              <CodingWorkbenchChangesView changes={journeyChanges} pairing={state.pairing} />
+            </div>
             <JumpToLatest
               paused={followPaused}
               rowKeys={feedRowKeys(activity.feed)}
@@ -2542,7 +2545,6 @@ function WorkbenchColumns(
             repository control; above it, that notice grows the bottom-anchored dock upward
             and leaves the control where the gesture started. */}
         <LocationBindingNotices locationState={locationState} />
-        {repositorySelector}
         <CodingTaskForkNotice
           fork={history.fork}
           completed={completedTaskTitle(history, runIsActive)}
@@ -2560,6 +2562,9 @@ function WorkbenchColumns(
         <TaskBranchMovedNotice move={taskBranchMove} />
         <DeploymentCeilingNotice state={state} />
         <EditorBridgeUnavailableNotice visible={editorBridge.bridgeUnavailable} />
+        {/* #4586: the run's one status line sits where the person reads and types, above the
+            composer, instead of a header line far from it and a second "Working" here. */}
+        {runStatus}
         <div className={styles.cmpRunActions}>
           <CodingWorkbenchProgress
             state={state.run.value?.state}
@@ -2590,6 +2595,8 @@ function WorkbenchColumns(
           busy={state.mutation.status === "pending"}
           onAction={(action, itemId): void => void actions.inboxAction(action, itemId)}
         />
+        {/* The repository, location and branch the next task runs on head the composer. */}
+        {repositorySelector}
         {taskComposer}
       </div>
     </div>

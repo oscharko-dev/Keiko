@@ -197,16 +197,18 @@ describe("CodingWorkbenchChanges", () => {
     expect(await axe(view.container)).toHaveNoViolations();
   });
 
-  it("shows the honest empty revision without requesting a diff", async () => {
+  // #4586 (owner): a "0 changed files" disclosure that opens to say nothing was noise. An unchanged
+  // revision shows no card at all, and still never requests a diff.
+  it("shows no card for an unchanged revision and requests no diff", async () => {
     const changesClient = client({ getStatus: vi.fn(async () => status([])) });
-    renderChanges(changesClient);
+    const view = renderChanges(changesClient);
 
     await waitFor(() => expect(changesClient.getHistory).toHaveBeenCalledOnce());
-    await expandChanges();
-    // #3611 review: the empty boundary keeps the plural form.
-    expect(screen.getByText("0 changed files", { selector: "summary" })).toBeVisible();
-    expect(screen.getByText("This run has no workspace changes at this revision.")).toBeVisible();
-    expect(screen.getByText("As of aaaaaaaa")).toBeVisible();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(view.container).toBeEmptyDOMElement();
+    expect(screen.queryByText(/0 changed files/u)).toBeNull();
     expect(changesClient.getDiff).not.toHaveBeenCalled();
   });
 

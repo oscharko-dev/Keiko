@@ -89,24 +89,30 @@ describe("Coding Workbench native approval styles", () => {
 });
 
 describe("Coding Workbench conversation width", () => {
-  // Owner, 2026-11-28: the Workbench conversation is as wide as the Chat window's. A fixed 760 px
-  // column left most of a wide window empty and squeezed answer tables and code into it. The stream
-  // now fills the window like `.chatw-scroll`, so widening the window gives wide content room.
-  it("lets the session stream content fill the window width", () => {
+  // #4586 (owner-approved design, 2026-11-30): one centred reading column for the stream, the
+  // status line and the composer. A fixed 760 px column (dropped 2026-11-28) squeezed answer tables
+  // and code; a column without a bound left row facts and chevrons at the far edge of a wide
+  // window. The column is 64rem, shared by the stream and the dock through one custom property.
+  it("bounds the session stream content to the shared reading column", () => {
+    expect(cssBlock("\n.session")).toContain("--workbench-column: 64rem;");
     const block = cssBlock(".sessionStream > *");
 
-    expect(block).toContain("width: 100%;");
-    expect(block).not.toMatch(/760px|min\(/u);
+    expect(block).toContain("width: min(100%, var(--workbench-column));");
+    expect(block).not.toMatch(/760px/u);
   });
 
-  // The composer stands under the conversation as Chat's does (`.chatw-foot .composer` has no max
-  // width): a centred 760 px composer under a full-width feed was misaligned on a wide window.
-  it("aligns the composer and its context line with the full-width stream", () => {
+  // The composer stands under the conversation in the same column: a 760 px composer under a wider
+  // feed was misaligned.
+  it("aligns the composer and its context line with the stream's column", () => {
     const dock = cssBlock(".composerDock");
     const context = cssBlock(".composerContext");
 
-    expect(dock).toContain("width: calc(100% - 2 * var(--space-5));");
+    expect(dock).toContain("width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column));");
     expect(context).toContain("width: 100%;");
     expect(`${dock}${context}`).not.toMatch(/760px/u);
+    // The shared composer's global 760 px cap is lifted inside the dock, as in Chat's foot.
+    const composer = cssBlock(".composerDock :global(.composer)");
+    expect(composer).toContain("max-width: none;");
+    expect(composer).toContain("margin: 0;");
   });
 });

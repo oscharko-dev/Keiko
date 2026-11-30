@@ -58,7 +58,8 @@ export function CodingWorkbenchProgress({
   useEffect(() => {
     reportCodingWorkbenchInteraction({ interaction: "progress-state", progressState: status });
   }, [status]);
-  if (status === "ready") return null;
+  // #4586: a working run is shown once, by the run status line's indicator above the composer.
+  if (status === "ready" || status === "working") return null;
   return (
     <div className={styles.cmpBar} data-status={status}>
       <span className={styles.cmpIndicator} aria-hidden="true">

@@ -411,6 +411,8 @@
 }
 
 .session {
+  /* The reading column the stream and the composer dock share (#4586). */
+  --workbench-column: 64rem;
   display: grid;
   min-width: 0;
   min-height: 0;
@@ -427,8 +429,8 @@
   display: grid;
   min-width: 0;
   min-height: 0;
-  /* Keep a usable transcript line below its padding when readiness expands. */
-  grid-template-rows: minmax(0, auto) minmax(3rem, 1fr);
+  /* The stream alone: the run status line sits in the composer dock (#4586). */
+  grid-template-rows: minmax(3rem, 1fr);
   overflow: clip;
 }
 
@@ -452,10 +454,12 @@
   scrollbar-gutter: stable both-edges;
 }
 
-/* The conversation is as wide as the Chat window's (owner, 2026-11-28): no fixed column, so a wide
-   window gives answer tables and code room. */
+/* #4586 (owner-approved design, 2026-11-30): one centred reading column for the stream, the status
+   line and the composer. It is wide enough for answer tables and code (the 2026-11-28 reason for
+   dropping the 760 px column) and keeps row facts and chevrons next to what they describe instead
+   of at the far edge of a wide window. `--workbench-column` is set on `.session`. */
 .sessionStream > * {
-  width: 100%;
+  width: min(100%, var(--workbench-column));
   flex: 0 0 auto;
 }
 
@@ -622,13 +626,20 @@
   overflow-wrap: anywhere;
 }
 
+/* The composer is as wide as the stream above it, like Chat's (no 760 px global cap), so the
+   context line, the status line and the composer share one left edge (#4586). */
+.composerDock :global(.composer) {
+  max-width: none;
+  margin: 0;
+}
+
 .composerDock {
   position: relative;
   z-index: 2;
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
-  /* As wide as the session stream above it (Chat parity, owner 2026-11-28): no fixed column. */
-  width: calc(100% - 2 * var(--space-5));
+  /* The stream's reading column, inside the stream's gutter (#4586). */
+  width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column));
   min-width: 0;
   min-height: 0;
   max-height: 100%;
@@ -2637,6 +2648,29 @@ details[open] > .cmdSummary {
 
 .cmpChangesDisclosure {
   min-width: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* #4586: one change card. It disappears while neither part has anything to say. */
+.changeCard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--ai-tool-border);
+  border-radius: var(--radius-control);
+  padding: var(--space-1) var(--space-3);
+  background: var(--ai-tool-surface);
+}
+
+.changeCard:empty {
+  display: none;
+}
+
+.changeCard > .cmpChangesDisclosure {
+  border-top: 0;
+}
+
+.changeCard > * + .cmpChangesDisclosure {
   border-top: 1px solid var(--border-subtle);
 }
 

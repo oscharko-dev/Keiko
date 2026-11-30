@@ -737,11 +737,13 @@ describe("quiet coding task chrome", () => {
     expect(screen.getByText("Loading task…")).toBeVisible();
   });
 
-  it("keeps real work and pending operator decisions visible", () => {
-    const { rerender } = render(
+  // #4586: real work is shown once, by the run status line's working indicator above the composer
+  // (CodingWorkbenchRunStatus.test.tsx); this bar keeps only what needs the person.
+  it("keeps pending operator decisions visible and leaves real work to the run status line", () => {
+    const { container, rerender } = render(
       <CodingWorkbenchProgress state="running" review={false} questions={0} starting={false} />,
     );
-    expect(screen.getByText("Working")).toBeVisible();
+    expect(container).toBeEmptyDOMElement();
     rerender(
       <CodingWorkbenchProgress
         state="awaiting-approval"

@@ -231,6 +231,13 @@ function VerificationGapDetailNote({
   );
 }
 
+// #4586: the one working indicator of the Workbench. It turns while the run works and stops for a
+// decision, a pause or a settled run; the sentence beside it says which.
+function workingState(state: CodingWorkbenchRuntimeState): boolean {
+  const name = state.run.value?.state;
+  return name === "starting" || name === "running" || name === "stopping";
+}
+
 export interface CodingWorkbenchRunStatusProps {
   readonly state: CodingWorkbenchRuntimeState;
   readonly researchGrant: CodingWorkbenchRuntimeResearchGrant | null;
@@ -268,8 +275,13 @@ export function CodingWorkbenchRunStatus({
   const t = useCodingWorkbenchTranslate();
   const elapsed = useRunElapsed(state);
   return (
-    <div className={styles.cmpRunStatus} data-testid="coding-runtime-status">
+    <div
+      className={styles.cmpRunStatus}
+      data-testid="coding-runtime-status"
+      data-working={workingState(state)}
+    >
       <p className={styles.cmpRunStatusLine}>
+        <span className={styles.cmpRunStatusIndicator} aria-hidden="true" />
         <span
           className={styles.cmpRunStatusSummary}
           role="status"

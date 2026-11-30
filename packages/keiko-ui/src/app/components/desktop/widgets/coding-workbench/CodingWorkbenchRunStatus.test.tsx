@@ -150,6 +150,30 @@ describe("CodingWorkbenchRunStatus", () => {
   // Subscription authentication not selected. Workspace ready. Runtime available as an unverified
   // evaluation runtime. …". The run's own state, its elapsed time and revision lead; the readiness
   // facts sit in a collapsed disclosure that assistive technology can still open.
+  // #4586: the Workbench shows a working run once, here, above the composer: the indicator turns
+  // while the run works and rests for a paused, waiting or settled run.
+  it.each([
+    ["starting", true],
+    ["running", true],
+    ["stopping", true],
+    ["paused", false],
+    ["awaiting-approval", false],
+    ["succeeded", false],
+  ] as const)("marks a %s run as working: %s", (name, working) => {
+    render(
+      <CodingWorkbenchRunStatus
+        state={runState(snapshot(name), RUNNING.events)}
+        researchGrant={null}
+        phase={null}
+      />,
+    );
+    const line = screen.getByTestId("coding-runtime-status");
+    expect(line).toHaveAttribute("data-working", String(working));
+    const indicator = line.querySelector('[aria-hidden="true"]');
+    expect(indicator).not.toBeNull();
+    expect(indicator?.textContent).toBe("");
+  });
+
   it("leads with the run state, elapsed time, revision and phase before readiness", async () => {
     const { container } = render(
       <CodingWorkbenchRunStatus state={RUNNING} researchGrant={null} phase="model" />,
