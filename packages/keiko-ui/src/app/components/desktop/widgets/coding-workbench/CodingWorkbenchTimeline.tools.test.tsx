@@ -136,7 +136,7 @@ describe("a failed command's row", () => {
     expect(failed).toHaveTextContent("> vitest run");
     expect(failed).toHaveTextContent("115 lines hidden");
     expect(failed).toHaveTextContent("Error: expected 2 to be 3");
-    expect(within(failed).getByRole("group", { name: "Output" })).toBeInTheDocument();
+    expect(within(failed).getByRole("figure", { name: "Output" })).toBeInTheDocument();
     // No prose about the failure where the output says it, and never the old blaming wording.
     expect(failed).not.toHaveTextContent("did not finish successfully");
     expect(failed).not.toHaveTextContent("reported an error");
@@ -348,7 +348,7 @@ describe("a failed command's row", () => {
         outputShortened: { keptBytes: 51_200, keptLines: 380, totalLines: 200_000 },
       }),
     ]);
-    expect(within(row(withOutput, 0)).getByRole("group", { name: "Output" })).toHaveTextContent(
+    expect(within(row(withOutput, 0)).getByRole("figure", { name: "Output" })).toHaveTextContent(
       "Model received 380 of 200000 lines",
     );
     expect(row(withOutput, 0)).toHaveTextContent("Long lines were shortened.");

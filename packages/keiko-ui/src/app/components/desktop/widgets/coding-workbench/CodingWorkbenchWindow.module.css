@@ -1538,6 +1538,7 @@ details[open] > .cmpActivitySummary::after {
 }
 
 .cmpActivitySummary:hover {
+  color: var(--text-primary);
   background: var(--button-ghost-surface-hover);
 }
 
@@ -1545,10 +1546,6 @@ details[open] > .cmpActivitySummary::after {
 .cmpActivitySummary:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
-}
-
-.cmpActivitySummary:hover {
-  color: var(--text-primary);
 }
 
 .toolCard .activityBadge {
@@ -1953,6 +1950,7 @@ details[open] > .cmpCmdSummary {
 
 .cmpCmdOutput {
   min-width: 0;
+  margin: 0;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   padding: var(--space-2) var(--space-3);

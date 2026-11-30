@@ -1258,15 +1258,13 @@ function TimelineContent({
     return null;
   }
   return (
-    <>
-      <TimelineList
-        items={items}
-        timeline={timeline}
-        questions={questions}
-        restoreFocusRef={restoreFocusRef}
-        t={t}
-      />
-    </>
+    <TimelineList
+      items={items}
+      timeline={timeline}
+      questions={questions}
+      restoreFocusRef={restoreFocusRef}
+      t={t}
+    />
   );
 }
 
@@ -2070,11 +2068,14 @@ function CommandLine({
   );
 }
 
-interface CommandFactsProps {
+interface CommandRunFactsProps {
   readonly tool: CodingSafeActivityTool;
   readonly state: ShownToolState;
-  readonly origin: CodingSafeActivityToolFailureOrigin | undefined;
   readonly t: CodingWorkbenchTranslate;
+}
+
+interface CommandFactsProps extends CommandRunFactsProps {
+  readonly origin: CodingSafeActivityToolFailureOrigin | undefined;
 }
 
 // The row's right-hand facts: how it ended, how long it ran or has been running, and how many lines
@@ -2128,7 +2129,7 @@ function showsStateBadge(
   return state !== "succeeded" && state !== "exited" && origin === undefined;
 }
 
-function CommandRunFacts({ tool, state, t }: CommandFactsProps): ReactNode {
+function CommandRunFacts({ tool, state, t }: CommandRunFactsProps): ReactNode {
   const runningSince = useExecutionStart(state, tool.occurredAt);
   const lineCount = tool.presentation?.output?.lineCount;
   if (state === "running") return <RunningFor since={runningSince} t={t} />;

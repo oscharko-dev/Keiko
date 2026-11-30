@@ -296,11 +296,7 @@ export function CommandOutput({
     );
   }
   return (
-    <div
-      className={styles.cmpCmdOutput}
-      role="group"
-      aria-label={t("codingWorkbench.activity.output")}
-    >
+    <figure className={styles.cmpCmdOutput} aria-label={t("codingWorkbench.activity.output")}>
       <pre className={styles.cmpCmdOutputText} translate="no">
         {output.head}
       </pre>
@@ -317,7 +313,7 @@ export function CommandOutput({
         </pre>
       )}
       <CommandOutputFooter output={output} shortened={shortened} t={t} />
-    </div>
+    </figure>
   );
 }
 
