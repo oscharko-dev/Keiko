@@ -219,12 +219,7 @@ import {
   CodingWorkbenchRunStatus,
 } from "./CodingWorkbenchRunStatus";
 import { failedCommandCount } from "./CodingWorkbenchToolDetail";
-import {
-  feedRowKeys,
-  JumpToLatest,
-  ListFollowContext,
-  useJoinedFollow,
-} from "./CodingWorkbenchJumpToLatest";
+import { feedRowKeys, JumpToLatest } from "./CodingWorkbenchJumpToLatest";
 import { answeredWithoutTools, heldChangesetCallId, runPhase } from "./codingWorkbenchRunFacts";
 import { useRestoredRunTimeline } from "./codingWorkbenchRestoredRun";
 import { offeredSavedCodingModel, rememberCodingModel } from "./codingModelPreference";
@@ -312,6 +307,15 @@ const NEUTRAL_RUNTIME_ASSURANCE_POSTURES: ReadonlySet<CodingWorkbenchSetupRuntim
 
 /** Joins the run's live changed-file list to a bounded count + truncation flag (AC2) —
  * never a path, a diff or the underlying provider error detail. */
+// A question is a decision the run waits for: a new one brings the stream to its end even when the
+// reader had scrolled up into the history, so it never waits below the fold (#4586 moved this from
+// the long list's own scroller to the one stream that scrolls).
+function useFollowOnQuestion(questionCount: number, followNewest: () => void): void {
+  useEffect(() => {
+    if (questionCount > 0) followNewest();
+  }, [questionCount, followNewest]);
+}
+
 function changedFilesSummary(
   changes: ReturnType<typeof useCodingWorkbenchChanges>,
 ): CodingWorkbenchJourneyChangedFilesSummary {
@@ -2207,7 +2211,7 @@ function WorkbenchColumns(
     sessionStreamRef,
     `${sessionGrowthKey(runtimeEventSignal, activity.feed, questions.questions.length)}:${transcriptGrowthKey(history.detail)}`,
   );
-  const joinedFollow = useJoinedFollow(followPaused, followNewest);
+  useFollowOnQuestion(questions.questions.length, followNewest);
   const runId = state.run.value?.runId;
   const shownTaskId = history.detail?.task.id;
   useEffect(() => {
@@ -2433,7 +2437,7 @@ function WorkbenchColumns(
               key={pendingPermissionKey(state)}
               state={state}
               research={research}
-              onDecision={followAfter(joinedFollow.jump, onDecision)}
+              onDecision={followAfter(followNewest, onDecision)}
             />
             <CodingWorkbenchCiReadiness snapshot={state.run.value ?? undefined} />
             <CodingWorkbenchDraftDelivery
@@ -2466,8 +2470,8 @@ function WorkbenchColumns(
             />
             <ChangesetReviewPanel
               review={editorBridge.pendingReview}
-              onApprove={followAfter(joinedFollow.jump, editorBridge.approve)}
-              onDeny={followAfter(joinedFollow.jump, editorBridge.deny)}
+              onApprove={followAfter(followNewest, editorBridge.approve)}
+              onDeny={followAfter(followNewest, editorBridge.deny)}
               onRetry={editorBridge.retry}
             />
             <RecoveryPanel
@@ -2500,25 +2504,23 @@ function WorkbenchColumns(
               runId={state.run.value?.runId}
               revision={state.run.value?.revision}
             />
-            <ListFollowContext.Provider value={joinedFollow.reportList}>
-              <Timeline
-                active={runIsActive}
-                generating={generatingRunState(state.run.value?.state)}
-                events={timeline.events}
-                activity={timeline.activity}
-                questions={questions}
-                focusRef={focusRef}
-                awaitingApprovalCallId={
-                  runPendingPermission(state)?.callId ??
-                  heldChangesetCallId(
-                    activity.feed,
-                    state.run.value?.runId,
-                    editorBridge.pendingReview !== null,
-                  )
-                }
-                pausedForTrust={state.run.value?.pauseReason === "workspace-script-trust"}
-              />
-            </ListFollowContext.Provider>
+            <Timeline
+              active={runIsActive}
+              generating={generatingRunState(state.run.value?.state)}
+              events={timeline.events}
+              activity={timeline.activity}
+              questions={questions}
+              focusRef={focusRef}
+              awaitingApprovalCallId={
+                runPendingPermission(state)?.callId ??
+                heldChangesetCallId(
+                  activity.feed,
+                  state.run.value?.runId,
+                  editorBridge.pendingReview !== null,
+                )
+              }
+              pausedForTrust={state.run.value?.pauseReason === "workspace-script-trust"}
+            />
             <CodingWorkbenchRevertBar
               revert={revert.revert}
               busy={state.mutation.status === "pending"}
@@ -2527,9 +2529,9 @@ function WorkbenchColumns(
             />
             <CodingWorkbenchChangesView changes={journeyChanges} pairing={state.pairing} />
             <JumpToLatest
-              paused={joinedFollow.paused}
+              paused={followPaused}
               rowKeys={feedRowKeys(activity.feed)}
-              onJump={joinedFollow.jump}
+              onJump={followNewest}
               t={t}
             />
           </div>

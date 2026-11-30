@@ -699,8 +699,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.group.other": "{count} other steps",
   "codingWorkbench.activity.group.other.one": "1 other step",
   "codingWorkbench.timeline.title": "Activity",
-  "codingWorkbench.timeline.instructions":
-    "Focus the timeline, then use Arrow or Page Up and Page Down keys to scroll.",
   "codingWorkbench.timeline.listLabel": "Coding run event timeline",
   "codingWorkbench.timeline.tool.git_status": "Git status",
   "codingWorkbench.timeline.tool.repository_search": "Repository search",
@@ -821,7 +819,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.retry": "Reconnect activity",
   "codingWorkbench.activity.truncated": "Activity truncated.",
   "codingWorkbench.activity.dropped": "{count} update(s) omitted.",
-  "codingWorkbench.activity.truncationMark": "Output truncated",
+  "codingWorkbench.activity.truncationMark": "Text shortened",
+  "codingWorkbench.activity.messageShed": "This message\u2019s text is no longer shown.",
   "codingWorkbench.activity.outputLimitReached":
     "This answer reached the model's output limit and was cut off.",
   "codingWorkbench.activity.answerLoading": "Loading the rest…",

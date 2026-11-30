@@ -1,4 +1,3 @@
-/* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The virtualized overflow list and restored timeline heading need programmatic keyboard focus. */
 "use client";
 
 import {
@@ -16,7 +15,6 @@ import {
   type SyntheticEvent,
   type RefCallback,
   type RefObject,
-  type UIEvent,
 } from "react";
 import type {
   AvailableCodingSafeActivityFeed,
@@ -52,10 +50,8 @@ import {
   reportCodingWorkbenchInteraction,
 } from "@/lib/coding-workbench-interaction";
 import { useLocale, type Locale } from "@/lib/i18n";
-import { useFollowNewest } from "@/lib/useFollowNewest";
 import { isActivityLogCorrelationId } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { AnswerCopyButton, type AnswerCopyButtonLabels } from "../../AnswerCopyButton";
-import { ListFollowContext } from "./CodingWorkbenchJumpToLatest";
 import { SupportReportButton } from "../../SupportReportButton";
 import { SafeMarkdownBoundary } from "../../SafeMarkdown";
 import {
@@ -368,7 +364,7 @@ export function Timeline({
   const [showEvents, setShowEvents] = useState(false);
   const allItems = useTimelineItems(events, activity, generating, active);
   const items = useShownItems(allItems, showEvents);
-  const timeline = useTimelineWindow(items, questions.questions);
+  const timeline = useTimelineWindow(items);
   const attention = useShownActivityAttention(activity);
   const modelTexts = useModelTextsView(activity);
   const toolDetails = useToolDetailsView(activity.feed?.runId);
@@ -998,8 +994,7 @@ interface TimelineWindow {
   readonly start: number;
   readonly visible: readonly TimelineItem[];
   readonly end: number;
-  readonly onScroll: (event: UIEvent<HTMLOListElement>) => void;
-  /** Binds the virtualized list so it follows its own newest rows (and a question) when long. */
+  /** Binds the list, which windows its rows against the session stream's scroll when long. */
   readonly listRef: RefCallback<HTMLElement>;
   /** Rows measure themselves only while the list is virtualized; a short list needs no heights. */
   readonly measure: boolean;
@@ -1060,42 +1055,52 @@ function indexAtOffset(cumulative: readonly number[], offset: number): number {
   return lo;
 }
 
-// The virtualized list is its own scroller inside the session stream, which follows the newest
-// content by itself. Without this the stream's follow-newest scrolled to the list's outer edge
-// while the list stayed at its oldest rows: new rows and a pending question landed below the
-// list's inner fold. The same hook the stream uses keeps the list at its newest rows while the
-// reader is at the bottom, and never yanks a reader who scrolled up into the history.
-function useVirtualListFollow(
-  virtual: boolean,
-  items: readonly TimelineItem[],
-  totalHeight: number,
-  questions: readonly unknown[],
-): { readonly listRef: RefCallback<HTMLElement>; readonly onScroll: () => void } {
-  const scrollRef = useRef<HTMLElement | null>(null);
-  const questionKey = questions.length === 0 ? "" : String(questions.length);
-  const growthKey = virtual
-    ? `${String(items.length)}:${items.at(-1)?.id ?? ""}:${String(totalHeight)}:${questionKey}`
-    : "short";
-  const follow = useFollowNewest(scrollRef, growthKey);
-  const { resume, paused } = follow;
-  // A question is a decision the run waits for: a new one brings the list to its end even when the
-  // reader had scrolled up, as the stream itself does for the run's own prompts.
+// #4586: a long list has no scroller of its own. It sits in the session stream, which alone scrolls
+// and follows the newest content; the list windows its rows against that stream's position. A second,
+// nested scroller had its own thumb, its own follow and its own way back.
+function streamScroller(list: HTMLElement): HTMLElement | null {
+  return list.closest<HTMLElement>('[role="log"]');
+}
+
+// How far the stream's visible top lies below the list's top edge: the list's own scroll offset.
+function offsetInStream(list: HTMLElement, scroller: HTMLElement): number {
+  return Math.max(0, scroller.getBoundingClientRect().top - list.getBoundingClientRect().top);
+}
+
+/**
+ * The list's offset inside the stream that scrolls it. It starts at the newest rows, where a stream
+ * that follows its end opens, and is read again on every stream scroll and resize, once per frame.
+ */
+function useStreamOffset(virtual: boolean): {
+  readonly offset: number;
+  readonly listRef: RefCallback<HTMLElement>;
+} {
+  const [offset, setOffset] = useState(Number.POSITIVE_INFINITY);
+  const [list, setList] = useState<HTMLElement | null>(null);
+  const listRef = useCallback((element: HTMLElement | null): void => {
+    setList(element);
+  }, []);
   useEffect(() => {
-    if (virtual && questionKey !== "") resume();
-  }, [virtual, questionKey, resume]);
-  // The stream's way back to the newest row shows while this list stopped following, and resumes it.
-  const reportList = useContext(ListFollowContext);
-  const listPaused = virtual && paused;
-  useEffect(() => {
-    reportList?.({ paused: listPaused, resume });
-  }, [reportList, listPaused, resume]);
-  useEffect(
-    () => (): void => {
-      reportList?.({ paused: false, resume: () => undefined });
-    },
-    [reportList],
-  );
-  return { listRef: follow.regionRef, onScroll: follow.onScroll };
+    if (!virtual || list === null) return undefined;
+    const scroller = streamScroller(list);
+    if (scroller === null) return undefined;
+    let frame: number | undefined;
+    const read = (): void => {
+      frame ??= requestAnimationFrame(() => {
+        frame = undefined;
+        setOffset(offsetInStream(list, scroller));
+      });
+    };
+    read();
+    scroller.addEventListener("scroll", read, { passive: true });
+    window.addEventListener("resize", read);
+    return (): void => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      scroller.removeEventListener("scroll", read);
+      window.removeEventListener("resize", read);
+    };
+  }, [virtual, list]);
+  return { offset, listRef };
 }
 
 // The measured heights of the rows the virtualizer has laid out, by row id. Held in a ref so a
@@ -1120,24 +1125,12 @@ function useRowHeights(): {
   return { heightsRef, heightsVersion, measureRow, hasMeasured };
 }
 
-function useTimelineWindow(
-  items: readonly TimelineItem[],
-  questions: readonly unknown[],
-): TimelineWindow {
-  const [scrollTop, setScrollTop] = useState(0);
+function useTimelineWindow(items: readonly TimelineItem[]): TimelineWindow {
   const { heightsRef, heightsVersion, measureRow, hasMeasured } = useRowHeights();
   const virtual = items.length > VIRTUAL_THRESHOLD;
   const cumulative = useCumulativeOffsets(items, heightsRef, heightsVersion, virtual);
-  const follow = useVirtualListFollow(virtual, items, cumulative.at(-1) ?? 0, questions);
-  const { onScroll: followScroll } = follow;
-  const onScroll = useCallback(
-    (event: UIEvent<HTMLOListElement>): void => {
-      followScroll();
-      setScrollTop(event.currentTarget.scrollTop);
-    },
-    [followScroll],
-  );
-  const common = { onScroll, listRef: follow.listRef, measure: virtual, measureRow, hasMeasured };
+  const { offset, listRef } = useStreamOffset(virtual);
+  const common = { listRef, measure: virtual, measureRow, hasMeasured };
   if (!virtual) {
     return {
       ...common,
@@ -1149,7 +1142,7 @@ function useTimelineWindow(
       spacerAfter: 0,
     };
   }
-  const startIndex = Math.max(0, indexAtOffset(cumulative, scrollTop) - OVERSCAN_ROWS);
+  const startIndex = Math.max(0, indexAtOffset(cumulative, offset) - OVERSCAN_ROWS);
   const start = Math.min(startIndex, Math.max(0, items.length - VISIBLE_ROWS));
   const end = Math.min(items.length, start + VISIBLE_ROWS);
   const totalHeight = cumulative[items.length] ?? 0;
@@ -1258,11 +1251,6 @@ function TimelineContent({
   }
   return (
     <>
-      {timeline.virtual ? (
-        <p id="coding-workbench-timeline-instructions" className={styles.helpText}>
-          {t("codingWorkbench.timeline.instructions")}
-        </p>
-      ) : null}
       <TimelineList
         items={items}
         timeline={timeline}
@@ -1289,7 +1277,7 @@ function TimelineList({
   restoreFocusRef,
   t,
 }: TimelineListProps): ReactNode {
-  const { virtual, end, onScroll, listRef, spacerBefore, spacerAfter } = timeline;
+  const { virtual, end, listRef, spacerBefore, spacerAfter } = timeline;
   const questionCount = questions.questions.length > 0 ? 1 : 0;
   const total = items.length + questionCount;
   return (
@@ -1298,9 +1286,6 @@ function TimelineList({
       className={styles.timeline}
       data-virtual={virtual}
       aria-label={t("codingWorkbench.timeline.listLabel")}
-      aria-describedby={virtual ? "coding-workbench-timeline-instructions" : undefined}
-      tabIndex={virtual ? 0 : undefined}
-      onScroll={onScroll}
       data-timeline-rows=""
     >
       {virtual && spacerBefore > 0 ? <TimelineSpacer size={spacerBefore} /> : null}
@@ -1552,6 +1537,7 @@ function ModelReasoning({
   );
   const onToggle = (event: SyntheticEvent<HTMLDetailsElement>): void =>
     toggleReasoning(texts, event.currentTarget.open, openKey, own ? messageId : undefined);
+  const title = reasoningTitle(message, live);
   return (
     <details
       className={styles.cmpReasoning}
@@ -1559,12 +1545,7 @@ function ModelReasoning({
       open={texts.openReasoning.has(openKey)}
       onToggle={onToggle}
     >
-      <summary
-        className={styles.cmpActivitySummary}
-        onClick={(event) => reportCodingWorkbenchSummaryActivated("model-reasoning", event)}
-      >
-        <span>{t(reasoningTitle(message, live))}</span>
-      </summary>
+      <ReasoningSummary title={title} source={shown.source} t={t} />
       <p className={styles.cmpReasoningText}>
         {shown.source}
         <TextTrailing
@@ -1574,6 +1555,58 @@ function ModelReasoning({
         />
       </p>
     </details>
+  );
+}
+
+function ReasoningSummary({
+  title,
+  source,
+  t,
+}: {
+  readonly title: ReturnType<typeof reasoningTitle>;
+  readonly source: string;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  return (
+    <summary
+      className={`${styles.cmpActivitySummary} ${styles.cmpReasoningSummary}`}
+      onClick={(event) => reportCodingWorkbenchSummaryActivated("model-reasoning", event)}
+    >
+      <span className={styles.cmpReasoningLabel}>{t(title)}</span>
+      <ReasoningPreview
+        source={source}
+        thinking={title === "codingWorkbench.activity.reasoning.thinking"}
+      />
+    </summary>
+  );
+}
+
+/** Characters of the reasoning a closed block previews on its summary line. */
+const REASONING_PREVIEW_CHARS = 160;
+
+// #4586: a closed reasoning block previews one line of what the model thought, dimmed, instead of a
+// bare "Thought" row: the newest line while it still thinks, the first once it moved on. The preview
+// is visual only and drawn from an attribute: the block's text stays the model's text once, and the
+// summary keeps its plain name. The opened block reads the whole text.
+function ReasoningPreview({
+  source,
+  thinking,
+}: {
+  readonly source: string;
+  readonly thinking: boolean;
+}): ReactNode {
+  const lines = source
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const line = (thinking ? lines.at(-1) : lines[0]) ?? "";
+  if (line === "") return null;
+  return (
+    <span
+      className={styles.cmpReasoningPreview}
+      data-preview={line.slice(0, REASONING_PREVIEW_CHARS)}
+      aria-hidden="true"
+    />
   );
 }
 
@@ -1621,12 +1654,20 @@ function MessageContent({
   // Segments are the feed's transport bound (4,096 characters each), not paragraphs: a long prompt
   // is one text, so it renders as one block. A paragraph per segment opened a gap at an arbitrary
   // character, mid-word or between the CR and LF of a Windows line ending (#4068 W12).
+  const text = message.segments.map((segment) => segment.text).join("");
+  if (text.trim() === "" && message.truncated) return <MessageShedNote t={t} />;
   return (
     <p>
-      {message.segments.map((segment) => segment.text).join("")}
+      {text}
       {truncationFor(message, t) ?? null}
     </p>
   );
+}
+
+// #4586: a message the feed's bound left without any text says that in a sentence, instead of a
+// lone truncation mark with nothing before it.
+function MessageShedNote({ t }: { readonly t: CodingWorkbenchTranslate }): ReactNode {
+  return <p className={styles.cmpMessageShed}>{t("codingWorkbench.activity.messageShed")}</p>;
 }
 
 // What an answer shows: its complete Markdown source once read, otherwise the part the feed carries.
@@ -1701,6 +1742,7 @@ function AssistantAnswer({
   // React skip the stale ones and keep the window responsive, and always settles on the newest.
   const deferredSource = useDeferredValue(shown.source);
   const source = live ? deferredSource : shown.source;
+  if (shown.state === "cut" && shown.source.trim() === "") return <MessageShedNote t={t} />;
   // While the answer still streams, SafeMarkdown renders its code without highlighting or list
   // evidence on every update; the finished answer renders in full as soon as it is finished — also
   // while the run waits for the operator's decision.
@@ -1862,14 +1904,7 @@ function StepRow({
   const shownState = useShownToolState(tool, item.superseded === true);
   const origin = toolFailureOrigin(tool);
   return (
-    <li
-      ref={rowRef}
-      className={styles.timelineItem}
-      aria-posinset={position}
-      aria-setsize={total}
-      aria-busy={shownState === "running" || shownState === "pending"}
-      data-timeline-kind="tool"
-    >
+    <ToolRowItem rowRef={rowRef} position={position} total={total} state={shownState}>
       <details
         className={styles.toolCard}
         data-tool-state={shownState}
@@ -1899,6 +1934,34 @@ function StepRow({
           t={t}
         />
       </details>
+    </ToolRowItem>
+  );
+}
+
+// One tool call's list item: its place in the list and whether it is still working.
+function ToolRowItem({
+  rowRef,
+  position,
+  total,
+  state,
+  children,
+}: {
+  readonly rowRef: RefObject<HTMLLIElement | null>;
+  readonly position: number;
+  readonly total: number;
+  readonly state: ShownToolState;
+  readonly children: ReactNode;
+}): ReactNode {
+  return (
+    <li
+      ref={rowRef}
+      className={styles.timelineItem}
+      aria-posinset={position}
+      aria-setsize={total}
+      aria-busy={state === "running" || state === "pending"}
+      data-timeline-kind="tool"
+    >
+      {children}
     </li>
   );
 }
@@ -1923,14 +1986,7 @@ function CommandRow({
   const opens =
     shownState === "running" || opensWithFailure(origin) || OPEN_WITH_REASON_STATES.has(shownState);
   return (
-    <li
-      ref={rowRef}
-      className={styles.timelineItem}
-      aria-posinset={position}
-      aria-setsize={total}
-      aria-busy={shownState === "running" || shownState === "pending"}
-      data-timeline-kind="tool"
-    >
+    <ToolRowItem rowRef={rowRef} position={position} total={total} state={shownState}>
       <details
         className={styles.cmdCard}
         data-tool-state={shownState}
@@ -1948,7 +2004,7 @@ function CommandRow({
         </summary>
         <CommandBody tool={tool} detail={detail} origin={origin} state={shownState} t={t} />
       </details>
-    </li>
+    </ToolRowItem>
   );
 }
 
@@ -1990,46 +2046,71 @@ function CommandLine({
   );
 }
 
-// The row's right-hand facts: the exit status (a non-zero code marked as such), how long it ran or
-// has been running, and how many lines it printed. A failure Keiko or the clock caused names it.
-function CommandMeta({
-  tool,
-  state,
-  origin,
-  t,
-}: {
+interface CommandFactsProps {
   readonly tool: CodingSafeActivityTool;
   readonly state: ShownToolState;
   readonly origin: CodingSafeActivityToolFailureOrigin | undefined;
   readonly t: CodingWorkbenchTranslate;
-}): ReactNode {
-  const runningSince = useExecutionStart(state, tool.occurredAt);
-  const facts = tool.presentation;
-  const exitCode = facts?.exitCode;
-  const lineCount = facts?.output?.lineCount;
+}
+
+// The row's right-hand facts: how it ended, how long it ran or has been running, and how many lines
+// it printed.
+function CommandMeta(props: CommandFactsProps): ReactNode {
   return (
     <span className={styles.cmdMeta}>
-      {state === "succeeded" ? (
-        <span className="sr-only">{t("codingWorkbench.activity.toolState.succeeded")}</span>
-      ) : null}
-      {origin === "command-failed" ? (
-        <span className="sr-only">
-          {t("codingWorkbench.activity.failureOrigin.command-failed")}
-        </span>
-      ) : null}
-      {origin !== undefined && origin !== "command-failed" ? (
-        <ToolFailureLabel tool={tool} origin={origin} t={t} />
-      ) : null}
+      <CommandOutcomeFacts {...props} />
+      <CommandRunFacts {...props} />
+    </span>
+  );
+}
+
+// How it ended: a non-zero exit code marked as such, a failure Keiko or the clock caused by name, a
+// state that is not an ordinary exit as its badge. A success and a failed command speak only to a
+// screen reader; the exit code shows it.
+function CommandOutcomeFacts({ tool, state, origin, t }: CommandFactsProps): ReactNode {
+  const exitCode = tool.presentation?.exitCode;
+  const failedOrigin = origin !== undefined && origin !== "command-failed" ? origin : undefined;
+  const spoken = spokenOutcome(state, origin, t);
+  return (
+    <>
+      {spoken === undefined ? null : <span className="sr-only">{spoken}</span>}
+      {failedOrigin === undefined ? null : (
+        <ToolFailureLabel tool={tool} origin={failedOrigin} t={t} />
+      )}
       {exitCode === undefined || exitCode === 0 ? null : (
         <span className={styles.cmdExit} data-exit="non-zero">
           {t("codingWorkbench.activity.commandRow.exit", { code: exitCode })}
         </span>
       )}
-      {state !== "succeeded" && state !== "exited" && origin === undefined ? (
-        <ToolStateBadge tool={tool} state={state} t={t} />
-      ) : null}
-      {state === "running" ? <RunningFor since={runningSince} t={t} /> : null}
-      {lineCount === undefined || state === "running" ? null : (
+      {showsStateBadge(state, origin) ? <ToolStateBadge tool={tool} state={state} t={t} /> : null}
+    </>
+  );
+}
+
+function spokenOutcome(
+  state: ShownToolState,
+  origin: CodingSafeActivityToolFailureOrigin | undefined,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  if (origin === "command-failed")
+    return t("codingWorkbench.activity.failureOrigin.command-failed");
+  return state === "succeeded" ? t("codingWorkbench.activity.toolState.succeeded") : undefined;
+}
+
+function showsStateBadge(
+  state: ShownToolState,
+  origin: CodingSafeActivityToolFailureOrigin | undefined,
+): boolean {
+  return state !== "succeeded" && state !== "exited" && origin === undefined;
+}
+
+function CommandRunFacts({ tool, state, t }: CommandFactsProps): ReactNode {
+  const runningSince = useExecutionStart(state, tool.occurredAt);
+  const lineCount = tool.presentation?.output?.lineCount;
+  if (state === "running") return <RunningFor since={runningSince} t={t} />;
+  return (
+    <>
+      {lineCount === undefined ? null : (
         <span className={styles.cmdFact}>
           {lineCount === 1
             ? t("codingWorkbench.activity.commandRow.lines.one")
@@ -2037,7 +2118,7 @@ function CommandMeta({
         </span>
       )}
       <ToolRowDuration tool={tool} t={t} />
-    </span>
+    </>
   );
 }
 
@@ -2056,9 +2137,25 @@ function CommandBody({
   readonly state: ShownToolState;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
-  const repeated = tool.presentation?.failureCount ?? 1;
   return (
     <div className={styles.cmdBody}>
+      <CommandWhy tool={tool} origin={origin} state={state} t={t} />
+      <CommandDetailStatus tool={tool} detail={detail} t={t} />
+      {detail === undefined || detail.status === "read" ? (
+        <>
+          <CommandError text={tool.presentation?.errorText} t={t} />
+          {state === "pending" ? null : <CommandOutput tool={tool} t={t} />}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+// Why it ended as it did, where the output cannot say it, and how often the same command failed.
+function CommandWhy({ tool, origin, state, t }: CommandFactsProps): ReactNode {
+  const repeated = tool.presentation?.failureCount ?? 1;
+  return (
+    <>
       {origin === undefined || origin === "command-failed" ? (
         <ToolOutcome tool={tool} state={state} t={t} />
       ) : (
@@ -2069,14 +2166,7 @@ function CommandBody({
           {t("codingWorkbench.activity.failedTimes", { count: repeated })}
         </p>
       ) : null}
-      <CommandDetailStatus tool={tool} detail={detail} t={t} />
-      {detail === undefined || detail.status === "read" ? (
-        <>
-          <CommandError text={tool.presentation?.errorText} t={t} />
-          {state === "pending" ? null : <CommandOutput tool={tool} t={t} />}
-        </>
-      ) : null}
-    </div>
+    </>
   );
 }
 

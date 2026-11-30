@@ -113,8 +113,8 @@ describe("model texts stay with their own run", () => {
     const [earlierRow, currentRow] = Array.from(
       container.querySelectorAll('[data-timeline-kind="message"]'),
     );
-    expect(earlierRow?.textContent).toContain("Output truncated");
-    expect(currentRow?.textContent).not.toContain("Output truncated");
+    expect(earlierRow?.textContent).toContain("Text shortened");
+    expect(currentRow?.textContent).not.toContain("Text shortened");
     expect(text.match(/CURRENT answer/gu)?.length).toBe(40);
   });
 
@@ -138,7 +138,7 @@ describe("model texts stay with their own run", () => {
     fireEvent(earlierDetails, new Event("toggle"));
     expect(readReasoning).not.toHaveBeenCalled();
     expect(earlierDetails.textContent).toContain("earlier thought");
-    expect(earlierDetails.textContent).toContain("Output truncated");
+    expect(earlierDetails.textContent).toContain("Text shortened");
     expect(earlierDetails.textContent).not.toContain("CURRENT reasoning");
   });
 

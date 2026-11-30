@@ -21,6 +21,9 @@
   background: transparent;
   overflow: hidden;
   container-type: inline-size;
+  /* #4586: every scroller in the Workbench draws its thumb in the line tokens, in dark and light.
+     The property inherits, so no nested region falls back to a light platform thumb. */
+  scrollbar-color: var(--border-strong) transparent;
 }
 
 .statusBadge,
@@ -1335,11 +1338,6 @@
   list-style: none;
 }
 
-.timeline:focus-visible {
-  outline: var(--focus-w) solid var(--focus-ring);
-  outline-offset: var(--space-1);
-}
-
 .timelineItem {
   min-width: 0;
   padding: 0;
@@ -1458,6 +1456,36 @@
   color: var(--text-secondary);
 }
 
+/* #4586: a closed reasoning block is one dimmed line: its label and a preview of the thought. */
+.cmpReasoningSummary {
+  min-width: 0;
+  min-height: 1.75rem;
+  color: var(--text-tertiary);
+}
+
+.cmpReasoningLabel {
+  flex: 0 0 auto;
+  font-weight: var(--weight-medium);
+}
+
+.cmpReasoningPreview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-style: italic;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmpReasoningPreview::before {
+  content: attr(data-preview);
+}
+
+details[open] > .cmpReasoningSummary > .cmpReasoningPreview {
+  display: none;
+}
+
 .cmpReasoningText {
   margin: var(--space-2) 0 0;
   font-size: var(--text-body-sm);
@@ -1476,7 +1504,9 @@
   align-items: center;
   gap: var(--space-2);
   min-height: 2rem;
-  padding-block: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  margin-inline: calc(-1 * var(--space-2));
+  border-radius: var(--radius-control);
   cursor: pointer;
   font-size: var(--text-body-sm);
   line-height: 1.5;
@@ -1503,10 +1533,14 @@ details[open] > .cmpActivitySummary::after {
   transform: rotate(225deg) translate(-1px, -1px);
 }
 
+.cmpActivitySummary:hover {
+  background: var(--button-ghost-surface-hover);
+}
+
+/* #4586: the ring stays inside its row, rounded, instead of drawing lines past the column. */
 .cmpActivitySummary:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-  border-radius: var(--radius-control);
+  outline-offset: -2px;
 }
 
 .cmpActivitySummary:hover {
@@ -1719,9 +1753,10 @@ details[open] > .cmpActivitySummary::after {
 }
 
 .cmpToolText {
-  max-height: 20rem;
+  /* No height cap: the feed already bounds a tool's text, and a capped box was a second scroller
+     inside the stream (#4586). Long lines wrap. */
   margin: 0;
-  overflow: auto;
+  overflow-x: auto;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   padding: var(--space-2);
@@ -2377,12 +2412,20 @@ details[open] > .cmdSummary {
   margin-top: var(--space-1);
 }
 
+/* #4586: a cut text ends in a quiet, attached mark — a fact about that text, not an alarm. */
 .truncationMark {
   display: block;
   margin-top: var(--space-1);
-  color: var(--feedback-warning);
+  color: var(--text-tertiary);
   font-size: var(--text-caption);
-  font-weight: var(--weight-semibold);
+  font-style: italic;
+}
+
+.cmpMessageShed {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-style: italic;
 }
 
 @container (max-width: 720px) {
@@ -2586,12 +2629,6 @@ details[open] > .cmdSummary {
   padding: 0 0 0 var(--space-3);
   border-inline-start: 1px solid var(--border-subtle);
   list-style: none;
-}
-.timeline[data-virtual="true"] {
-  max-height: 60vh;
-  overflow-y: auto;
-  /* Chain to the session stream at the list's edges so the wheel never dead-ends inside it. */
-  overscroll-behavior: auto;
 }
 
 .cmpConversation {

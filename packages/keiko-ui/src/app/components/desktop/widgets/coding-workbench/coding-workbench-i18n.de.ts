@@ -731,8 +731,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.group.other": "{count} weitere Schritte",
   "codingWorkbench.activity.group.other.one": "1 weiterer Schritt",
   "codingWorkbench.timeline.title": "Aktivität",
-  "codingWorkbench.timeline.instructions":
-    "Zeitleiste fokussieren und dann mit Pfeil- oder Bild-auf- und Bild-ab-Tasten scrollen.",
   "codingWorkbench.timeline.listLabel": "Coding-Lauf-Ereigniszeitleiste",
   "codingWorkbench.timeline.tool.git_status": "Git-Status",
   "codingWorkbench.timeline.tool.repository_search": "Repository-Suche",
@@ -857,7 +855,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.retry": "Aktivität erneut verbinden",
   "codingWorkbench.activity.truncated": "Aktivität gekürzt.",
   "codingWorkbench.activity.dropped": "{count} Aktualisierung(en) ausgelassen.",
-  "codingWorkbench.activity.truncationMark": "Ausgabe gekürzt",
+  "codingWorkbench.activity.truncationMark": "Text gekürzt",
+  "codingWorkbench.activity.messageShed": "Der Text dieser Nachricht wird nicht mehr angezeigt.",
   "codingWorkbench.activity.outputLimitReached":
     "Diese Antwort hat das Ausgabelimit des Modells erreicht und wurde abgeschnitten.",
   "codingWorkbench.activity.answerLoading": "Der Rest wird geladen …",
