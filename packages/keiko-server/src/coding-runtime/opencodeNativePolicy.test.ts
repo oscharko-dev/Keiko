@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { validateCodingWorkbenchPermissionRequest } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
@@ -24,6 +24,10 @@ import {
   type OpenCodeNativePolicyRequest,
   openCodeNativeCreditedKinds,
   openCodeNativeVerificationKind,
+  openCodeExternalDirectoryAsk,
+  openCodeExternalReadCovered,
+  openCodeExternalTargetContained,
+  openCodeSameExternalPath,
 } from "./opencodeNativePolicy.js";
 import { openCodeNativeMcpAdmission } from "./opencodeNativeMcp.js";
 import {
@@ -1460,6 +1464,147 @@ describe("accepted external references (#3900 AC5)", () => {
 // output directory and tells the model where. Reading it back is the model's own output, so it is a
 // plain read in every mode; nothing else outside the workspace opens, it is never writable, and the
 // sensitive-path, link and hard-link refusals hold inside it.
+describe("one approval for one external read (parity row C08)", () => {
+  const ask = (
+    permission: string,
+    resources: readonly string[],
+    fields: Partial<OpenCodeNativePolicyRequest> = {},
+  ): OpenCodeNativePolicyRequest => ({
+    runId: "run_1",
+    sessionID: "ses_1",
+    permission,
+    resources,
+    ...fields,
+  });
+  function external(): { readonly root: string; readonly docs: string; readonly note: string } {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-external-c08-")));
+    const docs = join(root, "docs");
+    mkdirSync(docs);
+    const note = join(docs, "a.md");
+    writeFileSync(note, "marker\n");
+    return { root, docs, note };
+  }
+
+  it("names the concrete target and the directories of an external_directory ask only", () => {
+    const target = { externalTarget: "/ext/docs/a.md" };
+    expect(
+      openCodeExternalDirectoryAsk(ask("external_directory", ["/ext/docs/*"], target)),
+    ).toEqual({ target: "/ext/docs/a.md", directories: ["/ext/docs"] });
+    // Without the target the card cannot name what it approves: nothing is carried.
+    expect(
+      openCodeExternalDirectoryAsk(ask("external_directory", ["/ext/docs/*"])),
+    ).toBeUndefined();
+    expect(
+      openCodeExternalDirectoryAsk(
+        ask("external_directory", ["/ext/docs/*"], { externalTarget: "docs/a.md" }),
+      ),
+    ).toBeUndefined();
+    for (const resources of [["docs/*"], [], ["/*"], ["/ext/docs/*", "rel/*"]])
+      expect(
+        openCodeExternalDirectoryAsk(ask("external_directory", resources, target)),
+      ).toBeUndefined();
+    expect(openCodeExternalDirectoryAsk(ask("read", ["/ext/docs/a.md"], target))).toBeUndefined();
+  });
+
+  it("shows the concrete target on the external directory card", () => {
+    const { root, docs, note } = external();
+    try {
+      const decision = decideOpenCodeNativePolicy({
+        mode: "supervised-coding",
+        workspaceRoot: join(root, "workspace"),
+        externalRoots: [docs],
+        request: ask("external_directory", [`${docs}/*`], { externalTarget: note }),
+        nowMs: NOW,
+      });
+      if (decision.effect !== "ask") throw new Error("expected ask");
+      expect(decision.event.nativeAction?.resources).toEqual([note]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("covers a read or list of exactly the approved target inside the approved directory", () => {
+    const { root, docs, note } = external();
+    try {
+      const approval = { target: note, directories: [docs] };
+      expect(openCodeExternalReadCovered(ask("read", [note]), approval)).toBe(true);
+      expect(
+        openCodeExternalReadCovered(ask("list", [docs]), { target: docs, directories: [docs] }),
+      ).toBe(true);
+      expect(openCodeExternalTargetContained(approval)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // Review of #4581: on Windows the read call names `C:\\…` while OpenCode writes its resources with
+  // `/`, so a raw string compare raised the second card for every ordinary Windows path.
+  it("takes two spellings of one absolute path as the same under the host's rules", () => {
+    expect(openCodeSameExternalPath("C:\\ext\\docs\\a.md", "C:/ext/docs/a.md", win32)).toBe(true);
+    expect(openCodeSameExternalPath("c:\\EXT\\docs\\a.md", "C:/ext/docs/a.md", win32)).toBe(true);
+    expect(openCodeSameExternalPath("C:\\ext\\docs\\a.md", "C:/ext/docs/", win32)).toBe(false);
+    expect(openCodeSameExternalPath("C:\\ext\\docs\\a.md", "C:/ext/docs/b.md", win32)).toBe(false);
+    expect(openCodeSameExternalPath("docs\\a.md", "C:/ext/docs/a.md", win32)).toBe(false);
+    expect(openCodeSameExternalPath("/ext/docs/a.md", "/ext/docs//a.md", posix)).toBe(true);
+    expect(openCodeSameExternalPath("/ext/docs/A.md", "/ext/docs/a.md", posix)).toBe(false);
+    expect(openCodeSameExternalPath("ext/docs/a.md", "/ext/docs/a.md", posix)).toBe(false);
+  });
+
+  // Audit 2026-11-29: resolving `..` by text names the parent of a link's own folder, while the
+  // system opens the parent of the link's target; a dot segment is therefore never the same path.
+  it("never takes a path with a dot segment as the approved one", () => {
+    expect(openCodeSameExternalPath("/ext/link/../a.md", "/ext/a.md", posix)).toBe(false);
+    expect(openCodeSameExternalPath("/ext/a.md", "/ext/link/../a.md", posix)).toBe(false);
+    expect(openCodeSameExternalPath("/ext/./a.md", "/ext/a.md", posix)).toBe(false);
+    expect(openCodeSameExternalPath("C:\\ext\\link\\..\\a.md", "C:/ext/a.md", win32)).toBe(false);
+    expect(openCodeSameExternalPath("C:\\ext\\a.md", "C:/ext/./a.md", win32)).toBe(false);
+    expect(openCodeSameExternalPath("/ext/a..md", "/ext/a..md", posix)).toBe(true);
+  });
+
+  it("covers no other file, no search, no other action and nothing outside it", () => {
+    const { root, docs, note } = external();
+    try {
+      const other = join(docs, "b.md");
+      writeFileSync(other, "other\n");
+      const approval = { target: note, directories: [docs] };
+      expect(openCodeExternalReadCovered(ask("read", [other]), approval)).toBe(false);
+      expect(openCodeExternalReadCovered(ask("read", [note, other]), approval)).toBe(false);
+      expect(openCodeExternalReadCovered(ask("read", []), approval)).toBe(false);
+      // A search names a pattern the first card did not show: it is asked on its own.
+      expect(
+        openCodeExternalReadCovered(ask("grep", ["TODO"], { searchPath: docs }), approval),
+      ).toBe(false);
+      expect(openCodeExternalReadCovered(ask("glob", [note], { searchPath: docs }), approval)).toBe(
+        false,
+      );
+      expect(openCodeExternalReadCovered(ask("edit", [note]), approval)).toBe(false);
+      expect(openCodeExternalReadCovered(ask("shell", [`cat ${note}`]), approval)).toBe(false);
+      // A target that is gone, or that is not inside the approved directory, is not carried.
+      const gone = { target: join(docs, "gone.md"), directories: [docs] };
+      expect(openCodeExternalReadCovered(ask("read", [gone.target]), gone)).toBe(false);
+      const outside = { target: note, directories: [join(root, "elsewhere")] };
+      expect(openCodeExternalReadCovered(ask("read", [note]), outside)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not carry a target that is a link out of the approved directory", (testContext) => {
+    const { root, docs } = external();
+    try {
+      const secret = join(root, "secret.txt");
+      writeFileSync(secret, "outside\n");
+      const link = join(docs, "link.md");
+      plantSymlinkOrSkip(testContext, secret, link);
+      const approval = { target: link, directories: [docs] };
+      expect(openCodeExternalTargetContained(approval)).toBe(false);
+      expect(openCodeExternalReadCovered(ask("read", [link]), approval)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("the saved full output of a shortened tool result (PERF-2)", () => {
   function saved(): { readonly root: string; readonly output: string; readonly workspace: string } {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-native-tool-output-")));

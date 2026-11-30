@@ -798,6 +798,12 @@ the `permission` class the runtime asked about (an `edit` permission covers edit
 Code Mode program), `schedule`, `session`, `worktree`, `mcp` or `other`. It is derived from the
 evaluated permission (an MCP tool by its classification), never from a path, command or argument, so
 a log tells a command from a file edit or a scheduled-task change without any body.
+A read or list of an accepted external reference that the same call's approved
+`external_directory` card already named (exactly that target, still inside the approved directory)
+is recorded with `effect` `ask`, `outcome` `approved`, `approvalCarried` `external-directory` and no
+`requestId`: no second card was shown for it. A refusal after such a carried approval (an authority
+refusal, a re-check that found the target left the directory) keeps `approvalCarried` and also has
+no `requestId`. A search is never carried: it gets a card of its own.
 
 `coding-runtime.tool-output.shortened` records one line per tool call whose result the runtime kept
 only the start of for the model (its `tool_output` cap, 51,200 bytes and 2,000 lines, protects the
@@ -873,10 +879,13 @@ user-level files are read.
 `coding-runtime.schedule.wake`, `coding-runtime.schedule.control` and `coding-runtime.schedule.lease`
 record scheduled continuations (#4271, ADR-0137): a schedule a native run's model created wakes its
 task at the due time while Keiko runs. The wake line records `started`, `waiting` (closed `wait`:
-`run-active`, `workspace-inactive`, `retrying`), `refused`, `fired`, `missed`, `auto-paused`,
+`run-active`, `workspace-inactive`, `retrying`; never for the task whose own wake run holds the
+slot, since that run fires its due schedules), `refused`, `fired`, `missed`, `auto-paused`,
 `removed`, `retain-lost` or `failed`, with the task and schedule digests, the wake run's id and mode,
 counts and the due lag; the control line records a human's pause, resume, delete or list, or the
-pause after three missed wakes (`initiator` `missed-wakes`); the lease line records Keiko's hold on
+pause after three missed wakes (`initiator` `missed-wakes`), and a listing names its closed
+`scheduleSource`: `live` when the task's run held its session and the rows came from that run's
+database, `retained` otherwise; the lease line records Keiko's hold on
 the runtime's scheduler, its release in the wake run and the re-hold once the schedule fired. Lines
 of one wake run carry its run id as correlation; lines that belong to no run carry a correlation
 derived from the schedule's digest. Never a schedule id, name, cadence or prompt.
@@ -1497,6 +1506,22 @@ Chat draft persistence uses `chat.draft.operation` for read/save lifecycle and s
 Coding Workbench composer reuses that store per Workbench window (`surface: "coding-workbench"`).
 Draft text belongs to the authenticated, chat-bound private UiStore and never enters logs or
 browser persistence; stale revisions fail closed (ADR-0114 D1).
+
+## Attachment text
+
+`desktop.attachment.text` records one read of an attached file's text by
+`POST /api/desktop/chat/attachments/text` (owner decision 2026-11-29: every attachment format is
+accepted). It carries the closed `outcome` (`extracted`, `oversized`, `unsupported-format`,
+`no-text-layer`, `malformed`, `encrypted`, `empty`, `timed-out`, `invalid-request` for a body
+that is not one bounded request, or `cancelled` once the browser left before the answer, which
+stops the parse and answers 499), the closed `format` that yielded the text (`docx`, `xlsx`,
+`pptx`, `pdf`, `html`, `csv`, `text`), `inputBytes`, `extractedBytes`, `truncated` and
+`durationMs`. The text is redacted before it is cut to the attachment text bound, so a configured
+secret the cut crosses never returns as a prefix. A refusal is a `warn` line under the request's
+correlation; a cancelled read is an `info` line. A cancelled Chat send starts no later file. File names, types and
+text never enter the line; a browser-side failure to reach the reader is a body-free client
+diagnostic. Chat shows the reason a document gave no text; the Workbench names it as a refused
+attachment.
 
 ## Central MCP settings
 

@@ -1176,6 +1176,44 @@ describe("production coding runtime resolver", () => {
       expect(bound.admitPromptInputs).toBeUndefined();
       expect(bound.deliverPrompt).toBeUndefined();
     });
+
+    // C09 lab walk: the binding rebuilt the port member by member and dropped `listSchedules` and
+    // `turnWaitExpired`, so neither reached a real run. Every member the backend offers survives.
+    it("hands on every member of the backend's turn port, wrapping only the turn lifecycle", () => {
+      const member = (): never => {
+        throw new Error("not called");
+      };
+      const port: Required<ProductionRuntimeTurnPort> = {
+        submitTurn: () => Promise.resolve(true),
+        selectableAgents: ["build"],
+        admitPromptInputs: member,
+        deliverPrompt: member,
+        listCommands: member,
+        admitCommand: member,
+        listMentions: member,
+        mcpAuthorization: {} as never,
+        abortTurn: () => Promise.resolve(true),
+        turnWaitExpired: () => true,
+        waitForTerminal: () => Promise.resolve("succeeded" as const),
+        revertTurn: member,
+        revertState: member,
+        commitStagedRevert: member,
+        listSchedules: member,
+        listInbox: member,
+        actOnInbox: member,
+      };
+      const bound = bindExplicitSkillTurns(
+        port,
+        createExplicitSkillInvocationTracker(createServerApprovedSkillCatalog()),
+      );
+
+      expect(Object.keys(bound).sort()).toEqual(Object.keys(port).sort());
+      const wrapped = new Set(["submitTurn", "abortTurn", "waitForTerminal"]);
+      for (const key of Object.keys(port) as (keyof ProductionRuntimeTurnPort)[]) {
+        if (!wrapped.has(key)) expect(bound[key], key).toBe(port[key]);
+      }
+      expect(bound.turnWaitExpired?.("run-1")).toBe(true);
+    });
   });
 
   // KfQ 3954841973: a backend process (plus its HTTP/SSE client and tool bridge) was already
@@ -2213,6 +2251,7 @@ import {
 } from "../tool-catalog/__fixtures__/catalogRuntimeFixture.js";
 import { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
 import { createInMemoryRuntimeCapabilityStore } from "./runtimeCapabilityStore.js";
+import type { ProductionRuntimeTurnPort } from "./productionCodingRuntimePorts.js";
 import {
   DEFAULT_RUNTIME_MAX_DURATION_MINUTES,
   productionRuntimeAuthorityFacts,

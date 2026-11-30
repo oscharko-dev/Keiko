@@ -245,7 +245,9 @@ export function ToolTextDetail({
           t={t}
         />
       )}
-      {facts.output === undefined ? null : <ToolOutputBlock output={facts.output} t={t} />}
+      {facts.output === undefined ? null : (
+        <ToolOutputBlock output={facts.output} report={tool.tool === "subagent"} t={t} />
+      )}
       {facts.outputShortened === undefined ? null : (
         <ToolOutputShortenedHint shortened={facts.outputShortened} t={t} />
       )}
@@ -280,15 +282,20 @@ function ToolTextBlock({
   );
 }
 
+// A subagent's output is the report its child sent back, so it is labelled as that report.
 function ToolOutputBlock({
   output,
+  report,
   t,
 }: {
   readonly output: CodingSafeActivityToolOutput;
+  readonly report: boolean;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const captionId = useId();
-  const label = t("codingWorkbench.activity.output");
+  const label = t(
+    report ? "codingWorkbench.activity.subagentReport" : "codingWorkbench.activity.output",
+  );
   return (
     <figure className={styles.cmpToolBlock} aria-labelledby={captionId}>
       <figcaption id={captionId} className={styles.cmpToolBlockLabel}>

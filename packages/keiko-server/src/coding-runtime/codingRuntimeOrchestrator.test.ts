@@ -10838,6 +10838,34 @@ describe("native session continuity requested by a start", () => {
       });
     });
 
+    it("lists live schedules only of the task whose run holds the session", async () => {
+      const w = world();
+      const host = w.f.orchestrator.scheduledWakeHost();
+      const rows = [
+        {
+          id: "aut_1",
+          status: "done",
+          cadence: "at",
+          runCount: 1,
+          failures: 0,
+          consentMode: "governed-assist",
+        },
+      ] as const;
+      const schedules = vi.fn((runId: string) => (runId === "run-2" ? rows : undefined));
+      Object.assign(w.f.taskDispatcher, { schedules });
+      vi.spyOn(w.history, "forRun").mockImplementation((runId) =>
+        runId === "run-2" ? FORKED_TASK : undefined,
+      );
+      // No run holds any session yet: the retained entry is current.
+      expect(host.liveSchedules?.(FORKED_TASK.id)).toBeUndefined();
+
+      await host.start(plan("supervised-coding"));
+
+      expect(host.liveSchedules?.(FORKED_TASK.id)).toBe(rows);
+      expect(host.liveSchedules?.("task-other")).toBeUndefined();
+      expect(schedules.mock.calls).toEqual([["run-2"]]);
+    });
+
     it("refuses a wake without an intent or a run to continue", async () => {
       const w = world();
       const host = w.f.orchestrator.scheduledWakeHost();

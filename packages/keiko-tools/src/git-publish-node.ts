@@ -31,6 +31,8 @@ import { GIT_DELIVERY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runti
 import {
   buildPushArgv,
   buildSetUpstreamToArgv,
+  buildUpstreamRead,
+  type GitUpstreamRead,
   classifyGitPublishRejection,
   GIT_PUBLISH_COMMAND_RULES,
   gitPublishRejectionToErrorCode,
@@ -178,7 +180,19 @@ function failureFromThrow(error: unknown, durationMs: number): GitPublishExecRes
   return executionResult("failed", durationMs, { errorCode: "internal-error" });
 }
 
-async function runPush(ctx: RunContext, argv: readonly string[]): Promise<GitPublishExecResult> {
+async function runPushExec(
+  ctx: RunContext,
+  argv: readonly string[],
+): Promise<GitPublishExecResult> {
+  return (await runPush(ctx, argv)).exec;
+}
+
+// This file's ONE governed git invocation: the push, the tracking follow-up and the read of the
+// branch's current upstream all spawn through it, with the same sandbox, rules and evidence.
+async function runPush(
+  ctx: RunContext,
+  argv: readonly string[],
+): Promise<{ readonly exec: GitPublishExecResult; readonly stdout: string }> {
   let result: CommandResult;
   try {
     result = await runCommand(
@@ -192,12 +206,12 @@ async function runPush(ctx: RunContext, argv: readonly string[]): Promise<GitPub
       ctx.runDeps,
     );
   } catch (error) {
-    return failureFromThrow(error, 0);
+    return { exec: failureFromThrow(error, 0), stdout: "" };
   }
   if (result.exitCode === 0) {
-    return executionResult("succeeded", result.durationMs);
+    return { exec: executionResult("succeeded", result.durationMs), stdout: result.stdout };
   }
-  return rejectionFromExit(result);
+  return { exec: rejectionFromExit(result), stdout: "" };
 }
 
 export function createNodeGitPublishAdapter(
@@ -246,7 +260,7 @@ async function runPinnedPush(
   req: GitPublishExecRequest,
   onUpstreamTrackingFailure: (() => void) | undefined,
 ): Promise<GitPublishExecResult> {
-  const result = await runPush(ctx, argv);
+  const result = await runPushExec(ctx, argv);
   if (result.outcome === "succeeded" && req.setUpstreamTracking) {
     await applyUpstreamTrackingIfRequested(ctx, req, onUpstreamTrackingFailure);
   }
@@ -268,18 +282,32 @@ async function applyUpstreamTrackingIfRequested(
   onUpstreamTrackingFailure: (() => void) | undefined,
 ): Promise<void> {
   let argv: readonly string[];
+  let read: GitUpstreamRead;
   try {
     argv = buildSetUpstreamToArgv(req.remoteAlias, req.remoteBranchName, req.sourceBranchName);
+    read = buildUpstreamRead(req.sourceBranchName);
   } catch {
     onUpstreamTrackingFailure?.();
     return;
   }
+  // Tracking is established where the branch has none, read immediately before the write: an
+  // upstream the operator configured, perhaps another branch or remote, is never redirected. A read
+  // that fails says nothing about it, so nothing is written then either.
+  const current = await runPush(
+    { ...ctx, runDeps: { ...ctx.runDeps, commandRules: read.commandRules } },
+    read.argv,
+  );
+  if (current.exec.outcome !== "succeeded") {
+    onUpstreamTrackingFailure?.();
+    return;
+  }
+  if (current.stdout.trim().length > 0) return;
   // Reuses `runPush`, this file's ONE governed git invocation (the run-command evidence-wiring pin
   // counts it as the file's single soft-verdict call site): the same sandboxed executor, command
   // rules and termination evidence, and no second call site to justify. Every non-succeeded
   // outcome -- a thrown spawn, a non-zero exit, a harness termination -- is the same best-effort
   // tracking failure and is never propagated to the push's own result.
-  const result = await runPush(ctx, argv);
+  const result = await runPushExec(ctx, argv);
   if (result.outcome !== "succeeded") onUpstreamTrackingFailure?.();
 }
 
@@ -300,7 +328,7 @@ async function runVerifiedPush(
       const authentication = prepareGitHubPushAuthentication(remoteUrl, ctx.runDeps);
       if (!view.isCurrent() || beforeRemoteDispatch?.() === false)
         return executionResult("aborted", 0);
-      return runPush(verifiedRunContext(ctx, view, authentication), [
+      return runPushExec(verifiedRunContext(ctx, view, authentication), [
         ...authentication.configArgs,
         "-c",
         "http.followRedirects=false",

@@ -1,5 +1,9 @@
 import { stripUnsafeFormatChars } from "@oscharko-dev/keiko-contracts/runtime/text-safety";
-import { codingHistoryChunkEnd, codingHistoryChunkSourceId } from "../store/codingHistory.js";
+import {
+  CODING_HISTORY_MESSAGE_MAX_CHARS,
+  codingHistoryChunkEnd,
+  codingHistoryChunkSourceId,
+} from "../store/codingHistory.js";
 import { contentFreeErrorClass } from "../diagnostics-log.js";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import { createHash } from "node:crypto";
@@ -216,6 +220,20 @@ function recordHistory(
 /** A V2 prompt carried hidden context while its activity displayed only the human's task. */
 export function recordContextPresentation(log: ServerLogSink | undefined, runId: string): void {
   recordHistory(log, "context-presented", { correlationId: runId, runId, messageCount: 1 });
+}
+
+/**
+ * The operator message a run starts with, as the composer showed it. A run started by a slash
+ * command may carry no text after the command (ADR-0137 D10); its message is then the command line
+ * itself, never an empty message the history refuses. Text already at the message bound keeps its
+ * own form, so the command name never pushes an admitted start past what the history stores.
+ */
+function startedIntent(request: CodingWorkbenchRuntimeStartRequest): string {
+  if (request.command === undefined) return request.taskIntent;
+  const text = request.taskIntent.trim();
+  if (text.length === 0) return `/${request.command.name}`;
+  const line = `/${request.command.name} ${text}`;
+  return line.length > CODING_HISTORY_MESSAGE_MAX_CHARS ? request.taskIntent : line;
 }
 
 const TASK_TITLE_MAX_CODE_POINTS = 100;
@@ -569,14 +587,14 @@ export class CodingRuntimeHistory {
     const task = history.begin({
       ...(request.conversationId === undefined ? {} : { conversationId: request.conversationId }),
       projectPath: active.instance.repositoryRoot,
-      title: taskTitle(request.taskIntent),
+      title: taskTitle(startedIntent(request)),
       modelId: request.modelId ?? "coding",
       workspaceId: active.instance.workspaceId,
       taskId: active.instance.taskId,
       branch: active.instance.taskBranch,
       operatorDigest,
       runId,
-      intent: request.taskIntent,
+      intent: startedIntent(request),
       ...(options.scheduled === true ? { intentKind: "scheduled" as const } : {}),
     });
     recordHistory(this.log, request.conversationId === undefined ? "created" : "continued", {
@@ -622,11 +640,11 @@ export class CodingRuntimeHistory {
       throw new Error("Coding History unavailable.");
     const forked = history.fork({
       ...forkSourceFields(request.fork, active, source),
-      title: taskTitle(request.taskIntent),
+      title: taskTitle(startedIntent(request)),
       modelId: request.modelId ?? "coding",
       operatorDigest,
       runId,
-      intent: request.taskIntent,
+      intent: startedIntent(request),
     });
     recordHistory(this.log, "forked", {
       correlationId: runId,

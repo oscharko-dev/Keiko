@@ -1,5 +1,6 @@
 import {
   type CodingSafeActivityOutputShortened,
+  type CodingSafeActivityProgramKind,
   CODING_SAFE_ACTIVITY_MAX_TOOL_COMMAND_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TOOL_AGENT_NAME_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TOOL_ERROR_CHARS,
@@ -34,6 +35,7 @@ type ToolDetail = Pick<
   | "agentName"
   | "taskDescription"
   | "taskPrompt"
+  | "programKind"
 >;
 
 /** What one finished or running OpenCode tool part shows beside its state. */
@@ -52,9 +54,11 @@ export function openCodeToolDetail(
   const origin = failureOrigin(name, state, displayState);
   const durationMs = partDuration(part);
   const shortened = shortenedOutput(state);
-  // A Code Mode `execute` row carries no program kind: the program's source text names what it
-  // mentions, not what ran, so no label is read from it (#4491, Code Mode rows keep the neutral label).
+  // A Code Mode `execute` row is named by the nested calls the runtime reports it made
+  // (`metadata.toolCalls`), never by the program's source text, which names what it mentions, not
+  // what ran (#4491).
   return {
+    ...programDetail(name, state),
     ...(shortened === undefined ? {} : { outputShortened: shortened }),
     ...(origin === undefined ? {} : { failureOrigin: origin }),
     ...(durationMs === undefined ? {} : { durationMs }),
@@ -63,6 +67,53 @@ export function openCodeToolDetail(
     ...(errorText === undefined ? {} : { errorText }),
     ...subagentDetail(name, state),
   };
+}
+
+function programDetail(
+  name: string,
+  state: Readonly<Record<string, unknown>>,
+): Pick<ToolDetail, "programKind"> {
+  const programKind = name === "execute" ? reportedProgramKind(state) : undefined;
+  return programKind === undefined ? {} : { programKind };
+}
+
+/** The automation calls that only read; a program made of them changed no schedule. */
+const AUTOMATION_READS: ReadonlySet<string> = new Set(["automation.list", "automation.get"]);
+
+/**
+ * What a Code Mode program did, from the runtime's own list of the nested calls it made: a schedule
+ * change if one call was an automation, a command if one ran a shell, else a tool. No reported call
+ * names no kind, and the row keeps the neutral label. The whole admitted list is read: the pinned
+ * runtime sets no nested-call limit, so a schedule write may follow any number of other calls.
+ */
+function reportedProgramKind(
+  state: Readonly<Record<string, unknown>>,
+): CodingSafeActivityProgramKind | undefined {
+  const calls = record(state.metadata)?.toolCalls;
+  if (!Array.isArray(calls)) return undefined;
+  let kind: CodingSafeActivityProgramKind | undefined;
+  for (const call of calls) {
+    const callKind = nestedCallKind(record(call));
+    if (callKind === "schedule") return "schedule";
+    if (callKind === "command") kind = "command";
+    else if (callKind === "tool") kind ??= "tool";
+  }
+  return kind;
+}
+
+/**
+ * One reported nested call's kind; an entry without a tool name counts as nothing. An automation
+ * write changed a schedule only when that call itself completed: a denied or failed one is a tool.
+ */
+function nestedCallKind(
+  call: Readonly<Record<string, unknown>> | undefined,
+): CodingSafeActivityProgramKind | undefined {
+  const tool = call?.tool;
+  if (typeof tool !== "string") return undefined;
+  if (tool.startsWith("automation.") && !AUTOMATION_READS.has(tool)) {
+    return call?.status === "completed" ? "schedule" : "tool";
+  }
+  return tool === "shell" || tool === "bash" ? "command" : "tool";
 }
 
 // A subagent call says which agent it started, for what and with which prompt: the model's own

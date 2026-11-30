@@ -3,13 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
 
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
 import {
   controlRetainedSchedule,
+  listLiveSchedules,
   listRetainedSchedules,
   retainedScheduleCount,
 } from "./opencodeRetainedSchedules.js";
@@ -559,5 +560,91 @@ describe("controlling a retained schedule", () => {
 
     retain(f, f.source([schedule("aut_a")]));
     expect(control(f, "aut_zz", "pause")).toEqual({ ok: false, reason: "not-found" });
+  });
+});
+
+describe("listLiveSchedules (C09: a run that holds its task's session)", () => {
+  it("reads the live rows of the session, as the runtime left them after a fire", () => {
+    const f = fixture();
+    const path = f.source([
+      schedule("aut_1", {
+        status: "done",
+        trigger: JSON.stringify({ type: "at", at: NOW }),
+        next_due_at: null,
+        run_count: 1,
+      }),
+      schedule("aut_2"),
+    ]);
+    expect(listLiveSchedules(path, SESSION_ID)).toEqual([
+      {
+        id: "aut_1",
+        name: "Check the build",
+        status: "done",
+        cadence: "at",
+        cadenceText: new Date(NOW).toISOString(),
+        runCount: 1,
+        failures: 0,
+        prompt: PROMPT,
+        consentMode: "governed-assist",
+      },
+      expect.objectContaining({ id: "aut_2", status: "active", dueAtMs: NOW + 60_000 }),
+    ]);
+  });
+
+  it("reads only rows the retention audit admits", () => {
+    const f = fixture();
+    const path = f.source([
+      schedule("aut_1", { session_id: "ses_other" }),
+      schedule("aut_2", { trigger: JSON.stringify({ type: "event", event: "push" }) }),
+      schedule("aut_3", { action: promptAction(PROMPT, "ses_other") }),
+      schedule("aut_4", { action: JSON.stringify({ type: "shell", command: "id" }) }),
+      schedule("aut_5", { state: "{}" }),
+      schedule("bad_6"),
+      schedule("aut_7", { name: "n".repeat(RETAINED_SCHEDULE_NAME_MAX_CHARS + 1) }),
+      schedule("aut_8"),
+    ]);
+    expect(listLiveSchedules(path, SESSION_ID)?.map((row) => row.id)).toEqual(["aut_8"]);
+  });
+
+  it("reads at most as many rows as a retained copy may carry", () => {
+    const f = fixture();
+    const rows = Array.from({ length: RETAINED_SCHEDULE_MAX + 1 }, (_, index) =>
+      schedule(`aut_${String(index + 1)}`),
+    );
+    expect(listLiveSchedules(f.source(rows), SESSION_ID)).toHaveLength(RETAINED_SCHEDULE_MAX);
+  });
+
+  // Review 2026-11-29: a wait for the runtime's write lock stalls the server's event loop, so a
+  // locked database fails the read at once and the listing falls back to the retained copy.
+  it("fails a read the runtime's write lock holds out instead of waiting for it", () => {
+    const f = fixture();
+    const path = f.source([schedule("aut_1")]);
+    const writer = new DatabaseSync(path);
+    // A positive busy timeout also ends in `locked`, only after blocking the server for it: the
+    // read must set none, before any statement can wait on the lock.
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec");
+    try {
+      writer.exec("BEGIN EXCLUSIVE");
+      exec.mockClear();
+      expect(() => listLiveSchedules(path, SESSION_ID)).toThrow(/locked/u);
+      const timeouts = exec.mock.calls
+        .map(([sql]) => /^PRAGMA busy_timeout = (\d+)$/u.exec(sql)?.[1])
+        .filter((value) => value !== undefined);
+      expect(timeouts).toEqual(["0"]);
+      expect(exec.mock.calls[0]?.[0]).toMatch(/^PRAGMA busy_timeout/u);
+    } finally {
+      exec.mockRestore();
+      writer.exec("ROLLBACK");
+      writer.close();
+    }
+    expect(listLiveSchedules(path, SESSION_ID)).toHaveLength(1);
+  });
+
+  it("lists nothing for a run without a database or without the automation table", () => {
+    const f = fixture();
+    expect(listLiveSchedules(join(f.root, "run", "absent.db"), SESSION_ID)).toBeUndefined();
+    const bare = join(f.root, "run", "bare.db");
+    new DatabaseSync(bare).close();
+    expect(listLiveSchedules(bare, SESSION_ID)).toEqual([]);
   });
 });

@@ -931,6 +931,8 @@ const START_REFUSAL_SUMMARY_KEYS: ReadonlyMap<string, CodingWorkbenchMessageKey>
   ],
   // #4351: a Start belongs to the model it was pressed for.
   ["CODING_RUNTIME_MODEL_CHANGED_DURING_CHECK", "codingWorkbench.alert.startEndedModelChanged"],
+  // #4491: the run failed before Keiko could record its task, so nothing of it can be opened.
+  ["CODING_RUNTIME_TASK_HISTORY_FAILED", "codingWorkbench.alert.startFailedTaskHistory"],
 ]);
 
 // #4491: every other closed start-refusal code names its cause and the next step. The word after

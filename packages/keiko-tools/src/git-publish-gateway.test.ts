@@ -14,6 +14,7 @@ import type { GitWorktreeSnapshot } from "./git-mutation-preflight.js";
 import {
   buildPushArgv,
   buildSetUpstreamToArgv,
+  buildUpstreamRead,
   classifyGitPublishRejection,
   evaluateGitPublishEffectivePolicy,
   GIT_PUBLISH_ALLOWED_SUBCOMMANDS,
@@ -311,6 +312,42 @@ describe("GIT_PUBLISH_COMMAND_RULES — boundary force/rewrite denial (AC4 layer
       false,
     );
     expect(isCommandAllowed(GIT_PUBLISH_COMMAND_RULES, "git", ["commit"]).allowed).toBe(false);
+  });
+});
+
+describe("the upstream read before tracking is set", () => {
+  it("reads the branch's configured merge target, never a resolved tracking ref", () => {
+    expect(buildUpstreamRead("feat/x").argv).toEqual([
+      "config",
+      "--default",
+      "",
+      "--get",
+      "branch.feat/x.merge",
+    ]);
+    expect(() => buildUpstreamRead("--global")).toThrow(GitPublishArgvError);
+  });
+
+  it("runs under a rule set that admits that read and no write flag or other scope", () => {
+    const { argv, commandRules } = buildUpstreamRead("feat/x");
+    const read = ["-c", "core.pager=cat", ...argv];
+    expect(isCommandAllowed(commandRules, "git", read).allowed).toBe(true);
+    for (const flag of ["--unset", "--add", "--global", "--file", "--edit", "--replace-all"]) {
+      const write = ["config", flag, "branch.feat/x.merge", "refs/heads/y"];
+      expect(isCommandAllowed(commandRules, "git", write).allowed).toBe(false);
+    }
+    expect(isCommandAllowed(commandRules, "git", ["push", "origin"]).allowed).toBe(false);
+    expect(isCommandAllowed(GIT_PUBLISH_COMMAND_RULES, "git", read).allowed).toBe(false);
+  });
+
+  // Audit 2026-11-29: `git config <key> <value>` writes without any flag, so no rule can deny it;
+  // the rule set exists only beside the fixed read, frozen, and is not exported apart from it.
+  it("hands its rule set out only beside the frozen read", async () => {
+    const read = buildUpstreamRead("feat/x");
+    expect(Object.isFrozen(read.argv)).toBe(true);
+    expect(Object.isFrozen(read.commandRules)).toBe(true);
+    const gateway: Record<string, unknown> = await import("./git-publish-gateway.js");
+    const exposed = Object.values(gateway).filter((value) => value === read.commandRules);
+    expect(exposed).toEqual([]);
   });
 });
 

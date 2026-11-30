@@ -278,8 +278,9 @@ describe("Conversation Center release gate (#155)", () => {
     expect(seenRequests).toHaveLength(0);
   });
 
-  // AC2 — Document blocked on text-only model.
-  it("AC2: document attachment on text-only model → 400 CONVERSATION_UNSUPPORTED_MODALITY, gateway zero calls", async () => {
+  // AC2 — owner decision 2026-11-29: every document format is accepted; a model that does not
+  // read the format gets the file's text (documentContext), so a text-only model is no refusal.
+  it("AC2: document attachment on text-only model is accepted and reaches the gateway", async () => {
     const chatId = await createChat();
     const sendRes = await fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
@@ -292,10 +293,8 @@ describe("Conversation Center release gate (#155)", () => {
         attachments: [{ kind: "document", mimeType: "text/plain", sizeBytes: 64 }],
       }),
     });
-    expect(sendRes.status).toBe(400);
-    const body = (await sendRes.json()) as { error?: { code?: string } };
-    expect(body.error?.code).toBe("CONVERSATION_UNSUPPORTED_MODALITY");
-    expect(seenRequests).toHaveLength(0);
+    expect(sendRes.status).toBe(200);
+    expect(seenRequests).toHaveLength(1);
   });
 
   // AC2 — Embedding model is never reachable from the send path.

@@ -23,12 +23,7 @@ import {
   type AttachmentRejectionReason,
   type PendingAttachment,
 } from "./hooks/useChatSession";
-import {
-  AttachButton,
-  AttachRejectionAlert,
-  buildAcceptString,
-  rejectionMessage,
-} from "./AttachmentStrip";
+import { AttachButton, AttachRejectionAlert, rejectionMessage } from "./AttachmentStrip";
 import * as api from "@/lib/api";
 import type { Chat, ModelCapability } from "@/lib/types";
 
@@ -186,15 +181,19 @@ describe("AC #1 — text-only model blocks image upload", () => {
     expect(screen.getByText("photo.png")).toBeInTheDocument();
   });
 
-  it("hides the attachment picker when the selected model supports no attachments", () => {
+  // Owner decision 2026-11-29: every format is accepted; a document reaches a text-only model as
+  // its text, so the picker stays and offers every file.
+  it("offers every file even when the selected model takes neither images nor PDFs", () => {
     const session = makeSession({
       models: [makeModelCapability({ supportsImageInput: false, supportsDocumentInput: false })],
     });
 
     renderWindow(session);
 
-    expect(screen.queryByRole("button", { name: "Attach file" })).not.toBeInTheDocument();
-    expect(document.querySelector('input[type="file"]')).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Attach file" })).toBeEnabled();
+    const input = document.querySelector('input[type="file"]');
+    expect(input).toBeInTheDocument();
+    expect(input).not.toHaveAttribute("accept");
   });
 
   it("attach button is NOT aria-disabled when model supports images", () => {
@@ -258,12 +257,118 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     expect(result).toEqual({ ok: false, reason: "unsupported-type" });
   });
 
+  // Lab walk 2026-11-29: a refusal stayed under the composer after the next message was sent.
+  it("clears a refusal notice once the next message is sent", async () => {
+    const session = makeSession({
+      addPendingAttachment: vi.fn().mockResolvedValue({ ok: false, reason: "oversized" }),
+    });
+    const view = render(
+      <ChatSessionProvider value={session}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    if (input === null) throw new Error("file input missing");
+    fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
+    expect(await screen.findByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+
+    const sent = {
+      id: "sent-user",
+      chatId: "chat-1",
+      role: "user" as const,
+      content: "next question",
+      timestamp: 3,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    };
+    view.rerender(
+      <ChatSessionProvider value={{ ...session, messages: [sent] }}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    expect(screen.queryByText(/8 MiB/u)).toBeNull();
+  });
+
+  // Review of #4581: the composer stays mounted across a chat switch, so a refusal bound only to
+  // the turn count showed chat A's notice in chat B with as many turns.
+  it("drops a refusal notice when another chat becomes active", async () => {
+    const session = makeSession({
+      addPendingAttachment: vi.fn().mockResolvedValue({ ok: false, reason: "oversized" }),
+    });
+    const view = render(
+      <ChatSessionProvider value={session}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    if (input === null) throw new Error("file input missing");
+    fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
+    expect(await screen.findByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+    view.rerender(
+      <ChatSessionProvider value={{ ...session, activeChat: makeChat({ id: "chat-2" }) }}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    expect(screen.queryByText(/8 MiB/u)).toBeNull();
+  });
+
+  // Review of #4581: the notice of a file refused for the next turn vanished when the running answer
+  // completed, although the person had sent nothing.
+  it("keeps a refusal notice while an answer completes, until the next turn is sent", async () => {
+    const session = makeSession({
+      addPendingAttachment: vi.fn().mockResolvedValue({ ok: false, reason: "oversized" }),
+    });
+    const view = render(
+      <ChatSessionProvider value={session}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    if (input === null) throw new Error("file input missing");
+    fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
+    expect(await screen.findByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+    const message = (
+      id: string,
+      role: "user" | "assistant",
+      timestamp: number,
+    ): ChatSessionApi["messages"][number] => ({
+      id,
+      chatId: "chat-1",
+      role,
+      content: role === "user" ? "next question" : "the answer",
+      timestamp,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    });
+    const answered = [...session.messages, message("answer", "assistant", 3)];
+    view.rerender(
+      <ChatSessionProvider value={{ ...session, messages: answered }}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    expect(screen.getByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+    view.rerender(
+      <ChatSessionProvider
+        value={{ ...session, messages: [...answered, message("sent", "user", 4)] }}
+      >
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    expect(screen.queryByText(/8 MiB/u)).toBeNull();
+  });
+
   it("AttachRejectionAlert renders role='alert' with the rejection message (AC #2)", () => {
     // Test the alert component directly — it is the sole source of rejection announcements.
-    render(<AttachRejectionAlert reason="unsupported-type" mimeType="application/octet-stream" />);
+    render(<AttachRejectionAlert reason="unsupported-type" mimeType="image/svg+xml" />);
     const alert = screen.getByRole("alert");
-    expect(alert.textContent).toContain("Unsupported file type");
-    expect(alert.textContent).toContain("application/octet-stream");
+    expect(alert.textContent).toContain("cannot be attached");
+    expect(alert.textContent).toContain("image/svg+xml");
   });
 });
 
@@ -589,10 +694,17 @@ describe("Accessibility", () => {
     expect(dropZone).toHaveAttribute("data-active", "false");
   });
 
-  it("drop zone is not rendered at all when the model has no attachment support (F040 C207)", () => {
+  it("drop zone is rendered for a text-only model too: its documents go as text (2026-11-29)", () => {
     const session = makeSession({
       models: [makeModelCapability({ supportsImageInput: false, supportsDocumentInput: false })],
     });
+    renderWindow(session);
+
+    expect(document.querySelector(".attach-drop-zone")).not.toBeNull();
+  });
+
+  it("drop zone is not rendered before a model is selected", () => {
+    const session = makeSession({ models: [] });
     renderWindow(session);
 
     expect(document.querySelector(".attach-drop-zone")).toBeNull();
@@ -618,6 +730,8 @@ describe("Accessibility", () => {
         onFiles={onFiles}
       />,
     );
+    expect(screen.getByRole("button", { name: "Attach file" })).toBeEnabled();
+    rerender(<AttachButton model={undefined} onFiles={onFiles} />);
     expect(screen.queryByRole("button", { name: "Attach file" })).not.toBeInTheDocument();
     expect(document.querySelector('input[type="file"]')).not.toBeInTheDocument();
     expect(onFiles).not.toHaveBeenCalled();
@@ -666,29 +780,6 @@ describe("rejectionMessage", () => {
   it("empty reason mentions empty file", () => {
     const msg = rejectionMessage("empty");
     expect(msg).toMatch(/empty/i);
-  });
-});
-
-describe("buildAcceptString", () => {
-  it("returns empty string when model is undefined", () => {
-    expect(buildAcceptString(undefined)).toBe("");
-  });
-
-  it("returns 'image/*' when only image supported", () => {
-    const m = makeModelCapability({ supportsImageInput: true, supportsDocumentInput: false });
-    expect(buildAcceptString(m)).toBe("image/*");
-  });
-
-  it("returns document extensions when only document supported", () => {
-    const m = makeModelCapability({ supportsImageInput: false, supportsDocumentInput: true });
-    expect(buildAcceptString(m)).toContain(".pdf");
-  });
-
-  it("returns both when both supported", () => {
-    const m = makeModelCapability({ supportsImageInput: true, supportsDocumentInput: true });
-    const result = buildAcceptString(m);
-    expect(result).toContain("image/*");
-    expect(result).toContain(".pdf");
   });
 });
 

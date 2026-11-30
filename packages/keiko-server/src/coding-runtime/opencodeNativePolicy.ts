@@ -1,7 +1,7 @@
 import { parseNativeMcpAction } from "./opencodeNativeMcpActionIdentity.js";
 import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, realpathSync, statSync, type Stats } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 
 import type {
   CodingWorkbenchActionClass,
@@ -75,6 +75,12 @@ export interface OpenCodeNativePolicyRequest {
   readonly source?: { readonly messageID: string; readonly id: string } | undefined;
   /** The directory a `glob`/`grep` searches (its permission metadata); resources are patterns. */
   readonly searchPath?: string | undefined;
+  /**
+   * The one file or directory an `external_directory` ask is raised for: the path the same `read`
+   * call names, which the policy plugin takes from the call before it runs, since the producer's
+   * ask names only the directory's pattern. The concrete target the person approves.
+   */
+  readonly externalTarget?: string | undefined;
   /**
    * The UTF-8 size of the unified diff the producer computed for a proposed `edit` (its permission
    * metadata), measured by the plugin so no content leaves the runtime. The run's patch budget is
@@ -684,18 +690,36 @@ function parseTargetSession(value: unknown): string | undefined | null {
 /** The optional request fields; `undefined` when any present one is malformed. */
 function parseOptionalFields(
   record: Readonly<Record<string, unknown>>,
-): Pick<OpenCodeNativePolicyRequest, "agent" | "source" | "searchPath" | "patchBytes"> | undefined {
+):
+  | Pick<
+      OpenCodeNativePolicyRequest,
+      "agent" | "source" | "searchPath" | "patchBytes" | "externalTarget"
+    >
+  | undefined {
   const agent = parseAgent(record.agent);
   const source = parseSource(record.source);
-  const searchPath = parseSearchPath(record.searchPath);
+  const paths = parseMetadataPaths(record);
   const patchBytes = parsePatchBytes(record.patchBytes);
-  if (agent === null || source === null || searchPath === null || patchBytes === null)
+  if (agent === null || source === null || paths === undefined || patchBytes === null)
     return undefined;
   return {
     ...(agent === undefined ? {} : { agent }),
     ...(source === undefined ? {} : { source }),
-    ...(searchPath === undefined ? {} : { searchPath }),
+    ...paths,
     ...(patchBytes === undefined ? {} : { patchBytes }),
+  };
+}
+
+/** The paths a permission's metadata names; `undefined` when a present one is malformed. */
+function parseMetadataPaths(
+  record: Readonly<Record<string, unknown>>,
+): Pick<OpenCodeNativePolicyRequest, "searchPath" | "externalTarget"> | undefined {
+  const searchPath = parseSearchPath(record.searchPath);
+  const externalTarget = parseSearchPath(record.externalTarget);
+  if (searchPath === null || externalTarget === null) return undefined;
+  return {
+    ...(searchPath === undefined ? {} : { searchPath }),
+    ...(externalTarget === undefined ? {} : { externalTarget }),
   };
 }
 
@@ -1537,7 +1561,7 @@ function admittedRelative(resource: string, roots: AdmittedRoots): string | unde
  * (#3900 AC5); every other external directory stays a hard denial.
  */
 function externalDirectory(resources: readonly string[], roots: AdmittedRoots): Classified {
-  const directories = resources.map((resource) => resource.trim().replace(/[\\/]\*$/u, ""));
+  const directories = externalDirectoryPaths(resources);
   const within = (root: string | undefined): boolean =>
     root !== undefined &&
     directories.length > 0 &&
@@ -1552,6 +1576,98 @@ function externalDirectory(resources: readonly string[], roots: AdmittedRoots): 
     reason: "workspace-escape",
     message: "Keiko refused this action: files outside the task workspace are not accessible.",
   };
+}
+
+function externalDirectoryPaths(resources: readonly string[]): readonly string[] {
+  return resources.map((resource) => resource.trim().replace(/[\\/]\*$/u, ""));
+}
+
+/** What a person approves on an `external_directory` card: one concrete target in its directories. */
+export interface OpenCodeExternalTargetApproval {
+  readonly target: string;
+  readonly directories: readonly string[];
+}
+
+/**
+ * The concrete target and the directories of an `external_directory` ask, or `undefined` for every
+ * other ask and for one that names no absolute target. OpenCode asks it before a read, list or
+ * search outside the workspace and then asks that tool's own permission from the same call, so
+ * below Full access one read of an accepted external reference reached the person as two cards
+ * (parity row C08). The card names the target, so the approval covers that target only.
+ */
+export function openCodeExternalDirectoryAsk(
+  request: OpenCodeNativePolicyRequest,
+): OpenCodeExternalTargetApproval | undefined {
+  if (request.permission !== "external_directory") return undefined;
+  const target = request.externalTarget?.trim();
+  const directories = externalDirectoryPaths(request.resources);
+  if (target === undefined || !isAbsolute(target) || directories.length === 0) return undefined;
+  return directories.every((directory) => isAbsolute(directory))
+    ? { target, directories }
+    : undefined;
+}
+
+/**
+ * Whether a person's approval of a call's external target covers this ask of the same call: a read
+ * or list of exactly that target, which resolves physically inside one of the approved directories
+ * (a link that leaves them needs a decision of its own). A search names a pattern the first card
+ * did not show, and every other action is not a read: each is decided on its own.
+ */
+export function openCodeExternalReadCovered(
+  request: OpenCodeNativePolicyRequest,
+  approval: OpenCodeExternalTargetApproval,
+): boolean {
+  if (request.permission !== "read" && request.permission !== "list") return false;
+  const [path, ...rest] = request.resources;
+  return (
+    path !== undefined &&
+    rest.length === 0 &&
+    openCodeSameExternalPath(path.trim(), approval.target) &&
+    openCodeExternalTargetContained(approval)
+  );
+}
+
+/** The host's path rules: `win32` on Windows, `posix` elsewhere. */
+type HostPath = typeof posix;
+
+const HOST_PATH: HostPath = sep === "\\" ? win32 : posix;
+
+/**
+ * Whether two absolute spellings name the same path under the host's own rules. The read call names
+ * its path as the person's system spells it, while OpenCode writes a permission resource with `/`
+ * (`FileAccess`), so on Windows `C:\ext\a.md` and `C:/ext/a.md` are one file, as are two spellings that
+ * differ only in case (a Windows short name or a stripped trailing dot is not folded, so such a
+ * spelling is asked again). A relative spelling, or one with a `.` or `..` segment, is never the
+ * same: resolving `..` by text names the parent of a link's own folder, while the system opens the
+ * parent of the link's target.
+ */
+export function openCodeSameExternalPath(
+  left: string,
+  right: string,
+  host: HostPath = HOST_PATH,
+): boolean {
+  if (!host.isAbsolute(left) || !host.isAbsolute(right)) return false;
+  if (hasDotSegment(left, host) || hasDotSegment(right, host)) return false;
+  const a = host.resolve(left);
+  const b = host.resolve(right);
+  return host.sep === "\\" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function hasDotSegment(path: string, host: HostPath): boolean {
+  const separators = host.sep === "\\" ? /[\\/]/u : /\//u;
+  return path.split(separators).some((segment) => segment === "." || segment === "..");
+}
+
+/** Whether the approved target still resolves inside one of its approved directories. */
+export function openCodeExternalTargetContained(approval: OpenCodeExternalTargetApproval): boolean {
+  const physical = physicalPathIfPresent(approval.target);
+  return (
+    physical !== undefined &&
+    approval.directories.some((directory) => {
+      const root = physicalPathIfPresent(directory);
+      return root !== undefined && workspaceRelative(physical, root) !== undefined;
+    })
+  );
 }
 
 /**
@@ -1907,9 +2023,15 @@ function askEvent(
     ...(classification.kind === "command-execution" || classification.label === "native-mcp"
       ? { commandLabel: classification.label }
       : {}),
-    nativeAction: { permission: request.permission, resources: request.resources },
+    nativeAction: { permission: request.permission, resources: cardResources(request) },
     ...(request.source === undefined ? {} : { callId: request.source.id }),
   };
+}
+
+/** An external directory card names the concrete file or directory, not the directory pattern. */
+function cardResources(request: OpenCodeNativePolicyRequest): readonly string[] {
+  const asked = openCodeExternalDirectoryAsk(request);
+  return asked === undefined ? request.resources : [asked.target];
 }
 
 function deny(
@@ -2056,6 +2178,14 @@ export const CODING_RUNTIME_NATIVE_POLICY_DECIDED_OPERATION = defineActivityLogO
     },
     // The UTF-8 size of the producer's diff for a proposed edit, charged to the patch budget.
     patchBytes: { type: "integer", dataClass: "count", required: false },
+    // An ask approved with no card of its own: the person's approval of the same call's external
+    // directory covers its read, list or search inside that directory (parity row C08).
+    approvalCarried: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["external-directory"],
+    },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -2157,11 +2287,12 @@ export function recordOpenCodeNativePolicyDecision(
     readonly sessionRelation?: OpenCodeNativeSessionRelation | undefined;
     readonly authority?: OpenCodeNativeAuthorityEvidence | undefined;
     readonly worktree?: NativeWorktreeDisposition | undefined;
+    /** The approval came from the call's approved external directory; no card was shown. */
+    readonly approvalCarried?: boolean | undefined;
   },
 ): void {
   const { request, decision } = input;
   const risk = decision.classification?.risk;
-  const requestId = decision.effect === "ask" ? decision.event.requestId : undefined;
   sink.write(
     activityLogEvent(
       CODING_RUNTIME_NATIVE_POLICY_DECIDED_OPERATION,
@@ -2178,11 +2309,20 @@ export function recordOpenCodeNativePolicyDecision(
         resourceDigest: createHash("sha256")
           .update(JSON.stringify(request.resources), "utf8")
           .digest("hex"),
-        ...(requestId === undefined ? {} : { requestId }),
+        ...approvalFields(decision, input.approvalCarried === true),
         ...(request.patchBytes === undefined ? {} : { patchBytes: request.patchBytes }),
         ...(input.worktree === undefined ? {} : { worktree: input.worktree }),
         ...authorityEvidenceFields(input.authority),
       },
     ),
   );
+}
+
+/** The card an ask raised, or the carried approval that raised none (parity row C08). */
+function approvalFields(
+  decision: OpenCodeNativePolicyDecision,
+  carried: boolean,
+): { readonly requestId?: string; readonly approvalCarried?: "external-directory" } {
+  if (carried) return { approvalCarried: "external-directory" };
+  return decision.effect === "ask" ? { requestId: decision.event.requestId } : {};
 }

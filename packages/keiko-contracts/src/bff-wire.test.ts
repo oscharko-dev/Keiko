@@ -1210,8 +1210,20 @@ describe("classifyAttachmentMime (GEN-DUP-SEMANTIC-013 / -014)", () => {
     expect(classifyAttachmentMime("Application/PDF; version=1.7")).toBe("document");
   });
 
-  it("classifies unknown application types as unsupported", () => {
-    expect(classifyAttachmentMime("application/octet-stream")).toBe("unsupported");
+  // Owner decision 2026-11-29: every format is accepted; a file of any well-formed type is a
+  // document whose text reaches the model, and only SVG and a malformed type stay refused.
+  it("classifies any other well-formed type as a document, a malformed one as unsupported", () => {
+    for (const mime of [
+      "application/octet-stream",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "application/zip",
+      "audio/mpeg",
+    ]) {
+      expect(classifyAttachmentMime(mime)).toBe("document");
+    }
+    for (const mime of ["", "application", "a/b/c", "not a type", "image/svg+xml"]) {
+      expect(classifyAttachmentMime(mime)).toBe("unsupported");
+    }
   });
 
   it("pins the per-attachment ceiling at 8 MiB", () => {

@@ -128,6 +128,13 @@ Connected folders do not need Git metadata or a `package.json`. Run `npx keiko i
 - The UI can create a local runtime config during first-run setup. To list models, Keiko calls the gateway model list endpoint you configured — credentials stay in your local config.
 - Keiko serves loopback only: `npx keiko start` and the UI validate a loopback host value, and the server always binds `127.0.0.1`. `npx keiko start --port <n>` sets the Port to bind (default: 1983).
 
+## What's new in 1.5.12
+
+- **Every OpenCode 2.4.2 function in the Coding Workbench.** Images and PDFs from outside the workspace are attached by the button, by drag and drop or by paste, and the sent message names them. A subagent's launch row runs until its report arrives and shows that report. A scheduled continuation that a running task holds back waits for the run instead of failing, and a wake's run appears without a reload.
+- **Document formats in Chat and the Workbench.** A model that does not read a format itself gets the file's text from Keiko's attachment reader for PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), HTML, CSV and any UTF-8 text file. Other formats, such as OpenDocument (`.odt`) and the legacy binary `.doc`, `.xls` and `.ppt`, are refused as unsupported, and the composer names why. A PDF goes as a document only to a model that reads documents, images still need an image model, and an SVG is sent as its XML text, never drawn.
+- **Approvals wait as long as you do.** A tool approval left open no longer ends after five minutes; the 60-minute decision wait applies again. Reading one file outside the workspace asks once.
+- **Git delivery.** An agent's push sets upstream tracking, and a push to a plain Git remote no longer shows a stale pull request description card.
+
 ## What's new in 1.5.11
 
 - **Commit messages that describe the change.** The Git window drafts the commit message from the staged changes alone, read together from the index, and keeps the complete patch. A draft belongs to its repository and staged revision: changing the staging or switching repositories never fills in a stale message, and text you typed yourself is kept. When a protected file such as `.env` is staged, Keiko says so and sends nothing to a model.

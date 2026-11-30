@@ -1,8 +1,16 @@
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 
 import { describe, expect, it, vi } from "vitest";
-import { CODING_SAFE_ACTIVITY_MAX_REASONING_UTF8_BYTES } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
-import type { CodingSafeActivitySignal } from "./codingSafeActivityProjection.js";
+import { hasControlCharacter } from "@oscharko-dev/keiko-contracts/runtime/text-safety";
+import {
+  CODING_SAFE_ACTIVITY_MAX_ATTACHMENTS_PER_MESSAGE,
+  CODING_SAFE_ACTIVITY_MAX_ATTACHMENT_NAME_CHARS,
+  CODING_SAFE_ACTIVITY_MAX_REASONING_UTF8_BYTES,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import {
+  createCodingSafeActivityProjection,
+  type CodingSafeActivitySignal,
+} from "./codingSafeActivityProjection.js";
 import { OPENCODE_MODEL_VISIBLE_TOOL_NAMES } from "./opencodeToolSchemas.js";
 import {
   OPENCODE_INVALID_ARGUMENTS_PREFIX,
@@ -509,6 +517,110 @@ describe("OpenCode V2 history: turns Keiko dispatched itself", () => {
       { messageId: "msg_answer", role: "assistant", content: "Done." },
       { messageId: "msg_keiko", role: "user", content: "Continue.", origin: "keiko" },
     ]);
+  });
+});
+
+// 2026-11-29: an image, a PDF or a text file a person sent with a prompt is named on that message, by
+// the name and kind its chip shows; the bytes the runtime stores with it never reach the feed.
+describe("OpenCode V2 history: files sent with a user message", () => {
+  function sentWith(files: unknown): CodingSafeActivitySignal | undefined {
+    const projection = createOpenCodeV2HistoryProjection({
+      runId: "run-files",
+      activityLog: undefined,
+    });
+    const history = [{ id: "msg_user", type: "user", time: { created: 1 }, text: "Look.", files }];
+    for (const event of projection.project("ses_files", history, undefined)) {
+      const signal = projection.takeSignal(event);
+      if (signal?.kind === "message") return signal;
+    }
+    return undefined;
+  }
+  const inline = (name: unknown, mime: unknown): Record<string, unknown> => ({
+    data: "iVBORw0KGgoAAAA",
+    mime,
+    name,
+    source: { type: "inline" },
+  });
+
+  it("names a sent image and a sent PDF, and never their bytes", () => {
+    const signal = sentWith([
+      inline("diagram.png", "image/png"),
+      inline("spec.pdf", "application/pdf"),
+    ]);
+    expect(signal).toMatchObject({
+      attachments: [
+        { name: "diagram.png", kind: "image" },
+        { name: "spec.pdf", kind: "document" },
+      ],
+    });
+    expect(JSON.stringify(signal)).not.toContain("iVBORw0KGgo");
+  });
+
+  // Review 2026-11-29: a text file or a document sent as its text left no trace once its chip cleared.
+  it("names a sent text file and a document sent as its text, and never their bytes", () => {
+    const signal = sentWith([
+      inline("notes.md", "text/markdown"),
+      inline("report.docx", "text/plain"),
+    ]);
+    expect(signal).toMatchObject({
+      attachments: [
+        { name: "notes.md", kind: "document" },
+        { name: "report.docx", kind: "document" },
+      ],
+    });
+    expect(JSON.stringify(signal)).not.toContain("iVBORw0KGgo");
+  });
+
+  it.each([
+    ["no files", undefined],
+    ["an empty list", []],
+    ["a file of no media type", [inline("notes.md", undefined)]],
+    ["a file of a media type no chip shows", [inline("blob.bin", "application/octet-stream")]],
+    ["a file without a name", [inline("", "image/png")]],
+    ["a malformed entry", ["diagram.png", 7, null]],
+  ])("names nothing for %s", (_label, files) => {
+    expect(sentWith(files)).not.toHaveProperty("attachments");
+  });
+
+  it("shows a hostile name as one bounded line", () => {
+    const [attachment] =
+      (
+        sentWith([inline(`a\u0007\nb\u202e${"x".repeat(300)}.png`, "image/png")]) as {
+          attachments?: readonly { name: string }[];
+        }
+      ).attachments ?? [];
+    expect(attachment?.name.startsWith("ab")).toBe(true);
+    expect(attachment?.name.length).toBe(CODING_SAFE_ACTIVITY_MAX_ATTACHMENT_NAME_CHARS);
+    expect(hasControlCharacter(attachment?.name ?? "")).toBe(false);
+    expect(attachment?.name).not.toContain("\u202e");
+  });
+
+  it("names at most one prompt's files", () => {
+    const many = Array.from({ length: 40 }, (_, index) =>
+      inline(`${String(index)}.png`, "image/png"),
+    );
+    const signal = sentWith(many) as { attachments?: readonly unknown[] };
+    expect(signal.attachments).toHaveLength(CODING_SAFE_ACTIVITY_MAX_ATTACHMENTS_PER_MESSAGE);
+  });
+
+  it("keeps the names on the projected user message", () => {
+    const signal = sentWith([inline("diagram.png", "image/png")]);
+    const feed = createCodingSafeActivityProjection({ now: () => 1_721_323_200_000 });
+    feed.open({
+      runId: "run-files",
+      workspaceId: "ws",
+      authorityExpiresAt: "2099-01-01T00:00:00.000Z",
+      workspaceIsCurrent: () => true,
+    });
+    expect(signal).toBeDefined();
+    if (signal !== undefined) feed.ingest("run-files", signal);
+    const content = feed.currentContent();
+    const turns = content?.feed.availability === "available" ? content.feed.turns : [];
+    const [message] = turns[0]?.messages ?? [];
+    expect(message).toMatchObject({
+      role: "user",
+      attachments: [{ name: "diagram.png", kind: "image" }],
+    });
   });
 });
 
@@ -2257,6 +2369,31 @@ describe("OpenCode 2.1.4 Code Mode execute outcome (#3897)", () => {
     expect(JSON.stringify({ events, signals })).not.toContain("PRIVATE_");
   });
 
+  it("names an automation program a schedule change from the calls the runtime reports", () => {
+    // The real 2.4.2 part of a model-created automation (2026-11-29 lab): the runtime lists the
+    // nested `automation.create` call in `metadata.toolCalls`, and the row names it, not "a tool".
+    const projection = createProjection();
+    const metadata = {
+      toolCalls: [{ tool: "automation.create", status: "completed", input: { name: "PRIVATE_N" } }],
+      truncated: false,
+    };
+    const events = projection.project(
+      "ses_execute",
+      codeModeHistory([executePart("call_schedule", "completed", metadata)]),
+      undefined,
+    );
+    const signals = events.map((event) => projection.takeSignal(event));
+    expect(signals).toContainEqual(
+      expect.objectContaining({
+        callId: "call_schedule",
+        tool: "execute",
+        state: "succeeded",
+        presentation: expect.objectContaining({ programKind: "schedule" }) as unknown,
+      }),
+    );
+    expect(JSON.stringify({ events, signals })).not.toContain("PRIVATE_");
+  });
+
   it("projects a nested tools.opencode.* call that failed inside the program as a failed execute", () => {
     // A hook or the tool itself throws inside `tools.opencode.worktree_create`; the program does not
     // catch it, so the outer execute part completes with the error flag and the thrown message as
@@ -2453,6 +2590,339 @@ describe("OpenCode 2.1.4 background subagent reports (#3897, PR #4064)", () => {
     });
     return projection.project("ses_parent", messages, undefined).map((event) => event.kind);
   }
+
+  // 2026-11-29 reachability walk: the subagent row named the agent and its task, but the child's
+  // report, which is what the subagent found, was not shown anywhere in the timeline.
+  const realReport = (child: string, body: string): Record<string, unknown> => ({
+    id: `msg_report_${child}`,
+    type: "synthetic",
+    time: { created: 6 },
+    metadata: { source: "subagent", childID: child, agent: "Explore", state: "completed" },
+    text: `<background-result kind="subagent" sessionID="${child}" state="completed" description="Explore the repository.">\n${body}\n</background-result>`,
+  });
+
+  function toolSignals(
+    messages: readonly Record<string, unknown>[],
+  ): readonly Extract<CodingSafeActivitySignal, { kind: "tool" }>[] {
+    const projection = createOpenCodeV2HistoryProjection({
+      runId: "background-run",
+      activityLog: undefined,
+      toolProfile: "native",
+    });
+    return projection
+      .project("ses_parent", messages, undefined)
+      .flatMap((event) => projection.takeSignal(event) ?? [])
+      .filter((signal) => signal.kind === "tool");
+  }
+
+  it("shows a child's report as the output of the call that launched it", () => {
+    const signals = toolSignals([
+      user,
+      launch("ses_child"),
+      idle("msg_idle1"),
+      realReport("ses_child", "The repository holds README.md and diagram.png."),
+    ]);
+    expect(signals.at(-1)).toMatchObject({
+      messageId: "msg_launch",
+      callId: "call_msg_launch",
+      tool: "subagent",
+      state: "succeeded",
+      presentation: {
+        output: { head: "The repository holds README.md and diagram.png.", lineCount: 1 },
+      },
+    });
+    expect(JSON.stringify(signals.at(-1))).not.toContain("background-result");
+  });
+
+  // Review 2026-11-29: 2.4.2 writes the model's description verbatim into the opening tag, so a `>`
+  // in it ended the header early and the rest of the tag led the report.
+  it("strips the whole envelope when the description holds a `>` or a quote", () => {
+    const report = (description: string): Record<string, unknown> => ({
+      ...realReport("ses_child", "Version 3 is newer."),
+      text: `<background-result kind="subagent" sessionID="ses_child" state="completed" description="${description}">\nVersion 3 is newer.\n</background-result>`,
+    });
+    for (const description of ["Check version > 2", 'Read "a>b" in <main>']) {
+      const signals = toolSignals([
+        user,
+        launch("ses_child"),
+        idle("msg_idle1"),
+        report(description),
+      ]);
+      expect(signals.at(-1)?.presentation?.output).toMatchObject({
+        head: "Version 3 is newer.",
+        lineCount: 1,
+      });
+    }
+  });
+
+  // Review 2026-11-29: the whole-line header heuristic took a legacy inline wrapper's first report
+  // line for the header; only the runtime's `<background-result>` keeps its body on its own line.
+  it("keeps the first line of a legacy inline subagent report", () => {
+    const legacy = {
+      ...report("ses_child"),
+      description: undefined,
+      text: '<subagent sessionID="ses_child" state="completed">Updated <main>\nAll checks passed.\n</subagent>',
+    };
+    const signals = toolSignals([user, launch("ses_child"), idle("msg_idle1"), legacy]);
+    expect(signals.at(-1)?.presentation?.output).toMatchObject({
+      head: "Updated <main>\nAll checks passed.",
+      lineCount: 2,
+    });
+  });
+
+  // Review 2026-11-29: a line break after a `>`, or the closing tag itself, in the description still
+  // left header fragments; 2.4.2 keeps the exact description in `message.description`.
+  it("ends the header exactly at the description the runtime kept apart", () => {
+    for (const description of [
+      "Check >\nthe next line",
+      "Review literal </background-result> tag",
+    ]) {
+      const report = {
+        ...realReport("ses_child", "Version 3 is newer."),
+        description,
+        text: `<background-result kind="subagent" sessionID="ses_child" state="completed" description="${description}">\nVersion 3 is newer.\n</background-result>`,
+      };
+      const signals = toolSignals([user, launch("ses_child"), idle("msg_idle1"), report]);
+      expect(signals.at(-1)?.presentation?.output).toMatchObject({
+        head: "Version 3 is newer.",
+        lineCount: 1,
+      });
+    }
+  });
+
+  // 2026-11-29 matrix walk: a report that arrived after a queued prompt carried its own time, and the
+  // settled launch row moved below that later prompt; it settles where the call was made.
+  it("settles the launch row at the instant of the call, not of the later report", () => {
+    const signals = toolSignals([
+      user,
+      launch("ses_child"),
+      idle("msg_idle1"),
+      realReport("ses_child", "two files"),
+    ]);
+    const launched = signals.find((signal) => signal.state === "running");
+    expect(launched?.occurredAt).toBe(new Date(2).toISOString());
+    expect(signals.at(-1)).toMatchObject({
+      state: "succeeded",
+      occurredAt: new Date(6).toISOString(),
+      placedAt: launched?.occurredAt,
+    });
+  });
+
+  // Review 2026-11-29: the settlement kept the launch's instant, so the feed's update time went back
+  // before a later prompt. The row stays at its launch; the feed records when the report came.
+  it("places the settled row at its launch while the feed records the report's arrival", () => {
+    const feed = createCodingSafeActivityProjection({ now: () => 1_721_323_200_000 });
+    feed.open({
+      runId: "background-run",
+      workspaceId: "ws",
+      authorityExpiresAt: "2099-01-01T00:00:00.000Z",
+      workspaceIsCurrent: () => true,
+    });
+    const projection = createOpenCodeV2HistoryProjection({
+      runId: "background-run",
+      activityLog: undefined,
+      toolProfile: "native",
+    });
+    const later = { id: "msg_user2", type: "user", time: { created: 4 }, text: "Next" };
+    const messages = [
+      user,
+      launch("ses_child"),
+      idle("msg_idle1"),
+      later,
+      realReport("ses_child", "two files"),
+    ];
+    for (const event of projection.project("ses_parent", messages, undefined)) {
+      const signal = projection.takeSignal(event);
+      if (signal !== undefined) feed.ingest("background-run", signal);
+    }
+    const content = feed.currentContent();
+    const available = content?.feed.availability === "available" ? content.feed : undefined;
+    const row = available?.turns
+      .flatMap((turn) => turn.tools)
+      .find((tool) => tool.tool === "subagent");
+    const prompt = available?.turns
+      .flatMap((turn) => turn.messages)
+      .find((message) => message.messageId === "msg_user2");
+    expect(row).toMatchObject({ state: "succeeded", occurredAt: new Date(2).toISOString() });
+    expect(prompt?.occurredAt).toBe(new Date(4).toISOString());
+    expect(available?.updatedAt).toBe(new Date(6).toISOString());
+  });
+
+  it("keeps the older report wrapper's body and shows an unwrapped report whole", () => {
+    const older = toolSignals([user, launch("ses_child"), idle("msg_idle1"), report("ses_child")]);
+    expect(older.at(-1)?.presentation?.output?.head).toBe("done");
+    const plain = toolSignals([
+      user,
+      launch("ses_child"),
+      idle("msg_idle1"),
+      { ...realReport("ses_child", "x"), text: "plain report" },
+    ]);
+    expect(plain.at(-1)?.presentation?.output?.head).toBe("plain report");
+  });
+
+  it("applies the credential floor to a report", () => {
+    const key = `sk-ant-api03-${"A".repeat(90)}`;
+    const signals = toolSignals([
+      user,
+      launch("ses_child"),
+      idle("msg_idle1"),
+      realReport("ses_child", `found ${key}`),
+    ]);
+    expect(JSON.stringify(signals)).not.toContain(key);
+  });
+
+  it("shows no report row for a report of a child this history never launched", () => {
+    expect(toolSignals([user, idle("msg_idle1"), realReport("ses_other", "x")])).toEqual([]);
+  });
+
+  // 2026-11-29 reachability walk: the launch row showed a green check while the child still worked.
+  it("runs the launch row until the child reports, then settles it as the report names", () => {
+    const [launched] = toolSignals([user, launch("ses_child"), idle("msg_idle1")]);
+    expect(launched).toMatchObject({ callId: "call_msg_launch", state: "running" });
+    const settled = toolSignals([user, launch("ses_child"), realReport("ses_child", "found")]);
+    expect(settled.map((signal) => signal.state)).toEqual(["running", "succeeded"]);
+  });
+
+  it("settles an empty report without output, and a failed or cancelled child as such", () => {
+    const empty = toolSignals([user, launch("ses_child"), realReport("ses_child", "   ")]);
+    expect(empty.at(-1)).toMatchObject({ state: "succeeded" });
+    expect(empty.at(-1)).not.toHaveProperty("presentation");
+    for (const [reported, shown] of [
+      ["failed", "failed"],
+      ["cancelled", "cancelled"],
+      [undefined, "failed"],
+    ] as const) {
+      // The producer writes the same end into the metadata and the envelope (`subagent-completion.ts`).
+      const ended = realReport("ses_child", "stopped");
+      const metadata = { ...(ended.metadata as Record<string, unknown>), state: reported };
+      const envelope = reported === undefined ? "" : ` state="${reported}"`;
+      const text = `<background-result kind="subagent" sessionID="ses_child"${envelope}>\nstopped\n</background-result>`;
+      const signals = toolSignals([user, launch("ses_child"), { ...ended, metadata, text }]);
+      expect(signals.at(-1)).toMatchObject({ state: shown });
+    }
+  });
+
+  it("settles every call of a round with its one report, and a new round on its own", () => {
+    const joined = toolSignals([
+      user,
+      launch("ses_child"),
+      launch("ses_child", { id: "msg_join" }),
+      realReport("ses_child", "found"),
+    ]);
+    const settled = joined.filter((signal) => signal.state === "succeeded");
+    expect(settled.map((signal) => signal.callId).sort()).toEqual([
+      "call_msg_join",
+      "call_msg_launch",
+    ]);
+    const rounds = toolSignals([
+      user,
+      launch("ses_child"),
+      realReport("ses_child", "first"),
+      launch("ses_child", { id: "msg_again" }),
+      { ...realReport("ses_child", "second"), id: "msg_report_again" },
+    ]);
+    const second = rounds.filter((signal) => signal.state === "succeeded").at(-1);
+    expect(second).toMatchObject({
+      callId: "call_msg_again",
+      presentation: { output: { head: "second" } },
+    });
+    expect(rounds.filter((signal) => signal.state === "succeeded")).toHaveLength(2);
+  });
+
+  // Review 2026-11-29 (OpenCode 2.4.2 `subagent-completion.ts`): a child that finished its turn while
+  // its own background work still runs is reported with `metadata.state: "completed"` but the
+  // envelope's `state="running"`. That report is intermediate: the launch row keeps running and the
+  // parent's idle is held until the final report.
+  it("treats a report whose envelope says running as intermediate, not as the child's end", () => {
+    const intermediate = {
+      ...realReport("ses_child", "Partial.\n\nBackground work still running:\n- shell (npm test)"),
+      id: "msg_report_partial",
+      text: `<background-result kind="subagent" sessionID="ses_child" state="running" description="Explore the repository.">\nPartial.\n</background-result>`,
+    };
+    const held = [user, launch("ses_child"), intermediate, idle("msg_idle1")];
+    expect(toolSignals(held).at(-1)).toMatchObject({ callId: "call_msg_launch", state: "running" });
+    expect(kinds(held).at(-1)).not.toBe("terminal");
+    const final = [...held, realReport("ses_child", "All done."), idle("msg_idle2")];
+    expect(toolSignals(final).at(-1)).toMatchObject({ state: "succeeded" });
+    expect(kinds(final).at(-1)).toBe("terminal");
+  });
+
+  // Review 2026-11-29: the producer appends the model's description verbatim after its own state,
+  // so a description that quotes a state attribute must not decide the report's state.
+  it("reads the report state from the producer's own attributes, not from the description", () => {
+    const intermediate = {
+      ...realReport("ses_child", "Partial."),
+      id: "msg_report_partial",
+      text: `<background-result kind="subagent" sessionID="ses_child" state="running" description="Check state="completed" handling">\nPartial.\n</background-result>`,
+    };
+    const held = [user, launch("ses_child"), intermediate, idle("msg_idle1")];
+    expect(toolSignals(held).at(-1)).toMatchObject({ callId: "call_msg_launch", state: "running" });
+    expect(kinds(held).at(-1)).not.toBe("terminal");
+  });
+
+  it("keeps an ordinary finished call succeeded", () => {
+    const [noChild] = toolSignals([user, launch("ses_child", { sessionID: 7 })]);
+    expect(noChild).toMatchObject({ state: "succeeded" });
+  });
+
+  it("finds the launch call across a resumed tail read", () => {
+    const projection = createOpenCodeV2HistoryProjection({
+      runId: "background-run",
+      activityLog: undefined,
+      toolProfile: "native",
+    });
+    const first = [user, launch("ses_child"), idle("msg_idle1")];
+    const events = projection.project("ses_parent", first, undefined);
+    const checkpoint = events.at(-1)?.sequence;
+    const later = projection.project(
+      "ses_parent",
+      [...first, realReport("ses_child", "late report")],
+      checkpoint,
+    );
+    const signals = later.flatMap((event) => projection.takeSignal(event) ?? []);
+    expect(signals).toContainEqual(
+      expect.objectContaining({
+        callId: "call_msg_launch",
+        presentation: expect.anything() as unknown,
+      }),
+    );
+  });
+
+  it("keeps the agent and task of the row when the report arrives in the timeline", () => {
+    const feed = createCodingSafeActivityProjection({ now: () => 1_721_323_200_000 });
+    feed.open({
+      runId: "background-run",
+      workspaceId: "ws",
+      authorityExpiresAt: "2099-01-01T00:00:00.000Z",
+      workspaceIsCurrent: () => true,
+    });
+    const projection = createOpenCodeV2HistoryProjection({
+      runId: "background-run",
+      activityLog: undefined,
+      toolProfile: "native",
+    });
+    const messages = [
+      user,
+      launch("ses_child"),
+      idle("msg_idle1"),
+      realReport("ses_child", "two files"),
+    ];
+    for (const event of projection.project("ses_parent", messages, undefined)) {
+      const signal = projection.takeSignal(event);
+      if (signal !== undefined) feed.ingest("background-run", signal);
+    }
+    const content = feed.currentContent();
+    const turns = content?.feed.availability === "available" ? content.feed.turns : [];
+    const row = turns.flatMap((turn) => turn.tools).find((tool) => tool.tool === "subagent");
+    expect(row).toMatchObject({
+      state: "succeeded",
+      presentation: {
+        agentName: { text: "explore" },
+        taskPrompt: { text: "p" },
+        output: { head: "two files" },
+      },
+    });
+  });
 
   it("does not end the run's work on the idle message of a parent that owes a background report", () => {
     const owed = kinds([user, launch("ses_child"), answer("msg_a1"), idle("msg_idle1")]);

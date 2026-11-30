@@ -110,6 +110,25 @@ settle `failed` with `verification-not-evidenced`, shown as the ordinary "Coding
 their gap sentence. A run stored by an older version with `no-check-run` still loads and renders as
 that ordinary failed run; no enum value or column constraint was dropped. See ADR-0137 and ADR-0124.
 
+## Every attachment format is accepted (2026-11-29)
+
+The owner asked for every document format to be accepted in Chat and the Coding Workbench, and
+rejected the alternative of declaring every model able to read every file: a model that does not
+read PDFs would fail or invent content. So the format never refuses a document; the model's own
+input does not either. A PDF goes as itself only to a Workbench model that declares document input
+(`supportsDocumentInput`); every other document, and a PDF for any other model, reaches the model
+as its text. The browser reads a text file itself; any other file is read once by
+`POST /api/desktop/chat/attachments/text`, which uses the Local Knowledge parsers (PDF, Word, Excel,
+PowerPoint, HTML, CSV) and takes a file none of them reads as text when it is valid UTF-8 without
+NUL bytes. A file no text comes from (a scan, a password-protected or a binary file) is named to the
+person with its reason and left out of the message, never sent as a file the model cannot read.
+Images still need a model that takes images, because Keiko does not read text out of pictures. An
+SVG file is XML text and goes as that text, read in the browser, never as a picture: Keiko never
+draws an attached SVG (it can carry script) and never sends it as an image part, which image models
+do not take anyway. The reader stores nothing and keeps the content projection (the credential floor by
+default). The text is not copied into the Workbench's working folder: writing into the person's
+repository would change their Git state.
+
 ## Knowledge Pod scope (2026-11-04)
 
 Knowledge Pods use local storage and have

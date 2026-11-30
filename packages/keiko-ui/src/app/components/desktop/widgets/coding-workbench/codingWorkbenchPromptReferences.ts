@@ -1,7 +1,7 @@
 import {
   CODING_WORKBENCH_PROMPT_REFERENCES_MAX,
   isCodingWorkbenchPromptReferencePath,
-  type CodingWorkbenchPromptReference,
+  type CodingWorkbenchPromptWorkspaceReference,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 // Pure string helpers for the `@` file references of a Coding Workbench prompt (ADR-0137 D10). The
@@ -90,9 +90,9 @@ export function removeFileMention(draft: string, path: string): string {
 export function referencesInDraft(
   draft: string,
   picked: readonly string[],
-): readonly CodingWorkbenchPromptReference[] {
+): readonly CodingWorkbenchPromptWorkspaceReference[] {
   const seen = new Set<string>();
-  const references: CodingWorkbenchPromptReference[] = [];
+  const references: CodingWorkbenchPromptWorkspaceReference[] = [];
   for (const path of picked) {
     if (seen.has(path) || !draftMentionsPath(draft, path)) continue;
     seen.add(path);

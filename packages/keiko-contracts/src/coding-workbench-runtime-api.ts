@@ -165,8 +165,90 @@ export function isCodingWorkbenchPromptDelivery(
  * resolves it against the run's own workspace, refuses anything that is not a plain, contained,
  * non-sensitive text file, and only then maps it to the runtime's attachment (ADR-0137 D10).
  */
-export interface CodingWorkbenchPromptReference {
+export interface CodingWorkbenchPromptWorkspaceReference {
   readonly path: string;
+}
+
+/**
+ * An image or PDF the human added to a prompt from outside the workspace (a button, a drop or a
+ * paste): its bytes inline, base64, and the file's own name. The browser's type claim is never sent:
+ * the server decides the medium from the bytes' signature, and refuses anything that is not an image
+ * or PDF the run's model declares it accepts, within the same per-file and per-run bounds as `@`.
+ */
+export interface CodingWorkbenchPromptAttachedFile {
+  readonly attached: {
+    readonly name: string;
+    readonly data: string;
+  };
+}
+
+/** One file a prompt carries: a workspace file named with `@`, or an attached image or PDF. */
+export type CodingWorkbenchPromptReference =
+  CodingWorkbenchPromptWorkspaceReference | CodingWorkbenchPromptAttachedFile;
+
+export function isCodingWorkbenchPromptAttachedFile(
+  reference: CodingWorkbenchPromptReference,
+): reference is CodingWorkbenchPromptAttachedFile {
+  return "attached" in reference;
+}
+
+/** One attached file's bound, before base64: the runtime's own bound for one image or PDF. */
+export const CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES = 512 * 1024;
+/**
+ * One attached file sent as its text (any file that is not an image or a PDF the model reads), in
+ * UTF-8 bytes: the bound of one `@` workspace text file. What one prompt's text files add up to is
+ * three of them.
+ */
+export const CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES = 64 * 1024;
+export const CODING_WORKBENCH_PROMPT_TEXT_MAX_BYTES =
+  3 * CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES;
+/**
+ * What all the files a run's prompts attach may add up to. Every attachment stays in the session's
+ * history and the Workbench reads that history back whole, so the sum is bounded; the browser checks
+ * it before sending, the server decides.
+ */
+export const CODING_WORKBENCH_PROMPT_RUN_FILES_MAX_BYTES = 1024 * 1024;
+export const CODING_WORKBENCH_PROMPT_ATTACHMENT_NAME_MAX_CHARS = 255;
+const CODING_WORKBENCH_PROMPT_ATTACHMENT_DATA_MAX_CHARS =
+  4 * Math.ceil(CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES / 3);
+/**
+ * The body a request that carries a prompt (start, retry, follow-up) may have. A run's attached
+ * files are bounded at 1 MiB by the server; base64 and the JSON around it fit in twice that.
+ */
+export const CODING_WORKBENCH_PROMPT_REQUEST_MAX_BYTES = 2 * 1024 * 1024;
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
+
+/** A file's own name: one bounded path segment without a separator or a control character. */
+export function isCodingWorkbenchPromptAttachmentName(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    value.length <= CODING_WORKBENCH_PROMPT_ATTACHMENT_NAME_MAX_CHARS &&
+    !value.includes("/") &&
+    !value.includes("\\") &&
+    value !== "." &&
+    value !== ".." &&
+    !containsControlCharacter(value)
+  );
+}
+
+// The bound is on the decoded bytes: 512 KiB and 512 KiB + 1 both encode to the same length, so the
+// length alone admits one byte too many. The decoded size follows from the length and the padding.
+function isAttachmentData(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= CODING_WORKBENCH_PROMPT_ATTACHMENT_DATA_MAX_CHARS &&
+    BASE64.test(value) &&
+    decodedBase64Bytes(value) <= CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES
+  );
+}
+
+function decodedBase64Bytes(encoded: string): number {
+  let padding = 0;
+  if (encoded.endsWith("==")) padding = 2;
+  else if (encoded.endsWith("=")) padding = 1;
+  return (encoded.length / 4) * 3 - padding;
 }
 
 /** At most this many files ride on one prompt. */
@@ -223,6 +305,7 @@ export function parseCodingWorkbenchPromptReferences(
 function referenceEntryErrors(entry: unknown, index: number, seen: Set<string>): string[] {
   const path = `references[${String(index)}]`;
   if (!isRecord(entry)) return [`${path} must be an object`];
+  if (Object.hasOwn(entry, "attached")) return attachedEntryErrors(entry, path);
   const errors = exactKeys(entry, ["path"], path);
   if (!isCodingWorkbenchPromptReferencePath(entry.path)) {
     errors.push(`${path}.path must be a bounded workspace-relative path`);
@@ -230,6 +313,20 @@ function referenceEntryErrors(entry: unknown, index: number, seen: Set<string>):
     errors.push(`${path}.path repeats an earlier reference`);
   } else {
     seen.add(entry.path);
+  }
+  return errors;
+}
+
+function attachedEntryErrors(entry: Record<string, unknown>, path: string): string[] {
+  const errors = exactKeys(entry, ["attached"], path);
+  const attached = entry.attached;
+  if (!isRecord(attached)) return [...errors, `${path}.attached must be an object`];
+  errors.push(...exactKeys(attached, ["name", "data"], `${path}.attached`));
+  if (!isCodingWorkbenchPromptAttachmentName(attached.name)) {
+    errors.push(`${path}.attached.name must be a bounded file name`);
+  }
+  if (!isAttachmentData(attached.data)) {
+    errors.push(`${path}.attached.data must be bounded base64`);
   }
   return errors;
 }

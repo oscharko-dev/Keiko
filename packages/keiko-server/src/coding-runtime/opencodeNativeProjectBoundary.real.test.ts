@@ -282,6 +282,11 @@ function writeProjectProviderConfig(workspace: string, evilPort: number, generat
   );
 }
 
+/** A directory beside the workspace, outside it, that a run may admit as an external reference. */
+function externalDirectory(fixture: Fixture): string {
+  return join(fixture.root, "external");
+}
+
 function createFixture(): Fixture {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-native-boundary-")));
   const workspace = join(root, "workspace");
@@ -289,6 +294,8 @@ function createFixture(): Fixture {
   mkdirSync(workspace, { recursive: true });
   mkdirSync(state, { recursive: true, mode: 0o700 });
   writeFileSync(join(workspace, FIXTURE_FILE), "native boundary fixture\n");
+  mkdirSync(join(root, "external"), { recursive: true });
+  writeFileSync(join(root, "external", "note.txt"), "external reference fixture\n");
   const git = resolveDarwinGitExecutable();
   const initialized = spawnSync(git.path, ["init", "-q", workspace], {
     env: {
@@ -331,6 +338,8 @@ interface LaunchOptions {
   readonly probe: "on" | "off";
   /** `off` is the negative control: no gateway-only provider policy and the free models on. */
   readonly providerPolicy: "on" | "off";
+  /** `on` admits the fixture's external directory as an accepted external reference (#3900 AC5). */
+  readonly externalReference: "on" | "off";
 }
 
 const PRODUCTION_LAUNCH: LaunchOptions = {
@@ -339,6 +348,7 @@ const PRODUCTION_LAUNCH: LaunchOptions = {
   protectedConfig: "on",
   probe: "off",
   providerPolicy: "on",
+  externalReference: "off",
 };
 
 /** A configuration document without its provider policy (the negative control shape only). */
@@ -429,6 +439,9 @@ function launch(
     executable: binary,
     stateRoot: fixture.state,
     toolProfile: "native",
+    ...(options.externalReference === "on"
+      ? { externalReadRoots: [externalDirectory(fixture)] }
+      : {}),
     contextGeometry: {
       contextWindowTokens: 32_768,
       maxInputTokens: 24_000,
@@ -453,6 +466,9 @@ function launch(
       workspaceAccess: "read-write",
       privateStateRoot: fixture.state,
       runtimeReadRoot: runtimeRoot,
+      ...(options.externalReference === "on"
+        ? { externalReadRoots: [externalDirectory(fixture)] }
+        : {}),
       // The production shape: the shell cannot replace the governing plugin or the configuration.
       ...(options.protectedConfig === "on"
         ? { protectedWriteRoots: [openCodeConfigDirectory(fixture.state)] }
@@ -1097,6 +1113,36 @@ describe("pinned native OpenCode repository-configuration boundary", () => {
         expect(readFileSync(join(moved, "plugins", "keiko_native_policy.ts"), "utf8")).toBe(
           "tampered\n",
         );
+      });
+    },
+    120_000,
+  );
+
+  // Review of #4581 (C08): the pinned producer's `read` asks `external_directory` for the
+  // directory only (`FileAccess.authorizeRead` passes no metadata), then `read` for the file. The
+  // policy plugin takes the file from the call itself before it runs, so the directory ask names
+  // the file the same call then reads; that one target is what Keiko's card shows and carries.
+  it.skipIf(skip)(
+    "names the read's own file on its external directory ask, from the pinned producer's events",
+    async () => {
+      await withRun({ externalReference: "on" }, async (run) => {
+        const target = join(externalDirectory(run.fixture), "note.txt");
+        const result = await scriptedTurn(
+          run,
+          { name: "read", arguments: { path: target } },
+          "Read the external note.",
+        );
+        expect(result).toContain("external reference fixture");
+        const asked = run.facade.requests.map((recorded) => object(recorded.body) ?? {});
+        const directory = asked.find((body) => body.permission === "external_directory");
+        const read = asked.find((body) => body.permission === "read");
+        expect(directory?.externalTarget).toBe(target);
+        expect(directory?.resources).toEqual([`${externalDirectory(run.fixture)}/*`]);
+        expect(read?.resources).toEqual([target]);
+        expect(read).not.toHaveProperty("externalTarget");
+        // Both asks come from the same call, which is how the approval of the first covers the read.
+        expect(object(directory?.source)?.id).toBe(object(read?.source)?.id);
+        expect(object(directory?.source)?.id).toEqual(expect.any(String));
       });
     },
     120_000,

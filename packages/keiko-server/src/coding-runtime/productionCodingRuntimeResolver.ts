@@ -121,7 +121,6 @@ import {
   createProductionRuntimeOperationGuard,
   createProductionRuntimeManager,
   createProductionRuntimeTaskDispatcher,
-  revertMembers,
   type ProductionRuntimeRunRecord,
   type ProductionRuntimeTurnPort,
 } from "./productionCodingRuntimePorts.js";
@@ -1402,11 +1401,20 @@ function runWorkspaceRootAccessResolver(
   };
 }
 
+/**
+ * The run's turn port with the explicit-skill request observed: only a turn's own submission sets
+ * it, and its end or an abort clears it. Every other member is the backend's own, handed on as it
+ * is: reading commands, mentions, pending messages, undo state or live schedules, delivering a
+ * message into the running turn or authorizing an MCP server starts and settles no turn, so none of
+ * them replaces or clears the request. Spreading keeps a member the backend adds later instead of
+ * dropping it here (a dropped `turnWaitExpired` and `listSchedules` reached no run).
+ */
 export function bindExplicitSkillTurns(
   turnPort: ProductionRuntimeTurnPort,
   explicitSkills: ExplicitSkillInvocationTracker,
 ): ProductionRuntimeTurnPort {
   return {
+    ...turnPort,
     // Handed on with exactly the arguments it came with, so a plain turn stays a plain call.
     submitTurn: async (...turn): Promise<boolean> => {
       explicitSkills.observeTurn(turn[1]);
@@ -1414,35 +1422,10 @@ export function bindExplicitSkillTurns(
       if (!accepted) explicitSkills.clear();
       return accepted;
     },
-    selectableAgents: turnPort.selectableAgents,
-    // A delivered message joins the turn that is running and starts none, so it neither replaces
-    // that turn's explicit-skill request nor clears it: only a turn's own submission observes text.
-    ...(turnPort.admitPromptInputs === undefined || turnPort.deliverPrompt === undefined
-      ? {}
-      : {
-          admitPromptInputs: turnPort.admitPromptInputs,
-          deliverPrompt: turnPort.deliverPrompt,
-        }),
-    // Listing a run's commands and confirming one starts and settles nothing, so the explicit-skill
-    // request of the turn that follows is neither replaced nor cleared by it.
-    ...(turnPort.listCommands === undefined || turnPort.admitCommand === undefined
-      ? {}
-      : { listCommands: turnPort.listCommands, admitCommand: turnPort.admitCommand }),
-    ...(turnPort.listMentions === undefined ? {} : { listMentions: turnPort.listMentions }),
-    // Authorizing an MCP server starts and settles no turn either.
-    ...(turnPort.mcpAuthorization === undefined
-      ? {}
-      : { mcpAuthorization: turnPort.mcpAuthorization }),
     abortTurn: async (runId): Promise<boolean> => {
       explicitSkills.clear();
       return turnPort.abortTurn(runId);
     },
-    ...revertMembers(turnPort),
-    // Reading or withdrawing a pending message starts and settles no turn, so the explicit-skill
-    // request of the turn in flight is neither replaced nor cleared by it.
-    ...(turnPort.listInbox === undefined || turnPort.actOnInbox === undefined
-      ? {}
-      : { listInbox: turnPort.listInbox, actOnInbox: turnPort.actOnInbox }),
     waitForTerminal: async (runId, signal): Promise<CodingRuntimeTaskOutcome> => {
       try {
         return await turnPort.waitForTerminal(runId, signal);

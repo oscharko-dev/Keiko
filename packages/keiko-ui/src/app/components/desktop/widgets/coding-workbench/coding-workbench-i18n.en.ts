@@ -7,9 +7,35 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.progress.paused": "Paused",
   "codingWorkbench.progress.review": "Review now",
   "codingWorkbench.progress.answer": "Answer question",
+  "codingWorkbench.attach.preparing":
+    "Your files are still being prepared. Send again in a moment.",
+  "codingWorkbench.attach.rejected.unsupported":
+    "No text could be read from this file. Attach it in another format, or reference a workspace file with @.",
+  "codingWorkbench.attach.rejected.model":
+    "The selected model cannot see images. Choose a model that takes images, or describe the picture in your prompt.",
+  "codingWorkbench.attach.rejected.model-changed":
+    "The selected model does not accept a file you added. Remove that file, or choose a model that takes it, then send again.",
+  "codingWorkbench.attach.rejected.dimensions":
+    "This picture has more than 8192 × 8192 pixels. Attach a smaller picture.",
+  "codingWorkbench.attach.rejected.too-large":
+    "This file is too large to attach and could not be made smaller. Attach a smaller file.",
+  "codingWorkbench.attach.rejected.text-budget":
+    "The text of these files adds up to more than 192 KiB for one prompt. Remove a file, or send it with the next prompt.",
+  "codingWorkbench.attach.rejected.no-text":
+    "This file holds no readable text (a scan or a picture, for example). Attach the picture as an image to a model that takes images.",
+  "codingWorkbench.attach.rejected.protected":
+    "This file is password-protected. Remove the protection and attach it again.",
+  "codingWorkbench.attach.rejected.run-budget":
+    "These files add up to more than 1 MiB for this task. Remove a file or attach a smaller one.",
+  "codingWorkbench.attach.rejected.too-many":
+    "A prompt carries at most 16 files. Remove a file to add another.",
+  "codingWorkbench.attach.rejected.damaged":
+    "This file is damaged, so no text could be read from it. Repair or export it again, then attach it.",
+  "codingWorkbench.attach.rejected.unreadable": "The file could not be read. Add it again.",
   "codingWorkbench.schedules.title": "Scheduled continuations",
   "codingWorkbench.schedules.unnamed": "Scheduled continuation",
   "codingWorkbench.schedules.next": "{label} · next {time}",
+  "codingWorkbench.schedules.dueNow": "{label} · due now",
   "codingWorkbench.schedules.paused": "{label} · paused",
   "codingWorkbench.schedules.done": "{label} · done",
   "codingWorkbench.schedules.removed": "{label} · removed by the runtime update",
@@ -20,6 +46,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.pause": "Pause",
   "codingWorkbench.schedules.resume": "Resume",
   "codingWorkbench.schedules.delete": "Delete",
+  "codingWorkbench.schedules.actionFor": "{action}: {label}",
+  "codingWorkbench.schedules.waitsFor.run": "Waits until the current run finishes.",
+  "codingWorkbench.schedules.waitsFor.undo":
+    "The change was held back while the last turn could still be undone. Try again once Undo last turn is no longer offered, for example when the next run starts.",
   "codingWorkbench.schedules.error": "The schedules could not be read or changed. Try again.",
   "codingWorkbench.history.scheduled": "Scheduled continuation",
   "codingWorkbench.history.title": "Coding History",
@@ -1388,7 +1418,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.runtime":
     "Keiko ended the run after the actions shown above because of an internal error. Start the task again. If the error recurs, create an error report below and pass it to your support.",
   "codingWorkbench.event.failure.invalid-intent":
-    "Keiko refused the task before it ran, for example because a file you referenced with @ is missing, outside the workspace or protected, or because the slash command is not available. Check the referenced files and the command, then start the task again.",
+    "Keiko refused the task before it ran, for example because a file you referenced with @ is missing, outside the workspace or protected, because an attached file is not an image or PDF the selected model accepts, or because the slash command is not available. Check the referenced and attached files and the command, then start the task again.",
   "codingWorkbench.event.failure.workspace-unqualified":
     "Keiko does not let an agent work in this folder because it contains Keiko's own installation, which the agent could otherwise change. Choose a project folder outside the Keiko installation, then start the task again.",
   "codingWorkbench.event.failure.runtime-supervisor-grants-acl":
@@ -1559,6 +1589,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.command": "Command",
   "codingWorkbench.activity.prompt": "Prompt",
   "codingWorkbench.activity.agentMessage": "Message to the agent",
+  "codingWorkbench.activity.attachments": "Sent with this message",
+  "codingWorkbench.activity.subagentReport": "Report",
   "codingWorkbench.activity.output": "Output",
   "codingWorkbench.activity.hiddenLines": "{count} lines hidden",
   "codingWorkbench.activity.hiddenLines.one": "1 line hidden",
@@ -1677,6 +1709,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The selected model's context window is too small for a coding run (minimum 32,000 tokens; {code}). Keiko could not confirm 32,000 tokens for it. Choose a larger model, or have the gateway declare this model's max_input_tokens, then start again.",
   "codingWorkbench.alert.startRefusedModelVerificationPending":
     "Keiko is still verifying the selected model's context window with the gateway ({code}). On a busy gateway this can take a few minutes; start again once the check has settled.",
+  "codingWorkbench.alert.startFailedTaskHistory":
+    "Keiko could not record this task, so the run ended before it began and nothing was changed ({code}). Your message is still in the composer: press Start again. If this recurs, create an error report and pass it to your support.",
   "codingWorkbench.alert.startEndedModelChanged":
     "The model changed while it was being checked, so no run was started ({code}). Choose the model you want and press Start again.",
   "codingWorkbench.alert.startRefusedWorkspaceLocation":

@@ -83,6 +83,7 @@ import {
 } from "./codingRuntimeManager.js";
 import type { CodingRuntimeTurnOrigin } from "./codingRuntimeRevert.js";
 import { holdRunScheduler, startScheduledWakeTurn } from "./opencodeScheduledWakeTurn.js";
+import { listLiveSchedules, type RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import type { CodingToolApprovalBridge } from "./codingToolApprovalBridge.js";
 import {
   CODING_TOOL_MAX_BODY_BYTES,
@@ -224,6 +225,9 @@ import {
 import { openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
 import {
   decideOpenCodeNativePolicy,
+  openCodeExternalDirectoryAsk,
+  openCodeExternalReadCovered,
+  openCodeExternalTargetContained,
   nativeAuthorityRefusalMessage,
   openCodeNativeEditFiles,
   openCodeNativeVerificationKind,
@@ -231,6 +235,7 @@ import {
   recordOpenCodeNativePolicyDecision,
   type OpenCodeNativeActionClassification,
   type OpenCodeNativeAuthorityEvidence,
+  type OpenCodeExternalTargetApproval,
   type OpenCodeNativePolicyDecision,
   type OpenCodeNativePolicyOutcome,
   type OpenCodeNativeSessionRelation,
@@ -948,6 +953,12 @@ export interface OpenCodeRunPort {
   readonly revertState?: OpenCodeRevertRunPort["revertState"] | undefined;
   readonly commitStagedRevert?: OpenCodeRevertRunPort["commitStagedRevert"] | undefined;
   /**
+   * The schedules in the run's live database while the run holds its task's session, running or
+   * held for undo (`listLiveSchedules`); `undefined` for a run without a bound session or database,
+   * or once it is gone. Throws when the database cannot be read.
+   */
+  readonly listSchedules?: ((runId: string) => readonly RetainedSchedule[] | undefined) | undefined;
+  /**
    * How the armed turn ended (`OpenCodeTurnOutcome`): `true` succeeded, `false` failed or was
    * abandoned, `"interrupted"` the runtime ended it at a human's refusal of a question.
    */
@@ -999,6 +1010,11 @@ interface PreparedRun {
   childSessionIds?: Set<string> | undefined;
   /** The directories the run's sessions were admitted to move to (#3903 AC4). */
   sessionLocations?: Set<string> | undefined;
+  /**
+   * The external directories a person approved, by the tool call that asked (parity row C08). The
+   * same call's read, list or search inside one is approved with no second card; used once.
+   */
+  approvedExternalCalls?: Map<string, OpenCodeExternalTargetApproval> | undefined;
   /** What the last question list line counted (`opencodeNativeQuestions.ts`; a line per change). */
   questionList?: { signature?: string | undefined } | undefined;
   /**
@@ -1359,9 +1375,18 @@ function createRunPort(
       return finishNativeTurn(run, signal, profile, diagnostics, activityLog);
     },
     turnWaitExpired: (runId) => readyRun(runId)?.runtimeAdapter.turnWaitExpired?.() === true,
+    listSchedules: (runId) => liveRunSchedules(runs.get(runId)),
     replyPermission: createReplyPermission(readyRun, diagnostics, approvals),
     ...createQuestionRunPort(readyRun, diagnostics, activityLog),
   };
+}
+
+// The live schedules of a run whose session is bound, also once it is held for undo (a held run is
+// no longer ready for a turn, but its database is the newest copy); none for a run that is gone.
+function liveRunSchedules(run: PreparedRun | undefined): readonly RetainedSchedule[] | undefined {
+  return run?.sessionId === undefined
+    ? undefined
+    : listLiveSchedules(runtimeDatabasePath(run.runRoot), run.sessionId);
 }
 
 /**
@@ -4653,6 +4678,7 @@ async function answerNativePolicy(
     sessionRelation: settled.sessionRelation,
     ...(settled.authority === undefined ? {} : { authority: settled.authority }),
     ...(worktree === undefined ? {} : { worktree: worktree.disposition }),
+    ...(settled.approvalCarried === true ? { approvalCarried: true } : {}),
   });
   return worktree === undefined
     ? nativePolicyResult(settled, decision)
@@ -4810,14 +4836,63 @@ async function settleNativePolicyOutcome(
     request,
     signal,
   );
+  const carried = decided.approvalCarried === true ? { approvalCarried: true as const } : {};
   if (!admission.ok)
-    return { outcome: "authority-refused", authority: { reason: admission.reason } };
+    return { outcome: "authority-refused", authority: { reason: admission.reason }, ...carried };
   if (!prepareNativeMcpMutation(run, request, deps.mcpMutations))
-    return { outcome: "authority-refused" };
+    return { outcome: "authority-refused", ...carried };
   noteAdmittedEditTargets(run, request);
   noteAdmittedEditEvidence(run, request, decision.classification, { deps, sessionRelation });
   noteAdmittedVerification(run, deps, request);
-  return { outcome, authority: { charge: admission.charge } };
+  noteApprovedExternalDirectory(run, request, outcome);
+  return { outcome, authority: { charge: admission.charge }, ...carried };
+}
+
+/** At most this many approved external directories wait for their call's read at once. */
+const APPROVED_EXTERNAL_CALLS_MAX = 32;
+
+function nativeCallKey(request: OpenCodeNativePolicyRequest): string | undefined {
+  const { source } = request;
+  return source === undefined
+    ? undefined
+    : JSON.stringify([request.sessionID, source.messageID, source.id]);
+}
+
+/** A person approved a call's external directory: the call's own read inside it needs no card. */
+function noteApprovedExternalDirectory(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  outcome: OpenCodeNativePolicyOutcome,
+): void {
+  const approval = openCodeExternalDirectoryAsk(request);
+  const key = nativeCallKey(request);
+  if (outcome !== "approved" || approval === undefined || key === undefined) return;
+  const calls = (run.approvedExternalCalls ??= new Map());
+  calls.delete(key);
+  calls.set(key, approval);
+  for (const oldest of calls.keys()) {
+    if (calls.size <= APPROVED_EXTERNAL_CALLS_MAX) break;
+    calls.delete(oldest);
+  }
+}
+
+/**
+ * The call's approved external target when it covers this ask, used once; `undefined` otherwise,
+ * so the ask gets a card of its own.
+ */
+function carriedExternalApproval(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  decision: OpenCodeNativePolicyDecision,
+): OpenCodeExternalTargetApproval | undefined {
+  const key = nativeCallKey(request);
+  if (decision.effect !== "ask" || decision.classification.scope !== "external-file")
+    return undefined;
+  const approval = key === undefined ? undefined : run.approvedExternalCalls?.get(key);
+  if (key === undefined || approval === undefined) return undefined;
+  if (!openCodeExternalReadCovered(request, approval)) return undefined;
+  run.approvedExternalCalls?.delete(key);
+  return approval;
 }
 
 /**
@@ -4902,19 +4977,41 @@ async function humanDecidedOutcome(
     decision.effect === "ask" ? await jiraTemplateRefusal(run, request, deps) : undefined;
   if (templateRefusal !== undefined)
     return { outcome: "template-refused", refusal: templateRefusal };
-  const outcome: OpenCodeNativePolicyOutcome =
-    decision.effect === "ask"
-      ? await nativePolicyHumanDecision(
-          run,
-          withJiraWriteReview(decision, run, request, deps),
-          signal,
-          deps,
-          context.approvals,
-        )
-      : "allowed";
+  const carried = carriedExternalApproval(run, request, decision);
+  if (carried !== undefined) return carriedOutcome(carried, decision, context.recheck);
+  let outcome: OpenCodeNativePolicyOutcome = "allowed";
+  if (decision.effect === "ask")
+    outcome = await nativePolicyHumanDecision(
+      run,
+      withJiraWriteReview(decision, run, request, deps),
+      signal,
+      deps,
+      context.approvals,
+    );
   noteDeniedVerification(deps, request, outcome);
   if (outcome !== "allowed" && outcome !== "approved") return { outcome };
   return staleAfterHumanDecision(decision, context.recheck) ?? { outcome };
+}
+
+/**
+ * A read the person approved on its call's external directory card: the policy runs once more, as
+ * after any decision, and the target must still resolve inside the approved directory. Every
+ * settlement keeps where its approval came from, a refusal too, so no card is invented for it.
+ */
+function carriedOutcome(
+  carried: OpenCodeExternalTargetApproval,
+  decision: OpenCodeNativePolicyDecision,
+  recheck: () => OpenCodeNativePolicyDecision,
+): NativePolicySettlement {
+  const stale = staleAfterHumanDecision(decision, recheck);
+  if (stale !== undefined) return { ...stale, approvalCarried: true };
+  if (!openCodeExternalTargetContained(carried))
+    return {
+      outcome: "workspace-escape",
+      refusal: "Keiko refused this action: the file is no longer inside the approved directory.",
+      approvalCarried: true,
+    };
+  return { outcome: "approved", approvalCarried: true };
 }
 
 /**
@@ -5157,6 +5254,8 @@ interface NativePolicySettlement {
   readonly authority?: OpenCodeNativeAuthorityEvidence;
   /** The model-facing reason of a refusal found after the human's decision (a re-check). */
   readonly refusal?: string;
+  /** Approved by the call's approved external directory, with no card of its own (C08). */
+  readonly approvalCarried?: true;
 }
 
 function nativeEffectAdmission(

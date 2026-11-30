@@ -3122,12 +3122,10 @@ function ComposerRepositoryPickerInline(props: RepositoryFilePickerPanelProps): 
 }
 
 // Extracted from ComposerCoreImpl (SonarCloud S3776) — whether the attachment drop zone /
-// picker is enabled: only once a model is selected and it supports at least one attachment kind.
+// picker is enabled: once a model is selected. A document reaches every model as its text (owner
+// decision 2026-11-29), so no model capability closes the picker.
 function composerAttachEnabled(selectedModelCapability: ModelCapability | undefined): boolean {
-  return (
-    selectedModelCapability !== undefined &&
-    (selectedModelCapability.supportsImageInput || selectedModelCapability.supportsDocumentInput)
-  );
+  return selectedModelCapability !== undefined;
 }
 
 interface ComposerDictationVisibility {
@@ -3464,6 +3462,49 @@ function ComposerVoiceOverlay({
   );
 }
 
+/**
+ * The refusal of the files last added, the chat they were added in, and how many turns the person had
+ * sent there when they were.
+ */
+interface AttachmentRefusal {
+  readonly reason: AttachmentRejectionReason | undefined;
+  readonly mime: string | undefined;
+  readonly chatId: string | undefined;
+  readonly atUserTurns: number;
+}
+
+/** Where the composer stands now: the active chat and the turns the person sent in it. */
+interface ComposerTurn {
+  readonly chatId: string | undefined;
+  readonly userTurns: number;
+}
+
+/** The turns the person sent; an answer that completes adds none. */
+function userTurnCount(messages: readonly { readonly role: string }[]): number {
+  return messages.reduce((count, message) => (message.role === "user" ? count + 1 : count), 0);
+}
+
+/**
+ * A refusal belongs to the files added for the next turn of its chat: once the person sends that
+ * turn, or another chat becomes active (the composer stays mounted), it is old. An answer completing
+ * meanwhile keeps it, since the person has not sent anything yet.
+ */
+function shownRefusal(
+  refusal: AttachmentRefusal | undefined,
+  turn: ComposerTurn,
+): {
+  readonly reason: AttachmentRejectionReason | undefined;
+  readonly mimeType: string | undefined;
+} {
+  if (
+    refusal === undefined ||
+    refusal.chatId !== turn.chatId ||
+    refusal.atUserTurns !== turn.userTurns
+  )
+    return { reason: undefined, mimeType: undefined };
+  return { reason: refusal.reason, mimeType: refusal.mime };
+}
+
 function ComposerCoreImpl({
   ready,
   placeholder,
@@ -3504,8 +3545,7 @@ function ComposerCoreImpl({
   const taRef = inputRef;
 
   // Rejection state for the inline alert (AC #2 / Part 2).
-  const [rejectionReason, setRejectionReason] = useState<AttachmentRejectionReason | undefined>();
-  const [rejectionMime, setRejectionMime] = useState<string | undefined>();
+  const [refusal, setRefusal] = useState<AttachmentRefusal | undefined>();
 
   const selectedModelCapability = models.find((m) => m.id === selectedModel);
   const canonicalVoiceTargetModelId =
@@ -3519,13 +3559,14 @@ function ComposerCoreImpl({
   // Derive whether any attachment kinds are supported by the selected model.
   const attachEnabled = composerAttachEnabled(selectedModelCapability);
 
+  const userTurns = userTurnCount(messages);
+  const activeChatId = activeChat?.id;
   const handleFiles = useCallback(
     async (files: readonly File[]) => {
       const { reason, mime } = await collectFirstAttachmentRejection(files, addPendingAttachment);
-      setRejectionReason(reason);
-      setRejectionMime(mime);
+      setRefusal({ reason, mime, chatId: activeChatId, atUserTurns: userTurns });
     },
-    [addPendingAttachment],
+    [addPendingAttachment, activeChatId, userTurns],
   );
 
   // Issue #495 — capability-gated composer dictation. The probe is non-blocking: the composer
@@ -4123,6 +4164,8 @@ function ComposerCoreImpl({
           }
           // Keep editing the next draft while the preceding answer streams.
           aboveInput={<AttachDropZone enabled={attachEnabled} onFiles={handleFiles} />}
+          // A pasted screenshot or file joins the attachments like a dropped one.
+          onPasteFiles={attachEnabled ? handleFiles : undefined}
           belowInput={
             <>
               {repositoryPickerOpen ? (
@@ -4151,7 +4194,9 @@ function ComposerCoreImpl({
                 onRemove={removePendingAttachment}
               />
               {/* Inline rejection alert — role="alert" announces immediately (AC #2) */}
-              <AttachRejectionAlert reason={rejectionReason} mimeType={rejectionMime} />
+              <AttachRejectionAlert
+                {...shownRefusal(refusal, { chatId: activeChatId, userTurns })}
+              />
               {/* Issue #152 / AC#1 + AC#4 — lifecycle status announcement next to the textarea so
                 SR users hear the state without losing composer focus. Issue #495 — dictation
                 inline dictation error. */}

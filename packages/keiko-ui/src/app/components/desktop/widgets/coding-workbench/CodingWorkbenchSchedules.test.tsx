@@ -13,7 +13,8 @@ vi.mock("@/lib/coding-schedules-api", () => ({
 }));
 vi.mock("@/lib/client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));
 
-const DUE = "2026-11-07T09:30:00.000Z";
+// Ahead of any clock the suite runs on: a time already passed reads "due now".
+const DUE = "2099-11-07T09:30:00.000Z";
 
 function schedule(overrides: Partial<CodingWorkbenchSchedule> = {}): CodingWorkbenchSchedule {
   return { id: "aut_one", status: "active", cadence: "in", runCount: 0, ...overrides };
@@ -66,6 +67,28 @@ describe("CodingWorkbenchSchedules", () => {
     expect(items[1]).toHaveTextContent(`Scheduled continuation · next ${time}`);
     expect(items[2]).toHaveTextContent("Held · paused");
     expect(items[3]).toHaveTextContent("Finished · done");
+    // Several rows hold a Delete button: each one names its schedule.
+    expect(
+      screen.getAllByRole("button", { name: /^Delete: / }).map((button) => button.textContent),
+    ).toEqual(["Delete", "Delete", "Delete", "Delete"]);
+    expect(
+      screen.getAllByRole("button", { name: /^Delete: / }).map((b) => b.getAttribute("aria-label")),
+    ).toEqual([
+      "Delete: Nightly check",
+      "Delete: Scheduled continuation",
+      "Delete: Held",
+      "Delete: Finished",
+    ]);
+  });
+
+  // 2026-11-29 matrix walk: a due schedule that waits for nothing is being fired by its wake run.
+  it("shows a due schedule that waits for nothing as due now", async () => {
+    listed([
+      schedule({ id: "aut_a", name: "Tick", dueAt: new Date(Date.now() - 1_000).toISOString() }),
+    ]);
+    render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
+    const items = await screen.findAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Tick · due now");
   });
 
   // #4546: a schedule retained under the previous runtime never wakes the task again.
@@ -117,7 +140,7 @@ describe("CodingWorkbenchSchedules", () => {
     const items = await screen.findAllByRole("listitem");
     const row = items.find((item) => (item.textContent ?? "").startsWith(name));
     if (row === undefined) throw new Error("row not found");
-    fireEvent.click(within(row).getByRole("button", { name: label }));
+    fireEvent.click(within(row).getByRole("button", { name: `${label}: ${name}` }));
     await waitFor(() => {
       expect(fetchCodingSchedules).toHaveBeenCalledTimes(2);
     });
@@ -129,7 +152,7 @@ describe("CodingWorkbenchSchedules", () => {
     render(<CodingWorkbenchSchedules taskId="task-7" runActive />);
     await screen.findByRole("region", { name: "Scheduled continuations" });
     for (const button of screen.getAllByRole("button")) expect(button).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Pause: /u }));
     expect(controlCodingSchedule).not.toHaveBeenCalled();
   });
 
@@ -144,13 +167,13 @@ describe("CodingWorkbenchSchedules", () => {
       }),
     );
     render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Pause: /u }));
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: /^Delete: /u })).toBeDisabled();
     });
     finish();
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: /^Delete: /u })).toBeEnabled();
     });
   });
 
@@ -170,7 +193,7 @@ describe("CodingWorkbenchSchedules", () => {
     failure.correlationId = "corr-123";
     vi.mocked(controlCodingSchedule).mockRejectedValue(failure);
     render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Delete: /u }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "The schedules could not be read or changed. Try again.",
     );

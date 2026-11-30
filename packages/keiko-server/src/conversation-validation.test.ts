@@ -111,16 +111,18 @@ describe("validateConversationPayload", () => {
     }
   });
 
-  it("rejects a text-only model that receives a document attachment", () => {
+  // Owner decision 2026-11-29: a document reaches every model as its extracted text, so a model
+  // that reads no files itself is never refused for one.
+  it("accepts a document attachment for a model that reads no documents itself", () => {
     const result = validateConversationPayload({
       modelId: "test-chat",
       modelCapabilities: registry(baseCapability({ supportsDocumentInput: false })),
-      attachments: [{ kind: "document", mimeType: "text/plain", sizeBytes: 1024 }],
+      attachments: [
+        { kind: "document", mimeType: "text/plain", sizeBytes: 1024 },
+        { kind: "document", mimeType: "application/pdf", sizeBytes: 1024 },
+      ],
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.code).toBe("CONVERSATION_UNSUPPORTED_MODALITY");
-    }
+    expect(result.ok).toBe(true);
   });
 
   it.each([
@@ -159,11 +161,20 @@ describe("validateConversationPayload", () => {
     }
   });
 
-  it("rejects a document attachment whose mime is application/octet-stream", () => {
+  it("accepts a document attachment of any well-formed type (2026-11-29)", () => {
+    const result = validateConversationPayload({
+      modelId: "test-chat",
+      modelCapabilities: registry(baseCapability({ supportsDocumentInput: false })),
+      attachments: [{ kind: "document", mimeType: "application/octet-stream", sizeBytes: 1024 }],
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it("rejects a document attachment whose mime is malformed", () => {
     const result = validateConversationPayload({
       modelId: "test-chat",
       modelCapabilities: registry(baseCapability({ supportsDocumentInput: true })),
-      attachments: [{ kind: "document", mimeType: "application/octet-stream", sizeBytes: 1024 }],
+      attachments: [{ kind: "document", mimeType: "not a type", sizeBytes: 1024 }],
     });
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -290,9 +301,7 @@ describe("validateConversationPayload", () => {
         input: {
           modelId: "test-chat",
           modelCapabilities: registry(baseCapability({ supportsDocumentInput: true })),
-          attachments: [
-            { kind: "document" as const, mimeType: "application/octet-stream", sizeBytes: 10 },
-          ],
+          attachments: [{ kind: "document" as const, mimeType: "not a type", sizeBytes: 10 }],
         },
       },
       // Oversize single attachment

@@ -6,6 +6,7 @@ import {
   CodingWorkbenchSchedules,
   SCHEDULE_REREAD_GRACE_MS,
   SCHEDULE_REREAD_MAX_ATTEMPTS,
+  SCHEDULE_REREAD_SLOW_MS,
 } from "./CodingWorkbenchSchedules";
 
 vi.mock("@/lib/coding-schedules-api", () => ({
@@ -90,6 +91,39 @@ describe("the schedule list after a scheduled wake fires (U-57)", () => {
       });
     }
     expect(fetchCodingSchedules).toHaveBeenCalledTimes(1 + SCHEDULE_REREAD_MAX_ATTEMPTS);
+  });
+
+  // Review 2026-11-29: a wake held for an inactive workspace or another task's run may stay overdue
+  // far past the fast budget; the window keeps reading, at the slow pace, and learns of it.
+  it("keeps following an overdue wake at the slow pace after the fast budget", async () => {
+    let reads = 0;
+    vi.mocked(fetchCodingSchedules).mockImplementation(() => {
+      reads += 1;
+      // The wake runs only after the fast budget is long spent.
+      const ran = reads > 1 + SCHEDULE_REREAD_MAX_ATTEMPTS + 2;
+      return Promise.resolve({
+        taskId: "task-7",
+        schedules: [active(ran ? 3_600_000 : -1_000, ran ? 1 : 0)],
+      });
+    });
+    render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
+    await flush();
+    for (let step = 0; step < SCHEDULE_REREAD_MAX_ATTEMPTS; step += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SCHEDULE_REREAD_GRACE_MS);
+      });
+    }
+    expect(reads).toBe(1 + SCHEDULE_REREAD_MAX_ATTEMPTS);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_REREAD_SLOW_MS - 1);
+    });
+    expect(reads).toBe(1 + SCHEDULE_REREAD_MAX_ATTEMPTS);
+    for (let step = 0; step < 3; step += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SCHEDULE_REREAD_SLOW_MS);
+      });
+    }
+    expect(reads).toBe(1 + SCHEDULE_REREAD_MAX_ATTEMPTS + 3);
   });
 
   // #4573: a window that stays in view must still learn of a wake more than a day away.

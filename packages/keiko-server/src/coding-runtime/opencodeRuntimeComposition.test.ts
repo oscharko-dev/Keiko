@@ -400,6 +400,7 @@ interface OpenCodeRuntimeComposition {
       | undefined;
     readonly waitForTerminal: (runId: string, signal: AbortSignal) => Promise<boolean>;
     readonly turnWaitExpired?: (runId: string) => boolean;
+    readonly listSchedules?: (runId: string) => readonly { readonly id: string }[] | undefined;
     readonly listQuestions: (runId: string) => Promise<readonly TestQuestionRequest[]>;
     readonly answerQuestion: (
       runId: string,
@@ -816,6 +817,8 @@ interface StartBridgeControl {
   readonly repositoryInstructions?: InstructionsCopyPort;
   /** The managed owner for an approved Code Mode `worktree_create` (#3903 AC4). */
   readonly nativeWorktrees?: NativeWorktreeProvisionPort;
+  /** The operator's accepted external references the run's policy admits (#3900 AC5). */
+  readonly externalReadRoots?: readonly string[];
   /** #3900 AC4 / #3903 AC1: the run's configuration documents and the gateway's further models. */
   readonly configDocuments?: () => Promise<readonly Readonly<Record<string, unknown>>[]>;
   readonly agentModelCatalog?: () => OpenCodeAgentModelCatalog | undefined;
@@ -1211,11 +1214,15 @@ function optionalRepositoryInstructions(control: StartBridgeControl | undefined)
 
 function optionalNativeWorktrees(control: StartBridgeControl | undefined): {
   readonly nativeWorktrees?: NativeWorktreeProvisionPort;
+  readonly externalReadRoots?: readonly string[];
   readonly configDocuments?: () => Promise<readonly Readonly<Record<string, unknown>>[]>;
   readonly agentModelCatalog?: () => OpenCodeAgentModelCatalog | undefined;
 } {
   return {
     ...(control?.nativeWorktrees === undefined ? {} : { nativeWorktrees: control.nativeWorktrees }),
+    ...(control?.externalReadRoots === undefined
+      ? {}
+      : { externalReadRoots: control.externalReadRoots }),
     ...(control?.configDocuments === undefined ? {} : { configDocuments: control.configDocuments }),
     ...(control?.agentModelCatalog === undefined
       ? {}
@@ -3203,6 +3210,49 @@ describe("private OpenCode run control", () => {
     }
   });
 
+  // C09: while a run holds its task's session, the Workbench lists the run's live schedules.
+  it("lists a bound or held run's live schedules from its own database, none for an unknown run", async () => {
+    const fixture = await startBridgeFixture({
+      execute: () => Promise.resolve({ status: "observed", evidence: [] }),
+    });
+    try {
+      const runId = fixture.preparation.runId;
+      const stateDir = join(fixture.stateBaseRoot, runId, "state");
+      mkdirSync(stateDir, { recursive: true });
+      const database = new DatabaseSync(join(stateDir, "opencode.db"));
+      try {
+        database.exec(
+          "CREATE TABLE IF NOT EXISTS automation (id, session_id, status, name, trigger, action, next_due_at, retry_at, run_count, failures, expires_at, state, event_position, last_output, time_created, time_updated)",
+        );
+        database
+          .prepare(
+            "INSERT INTO automation (id, session_id, status, trigger, action, run_count, failures, time_created) VALUES (?, ?, 'done', ?, ?, 1, 0, 1)",
+          )
+          .run(
+            "aut_live1",
+            "ses_tool",
+            JSON.stringify({ type: "at", at: 1 }),
+            JSON.stringify({ type: "prompt", prompt: "p", to: { session: "ses_tool" } }),
+          );
+      } finally {
+        database.close();
+      }
+
+      const live = [
+        expect.objectContaining({ id: "aut_live1", status: "done", cadence: "at", runCount: 1 }),
+      ];
+      expect(fixture.runtime.runPort.listSchedules?.(runId)).toEqual(live);
+      // A run held for undo takes no turn, but its database is still the task's newest copy.
+      await fixture.runtime.runPort.waitForTerminal(runId, AbortSignal.abort());
+      await expect(fixture.runtime.manager.hold?.(runId)).resolves.toMatchObject({ ok: true });
+      await expect(fixture.runtime.runPort.submitTask(runId, "no turn")).resolves.toBe(false);
+      expect(fixture.runtime.runPort.listSchedules?.(runId)).toEqual(live);
+      expect(fixture.runtime.runPort.listSchedules?.("run-missing")).toBeUndefined();
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   // W9 (#4068): on Windows a run whose Authority Envelope ran out of time first wrote this line as
   // an `internal` failure and opened a support incident, before the run settled with the correct
   // `envelope-duration-exhausted`. The turn wait counts the same duration, so its expiry is the
@@ -4332,6 +4382,125 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       }
     },
   );
+
+  it("asks once for an external read: the card naming the file covers that read only (C08)", async () => {
+    const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+    const activityLog = createBufferedServerLogSink();
+    const childSessions: Record<string, unknown>[] = [];
+    const external = realpathSync(mkdtempSync(join(tmpdir(), "keiko-external-root-")));
+    const admit = vi.fn<NativeAdmit>(() => CHARGED);
+    const fixture = await startBridgeFixture(facadeWith(admit), undefined, {
+      mode: "supervised-coding",
+      runtimeEvents,
+      activityLog,
+      childSessions,
+      externalReadRoots: [external],
+    });
+    const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+    childSessions.push({
+      id: "ses_child",
+      parentID: "ses_tool",
+      location: { directory: workspaceRoot },
+    });
+    writeFileSync(join(external, "note.txt"), "marker\n");
+    writeFileSync(join(external, ".env"), "TOKEN=x\n");
+    const ask = (
+      permission: string,
+      resources: readonly string[],
+      sessionID = "ses_tool",
+      fields: Readonly<Record<string, unknown>> = {},
+    ): Promise<{ readonly body: string }> =>
+      fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body: JSON.stringify({
+          ...(JSON.parse(
+            nativeAsk(sessionID, permission, { messageID: "msg_1", id: "call_1" }),
+          ) as object),
+          resources,
+          ...fields,
+        }),
+      });
+    const cards = (): CodingWorkbenchRuntimeEvent[] =>
+      runtimeEvents.filter((event) => event.kind === "permission-requested");
+    const approveCard = async (count: number): Promise<void> => {
+      await vi.waitFor(() => {
+        expect(cards()).toHaveLength(count);
+      });
+      const permission = cards()[count - 1]?.permissionRequest;
+      if (permission === undefined || Array.isArray(permission)) throw new Error("expected ask");
+      await fixture.runtime.runPort.replyPermission(FIXTURE_RUN_ID, permission.requestId, "once");
+    };
+    const effectOf = async (answer: Promise<{ readonly body: string }>): Promise<unknown> =>
+      (JSON.parse((await answer).body) as { readonly effect?: unknown }).effect;
+    const note = join(external, "note.txt");
+    writeFileSync(join(external, "other.txt"), "other\n");
+    const approveDirectory = async (count: number): Promise<void> => {
+      const directory = ask("external_directory", [`${external}/*`], "ses_tool", {
+        externalTarget: note,
+      });
+      await approveCard(count);
+      expect(await effectOf(directory)).toBe("allow");
+    };
+    try {
+      await approveDirectory(1);
+      // A refusal still wins inside the approved directory, and uses no approval.
+      expect(await effectOf(ask("read", [join(external, ".env")]))).toBe("deny");
+      // Another session's call with the same ids is its own action: asked again.
+      const child = ask("read", [note], "ses_child");
+      await approveCard(2);
+      expect(await effectOf(child)).toBe("allow");
+      expect(await effectOf(ask("read", [note]))).toBe("allow");
+      expect(cards()).toHaveLength(2);
+      // The approval is used once: the call's next read is asked again.
+      const again = ask("read", [note]);
+      await approveCard(3);
+      expect(await effectOf(again)).toBe("allow");
+      // A different file, or a search with a pattern the card did not show, gets its own card.
+      await approveDirectory(4);
+      const other = ask("read", [join(external, "other.txt")]);
+      await approveCard(5);
+      expect(await effectOf(other)).toBe("allow");
+      await approveDirectory(6);
+      const search = ask("grep", ["TODO"], "ses_tool", { searchPath: external });
+      await approveCard(7);
+      expect(await effectOf(search)).toBe("allow");
+      // A refusal after a carried approval keeps where its approval came from: no request id.
+      await approveDirectory(8);
+      admit.mockReturnValueOnce({ ok: false, reason: "authority-budget-exceeded" });
+      expect(await effectOf(ask("read", [note]))).toBe("deny");
+      expect(cards()).toHaveLength(8);
+      const decided = activityLog.events
+        .filter((event) => event.op === "coding-runtime.native-policy.decided")
+        .map((event) => event.extra);
+      expect(decided.map((line) => line?.outcome)).toEqual([
+        "approved",
+        "sensitive-path",
+        "approved",
+        "approved",
+        "approved",
+        "approved",
+        "approved",
+        "approved",
+        "approved",
+        "approved",
+        "authority-refused",
+      ]);
+      for (const index of [3, 10]) {
+        expect(decided[index]).toMatchObject({
+          permission: "read",
+          effect: "ask",
+          approvalCarried: "external-directory",
+        });
+        expect(decided[index]).not.toHaveProperty("requestId");
+      }
+      for (const index of [0, 2, 4, 5, 6, 7, 8, 9])
+        expect(decided[index]).not.toHaveProperty("approvalCarried");
+    } finally {
+      rmSync(external, { recursive: true, force: true });
+      await fixture.stop();
+    }
+  });
 
   // #4271 A2: the human may take minutes; a link swapped in meanwhile must not ride the approval.
   it("re-checks the paths after the human approved, so a link swapped in while waiting is refused", async (testContext) => {

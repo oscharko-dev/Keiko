@@ -209,6 +209,51 @@ describe("coding safe-activity projection: the output limit of an assistant turn
 });
 
 describe("bounded coding safe-activity projection", () => {
+  // #4491: a call settled by a later message keeps its place; the settlement keeps its own instant.
+  it("places a tool row where its signal says while the feed takes the signal's instant", () => {
+    const projection = createCodingSafeActivityProjection({ now: () => 1_721_323_200_000 });
+    projection.open({
+      runId: RUN_ID,
+      workspaceId: WORKSPACE_ID,
+      authorityExpiresAt: "2026-07-18T18:00:00.000Z",
+      workspaceIsCurrent: () => true,
+    });
+    projection.ingest(RUN_ID, message("msg_user", "user"));
+    projection.ingest(RUN_ID, message("msg_assistant", "assistant", "msg_user"));
+    const call = { kind: "tool", messageId: "msg_assistant", callId: "call_child" } as const;
+    projection.ingest(RUN_ID, {
+      ...call,
+      tool: "subagent",
+      state: "running",
+      occurredAt: "2026-07-18T17:00:00.002Z",
+    });
+    expect(
+      projection.ingest(RUN_ID, {
+        ...call,
+        state: "succeeded",
+        occurredAt: "2026-07-18T17:00:00.009Z",
+        placedAt: "not an instant",
+      }),
+    ).toBe(false);
+    projection.ingest(RUN_ID, {
+      ...call,
+      state: "succeeded",
+      occurredAt: "2026-07-18T17:00:00.009Z",
+      placedAt: "2026-07-18T17:00:00.002Z",
+    });
+    const content = projection.currentContent();
+    const feed = content?.feed.availability === "available" ? content.feed : undefined;
+    expect(feed?.updatedAt).toBe("2026-07-18T17:00:00.009Z");
+    expect(feed?.turns.flatMap((turn) => turn.tools)).toEqual([
+      {
+        callId: "call_child",
+        tool: "subagent",
+        state: "succeeded",
+        occurredAt: "2026-07-18T17:00:00.002Z",
+      },
+    ]);
+  });
+
   it("owns canonical tool facts across native restatement and replay without logging paths", () => {
     const log = createBufferedServerLogSink();
     const projection = createCodingSafeActivityProjection({

@@ -959,6 +959,10 @@ export const DE_MESSAGES = {
     "„{name}“ wird nicht gesendet — nur die ersten {max} Dokumente werden übernommen.",
   "attachment.notice.nonTextDocument":
     "Aus „{name}“ konnte kein Text extrahiert werden — deine Nachricht wird ohne Dokumenttext gesendet, und das Modell erhält die Datei selbst nicht.",
+  "attachment.notice.noTextLayer":
+    "„{name}“ enthält keinen lesbaren Text (etwa ein Scan oder ein Bild) — deine Nachricht wird ohne die Datei gesendet. Hänge das Bild als Bild an ein Modell an, das Bilder annimmt.",
+  "attachment.notice.protectedDocument":
+    "„{name}“ ist passwortgeschützt — deine Nachricht wird ohne die Datei gesendet. Entferne den Schutz und hänge sie erneut an.",
   "attachment.notice.imageUndeliverable":
     "„{name}“ wird nicht gesendet — das Modell erhält in dieser Unterhaltung keine Bildanhänge. Beschreibe stattdessen in deiner Nachricht, worauf es ankommt.",
   "settings.models.retrievalEmbeddingUnavailable":

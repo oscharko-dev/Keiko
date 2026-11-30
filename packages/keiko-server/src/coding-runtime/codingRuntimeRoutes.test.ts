@@ -9,7 +9,10 @@ import type {
   SkillDiscoveryResultV1,
 } from "@oscharko-dev/keiko-contracts";
 import { validateSkillDiscoveryResultV1 } from "@oscharko-dev/keiko-contracts/runtime/coding-skill-discovery";
-import { validateCodingWorkbenchRuntimeReadiness } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  CODING_WORKBENCH_PROMPT_REQUEST_MAX_BYTES,
+  validateCodingWorkbenchRuntimeReadiness,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -2197,7 +2200,8 @@ describe("coding runtime routes", () => {
 
   it("rejects an over-budget mutation body with 413 without buffering it", async () => {
     const session = pairedAppSession();
-    const oversized = "x".repeat(64 * 1024 + 1);
+    // A start carries the prompt's attached files, so its bound is the prompt request bound.
+    const oversized = "x".repeat(CODING_WORKBENCH_PROMPT_REQUEST_MAX_BYTES + 1);
     const records: unknown[] = [];
     const result = await handleCreateCodingRuntimeRun(
       context(
@@ -2222,6 +2226,61 @@ describe("coding runtime routes", () => {
       errorKind: "invalid-request",
       extra: { operation: "start", reason: "payload-too-large" },
     });
+  });
+
+  // Review 2026-11-29: a client that crosses the limit and then stops sending still gets its 413 at
+  // once; the refusal never waits for the end of a body it will not read.
+  it("answers 413 as soon as a body crosses the limit, without waiting for its end", async () => {
+    const session = pairedAppSession();
+    const req = new PassThrough();
+    const ctx = context(
+      "{}",
+      { runId: "run-1" },
+      "/api/coding-workbench/runtime/runs",
+      session.cookie,
+    );
+    (ctx as { req: unknown }).req = Object.assign(req, { headers: { cookie: session.cookie } });
+    req.write("x".repeat(64 * 1024 + 1));
+    // A handler that waited for the body's end would never answer: the test would time out.
+    try {
+      const stopped = await handleCodingRuntimeStop(
+        ctx,
+        runtime({ codingAppSessionChannel: session.channel }),
+      );
+      // The body never ended while the refusal was formed: the answer did not wait for it.
+      expect(req.writableEnded).toBe(false);
+      expect(stopped).toMatchObject({ status: 413 });
+    } finally {
+      req.end();
+    }
+  });
+
+  // Images and PDFs ride inline on a prompt-carrying request; every other mutation stays a small
+  // control body under the 64 KiB bound.
+  it("reads a prompt-carrying body above the control bound, and only that one", async () => {
+    const session = pairedAppSession();
+    const padding = "x".repeat(64 * 1024 + 1);
+    const deps = runtime({ codingAppSessionChannel: session.channel });
+    const started = await handleCreateCodingRuntimeRun(
+      context(
+        JSON.stringify({ padding }),
+        {},
+        "/api/coding-workbench/runtime/runs",
+        session.cookie,
+      ),
+      deps,
+    );
+    expect(started).toMatchObject({ status: 200 });
+    const stopped = await handleCodingRuntimeStop(
+      context(
+        JSON.stringify({ padding }),
+        { runId: "run-1" },
+        "/api/coding-workbench/runtime/runs",
+        session.cookie,
+      ),
+      runtime({ codingAppSessionChannel: session.channel }),
+    );
+    expect(stopped).toMatchObject({ status: 413 });
   });
 
   it("normalizes an empty mutation body to an empty object for the orchestrator", async () => {
@@ -2882,6 +2941,7 @@ describe("scheduled continuation routes (#4271, ADR-0137 D10)", () => {
     ["no-retained-state", 404],
     ["not-applicable", 409],
     ["run-active", 409],
+    ["undo-window", 409],
     ["integrity-failed", 409],
     ["schema-unknown", 409],
     ["unavailable", 503],

@@ -3543,17 +3543,51 @@ describe("useChatSession pending attachment validation", () => {
     expect(result.current.pendingAttachments).toHaveLength(0);
   });
 
-  it("rejects unsupported attachment MIME types", async () => {
+  // Owner decision 2026-11-29: every format is accepted. A file of any type, or of none (the
+  // browser names no type for `.ts` or `.log`), is a document whose text Keiko's reader takes out.
+  it("accepts a file of any type, and one the browser names no type for, as a document", async () => {
     const { result } = await setupAttachmentSession();
 
     await act(async () => {
-      const outcome = await result.current.addPendingAttachment(
+      for (const file of [
         new File(["payload"], "payload.bin", { type: "application/octet-stream" }),
-      );
-      expect(outcome).toEqual({ ok: false, reason: "unsupported-type" });
+        new File(["const a = 1;"], "main.ts", { type: "" }),
+      ]) {
+        expect(await result.current.addPendingAttachment(file)).toEqual({ ok: true });
+      }
     });
 
-    expect(result.current.pendingAttachments).toHaveLength(0);
+    expect(result.current.pendingAttachments.map((one) => [one.kind, one.mimeType])).toEqual([
+      ["document", "application/octet-stream"],
+      ["document", "application/octet-stream"],
+    ]);
+  });
+
+  // Audit 2026-11-29: a structured type the strict normalizer refuses (`application/ld+json`) or a
+  // malformed one is still a file of unknown type. An SVG file is a document of its XML text under
+  // any type the browser names for it (owner question 2026-11-29), never a picture.
+  it("accepts a structured or malformed type as a document, and an SVG as its text", async () => {
+    const { result } = await setupAttachmentSession();
+
+    await act(async () => {
+      for (const type of ["application/ld+json", "not a type"]) {
+        const file = new File(["{}"], "data.jsonld", { type });
+        expect(await result.current.addPendingAttachment(file)).toEqual({ ok: true });
+      }
+      for (const file of [
+        new File(["<svg/>"], "logo.svg", { type: "" }),
+        new File(["<svg/>"], "logo.png", { type: "image/svg+xml" }),
+      ]) {
+        expect(await result.current.addPendingAttachment(file)).toEqual({ ok: true });
+      }
+    });
+
+    expect(result.current.pendingAttachments.map((one) => [one.kind, one.mimeType])).toEqual([
+      ["document", "application/octet-stream"],
+      ["document", "application/octet-stream"],
+      ["document", "text/xml"],
+      ["document", "text/xml"],
+    ]);
   });
 
   // GEN-DUP-SEMANTIC-013 — adopting the shared contracts classifier widened the client document
@@ -3575,9 +3609,9 @@ describe("useChatSession pending attachment validation", () => {
     expect(result.current.pendingAttachments[0]?.kind).toBe("document");
   });
 
-  // GEN-DUP-SEMANTIC-013 — image/svg+xml is script-carrying and stays rejected client-side even
-  // for an image-capable model, matching the server's SVG deny.
-  it("rejects image/svg+xml even for an image-capable model", async () => {
+  // GEN-DUP-SEMANTIC-013 — image/svg+xml can carry script: even for an image-capable model it is
+  // never an image (no preview, no upload), only a document of its text.
+  it("takes image/svg+xml as a document, never an image, even for an image-capable model", async () => {
     const { result } = await setupAttachmentSession([
       model({ id: "chat-a", supportsImageInput: true }),
     ]);
@@ -3586,10 +3620,15 @@ describe("useChatSession pending attachment validation", () => {
       const outcome = await result.current.addPendingAttachment(
         new File(["<svg/>"], "vector.svg", { type: "image/svg+xml" }),
       );
-      expect(outcome).toEqual({ ok: false, reason: "unsupported-type" });
+      expect(outcome).toEqual({ ok: true });
     });
 
-    expect(result.current.pendingAttachments).toHaveLength(0);
+    expect(result.current.pendingAttachments).toHaveLength(1);
+    expect(result.current.pendingAttachments[0]).toMatchObject({
+      kind: "document",
+      mimeType: "text/xml",
+    });
+    expect(result.current.pendingAttachments[0]?.previewUrl).toBeUndefined();
   });
 
   it("rejects image attachments when the selected model is text-only", async () => {
@@ -3607,14 +3646,35 @@ describe("useChatSession pending attachment validation", () => {
     expect(result.current.pendingAttachments).toHaveLength(0);
   });
 
-  it("rejects document attachments when the selected model cannot read documents", async () => {
+  // Owner decision 2026-11-29: a document reaches a model that reads no files as its text.
+  it("accepts documents when the selected model reads no documents itself", async () => {
     const { result } = await setupAttachmentSession([
       model({ id: "chat-a", supportsDocumentInput: false }),
     ]);
 
     await act(async () => {
-      const outcome = await result.current.addPendingAttachment(
+      for (const file of [
         new File(["{}"], "context.json", { type: "application/json" }),
+        new File(["%PDF-1.7"], "report.pdf", { type: "application/pdf" }),
+      ]) {
+        expect(await result.current.addPendingAttachment(file)).toEqual({ ok: true });
+      }
+    });
+
+    expect(result.current.pendingAttachments.map((one) => one.kind)).toEqual([
+      "document",
+      "document",
+    ]);
+  });
+
+  it("still rejects an image when the selected model cannot see images", async () => {
+    const { result } = await setupAttachmentSession([
+      model({ id: "chat-a", supportsImageInput: false }),
+    ]);
+
+    await act(async () => {
+      const outcome = await result.current.addPendingAttachment(
+        new File(["png"], "photo.png", { type: "image/png" }),
       );
       expect(outcome).toEqual({ ok: false, reason: "text-only-model" });
     });

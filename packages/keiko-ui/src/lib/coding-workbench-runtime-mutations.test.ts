@@ -191,6 +191,29 @@ describe("createStartMutation", () => {
     );
   });
 
+  // Review 2026-11-29: the Recovery Retry carries the draft's files like a start, and an empty list
+  // keeps the historical body.
+  it("sends a retry's references, and none when it carries no file", async () => {
+    const attached = { attached: { name: "shot.png", data: "iVBORw0K" } };
+    await createRetryMutation("task", stateWithRun(snapshot(), { canRetry: true }), "/repo", [
+      attached,
+    ]).run(SIGNAL);
+    expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenLastCalledWith(
+      "run-1",
+      expect.objectContaining({ references: [attached] }),
+      SIGNAL,
+    );
+    await createRetryMutation(
+      "task",
+      stateWithRun(snapshot(), { canRetry: true }),
+      "/repo",
+      [],
+    ).run(SIGNAL);
+    expect(apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1]).not.toHaveProperty(
+      "references",
+    );
+  });
+
   it("preserves the accepted issue intent and digest through the production start client", async () => {
     const issue = {
       issueRef: "https://github.com/owner/repo/issues/42",

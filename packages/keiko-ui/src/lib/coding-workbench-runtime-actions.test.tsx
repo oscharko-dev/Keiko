@@ -40,6 +40,7 @@ function renderActions(dispatch: Dispatch<CodingWorkbenchRuntimeStateAction>): {
       profileSequence,
       refreshProfile: vi.fn(() => Promise.resolve()),
       refreshRun: vi.fn(() => Promise.resolve()),
+      readRunQuietly: vi.fn(() => Promise.resolve(true)),
       refreshRuntime: vi.fn(() => Promise.resolve()),
       refreshSource: vi.fn(() => Promise.resolve()),
       sourceSequence,

@@ -1643,7 +1643,19 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   and credential names still win inside it), an `external_directory` rule per root that hands each
   read to the policy, and the producer's own local `references` (named `external-1`, …). The
   policy decides each read there as an `external-file` action of the run's mode (asked below Full
-  access), keeps the workspace's sensitive-path and hard-link refusals, and refuses every write. The
+  access), keeps the workspace's sensitive-path and hard-link refusals, and refuses every write.
+  OpenCode asks `external_directory` and then the tool's own permission from the same call. The
+  directory card names the concrete file or directory the call opens: the producer's directory ask
+  carries only the directory's pattern, so the policy plugin takes the absolute path a `read` call
+  names from the call itself before it runs (a relative path names no target, and the card shows
+  the directory). The person's approval covers that call's read or list of exactly that target,
+  once, while it still resolves physically inside the approved directory, so one read is one card.
+  "Exactly" follows the host's path rules: the call names its path as the system spells it and
+  OpenCode writes its resource with `/`, so on Windows two spellings of one absolute path, also in
+  another case, are the same target; a spelling with a `.` or `..` segment never is, because the
+  system resolves `..` after a link, not by text (parity row C08). A search names a pattern the card did not show, and every other action, file
+  or link out of the directory is decided on its own. The decision line names the carried approval
+  (`approvalCarried`), a refusal after it too, and carries no request id of its own. The
   Linux mount allowlist names no external root yet, so none is admitted there; repository
   references would leave the machine and stay refused.
 - **Web search runs through the search integration the operator admitted (T15, #3903 AC3,
@@ -2151,7 +2163,24 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   `reference-media-unsupported` or `reference-not-media`. One medium may hold 512 KiB
   (`OPENCODE_PROMPT_MEDIA_MAX_BYTES`), counts against the run's 1 MiB budget and not against the
   prompt's text bound, and the original runtime hands it to the model as its own user-message
-  `image_url` or `file` part (`opencodeNativeMediaInput.real.test.ts`). A `file://` URI is
+  `image_url` or `file` part (`opencodeNativeMediaInput.real.test.ts`). An image or PDF from
+  outside the workspace (attach button, drop or paste in the composer) rides the prompt as an
+  attached file, `{ attached: { name, data } }` with base64 bytes decoding to at most 512 KiB (the
+  contract computes the decoded size from the length and padding): the server
+  decides its medium from the bytes' own signature, never from the name or a declared type, under
+  the same model gate, bounds and refusals, and names it `attached:<sha256>` in its evidence. Any
+  other attached file, and a PDF for a model without document input, arrives as its text (owner
+  decision 2026-11-29, read in the browser or by `POST /api/desktop/chat/attachments/text`) and is
+  admitted like a workspace text file: valid UTF-8 without NUL bytes, at most 64 KiB, inside the
+  prompt's 192 KiB text budget (`CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES`,
+  `CODING_WORKBENCH_PROMPT_TEXT_MAX_BYTES`), `reference-not-media` otherwise. Only
+  start, retry and follow-up read a body of up to 2 MiB to carry them; every other control route
+  keeps its 64 KiB bound; the shared bounded reader refuses a larger body the moment it crosses the
+  bound. The composer's files belong to the draft: leaving the task discards them, an accepted
+  request takes along exactly the files it carried and a refused one keeps them, whatever happens
+  to the text, and the Issue Retry and the Recovery Retry send the files the composer shows. The
+  sent user message names its images and PDFs (name and kind) in the
+  safe activity feed, never their bytes. A `file://` URI is
   never sent (the client refuses it before a byte leaves), because the runtime would reopen the
   path after Keiko's check and a hard link swapped in between would reach the model instead (#3897
   review; the real-binary control replaces the path after admission). The typed text stays the visible message and the file content stays
@@ -3260,7 +3289,14 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     - *The Workbench.* A task's schedules are listed by `GET /api/coding-workbench/runtime/schedules`
       and paused, resumed or deleted by `POST .../schedules/:scheduleId/:action`, both on the app
       session; the prompt never leaves the server, and no change is made while the task's run or
-      wake holds its entry. Coding History marks the wake run's message as a scheduled continuation.
+      wake holds its entry. While a run holds the task's session (running, or held for undo after it
+      settled) its retained entry is the copy from before that run, so the listing reads the run's
+      live database instead, admitting only the rows a retain would carry; a one-shot that fired in
+      a wake run therefore shows as done at once, not as due until the undo window closes. A change
+      refused while the task's settled run is held for undo answers `CODING_SCHEDULE_UNDO_WINDOW`
+      (reason `undo-window`), apart from `CODING_SCHEDULE_RUN_ACTIVE`, and the Workbench keeps saying
+      that the change waits until the undo is no longer offered. Each action button names its
+      schedule. Coding History marks the wake run's message as a scheduled continuation.
     - *Evidence.* `coding-runtime.schedule.wake`, `coding-runtime.schedule.control` and
       `coding-runtime.schedule.lease` record closed outcomes, counts, durations and digests of the
       task and the schedule; never an id, a name, a cadence or a prompt.

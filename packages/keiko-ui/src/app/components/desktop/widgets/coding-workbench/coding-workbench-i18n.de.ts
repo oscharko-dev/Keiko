@@ -9,9 +9,36 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.progress.paused": "Pausiert",
   "codingWorkbench.progress.review": "Jetzt prüfen",
   "codingWorkbench.progress.answer": "Frage beantworten",
+  "codingWorkbench.attach.preparing":
+    "Deine Dateien werden noch vorbereitet. Sende gleich noch einmal.",
+  "codingWorkbench.attach.rejected.unsupported":
+    "Aus dieser Datei ließ sich kein Text lesen. Hänge sie in einem anderen Format an oder verweise mit @ auf eine Datei im Arbeitsbereich.",
+  "codingWorkbench.attach.rejected.model":
+    "Das gewählte Modell kann keine Bilder sehen. Wähle ein Modell, das Bilder annimmt, oder beschreibe das Bild in deinem Prompt.",
+  "codingWorkbench.attach.rejected.model-changed":
+    "Das gewählte Modell nimmt eine hinzugefügte Datei nicht an. Entferne diese Datei oder wähle ein Modell, das sie annimmt, und sende dann erneut.",
+  "codingWorkbench.attach.rejected.dimensions":
+    "Dieses Bild hat mehr als 8192 × 8192 Pixel. Hänge ein kleineres Bild an.",
+  "codingWorkbench.attach.rejected.too-large":
+    "Die Datei ist zu groß zum Anhängen und ließ sich nicht verkleinern. Hänge eine kleinere Datei an.",
+  "codingWorkbench.attach.rejected.text-budget":
+    "Der Text dieser Dateien ergibt zusammen mehr als 192 KiB für einen Prompt. Entferne eine Datei oder sende sie mit dem nächsten Prompt.",
+  "codingWorkbench.attach.rejected.no-text":
+    "Diese Datei enthält keinen lesbaren Text (etwa ein Scan oder ein Bild). Hänge das Bild als Bild an ein Modell an, das Bilder annimmt.",
+  "codingWorkbench.attach.rejected.protected":
+    "Diese Datei ist passwortgeschützt. Entferne den Schutz und hänge sie erneut an.",
+  "codingWorkbench.attach.rejected.run-budget":
+    "Die Dateien ergeben zusammen mehr als 1 MiB für diese Aufgabe. Entferne eine Datei oder hänge eine kleinere an.",
+  "codingWorkbench.attach.rejected.too-many":
+    "Ein Prompt trägt höchstens 16 Dateien. Entferne eine Datei, um eine weitere anzuhängen.",
+  "codingWorkbench.attach.rejected.damaged":
+    "Diese Datei ist beschädigt, daher konnte kein Text daraus gelesen werden. Repariere sie oder exportiere sie neu und hänge sie dann an.",
+  "codingWorkbench.attach.rejected.unreadable":
+    "Die Datei konnte nicht gelesen werden. Füge sie erneut hinzu.",
   "codingWorkbench.schedules.title": "Geplante Fortsetzungen",
   "codingWorkbench.schedules.unnamed": "Geplante Fortsetzung",
   "codingWorkbench.schedules.next": "{label} · nächste {time}",
+  "codingWorkbench.schedules.dueNow": "{label} · jetzt fällig",
   "codingWorkbench.schedules.paused": "{label} · pausiert",
   "codingWorkbench.schedules.done": "{label} · erledigt",
   "codingWorkbench.schedules.removed": "{label} · durch das Laufzeit-Update entfernt",
@@ -22,6 +49,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.pause": "Pausieren",
   "codingWorkbench.schedules.resume": "Fortsetzen",
   "codingWorkbench.schedules.delete": "Löschen",
+  "codingWorkbench.schedules.actionFor": "{action}: {label}",
+  "codingWorkbench.schedules.waitsFor.run": "Wartet, bis der laufende Lauf fertig ist.",
+  "codingWorkbench.schedules.waitsFor.undo":
+    "Die Änderung wurde zurückgehalten, solange der letzte Durchgang rückgängig gemacht werden konnte. Versuche es erneut, sobald „Letzten Durchgang rückgängig machen“ nicht mehr angeboten wird, zum Beispiel wenn der nächste Lauf startet.",
   "codingWorkbench.schedules.error":
     "Die Zeitpläne konnten nicht gelesen oder geändert werden. Bitte erneut versuchen.",
   "codingWorkbench.history.scheduled": "Geplante Fortsetzung",
@@ -1438,7 +1469,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.runtime":
     "Keiko hat den Lauf nach den angezeigten Aktionen wegen eines internen Fehlers beendet. Starte die Aufgabe erneut. Tritt der Fehler wieder auf, erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.event.failure.invalid-intent":
-    "Keiko hat die Aufgabe abgelehnt, bevor sie lief, zum Beispiel weil eine mit @ referenzierte Datei fehlt, außerhalb des Arbeitsbereichs liegt oder geschützt ist, oder weil der Slash-Befehl nicht verfügbar ist. Prüfe die referenzierten Dateien und den Befehl und starte die Aufgabe dann erneut.",
+    "Keiko hat die Aufgabe abgelehnt, bevor sie lief, zum Beispiel weil eine mit @ referenzierte Datei fehlt, außerhalb des Arbeitsbereichs liegt oder geschützt ist, weil eine angehängte Datei kein Bild oder PDF ist, das das gewählte Modell annimmt, oder weil der Slash-Befehl nicht verfügbar ist. Prüfe die referenzierten und angehängten Dateien und den Befehl und starte die Aufgabe dann erneut.",
   "codingWorkbench.event.failure.workspace-unqualified":
     "Keiko lässt in diesem Ordner keinen Agenten arbeiten, weil er Keikos eigene Installation enthält, die der Agent sonst verändern könnte. Wähle einen Projektordner außerhalb der Keiko-Installation und starte die Aufgabe dann erneut.",
   "codingWorkbench.event.failure.runtime-supervisor-grants-acl":
@@ -1617,6 +1648,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.command": "Befehl",
   "codingWorkbench.activity.prompt": "Auftrag",
   "codingWorkbench.activity.agentMessage": "Meldung an den Agenten",
+  "codingWorkbench.activity.attachments": "Mit dieser Nachricht gesendet",
+  "codingWorkbench.activity.subagentReport": "Bericht",
   "codingWorkbench.activity.output": "Ausgabe",
   "codingWorkbench.activity.hiddenLines": "{count} Zeilen ausgeblendet",
   "codingWorkbench.activity.hiddenLines.one": "1 Zeile ausgeblendet",
@@ -1740,6 +1773,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Das Kontextfenster des gewählten Modells ist für einen Coding-Lauf zu klein (mindestens 32.000 Tokens; {code}). Keiko konnte 32.000 Tokens dafür nicht bestätigen. Wähle ein größeres Modell oder lass das Gateway max_input_tokens für dieses Modell angeben und starte dann erneut.",
   "codingWorkbench.alert.startRefusedModelVerificationPending":
     "Keiko prüft das Kontextfenster des gewählten Modells gerade beim Gateway ({code}). Bei einem ausgelasteten Gateway kann das einige Minuten dauern; starte erneut, sobald die Prüfung abgeschlossen ist.",
+  "codingWorkbench.alert.startFailedTaskHistory":
+    "Keiko konnte diese Aufgabe nicht speichern, deshalb endete der Lauf, bevor er begann, und nichts wurde geändert ({code}). Deine Nachricht steht noch im Eingabefeld: Starte erneut. Tritt das wieder auf, erstelle einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.alert.startEndedModelChanged":
     "Das Modell hat gewechselt, während es geprüft wurde, deshalb wurde kein Lauf gestartet ({code}). Wähle das gewünschte Modell und starte erneut.",
   "codingWorkbench.alert.startRefusedWorkspaceLocation":

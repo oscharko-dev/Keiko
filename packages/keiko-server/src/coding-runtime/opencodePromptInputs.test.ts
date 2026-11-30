@@ -557,6 +557,143 @@ describe("image and PDF references", () => {
   });
 });
 
+// 2026-11-29 reachability walk: an image the human drops, pastes or picks from outside the
+// workspace reaches the runtime under the same media gate, signature check and bounds as `@`.
+describe("attached images and PDFs", () => {
+  const PNG = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.from("synthetic image body"),
+  ]);
+  const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("jfif body")]);
+  const PDF = Buffer.from("%PDF-1.4\nsynthetic document\n%%EOF\n", "latin1");
+  const BOTH = { image: true, pdf: true } as const;
+  const NONE = { image: false, pdf: false } as const;
+  const attached = (name: string, bytes: Buffer): { attached: { name: string; data: string } } => ({
+    attached: { name, data: bytes.toString("base64") },
+  });
+
+  function resolveAttached(
+    references: Parameters<typeof resolvePromptReferences>[0]["references"],
+    media: { readonly image: boolean; readonly pdf: boolean } = BOTH,
+    remainingRunBytes = OPENCODE_PROMPT_RUN_FILES_MAX_BYTES,
+  ): ReturnType<typeof resolvePromptReferences> {
+    return resolvePromptReferences({
+      workspaceRoot: workspace,
+      references,
+      remainingRunBytes,
+      media,
+    });
+  }
+
+  it("attaches a pasted image and a dropped PDF under the type their bytes carry", () => {
+    expect(resolveAttached([attached("Screenshot.png", PNG), attached("spec.pdf", PDF)])).toEqual({
+      ok: true,
+      bytes: PNG.length + PDF.length,
+      files: [
+        { uri: `data:image/png;base64,${PNG.toString("base64")}`, name: "Screenshot.png" },
+        { uri: `data:application/pdf;base64,${PDF.toString("base64")}`, name: "spec.pdf" },
+      ],
+    });
+  });
+
+  it("decides the medium from the bytes, never from the name", () => {
+    expect(resolveAttached([attached("photo.png", JPEG)])).toMatchObject({
+      ok: true,
+      files: [{ uri: `data:image/jpeg;base64,${JPEG.toString("base64")}` }],
+    });
+    // Owner decision 2026-11-29: a file that is no image or PDF goes as its text, whatever its
+    // name says, and only when it is text.
+    const asText = resolveAttached([attached("notes.png", Buffer.from("plain text"))]);
+    expect(asText).toMatchObject({ ok: true, files: [{ name: "notes.png" }] });
+    expect(asText.ok && asText.files[0]?.uri.startsWith("data:text/plain")).toBe(true);
+    expect(resolveAttached([attached("blob.png", Buffer.from([0xff, 0xfe, 0x00]))])).toEqual({
+      ok: false,
+      reason: "reference-not-media",
+    });
+  });
+
+  // Owner decision 2026-11-29: every format is accepted. Any other file arrives as its text (read
+  // in the browser or by Keiko's attachment reader) and is admitted like a workspace text file.
+  it("admits an attached text file like a workspace text file, and refuses what is not text", () => {
+    const text = Buffer.from("Revenue 42\n");
+    expect(resolveAttached([attached("report.pdf.txt", text)], NONE)).toMatchObject({
+      ok: true,
+      files: [{ name: "report.pdf.txt" }],
+      bytes: text.length,
+    });
+    for (const bytes of [Buffer.alloc(0), Buffer.from("a\u0000b"), Buffer.from([0xc3, 0x28])]) {
+      expect(resolveAttached([attached("x.txt", bytes)], NONE)).toEqual({
+        ok: false,
+        reason: "reference-not-media",
+      });
+    }
+  });
+
+  it("bounds an attached text file at one text file's ceiling and a prompt's text budget", () => {
+    const exact = Buffer.alloc(OPENCODE_PROMPT_FILE_MAX_BYTES, "a");
+    expect(resolveAttached([attached("exact.txt", exact)], NONE)).toMatchObject({ ok: true });
+    expect(
+      resolveAttached([attached("over.txt", Buffer.concat([exact, Buffer.from("a")]))], NONE),
+    ).toEqual({ ok: false, reason: "reference-too-large" });
+    const parts = ["a", "b", "c", "d"].map((fill) =>
+      attached(`${fill}.txt`, Buffer.alloc(OPENCODE_PROMPT_FILE_MAX_BYTES, fill)),
+    );
+    expect(resolveAttached(parts.slice(0, 3), NONE)).toMatchObject({ ok: true });
+    expect(resolveAttached(parts, NONE)).toEqual({
+      ok: false,
+      reason: "references-prompt-budget",
+    });
+  });
+
+  it("refuses an attachment the run's model does not accept", () => {
+    expect(resolveAttached([attached("a.png", PNG)], { image: false, pdf: true })).toEqual({
+      ok: false,
+      reason: "reference-media-unsupported",
+    });
+    expect(resolveAttached([attached("a.pdf", PDF)], { image: true, pdf: false })).toEqual({
+      ok: false,
+      reason: "reference-media-unsupported",
+    });
+  });
+
+  it("bounds one attachment at the media ceiling and the run at its budget", () => {
+    const exact = Buffer.concat([PNG, Buffer.alloc(OPENCODE_PROMPT_MEDIA_MAX_BYTES - PNG.length)]);
+    expect(resolveAttached([attached("exact.png", exact)])).toMatchObject({ ok: true });
+    expect(
+      resolveAttached([attached("over.png", Buffer.concat([exact, Buffer.from([0])]))]),
+    ).toEqual({ ok: false, reason: "reference-too-large" });
+    expect(resolveAttached([attached("exact.png", exact)], BOTH, exact.length - 1)).toEqual({
+      ok: false,
+      reason: "references-run-budget",
+    });
+  });
+
+  it("attaches and charges the same picture once, and mixes with workspace files", () => {
+    writeFileSync(join(workspace, "screen.png"), PNG);
+    const resolved = resolveAttached([
+      attached("one.png", PNG),
+      attached("two.png", PNG),
+      { path: "screen.png" },
+    ]);
+    expect(resolved).toMatchObject({ ok: true, bytes: 2 * PNG.length });
+    expect(resolved.ok && resolved.files.map((file) => file.name)).toEqual([
+      "one.png",
+      "screen.png",
+    ]);
+  });
+
+  it("sends a name stripped of invisible format characters", () => {
+    expect(resolveAttached([attached("a\u202Egnp.exe", PNG)])).toMatchObject({
+      ok: true,
+      files: [{ name: "agnp.exe" }],
+    });
+    expect(resolveAttached([attached("\u200B", PNG)])).toMatchObject({
+      ok: true,
+      files: [{ name: "attachment" }],
+    });
+  });
+});
+
 describe("prompt input evidence", () => {
   it("records counts and closed words for an accepted delivery, never a path or a name", () => {
     const sink = createBufferedServerLogSink();

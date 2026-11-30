@@ -594,3 +594,13 @@ Git file tree, and it opens inside the visible canvas instead of reaching past i
 edge. Representative captures of each scenario were inspected; the remaining differences are glyph
 anti-aliasing. No producer assertion, tolerance, disposition, fixture or budget changed. These remain
 synthetic fixture proofs.
+
+## Release 1.5.12 input metadata — 2026-11-29
+
+The release changes the version fields of `package.json`, `package-lock.json` and
+`packages/keiko-ui/package.json` (#4491). No stylesheet or capture reads them. The diff of the three
+files against `v1.5.11` was checked: every changed line is a `version` field or an internal
+`@oscharko-dev/*` version specifier, so the version-only exception above applies. Only those three
+input digests were updated in the four proofs; the other digests, the Linux captures, the rendered
+CSS digest, the measurements, the tolerances and the accessibility records are unchanged, and no
+producer was rerun.

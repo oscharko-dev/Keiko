@@ -165,3 +165,16 @@ Existing linked decisions and executable gates remain the source to check before
     source tree holds a nested directory link" on a junction resolved without the filter and is
     refused with it on Windows 11; on Linux it runs on a directory symlink.
   - Retirement trigger: revisit when Node's `cp` preserves junctions as links on Windows.
+
+- **Bun's `fetch` ends a quiet request after five minutes, whatever its `AbortSignal` says.**
+  - Scope and symptom: any source Keiko generates for the OpenCode sidecar (it runs on Bun) that
+    waits on Keiko over `fetch`. A governed ask waiting for a human was cancelled after about six
+    minutes (`POST /api/coding-sidecar/tool` aborted, the shell row showed "Stopped") although the
+    human-decision wait is an hour; a click on the still-shown approval then failed the run.
+  - Cause and correction: Bun applies a five-minute idle timer to every `fetch` unless the call
+    passes the Bun extension `timeout: false`; Node ignores the option. Every generated call to the
+    tool facade passes it, and its own `AbortSignal.timeout(...)` stays the only bound.
+  - Evidence and validation: 2026-11-29 UI walk on the 1.5.11 content (Activity Log: the request
+    aborted after 349 s); `opencodeRuntimeAdapter.idleTimeout.test.ts` pins `timeout: false` on every
+    generated facade call and fails on the earlier sources.
+  - Retirement trigger: revisit when the sidecar no longer runs on Bun or Bun drops the idle default.

@@ -3735,7 +3735,7 @@ describe("desktop chat routes", () => {
     expect(seenRequests).toHaveLength(0);
   });
 
-  it("rejects a send with a document attachment when the model is text-only with CONVERSATION_UNSUPPORTED_MODALITY", async () => {
+  it("accepts a send with a document attachment on a text-only model (owner decision 2026-11-29)", async () => {
     const createRes = await fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
@@ -3754,10 +3754,8 @@ describe("desktop chat routes", () => {
         attachments: [{ kind: "document", mimeType: "text/plain", sizeBytes: 100 }],
       }),
     });
-    expect(sendRes.status).toBe(400);
-    const body = (await sendRes.json()) as { error?: { code?: string } };
-    expect(body.error?.code).toBe("CONVERSATION_UNSUPPORTED_MODALITY");
-    expect(seenRequests).toHaveLength(0);
+    expect(sendRes.status).toBe(200);
+    expect(seenRequests).toHaveLength(1);
   });
 
   it("rejects a send when the aggregate documentContext exceeds the 256 KiB budget", async () => {

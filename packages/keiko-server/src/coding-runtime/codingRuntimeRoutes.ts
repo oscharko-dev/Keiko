@@ -29,6 +29,7 @@ import { CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION } from "@oscharko-dev/keiko-c
 import { parseCodingWorkbenchRuntimeReadinessRequest } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { resolveEffectiveCodingWorkbenchMode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import {
+  CODING_WORKBENCH_PROMPT_REQUEST_MAX_BYTES,
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
@@ -46,6 +47,7 @@ import {
   defineActivityLogOperation,
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { RequestBodyTooLargeError, readBoundedRequestBody } from "../bounded-request-body.js";
 import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
 import { holdAppSessionForCodingRun } from "../coding-app-session/codingRunSessionLease.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
@@ -227,8 +229,6 @@ function runtimeRefusalErrorKind(reason: RuntimeMutationRefusalReason): Activity
   return RUNTIME_REFUSAL_ERROR_KINDS[reason] ?? "internal";
 }
 
-class BodyTooLargeError extends Error {}
-
 interface RuntimeDeps {
   readonly orchestrator: CodingRuntimeOrchestrator;
   readonly eventHub: CodingRuntimeEventHub;
@@ -371,44 +371,33 @@ function logMutationRefusal(
   logRuntimeOperationRefusal(deps, ctx.correlationId, operation, runId, reason);
 }
 
-function readBody(req: IncomingMessage): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let capped = false;
-    req.on("data", (chunk: Buffer) => {
-      total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
-        if (!capped) {
-          capped = true;
-          chunks.length = 0;
-          reject(new BodyTooLargeError());
-          req.resume();
-        }
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => {
-      if (capped) return;
-      const raw = Buffer.concat(chunks).toString("utf8");
-      if (raw.length === 0) {
-        resolve({});
-        return;
-      }
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        resolve(
-          parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-            ? parsed
-            : undefined,
-        );
-      } catch {
-        resolve(undefined);
-      }
-    });
-    req.on("error", reject);
-  });
+// A request that carries a prompt may carry the images and PDFs the human attached to it, inline;
+// every other mutation is a small control body.
+const PROMPT_OPERATIONS: ReadonlySet<RuntimeMutationOperationName> = new Set([
+  "start",
+  "retry",
+  "follow-up",
+]);
+
+function bodyLimitOf(operation: RuntimeMutationOperationName): number {
+  return PROMPT_OPERATIONS.has(operation)
+    ? CODING_WORKBENCH_PROMPT_REQUEST_MAX_BYTES
+    : MAX_BODY_BYTES;
+}
+
+// The shared bounded reader refuses a body the moment it crosses the limit, drops what it buffered
+// and drains the rest through the request's own lifecycle, so the client gets its 413 at once.
+async function readBody(req: IncomingMessage, limit: number = MAX_BODY_BYTES): Promise<unknown> {
+  const raw = await readBoundedRequestBody(req, limit);
+  if (raw.length === 0) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function withBody(
@@ -419,7 +408,7 @@ async function withBody(
   try {
     return await work();
   } catch (error) {
-    if (error instanceof BodyTooLargeError) {
+    if (error instanceof RequestBodyTooLargeError) {
       onTooLarge?.();
       return {
         status: 413,
@@ -529,7 +518,7 @@ async function mutation(
     return notFound(ctx.correlationId);
   return withBody(
     async () => {
-      const body = await readBody(ctx.req);
+      const body = await readBody(ctx.req, bodyLimitOf(operationName));
       if (body === undefined) {
         logMutationRefusal(deps, ctx, operationName, runId, "invalid-intent");
         return failureResult("invalid-intent", ctx.correlationId);
@@ -1255,6 +1244,7 @@ const SCHEDULE_REFUSAL_STATUS: Readonly<Record<ScheduleControlReason, number>> =
   "not-found": 404,
   "not-applicable": 409,
   "run-active": 409,
+  "undo-window": 409,
   "no-retained-state": 404,
   "integrity-failed": 409,
   "schema-unknown": 409,

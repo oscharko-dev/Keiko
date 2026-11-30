@@ -410,6 +410,56 @@ export function buildSetUpstreamToArgv(
   return ["branch", `--set-upstream-to=${remote}/${target}`, source];
 }
 
+// The one read below runs under its own rule set, structurally separate from the push allowlist so
+// it widens nothing a push may invoke (as `git-worktree-snapshot-node.ts`'s guard probes). Every
+// scope and write flag is denied, but `git config <key> <value>` is a positional write no flag rule
+// can deny, so the set is never exported on its own: it is handed out only with the fixed `--get`
+// argv `buildUpstreamRead` builds. `-c` stays a value flag for the executor's own hardening prefix.
+const GIT_UPSTREAM_READ_COMMAND_RULES: readonly CommandRule[] = Object.freeze([
+  {
+    executable: "git",
+    allowedSubcommands: Object.freeze(["config"]),
+    valueFlags: Object.freeze(["-c"]),
+    denyFlags: Object.freeze([
+      "-C",
+      "--config-env",
+      "--file",
+      "-f",
+      "--blob",
+      "--system",
+      "--global",
+      "--worktree",
+      "--add",
+      "--replace-all",
+      "--unset",
+      "--unset-all",
+      "--rename-section",
+      "--remove-section",
+      "--edit",
+      "-e",
+    ]),
+  },
+]);
+
+/** The upstream read: its fixed argv and the only rule set it runs under. */
+export interface GitUpstreamRead {
+  readonly argv: readonly string[];
+  readonly commandRules: readonly CommandRule[];
+}
+
+/**
+ * Reads the branch's configured upstream (empty when it has none) before tracking is set. It reads
+ * the configuration itself, not the tracking ref it resolves to: an upstream whose remote has no
+ * fetch mapping resolves to nothing, yet it is still the operator's choice (review 2026-11-29).
+ */
+export function buildUpstreamRead(sourceBranchName: string): GitUpstreamRead {
+  const source = assertRef(sourceBranchName, "sourceBranchName");
+  return {
+    argv: Object.freeze(["config", "--default", "", "--get", `branch.${source}.merge`]),
+    commandRules: GIT_UPSTREAM_READ_COMMAND_RULES,
+  };
+}
+
 // ─── Lifecycle orchestration ─────────────────────────────────────────────────────────────────
 
 export interface GitPublishRequest {

@@ -7,7 +7,7 @@ import {
   result,
   validateSafeId,
 } from "./coding-workbench-runtime-api-validation.js";
-import { stripUnsafeFormatChars } from "./text-safety.js";
+import { hasControlCharacter, stripUnsafeFormatChars } from "./text-safety.js";
 import { isPortableWorkspaceRelativePath } from "./workspace-contract-primitives.js";
 import { EDITOR_AGENT_CONFLICT_CODES, EDITOR_AGENT_FAILURE_CODES } from "./editor-agent.js";
 
@@ -19,6 +19,15 @@ export const CODING_SAFE_ACTIVITY_MESSAGE_ROLES = ["user", "assistant"] as const
  * never inferred from its text (#4491). Absent means the person's own message.
  */
 export const CODING_SAFE_ACTIVITY_MESSAGE_ORIGINS = ["keiko"] as const;
+/**
+ * The kinds of file a person's message carried to the model beside its text (an image or a PDF),
+ * named so the sent message shows what went with it. Its bytes are never part of the feed.
+ */
+export const CODING_SAFE_ACTIVITY_ATTACHMENT_KINDS = ["image", "document"] as const;
+/** At most this many attached files are named on one message, the bound of one prompt's files. */
+export const CODING_SAFE_ACTIVITY_MAX_ATTACHMENTS_PER_MESSAGE = 16;
+/** The longest attached file name the feed carries; a longer one is shortened. */
+export const CODING_SAFE_ACTIVITY_MAX_ATTACHMENT_NAME_CHARS = 120;
 export const CODING_SAFE_ACTIVITY_TOOL_STATES = [
   "pending",
   "running",
@@ -384,6 +393,45 @@ export interface CodingSafeActivityFullAnswer {
   readonly truncated: boolean;
 }
 
+export type CodingSafeActivityAttachmentKind =
+  (typeof CODING_SAFE_ACTIVITY_ATTACHMENT_KINDS)[number];
+
+/** A file sent with a user message, as its chip names it. */
+export interface CodingSafeActivityMessageAttachment {
+  readonly name: string;
+  readonly kind: CodingSafeActivityAttachmentKind;
+}
+
+/**
+ * Whether `value` is the attachments a user message may name: a non-empty bounded list of names
+ * without control characters, each of a closed kind.
+ */
+export function isCodingSafeActivityMessageAttachments(
+  value: unknown,
+): value is readonly CodingSafeActivityMessageAttachment[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= CODING_SAFE_ACTIVITY_MAX_ATTACHMENTS_PER_MESSAGE &&
+    value.every((entry) => isMessageAttachment(entry))
+  );
+}
+
+function isMessageAttachment(value: unknown): value is CodingSafeActivityMessageAttachment {
+  if (!isRecord(value) || Object.keys(value).some((key) => key !== "name" && key !== "kind")) {
+    return false;
+  }
+  const { name, kind } = value;
+  return (
+    typeof name === "string" &&
+    name.length > 0 &&
+    name.length <= CODING_SAFE_ACTIVITY_MAX_ATTACHMENT_NAME_CHARS &&
+    // A name is one line of printable text.
+    !hasControlCharacter(name) &&
+    isOneOf(kind, CODING_SAFE_ACTIVITY_ATTACHMENT_KINDS)
+  );
+}
+
 export interface CodingSafeActivityMessage {
   readonly messageId: string;
   readonly role: CodingSafeActivityMessageRole;
@@ -392,6 +440,8 @@ export interface CodingSafeActivityMessage {
   readonly truncated: boolean;
   /** User messages only; see `CODING_SAFE_ACTIVITY_MESSAGE_ORIGINS`. Absent: the person's own. */
   readonly origin?: CodingSafeActivityMessageOrigin;
+  /** User messages only: the images and PDFs sent with it, by name and kind. Absent: none. */
+  readonly attachments?: readonly CodingSafeActivityMessageAttachment[];
   /** Assistant messages only; absent when the model returned no reasoning or it is not shown. */
   readonly reasoning?: CodingSafeActivityReasoning;
   /** Assistant messages only; present when the segments do not carry the whole answer. */
@@ -691,6 +741,7 @@ function validateMessage(value: unknown, path: string, ids: Set<string>, errors:
         "truncated",
         "reasoning",
         "origin",
+        "attachments",
         "fullAnswer",
         "fullReasoning",
         "outputLimitReached",
@@ -699,6 +750,7 @@ function validateMessage(value: unknown, path: string, ids: Set<string>, errors:
     ),
   );
   validateMessageOrigin(value, path, errors);
+  validateMessageAttachments(value, path, errors);
   validateOutputLimit(value, path, errors);
   validateUniqueId(value.messageId, `${path}.messageId`, ids, errors);
   if (!isOneOf(value.role, CODING_SAFE_ACTIVITY_MESSAGE_ROLES)) {
@@ -748,6 +800,19 @@ function validateMessageOrigin(
     errors.push(`${path}.origin is invalid`);
   } else if (value.role !== "user") {
     errors.push(`${path}.origin is only allowed on user`);
+  }
+}
+
+function validateMessageAttachments(
+  value: Record<string, unknown>,
+  path: string,
+  errors: string[],
+): void {
+  if (!("attachments" in value)) return;
+  if (!isCodingSafeActivityMessageAttachments(value.attachments)) {
+    errors.push(`${path}.attachments is invalid`);
+  } else if (value.role !== "user") {
+    errors.push(`${path}.attachments is only allowed on user`);
   }
 }
 

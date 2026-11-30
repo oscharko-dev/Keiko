@@ -80,6 +80,12 @@ export interface ScheduledWakeHost {
   readonly taskOwned: (taskId: string) => boolean;
   /** The task whose run is live or held for undo, if any: its retained entry is not edited. */
   readonly liveTaskId: () => string | undefined;
+  /**
+   * The schedules in the live database of the run that holds the task's session, running or held
+   * for undo; `undefined` when no run holds it (the retained entry is then current).
+   */
+  readonly liveSchedules?:
+    ((taskId: string) => readonly RetainedSchedule[] | undefined) | undefined;
   readonly start: (plan: ScheduledWakePlan) => Promise<ScheduledWakeStart>;
   /** Runs `work` in the orchestrator's serial lane, so no start checks the entry out meanwhile. */
   readonly serial: <T>(work: () => T) => Promise<T>;
@@ -227,12 +233,19 @@ const SCHEDULE_CONTROL_OPERATION = defineActivityLogOperation({
         "integrity-failed",
         "schema-unknown",
         "run-active",
+        "undo-window",
         "unavailable",
       ],
     },
     taskDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
     scheduleDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     scheduleCount: { type: "integer", dataClass: "count", required: false },
+    scheduleSource: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["live", "retained"],
+    },
     frames: {
       type: "string-array",
       dataClass: "opaque-id",
@@ -347,6 +360,7 @@ function wakeCountFields(record: ScheduleWakeRecord): {
 export type ScheduleControlReason =
   | Extract<RetainedScheduleControlResult, { readonly ok: false }>["reason"]
   | "run-active"
+  | "undo-window"
   | "unavailable";
 
 export interface ScheduleControlRecord {
@@ -359,6 +373,8 @@ export interface ScheduleControlRecord {
   readonly status?: CodingWorkbenchScheduleChangedStatus | "deleted" | undefined;
   readonly reason?: ScheduleControlReason | undefined;
   readonly scheduleCount?: number | undefined;
+  /** Where a listing read the schedules: the holding run's live database or the retained entry. */
+  readonly scheduleSource?: "live" | "retained" | undefined;
   readonly error?: unknown;
 }
 
@@ -385,6 +401,7 @@ export function recordScheduleControl(
         ...(record.status === undefined ? {} : { status: record.status }),
         ...(record.reason === undefined ? {} : { reason: record.reason }),
         ...(record.scheduleCount === undefined ? {} : { scheduleCount: record.scheduleCount }),
+        ...(record.scheduleSource === undefined ? {} : { scheduleSource: record.scheduleSource }),
         ...errorFields(error),
       },
     ),
@@ -438,13 +455,20 @@ function dueOfTask(
     (narrowest, schedule) => narrowerMode(narrowest, schedule.consentMode),
     first.consentMode,
   );
-  const runCounts = new Map(schedules.map((schedule) => [schedule.id, schedule.runCount]));
+  const runCounts = runCountsOf(schedules);
   return active.flatMap((schedule) => {
     const { dueAtMs } = schedule;
     return dueAtMs !== undefined && dueAtMs <= nowMs
       ? [{ taskId, schedule: { ...schedule, dueAtMs }, consentMode, runCounts }]
       : [];
   });
+}
+
+/** A live read that failed: the holding run's state is unknown, not the retained entry's. */
+const LIVE_READ_FAILED = Symbol("live-read-failed");
+
+function runCountsOf(schedules: readonly RetainedSchedule[]): ReadonlyMap<string, number> {
+  return new Map(schedules.map((schedule) => [schedule.id, schedule.runCount]));
 }
 
 /** Which schedules ran since the wake started, and how many runs they made between them. */
@@ -597,8 +621,62 @@ export class CodingScheduledWakes {
     return this.options.host.taskAdmitted(candidate.taskId) ? undefined : "workspace-inactive";
   }
 
+  // The wake run that holds the slot fires its task's due schedules, until the first of them fired.
   private noteWaits(store: RetainedSessionStore, wait: CodingWorkbenchScheduleWait): void {
-    for (const candidate of this.dueSchedules(store)) this.noteWait(candidate, wait);
+    const { due, current } = this.waitingCandidates(store);
+    for (const candidate of due)
+      if (!current || !this.wakeCanFire(candidate.taskId, candidate.runCounts))
+        this.noteWait(candidate, wait);
+  }
+
+  /**
+   * Every due schedule; the wake task's from the holding run's live rows, which are the newer ones
+   * (the retained copy still shows a schedule that run already fired as due). `current` is false
+   * when that live read failed: the retained counts are then no proof the wake can still fire.
+   */
+  private waitingCandidates(store: RetainedSessionStore): {
+    readonly due: readonly DueSchedule[];
+    readonly current: boolean;
+  } {
+    const due = this.dueSchedules(store);
+    const taskId = this.pending?.taskId;
+    if (taskId === undefined) return { due, current: true };
+    const live = this.liveRows(taskId, (error) => {
+      recordScheduleWake(this.options.activityLog, {
+        correlationId: this.pending?.runId ?? "",
+        outcome: "failed",
+        taskId,
+        error,
+      });
+    });
+    if (live === LIVE_READ_FAILED) return { due, current: false };
+    if (live === undefined) return { due, current: true };
+    return {
+      due: [
+        ...due.filter((candidate) => candidate.taskId !== taskId),
+        ...dueOfTask(taskId, live, this.now()),
+      ],
+      current: true,
+    };
+  }
+
+  /**
+   * Whether the task's own wake run can still fire its due schedules: it waits for nothing then.
+   * Only current state proves it: the run still works (a run held for undo fires nothing more) and
+   * none of its schedules fired since it started. Once one fired, the runtime takes the scheduler
+   * lease back, so a schedule that comes due while that run keeps working waits like any other.
+   * `counts` is `undefined` when the live read failed: unknown state keeps the wait. The task's own
+   * run must hold the slot: once the wake run released it, or another task's run took it before a
+   * tick settled the wake, nothing of this task can fire.
+   */
+  private wakeCanFire(taskId: string, counts: ReadonlyMap<string, number> | undefined): boolean {
+    const pending = this.pending;
+    if (pending?.taskId !== taskId || counts === undefined) return false;
+    if (this.options.host.blocked() === "undo-window") return false;
+    if (this.options.host.liveTaskId() !== taskId) return false;
+    for (const [id, count] of counts)
+      if (count > (pending.runCountsBefore.get(id) ?? 0)) return false;
+    return true;
   }
 
   private noteWait(candidate: DueSchedule, wait: CodingWorkbenchScheduleWait): void {
@@ -798,8 +876,23 @@ export class CodingScheduledWakes {
     const store = this.options.store();
     if (store === undefined) return { ok: false, reason: "unavailable" };
     if (!this.options.host.taskOwned(taskId)) return { ok: false, reason: "not-found" };
-    const listed = listRetainedSchedules(store, taskId);
-    const schedules = (listed?.schedules ?? []).map((schedule) => this.view(taskId, schedule));
+    // A run that holds the session has not retained it yet: its live rows are the newer ones.
+    const live = this.liveRows(taskId, (error) => {
+      recordScheduleControl(this.options.activityLog, {
+        correlationId,
+        action: "list",
+        outcome: "failed",
+        initiator: "human",
+        taskId,
+        reason: "unavailable",
+        scheduleSource: "live",
+        error,
+      });
+    });
+    const read = live === LIVE_READ_FAILED ? undefined : live;
+    const rows = read ?? listRetainedSchedules(store, taskId)?.schedules ?? [];
+    const counts = live === LIVE_READ_FAILED ? undefined : runCountsOf(rows);
+    const schedules = rows.map((schedule) => this.view(taskId, schedule, counts));
     recordScheduleControl(this.options.activityLog, {
       correlationId,
       action: "list",
@@ -807,12 +900,36 @@ export class CodingScheduledWakes {
       initiator: "human",
       taskId,
       scheduleCount: schedules.length,
+      scheduleSource: read === undefined ? "retained" : "live",
     });
     return { ok: true, schedules };
   }
 
-  private view(taskId: string, schedule: RetainedSchedule): CodingWorkbenchSchedule {
-    const wait = this.viewWait(taskId, schedule);
+  /**
+   * The holding run's live rows, or `undefined` for the retained entry. Not in the serial lane: the
+   * run may leave the session between the check and the read, which then finds no database and
+   * falls back to the entry that run just retained. A read that fails (a database busy past its
+   * timeout, a damaged file) is one failed line and `LIVE_READ_FAILED`: the listing shows the
+   * retained entry, and no wait is left out on the strength of it.
+   */
+  private liveRows(
+    taskId: string,
+    recordFailure: (error: unknown) => void,
+  ): readonly RetainedSchedule[] | undefined | typeof LIVE_READ_FAILED {
+    try {
+      return this.options.host.liveSchedules?.(taskId);
+    } catch (error) {
+      recordFailure(error);
+      return LIVE_READ_FAILED;
+    }
+  }
+
+  private view(
+    taskId: string,
+    schedule: RetainedSchedule,
+    counts: ReadonlyMap<string, number> | undefined,
+  ): CodingWorkbenchSchedule {
+    const wait = this.viewWait(taskId, schedule, counts);
     return {
       id: schedule.id,
       ...(schedule.name === undefined ? {} : { name: schedule.name }),
@@ -830,11 +947,13 @@ export class CodingScheduledWakes {
   private viewWait(
     taskId: string,
     schedule: RetainedSchedule,
+    counts: ReadonlyMap<string, number> | undefined,
   ): CodingWorkbenchScheduleWait | undefined {
     if (
       schedule.status !== "active" ||
       schedule.dueAtMs === undefined ||
-      schedule.dueAtMs > this.now()
+      schedule.dueAtMs > this.now() ||
+      this.wakeCanFire(taskId, counts)
     )
       return undefined;
     if (this.options.host.blocked() !== undefined) return "run-active";
@@ -890,8 +1009,13 @@ export class CodingScheduledWakes {
     const store = this.options.store();
     if (store === undefined) return { ok: false, reason: "unavailable" };
     if (!this.options.host.taskOwned(taskId)) return { ok: false, reason: "not-found" };
-    if (this.options.host.liveTaskId() === taskId || this.pending?.taskId === taskId)
-      return { ok: false, reason: "run-active" };
+    // A settled run held for undo keeps the session until that window closes: a later retain
+    // would overwrite the change, so it waits for that, not for a run. A wake run stays pending
+    // until a look settles it, which waits for that window too, so the hold is named first.
+    const live = this.options.host.liveTaskId() === taskId;
+    if (live && this.options.host.blocked() === "undo-window")
+      return { ok: false, reason: "undo-window" };
+    if (live || this.pending?.taskId === taskId) return { ok: false, reason: "run-active" };
     return controlRetainedSchedule(store, taskId, scheduleId, action, this.now());
   }
 }

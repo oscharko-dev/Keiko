@@ -217,6 +217,21 @@ describe("production coding runtime turn ports", () => {
       ]);
     });
 
+    it("hands the run port's live schedules to the turn, and none to a port without them", () => {
+      const submitTask = vi.fn<OpenCodeRunPort["submitTask"]>(() => Promise.resolve(true));
+      const listSchedules = vi.fn(() => []);
+      const withSchedules = createOpenCodeRuntimeTurnPort({
+        ...openCodeRunPort(submitTask),
+        listSchedules,
+      });
+
+      expect(withSchedules.listSchedules?.("run-live")).toEqual([]);
+      expect(listSchedules).toHaveBeenCalledExactlyOnceWith("run-live");
+      expect(
+        createOpenCodeRuntimeTurnPort(openCodeRunPort(submitTask)).listSchedules,
+      ).toBeUndefined();
+    });
+
     it("hands a replacement's agent to the turn once the predecessor settled", async () => {
       const submitTurn = vi.fn<ProductionRuntimeRunRecord["turnPort"]["submitTurn"]>(() =>
         Promise.resolve(true),
@@ -2095,6 +2110,33 @@ describe("createProductionWorkbenchDescriptionDispatcher (#3401)", () => {
     expect(outcome).toEqual({ reason: "stale-snapshot" });
   });
 
+  // 2026-11-29 (UI walk on #4581): an issue-free run pushed to a plain Git remote, which has no
+  // GitHub identity, and the Workbench then showed a stale pull request description card at once.
+  // A remote that cannot host a pull request is a missing capability, not drift.
+  // 2026-11-29: a run bound to a repository on another host (or none) has no pull request to describe;
+  // review: a GitHub origin removed or replaced since the run stays visible as drift.
+  it.each([
+    [
+      "the repository the run was bound to, without GitHub",
+      SCOPE.remoteDigest,
+      "generation-unavailable",
+    ],
+    ["a repository whose GitHub origin was removed or replaced", "f".repeat(64), "stale-snapshot"],
+  ])("maps a capture without a GitHub remote identity in %s", async (_case, live, reason) => {
+    const { remoteDigest: _absent, ...foreign } = snapshotFixture();
+    const repositoryDigestAt = vi.fn(() => Promise.resolve(live));
+    const dispatcher = createProductionWorkbenchDescriptionDispatcher({
+      ...fakeDeps({
+        snapshots: fakeSnapshots(() => Promise.resolve({ reference: "ref-1", snapshot: foreign })),
+      }),
+      repositoryDigestAt,
+    });
+    const outcome = await dispatcher.generate(SCOPE, new AbortController().signal);
+    expect(outcome).toEqual({ reason });
+    expect(repositoryDigestAt).toHaveBeenCalledOnce();
+    expect(generatePrDescriptionMock).not.toHaveBeenCalled();
+  });
+
   it("denies model egress and never calls the Model Gateway when no description authority admits the scope", async () => {
     const dispatcher = createProductionWorkbenchDescriptionDispatcher(
       fakeDeps({
@@ -2847,6 +2889,31 @@ describe("held run admission (#3904 AC3)", () => {
     await expect(dispatcher.commitRevert?.("run-plain")).resolves.toBe("none");
     await expect(dispatcher.commitRevert?.("run-missing")).resolves.toBe("none");
     expect(commitStagedRevert).toHaveBeenCalledExactlyOnceWith("run-h");
+  });
+
+  it("reads a held run's live schedules through its port, and none without one", () => {
+    const rows = [
+      {
+        id: "aut_1",
+        status: "done",
+        cadence: "at",
+        runCount: 1,
+        failures: 0,
+        consentMode: "governed-assist",
+      },
+    ] as const;
+    const listSchedules = vi.fn(() => rows);
+    const dispatcher = createProductionRuntimeTaskDispatcher(
+      new Map([
+        ["run-h", heldRecord("run-h", { listSchedules }, () => true)],
+        ["run-plain", heldRecord("run-plain", {}, () => true)],
+      ]),
+    );
+
+    expect(dispatcher.schedules?.("run-h")).toBe(rows);
+    expect(dispatcher.schedules?.("run-plain")).toBeUndefined();
+    expect(dispatcher.schedules?.("run-missing")).toBeUndefined();
+    expect(listSchedules).toHaveBeenCalledExactlyOnceWith("run-h");
   });
 });
 

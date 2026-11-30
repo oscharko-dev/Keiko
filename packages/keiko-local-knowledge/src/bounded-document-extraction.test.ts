@@ -12,6 +12,7 @@ import {
   XLSX_SIMPLE,
   encode,
 } from "./parsers/parser-test-fixtures.js";
+import { buildPptx, paragraphXml, shapeXml, slidePartXml } from "./parsers/pptx-test-fixtures.js";
 
 const PDF_PARSE_TIMEOUT_MS = 15_000;
 
@@ -30,6 +31,7 @@ function options(
 
 // A Compound File Binary (OLE2) header — the container shape of a password-protected OOXML file.
 const DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const PPTX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 
 const CFB_HEADER = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0x00, 0x00]);
 
@@ -45,6 +47,24 @@ describe("extractBoundedDocumentText", () => {
     expect(result.extractedBytes).toBeGreaterThan(0);
     expect(result.truncated).toBe(false);
   });
+
+  // Owner decision 2026-11-29: a PowerPoint deck a person attaches reaches the model as its text.
+  it.each([[{ extension: "pptx" }], [{ extension: "", mediaType: PPTX_MEDIA_TYPE }]])(
+    "extracts PowerPoint slide text by %o",
+    async (named) => {
+      const bytes = buildPptx([
+        {
+          file: "slide1.xml",
+          relationshipId: "rId2",
+          xml: slidePartXml(shapeXml("title", paragraphXml("Quarterly results"))),
+        },
+      ]);
+      const result = await extractBoundedDocumentText({ bytes, ...named }, options());
+      expect(result.outcome).toBe("extracted");
+      expect(result.format).toBe("pptx");
+      expect(result.text).toContain("Quarterly results");
+    },
+  );
 
   it("extracts XLSX sheet text", async () => {
     const result = await extractBoundedDocumentText(

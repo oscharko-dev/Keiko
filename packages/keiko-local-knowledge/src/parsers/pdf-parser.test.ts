@@ -85,6 +85,26 @@ describe("pdfParser", () => {
     PDF_TEXT_LAYER_PARSE_TIMEOUT_MS,
   );
 
+  // Lab walk 2026-11-29: a small attached PDF arrives as a Node Buffer, a view into a larger pooled
+  // ArrayBuffer; `Buffer#slice` shares that memory, so pdfjs read the whole pool and reported the
+  // document as malformed.
+  it(
+    "reads a PDF handed over as a view into a larger buffer",
+    async () => {
+      const pool = Buffer.alloc(PDF_TEXT_LAYER.byteLength + 4_096, 0x20);
+      Buffer.from(PDF_TEXT_LAYER).copy(pool, 1_024);
+      const view = pool.subarray(1_024, 1_024 + PDF_TEXT_LAYER.byteLength);
+      const result = await pdfParser.parseAsync(
+        selectionFromBytes(view, { extension: "pdf", mediaType: "application/pdf" }),
+        buildParserOptions(),
+      );
+      expect(result.diagnostics).toEqual([]);
+      expect("normalizedText" in result ? result.normalizedText : undefined).toContain("Hello PDF");
+      expect(view.equals(Buffer.from(PDF_TEXT_LAYER))).toBe(true);
+    },
+    PDF_TEXT_LAYER_PARSE_TIMEOUT_MS,
+  );
+
   describe("real documents", () => {
     const PDF_INPUT = { extension: "pdf", mediaType: "application/pdf" } as const;
     const parsePdf = (

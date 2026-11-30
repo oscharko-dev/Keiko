@@ -504,3 +504,85 @@ describe("a Code Mode program row keeps the neutral label", () => {
     expect(JSON.stringify(detail)).not.toContain("SECRET_BODY");
   });
 });
+
+describe("a Code Mode program row is named by the calls the runtime reports", () => {
+  // OpenCode 2.4.2 lists the nested calls an `execute` program made in `metadata.toolCalls`
+  // (measured on a real automation run, 2026-11-29): that is what ran, not what the source mentions.
+  const ran = (metadata: unknown, code = "return 1;"): ReturnType<typeof openCodeToolDetail> => {
+    const state = { status: "completed", input: { code }, metadata };
+    return openCodeToolDetail("execute", shellPart(state), state, "succeeded");
+  };
+  const call = (tool: unknown): unknown => ({ tool, status: "completed", input: {} });
+
+  it("names a schedule change when one call was an automation", () => {
+    expect(ran({ toolCalls: [call("automation.create")], truncated: false })).toMatchObject({
+      programKind: "schedule",
+    });
+    expect(ran({ toolCalls: [call("shell"), call("automation.delete")] }).programKind).toBe(
+      "schedule",
+    );
+  });
+
+  it("names a program that only listed or read schedules a tool, not a schedule change", () => {
+    expect(ran({ toolCalls: [call("automation.list"), call("automation.get")] }).programKind).toBe(
+      "tool",
+    );
+    expect(
+      ran({ toolCalls: [call("automation.list"), call("automation.pause")] }).programKind,
+    ).toBe("schedule");
+  });
+
+  // Review 2026-11-29: a denied or failed nested automation write inside a program that itself
+  // completed changed no schedule, so the row must not claim one.
+  it.each(["error", "running", undefined])(
+    "names a program whose automation write ended %s a tool, not a schedule change",
+    (status) => {
+      const write = { tool: "automation.create", input: {}, ...(status ? { status } : {}) };
+      expect(ran({ toolCalls: [write] }).programKind).toBe("tool");
+      expect(ran({ toolCalls: [write, call("shell")] }).programKind).toBe("command");
+    },
+  );
+
+  // Review 2026-11-29: the pinned Code Mode runtime sets no nested-call limit, so a schedule write
+  // after many reads still names the row, wherever it stands in the reported order.
+  it("names a schedule change made after more than 64 other calls", () => {
+    const reads = Array.from({ length: 64 }, () => call("automation.list"));
+    expect(ran({ toolCalls: [...reads, call("automation.create")] }).programKind).toBe("schedule");
+    expect(ran({ toolCalls: [...reads, call("shell")] }).programKind).toBe("command");
+    const unnamed = Array.from({ length: 64 }, () => ({}));
+    expect(ran({ toolCalls: [...unnamed, call("automation.create")] }).programKind).toBe(
+      "schedule",
+    );
+  });
+
+  it("names a command when one call ran a shell, else a tool", () => {
+    expect(ran({ toolCalls: [call("fixture.echo"), call("shell")] }).programKind).toBe("command");
+    expect(ran({ toolCalls: [call("fixture.echo")] }).programKind).toBe("tool");
+  });
+
+  it.each([
+    ["no metadata", undefined],
+    ["no call list", { truncated: false }],
+    ["an empty call list", { toolCalls: [] }],
+    ["calls without a tool name", { toolCalls: [{}, null, 7, call(3)] }],
+    ["a list that is no array", { toolCalls: { tool: "automation.create" } }],
+  ])("names no kind for %s, whatever the source mentions", (_name, metadata) => {
+    const detail = ran(metadata, 'return await tools.automation.create({ name: "x" });');
+    expect(detail).not.toHaveProperty("programKind");
+  });
+
+  it("names no kind on any other tool, and carries nothing of a call's input", () => {
+    const state = {
+      status: "completed",
+      input: { command: "ls" },
+      metadata: { toolCalls: [{ tool: "automation.create", input: { prompt: "SECRET_BODY" } }] },
+    };
+    expect(openCodeToolDetail("shell", shellPart(state), state, "succeeded")).not.toHaveProperty(
+      "programKind",
+    );
+    const detail = ran({
+      toolCalls: [{ tool: "automation.create", input: { prompt: "SECRET_BODY" } }],
+    });
+    expect(JSON.stringify(detail)).not.toContain("SECRET_BODY");
+  });
+});

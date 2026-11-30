@@ -798,7 +798,9 @@ test("keeps model selection and context disclosure inside a short viewport @smok
   expect((bounds?.y ?? 0) + (bounds?.height ?? 0)).toBeLessThanOrEqual(850);
 });
 
-test("scrolls and searches twelve models while hiding unsupported attachments @smoke", async ({
+// Owner decision 2026-11-29: every file is accepted, so a model that reads neither images nor PDFs
+// still offers the attach button; such a file reaches it as its text.
+test("scrolls and searches twelve models while offering attachments to text-only models @smoke", async ({
   page,
   request,
 }) => {
@@ -825,7 +827,7 @@ test("scrolls and searches twelve models while hiding unsupported attachments @s
     },
   );
   await openFixtureComposer(page, request);
-  await expect(page.getByRole("button", { name: "Attach file", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Attach file", exact: true })).toBeEnabled();
   await page.getByRole("combobox", { name: "Models", exact: true }).click();
   const menu = page.getByRole("listbox");
   await menu.hover();

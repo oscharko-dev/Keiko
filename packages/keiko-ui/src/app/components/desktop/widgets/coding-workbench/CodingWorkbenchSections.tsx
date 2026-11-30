@@ -28,7 +28,13 @@ import type {
   CodingWorkbenchPromptMentions,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
+import { CODING_WORKBENCH_PROMPT_REFERENCES_MAX } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { reportTaskSubmission } from "./codingWorkbenchTaskSubmission";
+import { WorkbenchAttachButton, WorkbenchAttachmentIntake } from "./CodingWorkbenchAttachments";
+import {
+  useCodingWorkbenchAttachments,
+  type WorkbenchAttachments,
+} from "./useCodingWorkbenchAttachments";
 import { CodingWorkbenchAgentToggle } from "./CodingWorkbenchAgentToggle";
 import { FileReferenceChips, FileReferencePopover } from "./CodingWorkbenchFileReferences";
 import promptStyles from "./CodingWorkbenchPromptInputs.module.css";
@@ -164,6 +170,23 @@ function runtimePreferenceOptions(
   ];
 }
 
+/** The answer to a prompt-consuming request; `seq` counts them, so each answer is read once. */
+export interface DraftSettlement {
+  readonly seq: number;
+  readonly accepted: boolean;
+}
+
+/** What the window's retry controls send through the composer, so they carry what it shows. */
+export interface ComposerHandle {
+  /** Sends the draft as it is shown, as Send does: the retry after a failed issue preview. */
+  readonly submit: () => void;
+  /**
+   * The references a Recovery Retry of the shown draft carries, recorded as sent; undefined when it
+   * cannot go yet (files still being prepared, too many), which the composer then names.
+   */
+  readonly retryReferences: () => readonly CodingWorkbenchPromptReference[] | undefined;
+}
+
 interface TaskStartSectionProps {
   readonly taskIntent: string;
   readonly onTaskIntentChange: (value: string) => void;
@@ -224,6 +247,15 @@ interface TaskStartSectionProps {
   readonly continuesConversation?: boolean | undefined;
   /** What the last message sent to the running turn came to; announced beside the composer. */
   readonly deliveryNotice?: PromptDeliveryNotice | undefined;
+  /**
+   * Who the draft belongs to; a change (New task, another task) discards the files added to it and
+   * every one still being prepared, as the draft's text is reset.
+   */
+  readonly draftOwner?: number | undefined;
+  /** The answer to the last prompt-consuming request; an accepted one takes its files along. */
+  readonly draftSettlement?: DraftSettlement | undefined;
+  /** Filled by the composer: what the Issue Retry and the Recovery Retry send with the draft. */
+  readonly composerHandle?: RefObject<ComposerHandle | null> | undefined;
   /** The MCP servers and Jira Pods the person selects for the next run; absent shows none. */
   readonly connectors?: CodingWorkbenchConnectors | undefined;
 }
@@ -250,6 +282,10 @@ interface TaskComposerController {
   readonly deliveryBlocked: boolean;
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   readonly onTextChange: (value: string, cursor: number | null) => void;
+  /** The images and PDFs added by the button, a drop or a paste; sent with the next prompt. */
+  readonly attachments: WorkbenchAttachments;
+  /** The selected model, whose media decide what the composer takes. */
+  readonly model: ModelCapability | undefined;
 }
 
 const ORDINARY_DRAFT: DraftCommand = { submission: null, pending: false };
@@ -388,6 +424,13 @@ interface ComposerLists {
   readonly picker: FileReferencePicker;
   readonly menu: SlashMenu;
   readonly mentions: ComposerMentions;
+  readonly attachments: WorkbenchAttachments;
+}
+
+// A plain submit while a turn runs pauses the run when it cannot send the draft; only a submit that
+// sends a prompt takes the added files along.
+function submitSendsPrompt(input: TaskStartSectionProps, draft: string): boolean {
+  return input.runState !== "running" || (canDeliver(input) && draft.trim().length > 0);
 }
 
 interface ComposerSubmit {
@@ -396,46 +439,156 @@ interface ComposerSubmit {
   readonly submitFeedback: string | null;
 }
 
+// The files go with the prompt they were sent with: the answer to that request decides, never the
+// draft's text. Accepted takes exactly those files along; refused or failed keeps them for another
+// try; a file added while the prompt was on its way stays for the next one.
+function useFilesFollowSettlement(
+  settled: (accepted: boolean) => void,
+  settlement: DraftSettlement | undefined,
+): void {
+  const seen = useRef(settlement?.seq);
+  useEffect(() => {
+    if (settlement === undefined || settlement.seq === seen.current) return;
+    seen.current = settlement.seq;
+    settled(settlement.accepted);
+  }, [settled, settlement]);
+}
+
+// The prompt's files as it will be sent, or why it cannot be sent yet: added files still being
+// prepared wait, a file the model chosen since no longer takes holds the prompt with the draft and
+// its files kept, and the workspace references and attached files share one bound.
+function filesForPrompt(
+  lists: ComposerLists,
+  draft: string,
+  sendsPrompt: boolean,
+):
+  | {
+      readonly ids: readonly string[];
+      readonly references: readonly CodingWorkbenchPromptReference[];
+    }
+  | "preparing"
+  | "model-changed"
+  | "too-many" {
+  const workspace = lists.picker.referencesFor(draft);
+  if (!sendsPrompt) return { ids: [], references: workspace };
+  if (lists.attachments.preparing) return "preparing";
+  const files = lists.attachments.sendable();
+  if (!files.acceptedByModel) return "model-changed";
+  if (workspace.length + files.references.length > CODING_WORKBENCH_PROMPT_REFERENCES_MAX)
+    return "too-many";
+  return { ids: files.ids, references: [...workspace, ...files.references] };
+}
+
+// The references a prompt sends, its added files recorded as sent; undefined when it cannot go yet,
+// with `held` told whether files are still being prepared (a refusal names itself).
+function sentReferences(
+  lists: ComposerLists,
+  draft: string,
+  sendsPrompt: boolean,
+  held: (preparing: boolean) => void,
+): readonly CodingWorkbenchPromptReference[] | undefined {
+  const files = filesForPrompt(lists, draft, sendsPrompt);
+  if (files === "too-many" || files === "model-changed") lists.attachments.refuse(files);
+  if (typeof files === "string") {
+    held(files === "preparing");
+    return undefined;
+  }
+  lists.attachments.sent(files.ids);
+  return files.references;
+}
+
+// Why a submit attempt was not sent. Send now and Queue are blocked by an empty draft, which a plain
+// submit while running is not; files still being prepared hold every send.
+function submitFeedbackReason(
+  input: TaskStartSectionProps,
+  t: CodingWorkbenchTranslate,
+  blockedReason: string | null,
+  preparing: boolean,
+): string | null {
+  if (blockedReason !== null) return blockedReason;
+  if (preparing) return t("codingWorkbench.attach.preparing");
+  return canDeliver(input) ? submitBlockedReason(input, t, "steer") : null;
+}
+
+interface ComposerDraftContext {
+  readonly input: TaskStartSectionProps;
+  readonly t: CodingWorkbenchTranslate;
+  readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
+  readonly lists: ComposerLists;
+  readonly setBlockedSubmitAttempted: (attempted: boolean) => void;
+}
+
+function submitComposerDraft(
+  context: ComposerDraftContext,
+  mode?: CodingWorkbenchPromptDelivery,
+): void {
+  const { input, t, textareaRef, lists, setBlockedSubmitAttempted } = context;
+  const { onTaskIntentChange, taskIntent } = input;
+  const displayedDraft = textareaRef.current?.value ?? taskIntent;
+  if (displayedDraft !== taskIntent) onTaskIntentChange(displayedDraft);
+  const draftCommand = lists.menu.inspect(displayedDraft);
+  if (
+    submitBlockedReason({ ...input, taskIntent: displayedDraft }, t, mode, draftCommand) !== null
+  ) {
+    setBlockedSubmitAttempted(true);
+    return;
+  }
+  setBlockedSubmitAttempted(false);
+  // The mentions name the tokens of exactly the text that is sent: the command's arguments for a
+  // command, the draft otherwise, trimmed as the request trims it.
+  const sent = (draftCommand.submission?.text ?? displayedDraft).trim();
+  const references = sentReferences(
+    lists,
+    displayedDraft,
+    submitSendsPrompt(input, displayedDraft),
+    setBlockedSubmitAttempted,
+  );
+  if (references === undefined) return;
+  const attachments: PromptAttachments = {
+    references,
+    mentions: lists.mentions.mentionsFor(
+      displayedDraft,
+      sent,
+      lists.picker.agentsFor(displayedDraft),
+    ),
+  };
+  submitTask(input, displayedDraft, mode, attachments, draftCommand.submission);
+}
+
 function useComposerSubmit(
   input: TaskStartSectionProps,
   t: CodingWorkbenchTranslate,
   textareaRef: RefObject<HTMLTextAreaElement | null>,
   lists: ComposerLists,
 ): ComposerSubmit {
-  const { onTaskIntentChange, taskIntent } = input;
-  const { picker, menu } = lists;
   const [blockedSubmitAttempted, setBlockedSubmitAttempted] = useState(false);
-  const blockedReason = submitBlockedReason(input, t, undefined, menu.inspect(taskIntent));
-  // Send now and Queue are blocked by an empty draft, which a plain submit while running is not.
-  const feedbackReason =
-    blockedReason ?? (canDeliver(input) ? submitBlockedReason(input, t, "steer") : null);
+  useFilesFollowSettlement(lists.attachments.settled, input.draftSettlement);
+  const blockedReason = submitBlockedReason(
+    input,
+    t,
+    undefined,
+    lists.menu.inspect(input.taskIntent),
+  );
+  const feedbackReason = submitFeedbackReason(input, t, blockedReason, lists.attachments.preparing);
+  const context = { input, t, textareaRef, lists, setBlockedSubmitAttempted };
   const submit = (mode?: CodingWorkbenchPromptDelivery): void => {
-    const displayedDraft = textareaRef.current?.value ?? taskIntent;
-    if (displayedDraft !== taskIntent) onTaskIntentChange(displayedDraft);
-    const draftCommand = menu.inspect(displayedDraft);
-    if (
-      submitBlockedReason({ ...input, taskIntent: displayedDraft }, t, mode, draftCommand) !== null
-    ) {
-      setBlockedSubmitAttempted(true);
-      return;
-    }
-    setBlockedSubmitAttempted(false);
-    // The mentions name the tokens of exactly the text that is sent: the command's arguments for a
-    // command, the draft otherwise, trimmed as the request trims it.
-    const sent = (draftCommand.submission?.text ?? displayedDraft).trim();
-    const attachments: PromptAttachments = {
-      references: picker.referencesFor(displayedDraft),
-      mentions: lists.mentions.mentionsFor(displayedDraft, sent, picker.agentsFor(displayedDraft)),
-    };
-    submitTask(input, displayedDraft, mode, attachments, draftCommand.submission);
+    submitComposerDraft(context, mode);
   };
+  const retryReferences: ComposerHandle["retryReferences"] = () =>
+    sentReferences(
+      lists,
+      textareaRef.current?.value ?? input.taskIntent,
+      true,
+      setBlockedSubmitAttempted,
+    );
+  useComposerHandle(input.composerHandle, submit, retryReferences);
   const feedbackShown = feedbackReason !== null;
   useEffect(() => {
     if (!feedbackShown) setBlockedSubmitAttempted(false);
   }, [feedbackShown]);
   return {
     submit,
-    submitBlocked: blockedReason !== null,
+    submitBlocked: blockedReason !== null || lists.attachments.preparing,
     submitFeedback: blockedSubmitAttempted ? feedbackReason : null,
   };
 }
@@ -574,6 +727,38 @@ function useComposerDictation(
   return { dictation, dictationVisible };
 }
 
+// The window's retry controls send through the composer, with the files and references it shows.
+function useComposerHandle(
+  handle: RefObject<ComposerHandle | null> | undefined,
+  submit: () => void,
+  retryReferences: ComposerHandle["retryReferences"],
+): void {
+  useEffect(() => {
+    if (handle === undefined) return undefined;
+    handle.current = { submit, retryReferences };
+    return (): void => {
+      handle.current = null;
+    };
+  });
+}
+
+// Images and PDFs from outside the workspace ride a prompt where the run's runtime takes files.
+function useComposerAttachments(input: TaskStartSectionProps): {
+  readonly model: ModelCapability | undefined;
+  readonly attachments: WorkbenchAttachments;
+} {
+  const model = input.models.find((one) => one.id === input.selectedModelId);
+  const attachments = useCodingWorkbenchAttachments({
+    enabled:
+      input.runtimePreference === "managed-gateway" &&
+      input.promptInputs?.references === true &&
+      referencesOffered(input.runState),
+    model,
+    owner: input.draftOwner,
+  });
+  return { model, attachments };
+}
+
 function useTaskComposerController(
   input: TaskStartSectionProps,
   t: CodingWorkbenchTranslate,
@@ -589,7 +774,8 @@ function useTaskComposerController(
   const mentions = useMentions(input, textareaRef);
   const picker = useComposerPicker(input, textareaRef, mentions);
   const menu = useComposerMenu(input, t, textareaRef);
-  const lists: ComposerLists = { picker, menu, mentions };
+  const { model, attachments } = useComposerAttachments(input);
+  const lists: ComposerLists = { picker, menu, mentions, attachments };
   const { submit, submitBlocked, submitFeedback } = useComposerSubmit(input, t, textareaRef, lists);
   const deliveryEnabled = canDeliver(input);
   const onKeyDown = useComposerKeys(lists, deliveryEnabled, submit);
@@ -609,6 +795,8 @@ function useTaskComposerController(
     deliveryEnabled,
     deliveryBlocked: input.mutationPending || taskIntent.trim().length === 0,
     onKeyDown,
+    attachments,
+    model,
     onTextChange: (value, cursor): void => {
       picker.track(value, cursor);
       menu.track(cursor);
@@ -701,6 +889,7 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
           controller.onTextChange(event.currentTarget.value, event.currentTarget.selectionStart)
         }
         onKeyDown={controller.onKeyDown}
+        onPasteFiles={controller.attachments.enabled ? controller.attachments.add : undefined}
         aboveInput={<FileReferences controller={controller} t={t} />}
         belowInput={
           <>
@@ -734,6 +923,7 @@ function FileReferences({ controller, t }: Pick<ComposerViewProps, "controller" 
       <SkillMentionPopover menu={controller.skillMenu} t={t} />
       <FileReferencePopover picker={controller.picker} t={t} />
       <FileReferenceChips picker={controller.picker} t={t} />
+      <WorkbenchAttachmentIntake attachments={controller.attachments} t={t} />
     </>
   );
 }
@@ -789,6 +979,7 @@ function ComposerFooter({ input, controller, t }: ComposerViewProps): ReactNode 
         visible={controller.dictationVisible}
       />
       <div className="cmp-bar-main">
+        <WorkbenchAttachButton attachments={controller.attachments} model={controller.model} />
         <DictationControl controller={controller} />
         <ComposerControls input={input} controller={controller} t={t} />
       </div>

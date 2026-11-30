@@ -82,6 +82,7 @@ import {
   type GitDeliveryDescriptionAuthorityScope,
 } from "../gitDelivery/runBoundAuthority.js";
 import type { WorkbenchDescriptionScope } from "./codingRuntimeDescriptionJobStore.js";
+import { readVerifiedRepositoryIdentity } from "../gitDelivery/verifiedRepositoryIdentity.js";
 import type { PrDescriptionDraftPreview } from "../gitDelivery/prDescriptionTypes.js";
 import {
   activityLogEvent,
@@ -89,6 +90,7 @@ import {
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { CodingRuntimeMentionables } from "./opencodeCommands.js";
+import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
 
 const CODING_RUNTIME_TASK_REPLACEMENT_REASON_FIELD = {
   type: "string",
@@ -268,6 +270,8 @@ export interface ProductionRuntimeTurnPort {
   /** Commits an undo left staged when the post-completion undo window closes (#3904 AC3). */
   readonly commitStagedRevert?:
     ((runId: string) => Promise<CodingRuntimeStagedRevertOutcome>) | undefined;
+  /** The schedules in the run's live database while it holds its task's session (C09). */
+  readonly listSchedules?: ((runId: string) => readonly RetainedSchedule[] | undefined) | undefined;
   /**
    * The messages the operator sent into the running turn that the runtime has not handed to the
    * model yet, and the withdrawal or promotion of one (S07, ADR-0137 D10). Absent for a port that
@@ -679,14 +683,22 @@ export function createOpenCodeRuntimeTurnPort(runPort: OpenCodeRunPort): Product
       return signal.aborted || outcome === "interrupted" ? "cancelled" : "failed";
     },
     ...revertMembers(runPort),
+    ...scheduleMembers(runPort),
     ...(runPort.listInbox === undefined || runPort.actOnInbox === undefined
       ? {}
       : { listInbox: runPort.listInbox, actOnInbox: runPort.actOnInbox }),
   };
 }
 
+/** The live-schedule reader of a turn port, when its run port has one (C09). */
+function scheduleMembers(
+  port: Pick<OpenCodeRunPort, "listSchedules">,
+): Pick<ProductionRuntimeTurnPort, "listSchedules"> {
+  return port.listSchedules === undefined ? {} : { listSchedules: port.listSchedules };
+}
+
 /** The undo members of a turn port: all of them, or none for a runtime without snapshots. */
-export function revertMembers(
+function revertMembers(
   port: Pick<ProductionRuntimeTurnPort, "revertTurn" | "revertState" | "commitStagedRevert">,
 ): Pick<ProductionRuntimeTurnPort, "revertTurn" | "revertState" | "commitStagedRevert"> {
   const { revertTurn, revertState, commitStagedRevert } = port;
@@ -816,6 +828,7 @@ export function createProductionRuntimeTaskDispatcher(
       runs.get(runId)?.turnPort.revertState?.(runId) ?? Promise.resolve(undefined),
     commitRevert: (runId) =>
       runs.get(runId)?.turnPort.commitStagedRevert?.(runId) ?? Promise.resolve("none"),
+    schedules: (runId) => runs.get(runId)?.turnPort.listSchedules?.(runId),
     inbox: (runId, correlationId) =>
       runs.get(runId)?.turnPort.listInbox?.(runId, correlationId) ?? Promise.resolve(undefined),
     inboxAction: (request) => inboxRuntimeAction(runs, request, diagnostics),
@@ -1518,6 +1531,11 @@ export interface ProductionWorkbenchDescriptionDeps {
   readonly mintDescriptionAuthority?: (request: GitDeliveryDescriptionAuthorityMintRequest) => void;
   readonly now: () => number;
   readonly artifactRetention?: ProductionWorkbenchArtifactRetention;
+  /**
+   * The identity digest of the repository at `root` now, as a run binds it (GitHub, another host or
+   * none); test seam, the governed Git read by default.
+   */
+  readonly repositoryDigestAt?: (root: string, signal: AbortSignal) => Promise<string>;
 }
 
 export interface ProductionWorkbenchArtifactRetention {
@@ -1598,6 +1616,36 @@ function unavailableCaptureOutcome(
   return { reason: drifted ? "stale-snapshot" : "generation-unavailable" };
 }
 
+async function liveRepositoryDigest(root: string, signal: AbortSignal): Promise<string> {
+  const identity = await readVerifiedRepositoryIdentity(
+    { workspace: minimalWorkspaceInfo(root), signal },
+    sha256Hex(root),
+  );
+  return identity.digest;
+}
+
+// The snapshot names a remote only when it is a GitHub repository. Without one, the repository the
+// run was bound to, unchanged, is one that cannot host a pull request: no description to write
+// (2026-11-29). A GitHub origin removed or replaced since then is drift, which the person can
+// repair, as is a remote, base or head that moved.
+async function capturedScopeMismatch(
+  deps: ProductionWorkbenchDescriptionDeps,
+  root: string,
+  captured: Pick<GitChangeSnapshot, "remoteDigest" | "baseSha" | "headSha">,
+  scope: WorkbenchDescriptionScope,
+  signal: AbortSignal,
+): Promise<ProductionWorkbenchDescriptionOutcome | undefined> {
+  if (captured.remoteDigest === undefined) {
+    const live = await (deps.repositoryDigestAt ?? liveRepositoryDigest)(root, signal);
+    return { reason: live === scope.remoteDigest ? "generation-unavailable" : "stale-snapshot" };
+  }
+  const moved =
+    captured.remoteDigest !== scope.remoteDigest ||
+    captured.baseSha !== scope.baseSha ||
+    captured.headSha !== scope.headSha;
+  return moved ? { reason: "stale-snapshot" } : undefined;
+}
+
 async function dispatchWorkbenchDescription(
   deps: ProductionWorkbenchDescriptionDeps,
   scope: WorkbenchDescriptionScope,
@@ -1620,10 +1668,8 @@ async function dispatchWorkbenchDescription(
   if (captured.outcome === "failed") return { reason: "provider-failed" };
   if (captured.outcome === "unavailable") return unavailableCaptureOutcome(captured.reason);
   if (capture.reference === undefined) return { reason: "generation-unavailable" };
-  if (captured.remoteDigest !== scope.remoteDigest) return { reason: "stale-snapshot" };
-  if (captured.baseSha !== scope.baseSha || captured.headSha !== scope.headSha) {
-    return { reason: "stale-snapshot" };
-  }
+  const unusable = await capturedScopeMismatch(deps, root, captured, scope, signal);
+  if (unusable !== undefined) return unusable;
   return admitAndGenerate(deps, scope, captured, capture.reference, captureInput, signal);
 }
 

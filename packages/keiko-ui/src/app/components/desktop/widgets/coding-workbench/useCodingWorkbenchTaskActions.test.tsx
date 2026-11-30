@@ -63,7 +63,6 @@ function setup(
           issueIntake,
           runWorkspace: { bound: null, mismatched: false, captureSubmission },
           promptDelivery: { notice: null, begin },
-          taskIntent: props.taskIntent,
           projectMemoryEnabled: true,
           expectedRoot: EXPECTED_ROOT,
           conversationId: "conv-1",
@@ -348,84 +347,5 @@ describe("sending to a paused run and to a running turn", () => {
     const resumable = setup({ resumeMode: "supervised-coding" });
     act(() => resumable.result.current.composer.onResume());
     expect(resumable.actions.resume).toHaveBeenCalledExactlyOnceWith("supervised-coding");
-  });
-});
-
-describe("retrying a start the issue intake stopped", () => {
-  it("starts again with the files of the last start while the draft is still that text", async () => {
-    const { result, actions } = setup({}, "look at @src/app.ts");
-    act(() =>
-      result.current.composer.onStart("look at @src/app.ts", {
-        references: [{ path: "src/app.ts" }],
-      }),
-    );
-    await waitFor(() => expect(actions.start).toHaveBeenCalledOnce());
-
-    act(() => result.current.retryStart());
-
-    await waitFor(() => expect(actions.start).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(actions.start).mock.calls[1]?.[1]).toMatchObject({
-      references: [{ path: "src/app.ts" }],
-    });
-  });
-
-  it("starts again from the draft as it is now once the person changed it", async () => {
-    const { result, rerender, actions } = setup({}, "look at @src/app.ts");
-    act(() =>
-      result.current.composer.onStart("look at @src/app.ts", {
-        references: [{ path: "src/app.ts" }],
-      }),
-    );
-    await waitFor(() => expect(actions.start).toHaveBeenCalledOnce());
-
-    rerender({ taskIntent: "a different task" });
-    act(() => result.current.retryStart());
-
-    await waitFor(() => expect(actions.start).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(actions.start).mock.calls[1]?.[0]).toBe("a different task");
-    expect(vi.mocked(actions.start).mock.calls[1]?.[1]).not.toHaveProperty("references");
-  });
-
-  it("starts from the draft when nothing was started before", async () => {
-    const { result, actions } = setup({}, " the draft ");
-
-    act(() => result.current.retryStart());
-
-    await waitFor(() => expect(actions.start).toHaveBeenCalledOnce());
-    expect(vi.mocked(actions.start).mock.calls[0]?.[0]).toBe("the draft");
-  });
-
-  // #3877: a retried start submits a task like a typed one, so it records the same digests of the
-  // shown and the submitted text; a divergence between them stays detectable on the Activity Log.
-  it.each([
-    ["the draft is still the last start", "look at @src/app.ts", "look at @src/app.ts"],
-    ["the person changed the draft", "look at @src/app.ts", " a different task "],
-  ])("records the submitted task's digests when %s", async (_case, started, shown) => {
-    const submissions: ClientDiagnosticMeta["composerSubmission"][] = [];
-    setClientDiagnosticWriter((_message, meta) => {
-      if (meta?.composerSubmission !== undefined) submissions.push(meta.composerSubmission);
-    });
-    try {
-      const { result, rerender, actions } = setup({}, started);
-      act(() => result.current.composer.onStart(started));
-      await waitFor(() => expect(actions.start).toHaveBeenCalledOnce());
-      rerender({ taskIntent: shown });
-
-      act(() => result.current.retryStart());
-
-      await waitFor(() => expect(actions.start).toHaveBeenCalledTimes(2));
-      const submitted = vi.mocked(actions.start).mock.calls[1]?.[0] ?? "";
-      expect(submissions).toEqual([
-        expect.objectContaining({
-          kind: "start",
-          outcome: "attempted",
-          displayedDigest: sha256Hex(shown),
-          submittedDigest: sha256Hex(submitted),
-          draftMatchesInput: true,
-        }),
-      ]);
-    } finally {
-      resetClientDiagnosticWriter();
-    }
   });
 });

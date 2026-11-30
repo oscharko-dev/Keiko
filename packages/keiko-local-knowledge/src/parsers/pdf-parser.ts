@@ -293,7 +293,9 @@ export async function loadPdfDocument(bytes: Uint8Array): Promise<PdfDocumentLik
   installPdfTextExtractionDomPolyfills();
   const pdfjs = (await import("pdfjs-dist/legacy/build/pdf.mjs")) as unknown as PdfJsModule;
   const task = pdfjs.getDocument({
-    data: bytes.slice(),
+    // A copy that owns exactly these bytes: a Node Buffer is often a view into a larger pooled
+    // ArrayBuffer, and its `slice` shares that memory, so pdfjs would read past the document.
+    data: new Uint8Array(bytes),
     useWorkerFetch: false,
     verbosity: 0,
   });

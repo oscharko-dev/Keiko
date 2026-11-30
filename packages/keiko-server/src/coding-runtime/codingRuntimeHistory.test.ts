@@ -13,6 +13,7 @@ import {
   openNodeUiDatabase,
   type UiStore,
 } from "../store/index.js";
+import { CODING_HISTORY_MESSAGE_MAX_CHARS } from "../store/codingHistory.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import { OPENCODE_RUNTIME_READINESS_PROMPT } from "./opencodeLaunchProfile.js";
 import {
@@ -507,6 +508,52 @@ describe("paired coding conversation history", () => {
     // No word ends in the second half, so the cut falls inside the emoji run, on a whole one.
     expect(title.endsWith("\u{1F600}…")).toBe(true);
     expect(title).not.toMatch(/[\uD800-\uDFFF]/u);
+  });
+
+  // 2026-11-29 matrix walk: a task started by a bare `/review` carries no text after the command
+  // (ADR-0137 D10); the history refused its empty first message and the run failed before any turn.
+  it.each([
+    ["", "/review"],
+    ["  main  ", "/review main"],
+  ])("begins a task started by a command with text %j as its command line", (taskIntent, line) => {
+    const history = new CodingRuntimeHistory(store, () => operator, undefined);
+    const runId = `command-run-${String(line.length)}`;
+    history.begin(
+      {
+        requestId: `${runId}-request`,
+        taskIntent,
+        command: { name: "review" },
+        requestedMode: "governed-assist" as const,
+        expectedWorkspace: { root: "/workspace" },
+      },
+      activeWorkspace(),
+      runId,
+    );
+    const task = history.forRun(runId);
+    expect(task?.title).toBe(line);
+    expect(
+      history.detail(task?.id ?? "", "read-command")?.messages.map(({ content }) => content),
+    ).toEqual([line]);
+  });
+
+  it("keeps a command start's text at the message bound in its own form", () => {
+    const history = new CodingRuntimeHistory(store, () => operator, undefined);
+    const taskIntent = "x".repeat(CODING_HISTORY_MESSAGE_MAX_CHARS);
+    history.begin(
+      {
+        requestId: "bound-command-request",
+        taskIntent,
+        command: { name: "review" },
+        requestedMode: "governed-assist" as const,
+        expectedWorkspace: { root: "/workspace" },
+      },
+      activeWorkspace(),
+      "bound-command-run",
+    );
+    const task = history.forRun("bound-command-run");
+    expect(
+      history.detail(task?.id ?? "", "read-bound")?.messages.map(({ content }) => content),
+    ).toEqual([taskIntent]);
   });
 
   // #4491 lab: a title cut at the limit read as a sentence that simply stopped in Coding History.

@@ -564,6 +564,11 @@ retained updates below; every other resolved version is the one Dependabot propo
 | `@testing-library/jest-dom` 8.0.0 | 7.0.1       | It declares `vitest >=5 <6`; on the deferred Vitest 4 line `npm dedupe` fails with ERESOLVE and the typed lint of every test file breaks.                                                                                                                                                                        |
 | `typescript-eslint` 8.73.0        | 8.72.2      | 8.73 adds `no-unsafe-class-instance-assignment` to `strictTypeChecked`. It reports 214 sites, 211 of them test doubles of `IncomingMessage`, `ServerResponse` and `ChildProcess`, and 3 in product code. The rule is adopted in its own change, which lifts the ignore; the lint bar stays unchanged until then. |
 
+### Dependabot #4580 (2026-11-29)
+
+**Taken: `github/codeql-action` v4.39.4**, with `init` and `analyze` moving together. The release
+updates the default CodeQL bundle to 2.27.5. v4.39.5 is still inside the seven-day cooldown.
+
 ## GitHub Actions baseline
 
 Every action is pinned to a full 40-character commit SHA with a version comment. All 12 external
@@ -584,7 +589,7 @@ guaranteed version-mismatch failure.
 | `actions/create-github-app-token`  | v3.4.0  | f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc | current     |
 | `actions/setup-dotnet`             | v6.1.0  | 0f4a354dd5547a28c70b7853dbd95d5b67886e73 | current     |
 | `actions/dependency-review-action` | v5.0.1  | bbc44d14a204704ccc493733616cd1e93a0321ec | current     |
-| `github/codeql-action`             | v4.39.3 | 33d7b85da1a04171e211befe2c739303b9a4c066 | current     |
+| `github/codeql-action`             | v4.39.4 | 1bd86f2fdb4b86187fa4059f16f31a3202acc9ea | current     |
 | `google/osv-scanner-action`        | v2.7.1  | 32d3cd482bdadfb38b186c0ad1b031902d55d932 | current     |
 | `zizmorcore/zizmor-action`         | v0.8.1  | 45d7276c9ca790aabd705e31ca99c6185c3e76dd | current     |
 

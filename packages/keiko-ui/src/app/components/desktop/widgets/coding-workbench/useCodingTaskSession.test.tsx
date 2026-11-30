@@ -893,6 +893,132 @@ describe("coding task selection", () => {
   });
 });
 
+describe("leaving the shown task for another existing one", () => {
+  // Review 2026-11-29: only New task reset the draft, so a file added to one task rode along into
+  // another task picked from Coding History.
+  it("resets the draft when Coding History opens another task, never for the shown one", async () => {
+    read.mockImplementation((id: string) =>
+      Promise.resolve({ ...detail, task: { ...detail.task, id } }),
+    );
+    const onDraftReset = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ selection }: { readonly selection: string | undefined }) =>
+        useCodingTaskSession({
+          snapshot: snapshot("chat-one"),
+          active: false,
+          root: "/repo",
+          workspace: activeWorkspace(),
+          selection,
+          onDraftReset,
+        }),
+      { initialProps: { selection: undefined as string | undefined } },
+    );
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+    expect(onDraftReset).not.toHaveBeenCalled();
+    rerender({ selection: "chat-two" });
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-two"));
+    expect(onDraftReset).toHaveBeenCalledOnce();
+    rerender({ selection: undefined });
+    rerender({ selection: "chat-two" });
+    await waitFor(() => expect(read).toHaveBeenLastCalledWith("chat-two", expect.anything()));
+    expect(onDraftReset).toHaveBeenCalledOnce();
+  });
+
+  // Review 2026-11-29: a repository with no remembered task hid the shown task but kept its files
+  // staged, so Start there sent them into the other repository.
+  it("resets the draft when a repository with no remembered task hides the shown task", async () => {
+    read.mockImplementation((id: string) =>
+      Promise.resolve({ ...detail, task: { ...detail.task, id } }),
+    );
+    const onDraftReset = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ root }: { readonly root: string }) =>
+        useCodingTaskSession({
+          snapshot: snapshot("chat-one"),
+          active: false,
+          root,
+          workspace: activeWorkspace(),
+          selection: undefined,
+          onDraftReset,
+        }),
+      { initialProps: { root: "/repo" } },
+    );
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+    expect(onDraftReset).not.toHaveBeenCalled();
+    rerender({ root: "/other" });
+    expect(result.current.detail).toBeNull();
+    expect(onDraftReset).toHaveBeenCalledOnce();
+    // Back in the first repository its remembered task returns; nothing more is left behind.
+    rerender({ root: "/repo" });
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+    rerender({ root: "/repo" });
+    expect(onDraftReset).toHaveBeenCalledOnce();
+  });
+
+  // Audit 2026-11-29: a task shown again from the same read is left again with its new draft.
+  it("leaves a task's new draft behind again once the scope shows that task again", async () => {
+    const shown = { ...detail, task: { ...detail.task, id: "chat-one" } };
+    read.mockResolvedValue(shown);
+    const onDraftReset = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ root }: { readonly root: string }) =>
+        useCodingTaskSession({
+          snapshot: snapshot("chat-one"),
+          active: false,
+          root,
+          workspace: activeWorkspace(),
+          selection: undefined,
+          onDraftReset,
+        }),
+      { initialProps: { root: "/repo" } },
+    );
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+    rerender({ root: "/other" });
+    rerender({ root: "/repo" });
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+    rerender({ root: "/other" });
+    expect(onDraftReset).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a draft that belongs to no task through a repository switch", () => {
+    const onDraftReset = vi.fn();
+    const { rerender } = renderHook(
+      ({ root }: { readonly root: string }) =>
+        useCodingTaskSession({
+          snapshot: null,
+          active: false,
+          root,
+          workspace: activeWorkspace(),
+          selection: undefined,
+          onDraftReset,
+        }),
+      { initialProps: { root: "/repo" } },
+    );
+    rerender({ root: "/other" });
+    expect(onDraftReset).not.toHaveBeenCalled();
+  });
+
+  // Audit 2026-11-29: a draft typed while no task is shown belongs to no task, so opening one keeps it.
+  it("keeps a draft that belongs to no task when Coding History opens one", async () => {
+    read.mockImplementation((id: string) =>
+      Promise.resolve({ ...detail, task: { ...detail.task, id } }),
+    );
+    const onDraftReset = vi.fn();
+    const { result } = renderHook(() =>
+      useCodingTaskSession({
+        snapshot: null,
+        active: false,
+        root: "/repo",
+        workspace: activeWorkspace(),
+        selection: "chat-two",
+        onDraftReset,
+      }),
+    );
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-two"));
+    expect(onDraftReset).not.toHaveBeenCalled();
+  });
+});
+
 describe("pending history activation scope", () => {
   it("rejects a stale selection before passive scope effects run", async () => {
     const workspace = activeWorkspace();

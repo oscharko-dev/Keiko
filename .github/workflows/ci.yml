@@ -404,9 +404,9 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
     runs-on: ubuntu-latest
     # Bounded per .coderabbit.yaml's workflow policy. Since lint runs its partitions one after
-    # another the job takes 26m-31m (lint alone ~16m), so 45 minutes is ~1.5x headroom: generous
-    # against runner variance, still a bound that turns a hung step into a failure.
-    timeout-minutes: 45
+    # another the job takes 30m-46m (lint alone 16m-25m, #4581), so 60 minutes keeps headroom
+    # against runner variance and is still a bound that turns a hung step into a failure.
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:

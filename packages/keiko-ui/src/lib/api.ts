@@ -195,6 +195,8 @@ import {
   type DesktopChatCreateRequestWire,
   type DesktopChatSendRequestWire,
   type ConversationAttachmentUploadRequestWire,
+  type AttachmentTextRequestWire,
+  type AttachmentTextResponseWire,
   type ConversationAttachmentUploadResponseWire,
   type DesktopChatStreamDoneEvent,
   type DesktopChatStreamEvent,
@@ -1484,6 +1486,18 @@ export async function uploadConversationAttachment(
   return fetchJson("/api/desktop/chat/attachments", {
     method: "POST",
     body: JSON.stringify(input),
+  });
+}
+
+/** The text of a file the browser cannot read itself (every format is accepted, 2026-11-29). */
+export async function readAttachmentText(
+  input: AttachmentTextRequestWire,
+  signal?: AbortSignal,
+): Promise<AttachmentTextResponseWire> {
+  return fetchJson("/api/desktop/chat/attachments/text", {
+    method: "POST",
+    body: JSON.stringify(input),
+    ...(signal === undefined ? {} : { signal }),
   });
 }
 

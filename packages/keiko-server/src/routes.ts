@@ -111,6 +111,7 @@ import {
   handleCancelMcpAuthorization,
   handleRevokeMcpAuthorization,
 } from "./mcp/mcpAuthorizationRoutes.js";
+import { handleAttachmentText } from "./attachment-text-routes.js";
 import {
   handleDeleteConversationAttachment,
   handleUploadConversationAttachment,
@@ -812,6 +813,9 @@ export const API_ROUTES: readonly RouteDefinition[] = [
     pattern: "/api/desktop/chat/attachments/delete",
     handler: handleDeleteConversationAttachment,
   },
+  // Owner decision 2026-11-29: Chat and the Coding Workbench accept every format; this reads the
+  // text of a file the browser cannot read itself.
+  { method: "POST", pattern: "/api/desktop/chat/attachments/text", handler: handleAttachmentText },
   { method: "POST", pattern: "/api/desktop/chat", handler: handleSendDesktopChat },
   { method: "POST", pattern: "/api/desktop/chat/regenerate", handler: handleRegenerateDesktopChat },
   { method: "POST", pattern: "/api/desktop/chat/stream", handler: handleSendDesktopChatStream },

@@ -1,5 +1,5 @@
 import { screen } from "@testing-library/react";
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import { vi, type Mock } from "vitest";
 import type {
   CodingWorkbenchRuntimeStateName,
@@ -7,7 +7,12 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import type { FilesSearchResponse } from "@/lib/types";
 
-import { TaskStartSection, type TaskComposerActions } from "./CodingWorkbenchSections";
+import {
+  TaskStartSection,
+  type ComposerHandle,
+  type DraftSettlement,
+  type TaskComposerActions,
+} from "./CodingWorkbenchSections";
 
 // Shared fixtures of the composer's prompt-input suites (ADR-0137 D10): the `@` file picker, the
 // `/` command menu and Send now / Queue all render the same composer with the same props.
@@ -102,6 +107,30 @@ export function props(
   };
 }
 
+/** What the window does around the composer: clear the draft, settle a send, leave the task. */
+function DraftControls(controls: {
+  readonly clear: () => void;
+  readonly settle: (accepted: boolean) => void;
+  readonly leave: () => void;
+}): ReactNode {
+  return (
+    <>
+      <button type="button" onClick={controls.clear}>
+        Clear draft from outside {/* i18n-exempt: test-only control */}
+      </button>
+      <button type="button" onClick={(): void => controls.settle(true)}>
+        Accept the send {/* i18n-exempt: test-only control */}
+      </button>
+      <button type="button" onClick={(): void => controls.settle(false)}>
+        Refuse the send {/* i18n-exempt: test-only control */}
+      </button>
+      <button type="button" onClick={controls.leave}>
+        Leave the task {/* i18n-exempt: test-only control */}
+      </button>
+    </>
+  );
+}
+
 /** The composer with a real draft, as the window keeps it, so mentions and chips follow the text. */
 export function Harness(inputProps: {
   readonly runState: CodingWorkbenchRuntimeStateName;
@@ -110,8 +139,15 @@ export function Harness(inputProps: {
   readonly overrides?: Partial<ComposerProps>;
   /** Renders a button that empties the draft from outside, as a started task does. */
   readonly clearButton?: boolean;
+  /** Filled by the composer, as the window's retry controls use it. */
+  readonly handle?: RefObject<ComposerHandle | null>;
 }): ReactNode {
   const [draft, setDraft] = useState(inputProps.initialDraft ?? "");
+  const [owner, setOwner] = useState(0);
+  const [settlement, setSettlement] = useState<DraftSettlement>({ seq: 0, accepted: false });
+  const settle = (accepted: boolean): void => {
+    setSettlement((last) => ({ seq: last.seq + 1, accepted }));
+  };
   return (
     <>
       <TaskStartSection
@@ -122,11 +158,19 @@ export function Harness(inputProps: {
         })}
         taskIntent={draft}
         onTaskIntentChange={setDraft}
+        draftOwner={owner}
+        draftSettlement={settlement}
+        composerHandle={inputProps.handle}
       />
       {inputProps.clearButton === true ? (
-        <button type="button" onClick={(): void => setDraft("")}>
-          Clear draft from outside {/* i18n-exempt: test-only control that clears the draft */}
-        </button>
+        <DraftControls
+          clear={(): void => setDraft("")}
+          settle={settle}
+          leave={(): void => {
+            setDraft("");
+            setOwner((last) => last + 1);
+          }}
+        />
       ) : null}
     </>
   );

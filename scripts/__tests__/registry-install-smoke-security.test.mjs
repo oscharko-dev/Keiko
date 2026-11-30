@@ -494,7 +494,12 @@ describe("registry install smoke security posture", () => {
         await expect(registrySmoke.npmSmoke(5_000)).resolves.toBeUndefined();
         await expect(registrySmoke.yarnSmoke(fixtureLocator, 5_000)).resolves.toBeUndefined();
         const consoleLog = vi.spyOn(console, "log").mockImplementation(() => undefined);
+        // Review 2026-11-29: the test entry stays off every registry; the tarball wait has its own
+        // suite against a loopback registry.
+        const fetch = vi.spyOn(globalThis, "fetch");
         await expect(runRegistryInstallSmokeForTest(fixtureLocator)).resolves.toBeUndefined();
+        expect(fetch).not.toHaveBeenCalled();
+        fetch.mockRestore();
         expect(consoleLog).toHaveBeenCalledWith(
           expect.stringContaining("registry-install-smoke: PASS"),
         );

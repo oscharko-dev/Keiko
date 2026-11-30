@@ -32,6 +32,8 @@ import {
   parseCodingWorkbenchCommandRequest,
   parseCodingWorkbenchPromptMentions,
   parseCodingWorkbenchPromptReferences,
+  isCodingWorkbenchPromptAttachedFile,
+  CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES,
   parseCodingWorkbenchRuntimeApprovalDecisionRequest,
   parseCodingWorkbenchRuntimeFollowUpRequest,
   parseCodingWorkbenchRuntimeInboxRequest,
@@ -2766,5 +2768,77 @@ describe("the native subagent count fact (U-52)", () => {
     expect(
       validateCodingWorkbenchRuntimeSseEvent({ ...fact, eventKind: "runtime-health" }).ok,
     ).toBe(false);
+  });
+});
+
+// 2026-11-29: an image or PDF the human attached from outside the workspace rides inline on the
+// prompt; the transport bounds its name and its base64 and the server decides what it is.
+describe("attached prompt files", () => {
+  const png = "iVBORw0KGgo=";
+  const parse = (entry: unknown): ReturnType<typeof parseCodingWorkbenchPromptReferences> =>
+    parseCodingWorkbenchPromptReferences([entry]);
+
+  it("admits a named file with bounded base64 beside a workspace reference", () => {
+    const parsed = parseCodingWorkbenchPromptReferences([
+      { attached: { name: "Screenshot 2026-11-29.png", data: png } },
+      { path: "src/app.ts" },
+    ]);
+    expect(parsed.ok).toBe(true);
+  });
+
+  it.each([
+    ["no name", { attached: { data: png } }],
+    ["an empty name", { attached: { name: " ", data: png } }],
+    ["a path as name", { attached: { name: "../x.png", data: png } }],
+    ["a backslash name", { attached: { name: "a\\b.png", data: png } }],
+    ["a control character", { attached: { name: "a\u0007.png", data: png } }],
+    ["no data", { attached: { name: "a.png" } }],
+    ["data that is not base64", { attached: { name: "a.png", data: "not base64!" } }],
+    ["misaligned base64", { attached: { name: "a.png", data: "abc" } }],
+    ["an extra key", { attached: { name: "a.png", data: png, mimeType: "image/png" } }],
+    ["a path beside it", { attached: { name: "a.png", data: png }, path: "a.png" }],
+    ["no object", { attached: "a.png" }],
+    [
+      "data above the media bound",
+      {
+        attached: {
+          name: "a.png",
+          data: Buffer.alloc(CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES + 3).toString("base64"),
+        },
+      },
+    ],
+    // Review 2026-11-29: 512 KiB + 1 encodes to the same length as 512 KiB.
+    [
+      "data 1 byte above the media bound",
+      {
+        attached: {
+          name: "a.png",
+          data: Buffer.alloc(CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES + 1).toString("base64"),
+        },
+      },
+    ],
+    [
+      "data 2 bytes above the media bound",
+      {
+        attached: {
+          name: "a.png",
+          data: Buffer.alloc(CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES + 2).toString("base64"),
+        },
+      },
+    ],
+  ])("refuses %s", (_name, entry) => {
+    expect(parse(entry).ok).toBe(false);
+  });
+
+  it.each([0, 1, 2])("admits data exactly at the media bound, less %i byte(s)", (under) => {
+    const data = Buffer.alloc(CODING_WORKBENCH_PROMPT_ATTACHMENT_MAX_BYTES - under).toString(
+      "base64",
+    );
+    expect(parse({ attached: { name: "a.png", data } }).ok).toBe(true);
+  });
+
+  it("tells an attached file from a workspace reference", () => {
+    expect(isCodingWorkbenchPromptAttachedFile({ attached: { name: "a", data: png } })).toBe(true);
+    expect(isCodingWorkbenchPromptAttachedFile({ path: "a" })).toBe(false);
   });
 });

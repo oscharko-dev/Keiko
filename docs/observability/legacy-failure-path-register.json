@@ -6980,12 +6980,6 @@
       "count": 3
     },
     {
-      "path": "packages/keiko-ui/src/app/components/desktop/hooks/documentContext.ts",
-      "owner": "readDocumentInto",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-ui/src/app/components/desktop/hooks/isSecretShapedString.ts",
       "owner": "containsUrlCredentials",
       "kind": "unregistered-catch",
