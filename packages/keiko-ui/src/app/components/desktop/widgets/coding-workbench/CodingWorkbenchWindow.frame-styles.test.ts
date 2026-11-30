@@ -143,6 +143,7 @@ describe("Coding Workbench disclosure marks", () => {
       join(import.meta.dirname, "CodingWorkbenchDisclosureChevron.tsx"),
       "utf8",
     );
-    expect(source).toContain("<Icons.chevron");
+    expect(source).toContain("= Icons.chevron;");
+    expect(source).toContain("<Chevron size={14} />");
   });
 });

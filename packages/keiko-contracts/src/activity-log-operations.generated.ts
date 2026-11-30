@@ -9464,6 +9464,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      hasInput: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       detailChars: {
         type: "integer",
         dataClass: "count",

@@ -251,6 +251,11 @@ export type CodingSafeActivityToolRefusalCause =
 export const CODING_SAFE_ACTIVITY_MAX_TOOL_COMMAND_CHARS = 1_000;
 /** The error message a failed tool returned to the model, up to this many characters. */
 export const CODING_SAFE_ACTIVITY_MAX_TOOL_ERROR_CHARS = 1_000;
+/**
+ * A call's arguments as the model wrote them, as indented JSON, up to this many characters (the
+ * opened row shows all of it).
+ */
+export const CODING_SAFE_ACTIVITY_MAX_TOOL_INPUT_CHARS = 4_000;
 /** A subagent call's agent name, up to this many characters. */
 export const CODING_SAFE_ACTIVITY_MAX_TOOL_AGENT_NAME_CHARS = 80;
 /** A subagent call's short task description, up to this many characters. */
@@ -307,7 +312,15 @@ export interface CodingSafeActivityToolPresentation {
    * applied; rendered as text only and never part of the Activity Log or any evidence.
    */
   readonly command?: CodingSafeActivityToolText;
-  /** What the call printed (a shell call's output), as its first and last lines. Same rules. */
+  /**
+   * The arguments the model passed to any tool but a shell (its `command`) or a subagent (its
+   * `taskPrompt`), as indented JSON. Same rules as `command`.
+   */
+  readonly input?: CodingSafeActivityToolText;
+  /**
+   * What the call returned to the model, as its first and last lines: a shell's output, a file
+   * edit's diff, any other tool's result. Same rules.
+   */
   readonly output?: CodingSafeActivityToolOutput;
   /** The error message the tool returned to the model when it failed. Same rules. */
   readonly errorText?: CodingSafeActivityToolText;
@@ -498,6 +511,7 @@ export interface CodingSafeActivityToolDetail {
   readonly runId: string;
   readonly callId: string;
   readonly command?: CodingSafeActivityToolText;
+  readonly input?: CodingSafeActivityToolText;
   readonly output?: CodingSafeActivityToolOutput;
   readonly errorText?: CodingSafeActivityToolText;
   readonly taskPrompt?: CodingSafeActivityToolText;
@@ -975,6 +989,7 @@ const TOOL_DETAIL_KEYS = [
   "runId",
   "callId",
   "command",
+  "input",
   "output",
   "errorText",
   "taskPrompt",
@@ -991,8 +1006,8 @@ export function validateCodingSafeActivityToolDetail(
   }
   validateSafeId(value.runId, "toolDetail.runId", errors, 128);
   validateSafeId(value.callId, "toolDetail.callId", errors, 128);
-  const { command, output, errorText, taskPrompt } = value;
-  if ([command, output, errorText, taskPrompt].every((text) => text === undefined)) {
+  const { command, input, output, errorText, taskPrompt } = value;
+  if ([command, input, output, errorText, taskPrompt].every((text) => text === undefined)) {
     errors.push("toolDetail must carry a tool text");
   }
   if (!validToolDetailTexts(value)) errors.push("toolDetail texts are invalid");
@@ -1007,8 +1022,13 @@ function validToolDetailTexts(value: Record<string, unknown>): boolean {
       isToolText(value.errorText, CODING_SAFE_ACTIVITY_MAX_TOOL_ERROR_CHARS)) &&
     (value.taskPrompt === undefined ||
       isToolText(value.taskPrompt, CODING_SAFE_ACTIVITY_MAX_TOOL_TASK_PROMPT_CHARS)) &&
+    optionalToolText(value.input, CODING_SAFE_ACTIVITY_MAX_TOOL_INPUT_CHARS) &&
     (value.output === undefined || isToolOutput(value.output))
   );
+}
+
+function optionalToolText(value: unknown, maxChars: number): boolean {
+  return value === undefined || isToolText(value, maxChars);
 }
 
 function validateAnswerPageText(value: Record<string, unknown>, errors: string[]): void {
@@ -1151,6 +1171,7 @@ export function isCodingSafeActivityToolPresentation(
     "durationMs",
     "failureCount",
     "command",
+    "input",
     "output",
     "errorText",
     "agentName",
@@ -1220,11 +1241,12 @@ function validPresentationOutcomeVocabulary(value: Record<string, unknown>): boo
 function validPresentationText(value: Record<string, unknown>): boolean {
   if (
     value.detailOmitted === true &&
-    [value.command, value.output, value.errorText, value.taskPrompt].some(Boolean)
+    [value.command, value.input, value.output, value.errorText, value.taskPrompt].some(Boolean)
   )
     return false;
   return (
     validSubagentText(value) &&
+    optionalToolText(value.input, CODING_SAFE_ACTIVITY_MAX_TOOL_INPUT_CHARS) &&
     (value.command === undefined ||
       isToolText(value.command, CODING_SAFE_ACTIVITY_MAX_TOOL_COMMAND_CHARS)) &&
     (value.errorText === undefined ||

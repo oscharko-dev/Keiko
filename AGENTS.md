@@ -122,6 +122,9 @@ before you change that area.
 - **Every attachment format (2026-11-29):** Chat and Workbench accept every document format; a
   model that does not read a format gets the file's text from Keiko's attachment reader, never a
   blanket "supports documents"; images still need an image model; an SVG goes as its text, never as a picture.
+- **Every tool call shows what went in and out (2026-11-30):** a Coding tool row opens to a shell's
+  command or any other tool's arguments, its result (a file change's diff) and its error, under the
+  credential floor; never in the Activity Log, Coding History or evidence (ADR-0137).
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
 - **Linux is a community tier (2026-11-12):** feature parity is promised for macOS and Windows

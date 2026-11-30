@@ -164,7 +164,7 @@ function failureSentence(
   return origin === "command-failed" ? "command-failed-unknown" : origin;
 }
 
-/** The opened row's text: the agent's prompt, its message and the output's two ends. */
+/** The opened row's text: the agent's prompt, the call's arguments, its message and its result. */
 export function ToolTextDetail({
   tool,
   t,
@@ -184,6 +184,14 @@ export function ToolTextDetail({
           label={t("codingWorkbench.activity.prompt")}
           text={facts.taskPrompt.text}
           truncated={facts.taskPrompt.truncated}
+          t={t}
+        />
+      )}
+      {facts.input === undefined ? null : (
+        <ToolTextBlock
+          label={t("codingWorkbench.activity.input")}
+          text={facts.input.text}
+          truncated={facts.input.truncated}
           t={t}
         />
       )}

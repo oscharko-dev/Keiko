@@ -156,6 +156,7 @@ const CODING_APP_SESSION_TOOL_DETAIL_OPERATION = defineActivityLogOperation({
     hasOutput: { type: "boolean", dataClass: "closed-enum", required: false },
     hasErrorText: { type: "boolean", dataClass: "closed-enum", required: false },
     hasTaskPrompt: { type: "boolean", dataClass: "closed-enum", required: false },
+    hasInput: { type: "boolean", dataClass: "closed-enum", required: false },
     detailChars: { type: "integer", dataClass: "count", required: true },
     callIdSha256: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     // Refused or unknown reads so far in this server process.
@@ -807,9 +808,10 @@ const unavailableToolDetailReads = new WeakMap<UiHandlerDeps, { count: number }>
 function servedDetailChars(
   detail: NonNullable<CodingAppSessionToolDetailResponse["detail"]>,
 ): number {
-  const { command, output, errorText, taskPrompt } = detail;
+  const { command, input, output, errorText, taskPrompt } = detail;
   return (
     (command?.text.length ?? 0) +
+    (input?.text.length ?? 0) +
     (output === undefined ? 0 : output.head.length + output.tail.length) +
     (errorText?.text.length ?? 0) +
     (taskPrompt?.text.length ?? 0)
@@ -835,7 +837,7 @@ function writeToolDetailLine(
     );
     return;
   }
-  const { command, output, errorText, taskPrompt } = detail;
+  const { command, input, output, errorText, taskPrompt } = detail;
   appSessionActivity(deps).write(
     activityLogEvent(
       CODING_APP_SESSION_TOOL_DETAIL_OPERATION,
@@ -846,6 +848,7 @@ function writeToolDetailLine(
         hasOutput: output !== undefined,
         hasErrorText: errorText !== undefined,
         hasTaskPrompt: taskPrompt !== undefined,
+        hasInput: input !== undefined,
         detailChars: servedDetailChars(detail),
         callIdSha256: createHash("sha256").update(detail.callId).digest("hex"),
       },

@@ -1019,6 +1019,7 @@ function useCumulativeOffsets(
   heightsRef: RefObject<ReadonlyMap<string, number>>,
   heightsVersion: number,
   virtual: boolean,
+  gap: number,
 ): readonly number[] {
   return useMemo(() => {
     // A short list renders every row and never reads an offset: skip the O(n) build entirely.
@@ -1032,7 +1033,8 @@ function useCumulativeOffsets(
       if (item === undefined) continue;
       liveIds.add(item.id);
       const known = measured.get(item.id);
-      offsets[index + 1] = (offsets[index] ?? 0) + (known ?? ROW_HEIGHT_BY_KIND[item.kind]);
+      // A measured slot holds the gap after its row; an estimate gets the same gap added.
+      offsets[index + 1] = (offsets[index] ?? 0) + (known ?? ROW_HEIGHT_BY_KIND[item.kind] + gap);
     }
     if (measured.size > liveIds.size) {
       const pruned = new Map<string, number>();
@@ -1043,7 +1045,7 @@ function useCumulativeOffsets(
     // heightsVersion is the reactive signal that a cached height changed; heightsRef itself is
     // reference-stable, so React would otherwise never re-evaluate this memo on remeasurement.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, heightsVersion, virtual]);
+  }, [items, heightsVersion, virtual, gap]);
 }
 
 // First index whose cumulative end offset is strictly greater than the scroll offset. Binary
@@ -1138,8 +1140,8 @@ function useRowHeights(): {
 function useTimelineWindow(items: readonly TimelineItem[]): TimelineWindow {
   const { heightsRef, heightsVersion, measureRow, hasMeasured } = useRowHeights();
   const virtual = items.length > VIRTUAL_THRESHOLD;
-  const cumulative = useCumulativeOffsets(items, heightsRef, heightsVersion, virtual);
   const { offset, gap, listRef } = useStreamOffset(virtual);
+  const cumulative = useCumulativeOffsets(items, heightsRef, heightsVersion, virtual, gap);
   const common = { listRef, measure: virtual, measureRow, hasMeasured };
   if (!virtual) {
     return {
@@ -1358,8 +1360,8 @@ function useRowMeasurement(
   useLayoutEffect(() => {
     const node = ref.current;
     if (!enabled || node === null || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      const slot = rowSlot(node);
+    const observer = new ResizeObserver((entries) => {
+      const slot = observedSlot(entries, node);
       if (slot > 0) measureRow(id, slot);
     });
     observer.observe(node);
@@ -1387,6 +1389,20 @@ function rowSlot(node: HTMLElement): number {
   const box = node.getBoundingClientRect().height;
   const height = box > 0 ? box : node.offsetHeight;
   return height > 0 ? height + listGap(node.parentElement) : 0;
+}
+
+// The observer reports the row's layout box, which a transform on an ancestor (a window opening at
+// a slight scale) never changes. A rect read during such an animation measures the scaled row; the
+// observer's first report, which every observe() delivers, puts the layout height in its place.
+function observedSlot(
+  entries: readonly ResizeObserverEntry[] | undefined,
+  node: HTMLElement,
+): number {
+  // An older WebView reports no border box; the row is then read from its rect.
+  const boxes = entries?.at(-1)?.borderBoxSize as readonly ResizeObserverSize[] | undefined;
+  const size = boxes?.at(0)?.blockSize;
+  if (size === undefined || size <= 0) return rowSlot(node);
+  return size + listGap(node.parentElement);
 }
 
 function listGap(list: Element | null): number {

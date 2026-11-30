@@ -1655,6 +1655,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.commandRow.modelSaw": "Modell erhielt {kept} von {total} Zeilen",
   "codingWorkbench.activity.commandRow.modelSawStart": "Modell erhielt nur den Anfang",
   "codingWorkbench.activity.prompt": "Auftrag",
+  "codingWorkbench.activity.input": "Eingabe",
   "codingWorkbench.activity.agentMessage": "Meldung an den Agenten",
   "codingWorkbench.activity.attachments": "Mit dieser Nachricht gesendet",
   "codingWorkbench.activity.subagentReport": "Bericht",

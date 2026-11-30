@@ -3054,6 +3054,49 @@ function InStream({ children }: { readonly children: ReactElement }): ReactEleme
   return <div role="log">{children}</div>;
 }
 
+// A windowed list of 300 messages scrolled to 5,000 px, with the list's row gap and each row's laid
+// out height, if any: where its window starts and ends and how tall its two spacers are.
+function windowedAt(layout: { readonly gap?: string; readonly rowHeight?: number }): {
+  readonly start: number;
+  readonly end: number;
+  readonly head: number;
+  readonly tail: number;
+} {
+  const geometry = installStreamGeometry();
+  onTestFinished(() => {
+    geometry.restore();
+  });
+  const timeline = (): ReactElement => (
+    <InStream>
+      <Timeline
+        active
+        events={[]}
+        activity={activityLike(feedWithMessages(300))}
+        questions={IDLE_QUESTIONS}
+      />
+    </InStream>
+  );
+  const view = render(timeline());
+  const list = view.container.querySelector<HTMLOListElement>("ol[data-virtual='true']");
+  if (list === null) throw new TypeError("expected the windowed list");
+  if (layout.gap !== undefined) list.style.rowGap = layout.gap;
+  geometry.flush();
+  const { rowHeight } = layout;
+  // Laid out heights reach every row: each window the scroll passes paints the rows it shows.
+  if (rowHeight !== undefined) {
+    for (const offset of [0, 9_000, 18_000, 1_000_000]) {
+      geometry.scrollTo(offset);
+      paintRowHeights(view.container, () => rowHeight);
+      view.rerender(timeline());
+    }
+  }
+  geometry.scrollTo(5_000);
+  const rows = [...list.querySelectorAll("li:not([aria-hidden])")];
+  const position = (row: Element | undefined): number => Number(row?.getAttribute("aria-posinset"));
+  const [head = 0, tail = 0] = spacers(view.container);
+  return { start: position(rows[0]) - 1, end: position(rows.at(-1)), head, tail };
+}
+
 describe("CodingWorkbenchTimeline long runs", () => {
   afterEach(() => cleanup());
 
@@ -3111,11 +3154,55 @@ describe("CodingWorkbenchTimeline long runs", () => {
   // them, so every window shift moved the rows on screen by the gaps it hid or showed. The browser's
   // scroll anchoring answered with a scroll, the scroll shifted the window back, and so on each frame.
   it("lays every windowed row out where it sits in the whole list, the gap included", () => {
+    const { start, end, head, tail } = windowedAt({ gap: "2px", rowHeight: 100 });
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeLessThan(300);
+    // Each spacer and the gap after it stand for exactly the rows they hide, gaps included.
+    expect(head + 2).toBe(start * 102);
+    expect(tail + 2).toBe((300 - end) * 102);
+  });
+
+  it("lays the rows of a list without a gap out on their measured heights alone", () => {
+    const { start, end, head, tail } = windowedAt({ gap: undefined, rowHeight: 100 });
+    expect(start).toBeGreaterThan(0);
+    expect(head).toBe(start * 100);
+    expect(tail).toBe((300 - end) * 100);
+  });
+
+  // Rows not laid out yet stand in with the estimate for their kind; each gets the gap after it too,
+  // or the first scroll over them would shift the rows on screen by every gap they hide.
+  it("counts the gap after every row it has not measured yet", () => {
+    const plain = windowedAt({ gap: undefined, rowHeight: undefined });
+    cleanup();
+    const spaced = windowedAt({ gap: "2px", rowHeight: undefined });
+    expect(plain.start).toBeGreaterThan(0);
+    expect(spaced.start).toBeGreaterThan(0);
+    const estimate = plain.head / plain.start;
+    expect(spaced.head + 2).toBe(spaced.start * (estimate + 2));
+  });
+
+  // A window opening at a slight scale shows its rows scaled: a rect read then is smaller than the
+  // row's layout. The observer reports the layout box, and that height is the one the list keeps.
+  it("keeps the layout height the row observer reports, not a scaled rect", () => {
+    const observers: { readonly callback: ResizeObserverCallback; readonly node: Element }[] = [];
+    class LayoutBoxObserver {
+      public constructor(private readonly callback: ResizeObserverCallback) {}
+      public observe(node: Element): void {
+        observers.push({ callback: this.callback, node });
+      }
+      public disconnect(): void {
+        return undefined;
+      }
+    }
+    vi.stubGlobal("ResizeObserver", LayoutBoxObserver);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
     const geometry = installStreamGeometry();
     onTestFinished(() => {
       geometry.restore();
     });
-    const timeline = (): ReactElement => (
+    const view = render(
       <InStream>
         <Timeline
           active
@@ -3123,22 +3210,23 @@ describe("CodingWorkbenchTimeline long runs", () => {
           activity={activityLike(feedWithMessages(300))}
           questions={IDLE_QUESTIONS}
         />
-      </InStream>
+      </InStream>,
     );
-    const view = render(timeline());
-    const list = view.container.querySelector<HTMLOListElement>("ol[data-virtual='true']");
-    if (list === null) throw new TypeError("expected the windowed list");
-    list.style.rowGap = "2px";
     geometry.flush();
-    paintRowHeights(view.container, () => 100);
-    view.rerender(timeline());
+    const entry = {
+      borderBoxSize: [{ blockSize: 100, inlineSize: 800 }],
+    } as unknown as ResizeObserverEntry;
+    act(() => {
+      for (const { callback, node } of observers) {
+        if (node.isConnected) callback([entry], {} as ResizeObserver);
+      }
+    });
     geometry.scrollTo(5_000);
-    const first = list.querySelector("li:not([aria-hidden])");
+    const first = view.container.querySelector("ol[data-virtual='true'] > li:not([aria-hidden])");
     const start = Number(first?.getAttribute("aria-posinset")) - 1;
     const [head] = spacers(view.container);
     expect(start).toBeGreaterThan(0);
-    // The head spacer and the gap after it stand for exactly the rows they hide, gaps included.
-    expect((head ?? 0) + 2).toBe(start * 102);
+    expect(head).toBe(start * 100);
   });
 
   it("stops reading the stream once the list is short again or gone", () => {

@@ -422,6 +422,54 @@ describe("a successful command's row", () => {
   });
 });
 
+// #4586: a step opens to what the model sent it and what came back, never to nothing.
+describe("a step's row", () => {
+  const EDIT: CodingSafeActivityTool = {
+    callId: "call-edit",
+    tool: "edit",
+    state: "succeeded",
+    occurredAt: AT,
+    presentation: {
+      input: {
+        text: '{\n  "filePath": "src/ledger.js",\n  "oldString": "i = 1"\n}',
+        truncated: false,
+      },
+      output: {
+        head: "--- a/src/ledger.js\n+++ b/src/ledger.js\n-let i = 1\n+let i = 0",
+        tail: "",
+        lineCount: 4,
+        hiddenLineCount: 0,
+        truncated: false,
+      },
+    },
+  };
+
+  it("opens to the arguments it was sent and the diff it made", () => {
+    const found = row(renderTools([EDIT]), 0);
+    expect(within(found).getByRole("figure", { name: "Input" })).toHaveTextContent(
+      '"filePath": "src/ledger.js"',
+    );
+    expect(within(found).getByRole("figure", { name: "Output" })).toHaveTextContent("+let i = 0");
+    expect(found.open).toBe(false);
+  });
+
+  it("opens a failed step by itself to its arguments, the error and its result", () => {
+    const failed: CodingSafeActivityTool = {
+      ...EDIT,
+      state: "failed",
+      presentation: {
+        failureOrigin: "tool-error",
+        input: { text: '{\n  "filePath": "missing.js"\n}', truncated: false },
+        errorText: { text: "File not found: missing.js", truncated: false },
+      },
+    };
+    const found = row(renderTools([failed]), 0);
+    expect(found.open).toBe(true);
+    expect(within(found).getByRole("figure", { name: "Input" })).toHaveTextContent("missing.js");
+    expect(found).toHaveTextContent("File not found: missing.js");
+  });
+});
+
 describe("a subagent's row (U-52)", () => {
   const SUBAGENT: CodingSafeActivityTool = {
     callId: "call-sub",

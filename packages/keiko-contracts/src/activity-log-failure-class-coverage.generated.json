@@ -10102,6 +10102,12 @@
               "required": false
             },
             {
+              "name": "hasInput",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "hasOutput",
               "type": "boolean",
               "dataClass": "closed-enum",

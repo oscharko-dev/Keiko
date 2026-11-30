@@ -13,7 +13,6 @@ import {
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
-import { Icons } from "../../Icons";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 

@@ -1,9 +1,9 @@
 import type { CodingSafeActivityToolPresentation } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 
-/** The texts a row sheds under byte pressure: what a call ran, printed, failed with or asked. */
+/** The texts a row sheds under byte pressure: what a call ran, sent, printed, failed with or asked. */
 export type HeldToolDetail = Pick<
   CodingSafeActivityToolPresentation,
-  "command" | "output" | "errorText" | "taskPrompt"
+  "command" | "input" | "output" | "errorText" | "taskPrompt"
 >;
 
 /**
@@ -46,9 +46,10 @@ export function toolDetailTexts(
   presentation: CodingSafeActivityToolPresentation | undefined,
 ): HeldToolDetail | undefined {
   if (presentation === undefined) return undefined;
-  const { command, output, errorText, taskPrompt } = presentation;
+  const { command, input, output, errorText, taskPrompt } = presentation;
   const detail: HeldToolDetail = {
     ...(command === undefined ? {} : { command }),
+    ...(input === undefined ? {} : { input }),
     ...(output === undefined ? {} : { output }),
     ...(errorText === undefined ? {} : { errorText }),
     ...(taskPrompt === undefined ? {} : { taskPrompt }),
@@ -59,6 +60,7 @@ export function toolDetailTexts(
 function detailChars(detail: HeldToolDetail): number {
   return (
     (detail.command?.text.length ?? 0) +
+    (detail.input?.text.length ?? 0) +
     (detail.output === undefined ? 0 : detail.output.head.length + detail.output.tail.length) +
     (detail.errorText?.text.length ?? 0) +
     (detail.taskPrompt?.text.length ?? 0)

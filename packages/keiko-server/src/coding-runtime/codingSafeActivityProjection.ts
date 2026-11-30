@@ -1908,10 +1908,11 @@ function settledPresentation(
   const {
     failureOrigin,
     refusalCause,
-    command,
-    output,
-    errorText,
-    taskPrompt,
+    command: _command,
+    input: _input,
+    output: _output,
+    errorText: _errorText,
+    taskPrompt: _taskPrompt,
     detailOmitted,
     ...facts
   } = merged;
@@ -1920,9 +1921,7 @@ function settledPresentation(
     ...facts,
     ...(origin === undefined ? {} : { failureOrigin: origin }),
     ...(origin === undefined || refusalCause === undefined ? {} : { refusalCause }),
-    ...(keepsOmission(detailOmitted, newer)
-      ? { detailOmitted: true }
-      : toolText(command, output, errorText, taskPrompt)),
+    ...(keepsOmission(detailOmitted, newer) ? { detailOmitted: true } : toolText(merged)),
   };
   return Object.keys(presentation).length === 0 ? undefined : Object.freeze(presentation);
 }
@@ -1935,9 +1934,15 @@ function keepsOmission(
 ): boolean {
   if (detailOmitted !== true) return false;
   if (newer?.detailOmitted === true) return true;
-  return ![newer?.command, newer?.output, newer?.errorText, newer?.taskPrompt].some(
-    (text) => text !== undefined,
-  );
+  return !hasToolTexts(newer);
+}
+
+/** The texts a call carries beside its facts; the feed sheds and holds them together (#4586). */
+const TOOL_TEXT_KEYS = ["command", "input", "output", "errorText", "taskPrompt"] as const;
+type ToolTexts = Pick<CodingSafeActivityToolPresentation, (typeof TOOL_TEXT_KEYS)[number]>;
+
+function hasToolTexts(presentation: CodingSafeActivityToolPresentation | undefined): boolean {
+  return TOOL_TEXT_KEYS.some((key) => presentation?.[key] !== undefined);
 }
 
 function settledFailureOrigin(
@@ -1956,15 +1961,12 @@ function hasOwnOutcome(facts: CodingSafeActivityToolPresentation): boolean {
   return facts.verificationOutcome !== undefined || facts.gitOutcome !== undefined;
 }
 
-function toolText(
-  command: CodingSafeActivityToolPresentation["command"],
-  output: CodingSafeActivityToolPresentation["output"],
-  errorText: CodingSafeActivityToolPresentation["errorText"],
-  taskPrompt: CodingSafeActivityToolPresentation["taskPrompt"],
-): Pick<CodingSafeActivityToolPresentation, "command" | "output" | "errorText" | "taskPrompt"> {
+function toolText(texts: ToolTexts): ToolTexts {
+  const { command, input, output, errorText, taskPrompt } = texts;
   return {
     ...(taskPrompt === undefined ? {} : { taskPrompt }),
     ...(command === undefined ? {} : { command }),
+    ...(input === undefined ? {} : { input }),
     ...(output === undefined ? {} : { output }),
     ...(errorText === undefined ? {} : { errorText }),
   };
@@ -2245,13 +2247,7 @@ function sheddable(tool: CodingSafeActivityTool, keepFailures: boolean): boolean
 }
 
 function hasToolDetail(tool: CodingSafeActivityTool): boolean {
-  const presentation = tool.presentation;
-  return (
-    presentation?.command !== undefined ||
-    presentation?.output !== undefined ||
-    presentation?.errorText !== undefined ||
-    presentation?.taskPrompt !== undefined
-  );
+  return hasToolTexts(tool.presentation);
 }
 
 function withoutToolDetail(
@@ -2262,6 +2258,7 @@ function withoutToolDetail(
   if (held !== undefined) holdToolDetail(entry.toolDetails, tool.callId, held);
   const {
     command: _command,
+    input: _input,
     output: _output,
     errorText: _error,
     taskPrompt: _prompt,

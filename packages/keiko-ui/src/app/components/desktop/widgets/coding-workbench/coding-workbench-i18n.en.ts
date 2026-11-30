@@ -1596,6 +1596,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.commandRow.modelSaw": "Model received {kept} of {total} lines",
   "codingWorkbench.activity.commandRow.modelSawStart": "Model received only the start",
   "codingWorkbench.activity.prompt": "Prompt",
+  "codingWorkbench.activity.input": "Input",
   "codingWorkbench.activity.agentMessage": "Message to the agent",
   "codingWorkbench.activity.attachments": "Sent with this message",
   "codingWorkbench.activity.subagentReport": "Report",

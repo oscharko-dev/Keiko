@@ -72,12 +72,13 @@ export function presentToolDetail(
 ): CodingSafeActivityToolDetail | null {
   if (detail === null || secrets.length === 0) return detail;
   const { schemaVersion, runId, callId, ...texts } = detail;
-  const { command, output, errorText, taskPrompt } = redactToolTexts(texts, secrets);
+  const { command, input, output, errorText, taskPrompt } = redactToolTexts(texts, secrets);
   return {
     schemaVersion,
     runId,
     callId,
     ...(command === undefined ? {} : { command }),
+    ...(input === undefined ? {} : { input }),
     ...(output === undefined ? {} : { output }),
     ...(errorText === undefined ? {} : { errorText }),
     ...(taskPrompt === undefined ? {} : { taskPrompt }),
@@ -136,6 +137,7 @@ function withoutChangedTexts(original: AvailableFeed, redacted: AvailableFeed): 
     if (JSON.stringify(redactedById.get(tool.callId)) === JSON.stringify(presentation)) return tool;
     const {
       command: _command,
+      input: _input,
       output: _output,
       errorText: _errorText,
       taskPrompt: _taskPrompt,

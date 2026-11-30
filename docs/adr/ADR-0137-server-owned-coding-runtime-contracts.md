@@ -975,7 +975,7 @@ the text it holds before it appends one. A redaction of the deployment's secrets
 update larger than it was first drops its deltas and then the changed rows' texts (`detailOmitted`),
 measured in UTF-8 bytes, so the channel never refuses a whole update over it. A restored answer above the memory bound names the bound and is marked cut.
 
-A tool row's command, output, error text and task prompt are never lost to the feed's byte budget
+A tool row's command, arguments, output, error text and task prompt are never lost to the feed's byte budget
 (#4586). When the budget sheds them from a row (`detailOmitted`), the projection holds those texts
 beside the feed, per call, under a per-run memory bound of 8 Mi UTF-16 code units (the oldest held
 detail goes first), releases them with the row and rolls them back with the projection. A newer
@@ -986,8 +986,11 @@ the same secret redaction as the feed and fails closed to a detail-free reply fo
 session, an unknown run or call, or a run or call id that is not a safe identifier.
 
 A tool row says what happened and who caused it. The OpenCode history projection carries, beside a
-call's closed state, a shell call's command (1 000 characters), the first 5 and last 20 lines of
-what the call printed with the lines between counted (each part 2 000 characters), the error message
+call's closed state, a shell call's command (1 000 characters), any other call's arguments as
+indented JSON (`input`, 4 000 characters; a subagent keeps its agent, task and prompt, and a question
+carries none, its exchange being the question card's), the first 5 and last 20 lines of what the call
+printed or returned with the lines between counted (each part 2 000 characters; a file change shows
+the diff the runtime reports in `metadata.diff`, owner decision 2026-11-30), the error message
 the tool handed the model (1 000 characters), the call's duration and a closed `failureOrigin`:
 `keiko-refused` (Keiko's permission decision, with the closed `refusalCause` when a person declined
 or let an approval expire), `command-failed` (the process ran and exited non-zero), `tool-error`,
@@ -1003,7 +1006,7 @@ instead. These texts are the person's own workspace output: they keep only the c
 (owner decision 2026-11-04) at the source, the deployment's own secret values are removed again when
 a live update is presented (a text the source cut also loses a trailing start of such a secret), they are rendered as text, and they never reach the Activity Log, Coding
 History or any evidence. The provider's response body and the call's working directory are never
-carried. A call that failed before counts how often the same command failed in the run
+carried, nor the runtime's error type or status or any other metadata field. A call that failed before counts how often the same command failed in the run
 (`failureCount`). Under byte pressure a settled call's texts are shed before any message, a success's
 before a failure's, and the row says so (`detailOmitted`). The Workbench opens a failed row with its
 origin, exit code, the message to the agent and the output's ends; a success stays one line with its
