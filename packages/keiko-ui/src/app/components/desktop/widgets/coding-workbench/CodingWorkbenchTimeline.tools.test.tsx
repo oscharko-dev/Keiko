@@ -1,4 +1,4 @@
-import { cleanup, render, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -8,8 +8,16 @@ import type {
 
 import { I18nProvider, I18N_STORAGE_KEY, loadLocaleMessages } from "@/lib/i18n";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
+import { getCodingAppSessionToolDetail } from "@/lib/coding-app-session-channel-api";
 import { Timeline } from "./CodingWorkbenchTimeline";
-import { commandPreview, toolGroupSummary } from "./CodingWorkbenchToolDetail";
+import { toolGroupSummary } from "./CodingWorkbenchToolDetail";
+
+vi.mock("@/lib/coding-app-session-channel-api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/coding-app-session-channel-api")>();
+  return { ...actual, getCodingAppSessionToolDetail: vi.fn() };
+});
+
+const detailRequest = vi.mocked(getCodingAppSessionToolDetail);
 
 const AT = "2026-07-19T12:00:00.000Z";
 
@@ -88,44 +96,67 @@ const FAILED_TEST_RUN = shell("call-test", "failed", {
 
 afterEach(() => {
   cleanup();
+  detailRequest.mockReset();
   window.localStorage.removeItem(I18N_STORAGE_KEY);
 });
 
 describe("a failed command's row", () => {
-  it("shows a short command once, in the row's preview, and a long one whole when opened", () => {
+  // #4586: the row is the command line itself, verbatim and wrapped, never cut to one line.
+  it("shows every command whole in its row, a multi-line one with its line breaks", () => {
     const container = renderTools([
       FAILED_TEST_RUN,
       shell("call-long", "failed", {
         exitCode: 2,
         failureOrigin: "command-failed",
-        command: { text: "npm run build &&\n  npm test", truncated: false },
+        command: { text: `npm run build &&\n  npm test -- ${"x".repeat(120)}`, truncated: false },
       }),
     ]);
-    const short = row(container, 0);
-    expect(within(short).queryByRole("figure", { name: "Command" })).toBeNull();
-    const long = row(container, 1);
-    expect(within(long).getByRole("figure", { name: "Command" })).toHaveTextContent(
-      "$ npm run build && npm test",
-    );
+    const short = row(container, 0).querySelector("summary");
+    expect(short).toHaveTextContent("$ npm test -- --runInBand");
+    const long = row(container, 1).querySelector("summary code");
+    expect(long?.textContent).toBe(`npm run build &&\n  npm test -- ${"x".repeat(120)}`);
+    expect(within(row(container, 1)).queryByRole("figure", { name: "Command" })).toBeNull();
   });
 
-  it("opens to the origin, the exit code, the command and the ends of its output", async () => {
+  // #4586: a failed command opens to what it printed, its exit code beside the command, instead of a
+  // sentence about the failure.
+  it("opens to the exit code, the command and the ends of its output", async () => {
     const container = renderTools([FAILED_TEST_RUN]);
     const failed = row(container, 0);
     expect(failed.open).toBe(true);
     expect(failed.dataset.failureOrigin).toBe("command-failed");
-    expect(failed).toHaveTextContent("Command failed");
+    const summary = failed.querySelector("summary");
+    expect(summary).toHaveTextContent("$ npm test -- --runInBand");
+    expect(summary).toHaveTextContent("exit 1");
+    expect(summary).toHaveTextContent("140 lines");
+    expect(summary).toHaveTextContent("Took 4.2 s");
+    // The origin stays named for a screen reader.
+    expect(summary?.querySelector(".sr-only")).toHaveTextContent("Command failed");
     expect(failed).toHaveTextContent("Failed 3 times in this run");
-    expect(failed).toHaveTextContent("The command did not finish successfully (exit code 1).");
-    expect(failed).toHaveTextContent("The agent sees this result and can continue from it.");
-    expect(failed).toHaveTextContent("Took 4.2 s");
-    expect(failed).toHaveTextContent("$ npm test -- --runInBand");
     expect(failed).toHaveTextContent("> vitest run");
     expect(failed).toHaveTextContent("115 lines hidden");
     expect(failed).toHaveTextContent("Error: expected 2 to be 3");
-    // Never the old wording that blamed the model or named nothing.
+    expect(within(failed).getByRole("group", { name: "Output" })).toBeInTheDocument();
+    // No prose about the failure where the output says it, and never the old blaming wording.
+    expect(failed).not.toHaveTextContent("did not finish successfully");
     expect(failed).not.toHaveTextContent("reported an error");
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("sets a failed command's error message apart from its output", () => {
+    const container = renderTools([
+      shell("call-err", "failed", {
+        exitCode: 127,
+        failureOrigin: "command-failed",
+        command: { text: "nonexistent-tool --version", truncated: false },
+        errorText: { text: "nonexistent-tool: command not found", truncated: false },
+      }),
+    ]);
+    const failed = row(container, 0);
+    expect(within(failed).getByRole("figure", { name: "Error message" })).toHaveTextContent(
+      "nonexistent-tool: command not found",
+    );
+    expect(failed).toHaveTextContent("No output");
   });
 
   it("names the person's decision, not Keiko's policy, on a step the person declined (U-36)", () => {
@@ -226,7 +257,18 @@ describe("a failed command's row", () => {
     expect(stopped).toHaveTextContent("Stopped");
   });
 
-  it("says its text left the live view when the feed shed it", () => {
+  // #4586: a row whose texts the feed shed reads them by its call id and then shows them whole.
+  it("reads a shed command and its output and shows them in the row", async () => {
+    detailRequest.mockResolvedValue({
+      schemaVersion: "1",
+      detail: {
+        schemaVersion: "1",
+        runId: "run-1",
+        callId: "call-old",
+        command: { text: "npm run lint", truncated: false },
+        output: { head: "lint ok", tail: "", lineCount: 1, hiddenLineCount: 0, truncated: false },
+      },
+    });
     const container = renderTools([
       shell("call-old", "failed", {
         exitCode: 2,
@@ -234,9 +276,53 @@ describe("a failed command's row", () => {
         detailOmitted: true,
       }),
     ]);
-    expect(row(container, 0)).toHaveTextContent(
-      "The command and its output are no longer shown live.",
+    expect(row(container, 0).querySelector("summary")).toHaveTextContent("Loading command …");
+    await waitFor(() => {
+      expect(row(container, 0).querySelector("summary")).toHaveTextContent("$ npm run lint");
+    });
+    expect(row(container, 0)).toHaveTextContent("lint ok");
+    expect(detailRequest).toHaveBeenCalledWith(
+      { runId: "run-1", callId: "call-old" },
+      expect.anything(),
     );
+    expect(row(container, 0)).not.toHaveTextContent("no longer");
+  });
+
+  it("says a shed command is gone, and offers a retry when reading it failed", async () => {
+    detailRequest.mockResolvedValueOnce({ schemaVersion: "1", detail: null });
+    detailRequest.mockRejectedValueOnce(new Error("offline"));
+    const container = renderTools([
+      shell("call-gone", "succeeded", { exitCode: 0, detailOmitted: true }),
+      shell("call-broken", "failed", {
+        exitCode: 1,
+        failureOrigin: "command-failed",
+        detailOmitted: true,
+      }),
+    ]);
+    await waitFor(() => {
+      expect(row(container, 0)).toHaveTextContent(
+        "This call\u2019s command and output are no longer available.",
+      );
+    });
+    expect(row(container, 0).querySelector("summary")).toHaveTextContent("Shell command");
+    await waitFor(() => {
+      expect(row(container, 1)).toHaveTextContent(
+        "The command and its output could not be loaded.",
+      );
+    });
+    detailRequest.mockResolvedValueOnce({
+      schemaVersion: "1",
+      detail: {
+        schemaVersion: "1",
+        runId: "run-1",
+        callId: "call-broken",
+        command: { text: "make test", truncated: false },
+      },
+    });
+    screen.getByRole("button", { name: "Load again" }).click();
+    await waitFor(() => {
+      expect(row(container, 1).querySelector("summary")).toHaveTextContent("$ make test");
+    });
   });
 
   // PERF-2: a result the runtime shortened for the model says so on the row, and the opened row
@@ -249,10 +335,23 @@ describe("a failed command's row", () => {
         outputShortened: { keptBytes: 51_200, keptLines: 380, totalLines: 200_000 },
       }),
     ]);
-    expect(row(container, 0)).toHaveTextContent("Output shortened for the model");
+    // Attached to the output it describes, never a label of its own on the row's summary.
+    expect(row(container, 0).querySelector("summary")).not.toHaveTextContent("shortened");
     expect(row(container, 0)).toHaveTextContent(
       "The model saw the first 380 of 200000 lines of this result",
     );
+    const withOutput = renderTools([
+      shell("call-out", "succeeded", {
+        exitCode: 0,
+        command: { text: "npm test", truncated: false },
+        output: { head: "ok", tail: "", lineCount: 1, hiddenLineCount: 0, truncated: true },
+        outputShortened: { keptBytes: 51_200, keptLines: 380, totalLines: 200_000 },
+      }),
+    ]);
+    expect(within(row(withOutput, 0)).getByRole("group", { name: "Output" })).toHaveTextContent(
+      "Model received 380 of 200000 lines",
+    );
+    expect(row(withOutput, 0)).toHaveTextContent("Long lines were shortened.");
     const unshortened = renderTools([
       shell("call-short", "succeeded", {
         exitCode: 0,
@@ -282,7 +381,8 @@ describe("a failed command's row", () => {
       shell("call-args", "failed", { failureOrigin: "invalid-arguments" }),
     ]);
     expect(row(container, 0)).toHaveTextContent("Befehl fehlgeschlagen");
-    expect(row(container, 0)).toHaveTextContent("(beendet mit Code 1)");
+    expect(row(container, 0)).toHaveTextContent("Exit 1");
+    expect(row(container, 0)).toHaveTextContent("140 Zeilen");
     expect(row(container, 0)).toHaveTextContent("115 Zeilen ausgeblendet");
     expect(row(container, 1)).toHaveTextContent("Keiko hat blockiert");
     expect(row(container, 2)).toHaveTextContent("Ungültige Argumente");
@@ -306,7 +406,7 @@ describe("a successful command's row", () => {
     const summary = ok.querySelector("summary");
     expect(summary).toHaveTextContent("$ npm run build");
     expect(summary).toHaveTextContent("Took 1.5 s");
-    expect(summary).not.toHaveTextContent("Exit code");
+    expect(summary).not.toHaveTextContent("exit");
     // The state word is there for a screen reader only.
     expect(summary?.querySelector(".sr-only")).toHaveTextContent("Succeeded");
   });
@@ -381,12 +481,31 @@ describe("a subagent's row (U-52)", () => {
   });
 });
 
-describe("a command's preview", () => {
-  it("shows the first line, shortened to one row", () => {
-    expect(commandPreview({ text: "ls -la", truncated: false })).toBe("ls -la");
-    expect(commandPreview({ text: "a".repeat(81), truncated: false })).toBe(`${"a".repeat(80)}…`);
-    expect(commandPreview({ text: "set -e\nnpm test", truncated: false })).toBe("set -e…");
-    expect(commandPreview({ text: "npm test", truncated: true })).toBe("npm test…");
+// #4586: every command a run executed keeps its own row; only quiet steps fold into a group.
+describe("finished commands beside folded steps", () => {
+  it("never folds a command into the group of finished steps", () => {
+    const read = (callId: string): CodingSafeActivityTool => ({
+      callId,
+      tool: "read",
+      state: "succeeded",
+      occurredAt: AT,
+      presentation: { relativePath: `src/${callId}.ts` },
+    });
+    const ok = (callId: string, text: string): CodingSafeActivityTool =>
+      shell(callId, "succeeded", { exitCode: 0, command: { text, truncated: false } });
+    const container = renderTools([
+      read("a"),
+      read("b"),
+      ok("call-1", "npm ci"),
+      ok("call-2", "npm test"),
+      read("c"),
+    ]);
+    const summaries = [...container.querySelectorAll("li > details > summary")].map(
+      (node) => node.textContent ?? "",
+    );
+    expect(summaries.filter((text) => text.includes("$ npm ci"))).toHaveLength(1);
+    expect(summaries.filter((text) => text.includes("$ npm test"))).toHaveLength(1);
+    expect(container.querySelectorAll('[data-timeline-kind="group"]')).toHaveLength(1);
   });
 });
 

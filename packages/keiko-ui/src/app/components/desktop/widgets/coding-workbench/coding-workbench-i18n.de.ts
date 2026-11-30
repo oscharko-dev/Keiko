@@ -1645,7 +1645,19 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.firstStep.slow": "Läuft noch — das Modell antwortet langsam.",
   "codingWorkbench.activity.failedTimes": "In diesem Lauf {count}-mal fehlgeschlagen",
   "codingWorkbench.activity.took": "Dauer {duration}",
-  "codingWorkbench.activity.command": "Befehl",
+  "codingWorkbench.activity.commandRow.exit": "Exit {code}",
+  "codingWorkbench.activity.commandRow.lines": "{count} Zeilen",
+  "codingWorkbench.activity.commandRow.lines.one": "1 Zeile",
+  "codingWorkbench.activity.commandRow.loading": "Befehl wird geladen …",
+  "codingWorkbench.activity.commandRow.unavailable":
+    "Befehl und Ausgabe dieses Aufrufs sind nicht mehr verfügbar.",
+  "codingWorkbench.activity.commandRow.readFailed":
+    "Befehl und Ausgabe konnten nicht geladen werden.",
+  "codingWorkbench.activity.commandRow.retry": "Erneut laden",
+  "codingWorkbench.activity.commandRow.noOutput": "Keine Ausgabe",
+  "codingWorkbench.activity.commandRow.error": "Fehlermeldung",
+  "codingWorkbench.activity.commandRow.modelSaw": "Modell erhielt {kept} von {total} Zeilen",
+  "codingWorkbench.activity.commandRow.modelSawStart": "Modell erhielt nur den Anfang",
   "codingWorkbench.activity.prompt": "Auftrag",
   "codingWorkbench.activity.agentMessage": "Meldung an den Agenten",
   "codingWorkbench.activity.attachments": "Mit dieser Nachricht gesendet",
@@ -1655,8 +1667,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.hiddenLines.one": "1 Zeile ausgeblendet",
   "codingWorkbench.activity.linesShortened": "Lange Zeilen wurden gekürzt.",
   "codingWorkbench.activity.textShortened": "Der Text wurde gekürzt.",
-  "codingWorkbench.activity.detailOmitted": "Befehl und Ausgabe werden live nicht mehr angezeigt.",
-  "codingWorkbench.activity.outputShortened": "Ausgabe für das Modell gekürzt",
+  "codingWorkbench.activity.detailOmitted": "Die Details dieses Aufrufs sind nicht mehr verfügbar.",
   "codingWorkbench.activity.outputShortened.hint":
     "Das Modell hat nur den Anfang dieses Ergebnisses gesehen; der Rest blieb außerhalb seines Kontexts.",
   "codingWorkbench.activity.outputShortened.hintLines":

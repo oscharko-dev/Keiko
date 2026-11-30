@@ -17,9 +17,11 @@ import {
 } from "./coding-workbench-runtime-api-validation.js";
 import {
   validateCodingSafeActivityAnswerPage,
+  validateCodingSafeActivityToolDetail,
   validateCodingSafeActivityFeed,
   validateCodingSafeActivityTextDeltas,
   type CodingSafeActivityAnswerPage,
+  type CodingSafeActivityToolDetail,
   type CodingSafeActivityFeed,
   type CodingSafeActivityTextDelta,
 } from "./coding-safe-activity.js";
@@ -172,6 +174,37 @@ export function validateCodingAppSessionAnswerResponse(
   if (!("page" in value)) errors.push("answerResponse.page is required");
   else if (value.page !== null && !validateCodingSafeActivityAnswerPage(value.page).ok) {
     errors.push("answerResponse.page is invalid");
+  }
+  return result(value, errors);
+}
+
+/**
+ * The detail of one tool call whose row the feed shed (`detailOmitted`), read over the authenticated
+ * channel. Fail-closed like the snapshot (ADR-0141 D6): an unpaired caller, an unknown run or call
+ * and detail no longer held all receive the same `detail: null` shape.
+ */
+export interface CodingAppSessionToolDetailResponse {
+  readonly schemaVersion: typeof CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION;
+  readonly detail: CodingSafeActivityToolDetail | null;
+}
+
+/** The single source of the fail-closed detail-free tool detail response. */
+export function contentFreeCodingAppSessionToolDetailResponse(): CodingAppSessionToolDetailResponse {
+  return { schemaVersion: CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION, detail: null };
+}
+
+/** Validate a tool detail response: exact keys, correct version, and a valid detail or `null`. */
+export function validateCodingAppSessionToolDetailResponse(
+  value: unknown,
+): CodingWorkbenchValidationResult<CodingAppSessionToolDetailResponse> {
+  if (!isRecord(value)) return invalid("tool detail response must be an object");
+  const errors = exactKeys(value, ["schemaVersion", "detail"], "toolDetailResponse");
+  if (value.schemaVersion !== CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION) {
+    errors.push("toolDetailResponse.schemaVersion is invalid");
+  }
+  if (!("detail" in value)) errors.push("toolDetailResponse.detail is required");
+  else if (value.detail !== null && !validateCodingSafeActivityToolDetail(value.detail).ok) {
+    errors.push("toolDetailResponse.detail is invalid");
   }
   return result(value, errors);
 }

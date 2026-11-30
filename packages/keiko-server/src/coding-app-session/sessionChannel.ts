@@ -11,16 +11,20 @@ import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type {
   CodingSafeActivityAnswerPage,
   CodingSafeActivityTextPart,
+  CodingSafeActivityToolDetail,
 } from "@oscharko-dev/keiko-contracts";
 import {
   contentFreeCodingAppSessionAnswerResponse,
   contentFreeCodingAppSessionChannelSnapshot,
+  contentFreeCodingAppSessionToolDetailResponse,
   validateCodingAppSessionAnswerResponse,
   validateCodingAppSessionChannelContent,
   validateCodingAppSessionChannelSnapshot,
+  validateCodingAppSessionToolDetailResponse,
   type CodingAppSessionAnswerResponse,
   type CodingAppSessionChannelContent,
   type CodingAppSessionChannelSnapshot,
+  type CodingAppSessionToolDetailResponse,
 } from "./channelContract.js";
 import {
   isWellFormedSessionPairingAttestation,
@@ -55,6 +59,16 @@ export interface CodingAppSessionContentSource {
   /** One page of a retained assistant answer the content names; absent serves no page. */
   readonly answerPageFor?:
     ((request: CodingAppSessionAnswerRequest) => CodingSafeActivityAnswerPage | null) | undefined;
+  /** The texts of one call the content lists, held when its row shed them; absent serves none. */
+  readonly toolDetailFor?:
+    | ((request: CodingAppSessionToolDetailRequest) => CodingSafeActivityToolDetail | null)
+    | undefined;
+}
+
+/** Which call's detail a paired session asks for; read from the request, so untrusted. */
+export interface CodingAppSessionToolDetailRequest {
+  readonly runId: string;
+  readonly callId: string;
 }
 
 /** Which page of which answer a paired session asks for; read from the request, so untrusted. */
@@ -134,6 +148,15 @@ export interface CodingAppSessionChannel {
     request: CodingAppSessionAnswerRequest,
     observation?: SessionProofObservation,
   ) => CodingAppSessionAnswerResponse;
+  /**
+   * The texts of one call for a valid session; the same detail-free response for every invalid
+   * presentation and every call there is no detail of (ADR-0141 D6).
+   */
+  readonly toolDetail: (
+    cookieToken: string | undefined,
+    request: CodingAppSessionToolDetailRequest,
+    observation?: SessionProofObservation,
+  ) => CodingAppSessionToolDetailResponse;
   readonly rotate: (
     cookieToken: string | undefined,
     correlationId?: string,
@@ -239,6 +262,23 @@ function snapshotForContent(
   return validateCodingAppSessionChannelSnapshot(snapshot).ok
     ? snapshot
     : contentFreeCodingAppSessionChannelSnapshot();
+}
+
+function projectToolDetail(
+  contentSource: CodingAppSessionContentSource | undefined,
+  request: CodingAppSessionToolDetailRequest,
+): CodingAppSessionToolDetailResponse {
+  const detail = contentSource?.toolDetailFor?.(request) ?? null;
+  const response: CodingAppSessionToolDetailResponse = {
+    ...contentFreeCodingAppSessionToolDetailResponse(),
+    detail,
+  };
+  // Never serve detail that breaks the published contract; fail closed to the detail-free response.
+  return detail?.runId === request.runId &&
+    detail.callId === request.callId &&
+    validateCodingAppSessionToolDetailResponse(response).ok
+    ? response
+    : contentFreeCodingAppSessionToolDetailResponse();
 }
 
 function projectAnswerPage(
@@ -598,6 +638,11 @@ export function createCodingAppSessionChannel(
       const session = registry.verify(cookieToken, observation);
       if (session === undefined) return contentFreeCodingAppSessionAnswerResponse();
       return projectAnswerPage(contentSource, request);
+    },
+    toolDetail: (cookieToken, request, observation): CodingAppSessionToolDetailResponse => {
+      const session = registry.verify(cookieToken, observation);
+      if (session === undefined) return contentFreeCodingAppSessionToolDetailResponse();
+      return projectToolDetail(contentSource, request);
     },
     rotate: (cookieToken, correlationId = UNKNOWN_CORRELATION_ID): CodingAppSessionRotateResult =>
       rotateSession(registry, cookieToken, correlationId),

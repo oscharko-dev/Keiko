@@ -9899,7 +9899,7 @@
       "lifecycleTransitions": ["end", "start", "state"],
       "lifecycleOperations": {
         "start": ["coding-app-session.channel.opened"],
-        "state": ["coding-app-session.answer-page.read"],
+        "state": ["coding-app-session.answer-page.read", "coding-app-session.tool-detail.read"],
         "end": ["coding-app-session.channel.closed"],
         "failure": [],
         "loss": []
@@ -9916,13 +9916,18 @@
         {
           "op": "coding-app-session.channel.opened",
           "mode": "correlation"
+        },
+        {
+          "op": "coding-app-session.tool-detail.read",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
       "resourceSignals": [
         "coding-app-session.answer-page.read",
         "coding-app-session.channel.closed",
-        "coding-app-session.channel.opened"
+        "coding-app-session.channel.opened",
+        "coding-app-session.tool-detail.read"
       ],
       "replayReferences": [],
       "operations": [
@@ -10061,6 +10066,72 @@
             "causeChain": false
           },
           "proofIds": ["coding-app-session.channel.opened.live"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-app-session.tool-detail.read",
+          "owner": "keiko-server",
+          "category": "http",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "callIdSha256",
+              "type": "string",
+              "dataClass": "digest",
+              "required": false
+            },
+            {
+              "name": "detailChars",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "hasCommand",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "hasErrorText",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "hasOutput",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "hasTaskPrompt",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "occurrenceCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-app-session.tool-detail.read.outcome"],
           "replayReferences": [],
           "missingObligations": []
         }

@@ -1627,18 +1627,6 @@ details[open] > .cmpActivitySummary::after {
   color: var(--text-tertiary);
 }
 
-.cmpToolCommandLine {
-  display: block;
-  max-width: 100%;
-  margin-top: var(--space-1);
-  overflow: hidden;
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .cmpToolFailureLabels {
   display: inline-flex;
   flex: 0 0 auto;
@@ -1751,6 +1739,254 @@ details[open] > .cmpActivitySummary::after {
   color: var(--text-tertiary);
   font-size: var(--text-caption);
   font-style: italic;
+}
+
+/* #4586: a shell call reads as its command line, verbatim, with the exit status, duration and line
+   count beside it, and opens to its output as one inset console panel. The card carries the state:
+   a failed command's border and exit code are marked, never colour alone. */
+.cmdCard {
+  width: 100%;
+  min-width: 0;
+  margin-block: var(--space-1);
+  border: 1px solid var(--ai-tool-border, var(--border-subtle));
+  border-radius: var(--radius-control);
+  background: var(--ai-tool-surface, var(--surface-secondary));
+}
+
+.cmdCard[data-tool-state="exited"],
+.cmdCard[data-tool-state="failed"],
+.cmdCard[data-failure-origin="command-failed"],
+.cmdCard[data-failure-origin="keiko-refused"] {
+  border-color: color-mix(in oklch, var(--feedback-danger) 55%, var(--border-subtle));
+}
+
+.cmdCard[data-failure-origin="timed-out"],
+.cmdCard[data-failure-origin="tool-error"] {
+  border-color: color-mix(in oklch, var(--feedback-warning) 55%, var(--border-subtle));
+}
+
+.cmdSummary {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: inherit;
+  cursor: pointer;
+  list-style: none;
+}
+
+.cmdSummary::-webkit-details-marker {
+  display: none;
+}
+
+.cmdSummary::after {
+  content: "";
+  flex: 0 0 0.35rem;
+  width: 0.35rem;
+  height: 0.35rem;
+  margin-top: 0.45rem;
+  border-right: 1px solid var(--text-tertiary);
+  border-bottom: 1px solid var(--text-tertiary);
+  transform: rotate(45deg) translateY(-2px);
+}
+
+details[open] > .cmdSummary::after {
+  transform: rotate(225deg) translate(-1px, -1px);
+}
+
+details[open] > .cmdSummary {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+/* The focus ring sits inside the card, so it outlines the row it belongs to and nothing wider. */
+.cmdSummary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.cmdSummary:hover {
+  background: color-mix(in oklch, var(--surface-inset) 45%, transparent);
+}
+
+.cmdLine {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-body-sm);
+  line-height: 1.55;
+}
+
+.cmdPrompt {
+  flex: 0 0 auto;
+  color: var(--text-accent);
+  user-select: none;
+}
+
+.cmdText {
+  min-width: 0;
+  padding: 0;
+  color: inherit;
+  background: none;
+  font-family: inherit;
+  font-size: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cmdPending {
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+}
+
+.cmdMeta {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  max-width: 45%;
+  padding-top: 0.15rem;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmdMeta > * {
+  white-space: nowrap;
+}
+
+.cmdMeta .cmpToolDuration,
+.cmdMeta .cmpToolFailureLabels {
+  margin-inline-start: 0;
+}
+
+.cmdMeta .activityBadge {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.cmdExit {
+  border-radius: var(--radius-control);
+  padding: 0 var(--space-1);
+  font-family: var(--font-mono);
+}
+
+.cmdExit[data-exit="non-zero"] {
+  color: var(--feedback-danger);
+  background: var(--feedback-danger-surface, transparent);
+  font-weight: var(--weight-medium);
+}
+
+.cmdCard[data-tool-state="running"] .cmdPrompt {
+  animation: workbench-command-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes workbench-command-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmdCard[data-tool-state="running"] .cmdPrompt {
+    animation: none;
+  }
+}
+
+.cmdBody {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+.cmdBody > .cmpToolOutcome,
+.cmdBody > .cmpToolHint,
+.cmdBody > .cmpToolFailure {
+  margin: 0;
+}
+
+.cmdOutput {
+  min-width: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-inset);
+}
+
+.cmdOutputText {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cmdHiddenLines {
+  margin: var(--space-1) 0;
+  border-block: 1px dashed var(--border-subtle);
+  padding-block: var(--space-1);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+
+.cmdOutputFooter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0 0;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--space-1);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+
+.cmdNoOutput {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-style: italic;
+}
+
+.cmdError {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid color-mix(in oklch, var(--feedback-danger) 45%, var(--border-subtle));
+  border-radius: var(--radius-control);
+  padding: var(--space-2) var(--space-3);
+  background: var(--feedback-danger-surface, var(--surface-inset));
+}
+
+.cmdErrorLabel {
+  display: block;
+  margin-bottom: var(--space-1);
+  color: var(--feedback-danger);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}
+
+.cmdRetry {
+  border: 0;
+  padding: 0;
+  color: var(--text-accent);
+  background: none;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cmdRetry:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
 }
 
 /* The facts an opened tool card states (bytes read, returned paths, the affected file, how long

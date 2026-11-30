@@ -27,6 +27,7 @@ import {
   CODING_SAFE_ACTIVITY_MAX_PLAN_UTF8_BYTES,
   CODING_SAFE_ACTIVITY_MAX_REASONING_UTF8_BYTES,
   CODING_SAFE_ACTIVITY_MAX_RETAINED_ANSWER_CHARS,
+  CODING_SAFE_ACTIVITY_MAX_RETAINED_TOOL_DETAIL_CHARS,
   CODING_SAFE_ACTIVITY_MAX_SEGMENTS_PER_MESSAGE,
   CODING_SAFE_ACTIVITY_MAX_TEXT_SEGMENT_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TOOLS_PER_TURN,
@@ -44,6 +45,7 @@ import {
   isCodingSafeActivityToolPresentation,
   type CodingSafeActivityToolPresentation,
   type CodingSafeActivityAnswerPage,
+  type CodingSafeActivityToolDetail,
   type CodingSafeActivityFullAnswer,
   type CodingSafeActivityMessageOrigin,
   type CodingSafeActivityReasoning,
@@ -82,6 +84,16 @@ import {
   type RetainedText,
   type RetainedTexts,
 } from "./codingSafeActivityAnswers.js";
+import {
+  cloneRetainedToolDetails,
+  createRetainedToolDetails,
+  heldToolDetail,
+  holdToolDetail,
+  releaseToolDetail,
+  restoreRetainedToolDetails,
+  toolDetailTexts,
+  type RetainedToolDetails,
+} from "./codingSafeActivityToolDetails.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   DEFAULT_RUNTIME_MAX_DURATION_MINUTES,
@@ -497,6 +509,7 @@ export interface CodingSafeActivityProjectionLimits {
   readonly maxPlanStepChars?: number | undefined;
   readonly maxPlanBytes?: number | undefined;
   readonly maxRetainedAnswerChars?: number | undefined;
+  readonly maxRetainedToolDetailChars?: number | undefined;
 }
 
 export interface CodingSafeActivityOpenInput {
@@ -544,6 +557,8 @@ export interface CodingSafeActivityProjection {
     runId: string,
     request: CodingSafeActivityTextPageRequest,
   ) => CodingSafeActivityAnswerPage | null;
+  /** The texts of a listed call, from its row or, when the feed shed them, as held; null when none. */
+  readonly toolDetail: (runId: string, callId: string) => CodingSafeActivityToolDetail | null;
   readonly subscribeContent: (
     listener: (content: CodingSafeActivityContent | null) => void,
   ) => CodingSafeActivitySubscription;
@@ -601,6 +616,7 @@ interface PriorState {
   readonly messageTurns: Map<string, string> | undefined;
   readonly toolOwners: Map<string, string> | undefined;
   readonly texts: RetainedTexts | undefined;
+  readonly toolDetails: RetainedToolDetails | undefined;
 }
 
 const NO_ROLLBACK: PriorState = {
@@ -608,6 +624,7 @@ const NO_ROLLBACK: PriorState = {
   messageTurns: undefined,
   toolOwners: undefined,
   texts: undefined,
+  toolDetails: undefined,
 };
 
 function rollbackSnapshot(entry: ProjectionEntry): PriorState {
@@ -616,6 +633,7 @@ function rollbackSnapshot(entry: ProjectionEntry): PriorState {
     messageTurns: new Map(entry.messageTurns),
     toolOwners: new Map(entry.toolOwners),
     texts: cloneRetainedTexts(entry.texts),
+    toolDetails: cloneRetainedToolDetails(entry.toolDetails),
   };
 }
 
@@ -644,6 +662,8 @@ interface ProjectionEntry {
   readonly toolOwners: Map<string, string>;
   /** The complete text of every assistant answer and reasoning the feed lists, beside the feed. */
   readonly texts: RetainedTexts;
+  /** The texts of every listed call whose row the feed shed, beside the feed (#4586). */
+  readonly toolDetails: RetainedToolDetails;
   /** The run's failed tool calls: repeated-failure counts and which failures were logged. */
   readonly toolFailures: ToolFailureLedger;
   feed: StoredFeed;
@@ -666,6 +686,7 @@ interface ResolvedLimits {
   readonly maxPlanStepChars: number;
   readonly maxPlanBytes: number;
   readonly maxRetainedAnswerChars: number;
+  readonly maxRetainedToolDetailChars: number;
 }
 
 /**
@@ -737,6 +758,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       messageTurns: new Map(),
       toolOwners: new Map(),
       texts: createRetainedTexts(this.limits.maxRetainedAnswerChars),
+      toolDetails: createRetainedToolDetails(this.limits.maxRetainedToolDetailChars),
       toolFailures: createToolFailureLedger(),
       feed: emptyFeed(input.runId, instant(now)),
       interrupted: false,
@@ -884,6 +906,21 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
     return retainedTextPage(entry.texts, runId, request);
   }
 
+  public toolDetail(runId: string, callId: string): CodingSafeActivityToolDetail | null {
+    const entry = this.liveEntry(runId);
+    if (entry?.feed.availability !== "available") return null;
+    const tool = entry.feed.turns
+      .flatMap((turn) => turn.tools)
+      .find((candidate) => candidate.callId === callId);
+    if (tool === undefined) return null;
+    const detail =
+      toolDetailTexts(tool.presentation) ??
+      (tool.presentation?.detailOmitted === true
+        ? heldToolDetail(entry.toolDetails, callId)
+        : undefined);
+    return detail === undefined ? null : { schemaVersion: "1", runId, callId, ...detail };
+  }
+
   private finalizeCapacityDrop(
     runId: string,
     entry: ProjectionEntry,
@@ -924,6 +961,9 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       if (prior.toolOwners !== undefined) replaceMap(entry.toolOwners, prior.toolOwners);
       // The retained texts roll back with the feed, so the feed names exactly what they hold.
       if (prior.texts !== undefined) restoreRetainedTexts(entry.texts, prior.texts);
+      if (prior.toolDetails !== undefined) {
+        restoreRetainedToolDetails(entry.toolDetails, prior.toolDetails);
+      }
       return this.reject(runId, "capacity-rejected");
     }
     // KEIKO-0878: pre-mutation state was in the safe zone yet validate rejected -- indicates
@@ -990,6 +1030,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       messageTurns: new Map(),
       toolOwners: new Map(),
       texts: createRetainedTexts(0),
+      toolDetails: createRetainedToolDetails(0),
       toolFailures: createToolFailureLedger(),
       feed,
       interrupted: false,
@@ -1349,6 +1390,10 @@ function resolvedLimits(input: CodingSafeActivityProjectionLimits = {}): Resolve
     maxRetainedAnswerChars: capped(
       input.maxRetainedAnswerChars,
       CODING_SAFE_ACTIVITY_MAX_RETAINED_ANSWER_CHARS,
+    ),
+    maxRetainedToolDetailChars: capped(
+      input.maxRetainedToolDetailChars,
+      CODING_SAFE_ACTIVITY_MAX_RETAINED_TOOL_DETAIL_CHARS,
     ),
   };
 }
@@ -1736,6 +1781,8 @@ function applyTool(
       { callId: signal.callId, tool: existing.tool },
       settledPresentation(signal.state, existing.presentation, signal.presentation),
     );
+    // A row that carries its texts again needs no held copy of them.
+    if (presentation?.detailOmitted !== true) releaseToolDetail(entry.toolDetails, signal.callId);
     located.turn.tools[existingIndex] = {
       callId: existing.callId,
       tool: existing.tool,
@@ -1931,7 +1978,7 @@ function evictOldestSettledTool(entry: ProjectionEntry, turn: MutableTurn): bool
   const index = turn.tools.findIndex(({ state }) => state !== "pending" && state !== "running");
   if (index < 0) return false;
   const removed = turn.tools.splice(index, 1)[0];
-  if (removed !== undefined) entry.toolOwners.delete(removed.callId);
+  if (removed !== undefined) releaseToolRow(entry, removed.callId);
   return true;
 }
 
@@ -2106,7 +2153,7 @@ function enforceFeedBounds(entry: ProjectionEntry, limits: ResolvedLimits): numb
   let lost = 0;
   for (const turn of feed.turns) lost += shrinkTurn(entry, turn, limits.maxTurnBytes);
   shedRetainedSegments(entry, feed.turns, () => bytes(feed) > limits.maxTotalBytes);
-  shedToolDetail(feed.turns, () => bytes(feed) > limits.maxTotalBytes);
+  shedToolDetail(entry, feed.turns, () => bytes(feed) > limits.maxTotalBytes);
   shedSettledReasoning(entry, feed.turns, () => bytes(feed) > limits.maxTotalBytes);
   while (bytes(feed) > limits.maxTotalBytes && feed.turns.length > 0) {
     const removed = feed.turns.shift();
@@ -2149,8 +2196,13 @@ function shedSettledReasoning(
 
 // Under byte pressure a settled call's command, output and error text go before any message, tool
 // or turn: oldest first, a call that succeeded before one that failed, so the failures a person has
-// to read stay longest. The row says its detail left the live view (`detailOmitted`).
-function shedToolDetail(turns: readonly MutableTurn[], over: () => boolean): void {
+// to read stay longest. The row says its detail left the live view (`detailOmitted`); the texts
+// are held beside the feed and read per call (#4586).
+function shedToolDetail(
+  entry: ProjectionEntry,
+  turns: readonly MutableTurn[],
+  over: () => boolean,
+): void {
   for (const keepFailures of [true, false]) {
     for (const turn of turns) {
       for (let index = 0; index < turn.tools.length; index += 1) {
@@ -2158,7 +2210,7 @@ function shedToolDetail(turns: readonly MutableTurn[], over: () => boolean): voi
         // Only a call with detail to shed costs a size check, so a turn of plain calls pays nothing.
         if (tool === undefined || !sheddable(tool, keepFailures)) continue;
         if (!over()) return;
-        turn.tools[index] = withoutToolDetail(tool);
+        turn.tools[index] = withoutToolDetail(entry, tool);
       }
     }
   }
@@ -2179,7 +2231,12 @@ function hasToolDetail(tool: CodingSafeActivityTool): boolean {
   );
 }
 
-function withoutToolDetail(tool: CodingSafeActivityTool): CodingSafeActivityTool {
+function withoutToolDetail(
+  entry: ProjectionEntry,
+  tool: CodingSafeActivityTool,
+): CodingSafeActivityTool {
+  const held = toolDetailTexts(tool.presentation);
+  if (held !== undefined) holdToolDetail(entry.toolDetails, tool.callId, held);
   const {
     command: _command,
     output: _output,
@@ -2230,7 +2287,7 @@ function shrinkTurn(entry: ProjectionEntry, turn: MutableTurn, maxBytes: number)
   if (bytes(turn) <= maxBytes) return 0;
   let lost = 0;
   shedRetainedSegments(entry, [turn], () => bytes(turn) > maxBytes);
-  shedToolDetail([turn], () => bytes(turn) > maxBytes);
+  shedToolDetail(entry, [turn], () => bytes(turn) > maxBytes);
   shedSettledReasoning(entry, [turn], () => bytes(turn) > maxBytes);
   for (const message of turn.messages) {
     while (message.segments.length > 0 && bytes(turn) > maxBytes) {
@@ -2249,7 +2306,7 @@ function shrinkTurn(entry: ProjectionEntry, turn: MutableTurn, maxBytes: number)
     (): EvictionStep[] => settledToolSteps(turn),
   ];
   for (const stage of stages) lost += evictWhileOver(entry, turn, maxBytes, stage);
-  if (bytes(turn) > maxBytes) shedUnsettledToolDetail(turn, () => bytes(turn) > maxBytes);
+  if (bytes(turn) > maxBytes) shedUnsettledToolDetail(entry, turn, () => bytes(turn) > maxBytes);
   lost += evictWhileOver(entry, turn, maxBytes, (): EvictionStep[] => allToolSteps(turn));
   if (lost > 0) turn.truncated = true;
   return lost;
@@ -2316,7 +2373,7 @@ function removeVictims(entry: ProjectionEntry, turn: MutableTurn, victims: Evict
   turn.messages = turn.messages.filter((message) => !victims.messages.has(message));
   turn.tools = turn.tools.filter((tool) => !victims.tools.has(tool));
   for (const message of victims.messages) entry.messageTurns.delete(message.messageId);
-  for (const tool of victims.tools) entry.toolOwners.delete(tool.callId);
+  for (const tool of victims.tools) releaseToolRow(entry, tool.callId);
 }
 
 // Removes steps in order until the turn fits, tracking the size incrementally (an element and its
@@ -2339,12 +2396,16 @@ function evictWhileOver(
   }
 }
 
-function shedUnsettledToolDetail(turn: MutableTurn, over: () => boolean): void {
+function shedUnsettledToolDetail(
+  entry: ProjectionEntry,
+  turn: MutableTurn,
+  over: () => boolean,
+): void {
   for (let index = 0; index < turn.tools.length; index += 1) {
     const tool = turn.tools[index];
     if (tool === undefined || settledTool(tool) || !hasToolDetail(tool)) continue;
     if (!over()) return;
-    turn.tools[index] = withoutToolDetail(tool);
+    turn.tools[index] = withoutToolDetail(entry, tool);
   }
 }
 
@@ -2363,7 +2424,13 @@ function enforceTurnCount(entry: ProjectionEntry, maxTurns: number): void {
 
 function releaseTurn(entry: ProjectionEntry, turn: MutableTurn): void {
   for (const message of turn.messages) entry.messageTurns.delete(message.messageId);
-  for (const { callId } of turn.tools) entry.toolOwners.delete(callId);
+  for (const { callId } of turn.tools) releaseToolRow(entry, callId);
+}
+
+// A row that leaves the feed takes its owner link and any texts held for it along.
+function releaseToolRow(entry: ProjectionEntry, callId: string): void {
+  entry.toolOwners.delete(callId);
+  releaseToolDetail(entry.toolDetails, callId);
 }
 
 function markMessageTruncated(message: MutableMessage, turn: MutableTurn): void {

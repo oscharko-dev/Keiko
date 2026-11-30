@@ -81,6 +81,12 @@ export const CODING_SAFE_ACTIVITY_MAX_RETAINED_ANSWER_CHARS = 16 * 1_024 * 1_024
  * enough that the longest answer a run retains is read in at most 64 requests.
  */
 export const CODING_SAFE_ACTIVITY_ANSWER_PAGE_MAX_CHARS = 256 * 1_024;
+/**
+ * Characters of tool detail (command, output, error text and subagent prompt) one run holds beside
+ * the feed for calls whose rows the feed shed (`detailOmitted`). A memory bound alone, far above
+ * what the rows a feed lists can carry; the oldest held detail goes first when it is reached.
+ */
+export const CODING_SAFE_ACTIVITY_MAX_RETAINED_TOOL_DETAIL_CHARS = 8 * 1_024 * 1_024;
 /** One live text delta, in UTF-16 code units; a longer gain reaches the reader as pages. */
 export const CODING_SAFE_ACTIVITY_MAX_TEXT_DELTA_CHARS = 32 * 1_024;
 /**
@@ -478,6 +484,23 @@ export interface CodingSafeActivityAnswerPage
   extends CodingSafeActivityTextDelta, CodingSafeActivityFullAnswer {
   readonly schemaVersion: typeof CODING_SAFE_ACTIVITY_CONTRACT_VERSION;
   readonly runId: string;
+}
+
+/**
+ * The detail of one tool call whose row the live feed shed to stay inside its byte budget
+ * (`CodingSafeActivityToolPresentation.detailOmitted`), read through the authenticated app-session
+ * channel. The server holds a shed call's texts beside the feed while the feed lists the call, so a
+ * row never loses the command it ran or what it printed. Untrusted text with the same rules as the
+ * row's own texts; at least one text is present.
+ */
+export interface CodingSafeActivityToolDetail {
+  readonly schemaVersion: typeof CODING_SAFE_ACTIVITY_CONTRACT_VERSION;
+  readonly runId: string;
+  readonly callId: string;
+  readonly command?: CodingSafeActivityToolText;
+  readonly output?: CodingSafeActivityToolOutput;
+  readonly errorText?: CodingSafeActivityToolText;
+  readonly taskPrompt?: CodingSafeActivityToolText;
 }
 
 export interface CodingSafeActivityTool {
@@ -945,6 +968,47 @@ export function validateCodingSafeActivityAnswerPage(
   validateAnswerPageText(value, errors);
   if (typeof value.truncated !== "boolean") errors.push("answerPage.truncated must be a boolean");
   return result(value, errors);
+}
+
+const TOOL_DETAIL_KEYS = [
+  "schemaVersion",
+  "runId",
+  "callId",
+  "command",
+  "output",
+  "errorText",
+  "taskPrompt",
+] as const;
+
+/** Validates one shed call's detail: exact keys, safe ids and at least one bounded tool text. */
+export function validateCodingSafeActivityToolDetail(
+  value: unknown,
+): CodingWorkbenchValidationResult<CodingSafeActivityToolDetail> {
+  if (!isRecord(value)) return invalid("safe activity tool detail must be an object");
+  const errors = exactKeys(value, TOOL_DETAIL_KEYS, "toolDetail");
+  if (value.schemaVersion !== CODING_SAFE_ACTIVITY_CONTRACT_VERSION) {
+    errors.push("toolDetail.schemaVersion is invalid");
+  }
+  validateSafeId(value.runId, "toolDetail.runId", errors, 128);
+  validateSafeId(value.callId, "toolDetail.callId", errors, 128);
+  const { command, output, errorText, taskPrompt } = value;
+  if ([command, output, errorText, taskPrompt].every((text) => text === undefined)) {
+    errors.push("toolDetail must carry a tool text");
+  }
+  if (!validToolDetailTexts(value)) errors.push("toolDetail texts are invalid");
+  return result(value, errors);
+}
+
+function validToolDetailTexts(value: Record<string, unknown>): boolean {
+  return (
+    (value.command === undefined ||
+      isToolText(value.command, CODING_SAFE_ACTIVITY_MAX_TOOL_COMMAND_CHARS)) &&
+    (value.errorText === undefined ||
+      isToolText(value.errorText, CODING_SAFE_ACTIVITY_MAX_TOOL_ERROR_CHARS)) &&
+    (value.taskPrompt === undefined ||
+      isToolText(value.taskPrompt, CODING_SAFE_ACTIVITY_MAX_TOOL_TASK_PROMPT_CHARS)) &&
+    (value.output === undefined || isToolOutput(value.output))
+  );
 }
 
 function validateAnswerPageText(value: Record<string, unknown>, errors: string[]): void {

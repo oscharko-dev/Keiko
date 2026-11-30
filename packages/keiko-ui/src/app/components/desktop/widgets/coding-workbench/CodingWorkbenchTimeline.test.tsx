@@ -418,7 +418,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(shell?.open).toBe(true);
     expect(shell?.dataset.failureOrigin).toBe("command-failed");
     expect(shell).toHaveTextContent("Command failed");
-    expect(shell).toHaveTextContent("The command did not finish successfully (exit code 1).");
+    expect(shell).toHaveTextContent("exit 1");
     expect(shell).not.toHaveTextContent("Failed");
     expect(shell).not.toHaveTextContent("reported an error");
   });
@@ -2620,9 +2620,11 @@ describe("CodingWorkbenchTimeline native tool labels", () => {
   }
 
   function titles(container: HTMLElement): readonly string[] {
-    return [...container.querySelectorAll('[data-timeline-kind="tool"] summary p')].map(
-      (node) => node.textContent ?? "",
-    );
+    return [
+      ...container.querySelectorAll(
+        '[data-timeline-kind="tool"] summary p, [data-timeline-kind="tool"] summary [data-tool-title]',
+      ),
+    ].map((node) => node.textContent ?? "");
   }
 
   const NATIVE_TOOLS = [

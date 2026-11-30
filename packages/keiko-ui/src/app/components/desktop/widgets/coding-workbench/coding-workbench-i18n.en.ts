@@ -1586,7 +1586,19 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.firstStep.slow": "Still working — the model is slow to answer.",
   "codingWorkbench.activity.failedTimes": "Failed {count} times in this run",
   "codingWorkbench.activity.took": "Took {duration}",
-  "codingWorkbench.activity.command": "Command",
+  "codingWorkbench.activity.commandRow.exit": "exit {code}",
+  "codingWorkbench.activity.commandRow.lines": "{count} lines",
+  "codingWorkbench.activity.commandRow.lines.one": "1 line",
+  "codingWorkbench.activity.commandRow.loading": "Loading command …",
+  "codingWorkbench.activity.commandRow.unavailable":
+    "This call\u2019s command and output are no longer available.",
+  "codingWorkbench.activity.commandRow.readFailed":
+    "The command and its output could not be loaded.",
+  "codingWorkbench.activity.commandRow.retry": "Load again",
+  "codingWorkbench.activity.commandRow.noOutput": "No output",
+  "codingWorkbench.activity.commandRow.error": "Error message",
+  "codingWorkbench.activity.commandRow.modelSaw": "Model received {kept} of {total} lines",
+  "codingWorkbench.activity.commandRow.modelSawStart": "Model received only the start",
   "codingWorkbench.activity.prompt": "Prompt",
   "codingWorkbench.activity.agentMessage": "Message to the agent",
   "codingWorkbench.activity.attachments": "Sent with this message",
@@ -1596,8 +1608,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.hiddenLines.one": "1 line hidden",
   "codingWorkbench.activity.linesShortened": "Long lines were shortened.",
   "codingWorkbench.activity.textShortened": "The text was shortened.",
-  "codingWorkbench.activity.detailOmitted": "The command and its output are no longer shown live.",
-  "codingWorkbench.activity.outputShortened": "Output shortened for the model",
+  "codingWorkbench.activity.detailOmitted": "This call\u2019s details are no longer available.",
   "codingWorkbench.activity.outputShortened.hint":
     "The model saw only the start of this result; the rest was kept out of its context.",
   "codingWorkbench.activity.outputShortened.hintLines":

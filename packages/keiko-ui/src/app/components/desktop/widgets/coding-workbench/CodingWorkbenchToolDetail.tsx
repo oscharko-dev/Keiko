@@ -20,8 +20,6 @@ import styles from "./CodingWorkbenchWindow.module.css";
 // handed and the ends of what the command printed. Everything here is untrusted workspace text the
 // server already put through the credential floor; it is rendered as text only.
 
-/** Characters of a command's first line a collapsed row shows before an ellipsis. */
-const COMMAND_PREVIEW_CHARS = 80;
 /** A call's duration is worth a word from one second on. */
 const SHOWN_DURATION_MS = 1_000;
 
@@ -38,32 +36,6 @@ export function toolFailureOrigin(
 /** A failure a person has to read opens by itself; a stopped call stays one line. */
 export function opensWithFailure(origin: CodingSafeActivityToolFailureOrigin | undefined): boolean {
   return origin !== undefined && origin !== "cancelled";
-}
-
-/** The first line of a command, shortened to one row with an ellipsis. */
-export function commandPreview(command: CodingSafeActivityToolText): string {
-  const [first = ""] = command.text.split("\n");
-  const cut = first.length > COMMAND_PREVIEW_CHARS || command.text.includes("\n");
-  return cut || command.truncated ? `${first.slice(0, COMMAND_PREVIEW_CHARS)}…` : first;
-}
-
-// The row's one-line preview already shows a short, single-line command whole; the opened row then
-// does not repeat it.
-function previewShowsWhole(command: CodingSafeActivityToolText): boolean {
-  return !command.truncated && commandPreview(command) === command.text;
-}
-
-export function ToolCommandPreview({
-  command,
-}: {
-  readonly command: CodingSafeActivityToolText;
-}): ReactNode {
-  return (
-    <code className={styles.cmpToolCommandLine} translate="no">
-      <span aria-hidden="true">$ </span>
-      {commandPreview(command)}
-    </code>
-  );
 }
 
 /** The short label at the end of a failed row: who caused it, and how often it failed already. */
@@ -117,20 +89,6 @@ export function ToolDuration({
     <span className={styles.cmpToolDuration}>
       {t("codingWorkbench.activity.took", { duration: format(durationMs) })}
     </span>
-  );
-}
-
-/** The short label on a row whose result the runtime shortened for the model. */
-export function ToolOutputShortenedLabel({
-  tool,
-  t,
-}: {
-  readonly tool: CodingSafeActivityTool;
-  readonly t: CodingWorkbenchTranslate;
-}): ReactNode {
-  if (tool.presentation?.outputShortened === undefined) return null;
-  return (
-    <span className={styles.cmpToolDuration}>{t("codingWorkbench.activity.outputShortened")}</span>
   );
 }
 
@@ -206,7 +164,7 @@ function failureSentence(
   return origin === "command-failed" ? "command-failed-unknown" : origin;
 }
 
-/** The opened row's text: the whole command, the agent's message and the output's two ends. */
+/** The opened row's text: the agent's prompt, its message and the output's two ends. */
 export function ToolTextDetail({
   tool,
   t,
@@ -221,14 +179,6 @@ export function ToolTextDetail({
   if (facts === undefined) return null;
   return (
     <>
-      {facts.command === undefined || previewShowsWhole(facts.command) ? null : (
-        <ToolTextBlock
-          label={t("codingWorkbench.activity.command")}
-          text={`$ ${facts.command.text}`}
-          truncated={facts.command.truncated}
-          t={t}
-        />
-      )}
       {facts.taskPrompt === undefined ? null : (
         <ToolTextBlock
           label={t("codingWorkbench.activity.prompt")}
@@ -318,6 +268,110 @@ function ToolOutputBlock({
       )}
       {output.truncated ? (
         <p className={styles.cmpToolHint}>{t("codingWorkbench.activity.linesShortened")}</p>
+      ) : null}
+    </figure>
+  );
+}
+
+/**
+ * A shell call's output as one console panel (#4586): its first lines, the lines between counted,
+ * its last lines, and in its footer what the model received of it. Bounded by the feed contract, so
+ * the panel never needs a scroll of its own.
+ */
+export function CommandOutput({
+  tool,
+  t,
+}: {
+  readonly tool: CodingSafeActivityTool;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const output = tool.presentation?.output;
+  const shortened = tool.presentation?.outputShortened;
+  if (output === undefined) {
+    return (
+      <>
+        <p className={styles.cmdNoOutput}>{t("codingWorkbench.activity.commandRow.noOutput")}</p>
+        {shortened === undefined ? null : <ToolOutputShortenedHint shortened={shortened} t={t} />}
+      </>
+    );
+  }
+  return (
+    <div
+      className={styles.cmdOutput}
+      role="group"
+      aria-label={t("codingWorkbench.activity.output")}
+    >
+      <pre className={styles.cmdOutputText} translate="no">
+        {output.head}
+      </pre>
+      {output.hiddenLineCount > 0 ? (
+        <p className={styles.cmdHiddenLines}>
+          {output.hiddenLineCount === 1
+            ? t("codingWorkbench.activity.hiddenLines.one")
+            : t("codingWorkbench.activity.hiddenLines", { count: output.hiddenLineCount })}
+        </p>
+      ) : null}
+      {output.tail === "" ? null : (
+        <pre className={styles.cmdOutputText} translate="no">
+          {output.tail}
+        </pre>
+      )}
+      <CommandOutputFooter output={output} shortened={shortened} t={t} />
+    </div>
+  );
+}
+
+// What the panel's footer states: long lines Keiko cut for the view, and how much of the result the
+// model received when the runtime shortened it. Attached to the output it describes, never a label
+// of its own elsewhere on the row.
+function CommandOutputFooter({
+  output,
+  shortened,
+  t,
+}: {
+  readonly output: CodingSafeActivityToolOutput;
+  readonly shortened: CodingSafeActivityOutputShortened | undefined;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  if (!output.truncated && shortened === undefined) return null;
+  const { keptLines, totalLines } = shortened ?? {};
+  return (
+    <p className={styles.cmdOutputFooter}>
+      {shortened === undefined ? null : (
+        <span>
+          {keptLines === undefined || totalLines === undefined
+            ? t("codingWorkbench.activity.commandRow.modelSawStart")
+            : t("codingWorkbench.activity.commandRow.modelSaw", {
+                kept: keptLines,
+                total: totalLines,
+              })}
+        </span>
+      )}
+      {output.truncated ? <span>{t("codingWorkbench.activity.linesShortened")}</span> : null}
+    </p>
+  );
+}
+
+/** The error message a failed shell call handed the agent, set apart as the error it is. */
+export function CommandError({
+  text,
+  t,
+}: {
+  readonly text: CodingSafeActivityToolText | undefined;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const captionId = useId();
+  if (text === undefined) return null;
+  return (
+    <figure className={styles.cmdError} aria-labelledby={captionId}>
+      <figcaption id={captionId} className={styles.cmdErrorLabel}>
+        {t("codingWorkbench.activity.commandRow.error")}
+      </figcaption>
+      <pre className={styles.cmdOutputText} translate="no">
+        {text.text}
+      </pre>
+      {text.truncated ? (
+        <p className={styles.cmdOutputFooter}>{t("codingWorkbench.activity.textShortened")}</p>
       ) : null}
     </figure>
   );

@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "56d7e3d1979e7531ba5177a3565492c69db3752f5acfe2f1a2f6cc13bed94267"
+    "catalogDigest": "fae983ae492b8bace1f0aa0bed35c23ec81a085dbfb3bfc5cbe76cd4aa698803"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 746,
-    "proofCount": 772,
-    "resolvedProofCount": 772,
+    "operationCount": 747,
+    "proofCount": 773,
+    "resolvedProofCount": 773,
     "failureClassCount": 421,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -398,6 +398,7 @@
         "coding-app-session.rotated",
         "coding-app-session.rotation.state",
         "coding-app-session.signed-out",
+        "coding-app-session.tool-detail.read",
         "coding-context.github-authorization.changed",
         "coding-context.github-authorization.evaluated",
         "coding-context.github-remote.evaluated",
@@ -1794,6 +1795,9 @@
       "packages/keiko-server/src/coding-app-session/sessionRegistry.test.ts"
     ],
     "coding-app-session.signed-out.request": [
+      "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.test.ts"
+    ],
+    "coding-app-session.tool-detail.read.outcome": [
       "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.test.ts"
     ],
     "coding-context.github-authorization.changed.line": [
