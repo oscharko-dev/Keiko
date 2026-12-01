@@ -83,8 +83,10 @@ describe("window header styles", () => {
     expect(zoomed(".win-title", 257)).toBe("none");
     expect(zoomed(".win-ico", 211)).toBe("none");
     expect(zoomed(".win-zbtn", 191)).toBe("none");
-    // No rule ever hides a zoomed header's whole group or its reset.
-    for (const selector of [".win-zoom", ".win-zpct"]) {
+    expect(zoomed(".win-traffic-minimize", 140)).toBe("none");
+    expect(zoomed(".win-traffic-maximize", 140)).toBe("none");
+    // No rule ever hides a zoomed header's reset or its Close button.
+    for (const selector of [".win-zoom", ".win-zpct", ".win-traffic", ".win-traffic-close"]) {
       expect([...containerDeclarations(`.win-head[data-zoomed] ${selector}`).keys()]).toEqual([]);
     }
   });

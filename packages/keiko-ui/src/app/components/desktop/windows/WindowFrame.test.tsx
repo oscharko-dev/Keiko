@@ -436,16 +436,16 @@ describe("WindowFrame content zoom controls", () => {
   );
 
   it.each([
-    [1, false],
-    [0.5, true],
-    [1.5, true],
-    [2, false],
+    [320, 1, false],
+    [320, 0.5, true],
+    [320, 2, true],
+    [190, 2, false],
   ] as const)(
-    "gives a 320px window a zoom group at %sx only while its zoomed header fits the reset: %s",
-    (zoom, shown) => {
+    "gives a %spx window a zoom group at %sx only while its zoomed header fits the reset: %s",
+    (w, zoom, shown) => {
       const { container } = render(
         <WindowFrame
-          win={appWindow({ id: "chatHistory", type: "chatHistory", w: 320, h: 520, zoom })}
+          win={appWindow({ id: "chatHistory", type: "chatHistory", w, h: 520, zoom })}
           top
           connState={null}
           linkRevision={0}

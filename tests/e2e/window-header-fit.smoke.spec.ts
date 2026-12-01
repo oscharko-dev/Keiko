@@ -214,8 +214,8 @@ test("window header @smoke — titles stay readable and the window buttons stay 
 });
 
 // The header is part of the zoomed window content, so zooming in narrows the header's own layout box:
-// a 380px window at 110% lays its header out in 344px. The first Zoom in must not take away the
-// controls that undo it.
+// a 380px window at 110% lays its header out in 344px. No zoom step and no narrower browser may take
+// away the controls that undo it, and a keyboard user keeps focus on them.
 for (const name of ["Chat History", "Coding History"]) {
   test(`window header @smoke — ${name} keeps its zoom reset after Zoom in`, async ({ page }) => {
     await page.goto("/");
@@ -229,8 +229,8 @@ for (const name of ["Chat History", "Coding History"]) {
         name: `${String(percent)}% — reset ${name} content zoom`,
         exact: true,
       });
-    const usable = async (percent: number): Promise<boolean> =>
-      reset(percent).evaluate((node) => {
+    const inside = async (control: Locator): Promise<boolean> =>
+      control.evaluate((node) => {
         const box = node.getBoundingClientRect();
         const window = node.closest(".window")?.getBoundingClientRect();
         return (
@@ -240,19 +240,41 @@ for (const name of ["Chat History", "Coding History"]) {
           box.right <= window.right + 0.5
         );
       });
+    const focused = async (control: Locator): Promise<boolean> =>
+      control.evaluate((node) => node === document.activeElement);
+    const close = frame.getByRole("button", { name: `Close ${name} window`, exact: true });
     await expect(reset(100)).toBeVisible({ timeout: 30_000 });
+    // Zoom in from the keyboard for as long as the header offers the button. The zoom in/out
+    // buttons give way only once the header is too narrow for anything but the reset (from 190% in
+    // a 380px window); the step that hides or disables the focused button hands focus to the reset.
+    await zoomIn.focus();
     let percent = 100;
-    // Zoom in step by step for as long as the header offers it; the zoom in/out buttons give way
-    // only once the header is too narrow for anything but the reset (from 190% in a 380px window).
-    while (percent < 200 && (await zoomIn.isVisible())) {
-      await zoomIn.click();
+    while (percent < 200 && (await zoomIn.isVisible()) && (await zoomIn.isEnabled())) {
+      await page.keyboard.press("Enter");
       percent += 10;
       await expect(reset(percent)).toBeVisible();
-      expect(await usable(percent), `${name} at ${String(percent)}%`).toBe(true);
+      expect(await inside(reset(percent)), `${name} reset at ${String(percent)}%`).toBe(true);
+      const kept = (await zoomIn.isVisible()) && (await zoomIn.isEnabled());
+      expect(await focused(kept ? zoomIn : reset(percent)), `focus at ${String(percent)}%`).toBe(
+        true,
+      );
     }
     expect(percent).toBeGreaterThanOrEqual(190);
+    // A narrower browser reflows the zoomed window; its reset and Close button stay reachable.
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 445, height: viewport?.height ?? 900 });
+    await expect(reset(percent)).toBeVisible();
+    expect(await inside(reset(percent)), `${name} reset in a 445px browser`).toBe(true);
+    expect(await inside(close), `${name} Close in a 445px browser`).toBe(true);
     await reset(percent).click();
-    await expect(reset(100)).toBeVisible();
-    expect(await usable(100)).toBe(true);
+    // Back at 100% the narrowed window may be too small for the group; the content is unscaled.
+    await expect
+      .poll(() =>
+        frame
+          .locator(".win-content-zoom")
+          .evaluate((node) => new DOMMatrixReadOnly(getComputedStyle(node).transform).a),
+      )
+      .toBe(1);
+    if (viewport !== null) await page.setViewportSize(viewport);
   });
 }

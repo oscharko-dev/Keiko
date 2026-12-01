@@ -48,6 +48,7 @@ import {
 } from "./WindowsRegistry";
 import { WindowBodyBoundary } from "./WindowBodyBoundary";
 import { startingProjectRoot } from "./startingProjectRoot";
+import { useZoomControlFocus } from "./useZoomControlFocus";
 import type { AppWindow, ConnState, View } from "./types";
 import type { WorkspaceApi, WorkspaceLinkedGitChangeComparison } from "../hooks/useWorkspace.types";
 import selectionStyles from "../WorkspaceSelection.module.css";
@@ -77,8 +78,9 @@ const CONTENT_MIN_ZOOM = 0.5;
 const CONTENT_MAX_ZOOM = 2;
 const HEADER_CONTROL_GUTTER_PX = 210;
 const HEADER_ZOOM_MIN_WIDTH_PX = 340;
-// A zoomed header's reset and window buttons need 17px padding + 36 + 2 × 6 + 94 = 159 layout px.
-const HEADER_ZOOM_RESET_MIN_LAYOUT_PX = 160;
+// The tightest zoomed header keeps the reset and the Close button: 17px padding + 36 + 2 × 6 + 32 =
+// 97 layout px.
+const HEADER_ZOOM_RESET_MIN_LAYOUT_PX = 100;
 const AUTO_GROW_EPSILON_PX = 8;
 // .window uses border-box geometry; content zoom must fit its bordered inner frame.
 const WINDOW_FRAME_BORDER_PX = 2;
@@ -1425,6 +1427,7 @@ function WindowFrameImpl({
   const sub = bodyMode === "full" ? subText(win.type, win.cfg) : null;
   const windowTitle = localizedWindowTitle(t, win.type);
   const windowLabel = accessibleWindowLabel(windowTitle, sub, selected, t);
+  const { resetRef: zoomResetRef, noteZoomStep } = useZoomControlFocus(zoom);
   const showHeaderZoom = headerShowsZoom(bodyMode === "full", zoom, win.w, ew);
   // Issue #1580 — bound per-window layout/style recalc (item 8: `contain`) so a
   // scene-zoom relayout or an intra-window reflow does not cascade across all N
@@ -1564,11 +1567,15 @@ function WindowFrameImpl({
                   onDoubleClick={(e) => {
                     e.stopPropagation();
                   }}
-                  onClick={() => setZoom(zoom - 0.1)}
+                  onClick={(e) => {
+                    noteZoomStep(e.currentTarget);
+                    setZoom(zoom - 0.1);
+                  }}
                 >
                   <ZoomOutIcon size={13} />
                 </button>
                 <button
+                  ref={zoomResetRef}
                   type="button"
                   className="win-zpct ui-tip"
                   data-tip="Reset content zoom to 100%"
@@ -1594,7 +1601,10 @@ function WindowFrameImpl({
                   onDoubleClick={(e) => {
                     e.stopPropagation();
                   }}
-                  onClick={() => setZoom(zoom + 0.1)}
+                  onClick={(e) => {
+                    noteZoomStep(e.currentTarget);
+                    setZoom(zoom + 0.1);
+                  }}
                 >
                   <ZoomInIcon size={13} />
                 </button>

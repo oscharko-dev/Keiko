@@ -4512,11 +4512,11 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
 /* A zoomed header is laid out inside the scaled window content, so zooming in narrows it (a 380px
    window at 200% lays its header out in 189px). Its zoom controls must stay to undo the zoom, so the
    other parts give way instead: the path pill, then the title once it would get less than 40px, then
-   the icon, and only then the zoom in/out buttons, so the percentage reset always stays. The
-   queries measure the header's content box (without its 17px padding): the full group and the
-   window buttons need 86 + 2 × 6 + 94 = 192px, the icon 20px more, a 40px title 46px more; the reset
-   and the window buttons alone need 36 + 2 × 6 + 94 = 142px, which every window that shows the
-   group (340px and wider) keeps up to 200%. */
+   the icon, then the zoom in/out buttons, and last the minimize and maximize buttons, so the
+   percentage reset and the Close button always stay. The queries measure the header's content box
+   (without its 17px padding): the full group and the window buttons need 86 + 2 × 6 + 94 = 192px,
+   the icon 20px more, a 40px title 46px more; the reset and the window buttons need
+   36 + 2 × 6 + 94 = 142px, the reset and the Close button 36 + 2 × 6 + 32 = 80px. */
 @container (max-width: 439px) {
   .win-head[data-zoomed] .win-sub {
     display: none;
@@ -4534,6 +4534,12 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
 }
 @container (max-width: 191px) {
   .win-head[data-zoomed] .win-zbtn {
+    display: none;
+  }
+}
+@container (max-width: 140px) {
+  .win-head[data-zoomed] .win-traffic-minimize,
+  .win-head[data-zoomed] .win-traffic-maximize {
     display: none;
   }
 }
