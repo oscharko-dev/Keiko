@@ -45473,6 +45473,18 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "dialogFocus",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "dialogResult",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "completeness-state",
@@ -45491,7 +45503,7 @@
               "required": true
             }
           ],
-          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false

@@ -192,6 +192,55 @@ describe("Windows native dialog adapter", () => {
   });
 });
 
+describe("macOS native dialog focus (#4596)", () => {
+  // osascript is a background-only process. On current macOS its `activate()` no longer brings it
+  // to the front, so the dialog was drawn above the browser but never became the key window: its
+  // default button stayed grey and clicks in it selected nothing. Real WindowServer focus is not
+  // CI-verifiable (ADR-0118); this pins the script invariant the fix relies on, as the Windows
+  // foreground-owner pins below do.
+  it("makes the helper an accessory application and activates it before the dialog opens", () => {
+    const script = MACOS_NATIVE_FILE_DIALOG_SCRIPT;
+    const policy = script.indexOf("setActivationPolicy($.NSApplicationActivationPolicyAccessory)");
+    const activate = script.indexOf("activateIgnoringOtherApps(true)");
+    const firstDialog = Math.min(script.indexOf("chooseFolder("), script.indexOf("chooseFile("));
+    expect(script).toContain('ObjC.import("AppKit")');
+    expect(policy).toBeGreaterThan(-1);
+    expect(activate).toBeGreaterThan(policy);
+    expect(firstDialog).toBeGreaterThan(activate);
+  });
+
+  it("reports whether the dialog was focused for both a selection and a cancellation", () => {
+    expect(MACOS_NATIVE_FILE_DIALOG_SCRIPT).toContain(
+      "JSON.stringify({ cancelled: false, paths: paths, focused: wasFocused() })",
+    );
+    expect(MACOS_NATIVE_FILE_DIALOG_SCRIPT).toContain(
+      "JSON.stringify({ cancelled: true, paths: [], focused: wasFocused() })",
+    );
+  });
+
+  it("passes the reported focus through", async () => {
+    for (const focused of [true, false]) {
+      const runner = captureRunner(
+        { stdout: JSON.stringify({ cancelled: true, paths: [], focused }) },
+        [],
+      );
+      await expect(
+        createMacosNativeFileDialogAdapter(runner).open({ mode: "open-file" }),
+      ).resolves.toEqual({ cancelled: true, paths: [], focused });
+    }
+  });
+
+  it("rejects a focus value that is not a boolean", async () => {
+    const error = await adapterFailure(
+      captureRunner(
+        { stdout: JSON.stringify({ cancelled: false, paths: ["/tmp/x"], focused: "yes" }) },
+        [],
+      ),
+    );
+    expect(error.reason).toBe("failed");
+  });
+});
+
 describe("Windows native folder picker foreground owner (issue #2151)", () => {
   // The BFF's PowerShell helper is a background process, so a modal dialog it opens WITHOUT an
   // owner window lands behind the browser that triggered it (Windows foreground lock) and the

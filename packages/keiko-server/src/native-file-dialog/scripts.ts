@@ -14,9 +14,24 @@
 // macOS: executed as `/usr/bin/osascript -l JavaScript -e <script>` (JXA). `choose file` /
 // `choose folder` are StandardAdditions user-interaction primitives — they require no TCC
 // automation grant because no Apple events target another application.
+//
+// osascript is a background-only process. On current macOS (seen on 27) its `activate()` no longer
+// brings it to the front, so the dialog was drawn but never became the key window: its default button stayed
+// grey and clicks in it did not select anything. The script therefore registers the process as an
+// accessory application (no Dock icon) and activates it itself before it opens the dialog, and it
+// reports in `focused` whether it was the active application when the dialog closed.
 export const MACOS_NATIVE_FILE_DIALOG_SCRIPT = `
+function wasFocused() {
+  try {
+    return $.NSRunningApplication.currentApplication.active === true;
+  } catch (focusError) {
+    return false;
+  }
+}
+
 function run() {
   ObjC.import("Foundation");
+  ObjC.import("AppKit");
   const app = Application.currentApplication();
   app.includeStandardAdditions = true;
   const stdinData = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
@@ -37,8 +52,13 @@ function run() {
     options.ofType = config.extensions;
   }
   try {
-    // Focus hint only: osascript runs headless behind the browser, so ask macOS to bring the
-    // dialog forward. Best effort — a failed activate must never fail the selection itself.
+    // Bring the dialog forward as the key window. Best effort: a failed activation must never
+    // fail the selection itself; \`focused\` reports whether it took.
+    try {
+      const nsApp = $.NSApplication.sharedApplication;
+      nsApp.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+      nsApp.activateIgnoringOtherApps(true);
+    } catch (policyError) {}
     try {
       app.activate();
     } catch (activateError) {}
@@ -55,11 +75,11 @@ function run() {
     const paths = list.map(function (item) {
       return item.toString();
     });
-    return JSON.stringify({ cancelled: false, paths: paths });
+    return JSON.stringify({ cancelled: false, paths: paths, focused: wasFocused() });
   } catch (error) {
     // -128 is the AppleScript "User canceled" error: a normal outcome, not a failure.
     if (error && error.errorNumber === -128) {
-      return JSON.stringify({ cancelled: true, paths: [] });
+      return JSON.stringify({ cancelled: true, paths: [], focused: wasFocused() });
     }
     throw error;
   }

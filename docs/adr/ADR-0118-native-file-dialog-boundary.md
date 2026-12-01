@@ -69,7 +69,15 @@ request correlation id.
 
 macOS: `/usr/bin/osascript -l JavaScript -e <static JXA>` with the config as UTF-8 JSON on stdin.
 `choose file`/`choose folder` are StandardAdditions user-interaction primitives (no TCC automation
-grant); cancellation (AppleScript error −128) exits 0 with `cancelled: true`.
+grant); cancellation (AppleScript error −128) exits 0 with `cancelled: true`. osascript is a
+background-only process, and on current macOS its `activate()` no longer brings it forward: the
+dialog was drawn but never became the key window, so it could not be used. The script therefore
+sets the process's activation policy to accessory (no Dock icon) and activates it before the
+dialog opens (`NSApplication.setActivationPolicy` + `activateIgnoringOtherApps`, AppKit only, still
+no Apple event to another application). It reports `focused` — whether it was the active
+application when the dialog closed — and the BFF records it as `dialogFocus` on
+`native-file-dialog.selection.projected`, which is now also written for a cancelled dialog
+(`dialogResult: cancelled`).
 
 Windows: `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -STA
 -EncodedCommand <base64(utf16le(static script))>` with the config base64-wrapped on stdin (ASCII

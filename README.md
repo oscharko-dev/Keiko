@@ -131,6 +131,7 @@ Connected folders do not need Git metadata or a `package.json`. Run `npx keiko i
 ## What's new in 1.5.14
 
 - **Dialog headers are back in shape.** The New window and relationship dialogs show their icon, title, subtitle and close button in one row again, and the close button has its size, hover and focus ring. The rules were lost when the window launcher was removed in 1.5.13.
+- **The file and folder picker works again on macOS.** On current macOS the picker opened but could not be used: its "Choose" button stayed grey and clicks selected nothing. It now comes to the front ready to use, in Knowledge Pods, the Files and Editor windows and everywhere else you browse for a file or folder.
 - **Window titles stay readable.** In a narrow window the folder path gives way, not the title, so a new Files window no longer reads "F…". The zoom buttons in a window's header no longer cover the title or the window buttons when you point at them.
 
 ## What's new in 1.5.13

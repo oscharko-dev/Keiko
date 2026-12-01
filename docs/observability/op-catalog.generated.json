@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "9b5100ba650049bee2f93a2bbd889b50eca23c66ce5e55fd050a1c7bd554f215",
+    "catalogDigest": "39791c9054821ad486a9b277a38c409907c4e9614cd28f0e5cf8a99d7b773451",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -42917,6 +42917,18 @@
             "type": "integer",
             "dataClass": "count",
             "required": true
+          },
+          "dialogResult": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["picked", "cancelled"]
+          },
+          "dialogFocus": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["active", "inactive", "unknown"]
           }
         },
         "causal": "correlation",
@@ -42926,7 +42938,7 @@
         "proofIds": ["native-file-dialog.selection.projected.counts"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/native-file-dialog/route.ts:49",
-        "emitterSites": ["packages/keiko-server/src/native-file-dialog/route.ts:212"]
+        "emitterSites": ["packages/keiko-server/src/native-file-dialog/route.ts:242"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -64720,7 +64732,7 @@
         "requiredProofOperations": ["native-file-dialog.selection.projected"],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": ["native-file-dialog.selection.projected"],
-        "requiredEvidenceClasses": ["completeness-state", "count", "loss-state"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
       },
@@ -113471,6 +113483,18 @@
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
+                  "name": "dialogFocus",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "dialogResult",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "completeness-state",
@@ -113489,7 +113513,7 @@
                   "required": true
                 }
               ],
-              "evidenceClasses": ["completeness-state", "count", "loss-state"],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
@@ -128718,7 +128742,7 @@
     {
       "op": "POST /api/native-file-dialog/open",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/native-file-dialog/route.ts:280",
+      "site": "packages/keiko-server/src/native-file-dialog/route.ts:312",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

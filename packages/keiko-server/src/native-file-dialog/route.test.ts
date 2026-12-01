@@ -141,6 +141,51 @@ describe("native file dialog route", () => {
       outcome: "complete",
       selectionCount: 1,
       rejectedSelectionCount: 0,
+      dialogResult: "picked",
+      dialogFocus: "unknown",
+    });
+  });
+
+  it("records a cancelled dialog and whether the person could use it (#4596)", async () => {
+    for (const [focused, dialogFocus] of [
+      [false, "inactive"],
+      [true, "active"],
+    ] as const) {
+      const { deps, activity } = buildDeps({
+        adapter: fakeAdapter({ cancelled: true, paths: [], focused }),
+      });
+
+      const result = await handleNativeFileDialogOpen(openContext({ mode: "open-file" }), deps);
+
+      expect(result.status).toBe(200);
+      const event = activity.find((entry) => entry.op === "native-file-dialog.selection.projected");
+      if (event === undefined) throw new Error("expected a selection-projected event");
+      const persisted = expectActivityLogProof(
+        "native-file-dialog.selection.projected.counts",
+        formatActivityLogProofLine(event),
+      );
+      expect(persisted).toMatchObject({
+        correlationId: CORRELATION_ID,
+        outcome: "complete",
+        selectionCount: 0,
+        rejectedSelectionCount: 0,
+        dialogResult: "cancelled",
+        dialogFocus,
+      });
+    }
+  });
+
+  it("records the focus the macOS helper reports for a selection (#4596)", async () => {
+    const root = await tempDir("keiko-native-dir-focus-");
+    const { deps, activity } = buildDeps({
+      adapter: fakeAdapter({ cancelled: false, paths: [root], focused: true }),
+    });
+
+    await handleNativeFileDialogOpen(openContext({ mode: "open-directory" }), deps);
+
+    expect(activity[0]).toMatchObject({
+      op: "native-file-dialog.selection.projected",
+      extra: { dialogResult: "picked", dialogFocus: "active" },
     });
   });
 
@@ -416,7 +461,13 @@ describe("native file dialog route", () => {
       category: "diagnostic",
       op: "native-file-dialog.selection.projected",
       correlationId: CORRELATION_ID,
-      extra: { outcome: "partial", selectionCount: 2, rejectedSelectionCount: 1 },
+      extra: {
+        outcome: "partial",
+        selectionCount: 2,
+        rejectedSelectionCount: 1,
+        dialogResult: "picked",
+        dialogFocus: "unknown",
+      },
     });
     expect(JSON.stringify(activity)).not.toContain(a);
     expect(JSON.stringify(activity)).not.toContain(b);

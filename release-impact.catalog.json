@@ -5264,7 +5264,7 @@
       "releaseNoteCategory": "fixes",
       "releaseNotePriority": "normal",
       "userVisibleChange": "behavioral",
-      "userVisibleSummary": "Dialog headers show their icon, title, subtitle and close button in one row again, and the close button has its size, hover state and focus ring; the rules were lost with the window launcher in 1.5.13. A narrow window keeps its title readable.",
+      "userVisibleSummary": "Dialog headers show their icon, title, subtitle and close button in one row again, and the close button has its size, hover state and focus ring; the rules were lost with the window launcher in 1.5.13. A narrow window keeps its title readable. On macOS the file and folder picker can be used again.",
       "internalOnly": false,
       "observableImpact": true,
       "defaultPatchNotes": true,
@@ -5275,6 +5275,7 @@
       "oneClickEligible": true,
       "releaseNoteBullets": [
         "Dialogs: the New window and relationship dialogs lay out their icon, title, subtitle and close button in one row again, and the close button keeps its size, hover state and visible focus ring. #4595",
+        "macOS: the native file and folder picker comes to the front and can be used again; on current macOS it opened behind focus with a grey Choose button and selected nothing. #4596",
         "Windows: a narrow window keeps its title readable; the folder path next to it gives way instead, so a new Files window no longer reads \"F…\". #4596",
         "Windows: the content zoom buttons in a window header no longer cover the title or the window buttons on hover; a header too narrow for them leaves them out. #4596"
       ],

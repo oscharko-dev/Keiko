@@ -41296,6 +41296,18 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      dialogResult: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["picked", "cancelled"],
+      },
+      dialogFocus: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["active", "inactive", "unknown"],
+      },
     },
     causal: "correlation",
     lifecycle: "end",

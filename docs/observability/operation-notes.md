@@ -1572,6 +1572,16 @@ keeps the original reason and policy state in the registered failure line with `
 The note and registered line precede the optional console policy hint, so a failed console write
 cannot discard the native feedback or canonical failure evidence.
 
+## Native file dialog
+
+`native-file-dialog.selection.projected` closes every native dialog request that the person
+finished: `dialogResult` is `picked` or `cancelled`, and `outcome`, `selectionCount` and
+`rejectedSelectionCount` count the accepted and refused selections (zero for a cancellation).
+`dialogFocus` says whether the dialog was the active window when it closed: `inactive` is a dialog
+the person could see but not use (the macOS helper could not bring itself forward), `unknown` a
+platform helper that does not report it (Windows). A complaint that the picker "selects nothing"
+is read from this line first (#4596).
+
 ## Browser approval
 
 `coding-app-session.browser-approval.state` with `action: inspect` is written once per distinct

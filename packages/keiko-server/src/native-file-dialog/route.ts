@@ -62,6 +62,21 @@ const NATIVE_FILE_DIALOG_SELECTION_PROJECTED_OPERATION = defineActivityLogOperat
     },
     rejectedSelectionCount: { type: "integer", dataClass: "count", required: true },
     selectionCount: { type: "integer", dataClass: "count", required: true },
+    // How the person closed the dialog: a cancelled dialog selects nothing and is complete.
+    dialogResult: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["picked", "cancelled"],
+    },
+    // Whether the dialog was the active window when it closed: "inactive" names a dialog the
+    // person could see but not use (macOS refused to bring it forward).
+    dialogFocus: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["active", "inactive", "unknown"],
+    },
   },
   causal: "correlation",
   lifecycle: "end",
@@ -202,20 +217,37 @@ async function validateSelection(
 // indication anything was rejected — a mixed pick silently shrank with no client-observable signal
 // (a rejected path never reaches the wire, so the client cannot even infer it from a count
 // mismatch against what the user selected). `rejectedSelectionCount`/`partial` close that gap.
+type DialogFocus = "active" | "inactive" | "unknown";
+
+function dialogFocusOf(adapterResult: NativeFileDialogAdapterResult): DialogFocus {
+  if (adapterResult.focused === undefined) return "unknown";
+  return adapterResult.focused ? "active" : "inactive";
+}
+
+interface SelectionCounts {
+  readonly selectionCount: number;
+  readonly rejectedSelectionCount: number;
+}
+
+const CANCELLED_COUNTS: SelectionCounts = { selectionCount: 0, rejectedSelectionCount: 0 };
+
 function emitSelectionProjected(
   activityLog: ServerLogSink,
   correlationId: string | undefined,
-  selectionCount: number,
-  rejectedSelectionCount: number,
+  counts: SelectionCounts | "cancelled",
+  dialogFocus: DialogFocus,
 ): void {
+  const settled = counts === "cancelled" ? CANCELLED_COUNTS : counts;
   activityLog.write(
     activityLogEvent(
       NATIVE_FILE_DIALOG_SELECTION_PROJECTED_OPERATION,
       { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
       {
-        outcome: rejectedSelectionCount > 0 ? "partial" : "complete",
-        selectionCount,
-        rejectedSelectionCount,
+        outcome: settled.rejectedSelectionCount > 0 ? "partial" : "complete",
+        selectionCount: settled.selectionCount,
+        rejectedSelectionCount: settled.rejectedSelectionCount,
+        dialogResult: counts === "cancelled" ? "cancelled" : "picked",
+        dialogFocus,
       },
     ),
   );
@@ -255,8 +287,8 @@ async function projectSelections(
   emitSelectionProjected(
     deps.activityLog ?? processServerLogSink(),
     correlationId,
-    selections.length,
-    rejectedSelectionCount,
+    { selectionCount: selections.length, rejectedSelectionCount },
+    dialogFocusOf(adapterResult),
   );
   return {
     cancelled: false,
@@ -347,6 +379,12 @@ async function openAndProject(
   try {
     const adapterResult = await adapter.open(adapterRequest);
     if (adapterResult.cancelled) {
+      emitSelectionProjected(
+        deps.activityLog ?? processServerLogSink(),
+        ctx.correlationId,
+        "cancelled",
+        dialogFocusOf(adapterResult),
+      );
       return { status: 200, body: CANCELLED_RESPONSE };
     }
     return {
