@@ -441,7 +441,7 @@ export function NewWindowDialog({
           <span className="spacer" />
           <button
             type="button"
-            className="palette-x"
+            className="dlg-x"
             onClick={onClose}
             aria-label={translate("common.cancel")}
             title={translate("common.cancel")}

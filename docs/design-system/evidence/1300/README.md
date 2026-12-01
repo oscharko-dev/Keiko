@@ -649,3 +649,11 @@ each passed: equivalence harness, browser capture, editor capture and the access
 the Linux gates container (Node 26.13.1) on a copy that carries the real commit, and each passed:
 equivalence harness, browser capture, editor capture and the accessibility proof (0 serious or
 critical violations).
+
+## Dialog header styles rerun — 2026-12-01
+
+The dialog header rules lost with the retired launcher palette came back as dialog-owned `.dlg-*`
+rules in `globals.css`, which changes the pinned stylesheet digest. All four producers were rerun in
+the Linux gates container (Node 26.13.1) on a copy that carries the real commit, and each passed:
+equivalence harness, browser capture, editor capture and the accessibility proof (0 serious or
+critical violations).
