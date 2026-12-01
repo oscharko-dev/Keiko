@@ -97,7 +97,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "0530457b981aaa61da034ecef041ffac538fac37af84a520deebec5a4462bed4"
+      "sha256": "832a20a2421818c1cb4c13f231cd2829af76639c65a827f8c2515753a52fef8e"
     },
     {
       "path": "scripts/lib/css-rendered-evidence.mjs",
@@ -120,10 +120,10 @@
       "sha256": "def885e0621a21a7d998dbedce5c5994c5391a3c8a0c1d1fb4070502d1ff0d7f"
     }
   ],
-  "postCssSha256": "60cf12b8247f60c52ba9d3c6171723e34d52bb94e49a134900705e84bd525992",
+  "postCssSha256": "1557121484c7d04e47617c13cc7a03f8c8bf646638255378bf565f8d75253e50",
   "run": {
-    "generatedAt": "2026-12-01T12:10:04.707Z",
-    "repoHeadSha": "a0a95292506862983bfb1bbabda8d6c30e31809c"
+    "generatedAt": "2026-12-01T12:41:15.845Z",
+    "repoHeadSha": "5faa416e3ae6e786b10a43c093f5e67aa286afc3"
   },
   "gate": "zero serious/critical violations, zero undispositioned axe incomplete rules, and deterministic focus/name/keyboard/motion/forced-colors checks passing in every theme/contrast/motion mode",
   "coverage": "contrast (color-contrast), name/role/value (aria-*, label, button-name, link-name), keyboard semantics (tablist/grid/listbox roles), reduced-motion, forced-colors, prefers-contrast",
