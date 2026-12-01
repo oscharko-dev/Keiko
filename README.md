@@ -131,6 +131,7 @@ Connected folders do not need Git metadata or a `package.json`. Run `npx keiko i
 ## What's new in 1.5.14
 
 - **Dialog headers are back in shape.** The New window and relationship dialogs show their icon, title, subtitle and close button in one row again, and the close button has its size, hover and focus ring. The rules were lost when the window launcher was removed in 1.5.13.
+- **Window titles stay readable.** In a narrow window the folder path gives way, not the title, so a new Files window no longer reads "F…".
 
 ## What's new in 1.5.13
 

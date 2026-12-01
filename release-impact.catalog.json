@@ -5264,7 +5264,7 @@
       "releaseNoteCategory": "fixes",
       "releaseNotePriority": "normal",
       "userVisibleChange": "behavioral",
-      "userVisibleSummary": "Dialog headers show their icon, title, subtitle and close button in one row again, and the close button has its size, hover state and focus ring; the rules were lost with the window launcher in 1.5.13.",
+      "userVisibleSummary": "Dialog headers show their icon, title, subtitle and close button in one row again, and the close button has its size, hover state and focus ring; the rules were lost with the window launcher in 1.5.13. A narrow window keeps its title readable.",
       "internalOnly": false,
       "observableImpact": true,
       "defaultPatchNotes": true,
@@ -5274,7 +5274,8 @@
       "remediation": "no-action-required",
       "oneClickEligible": true,
       "releaseNoteBullets": [
-        "Dialogs: the New window and relationship dialogs lay out their icon, title, subtitle and close button in one row again, and the close button keeps its size, hover state and visible focus ring. #4595"
+        "Dialogs: the New window and relationship dialogs lay out their icon, title, subtitle and close button in one row again, and the close button keeps its size, hover state and visible focus ring. #4595",
+        "Windows: a narrow window keeps its title readable; the folder path next to it gives way instead, so a new Files window no longer reads \"F…\". #4596"
       ],
       "review": {
         "status": "reviewed",
