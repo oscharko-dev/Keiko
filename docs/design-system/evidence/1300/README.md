@@ -641,3 +641,11 @@ change of `package-lock.json`, so the version-only exception does not apply. All
 were rerun in the Linux gates container (Node 26.13.1) on a copy that carries the real commit, and
 each passed: equivalence harness, browser capture, editor capture and the accessibility proof
 (0 serious or critical violations). The proofs now record that commit as `repoHeadSha`.
+
+## cross-spawn 7.1.0 lockfile rerun — 2026-12-01
+
+`keiko-mcp` pins `cross-spawn` 7.1.0 (GHSA-ghv9-86vm-4v8m), a non-version change of
+`package-lock.json`, so the version-only exception does not apply. All four producers were rerun in
+the Linux gates container (Node 26.13.1) on a copy that carries the real commit, and each passed:
+equivalence harness, browser capture, editor capture and the accessibility proof (0 serious or
+critical violations).
