@@ -4495,6 +4495,14 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
     display: none;
   }
 }
+/* The zoom group (86px) needs a header that still leaves the title about 144px next to the icon,
+   the gaps, the window buttons and the pill's floor (14 + 5 × 6 + 94 + 72 = 210px); a narrower
+   header drops it. */
+@container (max-width: 439px) {
+  .win-head .win-zoom {
+    display: none;
+  }
+}
 .window[data-dragging="true"],
 .window[data-dragging="true"] * {
   cursor: grabbing !important;
@@ -4624,8 +4632,9 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   display: flex;
   align-items: center;
   gap: 1px;
-  flex: 0 1 86px;
-  min-width: 0;
+  /* The group keeps its full width: a shrunk group clipped its buttons at rest and painted them over
+     the title and the window buttons on hover. A header too narrow for it drops it (below). */
+  flex: none;
   overflow: hidden;
   opacity: 0.72;
   pointer-events: auto;

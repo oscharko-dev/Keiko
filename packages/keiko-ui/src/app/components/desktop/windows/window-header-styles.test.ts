@@ -3,7 +3,9 @@
  * the window buttons. The path pill started at its full width while the title shrank, so a Files
  * window at its 290px default read "F…". The pill must give way first, down to its 72px floor; only a
  * header too narrow for that floor lets it yield, and a header too narrow for the pill drops it. The
- * rendered widths are measured by tests/e2e/window-header-fit.smoke.spec.ts.
+ * content zoom group keeps its full width (a shrunk group painted its buttons over the title and the
+ * window buttons on hover) and drops out of a narrow header. The rendered widths are measured by
+ * tests/e2e/window-header-fit.smoke.spec.ts.
  */
 import postcss, { type AtRule, type Declaration, type Rule } from "postcss";
 import { dirname, resolve } from "node:path";
@@ -52,5 +54,13 @@ describe("window header styles", () => {
     const narrow = containerDeclarations(".win-head .win-sub");
     expect(narrow.get("(max-width: 203px) min-width")).toBe("max(0px, calc((100% - 132px) / 2))");
     expect(narrow.get("(max-width: 170px) display")).toBe("none");
+  });
+
+  it("keeps the zoom group whole and drops it from a header too narrow for it", () => {
+    expect(declarationsFor(".win-zoom").get("flex")).toBe("none");
+    expect(declarationsFor(".win-zoom").has("min-width")).toBe(false);
+    expect(containerDeclarations(".win-head .win-zoom").get("(max-width: 439px) display")).toBe(
+      "none",
+    );
   });
 });
