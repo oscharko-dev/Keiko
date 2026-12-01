@@ -4482,7 +4482,14 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   user-select: none;
   container-type: inline-size;
 }
-/* A header too narrow for the pill's padding drops the pill so the window buttons keep their room. */
+/* A header narrower than the icon, the gaps, the window buttons (14 + 4 × 6 + 94 = 132px) and the
+   pill's 72px floor lets the floor yield: title and pill share half each of what is left, so the
+   window buttons stay inside the frame. Too narrow for the pill's padding, the pill drops out. */
+@container (max-width: 203px) {
+  .win-head .win-sub {
+    min-width: max(0px, calc((100% - 132px) / 2));
+  }
+}
 @container (max-width: 170px) {
   .win-head .win-sub {
     display: none;
@@ -4510,11 +4517,9 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   align-items: center;
   justify-content: center;
   /* The pill gives way before the title: its shrink weight makes it reach its 72px floor while the
-     title keeps its width (with an even weight a 290px Files window read "F…"). Below that, the
-     floor is half the room left after the icon, the gaps and the window buttons (14 + 4 × 6 + 94 =
-     132px), so title and pill share it and the buttons stay inside the frame. */
+     title keeps its width (with an even weight a 290px Files window read "F…"). */
   flex: 0 100000 auto;
-  min-width: min(72px, max(0px, calc((100% - 132px) / 2)));
+  min-width: 72px;
   min-height: 24px;
   box-sizing: border-box;
   font-size: 11.5px;
