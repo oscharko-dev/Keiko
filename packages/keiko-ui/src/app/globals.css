@@ -4490,6 +4490,10 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   place-items: center;
 }
 .win-title {
+  /* The title keeps its width and the path pill gives way: a narrow window (Files opens at
+     290px) read "F…" while the path kept its room. A long title still ends in an ellipsis. */
+  flex: none;
+  max-width: 45%;
   min-width: 0;
   font-size: 13.5px;
   font-weight: var(--weight-strong);
