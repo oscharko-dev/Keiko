@@ -667,3 +667,11 @@ against `dev` was checked: every changed line is a `version` field or an interna
 input digests were updated in the four proofs; the other digests, the captures of the dialog header
 rerun, the rendered CSS digest, the measurements, the tolerances and the accessibility records are
 unchanged, and no producer was rerun.
+
+## Window header title rerun — 2026-12-01
+
+`.win-title` keeps its width (capped at 45%) and the path pill gives way in a narrow window, which
+changes the pinned stylesheet digest. All four producers were rerun in the Linux gates container
+(Node 26.13.1) on a copy that carries the real commit, and each passed: equivalence harness,
+browser capture (108 captures), editor capture and the accessibility proof (0 serious or critical
+violations).
