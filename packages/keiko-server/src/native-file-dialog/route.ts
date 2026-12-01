@@ -232,13 +232,24 @@ interface HelperEvidence {
   readonly helperActivation: "activated" | "failed" | "unknown";
 }
 
+function sampledActivity(
+  activeAtClose: boolean | undefined,
+): HelperEvidence["helperActiveAtClose"] {
+  if (activeAtClose === undefined) return "unknown";
+  return activeAtClose ? "active" : "inactive";
+}
+
+function reportedActivation(
+  activationFailed: boolean | undefined,
+): HelperEvidence["helperActivation"] {
+  if (activationFailed === undefined) return "unknown";
+  return activationFailed ? "failed" : "activated";
+}
+
 function helperEvidenceOf(adapterResult: NativeFileDialogAdapterResult): HelperEvidence {
-  const { activeAtClose, activationFailed } = adapterResult;
   return {
-    helperActiveAtClose:
-      activeAtClose === undefined ? "unknown" : activeAtClose ? "active" : "inactive",
-    helperActivation:
-      activationFailed === undefined ? "unknown" : activationFailed ? "failed" : "activated",
+    helperActiveAtClose: sampledActivity(adapterResult.activeAtClose),
+    helperActivation: reportedActivation(adapterResult.activationFailed),
   };
 }
 

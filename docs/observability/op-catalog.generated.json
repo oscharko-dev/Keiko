@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b720fa46a41d88bc87e3372967472b3b8d7dc5ea73cedec3a201a495813bf370",
+    "catalogDigest": "5fb3ac8ae2f796541ced4072f13306690cf9a277caa9fc600054eaa55e283449",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -42944,7 +42944,7 @@
         "proofIds": ["native-file-dialog.selection.projected.counts"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/native-file-dialog/route.ts:49",
-        "emitterSites": ["packages/keiko-server/src/native-file-dialog/route.ts:270"]
+        "emitterSites": ["packages/keiko-server/src/native-file-dialog/route.ts:281"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -128754,7 +128754,7 @@
     {
       "op": "POST /api/native-file-dialog/open",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/native-file-dialog/route.ts:354",
+      "site": "packages/keiko-server/src/native-file-dialog/route.ts:365",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
