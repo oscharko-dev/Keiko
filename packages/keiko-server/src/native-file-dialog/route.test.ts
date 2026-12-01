@@ -175,6 +175,28 @@ describe("native file dialog route", () => {
     }
   });
 
+  it("records a finished pick whose every selection is refused before the 422 (#4596)", async () => {
+    const { deps, activity } = buildDeps({
+      adapter: fakeAdapter({ cancelled: false, paths: ["relative/path.txt"], focused: true }),
+    });
+
+    const result = await handleNativeFileDialogOpen(openContext({ mode: "open-file" }), deps);
+
+    expect(result.status).toBe(422);
+    expect(activity).toHaveLength(1);
+    expect(activity[0]).toMatchObject({
+      op: "native-file-dialog.selection.projected",
+      correlationId: CORRELATION_ID,
+      extra: {
+        outcome: "partial",
+        selectionCount: 0,
+        rejectedSelectionCount: 1,
+        dialogResult: "picked",
+        dialogFocus: "active",
+      },
+    });
+  });
+
   it("records the focus the macOS helper reports for a selection (#4596)", async () => {
     const root = await tempDir("keiko-native-dir-focus-");
     const { deps, activity } = buildDeps({

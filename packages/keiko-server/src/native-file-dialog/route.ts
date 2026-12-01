@@ -281,15 +281,17 @@ async function projectSelections(
       rejectedSelectionCount += 1;
     }
   });
-  if (selections.length === 0) {
-    throw firstRejection ?? new SelectionRejection(INVALID_SELECTION_MESSAGE);
-  }
+  // Recorded before the all-rejected 422 below, so a dialog the person finished always leaves its
+  // result and focus on the log.
   emitSelectionProjected(
     deps.activityLog ?? processServerLogSink(),
     correlationId,
     { selectionCount: selections.length, rejectedSelectionCount },
     dialogFocusOf(adapterResult),
   );
+  if (selections.length === 0) {
+    throw firstRejection ?? new SelectionRejection(INVALID_SELECTION_MESSAGE);
+  }
   return {
     cancelled: false,
     selections,
