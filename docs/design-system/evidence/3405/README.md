@@ -1009,6 +1009,8 @@ updater assertions and harness inputs retain their existing values.
 ## Window header title — 2026-12-01
 
 `globals.css` makes the window header's path pill give way before the title (shrink weight, a
-floor that shares the room the window buttons leave, and no pill in a header too narrow for it). The three producer records were refreshed with
+72px floor that yields only in a narrow header, and no pill in a header too narrow for it), and
+keeps the content zoom group whole, dropping it from a header narrower than 440px. The three
+producer records were refreshed with
 `KEIKO_WRITE_TRACKED_EVIDENCE=1 npm run test:e2e:update-ui-1696` (9 passed); the PNG captures were
 kept as committed, and `npm run check:update-ui-evidence` passes.
