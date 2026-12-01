@@ -89,24 +89,61 @@ describe("Coding Workbench native approval styles", () => {
 });
 
 describe("Coding Workbench conversation width", () => {
-  // Owner, 2026-11-28: the Workbench conversation is as wide as the Chat window's. A fixed 760 px
-  // column left most of a wide window empty and squeezed answer tables and code into it. The stream
-  // now fills the window like `.chatw-scroll`, so widening the window gives wide content room.
-  it("lets the session stream content fill the window width", () => {
+  // #4586 (owner-approved design, 2026-11-30): one centred reading column for the stream, the
+  // status line and the composer. A fixed 760 px column (dropped 2026-11-28) squeezed answer tables
+  // and code; a column without a bound left row facts and chevrons at the far edge of a wide
+  // window. The column is 64rem, shared by the stream and the dock through one custom property.
+  it("bounds the session stream content to the shared reading column", () => {
+    expect(cssBlock("\n.session")).toContain("--workbench-column: 64rem;");
     const block = cssBlock(".sessionStream > *");
 
-    expect(block).toContain("width: 100%;");
-    expect(block).not.toMatch(/760px|min\(/u);
+    expect(block).toContain("width: min(100%, var(--workbench-column, 64rem));");
+    expect(block).not.toMatch(/760px/u);
   });
 
-  // The composer stands under the conversation as Chat's does (`.chatw-foot .composer` has no max
-  // width): a centred 760 px composer under a full-width feed was misaligned on a wide window.
-  it("aligns the composer and its context line with the full-width stream", () => {
+  // The composer stands under the conversation in the same column: a 760 px composer under a wider
+  // feed was misaligned.
+  it("aligns the composer and its context line with the stream's column", () => {
     const dock = cssBlock(".composerDock");
     const context = cssBlock(".composerContext");
 
-    expect(dock).toContain("width: calc(100% - 2 * var(--space-5));");
+    expect(dock).toContain(
+      "width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 64rem));",
+    );
     expect(context).toContain("width: 100%;");
     expect(`${dock}${context}`).not.toMatch(/760px/u);
+    // The shared composer's global 760 px cap is lifted by its own compact form, as in Chat's foot.
+    const sections = readFileSync(join(import.meta.dirname, "CodingWorkbenchSections.tsx"), "utf8");
+    expect(sections).toContain('className="composer composer-compact"');
+    const globals = readFileSync(join(import.meta.dirname, "../../../../globals.css"), "utf8");
+    // One composer for Chat and the Workbench (owner, 2026-11-30): the Workbench's form lifts the cap
+    // with exactly the declarations Chat's foot uses, so the two never differ in width or margin.
+    const declarations = (selector: string): string => {
+      const start = globals.indexOf(`${selector} {`);
+      expect(start, `missing global rule ${selector}`).toBeGreaterThanOrEqual(0);
+      return globals.slice(globals.indexOf("{", start) + 1, globals.indexOf("}", start)).trim();
+    };
+    expect(declarations(".composer-compact")).toBe(declarations(".chatw-foot .composer"));
+    expect(declarations(".composer-compact")).toMatch(/max-width: none;\s+margin: 0;/u);
+  });
+});
+
+// Owner, 2026-11-30: the Workbench's icons come from the design system (Icons.tsx), never a mark
+// drawn in CSS or a typed glyph. Every disclosure turns the one shared chevron.
+describe("Coding Workbench disclosure marks", () => {
+  it("draws no disclosure chevron or glyph of its own", () => {
+    expect(css).not.toMatch(/content:\s*"[⌄⌃▸▾›]"/u);
+    expect(css).not.toMatch(/Summary::after\s*\{[^}]*rotate\(45deg\)/u);
+    expect(css).not.toMatch(/\.toolIcon::before/u);
+    expect(cssBlock("summary:has(> .cmpDisclosureChevron)")).toContain("list-style: none;");
+  });
+
+  it("renders the design system's chevron in the shared disclosure mark", () => {
+    const source = readFileSync(
+      join(import.meta.dirname, "CodingWorkbenchDisclosureChevron.tsx"),
+      "utf8",
+    );
+    expect(source).toContain("= Icons.chevron;");
+    expect(source).toContain("<Chevron size={14} />");
   });
 });

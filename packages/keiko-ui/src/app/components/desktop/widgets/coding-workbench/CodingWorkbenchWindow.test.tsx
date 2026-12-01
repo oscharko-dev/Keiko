@@ -129,22 +129,6 @@ vi.mock("../../hooks/useChatSession", async (importOriginal) => ({
   useGatewayModelCatalogSettled: (): boolean => catalogRefreshMock.settled,
 }));
 // The central MCP read is not part of what this file proves; a stable empty list keeps it hermetic.
-// A windowed timeline list scrolls by itself inside the stream; this probe lets a test report one
-// whose reader scrolled up, around the real Timeline.
-const listFollowProbe = vi.hoisted(() => ({ active: false, resume: vi.fn() }));
-vi.mock("./CodingWorkbenchSections", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./CodingWorkbenchSections")>();
-  const react = await import("react");
-  const { ListFollowContext } = await import("./CodingWorkbenchJumpToLatest");
-  const Timeline = (props: React.ComponentProps<typeof original.Timeline>): React.ReactNode => {
-    const report = react.useContext(ListFollowContext);
-    react.useEffect(() => {
-      if (listFollowProbe.active) report?.({ paused: true, resume: listFollowProbe.resume });
-    }, [report]);
-    return react.createElement(original.Timeline, props);
-  };
-  return { ...original, Timeline };
-});
 vi.mock("../../useMcpServerChoices", () => {
   const choices = { servers: [], loading: false, failed: false, reload: (): void => undefined };
   return { useMcpServerChoices: (): typeof choices => choices };
@@ -1075,7 +1059,7 @@ describe("CodingWorkbenchWindow", () => {
         expect(inTimeline("A1") + inTranscript("A1")).toBe(1);
         // What the bound cut is shown nowhere, and the page says so on the message and the activity.
         expect(endShown(shownText(), "P1")).toBe(false);
-        expect(screen.getAllByText(/Output truncated/u)).toHaveLength(1);
+        expect(screen.getAllByText(/Text shortened/u)).toHaveLength(1);
         expect(screen.getByText("Activity truncated.")).toBeInTheDocument();
       });
 
@@ -1091,7 +1075,7 @@ describe("CodingWorkbenchWindow", () => {
 
         expect(inTimeline("A1") + inTranscript("A1")).toBe(1);
         expect(endShown(timelineText(), "A1")).toBe(true);
-        expect(screen.queryByText(/Output truncated/u)).not.toBeInTheDocument();
+        expect(screen.queryByText(/Text shortened/u)).not.toBeInTheDocument();
         expect(screen.queryByText("Activity truncated.")).not.toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Copy answer as Markdown" })).toBeInTheDocument();
       });
@@ -2951,6 +2935,47 @@ describe("CodingWorkbenchWindow", () => {
     expect(liveActions.decideApproval).toHaveBeenNthCalledWith(2, "denied");
   });
 
+  // #4586: a long timeline has no scroller of its own any more; the one stream brings a newly raised
+  // question into view even when the reader had scrolled up into the history.
+  it("brings a newly raised question into view even when the reader had scrolled up", () => {
+    activityHookMock.mockReturnValue({
+      status: "live",
+      feed: activityFeed(),
+      errorCode: null,
+      retry: vi.fn(),
+    } satisfies UseCodingWorkbenchSafeActivityResult);
+    const running = liveState({
+      run: { status: "ready", error: null, value: snapshot({ state: "running", runId: "run-1" }) },
+    });
+    runtimeHookMock.mockReturnValue({ state: running, actions: actions() });
+    const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    const log = screen.getByRole("log");
+    const scrollTop = pinLogGeometry(log);
+    scrollTop.value = 100;
+    fireEvent.scroll(log);
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
+
+    questionsHookMock.mockReturnValue({
+      ...EMPTY_QUESTIONS,
+      status: "ready",
+      questions: [
+        {
+          id: "question-1",
+          questions: [
+            {
+              header: "Continue",
+              question: "Continue?",
+              options: [{ label: "Proceed", description: "Continue the run" }],
+            },
+          ],
+        },
+      ],
+    } satisfies UseCodingWorkbenchQuestionsResult);
+    view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+
+    expect(scrollTop.value).toBe(1720);
+  });
+
   // Seen in the 1.5.9 release walk (#4491): the approval card sits above the live timeline, so
   // "Review now" scrolls the stream up to it and following stops. After Approve the run went on below
   // and finished while the stream stayed on the first message behind "7 new steps".
@@ -2972,27 +2997,6 @@ describe("CodingWorkbenchWindow", () => {
 
     expect(liveActions.decideApproval).toHaveBeenCalledWith("approved");
     expect(scrollTop.value).toBe(1720);
-  });
-
-  it("resumes a windowed timeline list the reader scrolled up in once an approval is decided", async () => {
-    const user = userEvent.setup();
-    approvalReviewHookMock.mockReturnValue({
-      status: "ready",
-      review: draftDeliveryReview("push"),
-      retry: vi.fn(),
-    });
-    listFollowProbe.active = true;
-    listFollowProbe.resume.mockClear();
-    try {
-      renderWorkbench(deliveryApprovalState("push"));
-      expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
-
-      await user.click(screen.getByRole("button", { name: "Approve once" }));
-
-      expect(listFollowProbe.resume).toHaveBeenCalledTimes(1);
-    } finally {
-      listFollowProbe.active = false;
-    }
   });
 
   // Seen in the 1.5.9 release walk (#4491): a Full access run created its own task branch, but the
@@ -3956,6 +3960,16 @@ describe("CodingWorkbenchWindow", () => {
     const list = within(changes).getByRole("list");
     expect(scope.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(await axe(document.body)).toHaveNoViolations();
+  });
+
+  it("#4586: puts the pending decision below the conversation it holds back", () => {
+    renderWorkbench(editApprovalState());
+
+    const decision = screen.getByRole("region", { name: "File edit" });
+    const conversation = screen.getByRole("region", { name: "Activity" });
+    expect(conversation.compareDocumentPosition(decision) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
   });
 
   it("U-28: shows no scope line when the request is the listed files themselves", () => {
@@ -5164,7 +5178,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(timeline.querySelector('[title="workspace.read"]')).not.toBeNull();
     expect(timeline).toHaveTextContent("Succeeded");
     expect(timeline).toHaveTextContent("Current plan");
-    expect(timeline).toHaveTextContent("Output truncated");
+    expect(timeline).toHaveTextContent("Text shortened");
     expect(document.querySelector("img")).toBeNull();
     const questions = screen.getByRole("region", { name: "Runtime questions" });
     expect(questions.closest('ol[aria-label="Coding run event timeline"]')).toBe(timeline);

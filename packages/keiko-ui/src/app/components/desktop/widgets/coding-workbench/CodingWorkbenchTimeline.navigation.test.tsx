@@ -10,13 +10,7 @@ import type {
 import { I18nProvider, I18N_STORAGE_KEY, loadLocaleMessages } from "@/lib/i18n";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
-import {
-  JumpToLatest,
-  ListFollowContext,
-  feedRowKeys,
-  useJoinedFollow,
-  type ListFollow,
-} from "./CodingWorkbenchJumpToLatest";
+import { JumpToLatest, feedRowKeys } from "./CodingWorkbenchJumpToLatest";
 import { Timeline } from "./CodingWorkbenchTimeline";
 import { failedCommandCount } from "./CodingWorkbenchToolDetail";
 
@@ -218,6 +212,16 @@ describe("the wait for the model's first step", () => {
     expect(screen.queryByText(/first step|slow to answer/u)).toBeNull();
   });
 
+  it("#4586: follows the request it answers, never above it", () => {
+    render(<TimelineOf feed={feedOf([], [userMessage("msg-1")])} active />);
+    const wait = screen.getByRole("status");
+    const request = document.querySelector<HTMLElement>('[data-timeline-kind="message"]');
+    expect(request).not.toBeNull();
+    expect((request?.compareDocumentPosition(wait) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
   it("is not shown for a run that no longer generates", () => {
     render(<TimelineOf feed={feedOf([], [userMessage("msg-1")])} />);
     expect(screen.queryByText("Waiting for the model's first step…")).toBeNull();
@@ -290,66 +294,6 @@ describe("the way back to the newest step", () => {
     // The oldest row leaves as a new one arrives: the row count stays 5.
     rerender(<Jump paused rowKeys={[...rows(6)].slice(1)} onJump={vi.fn()} />);
     expect(screen.getByRole("button")).toHaveTextContent("1 new step · Jump to latest");
-  });
-});
-
-describe("the way back to the newest step of a long, windowed timeline", () => {
-  it("shows while either the stream or the list stopped following, and resumes both", () => {
-    const resumeStream = vi.fn();
-    const resumeList = vi.fn();
-    const { result, rerender } = renderHook(
-      ({ streamPaused }: { readonly streamPaused: boolean }) =>
-        useJoinedFollow(streamPaused, resumeStream),
-      { initialProps: { streamPaused: false } },
-    );
-    expect(result.current.paused).toBe(false);
-    act(() => {
-      result.current.reportList({ paused: true, resume: resumeList });
-    });
-    // The reader scrolled up inside the list while the stream itself stayed at its end.
-    expect(result.current.paused).toBe(true);
-    act(() => {
-      result.current.jump();
-    });
-    expect(resumeStream).toHaveBeenCalledOnce();
-    expect(resumeList).toHaveBeenCalledOnce();
-    act(() => {
-      result.current.reportList({ paused: false, resume: resumeList });
-    });
-    expect(result.current.paused).toBe(false);
-    rerender({ streamPaused: true });
-    expect(result.current.paused).toBe(true);
-  });
-
-  it("hears when a windowed timeline stops following, resumes it, and hears it leave", () => {
-    const reports: ListFollow[] = [];
-    const report = (follow: ListFollow): void => {
-      reports.push(follow);
-    };
-    const many = Array.from({ length: 70 }, (_, index) =>
-      tool(`call-${String(index)}`, "shell", "failed", {
-        exitCode: 1,
-        failureOrigin: "command-failed",
-      }),
-    );
-    const { unmount } = render(
-      <ListFollowContext.Provider value={report}>
-        <TimelineOf feed={feedOf(many)} active />
-      </ListFollowContext.Provider>,
-    );
-    expect(reports.at(-1)?.paused).toBe(false);
-    const list = document.querySelector<HTMLElement>("[data-timeline-rows]");
-    if (list === null) throw new TypeError("expected the windowed list");
-    list.scrollTo = vi.fn();
-    // Home inside the list leaves its newest row; the stream itself never moved.
-    fireEvent.keyDown(list, { key: "Home" });
-    expect(reports.at(-1)?.paused).toBe(true);
-    act(() => {
-      reports.at(-1)?.resume();
-    });
-    expect(reports.at(-1)?.paused).toBe(false);
-    unmount();
-    expect(reports.at(-1)?.paused).toBe(false);
   });
 });
 

@@ -15,6 +15,7 @@ function renderRail(openTools: ReadonlySet<string> = new Set()): void {
       openTools={openTools}
       onTool={vi.fn()}
       onNewChat={vi.fn()}
+      onOpenFiles={vi.fn()}
       theme="dark"
       onToggleTheme={vi.fn()}
     />,
@@ -28,6 +29,7 @@ describe("LeftRail — workspace tool buttons", () => {
         openTools={new Set()}
         onTool={vi.fn()}
         onNewChat={vi.fn()}
+        onOpenFiles={vi.fn()}
         theme="dark"
         onToggleTheme={vi.fn()}
       />,
@@ -35,14 +37,16 @@ describe("LeftRail — workspace tool buttons", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  it("preserves keyboard activation of new-chat and chat-history actions", async () => {
+  it("preserves keyboard activation of new-chat, files and chat-history actions", async () => {
     const onNewChat = vi.fn();
+    const onOpenFiles = vi.fn();
     const onTool = vi.fn();
     render(
       <LeftRail
         openTools={new Set()}
         onTool={onTool}
         onNewChat={onNewChat}
+        onOpenFiles={onOpenFiles}
         theme="dark"
         onToggleTheme={vi.fn()}
       />,
@@ -52,9 +56,26 @@ describe("LeftRail — workspace tool buttons", () => {
     await user.keyboard("{Enter}");
     expect(onNewChat).toHaveBeenCalledOnce();
     await user.tab();
+    expect(screen.getByRole("button", { name: "Files" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onOpenFiles).toHaveBeenCalledOnce();
+    expect(onTool).not.toHaveBeenCalled();
+    await user.tab();
     expect(screen.getByRole("button", { name: "Chat History" })).toHaveFocus();
     await user.keyboard(" ");
     expect(onTool).toHaveBeenCalledWith("chatHistory");
+  });
+
+  it("puts Files right under New chat and sets the histories apart below them", () => {
+    renderRail();
+    const newChat = screen.getByRole("button", { name: "New chat" });
+    const files = screen.getByRole("button", { name: "Files" });
+    expect(newChat.nextElementSibling).toBe(files);
+    expect(files).toHaveClass("rail-new");
+    expect(files.nextElementSibling).toHaveClass("rail-div", "rail-div-launch");
+    expect(files.nextElementSibling?.nextElementSibling).toContainElement(
+      screen.getByRole("button", { name: "Chat History" }),
+    );
   });
 
   it("keeps redundant diagnostic windows out of the normal navigation", () => {
@@ -166,6 +187,7 @@ describe("LeftRail — workspace tool buttons", () => {
         openTools={new Set()}
         onTool={onTool}
         onNewChat={vi.fn()}
+        onOpenFiles={vi.fn()}
         theme="dark"
         onToggleTheme={vi.fn()}
       />,
@@ -264,6 +286,7 @@ describe("LeftRail — theme-toggle aria-pressed (SH-01)", () => {
         openTools={new Set()}
         onTool={vi.fn()}
         onNewChat={vi.fn()}
+        onOpenFiles={vi.fn()}
         theme="light"
         onToggleTheme={vi.fn()}
       />,
@@ -281,6 +304,7 @@ describe("LeftRail — theme-toggle aria-pressed (SH-01)", () => {
         openTools={new Set()}
         onTool={vi.fn()}
         onNewChat={vi.fn()}
+        onOpenFiles={vi.fn()}
         theme="dark"
         onToggleTheme={vi.fn()}
       />,

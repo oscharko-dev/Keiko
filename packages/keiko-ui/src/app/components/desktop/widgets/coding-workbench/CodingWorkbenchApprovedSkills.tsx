@@ -13,6 +13,7 @@ import {
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
+import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 
@@ -70,6 +71,7 @@ export function ApprovedSkillsDisclosure({
     <details className={styles["cmp-skills-disclosure"]}>
       <summary className={styles["cmp-skills-summary"]} id={SKILLS_LABEL_ID}>
         {t("codingWorkbench.skills.summary", { count: skills.skills.length })}
+        <DisclosureChevron />
       </summary>
       <ul className={styles["cmp-skills-list"]} aria-labelledby={SKILLS_LABEL_ID}>
         {skills.skills.map((skill) => (

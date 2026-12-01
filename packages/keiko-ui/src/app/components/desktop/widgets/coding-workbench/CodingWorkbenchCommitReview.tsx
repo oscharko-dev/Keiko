@@ -12,6 +12,7 @@ import { validateCodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-cont
 import type { UseCodingWorkbenchApprovalReviewResult } from "@/lib/useCodingWorkbenchApprovalReview";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
+import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 type CommitReview = NonNullable<CodingWorkbenchRuntimePendingApprovalReview["verifiedCommit"]>;
@@ -156,6 +157,7 @@ export function CodingWorkbenchCommitBinding({
     <details className={styles.approvalResearch}>
       <summary className={styles["cmp-approval-commit-summary"]}>
         {t("codingWorkbench.approval.commit.binding")}
+        <DisclosureChevron />
       </summary>
       <dl className={styles.approvalFacts}>
         {commitBindingFacts(result, t).map(({ id, label, value }) => (

@@ -201,7 +201,7 @@ test("starts without replaying an unowned former chat window @smoke", async ({ p
     );
   });
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "New window", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start a new chat", exact: true })).toBeVisible();
   await expect(page.locator('[data-window-id="former-chat-window"]')).toHaveCount(0);
   await expect(page.getByText("Chat not found", { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("keiko.workspace.v4"))).toContain(

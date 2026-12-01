@@ -132,6 +132,7 @@
   "coding-app-session.rotated": "tools-workflows",
   "coding-app-session.rotation.state": "tools-workflows",
   "coding-app-session.signed-out": "tools-workflows",
+  "coding-app-session.tool-detail.read": "tools-workflows",
   "coding-context.github-authorization.changed": "tools-workflows",
   "coding-context.github-authorization.evaluated": "tools-workflows",
   "coding-context.github-remote.evaluated": "tools-workflows",

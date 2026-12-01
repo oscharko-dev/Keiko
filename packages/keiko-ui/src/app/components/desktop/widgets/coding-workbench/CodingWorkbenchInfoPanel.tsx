@@ -23,6 +23,7 @@ import {
 } from "@/lib/coding-workbench-interaction";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { useCodingWorkbenchVersionFacts } from "./useCodingWorkbenchVersionFacts";
+import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const InfoIcon = Icons.info;
@@ -354,6 +355,7 @@ function InformationDetails(props: InfoPanelProps): ReactNode {
         onClick={(event) => reportCodingWorkbenchSummaryActivated("information", event)}
       >
         {t("codingWorkbench.info.details")}
+        <DisclosureChevron />
       </summary>
       <InformationFacts facts={[...props.facts.filter((fact) => !fact.primary), ...versions]} />
       <p className={styles.helpText}>{t("codingWorkbench.controls.help")}</p>

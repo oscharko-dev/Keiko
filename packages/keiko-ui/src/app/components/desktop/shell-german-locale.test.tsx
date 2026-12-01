@@ -17,7 +17,7 @@ import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages, translate } from "@
 import type { I18nTranslate } from "@/lib/i18n";
 import type { WorkspaceUndoStackApi } from "@oscharko-dev/keiko-contracts";
 import { buildAppShellCommands } from "./AppShell";
-import { Palette } from "./modals/Palette";
+import { LeftRail } from "./LeftRail";
 import { NewWindowDialog } from "./modals/NewWindowDialog";
 import { Workspace } from "./Workspace";
 import { WIN_TYPES } from "./windows/WindowsRegistry";
@@ -68,30 +68,26 @@ afterEach(() => {
   document.documentElement.removeAttribute("data-locale");
 });
 
-describe("window launcher (Palette) under the German locale", () => {
-  it("translates its own chrome and every window card it lists", async () => {
+describe("left rail launch buttons under the German locale", () => {
+  it("names New chat and Files in German", async () => {
     await loadLocaleMessages("de");
     germanShell(
-      <Palette
-        types={WIN_TYPES}
-        order={["chat", "files", "editor"]}
-        onAdd={vi.fn()}
-        onClose={vi.fn()}
+      <LeftRail
+        openTools={new Set<string>()}
+        onTool={vi.fn()}
+        onNewChat={vi.fn()}
+        onOpenFiles={vi.fn()}
+        theme="dark"
+        onToggleTheme={vi.fn()}
       />,
     );
 
-    await waitFor(() => {
-      expect(screen.getByText(deTranslate("workspace.newWindow"))).toBeInTheDocument();
-    });
-    expect(screen.getByText(deTranslate("palette.description"))).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: deTranslate("common.close") })).toBeInTheDocument();
-    // The card names and descriptions come from the registry, which is where the English literals
-    // used to live: "Files"/"Browse a folder" instead of "Dateien"/"Ordner durchsuchen".
-    expect(screen.getByText(deTranslate("window.type.files.title"))).toBeInTheDocument();
-    expect(screen.getByText(deTranslate("window.type.files.desc"))).toBeInTheDocument();
-    expect(screen.getByText(deTranslate("window.type.editor.desc"))).toBeInTheDocument();
-    expect(screen.queryByText("New window")).not.toBeInTheDocument();
-    expect(screen.queryByText("Browse a folder")).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: deTranslate("rail.files") }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: deTranslate("rail.newChat") })).toBeInTheDocument();
+    expect(deTranslate("rail.files")).toBe("Dateien");
+    expect(screen.queryByRole("button", { name: "Files" })).not.toBeInTheDocument();
   });
 });
 
@@ -225,13 +221,13 @@ describe("Workspace clipboard status pill under the German locale", () => {
       linkedConnectorCapsuleSetIds: vi.fn(() => []),
       linkedFigmaSnapshotRunIds: vi.fn(() => []),
       linkedFilesContext: vi.fn(() => null),
-      zoomTo: vi.fn(),
-      fitView: vi.fn(),
-      resetView: vi.fn(),
       panBy: vi.fn(),
       rect: vi.fn(() => null),
       toggleLayoutLock: vi.fn(),
       currentView: vi.fn(() => ({ x: 0, y: 0, zoom: 1 })),
+      zoomTo: vi.fn(),
+      fitView: vi.fn(),
+      resetView: vi.fn(),
       ...patch,
     };
   }
@@ -263,7 +259,7 @@ describe("Workspace clipboard status pill under the German locale", () => {
           clipboardApi({ copySelectedWindows, cutSelectedWindows, pasteCopiedWindows }),
         )}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = await screen.findByRole("main", { name: deTranslate("workspace.surface") });
@@ -300,7 +296,7 @@ describe("Workspace clipboard status pill under the German locale", () => {
       <Workspace
         ws={clipboardWorkspace(clipboardApi({ copySelectedWindows }))}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = await screen.findByRole("main", { name: deTranslate("workspace.surface") });

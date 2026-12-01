@@ -5150,6 +5150,75 @@
         "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4581#7261086607",
         "rationale": "On 2026-11-29 the repository owner ordered pull request #4581 merged into dev once CI is green on its exact head, every review conversation is resolved and SonarCloud reports zero issues, and Keiko 1.5.12 released from it by the next morning, followed by a Windows smoke test and a macOS functional test of the released build. The protected dev checks, resolved reviews and the exact-commit release workflow govern publication."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-11-30-keiko-1.5.13-coding-workbench-redesign-workspace-layout",
+      "packageVersion": "1.5.13",
+      "releaseTag": "v1.5.13",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12"
+      ],
+      "releaseNoteCategory": "new-additions",
+      "releaseNotePriority": "high",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "The Coding Workbench is redesigned for developers: every shell command stands verbatim with its exit code and output for the whole run, every other tool call opens to its arguments and result, shed detail is read back per call, and a long timeline stays still; the workspace canvas fills its frame, with the zoom in the header and Files in the left rail.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": [],
+      "stateImpact": [],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "Coding Workbench: every shell command stands verbatim with its exit code, line count, duration and output in one console panel for the whole run, and a failing command opens by itself. #4586",
+        "Coding Workbench: every other tool call opens to its arguments, its result (a file change's diff) and its error, under the credential floor; none of it enters the Activity Log, Coding History or evidence. #4586",
+        "Coding Workbench: a command, output, error or task prompt that the live feed shed under load is read back per call through an authenticated app-session route instead of being lost. #4586",
+        "Coding Workbench: thinking is one quiet line, the run status and the only working indicator sit at the composer, the composer is the one Chat uses, the undo and changed files form one card, and an approval or review card appears directly above the composer. #4586",
+        "Coding Workbench: a long timeline no longer twitches while you read it, and the stream keeps its end when the window shrinks. #4586",
+        "Workspace: the canvas fills its frame; the workspace zoom sits in the header, Files opens from the left rail directly under New chat, and the New window button, its launcher and the zoom strip under the canvas are gone. #4586"
+      ],
+      "review": {
+        "status": "reviewed",
+        "reviewer": "release-owner",
+        "reviewedAt": "2026-11-30",
+        "humanApproved": true,
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4586#7284514777",
+        "rationale": "On 2026-11-30 the repository owner ordered Keiko 1.5.13 released with the Coding Workbench redesign and the workspace layout decision of issue #4586, its pull request merged into dev once the required checks pass on its exact head, every review conversation is resolved and SonarCloud reports zero issues. The protected dev checks, resolved reviews and the exact-commit release workflow govern publication."
+      }
     }
   ]
 }

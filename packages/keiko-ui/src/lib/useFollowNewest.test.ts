@@ -400,6 +400,43 @@ describe("useFollowNewest", () => {
     expect(element.scrollTop).toBe(1_300);
   });
 
+  it("#4586: keeps a following region at its end when its own box shrinks", () => {
+    const resized = stubResizeObserver();
+    try {
+      const { element, resize } = resizableRegion(400);
+      const { result } = renderBound(element);
+      expect(element.scrollTop).toBe(600);
+      resize(250);
+      act(() => {
+        resized.fire();
+      });
+      expect(element.scrollTop).toBe(750);
+      expect(result.current.paused).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("#4586: leaves a paused region where the reader left it when its box shrinks", () => {
+    const resized = stubResizeObserver();
+    try {
+      const { element, resize } = resizableRegion(400);
+      const { result } = renderBound(element);
+      element.scrollTop = 100;
+      act(() => {
+        result.current.onScroll();
+      });
+      resize(250);
+      act(() => {
+        resized.fire();
+      });
+      expect(element.scrollTop).toBe(100);
+      expect(result.current.paused).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("binds a region where no MutationObserver exists", () => {
     vi.stubGlobal("MutationObserver", undefined);
     try {
@@ -413,6 +450,55 @@ describe("useFollowNewest", () => {
     }
   });
 });
+
+// A region of fixed content whose own height a test changes, as a resized window does.
+function resizableRegion(clientHeight: number): {
+  readonly element: HTMLDivElement;
+  readonly resize: (height: number) => void;
+} {
+  const element = document.createElement("div");
+  const scrollHeight = 1_000;
+  let height = clientHeight;
+  let scrollTop = 0;
+  Object.defineProperty(element, "scrollHeight", { get: () => scrollHeight });
+  Object.defineProperty(element, "clientHeight", { get: () => height });
+  Object.defineProperty(element, "scrollTop", {
+    get: () => scrollTop,
+    set: (next: number) => {
+      scrollTop = Math.max(0, Math.min(next, scrollHeight - height));
+    },
+  });
+  return {
+    element,
+    resize: (next: number): void => {
+      height = next;
+    },
+  };
+}
+
+// One ResizeObserver whose callback a test fires; jsdom has none of its own.
+function stubResizeObserver(): { readonly fire: () => void } {
+  const callbacks: (() => void)[] = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        callbacks.push(callback);
+      }
+      observe(): void {
+        // The test fires the callback itself.
+      }
+      disconnect(): void {
+        callbacks.length = 0;
+      }
+    },
+  );
+  return {
+    fire: (): void => {
+      for (const callback of callbacks) callback();
+    },
+  };
+}
 
 // The hook with its region bound as a component binds it, so its observer and listeners run.
 function renderBound(

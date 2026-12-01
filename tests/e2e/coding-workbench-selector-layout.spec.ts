@@ -109,7 +109,11 @@ for (const mode of MODES) {
     await expect(details).toHaveAttribute("open", "");
     await expect(log).toBeInViewport({ ratio: 1 });
     expect((await log.boundingBox())?.height).toBeGreaterThanOrEqual(48);
-    await page.keyboard.press("Tab");
+    // #4586: the readiness control sits in the run status line under the stream, so the stream is
+    // no longer the next tab stop after it. The stream stays a tab stop of its own; focus it and
+    // prove the keyboard scrolling of the bounded pane with readiness expanded.
+    await expect(log).toHaveAttribute("tabindex", "0");
+    await log.focus();
     await expect(log).toBeFocused();
     // Native focus can scroll nested panes; observe their visibility before navigation.
     await expect(log).toBeInViewport({ ratio: 1 });

@@ -1683,6 +1683,10 @@ it("preserves only the original native execute parent in the captured inactive p
       tool: "execute",
       state: "running",
       occurredAt: "1970-01-01T00:00:00.002Z",
+      // The program's arguments are its row's input (owner decision 2026-11-30).
+      presentation: {
+        input: { text: '{\n  "questions": [\n    "PRIVATE_ARGUMENT"\n  ]\n}', truncated: false },
+      },
     },
   ]);
   expect(() =>
@@ -2172,19 +2176,21 @@ describe("OpenCode 2.1.4 message type coverage (#3897)", () => {
     ]);
     expect(signals).toContainEqual(expect.objectContaining({ kind: "text", text: "Answer" }));
     expect(events.at(-1)?.kind).toBe("terminal-failure");
-    // The failed call carries the message its tool handed the model, as its row's text; the error's
-    // type, status, provider body, the call's metadata and a non-shell tool's output never leave.
+    // The failed call carries the message its tool handed the model and every call its arguments
+    // and result, as its row's texts (owner decision 2026-11-30); the error's type, status, provider
+    // body and the call's metadata never leave.
     const failed = signals.find((signal) => signal?.kind === "tool" && signal.state === "failed");
     expect(failed).toMatchObject({
       presentation: {
         failureOrigin: "tool-error",
         errorText: { text: "PRIVATE_PROVIDER_MESSAGE", truncated: false },
+        input: { text: '{\n  "filePath": "a"\n}', truncated: false },
+        output: { head: "PRIVATE_OUTPUT" },
       },
     });
-    const serialized = JSON.stringify({ events, signals }).replace(
-      '"errorText":{"text":"PRIVATE_PROVIDER_MESSAGE","truncated":false}',
-      "",
-    );
+    const serialized = JSON.stringify({ events, signals })
+      .replace('"errorText":{"text":"PRIVATE_PROVIDER_MESSAGE","truncated":false}', "")
+      .replaceAll('"head":"PRIVATE_OUTPUT"', "");
     expect(serialized).not.toContain("PRIVATE");
     expect(serialized).not.toContain("ProviderError");
   });
@@ -2364,9 +2370,17 @@ describe("OpenCode 2.1.4 Code Mode execute outcome (#3897)", () => {
       tool: "execute",
       state: "failed",
       occurredAt: "1970-01-01T00:00:00.005Z",
-      presentation: { failureOrigin: "tool-error", durationMs: 1 },
+      presentation: {
+        failureOrigin: "tool-error",
+        durationMs: 1,
+        input: { text: `{\n  "code": "throw new Error(\\"${THROWN}\\");"\n}`, truncated: false },
+        output: { head: THROWN, tail: "", lineCount: 1, hiddenLineCount: 0, truncated: false },
+      },
     });
-    expect(JSON.stringify({ events, signals })).not.toContain("PRIVATE_");
+    // The program and what it threw are the row's texts (owner decision 2026-11-30); the error flag
+    // and every other metadata field stay out.
+    const rest = JSON.stringify({ events, signals }).replaceAll(THROWN, "");
+    expect(rest).not.toContain("PRIVATE_");
   });
 
   it("names an automation program a schedule change from the calls the runtime reports", () => {
@@ -2391,7 +2405,10 @@ describe("OpenCode 2.1.4 Code Mode execute outcome (#3897)", () => {
         presentation: expect.objectContaining({ programKind: "schedule" }) as unknown,
       }),
     );
-    expect(JSON.stringify({ events, signals })).not.toContain("PRIVATE_");
+    // The nested calls' own arguments in the runtime's metadata never leave; the program's result
+    // is the row's text.
+    const rest = JSON.stringify({ events, signals }).replaceAll(THROWN, "");
+    expect(rest).not.toContain("PRIVATE_");
   });
 
   it("projects a nested tools.opencode.* call that failed inside the program as a failed execute", () => {
@@ -4021,11 +4038,21 @@ describe("a native edit the runtime refused because the file is not UTF-8", () =
       expect.objectContaining({
         callId: "call_edit",
         state: "failed",
-        presentation: { failureOrigin: "tool-error", refusalReason: "FILE_NOT_UTF8" },
+        // The edit's arguments are the row's input (owner decision 2026-11-30); the refusal is the
+        // closed reason, never the runtime's message.
+        presentation: {
+          failureOrigin: "tool-error",
+          refusalReason: "FILE_NOT_UTF8",
+          input: {
+            text: '{\n  "path": "PRIVATE_FILE",\n  "oldString": "a",\n  "newString": "b"\n}',
+            truncated: false,
+          },
+        },
       }),
     ]);
     expect(line).toMatchObject({ editRefusalCount: 1 });
-    expect(JSON.stringify(signals)).not.toContain("PRIVATE_FILE");
+    expect(JSON.stringify(signals)).not.toContain(refusal);
+    expect(JSON.stringify(line)).not.toContain("PRIVATE_FILE");
   });
 
   it.each([

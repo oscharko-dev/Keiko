@@ -810,7 +810,9 @@ export function TaskStartSection(input: TaskStartSectionProps): ReactNode {
   const controller = useTaskComposerController(input, t);
   return (
     <form
-      className="composer"
+      // As wide as the stream above it (no 760 px cap): the context line, the status line and the
+      // composer share one left edge (#4586).
+      className="composer composer-compact"
       aria-labelledby="coding-workbench-task-title"
       onSubmit={(event): void => {
         event.preventDefault();

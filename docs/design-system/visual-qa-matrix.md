@@ -139,7 +139,7 @@ disposition is resolved.
 proof and screenshots in [evidence/1293](evidence/1293/) — 840 `getComputedStyle` probes, **0** differing values
 between the pre- and post-migration stylesheet (the migration is value-preserving, so it carries the #1292
 designer-reviewed foundation forward unchanged across every viewport). The migration introduces no Light-Mode
-visual change; the three `required` Light shadow rows (Table A: `.hd-tool-cta`, `.ws-zoom`, `.ws-fab`) remain
+visual change; the three `required` Light shadow rows (Table A: `.hd-tool-cta`, `.ws-zoom`, `.ws-fab`; the last two retired on 2026-11-30) remain
 owned by #1295. Designer approval (◐) stays open pending human sign-off (Human Review Required: Yes).
 
 ² #1294 reusable-control / component-primitive migration: each mode cell is engineering-verified by the 7-mode
@@ -150,7 +150,7 @@ input atoms and the modal/dialog chrome now consume the Tier-3/4 semantic/compon
 `--input-*`, `--text-*`, `--surface-*`, `--border-*`, `--feedback-*`, `--card-*`, `--popover-*`, `--combobox-*`,
 `--focus-ring`). No Light-Mode visual change is introduced — Light fidelity was already delivered by #1292's
 mode-aware primitives — and the `required` Light shadow/scrim rows (`.dlg-overlay`, `.cmdk-overlay`,
-`.mc-dialog-backdrop`, `.ws-fab`/C415) remain owned by #1295. Designer approval (◐) stays open pending human
+`.mc-dialog-backdrop`, `.ws-fab`/C415, retired on 2026-11-30) remain owned by #1295. Designer approval (◐) stays open pending human
 sign-off (Human Review Required: Yes).
 
 ³ #1295 product-surface migration: each mode cell is engineering-verified by the 7-mode computed-value-equivalence

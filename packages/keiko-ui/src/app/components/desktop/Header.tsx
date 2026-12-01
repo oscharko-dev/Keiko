@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { memo } from "react";
 import { useTranslate } from "@/lib/i18n";
 import { Icons } from "./Icons";
+import { MAX_ZOOM, MIN_ZOOM } from "./hooks/useWorkspace";
 import styles from "./Header.module.css";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
@@ -12,11 +13,24 @@ const SplitIcon = Icons.split;
 const CascadeIcon = Icons.cascade;
 const LockIcon = Icons.lock;
 const UnlockIcon = Icons.unlock;
+const ZoomOutIcon = Icons.zoomOut;
+const FitIcon = Icons.expand;
+const ZoomInIcon = Icons.zoomIn;
 
 export type HeaderStatusTone = "ok" | "warn" | "danger";
 
+/** The workspace camera's zoom and the actions that change it, shown at the header's right. */
+export interface HeaderWorkspaceZoom {
+  readonly zoom: number;
+  readonly canFit: boolean;
+  readonly onZoomTo: (zoom: number) => void;
+  readonly onFit: () => void;
+  readonly onReset: () => void;
+}
+
 interface HeaderProps {
   readonly notice?: ReactNode;
+  readonly workspaceZoom: HeaderWorkspaceZoom;
   readonly layoutLocked: boolean;
   readonly onToggleLayoutLock: () => void;
   readonly onTileAll: () => void;
@@ -46,7 +60,61 @@ function LayoutButton({ disabled, onClick, label, icon: Icon }: LayoutButtonProp
   );
 }
 
+// Step the view zoom by ±0.2, snapping onto 100% when a step would jump across
+// it — after hitting the 30% floor the ±0.2 ladder is offset (30→50→70→90→110)
+// and 100% would otherwise only be reachable via reset (audit C361).
+function stepViewZoom(current: number, delta: number): number {
+  const next = current + delta;
+  if ((current < 1 && next > 1) || (current > 1 && next < 1)) return 1;
+  return next;
+}
+
+function WorkspaceZoomTools({
+  zoom,
+  canFit,
+  onZoomTo,
+  onFit,
+  onReset,
+  layoutLocked,
+}: HeaderWorkspaceZoom & { readonly layoutLocked: boolean }): ReactNode {
+  const t = useTranslate();
+  const percent = Math.round(zoom * 100);
+  return (
+    <fieldset className={styles.cmpZoomTools} aria-label={t("header.workspaceZoom")}>
+      <LayoutButton
+        disabled={layoutLocked || zoom <= MIN_ZOOM}
+        onClick={() => onZoomTo(stepViewZoom(zoom, -0.2))}
+        label={t("workspace.zoomOut")}
+        icon={ZoomOutIcon}
+      />
+      <LayoutButton
+        disabled={layoutLocked || !canFit}
+        onClick={onFit}
+        label={t("workspace.fitToWindows")}
+        icon={FitIcon}
+      />
+      <button
+        type="button"
+        className={`hd-tool mono ui-tip ${styles.cmpHeaderTip} ${styles.cmpZoomPercent}`}
+        disabled={layoutLocked}
+        onClick={onReset}
+        aria-label={t("workspace.zoomReset", { percent })}
+        data-tip={t("workspace.reset")}
+      >
+        {percent}%
+      </button>
+      <LayoutButton
+        disabled={layoutLocked || zoom >= MAX_ZOOM}
+        onClick={() => onZoomTo(stepViewZoom(zoom, 0.2))}
+        label={t("workspace.zoomIn")}
+        icon={ZoomInIcon}
+      />
+    </fieldset>
+  );
+}
+
 function HeaderTools({
+  workspaceZoom,
   layoutLocked,
   onToggleLayoutLock,
   onTileAll,
@@ -58,6 +126,7 @@ function HeaderTools({
   const LayoutLockIcon = layoutLocked ? LockIcon : UnlockIcon;
   return (
     <div className={`hd-tools ${styles.cmpWindowTools}`}>
+      <WorkspaceZoomTools {...workspaceZoom} layoutLocked={layoutLocked} />
       <button
         type="button"
         className={`hd-tool ui-tip ${styles.cmpHeaderTip} ${styles.cmpLayoutLock}`}

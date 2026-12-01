@@ -17,6 +17,7 @@ import {
 } from "./_support.js";
 import {
   handleCodingAppSessionAnswerPage,
+  handleCodingAppSessionToolDetail,
   handleCodingAppSessionChannelSnapshot,
   handleCodingAppSessionChannelStream,
   handleCodingAppSessionLocalSession,
@@ -1024,5 +1025,143 @@ describe("app-session answer pages", () => {
       deps(channel),
     );
     expect(result).toEqual({ status: 200, body: { schemaVersion: "1", page: null } });
+  });
+});
+
+// #4586: a call whose row the feed shed is read by its id over the authenticated channel.
+describe("app-session tool detail", () => {
+  const DETAIL = {
+    schemaVersion: "1",
+    runId: "run-tools",
+    callId: "call-shell",
+    command: { text: "npm test -- --private-case", truncated: false },
+    output: {
+      head: "PASS private-case",
+      tail: "",
+      lineCount: 1,
+      hiddenLineCount: 0,
+      truncated: false,
+    },
+  } as const;
+
+  function detailChannel(toolDetailFor: (request: { runId: string; callId: string }) => unknown): {
+    channel: CodingAppSessionChannel;
+    cookie: string;
+  } {
+    const channel = createCodingAppSessionChannel({
+      registry: createSessionRegistry(),
+      pairingPort: createFakeSessionPairingPort(),
+      contentSource: { contentFor: () => CANARY, toolDetailFor: toolDetailFor as never },
+    });
+    const result = channel.pair(fakePairingRequestBody());
+    if (!result.paired) throw new Error("pair failed");
+    return { channel, cookie: `${APP_SESSION_COOKIE_NAME}=${result.cookieToken}` };
+  }
+
+  function detailCtx(query: string, cookie?: string): RouteContext {
+    return {
+      ...ctx(cookie),
+      correlationId: "detail-correlation",
+      url: new URL(
+        `http://127.0.0.1/api/coding-workbench/app-session/channel/tool-detail?${query}`,
+      ),
+    };
+  }
+
+  function loggedDeps(channel?: CodingAppSessionChannel): {
+    readonly deps: UiHandlerDeps;
+    readonly events: readonly ServerLogEvent[];
+  } {
+    const activityLog = createBufferedServerLogSink();
+    return {
+      deps: { codingAppSessionChannel: channel, activityLog } as unknown as UiHandlerDeps,
+      events: activityLog.events,
+    };
+  }
+
+  it("serves a paired session the call it names and records it body-free", () => {
+    const requests: unknown[] = [];
+    const { channel, cookie } = detailChannel((request) => {
+      requests.push(request);
+      return DETAIL;
+    });
+    const { deps, events } = loggedDeps(channel);
+    const result = handleCodingAppSessionToolDetail(
+      detailCtx("runId=run-tools&callId=call-shell", cookie),
+      deps,
+    );
+    expect(result).toEqual({ status: 200, body: { schemaVersion: "1", detail: DETAIL } });
+    expect(requests).toEqual([{ runId: "run-tools", callId: "call-shell" }]);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      op: "coding-app-session.tool-detail.read",
+      correlationId: "run-tools",
+      extra: {
+        outcome: "served",
+        hasCommand: true,
+        hasOutput: true,
+        hasErrorText: false,
+        hasTaskPrompt: false,
+        detailChars: DETAIL.command.text.length + DETAIL.output.head.length,
+      },
+    });
+    const logged = JSON.stringify(events);
+    expect(logged).not.toContain("private-case");
+    expect(logged).not.toContain("call-shell");
+    expect(
+      expectActivityLogProof(
+        "coding-app-session.tool-detail.read.outcome",
+        formatActivityLogProofLine(events[0] ?? {}),
+      ),
+    ).toMatchObject({ outcome: "served" });
+  });
+
+  it.each([
+    ["no channel", undefined, "runId=run-tools&callId=call-shell"],
+    ["no session", "unpaired", "runId=run-tools&callId=call-shell"],
+    ["a missing call", "paired", "runId=run-tools"],
+    ["a repeated call", "paired", "runId=run-tools&callId=call-shell&callId=call-other"],
+    ["an extra key", "paired", "runId=run-tools&callId=call-shell&raw=1"],
+    ["an unsafe call id", "paired", "runId=run-tools&callId=..%2Fcall"],
+    ["an overlong run id", "paired", `runId=${"r".repeat(129)}&callId=call-shell`],
+  ] as const)("serves the detail-free response for %s", (_label, session, query) => {
+    let asked = 0;
+    const { channel, cookie } = detailChannel(() => {
+      asked += 1;
+      return DETAIL;
+    });
+    const { deps, events } = loggedDeps(session === undefined ? undefined : channel);
+    const result = handleCodingAppSessionToolDetail(
+      detailCtx(query, session === "paired" ? cookie : undefined),
+      deps,
+    );
+    expect(result).toEqual({ status: 200, body: { schemaVersion: "1", detail: null } });
+    expect(asked).toBe(0);
+    expect(events[0]).toMatchObject({
+      correlationId: "detail-correlation",
+      extra: { outcome: "unavailable", detailChars: 0 },
+    });
+  });
+
+  it.each([
+    ["another call's detail", { ...DETAIL, callId: "call-other" }],
+    ["a detail without texts", { schemaVersion: "1", runId: "run-tools", callId: "call-shell" }],
+    ["an unknown call", null],
+  ] as const)("fails closed on %s from the source", (_label, served) => {
+    const { channel, cookie } = detailChannel(() => served);
+    const { deps } = loggedDeps(channel);
+    const result = handleCodingAppSessionToolDetail(
+      detailCtx("runId=run-tools&callId=call-shell", cookie),
+      deps,
+    );
+    expect(result).toEqual({ status: 200, body: { schemaVersion: "1", detail: null } });
+  });
+
+  it("records refused reads at their 1st, 2nd and 4th occurrence, never one line per request", () => {
+    const { deps, events } = loggedDeps(undefined);
+    for (let index = 0; index < 7; index += 1) {
+      handleCodingAppSessionToolDetail(detailCtx("runId=run-tools&callId=call-shell"), deps);
+    }
+    expect(events.map((event) => event.extra?.occurrenceCount)).toEqual([1, 2, 4]);
   });
 });

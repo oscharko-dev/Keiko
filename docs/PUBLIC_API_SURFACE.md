@@ -1,4 +1,4 @@
-# Public API surface — 1.5.12
+# Public API surface — 1.5.13
 
 This document summarizes the current approved customer-facing surface for
 `@oscharko-dev/keiko`. It is current-state only: the heading names the product version whose surface
@@ -111,6 +111,10 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
+- 1.5.13: CLI entrypoints, root exports and UI stores are unchanged. The
+  `@oscharko-dev/keiko-contracts` barrel adds the per-call tool detail types
+  `CodingSafeActivityToolDetail` and `CodingAppSessionToolDetailResponse`, read through the new
+  authenticated app-session route `GET /api/coding-workbench/app-session/channel/tool-detail`.
 - 1.5.12: CLI entrypoints, root exports and UI stores are unchanged. The
   `@oscharko-dev/keiko-contracts` barrel adds the attached-file prompt reference types
   `CodingWorkbenchPromptAttachedFile` and `CodingWorkbenchPromptWorkspaceReference` and the coding

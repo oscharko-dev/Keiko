@@ -3,10 +3,6 @@ import type { CodingWorkbenchMessageCatalog } from "./coding-workbench-i18n.en";
 
 export const DE_CODING_WORKBENCH_MESSAGES = {
   ...DE_AUTONOMY_MODE_LABELS,
-  "codingWorkbench.progress.working": "Arbeitet",
-  "codingWorkbench.progress.approval": "Wartet auf deine Freigabe",
-  "codingWorkbench.progress.question": "Deine Antwort wird benötigt",
-  "codingWorkbench.progress.paused": "Pausiert",
   "codingWorkbench.progress.review": "Jetzt prüfen",
   "codingWorkbench.progress.answer": "Frage beantworten",
   "codingWorkbench.attach.preparing":
@@ -731,8 +727,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.group.other": "{count} weitere Schritte",
   "codingWorkbench.activity.group.other.one": "1 weiterer Schritt",
   "codingWorkbench.timeline.title": "Aktivität",
-  "codingWorkbench.timeline.instructions":
-    "Zeitleiste fokussieren und dann mit Pfeil- oder Bild-auf- und Bild-ab-Tasten scrollen.",
   "codingWorkbench.timeline.listLabel": "Coding-Lauf-Ereigniszeitleiste",
   "codingWorkbench.timeline.tool.git_status": "Git-Status",
   "codingWorkbench.timeline.tool.repository_search": "Repository-Suche",
@@ -857,7 +851,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.retry": "Aktivität erneut verbinden",
   "codingWorkbench.activity.truncated": "Aktivität gekürzt.",
   "codingWorkbench.activity.dropped": "{count} Aktualisierung(en) ausgelassen.",
-  "codingWorkbench.activity.truncationMark": "Ausgabe gekürzt",
+  "codingWorkbench.activity.truncationMark": "Text gekürzt",
+  "codingWorkbench.activity.messageShed": "Der Text dieser Nachricht wird nicht mehr angezeigt.",
   "codingWorkbench.activity.outputLimitReached":
     "Diese Antwort hat das Ausgabelimit des Modells erreicht und wurde abgeschnitten.",
   "codingWorkbench.activity.answerLoading": "Der Rest wird geladen …",
@@ -1398,6 +1393,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Prüfung schlägt weiterhin fehl, und dieser Lauf hat daran nach der Aufforderung durch Keiko nichts geändert. Sie kann schon vor diesem Lauf fehlgeschlagen sein.",
   "codingWorkbench.resourceStatus.unavailable": "Nicht verfügbar",
   "codingWorkbench.announcement.runChecking": "Laufstatus wird geprüft.",
+  "codingWorkbench.announcement.answerNeeded": "Deine Antwort wird benötigt",
   "codingWorkbench.announcement.noActiveRun": "Kein aktiver Coding-Lauf.",
   "codingWorkbench.announcement.recoveryComplete": "Wiederherstellungsbestätigung abgeschlossen.",
   "codingWorkbench.announcement.setupReady": "Authentifizierungseinrichtungsplan bereit.",
@@ -1645,8 +1641,21 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.firstStep.slow": "Läuft noch — das Modell antwortet langsam.",
   "codingWorkbench.activity.failedTimes": "In diesem Lauf {count}-mal fehlgeschlagen",
   "codingWorkbench.activity.took": "Dauer {duration}",
-  "codingWorkbench.activity.command": "Befehl",
+  "codingWorkbench.activity.commandRow.exit": "Exit {code}",
+  "codingWorkbench.activity.commandRow.lines": "{count} Zeilen",
+  "codingWorkbench.activity.commandRow.lines.one": "1 Zeile",
+  "codingWorkbench.activity.commandRow.loading": "Befehl wird geladen …",
+  "codingWorkbench.activity.commandRow.unavailable":
+    "Befehl und Ausgabe dieses Aufrufs sind nicht mehr verfügbar.",
+  "codingWorkbench.activity.commandRow.readFailed":
+    "Befehl und Ausgabe konnten nicht geladen werden.",
+  "codingWorkbench.activity.commandRow.retry": "Erneut laden",
+  "codingWorkbench.activity.commandRow.noOutput": "Keine Ausgabe",
+  "codingWorkbench.activity.commandRow.error": "Fehlermeldung",
+  "codingWorkbench.activity.commandRow.modelSaw": "Modell erhielt {kept} von {total} Zeilen",
+  "codingWorkbench.activity.commandRow.modelSawStart": "Modell erhielt nur den Anfang",
   "codingWorkbench.activity.prompt": "Auftrag",
+  "codingWorkbench.activity.input": "Eingabe",
   "codingWorkbench.activity.agentMessage": "Meldung an den Agenten",
   "codingWorkbench.activity.attachments": "Mit dieser Nachricht gesendet",
   "codingWorkbench.activity.subagentReport": "Bericht",
@@ -1655,8 +1664,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.hiddenLines.one": "1 Zeile ausgeblendet",
   "codingWorkbench.activity.linesShortened": "Lange Zeilen wurden gekürzt.",
   "codingWorkbench.activity.textShortened": "Der Text wurde gekürzt.",
-  "codingWorkbench.activity.detailOmitted": "Befehl und Ausgabe werden live nicht mehr angezeigt.",
-  "codingWorkbench.activity.outputShortened": "Ausgabe für das Modell gekürzt",
+  "codingWorkbench.activity.detailOmitted": "Die Details dieses Aufrufs sind nicht mehr verfügbar.",
   "codingWorkbench.activity.outputShortened.hint":
     "Das Modell hat nur den Anfang dieses Ergebnisses gesehen; der Rest blieb außerhalb seines Kontexts.",
   "codingWorkbench.activity.outputShortened.hintLines":

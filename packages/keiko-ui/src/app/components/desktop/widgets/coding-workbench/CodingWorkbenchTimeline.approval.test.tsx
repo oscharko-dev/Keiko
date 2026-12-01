@@ -125,6 +125,16 @@ describe("a tool call held back by a pending approval", () => {
     expect(view.container.querySelector('[role="timer"]')).toBeNull();
   });
 
+  it("#4586: reports no output for a command still waiting for the decision", () => {
+    const container = renderRows([tool("call-a", "running")], "call-a");
+    expect(container).not.toHaveTextContent("No output");
+  });
+
+  it("#4586: reports no output for a running command that printed nothing yet", () => {
+    const container = renderRows([tool("call-a", "running")], undefined);
+    expect(container).not.toHaveTextContent("No output");
+  });
+
   it("keeps the reported instant for a call that was never held", () => {
     const view = render(timelineOf([tool("call-a", "running")], undefined));
     expect(view.container.querySelector('[role="timer"]')).not.toBeNull();

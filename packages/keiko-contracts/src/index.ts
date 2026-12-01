@@ -1613,6 +1613,7 @@ export type {
   CodingSafeActivityMessageRole,
   CodingSafeActivityPlan,
   CodingSafeActivityAnswerPage,
+  CodingSafeActivityToolDetail,
   CodingSafeActivityFullAnswer,
   CodingSafeActivityTextDelta,
   CodingSafeActivityTextPart,
@@ -1656,6 +1657,7 @@ export type {
 export type {
   CodingAppSessionAcknowledgement,
   CodingAppSessionAnswerResponse,
+  CodingAppSessionToolDetailResponse,
   CodingAppSessionChannelContent,
   CodingAppSessionChannelSnapshot,
   CodingAppSessionSafeActivityContent,

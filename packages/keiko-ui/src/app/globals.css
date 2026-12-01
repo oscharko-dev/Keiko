@@ -581,7 +581,6 @@ input.number-control-input {
 [data-theme="light"] .dlg-overlay {
   background: oklch(0.3 0.01 160 / 0.34);
 }
-[data-theme="light"] .ws-fab,
 [data-theme="light"] .dlg-primary,
 [data-theme="light"] .cmp-send[data-on="true"] {
   color: var(--ink-inverse);
@@ -1443,48 +1442,6 @@ input.number-control-input {
 .workspace .window {
   cursor: default;
 }
-.ws-zoom {
-  position: absolute;
-  left: 16px;
-  bottom: 16px;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 3px;
-  /* token outer radius; inner buttons stay concentric (14 - 3 padding = 11) (uiux-fix F037 C304) */
-  border-radius: var(--radius-surface);
-  background: color-mix(in oklch, var(--background-secondary) 90%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border-strong) 78%, transparent);
-  box-shadow:
-    0 18px 44px -24px rgb(var(--shadow-ink-rgb) / 0.9),
-    inset 0 1px 0 oklch(1 0 0 / 0.04);
-  backdrop-filter: blur(var(--blur-md));
-}
-.ws-zoom-btn {
-  width: 30px;
-  height: 28px;
-  display: grid;
-  place-items: center;
-  border-radius: 11px;
-  color: var(--text-tertiary);
-}
-.ws-zoom-btn:hover {
-  background: var(--surface-secondary);
-  color: var(--text-primary);
-}
-.ws-zoom-pct {
-  min-width: 48px;
-  height: 28px;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  border-radius: 8px;
-}
-.ws-zoom-pct:hover {
-  background: var(--surface-secondary);
-  color: var(--text-primary);
-}
 .workspace {
   position: relative;
   flex: 1;
@@ -1598,6 +1555,10 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   height: 1px;
   background: color-mix(in oklch, var(--border-subtle) 68%, transparent);
   margin: 6px 0 7px;
+}
+/* The launch buttons (New chat, Files) stand apart from the tool groups below them. */
+.rail-div-launch {
+  margin-block: var(--space-4) var(--space-5);
 }
 .rail-group {
   display: flex;
@@ -1721,27 +1682,8 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
     margin: 4px 0 5px;
   }
 
-  .ws-zoom {
-    left: 10px;
-    bottom: 10px;
-  }
-
-  .ws-zoom-btn {
-    width: 28px;
-    height: 26px;
-  }
-
-  .ws-zoom-pct {
-    min-width: 42px;
-    height: 26px;
-  }
-
-  .ws-fab {
-    right: var(--space-5);
-    bottom: var(--space-5);
-    width: 42px;
-    height: 42px;
-    border-radius: 13px;
+  .rail-div-launch {
+    margin-block: var(--space-3) var(--space-4);
   }
 
   .window {
@@ -6795,27 +6737,7 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   box-shadow: inset 0 0 40px var(--accent-glow);
 }
 
-/* FAB + empty state */
-.ws-fab {
-  position: absolute;
-  right: 20px;
-  bottom: 20px;
-  z-index: 1;
-  width: 48px;
-  height: 48px;
-  border-radius: 15px;
-  background: linear-gradient(180deg, var(--accent-bright), var(--accent));
-  color: var(--button-primary-text);
-  display: grid;
-  place-items: center;
-  border: 1px solid color-mix(in oklch, var(--accent) 72%, white);
-  box-shadow:
-    0 16px 36px -12px var(--accent-glow),
-    0 9px 20px rgb(var(--shadow-ink-rgb) / 0.55);
-}
-.ws-fab:hover {
-  transform: translateY(-2px);
-}
+/* Empty state */
 .ws-empty {
   position: absolute;
   inset: 0;
@@ -6890,187 +6812,6 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   }
   .empty-workspace-blob__group.is-pulse {
     animation: none;
-  }
-}
-
-/* ---------- PALETTE ---------- */
-.palette {
-  position: absolute;
-  right: 18px;
-  bottom: 74px;
-  z-index: 14000;
-  width: min(560px, calc(100% - 36px));
-  max-width: calc(100% - 36px);
-  max-height: calc(100% - 88px);
-  display: flex;
-  flex-direction: column;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-pop);
-  overflow: hidden;
-}
-.palette[data-columns="2"] {
-  width: min(390px, calc(100% - 36px));
-}
-@keyframes fadePop {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-.palette-head,
-.dlg-head {
-  display: flex;
-  align-items: center;
-  flex: none;
-}
-.palette-head {
-  gap: 11px;
-  padding: 14px 12px 14px 14px;
-  border-bottom: 1px solid var(--line-soft);
-}
-.palette-badge,
-.dlg-ico {
-  flex: none;
-  display: grid;
-  place-items: center;
-  color: var(--accent);
-  background: var(--accent-dim);
-  border: 1px solid var(--accent-line);
-}
-.palette-badge {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-}
-.palette-htext,
-.dlg-htext {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.palette-title,
-.dlg-title {
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-.palette-title {
-  font-size: 15px;
-  white-space: nowrap;
-}
-.palette-sub {
-  font-size: 11.5px;
-  color: var(--fg-faint);
-  white-space: nowrap;
-}
-.palette-x {
-  width: 30px;
-  height: 30px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  color: var(--fg-dim);
-}
-.palette-x:hover {
-  background: var(--card);
-  color: var(--fg);
-}
-.palette-grid {
-  padding: 12px;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(min(150px, 100%), 1fr));
-  grid-auto-rows: 128px;
-  gap: 10px;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  align-content: start;
-  align-items: stretch;
-}
-.palette[data-columns="2"] .palette-grid {
-  grid-template-columns: repeat(2, minmax(min(150px, 100%), 1fr));
-}
-.pal-card {
-  min-width: 0;
-  min-height: 0;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--card-surface);
-}
-.pal-card:hover {
-  border-color: var(--accent-line);
-}
-.pal-main {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  width: 100%;
-  height: 100%;
-  padding: 12px;
-  text-align: center;
-}
-.pal-main:hover {
-  background: var(--surface-elevated);
-}
-.pal-ico {
-  flex: none;
-  align-self: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  color: var(--accent);
-  background: var(--accent-dim);
-  border: 1px solid var(--accent-line);
-  display: grid;
-  place-items: center;
-}
-.pal-name {
-  min-width: 0;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text-primary);
-  line-height: 1.18;
-  overflow-wrap: anywhere;
-}
-.pal-desc {
-  min-width: 0;
-  font-size: 11.5px;
-  color: var(--text-faint);
-  line-height: 1.25;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.pal-add {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  width: 22px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  border-radius: 6px;
-  color: var(--fg-faint);
-}
-.pal-card:hover .pal-add {
-  color: var(--accent);
-  background: var(--accent-dim);
-}
-
-@media (max-width: 620px) {
-  .palette[data-columns="2"] .palette-grid,
-  .palette-grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
   }
 }
 
@@ -17744,7 +17485,7 @@ button.figma-view-preview {
 }
 
 /* C009 — workspace chrome had no :focus-visible style at all (UA default ring only):
-   window header buttons, zoom controls, FAB, empty-state CTA, connection badge.
+   window header buttons, empty-state CTA, connection badge.
    App convention (2px ring, 2px offset); accent-text = accent in dark, AA in light. */
 .win-btn:focus-visible,
 .win-traffic-btn:focus-visible,
@@ -17752,9 +17493,6 @@ button.figma-view-preview {
 .win-zpct:focus-visible,
 .ft-window-trigger:focus-visible,
 .ft-window-card:focus-visible,
-.ws-zoom-btn:focus-visible,
-.ws-zoom-pct:focus-visible,
-.ws-fab:focus-visible,
 .ws-empty-btn:focus-visible,
 .conn-badge:focus-visible {
   outline: var(--focus-width, 2px) solid var(--focus-ring);
@@ -17782,18 +17520,13 @@ button.figma-view-preview {
 }
 
 /* ==== uiux-fix F002: zoom-button disabled states at clamp limits ==== */
-/* C132/C361 — the workspace (30–250%) and content (50–200%) zoom buttons clamp
-   internally; at the limits they are now disabled and need a visible limit
-   state so clicks no longer die silently. Hover overrides neutralize the
-   existing :hover rules (disabled buttons still match :hover). */
-.ws-zoom-btn:disabled,
+/* C132/C361 — the content (50–200%) zoom buttons clamp internally; at the limits
+   they are disabled and need a visible limit state so clicks no longer die
+   silently. Hover overrides neutralize the existing :hover rules (disabled
+   buttons still match :hover). */
 .win-zbtn:disabled {
   opacity: 0.4;
   cursor: default;
-}
-.ws-zoom-btn:disabled:hover {
-  background: transparent;
-  color: var(--text-tertiary);
 }
 .win-zbtn:disabled:hover {
   background: transparent;
@@ -18278,8 +18011,6 @@ button.figma-view-preview {
 }
 /* C007: design-system focus ring (pattern .dlg-btn:focus-visible /
    .arun-btn:focus-visible) for controls that only had the UA default ring. */
-.pal-card:focus-visible,
-.palette-x:focus-visible,
 .gw-submit:focus-visible,
 .gw-cancel:focus-visible,
 .perm-toggle:focus-visible,
@@ -18534,8 +18265,6 @@ button.figma-view-preview {
 .files-refresh:focus-visible,
 .chip:focus-visible,
 .cmp-mode:focus-visible,
-.pal-card:focus-visible,
-.palette-x:focus-visible,
 .auto-toggle:focus-visible {
   outline: var(--focus-width, 2px) solid var(--focus-ring);
   outline-offset: 2px;
@@ -18830,8 +18559,7 @@ button.figma-view-preview {
 /* ==== uiux-fix F052: connect-mode hint chip ==== */
 /* Visible microcopy while click-to-connect is active (audit C411): the mode
    otherwise only signals via cursor + dimming, leaving cancel paths (Escape,
-   background click) undiscoverable. Non-interactive overlay, styled like the
-   .ws-zoom canvas chrome. */
+   background click) undiscoverable. Non-interactive overlay on the canvas. */
 .ws-connect-hint {
   position: absolute;
   left: 50%;
@@ -19458,9 +19186,6 @@ button.figma-view-preview {
       left 0.15s,
       background 0.15s;
   }
-  .ws-fab {
-    transition: transform var(--dur-fast);
-  }
   .rail-btn[data-tip]::after,
   .rail-new[data-tip]::after,
   .rail-avatar[data-tip]::after {
@@ -19703,15 +19428,7 @@ button.figma-view-preview {
   border-color: color-mix(in oklab, var(--feedback-danger) 60%, var(--border-strong));
 }
 
-/* ==== uiux-fix F050: palette entry, QI empty-state inset, shell transitions, light FAB shadow ==== */
-/* C344 — both dialog entries animate in (NewWindowDialog 0.16/0.18s, GatewaySetup
-   fadeUp 0.22s) but the palette popped in with no transition, even though
-   @keyframes fadePop sat unused right below its rule. Motion-gated like the rest. */
-@media (prefers-reduced-motion: no-preference) {
-  .palette {
-    animation: fadePop 0.18s cubic-bezier(0.2, 0.7, 0.2, 1);
-  }
-}
+/* ==== uiux-fix F050: QI empty-state inset, shell transitions ==== */
 /* C355 — .qi-col-body pads 8px 0, so the dashed .lk-empty box started flush at the
    window edge. 12px keeps the dashed border clear of the wall while staying inside
    the 16px qi-col-header grid. */
@@ -19728,13 +19445,6 @@ button.figma-view-preview {
   transition:
     background 0.12s,
     color 0.12s;
-}
-/* C415 — .ws-fab keeps a hardcoded 50%-black drop shadow in light theme where the
-   shadow tokens use 0.22/0.26 ink alpha; same geometry, theme-consistent density. */
-[data-theme="light"] .ws-fab {
-  box-shadow:
-    0 10px 30px -8px var(--accent-glow),
-    0 6px 16px rgba(20, 30, 25, 0.22);
 }
 
 /* Chat History workspace tool */
@@ -19993,9 +19703,6 @@ button.figma-view-preview {
   }
   .arun-prog i {
     transition: width 0.4s;
-  }
-  .pal-card {
-    transition: border-color 0.12s;
   }
   .mc-row {
     transition: background 120ms;

@@ -153,7 +153,7 @@ describe("no-op cross-tab storage event does not re-render window bodies (BENCHM
   function IntegrationHarness(): ReactElement {
     const wsRef = useRef<HTMLDivElement>(null);
     const ws = useWorkspace(wsRef);
-    return <Workspace ws={ws} wsRef={wsRef} openPalette={() => undefined} />;
+    return <Workspace ws={ws} wsRef={wsRef} onNewChat={() => undefined} />;
   }
 
   beforeEach(() => {

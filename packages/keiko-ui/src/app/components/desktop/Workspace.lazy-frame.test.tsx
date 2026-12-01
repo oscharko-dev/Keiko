@@ -49,7 +49,7 @@ function view(wins: AppWindow[]): ReactElement {
     view: { x: 0, y: 0, zoom: 1 },
     api: workspaceApiFixture(),
   };
-  return <Workspace ws={ws} wsRef={createRef<HTMLDivElement>()} openPalette={() => undefined} />;
+  return <Workspace ws={ws} wsRef={createRef<HTMLDivElement>()} onNewChat={() => undefined} />;
 }
 
 async function settleFrame(): Promise<void> {

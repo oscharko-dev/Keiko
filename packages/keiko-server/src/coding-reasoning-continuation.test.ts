@@ -11,6 +11,7 @@ import {
   codingSafeActivityContentSource,
   presentCodingReasoning,
   presentCodingToolTexts,
+  presentToolDetail,
 } from "./coding-reasoning-continuation.js";
 
 it("hides live reasoning without changing native transport content or answer text", () => {
@@ -256,4 +257,27 @@ it("keeps a feed at its own bounds valid when the redaction would push it past t
     exitCode: 0,
     command: { text: commands.at(-1), truncated: false },
   });
+});
+
+// #4586: a shed call's held texts are served with the same secret floor its row would show.
+it("removes a deployment secret from a held call's texts and leaves the ids alone", () => {
+  const detail = {
+    schemaVersion: "1",
+    runId: "run-secret",
+    callId: "call-secret",
+    command: { text: `curl -H "token: ${SECRET}"`, truncated: false },
+    output: {
+      head: `echo ${SECRET}`,
+      tail: "",
+      lineCount: 1,
+      hiddenLineCount: 0,
+      truncated: false,
+    },
+  } as const;
+  const served = presentToolDetail(detail, [SECRET]);
+  expect(JSON.stringify(served)).not.toContain(SECRET);
+  expect(served).toMatchObject({ schemaVersion: "1", runId: "run-secret", callId: "call-secret" });
+  expect(served?.command?.text).toContain("[REDACTED]");
+  expect(presentToolDetail(detail, [])).toBe(detail);
+  expect(presentToolDetail(null, [SECRET])).toBeNull();
 });

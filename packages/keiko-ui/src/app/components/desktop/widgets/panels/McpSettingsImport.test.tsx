@@ -69,7 +69,11 @@ it("previews before saving and puts focus back on the opener after saving", asyn
   fireEvent.change(json, { target: { value: text } });
   review();
   const heading = await screen.findByRole("heading", { name: "Servers to add" });
-  expect(heading).toHaveFocus();
+  // The preview focuses its heading from a passive effect, which can run after the commit that
+  // made the heading findable: wait for the focus instead of reading it at once.
+  await waitFor(() => {
+    expect(heading).toHaveFocus();
+  });
   expect(screen.queryByRole("textbox", { name: "JSON configuration" })).toBeNull();
   expect(api.mock.calls[1]?.[1]).toMatchObject({ method: "POST", body: JSON.stringify({ text }) });
   add();

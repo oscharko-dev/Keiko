@@ -7,7 +7,8 @@
   align-items: baseline;
   gap: var(--space-1) var(--space-3);
   min-width: 0;
-  margin: 0 var(--space-5) var(--space-2);
+  /* Sits in the composer dock, on the composer's left edge (#4586). */
+  margin: 0 0 var(--space-2);
   color: var(--text-secondary);
   font-size: var(--text-caption);
   line-height: var(--leading-normal);
@@ -21,6 +22,43 @@
   gap: var(--space-1) var(--space-2);
   min-width: 0;
   margin: 0;
+}
+
+/* The one working indicator (#4586): a ring that turns while the run works, a still dot otherwise. */
+.cmpRunStatusIndicator {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+
+.cmpRunStatus[data-working="true"] .cmpRunStatusIndicator {
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 2px solid var(--border-subtle);
+  border-top-color: var(--text-accent);
+  background: transparent;
+  animation: run-status-spin 0.9s linear infinite;
+}
+
+/* A run held for the person's decision marks its dot in the attention colour. */
+.cmpRunStatus[data-attention="true"] .cmpRunStatusIndicator {
+  background: var(--warn);
+}
+
+@keyframes run-status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmpRunStatus[data-working="true"] .cmpRunStatusIndicator {
+    animation: none;
+    border-color: var(--text-accent);
+  }
 }
 
 .cmpRunStatusSummary {

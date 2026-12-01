@@ -24,6 +24,7 @@ import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
+import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 /** Durable facts only. A restored proposal does not restore approval authority. */
@@ -467,6 +468,7 @@ function DeliveryBinding({
     <details className={styles.approvalResearch}>
       <summary className={styles["cmp-approval-commit-summary"]}>
         {t("codingWorkbench.draftDelivery.details")}
+        <DisclosureChevron />
       </summary>
       <DeliveryBindingFacts delivery={delivery} t={t} />
     </details>

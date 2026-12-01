@@ -800,6 +800,7 @@ function fakeSafeActivityProjection(): CodingSafeActivityProjection {
     subscribeContent: vi.fn(() => ({ admitted: true, detach: vi.fn() })),
     answerText: vi.fn(() => undefined),
     answerPage: vi.fn(() => null),
+    toolDetail: vi.fn(() => null),
   };
 }
 

@@ -604,3 +604,32 @@ files against `v1.5.11` was checked: every changed line is a `version` field or 
 input digests were updated in the four proofs; the other digests, the Linux captures, the rendered
 CSS digest, the measurements, the tolerances and the accessibility records are unchanged, and no
 producer was rerun.
+
+## Workspace zoom in the header, Files in the rail — 2026-11-30
+
+The workspace zoom moved from a control row under the canvas into the header, the "New window"
+button and the window-launcher palette were removed, and Files joined the left rail under New chat
+(owner decision 2026-11-30, #4586). `globals.css`, a declared producer input, lost the `.ws-zoom`,
+`.ws-fab` and palette rules and gained the rail's launch-group spacing. All four original producers
+were rerun in the isolated Linux arm64 gates container (`docker/gates`) with Node 26.13.1 and the
+Playwright Chromium revision the lockfile pins, after `npm ci` and `npm run build:packages` in that
+container.
+
+Component fidelity passed with zero gated differences and no missing selectors. Editor fidelity
+passed its gated probes and all 14 reference captures with no capture errors; its documented accent
+and reference-only differences remain recorded. The seven accessibility modes reported zero serious
+or critical violations and zero unresolved incomplete findings. All 108 browser captures have zero
+page errors, unexpected API requests, missing selectors, crashed windows, visible error notices or
+unavailable workspace-trust states. The recaptured PNGs were committed as produced: the shell
+captures show the header zoom, the Files rail button and the canvas reaching its frame's lower edge. No producer
+assertion, tolerance, disposition, fixture or budget changed. These remain synthetic fixture proofs.
+
+## Release 1.5.13 input metadata — 2026-11-30
+
+The release changes the version fields of `package.json`, `package-lock.json` and
+`packages/keiko-ui/package.json` (#4586). No stylesheet or capture reads them. The diff of the three
+files against `dev` was checked: every changed line is a `version` field or an internal
+`@oscharko-dev/*` version specifier, so the version-only exception above applies. Only those three
+input digests were updated in the four proofs; the other digests, the captures of the 2026-11-30
+rerun, the rendered CSS digest, the measurements, the tolerances and the accessibility records are
+unchanged, and no producer was rerun.

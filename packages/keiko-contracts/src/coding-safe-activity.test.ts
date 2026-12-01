@@ -27,6 +27,9 @@ import {
   validateCodingSafeActivityFeed,
   validateCodingSafeActivityTextDeltas,
   CODING_SAFE_ACTIVITY_MAX_TEXT_DELTAS,
+  CODING_SAFE_ACTIVITY_MAX_TOOL_INPUT_CHARS,
+  CODING_SAFE_ACTIVITY_CONTRACT_VERSION,
+  validateCodingSafeActivityToolDetail,
   type CodingSafeActivityFeed,
   type CodingSafeActivityPlan,
 } from "./coding-safe-activity.js";
@@ -199,6 +202,34 @@ describe("coding safe-activity contract", () => {
     expect(
       isCodingSafeActivityToolPresentation({ taskPrompt: text("x"), detailOmitted: true }),
     ).toBe(false);
+  });
+
+  // #4586: every call carries the arguments the model sent it, bounded, never beside a shed row.
+  it("admits a call's bounded arguments, in a row and in a shed call's detail", () => {
+    const input = { text: '{\n  "filePath": "src/a.ts"\n}', truncated: false };
+    expect(isCodingSafeActivityToolPresentation({ input })).toBe(true);
+    const longest = {
+      text: "x".repeat(CODING_SAFE_ACTIVITY_MAX_TOOL_INPUT_CHARS),
+      truncated: true,
+    };
+    expect(isCodingSafeActivityToolPresentation({ input: longest })).toBe(true);
+    expect(
+      isCodingSafeActivityToolPresentation({ input: { ...longest, text: `${longest.text}x` } }),
+    ).toBe(false);
+    expect(isCodingSafeActivityToolPresentation({ input: { text: "", truncated: false } })).toBe(
+      false,
+    );
+    expect(isCodingSafeActivityToolPresentation({ input, detailOmitted: true })).toBe(false);
+    const detail = {
+      schemaVersion: CODING_SAFE_ACTIVITY_CONTRACT_VERSION,
+      runId: "run-1",
+      callId: "call-1",
+    };
+    expect(validateCodingSafeActivityToolDetail({ ...detail, input }).ok).toBe(true);
+    expect(validateCodingSafeActivityToolDetail({ ...detail, input: longest, extra: 1 }).ok).toBe(
+      false,
+    );
+    expect(validateCodingSafeActivityToolDetail({ ...detail, input: { text: 1 } }).ok).toBe(false);
   });
 
   it("admits only an opaque 16-hex reference as the Git proposal reference of a presentation", () => {

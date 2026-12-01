@@ -213,18 +213,14 @@ import {
   visibleAlertFailure,
   visibleStatusNotice,
 } from "./codingWorkbenchLabels";
+import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 import {
   CodingWorkbenchRunAnnouncement,
   CodingWorkbenchRunStatus,
 } from "./CodingWorkbenchRunStatus";
 import { failedCommandCount } from "./CodingWorkbenchToolDetail";
-import {
-  feedRowKeys,
-  JumpToLatest,
-  ListFollowContext,
-  useJoinedFollow,
-} from "./CodingWorkbenchJumpToLatest";
+import { feedRowKeys, JumpToLatest } from "./CodingWorkbenchJumpToLatest";
 import { answeredWithoutTools, heldChangesetCallId, runPhase } from "./codingWorkbenchRunFacts";
 import { useRestoredRunTimeline } from "./codingWorkbenchRestoredRun";
 import { offeredSavedCodingModel, rememberCodingModel } from "./codingModelPreference";
@@ -309,6 +305,15 @@ const RUNTIME_ASSURANCE_MESSAGE_KEYS: Record<
 const NEUTRAL_RUNTIME_ASSURANCE_POSTURES: ReadonlySet<CodingWorkbenchSetupRuntimePosture> = new Set(
   ["pending", "verified"],
 );
+
+// A question is a decision the run waits for: a new one brings the stream to its end even when the
+// reader had scrolled up into the history, so it never waits below the fold (#4586 moved this from
+// the long list's own scroller to the one stream that scrolls).
+function useFollowOnQuestion(questionCount: number, followNewest: () => void): void {
+  useEffect(() => {
+    if (questionCount > 0) followNewest();
+  }, [questionCount, followNewest]);
+}
 
 /** Joins the run's live changed-file list to a bounded count + truncation flag (AC2) —
  * never a path, a diff or the underlying provider error detail. */
@@ -2207,7 +2212,7 @@ function WorkbenchColumns(
     sessionStreamRef,
     `${sessionGrowthKey(runtimeEventSignal, activity.feed, questions.questions.length)}:${transcriptGrowthKey(history.detail)}`,
   );
-  const joinedFollow = useJoinedFollow(followPaused, followNewest);
+  useFollowOnQuestion(questions.questions.length, followNewest);
   const runId = state.run.value?.runId;
   const shownTaskId = history.detail?.task.id;
   useEffect(() => {
@@ -2391,6 +2396,16 @@ function WorkbenchColumns(
       })}
       failedCommandCount={failedCommandCount(activity.feed)}
       awaitingApproval={editorBridge.pendingReview !== null}
+      questionPending={questions.questions.length > 0}
+      starting={state.mutation.kind === "start" && state.mutation.status === "pending"}
+      action={
+        <CodingWorkbenchProgress
+          state={state.run.value?.state}
+          review={editorBridge.pendingReview !== null}
+          questions={questions.questions.length}
+          starting={state.mutation.kind === "start" && state.mutation.status === "pending"}
+        />
+      }
       answeredWithoutTools={answeredWithoutTools(
         state,
         activity.feed,
@@ -2409,7 +2424,6 @@ function WorkbenchColumns(
   return (
     <div className={styles.session}>
       <div className={styles.cmpSessionContent}>
-        {runStatus}
         {showWelcome ? (
           <WorkbenchWelcome />
         ) : (
@@ -2426,14 +2440,6 @@ function WorkbenchColumns(
               session={history}
               shownRun={timeline.shownRun}
               onFork={runIsActive ? undefined : history.beginFork}
-            />
-            <PermissionPrompt
-              // A new request is a new decision: remount so the previous request's focused Approve
-              // (and its review state) can never be reused to decide it.
-              key={pendingPermissionKey(state)}
-              state={state}
-              research={research}
-              onDecision={followAfter(joinedFollow.jump, onDecision)}
             />
             <CodingWorkbenchCiReadiness snapshot={state.run.value ?? undefined} />
             <CodingWorkbenchDraftDelivery
@@ -2463,12 +2469,6 @@ function WorkbenchColumns(
             <CodingWorkbenchCommitResult
               result={state.run.value?.verifiedCommitResult}
               runId={runId}
-            />
-            <ChangesetReviewPanel
-              review={editorBridge.pendingReview}
-              onApprove={followAfter(joinedFollow.jump, editorBridge.approve)}
-              onDeny={followAfter(joinedFollow.jump, editorBridge.deny)}
-              onRetry={editorBridge.retry}
             />
             <RecoveryPanel
               state={state}
@@ -2500,36 +2500,55 @@ function WorkbenchColumns(
               runId={state.run.value?.runId}
               revision={state.run.value?.revision}
             />
-            <ListFollowContext.Provider value={joinedFollow.reportList}>
-              <Timeline
-                active={runIsActive}
-                generating={generatingRunState(state.run.value?.state)}
-                events={timeline.events}
-                activity={timeline.activity}
-                questions={questions}
-                focusRef={focusRef}
-                awaitingApprovalCallId={
-                  runPendingPermission(state)?.callId ??
-                  heldChangesetCallId(
-                    activity.feed,
-                    state.run.value?.runId,
-                    editorBridge.pendingReview !== null,
-                  )
-                }
-                pausedForTrust={state.run.value?.pauseReason === "workspace-script-trust"}
-              />
-            </ListFollowContext.Provider>
-            <CodingWorkbenchRevertBar
-              revert={revert.revert}
-              busy={state.mutation.status === "pending"}
-              sendRefused={state.mutation.error?.code === "CODING_RUNTIME_INVALID_INTENT"}
-              onRevert={(action): void => void actions.revert(action)}
+            <Timeline
+              active={runIsActive}
+              generating={generatingRunState(state.run.value?.state)}
+              events={timeline.events}
+              activity={timeline.activity}
+              questions={questions}
+              focusRef={focusRef}
+              awaitingApprovalCallId={
+                runPendingPermission(state)?.callId ??
+                heldChangesetCallId(
+                  activity.feed,
+                  state.run.value?.runId,
+                  editorBridge.pendingReview !== null,
+                )
+              }
+              pausedForTrust={state.run.value?.pauseReason === "workspace-script-trust"}
             />
-            <CodingWorkbenchChangesView changes={journeyChanges} pairing={state.pairing} />
+            {/* #4586: a decision sits directly below the row it holds back and above the composer,
+                never at the top of a long stream the person would have to scroll back through. */}
+            <PermissionPrompt
+              // A new request is a new decision: remount so the previous request's focused Approve
+              // (and its review state) can never be reused to decide it.
+              key={pendingPermissionKey(state)}
+              state={state}
+              research={research}
+              onDecision={followAfter(followNewest, onDecision)}
+            />
+            <ChangesetReviewPanel
+              review={editorBridge.pendingReview}
+              onApprove={followAfter(followNewest, editorBridge.approve)}
+              onDeny={followAfter(followNewest, editorBridge.deny)}
+              onRetry={editorBridge.retry}
+            />
+            {/* #4586: the run's changes are one card: its file list and the undo of the last
+                turn together, never two summaries one above the other. */}
+            <div className={styles.cmpChangeCard}>
+              <CodingWorkbenchRevertBar
+                revert={revert.revert}
+                busy={state.mutation.status === "pending"}
+                applying={state.mutation.kind === "revert" && state.mutation.status === "pending"}
+                sendRefused={state.mutation.error?.code === "CODING_RUNTIME_INVALID_INTENT"}
+                onRevert={(action): void => void actions.revert(action)}
+              />
+              <CodingWorkbenchChangesView changes={journeyChanges} pairing={state.pairing} />
+            </div>
             <JumpToLatest
-              paused={joinedFollow.paused}
+              paused={followPaused}
               rowKeys={feedRowKeys(activity.feed)}
-              onJump={joinedFollow.jump}
+              onJump={followNewest}
               t={t}
             />
           </div>
@@ -2540,7 +2559,6 @@ function WorkbenchColumns(
             repository control; above it, that notice grows the bottom-anchored dock upward
             and leaves the control where the gesture started. */}
         <LocationBindingNotices locationState={locationState} />
-        {repositorySelector}
         <CodingTaskForkNotice
           fork={history.fork}
           completed={completedTaskTitle(history, runIsActive)}
@@ -2559,12 +2577,6 @@ function WorkbenchColumns(
         <DeploymentCeilingNotice state={state} />
         <EditorBridgeUnavailableNotice visible={editorBridge.bridgeUnavailable} />
         <div className={styles.cmpRunActions}>
-          <CodingWorkbenchProgress
-            state={state.run.value?.state}
-            review={editorBridge.pendingReview !== null}
-            questions={questions.questions.length}
-            starting={state.mutation.kind === "start" && state.mutation.status === "pending"}
-          />
           <RuntimeControls
             state={state}
             resumeMode={resumeMode}
@@ -2588,6 +2600,13 @@ function WorkbenchColumns(
           busy={state.mutation.status === "pending"}
           onAction={(action, itemId): void => void actions.inboxAction(action, itemId)}
         />
+        {/* The repository, location and branch the next task runs on head the composer. */}
+        {repositorySelector}
+        {/* #4586: the run's one status line sits where the person reads and types, directly above
+            the composer, instead of a header line far from it and a second "Working" here. Below
+            the repository control, its growth (readiness, a wrapped announcement) never moves that
+            control while a gesture on it is under way, also when a small window overflows the dock. */}
+        {runStatus}
         {taskComposer}
       </div>
     </div>
@@ -3076,7 +3095,10 @@ function ApprovalDetails({
 }): ReactNode {
   return (
     <details className={styles.cmpApprovalDetails}>
-      <summary>{t("codingWorkbench.approval.details")}</summary>
+      <summary>
+        {t("codingWorkbench.approval.details")}
+        <DisclosureChevron />
+      </summary>
       {native || request.actionKind === "verification-command" ? null : (
         <p className={styles.helpText}>{t(approvalHelpKey(request.actionKind))}</p>
       )}

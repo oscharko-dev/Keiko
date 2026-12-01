@@ -232,7 +232,6 @@ vi.mock("./widgets", () => ({}));
 vi.mock("./modals/CommandPalette", () => ({ DesktopCommandPalette: (): ReactNode => null }));
 vi.mock("./modals/GatewaySetupDialog", () => ({ GatewaySetupDialog: (): ReactNode => null }));
 vi.mock("./modals/NewWindowDialog", () => ({ NewWindowDialog: (): ReactNode => null }));
-vi.mock("./modals/Palette", () => ({ Palette: (): ReactNode => null }));
 vi.mock("./update/UpdateStartupNotice", () => ({ UpdateStartupNotice: (): ReactNode => null }));
 
 import { AppShell, CHAT_MUTATION_TIMEOUT_MS } from "./AppShell";
