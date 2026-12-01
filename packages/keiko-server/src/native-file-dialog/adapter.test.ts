@@ -247,21 +247,22 @@ describe("macOS native dialog focus (#4596)", () => {
   });
 
   // Runs the shipped JXA in a sandbox whose AppKit and Standard Additions are fakes, so the
-  // activation request it reports is observed from the script itself, not restated here.
+  // activation calls it makes and reports are observed from the script itself, not restated here.
   function runScript(appKit: {
     readonly policy?: () => boolean;
     readonly activate?: () => void;
     readonly legacyActivate?: () => void;
     readonly cancel?: boolean;
-  }): { readonly output: Record<string, unknown>; readonly legacyCalls: number } {
-    let legacyCalls = 0;
+  }): { readonly output: Record<string, unknown>; readonly calls: readonly string[] } {
+    const calls: string[] = [];
     const app = {
       includeStandardAdditions: false,
       activate: (): void => {
-        legacyCalls += 1;
+        calls.push("legacy-activate");
         appKit.legacyActivate?.();
       },
       chooseFile: (): { toString: () => string } => {
+        calls.push("dialog");
         if (appKit.cancel === true) throw Object.assign(new Error("cancel"), { errorNumber: -128 });
         return { toString: () => "/tmp/picked.txt" };
       },
@@ -273,8 +274,14 @@ describe("macOS native dialog focus (#4596)", () => {
       $: {
         NSApplication: {
           sharedApplication: {
-            setActivationPolicy: (): boolean => appKit.policy?.() ?? true,
-            activateIgnoringOtherApps: (): void => appKit.activate?.(),
+            setActivationPolicy: (): boolean => {
+              calls.push("policy");
+              return appKit.policy?.() ?? true;
+            },
+            activateIgnoringOtherApps: (): void => {
+              calls.push("appkit-activate");
+              appKit.activate?.();
+            },
           },
         },
         NSApplicationActivationPolicyAccessory: 1,
@@ -291,48 +298,76 @@ describe("macOS native dialog focus (#4596)", () => {
       },
     };
     const output = runInNewContext(`${MACOS_NATIVE_FILE_DIALOG_SCRIPT}\nrun();`, sandbox) as string;
-    return { output: JSON.parse(output) as Record<string, unknown>, legacyCalls };
+    return { output: JSON.parse(output) as Record<string, unknown>, calls };
   }
 
-  it("reports the activation it could request, from the shipped script", () => {
-    const thrower = (): never => {
-      throw new Error("appkit");
+  const thrower = (): never => {
+    throw new Error("appkit");
+  };
+
+  // The foreground measurement on macOS 27.0.1 brought the helper to the front with exactly this
+  // sequence (AppKit request, then the legacy call), while the legacy call alone stayed behind.
+  it("keeps the measured activation sequence before the dialog, whatever a call returns", () => {
+    const measured = ["policy", "appkit-activate", "legacy-activate", "dialog"];
+    expect(runScript({}).calls).toEqual(measured);
+    expect(runScript({ policy: () => false }).calls).toEqual(measured);
+    expect(runScript({ activate: thrower }).calls).toEqual(measured);
+    expect(runScript({ legacyActivate: thrower }).calls).toEqual(measured);
+    expect(runScript({ policy: thrower }).calls).toEqual(["policy", "legacy-activate", "dialog"]);
+  });
+
+  it("reports each activation call on its own, from the shipped script", () => {
+    const report = (appKit: Parameters<typeof runScript>[0]): readonly unknown[] => {
+      const { output } = runScript(appKit);
+      return [output.activationRequest, output.legacyActivation];
     };
-    const requested = runScript({});
-    expect(requested.output.activationRequest).toBe("requested");
-    expect(requested.legacyCalls).toBe(0);
-    expect(runScript({ policy: () => false }).output.activationRequest).toBe("policy-refused");
-    const fallback = runScript({ policy: thrower });
-    expect(fallback.output.activationRequest).toBe("fallback");
-    expect(fallback.legacyCalls).toBe(1);
-    expect(runScript({ activate: thrower }).output.activationRequest).toBe("fallback");
-    expect(runScript({ policy: thrower, legacyActivate: thrower }).output.activationRequest).toBe(
+    expect(report({})).toEqual(["requested", "returned"]);
+    expect(report({ policy: () => false })).toEqual(["policy-refused", "returned"]);
+    expect(report({ policy: thrower })).toEqual(["failed", "returned"]);
+    expect(report({ activate: thrower })).toEqual(["failed", "returned"]);
+    expect(report({ legacyActivate: thrower })).toEqual(["requested", "failed"]);
+    expect(report({ policy: () => false, legacyActivate: thrower })).toEqual([
+      "policy-refused",
       "failed",
-    );
+    ]);
+    expect(report({ policy: thrower, legacyActivate: thrower })).toEqual(["failed", "failed"]);
     expect(runScript({ policy: () => false, cancel: true }).output).toEqual({
       cancelled: true,
       paths: [],
       activeAtClose: true,
       activationRequest: "policy-refused",
+      legacyActivation: "returned",
     });
   });
 
-  it("passes the reported activation request through and rejects an unknown one", async () => {
-    for (const activationRequest of ["requested", "policy-refused", "fallback", "failed"]) {
-      const runner = captureRunner(
-        { stdout: JSON.stringify({ cancelled: true, paths: [], activationRequest }) },
-        [],
-      );
-      await expect(
-        createMacosNativeFileDialogAdapter(runner).open({ mode: "open-file" }),
-      ).resolves.toEqual({ cancelled: true, paths: [], activationRequest });
+  it("passes the reported activation calls through and rejects unknown values", async () => {
+    const opened = (extra: Record<string, unknown>): Promise<unknown> =>
+      createMacosNativeFileDialogAdapter(
+        captureRunner({ stdout: JSON.stringify({ cancelled: true, paths: [], ...extra }) }, []),
+      ).open({ mode: "open-file" });
+    for (const activationRequest of ["requested", "policy-refused", "failed"]) {
+      await expect(opened({ activationRequest })).resolves.toEqual({
+        cancelled: true,
+        paths: [],
+        activationRequest,
+      });
     }
-    for (const activationRequest of ["activated", true]) {
+    for (const legacyActivation of ["returned", "failed"]) {
+      await expect(opened({ legacyActivation })).resolves.toEqual({
+        cancelled: true,
+        paths: [],
+        legacyActivation,
+      });
+    }
+    for (const extra of [
+      { activationRequest: "activated" },
+      { activationRequest: "fallback" },
+      { activationRequest: true },
+      { legacyActivation: "activated" },
+      { legacyActivation: true },
+    ]) {
       const error = await adapterFailure(
-        captureRunner(
-          { stdout: JSON.stringify({ cancelled: true, paths: [], activationRequest }) },
-          [],
-        ),
+        captureRunner({ stdout: JSON.stringify({ cancelled: true, paths: [], ...extra }) }, []),
       );
       expect(error.reason).toBe("failed");
     }

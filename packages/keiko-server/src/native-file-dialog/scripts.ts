@@ -18,16 +18,18 @@
 // osascript is a background-only process. On current macOS (seen on 27) its `activate()` no longer
 // brings it to the front, so the dialog was drawn but never became the key window: its default button stayed
 // grey and clicks in it did not select anything. The script therefore registers the process as an
-// accessory application (no Dock icon) and activates it itself before it opens the dialog. It
+// accessory application (no Dock icon) and activates it itself, then still calls the legacy
+// `app.activate()`, before it opens the dialog. That is the exact sequence the foreground
+// measurement brought to the front on macOS 27.0.1; `app.activate()` alone stayed behind. It
 // reports in `activeAtClose` whether it was the active application at the moment the dialog
 // returned — a post-close sample, not the panel's key state while it was open (the blocking
 // dialog call leaves no point to sample that, and macOS activates the helper only once its window
-// exists). A failed sample omits the key, which reads as unknown. It also reports in
-// `activationRequest` which activation it could request — not whether macOS activated it, which
-// happens asynchronously: "requested" (accessory policy set, activation requested),
-// "policy-refused" (macOS refused the accessory policy; activation still requested), "fallback"
-// (the AppKit calls threw and the legacy `app.activate()` returned) or "failed" (both threw). The
-// dialog opens in every case.
+// exists). A failed sample omits the key, which reads as unknown. It reports each activation call
+// on its own, as a request and not as an observed activation (macOS activates asynchronously):
+// `activationRequest` for the AppKit calls — "requested" (accessory policy set, activation
+// requested), "policy-refused" (macOS refused the accessory policy; activation still requested)
+// or "failed" (the AppKit calls threw) — and `legacyActivation` for `app.activate()` — "returned"
+// or "failed". The dialog opens in every case.
 export const MACOS_NATIVE_FILE_DIALOG_SCRIPT = `
 function activeAtClose() {
   try {
@@ -37,19 +39,23 @@ function activeAtClose() {
   }
 }
 
-function requestActivation(app) {
+function requestActivation() {
   try {
     const nsApp = $.NSApplication.sharedApplication;
     const policySet = nsApp.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
     nsApp.activateIgnoringOtherApps(true);
     return policySet ? "requested" : "policy-refused";
   } catch (nativeError) {
-    try {
-      app.activate();
-      return "fallback";
-    } catch (fallbackError) {
-      return "failed";
-    }
+    return "failed";
+  }
+}
+
+function legacyActivation(app) {
+  try {
+    app.activate();
+    return "returned";
+  } catch (legacyError) {
+    return "failed";
   }
 }
 
@@ -77,7 +83,8 @@ function run() {
   }
   // Bring the dialog forward as the key window. An activation request that fails never fails the
   // selection itself; it is reported with the result.
-  const activationRequest = requestActivation(app);
+  const activationRequest = requestActivation();
+  const legacyActivationResult = legacyActivation(app);
   try {
     let picked;
     if (config.mode === "open-directory") {
@@ -97,6 +104,7 @@ function run() {
       paths: paths,
       activeAtClose: activeAtClose(),
       activationRequest: activationRequest,
+      legacyActivation: legacyActivationResult,
     });
   } catch (error) {
     // -128 is the AppleScript "User canceled" error: a normal outcome, not a failure.
@@ -106,6 +114,7 @@ function run() {
         paths: [],
         activeAtClose: activeAtClose(),
         activationRequest: activationRequest,
+        legacyActivation: legacyActivationResult,
       });
     }
     throw error;

@@ -144,22 +144,30 @@ describe("native file dialog route", () => {
       dialogResult: "picked",
       helperActiveAtClose: "unknown",
       helperActivationRequest: "unknown",
+      helperLegacyActivation: "unknown",
     });
   });
 
-  it("records which activation the macOS helper could request before the dialog (#4596)", async () => {
-    for (const [activationRequest, helperActivationRequest] of [
-      ["requested", "requested"],
-      ["policy-refused", "policy-refused"],
-      ["fallback", "fallback"],
-      ["failed", "failed"],
-      [undefined, "unknown"],
+  it("records each activation call the macOS helper could make before the dialog (#4596)", async () => {
+    for (const [
+      activationRequest,
+      legacyActivation,
+      helperActivationRequest,
+      helperLegacyActivation,
+    ] of [
+      ["requested", "returned", "requested", "returned"],
+      ["policy-refused", "returned", "policy-refused", "returned"],
+      ["failed", "returned", "failed", "returned"],
+      ["requested", "failed", "requested", "failed"],
+      ["failed", "failed", "failed", "failed"],
+      [undefined, undefined, "unknown", "unknown"],
     ] as const) {
       const { deps, activity } = buildDeps({
         adapter: fakeAdapter({
           cancelled: true,
           paths: [],
           ...(activationRequest === undefined ? {} : { activationRequest }),
+          ...(legacyActivation === undefined ? {} : { legacyActivation }),
         }),
       });
 
@@ -172,7 +180,11 @@ describe("native file dialog route", () => {
           "native-file-dialog.selection.projected.counts",
           formatActivityLogProofLine(event),
         ),
-      ).toMatchObject({ dialogResult: "cancelled", helperActivationRequest });
+      ).toMatchObject({
+        dialogResult: "cancelled",
+        helperActivationRequest,
+        helperLegacyActivation,
+      });
     }
   });
 

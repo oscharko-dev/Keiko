@@ -72,18 +72,20 @@ macOS: `/usr/bin/osascript -l JavaScript -e <static JXA>` with the config as UTF
 grant); cancellation (AppleScript error −128) exits 0 with `cancelled: true`. osascript is a
 background-only process, and on current macOS its `activate()` no longer brings it forward: the
 dialog was drawn but never became the key window, so it could not be used. The script therefore
-sets the process's activation policy to accessory (no Dock icon) and activates it before the
-dialog opens (`NSApplication.setActivationPolicy` + `activateIgnoringOtherApps`, AppKit only, still
-no Apple event to another application). It reports `activeAtClose`, a post-close sample of
+sets the process's activation policy to accessory (no Dock icon) and activates it, then still
+calls the legacy `app.activate()`, before the dialog opens (`NSApplication.setActivationPolicy` +
+`activateIgnoringOtherApps`, AppKit only, still no Apple event to another application). That is the
+exact sequence the foreground measurement on macOS 27.0.1 brought to the front; `app.activate()`
+alone stayed behind. It reports `activeAtClose`, a post-close sample of
 whether the helper was the active application when the dialog returned — not the panel's key state
 while it was open, which the blocking call leaves no point to sample (macOS activates the helper
-only once the panel exists). A failed sample omits the key. It also reports which activation it could
-request as `activationRequest` — a request, not a confirmed activation, which macOS performs
-asynchronously: `requested` (accessory policy set, activation requested), `policy-refused` (the
-policy was refused, activation still requested), `fallback` (the AppKit calls threw and only the
-legacy `app.activate()` returned) or `failed` (both threw); the dialog opens in every case. The
-BFF records them as `helperActiveAtClose` (`active`, `inactive`, `unknown`) and
-`helperActivationRequest` (those four values, or `unknown`) on
+only once the panel exists). A failed sample omits the key. It reports each activation call on its
+own, as a request and not as a confirmed activation, which macOS performs asynchronously:
+`activationRequest` for the AppKit calls — `requested` (accessory policy set, activation
+requested), `policy-refused` (the policy was refused, activation still requested) or `failed` (the
+AppKit calls threw) — and `legacyActivation` for `app.activate()` — `returned` or `failed`; the
+dialog opens in every case. The BFF records them as `helperActiveAtClose` (`active`, `inactive`,
+`unknown`), `helperActivationRequest` and `helperLegacyActivation` (those values, or `unknown`) on
 `native-file-dialog.selection.projected`,
 which is written for every dialog result the adapter validated: `dialogResult` `picked`, `cancelled`,
 or `malformed` (a validated path count that does not fit the mode, still refused with 422). Helper

@@ -35,8 +35,10 @@ const MAX_STDOUT_BYTES = 256 * 1024;
 const MAX_STDERR_BYTES = 16 * 1024;
 const SIGKILL_ESCALATION_MS = 2_000;
 
-/** Which activation the macOS helper could request before it opened the dialog (#4596). */
-export type NativeDialogActivationRequest = "requested" | "policy-refused" | "fallback" | "failed";
+/** Which AppKit activation the macOS helper could request before it opened the dialog (#4596). */
+export type NativeDialogActivationRequest = "requested" | "policy-refused" | "failed";
+/** Whether the macOS helper's legacy `app.activate()` call returned or threw (#4596). */
+export type NativeDialogLegacyActivation = "returned" | "failed";
 
 export interface NativeFileDialogAdapterResult {
   readonly cancelled: boolean;
@@ -46,6 +48,8 @@ export interface NativeFileDialogAdapterResult {
   readonly activeAtClose?: boolean | undefined;
   // macOS only: which activation the helper could request before opening the dialog (#4596).
   readonly activationRequest?: NativeDialogActivationRequest | undefined;
+  // macOS only: whether the legacy `app.activate()` call that follows it returned (#4596).
+  readonly legacyActivation?: NativeDialogLegacyActivation | undefined;
 }
 
 export interface NativeFileDialogAdapter {
@@ -363,11 +367,20 @@ function processSummary(result: NativeDialogProcessResult): string {
 // otherwise untrusted input. A key outside this allowlist means either a broken/tampered helper
 // or content smuggling — reject rather than silently drop it, mirroring the "unknown key not
 // allowed (content-free)" convention in keiko-contracts/task-workspace.ts.
-const ADAPTER_OUTPUT_KEYS = new Set(["cancelled", "paths", "activeAtClose", "activationRequest"]);
+const ADAPTER_OUTPUT_KEYS = new Set([
+  "cancelled",
+  "paths",
+  "activeAtClose",
+  "activationRequest",
+  "legacyActivation",
+]);
 const ACTIVATION_REQUESTS: ReadonlySet<unknown> = new Set<NativeDialogActivationRequest>([
   "requested",
   "policy-refused",
-  "fallback",
+  "failed",
+]);
+const LEGACY_ACTIVATIONS: ReadonlySet<unknown> = new Set<NativeDialogLegacyActivation>([
+  "returned",
   "failed",
 ]);
 
@@ -375,6 +388,12 @@ function optionalActivationRequest(
   value: unknown,
 ): value is NativeDialogActivationRequest | undefined {
   return value === undefined || ACTIVATION_REQUESTS.has(value);
+}
+
+function optionalLegacyActivation(
+  value: unknown,
+): value is NativeDialogLegacyActivation | undefined {
+  return value === undefined || LEGACY_ACTIVATIONS.has(value);
 }
 
 function optionalBoolean(value: unknown): value is boolean | undefined {
@@ -394,6 +413,7 @@ interface RawAdapterOutput {
   readonly paths: readonly unknown[];
   readonly activeAtClose: boolean | undefined;
   readonly activationRequest: NativeDialogActivationRequest | undefined;
+  readonly legacyActivation: NativeDialogLegacyActivation | undefined;
 }
 
 function validateAdapterOutputShape(parsed: unknown): RawAdapterOutput {
@@ -408,7 +428,8 @@ function validateAdapterOutputShape(parsed: unknown): RawAdapterOutput {
   }
   if (
     !optionalBoolean(parsed.activeAtClose) ||
-    !optionalActivationRequest(parsed.activationRequest)
+    !optionalActivationRequest(parsed.activationRequest) ||
+    !optionalLegacyActivation(parsed.legacyActivation)
   ) {
     throw new NativeFileDialogAdapterError("failed", "native dialog output shape was invalid");
   }
@@ -417,6 +438,7 @@ function validateAdapterOutputShape(parsed: unknown): RawAdapterOutput {
     paths: parsed.paths,
     activeAtClose: parsed.activeAtClose,
     activationRequest: parsed.activationRequest,
+    legacyActivation: parsed.legacyActivation,
   };
 }
 
@@ -432,6 +454,7 @@ function parseAdapterOutput(stdout: string): NativeFileDialogAdapterResult {
     paths: rawPaths,
     activeAtClose,
     activationRequest,
+    legacyActivation,
   } = validateAdapterOutputShape(parsed);
   if (rawPaths.length > NATIVE_FILE_DIALOG_MAX_SELECTIONS) {
     throw new NativeFileDialogAdapterError("failed", "native dialog returned too many paths");
@@ -452,6 +475,7 @@ function parseAdapterOutput(stdout: string): NativeFileDialogAdapterResult {
     paths,
     ...(activeAtClose === undefined ? {} : { activeAtClose }),
     ...(activationRequest === undefined ? {} : { activationRequest }),
+    ...(legacyActivation === undefined ? {} : { legacyActivation }),
   };
 }
 

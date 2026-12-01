@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "1fbf15d858cb180893d94959f953fa78905f976ff4806d38489ff4be31ee45ff",
+    "catalogDigest": "022a81fcee9aa23404c834facca25f44fed0c24fc668fade056205ced86d0dfd",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -42934,7 +42934,13 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["requested", "policy-refused", "fallback", "failed", "unknown"]
+            "values": ["requested", "policy-refused", "failed", "unknown"]
+          },
+          "helperLegacyActivation": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["returned", "failed", "unknown"]
           }
         },
         "causal": "correlation",
@@ -42943,8 +42949,8 @@
         "failureClasses": ["native-file-dialog-projection"],
         "proofIds": ["native-file-dialog.selection.projected.counts"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/native-file-dialog/route.ts:50",
-        "emitterSites": ["packages/keiko-server/src/native-file-dialog/route.ts:277"]
+        "registrationSite": "packages/keiko-server/src/native-file-dialog/route.ts:51",
+        "emitterSites": ["packages/keiko-server/src/native-file-dialog/route.ts:288"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -113507,6 +113513,12 @@
                   "required": true
                 },
                 {
+                  "name": "helperLegacyActivation",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "completeness-state",
@@ -128754,7 +128766,7 @@
     {
       "op": "POST /api/native-file-dialog/open",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/native-file-dialog/route.ts:361",
+      "site": "packages/keiko-server/src/native-file-dialog/route.ts:373",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -132760,7 +132772,7 @@
     {
       "op": "native-file-dialog.selection.projected",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/native-file-dialog/route.ts:53",
+      "site": "packages/keiko-server/src/native-file-dialog/route.ts:54",
       "package": "keiko-server"
     },
     {

@@ -42,6 +42,7 @@ import {
   nativeFileDialogSupported,
   type NativeFileDialogAdapter,
   type NativeDialogActivationRequest,
+  type NativeDialogLegacyActivation,
   type NativeFileDialogAdapterResult,
 } from "./adapter.js";
 
@@ -80,15 +81,23 @@ const NATIVE_FILE_DIALOG_SELECTION_PROJECTED_OPERATION = defineActivityLogOperat
       required: true,
       values: ["active", "inactive", "unknown"],
     },
-    // Which activation the macOS helper could request before it opened the dialog — a request, not a
-    // confirmed activation (macOS activates asynchronously): "requested", "policy-refused" (the
-    // accessory policy was refused, activation still requested), "fallback" (only the legacy
-    // activate call returned), "failed" (no request returned); "unknown" means no report (Windows).
+    // Which AppKit activation the macOS helper could request before it opened the dialog — a
+    // request, not a confirmed activation (macOS activates asynchronously): "requested",
+    // "policy-refused" (the accessory policy was refused, activation still requested), "failed"
+    // (the AppKit calls threw); "unknown" means no report (Windows).
     helperActivationRequest: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["requested", "policy-refused", "fallback", "failed", "unknown"],
+      values: ["requested", "policy-refused", "failed", "unknown"],
+    },
+    // Whether the legacy `app.activate()` call the macOS helper makes after the AppKit request
+    // returned or threw — again a request, not an observed activation; "unknown" means no report.
+    helperLegacyActivation: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["returned", "failed", "unknown"],
     },
   },
   causal: "correlation",
@@ -233,6 +242,7 @@ async function validateSelection(
 interface HelperEvidence {
   readonly helperActiveAtClose: "active" | "inactive" | "unknown";
   readonly helperActivationRequest: NativeDialogActivationRequest | "unknown";
+  readonly helperLegacyActivation: NativeDialogLegacyActivation | "unknown";
 }
 
 function sampledActivity(
@@ -246,6 +256,7 @@ function helperEvidenceOf(adapterResult: NativeFileDialogAdapterResult): HelperE
   return {
     helperActiveAtClose: sampledActivity(adapterResult.activeAtClose),
     helperActivationRequest: adapterResult.activationRequest ?? "unknown",
+    helperLegacyActivation: adapterResult.legacyActivation ?? "unknown",
   };
 }
 
@@ -284,6 +295,7 @@ function emitSelectionProjected(
         dialogResult: settlement.result,
         helperActiveAtClose: helper.helperActiveAtClose,
         helperActivationRequest: helper.helperActivationRequest,
+        helperLegacyActivation: helper.helperLegacyActivation,
       },
     ),
   );

@@ -45491,6 +45491,12 @@
               "required": true
             },
             {
+              "name": "helperLegacyActivation",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "completeness-state",
