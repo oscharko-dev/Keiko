@@ -2,7 +2,7 @@
   "issue": 3405,
   "epic": 3403,
   "verdict": "PASS",
-  "cssSha256": "567b858bf692dbb136ba0cad12779eddaabf5247ed6b1e4094cbf8c2d0857201",
+  "cssSha256": "832a20a2421818c1cb4c13f231cd2829af76639c65a827f8c2515753a52fef8e",
   "sourceProvenanceVersion": 2,
   "sourceFiles": [
     {
@@ -83,7 +83,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "567b858bf692dbb136ba0cad12779eddaabf5247ed6b1e4094cbf8c2d0857201"
+      "sha256": "832a20a2421818c1cb4c13f231cd2829af76639c65a827f8c2515753a52fef8e"
     },
     {
       "path": "packages/keiko-ui/src/lib/api.ts",
@@ -124,7 +124,7 @@
   "harness": "tests/e2e/config/playwright.issue-1696-update-ui.config.ts",
   "route": "/",
   "appPath": "packaged-cli-ui",
-  "generatedAt": "2026-12-01T12:29:45.433Z",
+  "generatedAt": "2026-12-01T12:37:42.873Z",
   "visualFixtureScope": "All screenshot captures use deterministic /api/update/* fixtures. They prove rendered UI behavior only, never native handoff, real package replacement, or production-BFF update success.",
   "captures": [
     {
