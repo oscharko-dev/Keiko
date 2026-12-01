@@ -1,10 +1,11 @@
 /**
  * Window header layout regression — the header row holds the icon, the title, the path pill and
- * the window buttons. The path pill kept its room while the title shrank, so a Files window at its
- * 290px default read "F…". The title must keep its width (a long title is capped and ends in an
- * ellipsis) and the path pill must be the part that gives way, down to its floor.
+ * the window buttons. The path pill started at its full width while the title shrank, so a Files
+ * window at its 290px default read "F…". The pill must give way first, down to a floor that itself
+ * yields to the room the window buttons leave, and a header too narrow for the pill drops it. The
+ * rendered widths are measured by tests/e2e/window-header-fit.smoke.spec.ts.
  */
-import postcss, { type Declaration, type Rule } from "postcss";
+import postcss, { type AtRule, type Declaration, type Rule } from "postcss";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -25,17 +26,29 @@ function declarationsFor(selector: string): Map<string, string> {
   return found;
 }
 
+function containerRuleHides(selector: string): boolean {
+  let hides = false;
+  root.walkAtRules("container", (atRule: AtRule) => {
+    atRule.walkRules((rule: Rule) => {
+      if (!rule.selectors.some((s) => s.trim() === selector)) return;
+      rule.walkDecls("display", (decl: Declaration) => {
+        if (decl.value === "none") hides = true;
+      });
+    });
+  });
+  return hides;
+}
+
 describe("window header styles", () => {
-  it("keeps the window title from shrinking and caps a long title", () => {
-    const title = declarationsFor(".win-title");
-    expect(title.get("flex")).toBe("none");
-    expect(title.get("max-width")).toBe("45%");
-    expect(title.get("text-overflow")).toBe("ellipsis");
+  it("lets the path pill give way before the title", () => {
+    const pill = declarationsFor(".win-sub");
+    expect(pill.get("flex")).toBe("0 100000 auto");
+    expect(pill.get("min-width")).toBe("min(72px, max(0px, calc((100% - 132px) / 2)))");
+    expect(declarationsFor(".win-title").get("min-width")).toBe("0");
   });
 
-  it("lets the path pill give way down to its floor", () => {
-    const pill = declarationsFor(".win-sub");
-    expect(pill.get("flex")).toBe("0 1 auto");
-    expect(pill.get("min-width")).toBe("72px");
+  it("drops the pill in a header too narrow for it", () => {
+    expect(declarationsFor(".win-head").get("container-type")).toBe("inline-size");
+    expect(containerRuleHides(".win-head .win-sub")).toBe(true);
   });
 });

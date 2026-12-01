@@ -4480,6 +4480,13 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   flex: none;
   cursor: grab;
   user-select: none;
+  container-type: inline-size;
+}
+/* A header too narrow for the pill's padding drops the pill so the window buttons keep their room. */
+@container (max-width: 170px) {
+  .win-head .win-sub {
+    display: none;
+  }
 }
 .window[data-dragging="true"],
 .window[data-dragging="true"] * {
@@ -4490,10 +4497,6 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   place-items: center;
 }
 .win-title {
-  /* The title keeps its width and the path pill gives way: a narrow window (Files opens at
-     290px) read "F…" while the path kept its room. A long title still ends in an ellipsis. */
-  flex: none;
-  max-width: 45%;
   min-width: 0;
   font-size: 13.5px;
   font-weight: var(--weight-strong);
@@ -4506,8 +4509,12 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 1 auto;
-  min-width: 72px;
+  /* The pill gives way before the title: its shrink weight makes it reach its 72px floor while the
+     title keeps its width (with an even weight a 290px Files window read "F…"). Below that, the
+     floor is half the room left after the icon, the gaps and the window buttons (14 + 4 × 6 + 94 =
+     132px), so title and pill share it and the buttons stay inside the frame. */
+  flex: 0 100000 auto;
+  min-width: min(72px, max(0px, calc((100% - 132px) / 2)));
   min-height: 24px;
   box-sizing: border-box;
   font-size: 11.5px;
