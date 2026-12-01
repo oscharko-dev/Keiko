@@ -29,7 +29,7 @@
     "@modelcontextprotocol/server": "2.4.0",
     "@oscharko-dev/keiko-contracts": "1.5.13",
     "@oscharko-dev/keiko-security": "1.5.13",
-    "cross-spawn": "7.0.6"
+    "cross-spawn": "7.1.2"
   },
   "private": true,
   "devDependencies": {
