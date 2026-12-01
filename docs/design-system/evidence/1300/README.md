@@ -633,3 +633,11 @@ files against `dev` was checked: every changed line is a `version` field or an i
 input digests were updated in the four proofs; the other digests, the captures of the 2026-11-30
 rerun, the rendered CSS digest, the measurements, the tolerances and the accessibility records are
 unchanged, and no producer was rerun.
+
+## glob 14.0.6 lockfile rerun — 2026-12-01
+
+The root override `"glob@^13"` moves from 14.0.3 to 14.0.6 (GHSA-qxr8-q827-836c), a non-version
+change of `package-lock.json`, so the version-only exception does not apply. All four producers
+were rerun in the Linux gates container (Node 26.13.1) on a copy that carries the real commit, and
+each passed: equivalence harness, browser capture, editor capture and the accessibility proof
+(0 serious or critical violations). The proofs now record that commit as `repoHeadSha`.
