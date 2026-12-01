@@ -128,6 +128,10 @@ Connected folders do not need Git metadata or a `package.json`. Run `npx keiko i
 - The UI can create a local runtime config during first-run setup. To list models, Keiko calls the gateway model list endpoint you configured — credentials stay in your local config.
 - Keiko serves loopback only: `npx keiko start` and the UI validate a loopback host value, and the server always binds `127.0.0.1`. `npx keiko start --port <n>` sets the Port to bind (default: 1983).
 
+## What's new in 1.5.14
+
+- **Dialog headers are back in shape.** The New window and relationship dialogs show their icon, title, subtitle and close button in one row again, and the close button has its size, hover and focus ring. The rules were lost when the window launcher was removed in 1.5.13.
+
 ## What's new in 1.5.13
 
 - **A Coding Workbench for developers.** Every shell command stands verbatim with its exit code, duration and output in one console panel, for the whole run; a failing command opens by itself. Every other tool call opens to its arguments, its result (a file change's diff) and its error. Detail that the live feed had to shed under load is read back per call instead of being lost. Thinking is one quiet line, the run status and the only working indicator sit at the composer, the composer is the one Chat uses, and an approval or review card appears directly above it.
