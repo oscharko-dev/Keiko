@@ -82,7 +82,7 @@ only once the panel exists). A failed sample omits the key. The BFF records it a
 which is written for every dialog result the adapter validated: `dialogResult` `picked`, `cancelled`,
 or `malformed` (a validated path count that does not fit the mode, still refused with 422). Helper
 output the adapter rejects — not JSON, a non-string path, or more than
-`NATIVE_FILE_DIALOG_MAX_SELECTIONS` paths — never reaches the projection and is answered with 502
+`NATIVE_FILE_DIALOG_MAX_SELECTIONS` paths, or a cancellation that names paths — never reaches the projection and is answered with 502
 `NATIVE_DIALOG_FAILED`.
 
 Windows: `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -STA

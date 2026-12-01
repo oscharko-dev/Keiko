@@ -254,6 +254,24 @@ describe("macOS native dialog focus (#4596)", () => {
   });
 });
 
+describe("contradictory cancellation output (#4596)", () => {
+  // Both shipped helpers report a cancellation with an empty path list. A cancellation that still
+  // names paths is malformed helper output, not a clean cancel to record as complete.
+  it("rejects a cancellation that names paths as a failed result", async () => {
+    const error = await adapterFailure(
+      captureRunner({ stdout: JSON.stringify({ cancelled: true, paths: ["/tmp/x"] }) }, []),
+    );
+    expect(error.reason).toBe("failed");
+  });
+
+  it("still accepts a cancellation with an empty path list", async () => {
+    const runner = captureRunner({ stdout: JSON.stringify({ cancelled: true, paths: [] }) }, []);
+    await expect(
+      createMacosNativeFileDialogAdapter(runner).open({ mode: "open-file" }),
+    ).resolves.toEqual({ cancelled: true, paths: [] });
+  });
+});
+
 describe("Windows native folder picker foreground owner (issue #2151)", () => {
   // The BFF's PowerShell helper is a background process, so a modal dialog it opens WITHOUT an
   // owner window lands behind the browser that triggered it (Windows foreground lock) and the

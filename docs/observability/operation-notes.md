@@ -1578,7 +1578,7 @@ cannot discard the native feedback or canonical failure evidence.
 `dialogResult` is `picked`, `cancelled` or `malformed` (a validated path count that does not fit the
 mode, refused with 422), and `outcome`, `selectionCount` and `rejectedSelectionCount` count the accepted
 and refused selections. The line is written before an all-refused or malformed 422 as well. Helper output the adapter
-rejects (not JSON, a non-string path, more than `NATIVE_FILE_DIALOG_MAX_SELECTIONS` paths) never
+rejects (not JSON, a non-string path, more than `NATIVE_FILE_DIALOG_MAX_SELECTIONS` paths, a cancellation that names paths) never
 reaches the projection and is answered with 502 `NATIVE_DIALOG_FAILED`.
 `helperActiveAtClose` is a post-close sample of whether the dialog helper was the active
 application when the dialog returned. It is a post-close observation only: `inactive` means the

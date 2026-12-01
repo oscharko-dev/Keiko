@@ -401,6 +401,10 @@ function parseAdapterOutput(stdout: string): NativeFileDialogAdapterResult {
   if (rawPaths.length > NATIVE_FILE_DIALOG_MAX_SELECTIONS) {
     throw new NativeFileDialogAdapterError("failed", "native dialog returned too many paths");
   }
+  // Both helpers report a cancellation with no paths; one that names paths is malformed output.
+  if (cancelled && rawPaths.length > 0) {
+    throw new NativeFileDialogAdapterError("failed", "native dialog cancellation named paths");
+  }
   const paths: string[] = [];
   for (const value of rawPaths) {
     if (typeof value !== "string") {
