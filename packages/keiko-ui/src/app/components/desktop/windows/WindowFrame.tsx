@@ -77,6 +77,8 @@ const CONTENT_MIN_ZOOM = 0.5;
 const CONTENT_MAX_ZOOM = 2;
 const HEADER_CONTROL_GUTTER_PX = 210;
 const HEADER_ZOOM_MIN_WIDTH_PX = 340;
+// A zoomed header's reset and window buttons need 17px padding + 36 + 2 × 6 + 94 = 159 layout px.
+const HEADER_ZOOM_RESET_MIN_LAYOUT_PX = 160;
 const AUTO_GROW_EPSILON_PX = 8;
 // .window uses border-box geometry; content zoom must fit its bordered inner frame.
 const WINDOW_FRAME_BORDER_PX = 2;
@@ -1405,7 +1407,14 @@ function WindowFrameImpl({
   const sub = bodyMode === "full" ? subText(win.type, win.cfg) : null;
   const windowTitle = localizedWindowTitle(t, win.type);
   const windowLabel = accessibleWindowLabel(windowTitle, sub, selected, t);
-  const showHeaderZoom = bodyMode === "full" && ew >= HEADER_ZOOM_MIN_WIDTH_PX;
+  // A changed zoom must never take away the controls that undo it (#4596): the window's own width
+  // decides, not the zoomed layout width `ew`, a zoomed window keeps the group even when its zoomed
+  // content falls back to a compact body, and a narrower zoomed window keeps it while its header
+  // still fits the reset.
+  const headerFitsZoom =
+    win.w - WINDOW_FRAME_BORDER_PX >= HEADER_ZOOM_MIN_WIDTH_PX ||
+    (zoom !== 1 && ew >= HEADER_ZOOM_RESET_MIN_LAYOUT_PX);
+  const showHeaderZoom = (bodyMode === "full" || zoom !== 1) && headerFitsZoom;
   // Issue #1580 — bound per-window layout/style recalc (item 8: `contain`) so a
   // scene-zoom relayout or an intra-window reflow does not cascade across all N
   // windows, and skip layout/paint for windows panned off the viewport (item 10:
@@ -1507,6 +1516,7 @@ function WindowFrameImpl({
           <header
             className="win-head"
             data-window-header
+            data-zoomed={zoom === 1 ? undefined : "true"}
             onPointerDown={onHeaderPointerDown}
             onDoubleClick={(e) => {
               if (!layoutLocked && shouldMaximizeFromHeaderDoubleClick(e)) api.maximize(win.id);

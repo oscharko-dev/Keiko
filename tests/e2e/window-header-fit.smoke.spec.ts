@@ -11,7 +11,7 @@
 //
 // Tagged @smoke so every engine in the required browser lanes proves the layout.
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 
 const MIN_WINDOW_WIDTH = 150;
 const MAX_WINDOW_WIDTH = 700;
@@ -21,6 +21,8 @@ const ZOOM_MIN_WINDOW_WIDTH = 340;
 const HISTORY_WINDOW_WIDTHS = [380, 400];
 const TITLES = ["Files", "Coding Workbench", "A very long chat title that keeps going and going"];
 const PATHS = ["/Users/person/Projects/Keiko/some/very/long/path/to/a/folder", "/a", null];
+// WindowFrame's content zoom steps other than 100%.
+const ZOOMS = [0.5, 0.6, 0.7, 0.8, 0.9, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2];
 
 interface HeaderFit {
   readonly clipped: readonly string[];
@@ -28,6 +30,9 @@ interface HeaderFit {
   readonly zoomShown: number;
   readonly zoomCrampsTitle: readonly string[];
   readonly historyZoom: readonly boolean[];
+  readonly zoomedClipped: readonly string[];
+  readonly zoomedWithoutReset: readonly string[];
+  readonly zoomedOverlaps: readonly string[];
   readonly filesTitleWidth: number;
   readonly filesTitleNeeded: number;
 }
@@ -44,11 +49,23 @@ test("window header @smoke — titles stay readable and the window buttons stay 
     (source, input): HeaderFit => {
       // The parts every window header has (icon, title, spacer, window buttons), plus the content
       // zoom group WindowFrame adds from ZOOM_MIN_WINDOW_WIDTH up.
-      const buildFrame = (width: number, title: string, path: string | null): HTMLElement => {
+      const buildFrame = (
+        width: number,
+        title: string,
+        path: string | null,
+        zoom = 1,
+      ): HTMLElement => {
         const frame = document.createElement("div");
         frame.className = "window";
         frame.style.cssText = `position:relative;width:${String(width)}px;overflow:hidden;`;
+        // WindowFrame scales the whole window content, header included: the header is laid out in
+        // width / zoom and drawn scaled by the zoom.
+        const content = document.createElement("div");
+        content.style.cssText = `width:${String(width / zoom)}px;transform:scale(${String(zoom)});transform-origin:0 0;`;
+        frame.appendChild(content);
         const header = source.cloneNode(true) as HTMLElement;
+        if (zoom === 1) header.removeAttribute("data-zoomed");
+        else header.setAttribute("data-zoomed", "true");
         const kept = width >= input.zoomMin ? ".win-zoom, " : "";
         for (const child of [...header.children]) {
           if (!child.matches(`${kept}.win-ico, .win-title, .spacer, .win-traffic`)) child.remove();
@@ -66,7 +83,7 @@ test("window header @smoke — titles stay readable and the window buttons stay 
           pill.appendChild(text);
           titleNode.after(pill);
         }
-        frame.appendChild(header);
+        content.appendChild(header);
         return frame;
       };
       const buttonsClipped = (frame: HTMLElement): boolean => {
@@ -119,6 +136,32 @@ test("window header @smoke — titles stay readable and the window buttons stay 
           }
         }
       }
+      // A zoomed window keeps its zoom reset and its window buttons at every width that shows the
+      // group, and nothing in its header overlaps them.
+      const zoomedClipped: string[] = [];
+      const zoomedWithoutReset: string[] = [];
+      const zoomedOverlaps: string[] = [];
+      const resetMissing = (frame: HTMLElement): boolean => {
+        const reset = frame.querySelector(".win-zpct")?.getBoundingClientRect();
+        const right = frame.getBoundingClientRect().right;
+        return reset === undefined || reset.width === 0 || reset.right > right + 0.5;
+      };
+      const measureZoomed = (zoom: number, title: string, path: string | null): void => {
+        for (let width = input.zoomMin; width <= input.max; width += 20) {
+          const frame = host.appendChild(buildFrame(width, title, path, zoom));
+          const label = `${String(width)}px ${String(zoom * 100)}% "${title}" ${path ?? "-"}`;
+          if (buttonsClipped(frame)) zoomedClipped.push(label);
+          if (resetMissing(frame)) zoomedWithoutReset.push(label);
+          if (zoomOverlapsNeighbour(frame)) zoomedOverlaps.push(label);
+          frame.remove();
+        }
+      };
+      const measureZoomStep = (zoom: number): void => {
+        for (const title of input.titles) {
+          for (const path of input.paths) measureZoomed(zoom, title, path);
+        }
+      };
+      input.zooms.forEach(measureZoomStep);
       // The default Chat History (380px) and Coding History (400px) windows name no folder and
       // must keep their zoom controls.
       const historyZoom = input.historyWidths.map((width: number) => {
@@ -137,6 +180,9 @@ test("window header @smoke — titles stay readable and the window buttons stay 
         zoomShown: shown,
         zoomCrampsTitle,
         historyZoom,
+        zoomedClipped,
+        zoomedWithoutReset,
+        zoomedOverlaps,
         filesTitleWidth: filesTitle.clientWidth,
         filesTitleNeeded: filesTitle.scrollWidth,
       };
@@ -151,6 +197,7 @@ test("window header @smoke — titles stay readable and the window buttons stay 
       zoomMin: ZOOM_MIN_WINDOW_WIDTH,
       midTitle: TITLES[1],
       historyWidths: HISTORY_WINDOW_WIDTHS,
+      zooms: ZOOMS,
     },
   );
 
@@ -159,6 +206,53 @@ test("window header @smoke — titles stay readable and the window buttons stay 
   expect(fit.zoomShown).toBeGreaterThan(0);
   expect(fit.zoomCrampsTitle).toEqual([]);
   expect(fit.historyZoom).toEqual([true, true]);
+  expect(fit.zoomedClipped).toEqual([]);
+  expect(fit.zoomedWithoutReset).toEqual([]);
+  expect(fit.zoomedOverlaps).toEqual([]);
   expect(fit.filesTitleNeeded).toBeGreaterThan(0);
   expect(fit.filesTitleWidth).toBeGreaterThanOrEqual(fit.filesTitleNeeded);
 });
+
+// The header is part of the zoomed window content, so zooming in narrows the header's own layout box:
+// a 380px window at 110% lays its header out in 344px. The first Zoom in must not take away the
+// controls that undo it.
+for (const name of ["Chat History", "Coding History"]) {
+  test(`window header @smoke — ${name} keeps its zoom reset after Zoom in`, async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name, exact: true }).click();
+    const frame = page.locator(".window[data-window-id]").filter({
+      has: page.getByRole("button", { name: `Close ${name} window`, exact: true }),
+    });
+    const zoomIn = frame.getByRole("button", { name: `Zoom ${name} content in`, exact: true });
+    const reset = (percent: number): Locator =>
+      frame.getByRole("button", {
+        name: `${String(percent)}% — reset ${name} content zoom`,
+        exact: true,
+      });
+    const usable = async (percent: number): Promise<boolean> =>
+      reset(percent).evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        const window = node.closest(".window")?.getBoundingClientRect();
+        return (
+          window !== undefined &&
+          box.width > 0 &&
+          box.left >= window.left - 0.5 &&
+          box.right <= window.right + 0.5
+        );
+      });
+    await expect(reset(100)).toBeVisible({ timeout: 30_000 });
+    let percent = 100;
+    // Zoom in step by step for as long as the header offers it; the zoom in/out buttons give way
+    // only once the header is too narrow for anything but the reset (from 190% in a 380px window).
+    while (percent < 200 && (await zoomIn.isVisible())) {
+      await zoomIn.click();
+      percent += 10;
+      await expect(reset(percent)).toBeVisible();
+      expect(await usable(percent), `${name} at ${String(percent)}%`).toBe(true);
+    }
+    expect(percent).toBeGreaterThanOrEqual(190);
+    await reset(percent).click();
+    await expect(reset(100)).toBeVisible();
+    expect(await usable(100)).toBe(true);
+  });
+}
