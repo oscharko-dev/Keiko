@@ -62,7 +62,7 @@
     "@oscharko-dev/keiko-editor": "1.5.13",
     "katex": "0.19.1",
     "mermaid": "12.3.0",
-    "monaco-editor": "0.57.0",
+    "monaco-editor": "0.58.0",
     "next": "16.4.6",
     "prosemirror-commands": "1.7.2",
     "prosemirror-history": "1.5.2",
@@ -72,7 +72,7 @@
     "prosemirror-model": "1.25.13",
     "prosemirror-schema-list": "1.6.1",
     "prosemirror-state": "1.4.4",
-    "prosemirror-view": "1.43.0",
+    "prosemirror-view": "1.43.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
