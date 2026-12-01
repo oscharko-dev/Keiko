@@ -45479,7 +45479,7 @@
               "required": true
             },
             {
-              "name": "helperActivation",
+              "name": "helperActivationRequest",
               "type": "string",
               "dataClass": "closed-enum",
               "required": true

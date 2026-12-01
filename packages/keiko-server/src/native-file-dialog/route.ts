@@ -41,6 +41,7 @@ import {
   NativeFileDialogAdapterError,
   nativeFileDialogSupported,
   type NativeFileDialogAdapter,
+  type NativeDialogActivationRequest,
   type NativeFileDialogAdapterResult,
 } from "./adapter.js";
 
@@ -79,13 +80,15 @@ const NATIVE_FILE_DIALOG_SELECTION_PROJECTED_OPERATION = defineActivityLogOperat
       required: true,
       values: ["active", "inactive", "unknown"],
     },
-    // Whether the macOS helper could activate itself before it opened the dialog: "failed" means the
-    // dialog opened without the activation that makes it usable; "unknown" means no report (Windows).
-    helperActivation: {
+    // Which activation the macOS helper could request before it opened the dialog — a request, not a
+    // confirmed activation (macOS activates asynchronously): "requested", "policy-refused" (the
+    // accessory policy was refused, activation still requested), "fallback" (only the legacy
+    // activate call returned), "failed" (no request returned); "unknown" means no report (Windows).
+    helperActivationRequest: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["activated", "failed", "unknown"],
+      values: ["requested", "policy-refused", "fallback", "failed", "unknown"],
     },
   },
   causal: "correlation",
@@ -229,7 +232,7 @@ async function validateSelection(
 // mismatch against what the user selected). `rejectedSelectionCount`/`partial` close that gap.
 interface HelperEvidence {
   readonly helperActiveAtClose: "active" | "inactive" | "unknown";
-  readonly helperActivation: "activated" | "failed" | "unknown";
+  readonly helperActivationRequest: NativeDialogActivationRequest | "unknown";
 }
 
 function sampledActivity(
@@ -239,17 +242,10 @@ function sampledActivity(
   return activeAtClose ? "active" : "inactive";
 }
 
-function reportedActivation(
-  activationFailed: boolean | undefined,
-): HelperEvidence["helperActivation"] {
-  if (activationFailed === undefined) return "unknown";
-  return activationFailed ? "failed" : "activated";
-}
-
 function helperEvidenceOf(adapterResult: NativeFileDialogAdapterResult): HelperEvidence {
   return {
     helperActiveAtClose: sampledActivity(adapterResult.activeAtClose),
-    helperActivation: reportedActivation(adapterResult.activationFailed),
+    helperActivationRequest: adapterResult.activationRequest ?? "unknown",
   };
 }
 
@@ -287,7 +283,7 @@ function emitSelectionProjected(
         rejectedSelectionCount: settlement.rejectedSelectionCount,
         dialogResult: settlement.result,
         helperActiveAtClose: helper.helperActiveAtClose,
-        helperActivation: helper.helperActivation,
+        helperActivationRequest: helper.helperActivationRequest,
       },
     ),
   );

@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -245,32 +246,96 @@ describe("macOS native dialog focus (#4596)", () => {
     ).resolves.toEqual({ cancelled: true, paths: [] });
   });
 
-  it("reports a failed activation instead of swallowing it", () => {
-    const script = MACOS_NATIVE_FILE_DIALOG_SCRIPT;
-    expect(script).toContain("let activationFailed = false;");
-    expect(script).toMatch(/catch \(policyError\) \{\s*activationFailed = true;\s*\}/u);
-    expect(script).toMatch(/catch \(activateError\) \{\s*activationFailed = true;\s*\}/u);
-    expect(script).not.toMatch(/catch \(\w+\) \{\}/u);
-    expect(script.match(/activationFailed: activationFailed/gu)).toHaveLength(2);
+  // Runs the shipped JXA in a sandbox whose AppKit and Standard Additions are fakes, so the
+  // activation request it reports is observed from the script itself, not restated here.
+  function runScript(appKit: {
+    readonly policy?: () => boolean;
+    readonly activate?: () => void;
+    readonly legacyActivate?: () => void;
+    readonly cancel?: boolean;
+  }): { readonly output: Record<string, unknown>; readonly legacyCalls: number } {
+    let legacyCalls = 0;
+    const app = {
+      includeStandardAdditions: false,
+      activate: (): void => {
+        legacyCalls += 1;
+        appKit.legacyActivate?.();
+      },
+      chooseFile: (): { toString: () => string } => {
+        if (appKit.cancel === true) throw Object.assign(new Error("cancel"), { errorNumber: -128 });
+        return { toString: () => "/tmp/picked.txt" };
+      },
+    };
+    const sandbox = {
+      ObjC: { import: (): void => undefined },
+      Application: { currentApplication: (): typeof app => app },
+      Path: (path: string): string => path,
+      $: {
+        NSApplication: {
+          sharedApplication: {
+            setActivationPolicy: (): boolean => appKit.policy?.() ?? true,
+            activateIgnoringOtherApps: (): void => appKit.activate?.(),
+          },
+        },
+        NSApplicationActivationPolicyAccessory: 1,
+        NSFileHandle: { fileHandleWithStandardInput: { readDataToEndOfFile: "stdin" } },
+        NSString: {
+          alloc: {
+            initWithDataEncoding: (): { js: string } => ({
+              js: JSON.stringify({ mode: "open-file" }),
+            }),
+          },
+        },
+        NSUTF8StringEncoding: 4,
+        NSRunningApplication: { currentApplication: { active: true } },
+      },
+    };
+    const output = runInNewContext(`${MACOS_NATIVE_FILE_DIALOG_SCRIPT}\nrun();`, sandbox) as string;
+    return { output: JSON.parse(output) as Record<string, unknown>, legacyCalls };
+  }
+
+  it("reports the activation it could request, from the shipped script", () => {
+    const thrower = (): never => {
+      throw new Error("appkit");
+    };
+    const requested = runScript({});
+    expect(requested.output.activationRequest).toBe("requested");
+    expect(requested.legacyCalls).toBe(0);
+    expect(runScript({ policy: () => false }).output.activationRequest).toBe("policy-refused");
+    const fallback = runScript({ policy: thrower });
+    expect(fallback.output.activationRequest).toBe("fallback");
+    expect(fallback.legacyCalls).toBe(1);
+    expect(runScript({ activate: thrower }).output.activationRequest).toBe("fallback");
+    expect(runScript({ policy: thrower, legacyActivate: thrower }).output.activationRequest).toBe(
+      "failed",
+    );
+    expect(runScript({ policy: () => false, cancel: true }).output).toEqual({
+      cancelled: true,
+      paths: [],
+      activeAtClose: true,
+      activationRequest: "policy-refused",
+    });
   });
 
-  it("passes the reported activation result through and rejects a non-boolean", async () => {
-    for (const activationFailed of [true, false]) {
+  it("passes the reported activation request through and rejects an unknown one", async () => {
+    for (const activationRequest of ["requested", "policy-refused", "fallback", "failed"]) {
       const runner = captureRunner(
-        { stdout: JSON.stringify({ cancelled: true, paths: [], activationFailed }) },
+        { stdout: JSON.stringify({ cancelled: true, paths: [], activationRequest }) },
         [],
       );
       await expect(
         createMacosNativeFileDialogAdapter(runner).open({ mode: "open-file" }),
-      ).resolves.toEqual({ cancelled: true, paths: [], activationFailed });
+      ).resolves.toEqual({ cancelled: true, paths: [], activationRequest });
     }
-    const error = await adapterFailure(
-      captureRunner(
-        { stdout: JSON.stringify({ cancelled: true, paths: [], activationFailed: "yes" }) },
-        [],
-      ),
-    );
-    expect(error.reason).toBe("failed");
+    for (const activationRequest of ["activated", true]) {
+      const error = await adapterFailure(
+        captureRunner(
+          { stdout: JSON.stringify({ cancelled: true, paths: [], activationRequest }) },
+          [],
+        ),
+      );
+      expect(error.reason).toBe("failed");
+    }
   });
 
   it("rejects an activity sample that is not a boolean", async () => {

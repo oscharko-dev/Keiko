@@ -143,21 +143,23 @@ describe("native file dialog route", () => {
       rejectedSelectionCount: 0,
       dialogResult: "picked",
       helperActiveAtClose: "unknown",
-      helperActivation: "unknown",
+      helperActivationRequest: "unknown",
     });
   });
 
-  it("records whether the macOS helper could activate itself before the dialog (#4596)", async () => {
-    for (const [activationFailed, helperActivation] of [
-      [false, "activated"],
-      [true, "failed"],
+  it("records which activation the macOS helper could request before the dialog (#4596)", async () => {
+    for (const [activationRequest, helperActivationRequest] of [
+      ["requested", "requested"],
+      ["policy-refused", "policy-refused"],
+      ["fallback", "fallback"],
+      ["failed", "failed"],
       [undefined, "unknown"],
     ] as const) {
       const { deps, activity } = buildDeps({
         adapter: fakeAdapter({
           cancelled: true,
           paths: [],
-          ...(activationFailed === undefined ? {} : { activationFailed }),
+          ...(activationRequest === undefined ? {} : { activationRequest }),
         }),
       });
 
@@ -170,7 +172,7 @@ describe("native file dialog route", () => {
           "native-file-dialog.selection.projected.counts",
           formatActivityLogProofLine(event),
         ),
-      ).toMatchObject({ dialogResult: "cancelled", helperActivation });
+      ).toMatchObject({ dialogResult: "cancelled", helperActivationRequest });
     }
   });
 

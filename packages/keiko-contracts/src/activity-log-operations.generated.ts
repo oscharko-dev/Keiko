@@ -41308,11 +41308,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         values: ["active", "inactive", "unknown"],
       },
-      helperActivation: {
+      helperActivationRequest: {
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["activated", "failed", "unknown"],
+        values: ["requested", "policy-refused", "fallback", "failed", "unknown"],
       },
     },
     causal: "correlation",

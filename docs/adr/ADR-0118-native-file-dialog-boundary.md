@@ -77,9 +77,13 @@ dialog opens (`NSApplication.setActivationPolicy` + `activateIgnoringOtherApps`,
 no Apple event to another application). It reports `activeAtClose`, a post-close sample of
 whether the helper was the active application when the dialog returned — not the panel's key state
 while it was open, which the blocking call leaves no point to sample (macOS activates the helper
-only once the panel exists). A failed sample omits the key. A failed activation still opens the
-dialog and is reported as `activationFailed`. The BFF records them as `helperActiveAtClose`
-(`active`, `inactive`, `unknown`) and `helperActivation` (`activated`, `failed`, `unknown`) on
+only once the panel exists). A failed sample omits the key. It also reports which activation it could
+request as `activationRequest` — a request, not a confirmed activation, which macOS performs
+asynchronously: `requested` (accessory policy set, activation requested), `policy-refused` (the
+policy was refused, activation still requested), `fallback` (the AppKit calls threw and only the
+legacy `app.activate()` returned) or `failed` (both threw); the dialog opens in every case. The
+BFF records them as `helperActiveAtClose` (`active`, `inactive`, `unknown`) and
+`helperActivationRequest` (those four values, or `unknown`) on
 `native-file-dialog.selection.projected`,
 which is written for every dialog result the adapter validated: `dialogResult` `picked`, `cancelled`,
 or `malformed` (a validated path count that does not fit the mode, still refused with 422). Helper

@@ -22,15 +22,34 @@
 // reports in `activeAtClose` whether it was the active application at the moment the dialog
 // returned — a post-close sample, not the panel's key state while it was open (the blocking
 // dialog call leaves no point to sample that, and macOS activates the helper only once its window
-// exists). A failed sample omits the key, which reads as unknown. A failed activation still opens
-// the dialog but is reported in `activationFailed`, so a picker that cannot be used is told apart
-// from one that lost focus later.
+// exists). A failed sample omits the key, which reads as unknown. It also reports in
+// `activationRequest` which activation it could request — not whether macOS activated it, which
+// happens asynchronously: "requested" (accessory policy set, activation requested),
+// "policy-refused" (macOS refused the accessory policy; activation still requested), "fallback"
+// (the AppKit calls threw and the legacy `app.activate()` returned) or "failed" (both threw). The
+// dialog opens in every case.
 export const MACOS_NATIVE_FILE_DIALOG_SCRIPT = `
 function activeAtClose() {
   try {
     return $.NSRunningApplication.currentApplication.active === true;
   } catch (sampleError) {
     return undefined;
+  }
+}
+
+function requestActivation(app) {
+  try {
+    const nsApp = $.NSApplication.sharedApplication;
+    const policySet = nsApp.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+    nsApp.activateIgnoringOtherApps(true);
+    return policySet ? "requested" : "policy-refused";
+  } catch (nativeError) {
+    try {
+      app.activate();
+      return "fallback";
+    } catch (fallbackError) {
+      return "failed";
+    }
   }
 }
 
@@ -56,22 +75,10 @@ function run() {
   ) {
     options.ofType = config.extensions;
   }
-  // Bring the dialog forward as the key window. A failed activation must never fail the selection
-  // itself; it is reported with the result.
-  let activationFailed = false;
+  // Bring the dialog forward as the key window. An activation request that fails never fails the
+  // selection itself; it is reported with the result.
+  const activationRequest = requestActivation(app);
   try {
-    try {
-      const nsApp = $.NSApplication.sharedApplication;
-      nsApp.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
-      nsApp.activateIgnoringOtherApps(true);
-    } catch (policyError) {
-      activationFailed = true;
-    }
-    try {
-      app.activate();
-    } catch (activateError) {
-      activationFailed = true;
-    }
     let picked;
     if (config.mode === "open-directory") {
       picked = [app.chooseFolder(options)];
@@ -89,7 +96,7 @@ function run() {
       cancelled: false,
       paths: paths,
       activeAtClose: activeAtClose(),
-      activationFailed: activationFailed,
+      activationRequest: activationRequest,
     });
   } catch (error) {
     // -128 is the AppleScript "User canceled" error: a normal outcome, not a failure.
@@ -98,7 +105,7 @@ function run() {
         cancelled: true,
         paths: [],
         activeAtClose: activeAtClose(),
-        activationFailed: activationFailed,
+        activationRequest: activationRequest,
       });
     }
     throw error;

@@ -35,14 +35,17 @@ const MAX_STDOUT_BYTES = 256 * 1024;
 const MAX_STDERR_BYTES = 16 * 1024;
 const SIGKILL_ESCALATION_MS = 2_000;
 
+/** Which activation the macOS helper could request before it opened the dialog (#4596). */
+export type NativeDialogActivationRequest = "requested" | "policy-refused" | "fallback" | "failed";
+
 export interface NativeFileDialogAdapterResult {
   readonly cancelled: boolean;
   readonly paths: readonly string[];
   // Whether the dialog helper was the active application at the moment the dialog returned (a
   // post-close sample). Only the macOS helper reports it; undefined means no sample.
   readonly activeAtClose?: boolean | undefined;
-  // macOS only: whether the helper failed to activate itself before opening the dialog (#4596).
-  readonly activationFailed?: boolean | undefined;
+  // macOS only: which activation the helper could request before opening the dialog (#4596).
+  readonly activationRequest?: NativeDialogActivationRequest | undefined;
 }
 
 export interface NativeFileDialogAdapter {
@@ -360,7 +363,19 @@ function processSummary(result: NativeDialogProcessResult): string {
 // otherwise untrusted input. A key outside this allowlist means either a broken/tampered helper
 // or content smuggling — reject rather than silently drop it, mirroring the "unknown key not
 // allowed (content-free)" convention in keiko-contracts/task-workspace.ts.
-const ADAPTER_OUTPUT_KEYS = new Set(["cancelled", "paths", "activeAtClose", "activationFailed"]);
+const ADAPTER_OUTPUT_KEYS = new Set(["cancelled", "paths", "activeAtClose", "activationRequest"]);
+const ACTIVATION_REQUESTS: ReadonlySet<unknown> = new Set<NativeDialogActivationRequest>([
+  "requested",
+  "policy-refused",
+  "fallback",
+  "failed",
+]);
+
+function optionalActivationRequest(
+  value: unknown,
+): value is NativeDialogActivationRequest | undefined {
+  return value === undefined || ACTIVATION_REQUESTS.has(value);
+}
 
 function optionalBoolean(value: unknown): value is boolean | undefined {
   return value === undefined || typeof value === "boolean";
@@ -378,7 +393,7 @@ interface RawAdapterOutput {
   readonly cancelled: boolean;
   readonly paths: readonly unknown[];
   readonly activeAtClose: boolean | undefined;
-  readonly activationFailed: boolean | undefined;
+  readonly activationRequest: NativeDialogActivationRequest | undefined;
 }
 
 function validateAdapterOutputShape(parsed: unknown): RawAdapterOutput {
@@ -391,14 +406,17 @@ function validateAdapterOutputShape(parsed: unknown): RawAdapterOutput {
   if (typeof parsed.cancelled !== "boolean" || !Array.isArray(parsed.paths)) {
     throw new NativeFileDialogAdapterError("failed", "native dialog output shape was invalid");
   }
-  if (!optionalBoolean(parsed.activeAtClose) || !optionalBoolean(parsed.activationFailed)) {
+  if (
+    !optionalBoolean(parsed.activeAtClose) ||
+    !optionalActivationRequest(parsed.activationRequest)
+  ) {
     throw new NativeFileDialogAdapterError("failed", "native dialog output shape was invalid");
   }
   return {
     cancelled: parsed.cancelled,
     paths: parsed.paths,
     activeAtClose: parsed.activeAtClose,
-    activationFailed: parsed.activationFailed,
+    activationRequest: parsed.activationRequest,
   };
 }
 
@@ -413,7 +431,7 @@ function parseAdapterOutput(stdout: string): NativeFileDialogAdapterResult {
     cancelled,
     paths: rawPaths,
     activeAtClose,
-    activationFailed,
+    activationRequest,
   } = validateAdapterOutputShape(parsed);
   if (rawPaths.length > NATIVE_FILE_DIALOG_MAX_SELECTIONS) {
     throw new NativeFileDialogAdapterError("failed", "native dialog returned too many paths");
@@ -433,7 +451,7 @@ function parseAdapterOutput(stdout: string): NativeFileDialogAdapterResult {
     cancelled,
     paths,
     ...(activeAtClose === undefined ? {} : { activeAtClose }),
-    ...(activationFailed === undefined ? {} : { activationFailed }),
+    ...(activationRequest === undefined ? {} : { activationRequest }),
   };
 }
 
