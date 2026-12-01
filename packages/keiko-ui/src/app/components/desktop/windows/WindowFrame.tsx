@@ -151,6 +151,24 @@ function clampContentZoom(z: number): number {
   return Math.max(CONTENT_MIN_ZOOM, Math.min(CONTENT_MAX_ZOOM, Math.round(z * 10) / 10));
 }
 
+// A changed zoom must never take away the controls that undo it (#4596): the window's own width
+// decides, not the zoomed layout width `ew`, a zoomed window keeps the group even when its zoomed
+// content falls back to a compact body, and a narrower zoomed window keeps it while its header still
+// fits the reset.
+function headerShowsZoom(
+  fullBody: boolean,
+  zoom: number,
+  windowWidth: number,
+  ew: number,
+): boolean {
+  if (zoom === 1)
+    return fullBody && windowWidth - WINDOW_FRAME_BORDER_PX >= HEADER_ZOOM_MIN_WIDTH_PX;
+  return (
+    windowWidth - WINDOW_FRAME_BORDER_PX >= HEADER_ZOOM_MIN_WIDTH_PX ||
+    ew >= HEADER_ZOOM_RESET_MIN_LAYOUT_PX
+  );
+}
+
 function contentMaxWidthForZoom(zoom: number): string | undefined {
   if (zoom < 1) return undefined;
   const percentage = Math.round((100 / zoom) * 1000) / 1000;
@@ -1407,14 +1425,7 @@ function WindowFrameImpl({
   const sub = bodyMode === "full" ? subText(win.type, win.cfg) : null;
   const windowTitle = localizedWindowTitle(t, win.type);
   const windowLabel = accessibleWindowLabel(windowTitle, sub, selected, t);
-  // A changed zoom must never take away the controls that undo it (#4596): the window's own width
-  // decides, not the zoomed layout width `ew`, a zoomed window keeps the group even when its zoomed
-  // content falls back to a compact body, and a narrower zoomed window keeps it while its header
-  // still fits the reset.
-  const headerFitsZoom =
-    win.w - WINDOW_FRAME_BORDER_PX >= HEADER_ZOOM_MIN_WIDTH_PX ||
-    (zoom !== 1 && ew >= HEADER_ZOOM_RESET_MIN_LAYOUT_PX);
-  const showHeaderZoom = (bodyMode === "full" || zoom !== 1) && headerFitsZoom;
+  const showHeaderZoom = headerShowsZoom(bodyMode === "full", zoom, win.w, ew);
   // Issue #1580 — bound per-window layout/style recalc (item 8: `contain`) so a
   // scene-zoom relayout or an intra-window reflow does not cascade across all N
   // windows, and skip layout/paint for windows panned off the viewport (item 10:
