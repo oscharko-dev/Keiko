@@ -997,3 +997,11 @@ changed, and the freshness gate rejected their digests. The nine Chromium update
 1.3 minutes on macOS arm64 with Node 26.13.1 (`KEIKO_WRITE_TRACKED_EVIDENCE=1`), including the real
 BFF outage case. Only the three producer records were kept; the fourteen committed captures,
 updater assertions and harness inputs retain their existing values.
+
+## Dialog header styles — 2026-12-01
+
+The dialog header rules lost with the launcher palette came back as dialog-owned `.dlg-*` rules in
+`globals.css`, and the freshness gate rejected its digest. The nine Chromium updater cases passed in
+1.3 minutes on macOS arm64 with Node 26.13.1 (`KEIKO_WRITE_TRACKED_EVIDENCE=1`), including the real
+BFF outage case. Only the three producer records were kept; the fourteen committed captures,
+updater assertions and harness inputs retain their existing values.
