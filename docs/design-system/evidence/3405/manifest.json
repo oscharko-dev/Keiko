@@ -1,7 +1,7 @@
 {
   "issue": 3405,
   "epic": 3403,
-  "generatedAt": "2026-12-01T07:43:13.861Z",
+  "generatedAt": "2026-12-01T12:07:27.463Z",
   "command": "npm run test:e2e:update-ui-1696",
   "requiredCiCommand": "npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage",
   "artifacts": [
@@ -109,7 +109,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "ebc6becfbc41553d6d5296d7501f8d63bb8dc339fc9f6a6c4cf3362caa9d0118"
+      "sha256": "0530457b981aaa61da034ecef041ffac538fac37af84a520deebec5a4462bed4"
     },
     {
       "path": "packages/keiko-ui/src/lib/api.ts",
