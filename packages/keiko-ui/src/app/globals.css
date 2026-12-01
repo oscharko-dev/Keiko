@@ -6859,8 +6859,14 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   display: flex;
   align-items: center;
   flex: none;
+  gap: 12px;
+  padding: 16px 12px 16px 16px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 .dlg-ico {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
   flex: none;
   display: grid;
   place-items: center;
@@ -6875,6 +6881,7 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   min-width: 0;
 }
 .dlg-title {
+  font-size: 15.5px;
   font-weight: 650;
   letter-spacing: -0.01em;
 }
@@ -6894,19 +6901,6 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
 .dlg-x:focus-visible {
   outline: var(--focus-width, 2px) solid var(--focus-ring);
   outline-offset: 2px;
-}
-.dlg-head {
-  gap: 12px;
-  padding: 16px 12px 16px 16px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-.dlg-ico {
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
-}
-.dlg-title {
-  font-size: 15.5px;
 }
 .dlg-sub {
   font-size: 12px;
