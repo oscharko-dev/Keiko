@@ -260,14 +260,26 @@ for (const name of ["Chat History", "Coding History"]) {
       );
     }
     expect(percent).toBeGreaterThanOrEqual(190);
-    // A narrower browser reflows the zoomed window; its reset and Close button stay reachable.
+    // A narrower browser reflows the zoomed window: its reset and Close button stay reachable, and
+    // a focused minimize button that the tight header gives up hands focus to the reset (Coding
+    // History at 200% in a 400px browser).
+    const minimize = frame.getByRole("button", { name: `Minimize ${name} window`, exact: true });
+    await minimize.focus();
     const viewport = page.viewportSize();
-    await page.setViewportSize({ width: 445, height: viewport?.height ?? 900 });
+    await page.setViewportSize({ width: 400, height: viewport?.height ?? 900 });
     await expect(reset(percent)).toBeVisible();
-    expect(await inside(reset(percent)), `${name} reset in a 445px browser`).toBe(true);
-    expect(await inside(close), `${name} Close in a 445px browser`).toBe(true);
-    await reset(percent).click();
-    // Back at 100% the narrowed window may be too small for the group; the content is unscaled.
+    expect(await inside(reset(percent)), `${name} reset in a 400px browser`).toBe(true);
+    expect(await inside(close), `${name} Close in a 400px browser`).toBe(true);
+    // Focus stays on minimize while the header keeps it and moves to the reset once it is gone.
+    const minimizeKept = await minimize.isVisible();
+    await expect
+      .poll(() => focused(minimizeKept ? minimize : reset(percent)), {
+        message: `${name} focus after the reflow`,
+      })
+      .toBe(true);
+    await reset(percent).focus();
+    // Resetting from the keyboard unmounts the group in the narrowed window; focus stays in it.
+    await page.keyboard.press("Enter");
     await expect
       .poll(() =>
         frame
@@ -275,6 +287,11 @@ for (const name of ["Chat History", "Coding History"]) {
           .evaluate((node) => new DOMMatrixReadOnly(getComputedStyle(node).transform).a),
       )
       .toBe(1);
+    await expect
+      .poll(() => frame.evaluate((node) => node.contains(document.activeElement)), {
+        message: `${name} focus after the keyboard reset`,
+      })
+      .toBe(true);
     if (viewport !== null) await page.setViewportSize(viewport);
   });
 }
