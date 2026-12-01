@@ -38,9 +38,9 @@ const SIGKILL_ESCALATION_MS = 2_000;
 export interface NativeFileDialogAdapterResult {
   readonly cancelled: boolean;
   readonly paths: readonly string[];
-  // Whether the dialog process was the active application when the dialog closed. Only the macOS
-  // helper reports it; undefined means the platform helper does not say.
-  readonly focused?: boolean | undefined;
+  // Whether the dialog helper was the active application at the moment the dialog returned (a
+  // post-close sample). Only the macOS helper reports it; undefined means no sample.
+  readonly activeAtClose?: boolean | undefined;
 }
 
 export interface NativeFileDialogAdapter {
@@ -358,7 +358,7 @@ function processSummary(result: NativeDialogProcessResult): string {
 // otherwise untrusted input. A key outside this allowlist means either a broken/tampered helper
 // or content smuggling — reject rather than silently drop it, mirroring the "unknown key not
 // allowed (content-free)" convention in keiko-contracts/task-workspace.ts.
-const ADAPTER_OUTPUT_KEYS = new Set(["cancelled", "paths", "focused"]);
+const ADAPTER_OUTPUT_KEYS = new Set(["cancelled", "paths", "activeAtClose"]);
 
 function hasOnlyAllowedKeys(record: Record<string, unknown>): boolean {
   return Object.keys(record).every((key) => ADAPTER_OUTPUT_KEYS.has(key));
@@ -371,7 +371,7 @@ function isPlainAdapterRecord(value: unknown): value is Record<string, unknown> 
 interface RawAdapterOutput {
   readonly cancelled: boolean;
   readonly paths: readonly unknown[];
-  readonly focused: boolean | undefined;
+  readonly activeAtClose: boolean | undefined;
 }
 
 function validateAdapterOutputShape(parsed: unknown): RawAdapterOutput {
@@ -384,10 +384,10 @@ function validateAdapterOutputShape(parsed: unknown): RawAdapterOutput {
   if (typeof parsed.cancelled !== "boolean" || !Array.isArray(parsed.paths)) {
     throw new NativeFileDialogAdapterError("failed", "native dialog output shape was invalid");
   }
-  if (parsed.focused !== undefined && typeof parsed.focused !== "boolean") {
+  if (parsed.activeAtClose !== undefined && typeof parsed.activeAtClose !== "boolean") {
     throw new NativeFileDialogAdapterError("failed", "native dialog output shape was invalid");
   }
-  return { cancelled: parsed.cancelled, paths: parsed.paths, focused: parsed.focused };
+  return { cancelled: parsed.cancelled, paths: parsed.paths, activeAtClose: parsed.activeAtClose };
 }
 
 function parseAdapterOutput(stdout: string): NativeFileDialogAdapterResult {
@@ -397,7 +397,7 @@ function parseAdapterOutput(stdout: string): NativeFileDialogAdapterResult {
   } catch {
     throw new NativeFileDialogAdapterError("failed", "native dialog output was not JSON");
   }
-  const { cancelled, paths: rawPaths, focused } = validateAdapterOutputShape(parsed);
+  const { cancelled, paths: rawPaths, activeAtClose } = validateAdapterOutputShape(parsed);
   if (rawPaths.length > NATIVE_FILE_DIALOG_MAX_SELECTIONS) {
     throw new NativeFileDialogAdapterError("failed", "native dialog returned too many paths");
   }
@@ -408,7 +408,7 @@ function parseAdapterOutput(stdout: string): NativeFileDialogAdapterResult {
     }
     paths.push(value);
   }
-  return { cancelled, paths, ...(focused === undefined ? {} : { focused }) };
+  return { cancelled, paths, ...(activeAtClose === undefined ? {} : { activeAtClose }) };
 }
 
 async function runAdapterScript(

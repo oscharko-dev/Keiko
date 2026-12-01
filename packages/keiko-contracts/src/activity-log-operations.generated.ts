@@ -41300,9 +41300,9 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["picked", "cancelled"],
+        values: ["picked", "cancelled", "malformed"],
       },
-      dialogFocus: {
+      helperActiveAtClose: {
         type: "string",
         dataClass: "closed-enum",
         required: true,

@@ -45473,13 +45473,13 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
-              "name": "dialogFocus",
+              "name": "dialogResult",
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
             },
             {
-              "name": "dialogResult",
+              "name": "helperActiveAtClose",
               "type": "string",
               "dataClass": "closed-enum",
               "required": true

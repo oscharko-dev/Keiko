@@ -142,17 +142,22 @@ describe("native file dialog route", () => {
       selectionCount: 1,
       rejectedSelectionCount: 0,
       dialogResult: "picked",
-      dialogFocus: "unknown",
+      helperActiveAtClose: "unknown",
     });
   });
 
-  it("records a cancelled dialog and whether the person could use it (#4596)", async () => {
-    for (const [focused, dialogFocus] of [
+  it("records a cancelled dialog and the helper's post-close activity sample (#4596)", async () => {
+    for (const [activeAtClose, helperActiveAtClose] of [
       [false, "inactive"],
       [true, "active"],
+      [undefined, "unknown"],
     ] as const) {
       const { deps, activity } = buildDeps({
-        adapter: fakeAdapter({ cancelled: true, paths: [], focused }),
+        adapter: fakeAdapter({
+          cancelled: true,
+          paths: [],
+          ...(activeAtClose === undefined ? {} : { activeAtClose }),
+        }),
       });
 
       const result = await handleNativeFileDialogOpen(openContext({ mode: "open-file" }), deps);
@@ -170,14 +175,14 @@ describe("native file dialog route", () => {
         selectionCount: 0,
         rejectedSelectionCount: 0,
         dialogResult: "cancelled",
-        dialogFocus,
+        helperActiveAtClose,
       });
     }
   });
 
   it("records a finished pick whose every selection is refused before the 422 (#4596)", async () => {
     const { deps, activity } = buildDeps({
-      adapter: fakeAdapter({ cancelled: false, paths: ["relative/path.txt"], focused: true }),
+      adapter: fakeAdapter({ cancelled: false, paths: ["relative/path.txt"], activeAtClose: true }),
     });
 
     const result = await handleNativeFileDialogOpen(openContext({ mode: "open-file" }), deps);
@@ -192,22 +197,50 @@ describe("native file dialog route", () => {
         selectionCount: 0,
         rejectedSelectionCount: 1,
         dialogResult: "picked",
-        dialogFocus: "active",
+        helperActiveAtClose: "active",
       },
     });
   });
 
-  it("records the focus the macOS helper reports for a selection (#4596)", async () => {
+  it.each([
+    ["no path", []],
+    ["two paths", ["/tmp/a", "/tmp/b"]],
+  ])(
+    "records a finished open-file helper that returns %s before its 422 (#4596)",
+    async (_label, paths) => {
+      const { deps, activity } = buildDeps({
+        adapter: fakeAdapter({ cancelled: false, paths, activeAtClose: false }),
+      });
+
+      const result = await handleNativeFileDialogOpen(openContext({ mode: "open-file" }), deps);
+
+      expect(result.status).toBe(422);
+      expect(activity).toHaveLength(1);
+      expect(activity[0]).toMatchObject({
+        op: "native-file-dialog.selection.projected",
+        correlationId: CORRELATION_ID,
+        extra: {
+          outcome: "partial",
+          selectionCount: 0,
+          rejectedSelectionCount: paths.length,
+          dialogResult: "malformed",
+          helperActiveAtClose: "inactive",
+        },
+      });
+    },
+  );
+
+  it("records the activity sample the macOS helper reports for a selection (#4596)", async () => {
     const root = await tempDir("keiko-native-dir-focus-");
     const { deps, activity } = buildDeps({
-      adapter: fakeAdapter({ cancelled: false, paths: [root], focused: true }),
+      adapter: fakeAdapter({ cancelled: false, paths: [root], activeAtClose: true }),
     });
 
     await handleNativeFileDialogOpen(openContext({ mode: "open-directory" }), deps);
 
     expect(activity[0]).toMatchObject({
       op: "native-file-dialog.selection.projected",
-      extra: { dialogResult: "picked", dialogFocus: "active" },
+      extra: { dialogResult: "picked", helperActiveAtClose: "active" },
     });
   });
 
@@ -488,7 +521,7 @@ describe("native file dialog route", () => {
         selectionCount: 2,
         rejectedSelectionCount: 1,
         dialogResult: "picked",
-        dialogFocus: "unknown",
+        helperActiveAtClose: "unknown",
       },
     });
     expect(JSON.stringify(activity)).not.toContain(a);

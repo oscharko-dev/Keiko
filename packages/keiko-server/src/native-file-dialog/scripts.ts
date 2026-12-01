@@ -18,14 +18,17 @@
 // osascript is a background-only process. On current macOS (seen on 27) its `activate()` no longer
 // brings it to the front, so the dialog was drawn but never became the key window: its default button stayed
 // grey and clicks in it did not select anything. The script therefore registers the process as an
-// accessory application (no Dock icon) and activates it itself before it opens the dialog, and it
-// reports in `focused` whether it was the active application when the dialog closed.
+// accessory application (no Dock icon) and activates it itself before it opens the dialog. It
+// reports in `activeAtClose` whether it was the active application at the moment the dialog
+// returned — a post-close sample, not the panel's key state while it was open (the blocking
+// dialog call leaves no point to sample that, and macOS activates the helper only once its window
+// exists). A failed sample omits the key, which reads as unknown.
 export const MACOS_NATIVE_FILE_DIALOG_SCRIPT = `
-function wasFocused() {
+function activeAtClose() {
   try {
     return $.NSRunningApplication.currentApplication.active === true;
-  } catch (focusError) {
-    return false;
+  } catch (sampleError) {
+    return undefined;
   }
 }
 
@@ -53,7 +56,7 @@ function run() {
   }
   try {
     // Bring the dialog forward as the key window. Best effort: a failed activation must never
-    // fail the selection itself; \`focused\` reports whether it took.
+    // fail the selection itself.
     try {
       const nsApp = $.NSApplication.sharedApplication;
       nsApp.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
@@ -75,11 +78,11 @@ function run() {
     const paths = list.map(function (item) {
       return item.toString();
     });
-    return JSON.stringify({ cancelled: false, paths: paths, focused: wasFocused() });
+    return JSON.stringify({ cancelled: false, paths: paths, activeAtClose: activeAtClose() });
   } catch (error) {
     // -128 is the AppleScript "User canceled" error: a normal outcome, not a failure.
     if (error && error.errorNumber === -128) {
-      return JSON.stringify({ cancelled: true, paths: [], focused: wasFocused() });
+      return JSON.stringify({ cancelled: true, paths: [], activeAtClose: activeAtClose() });
     }
     throw error;
   }

@@ -4,7 +4,8 @@
  * window at its 290px default read "F…". The pill must give way first, down to its 72px floor; only a
  * header too narrow for that floor lets it yield, and a header too narrow for the pill drops it. The
  * content zoom group keeps its full width (a shrunk group painted its buttons over the title and the
- * window buttons on hover) and drops out of a narrow header. The rendered widths are measured by
+ * window buttons on hover) and drops out of a narrow header — later with no path pill, so the
+ * default history windows keep it. The rendered widths are measured by
  * tests/e2e/window-header-fit.smoke.spec.ts.
  */
 import postcss, { type AtRule, type Declaration, type Rule } from "postcss";
@@ -59,8 +60,11 @@ describe("window header styles", () => {
   it("keeps the zoom group whole and drops it from a header too narrow for it", () => {
     expect(declarationsFor(".win-zoom").get("flex")).toBe("none");
     expect(declarationsFor(".win-zoom").has("min-width")).toBe(false);
-    expect(containerDeclarations(".win-head .win-zoom").get("(max-width: 439px) display")).toBe(
+    expect(containerDeclarations(".win-head .win-zoom").get("(max-width: 359px) display")).toBe(
       "none",
     );
+    expect(
+      containerDeclarations(".win-head:has(.win-sub) .win-zoom").get("(max-width: 439px) display"),
+    ).toBe("none");
   });
 });

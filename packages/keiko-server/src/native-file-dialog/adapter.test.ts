@@ -209,31 +209,44 @@ describe("macOS native dialog focus (#4596)", () => {
     expect(firstDialog).toBeGreaterThan(activate);
   });
 
-  it("reports whether the dialog was focused for both a selection and a cancellation", () => {
+  it("reports a post-close activity sample for a selection and a cancellation", () => {
     expect(MACOS_NATIVE_FILE_DIALOG_SCRIPT).toContain(
-      "JSON.stringify({ cancelled: false, paths: paths, focused: wasFocused() })",
+      "JSON.stringify({ cancelled: false, paths: paths, activeAtClose: activeAtClose() })",
     );
     expect(MACOS_NATIVE_FILE_DIALOG_SCRIPT).toContain(
-      "JSON.stringify({ cancelled: true, paths: [], focused: wasFocused() })",
+      "JSON.stringify({ cancelled: true, paths: [], activeAtClose: activeAtClose() })",
     );
   });
 
-  it("passes the reported focus through", async () => {
-    for (const focused of [true, false]) {
+  it("omits the sample instead of reporting inactive when sampling fails", () => {
+    const sampler = MACOS_NATIVE_FILE_DIALOG_SCRIPT.slice(
+      MACOS_NATIVE_FILE_DIALOG_SCRIPT.indexOf("function activeAtClose()"),
+      MACOS_NATIVE_FILE_DIALOG_SCRIPT.indexOf("function run()"),
+    );
+    expect(sampler).toContain("return undefined;");
+    expect(sampler).not.toContain("return false;");
+  });
+
+  it("passes the reported activity sample through, and its absence as no sample", async () => {
+    for (const activeAtClose of [true, false]) {
       const runner = captureRunner(
-        { stdout: JSON.stringify({ cancelled: true, paths: [], focused }) },
+        { stdout: JSON.stringify({ cancelled: true, paths: [], activeAtClose }) },
         [],
       );
       await expect(
         createMacosNativeFileDialogAdapter(runner).open({ mode: "open-file" }),
-      ).resolves.toEqual({ cancelled: true, paths: [], focused });
+      ).resolves.toEqual({ cancelled: true, paths: [], activeAtClose });
     }
+    const unsampled = captureRunner({ stdout: JSON.stringify({ cancelled: true, paths: [] }) }, []);
+    await expect(
+      createMacosNativeFileDialogAdapter(unsampled).open({ mode: "open-file" }),
+    ).resolves.toEqual({ cancelled: true, paths: [] });
   });
 
-  it("rejects a focus value that is not a boolean", async () => {
+  it("rejects an activity sample that is not a boolean", async () => {
     const error = await adapterFailure(
       captureRunner(
-        { stdout: JSON.stringify({ cancelled: false, paths: ["/tmp/x"], focused: "yes" }) },
+        { stdout: JSON.stringify({ cancelled: false, paths: ["/tmp/x"], activeAtClose: "yes" }) },
         [],
       ),
     );

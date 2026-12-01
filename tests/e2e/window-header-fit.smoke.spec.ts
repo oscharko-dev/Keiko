@@ -17,6 +17,8 @@ const MIN_WINDOW_WIDTH = 150;
 const MAX_WINDOW_WIDTH = 700;
 // WindowFrame's HEADER_ZOOM_MIN_WIDTH_PX: the header shows the zoom group from this width up.
 const ZOOM_MIN_WINDOW_WIDTH = 340;
+// WindowsRegistry's default Chat History and Coding History widths.
+const HISTORY_WINDOW_WIDTHS = [380, 400];
 const TITLES = ["Files", "Coding Workbench", "A very long chat title that keeps going and going"];
 const PATHS = ["/Users/person/Projects/Keiko/some/very/long/path/to/a/folder", "/a", null];
 
@@ -25,6 +27,7 @@ interface HeaderFit {
   readonly zoomOverlaps: readonly string[];
   readonly zoomShown: number;
   readonly zoomCrampsTitle: readonly string[];
+  readonly historyZoom: readonly boolean[];
   readonly filesTitleWidth: number;
   readonly filesTitleNeeded: number;
 }
@@ -116,6 +119,14 @@ test("window header @smoke — titles stay readable and the window buttons stay 
           }
         }
       }
+      // The default Chat History (380px) and Coding History (400px) windows name no folder and
+      // must keep their zoom controls.
+      const historyZoom = input.historyWidths.map((width: number) => {
+        const frame = host.appendChild(buildFrame(width, "History", null));
+        const shown = zoomShown(frame);
+        frame.remove();
+        return shown;
+      });
       const filesTitle = host
         .appendChild(buildFrame(290, "Files", input.paths[0] ?? null))
         .querySelector(".win-title");
@@ -125,6 +136,7 @@ test("window header @smoke — titles stay readable and the window buttons stay 
         zoomOverlaps,
         zoomShown: shown,
         zoomCrampsTitle,
+        historyZoom,
         filesTitleWidth: filesTitle.clientWidth,
         filesTitleNeeded: filesTitle.scrollWidth,
       };
@@ -138,6 +150,7 @@ test("window header @smoke — titles stay readable and the window buttons stay 
       max: MAX_WINDOW_WIDTH,
       zoomMin: ZOOM_MIN_WINDOW_WIDTH,
       midTitle: TITLES[1],
+      historyWidths: HISTORY_WINDOW_WIDTHS,
     },
   );
 
@@ -145,6 +158,7 @@ test("window header @smoke — titles stay readable and the window buttons stay 
   expect(fit.zoomOverlaps).toEqual([]);
   expect(fit.zoomShown).toBeGreaterThan(0);
   expect(fit.zoomCrampsTitle).toEqual([]);
+  expect(fit.historyZoom).toEqual([true, true]);
   expect(fit.filesTitleNeeded).toBeGreaterThan(0);
   expect(fit.filesTitleWidth).toBeGreaterThanOrEqual(fit.filesTitleNeeded);
 });

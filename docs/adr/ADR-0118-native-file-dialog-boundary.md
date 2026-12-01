@@ -74,10 +74,13 @@ background-only process, and on current macOS its `activate()` no longer brings 
 dialog was drawn but never became the key window, so it could not be used. The script therefore
 sets the process's activation policy to accessory (no Dock icon) and activates it before the
 dialog opens (`NSApplication.setActivationPolicy` + `activateIgnoringOtherApps`, AppKit only, still
-no Apple event to another application). It reports `focused` — whether it was the active
-application when the dialog closed — and the BFF records it as `dialogFocus` on
-`native-file-dialog.selection.projected`, which is now also written for a cancelled dialog
-(`dialogResult: cancelled`).
+no Apple event to another application). It reports `activeAtClose`, a post-close sample of
+whether the helper was the active application when the dialog returned — not the panel's key state
+while it was open, which the blocking call leaves no point to sample (macOS activates the helper
+only once the panel exists). A failed sample omits the key. The BFF records it as
+`helperActiveAtClose` (`active`, `inactive`, `unknown`) on `native-file-dialog.selection.projected`,
+which is written for every finished dialog: `dialogResult` `picked`, `cancelled`, or `malformed` (a
+path count that does not fit the mode, still refused with 422).
 
 Windows: `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -STA
 -EncodedCommand <base64(utf16le(static script))>` with the config base64-wrapped on stdin (ASCII
