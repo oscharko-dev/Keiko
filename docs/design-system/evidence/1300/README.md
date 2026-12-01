@@ -671,7 +671,8 @@ unchanged, and no producer was rerun.
 ## Window header title rerun — 2026-12-01
 
 The window header's path pill gives way before the title down to its 72px floor, lets that floor
-yield only in a header too narrow for it and drops out of a header too narrow for the pill, which
+yield only in a header too narrow for it and drops out of a header too narrow for the pill; the
+content zoom group keeps its full width and drops out of a header narrower than 440px. This
 changes the pinned stylesheet digest. All four producers were rerun in the Linux gates container
 (Node 26.13.1) on a copy that carries the real commit, and each passed: equivalence harness,
 browser capture (108 captures), editor capture and the accessibility proof (0 serious or critical
