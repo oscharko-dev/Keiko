@@ -45479,6 +45479,12 @@
               "required": true
             },
             {
+              "name": "helperActivation",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
               "name": "helperActiveAtClose",
               "type": "string",
               "dataClass": "closed-enum",

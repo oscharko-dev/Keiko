@@ -210,11 +210,13 @@ describe("macOS native dialog focus (#4596)", () => {
   });
 
   it("reports a post-close activity sample for a selection and a cancellation", () => {
-    expect(MACOS_NATIVE_FILE_DIALOG_SCRIPT).toContain(
-      "JSON.stringify({ cancelled: false, paths: paths, activeAtClose: activeAtClose() })",
+    // Both returns sample after the dialog call: the selection and the cancellation.
+    const compact = MACOS_NATIVE_FILE_DIALOG_SCRIPT.replace(/\s+/gu, " ");
+    expect(compact).toContain(
+      "JSON.stringify({ cancelled: false, paths: paths, activeAtClose: activeAtClose(),",
     );
-    expect(MACOS_NATIVE_FILE_DIALOG_SCRIPT).toContain(
-      "JSON.stringify({ cancelled: true, paths: [], activeAtClose: activeAtClose() })",
+    expect(compact).toContain(
+      "JSON.stringify({ cancelled: true, paths: [], activeAtClose: activeAtClose(),",
     );
   });
 
@@ -241,6 +243,34 @@ describe("macOS native dialog focus (#4596)", () => {
     await expect(
       createMacosNativeFileDialogAdapter(unsampled).open({ mode: "open-file" }),
     ).resolves.toEqual({ cancelled: true, paths: [] });
+  });
+
+  it("reports a failed activation instead of swallowing it", () => {
+    const script = MACOS_NATIVE_FILE_DIALOG_SCRIPT;
+    expect(script).toContain("let activationFailed = false;");
+    expect(script).toMatch(/catch \(policyError\) \{\s*activationFailed = true;\s*\}/u);
+    expect(script).toMatch(/catch \(activateError\) \{\s*activationFailed = true;\s*\}/u);
+    expect(script).not.toMatch(/catch \(\w+\) \{\}/u);
+    expect(script.match(/activationFailed: activationFailed/gu)).toHaveLength(2);
+  });
+
+  it("passes the reported activation result through and rejects a non-boolean", async () => {
+    for (const activationFailed of [true, false]) {
+      const runner = captureRunner(
+        { stdout: JSON.stringify({ cancelled: true, paths: [], activationFailed }) },
+        [],
+      );
+      await expect(
+        createMacosNativeFileDialogAdapter(runner).open({ mode: "open-file" }),
+      ).resolves.toEqual({ cancelled: true, paths: [], activationFailed });
+    }
+    const error = await adapterFailure(
+      captureRunner(
+        { stdout: JSON.stringify({ cancelled: true, paths: [], activationFailed: "yes" }) },
+        [],
+      ),
+    );
+    expect(error.reason).toBe("failed");
   });
 
   it("rejects an activity sample that is not a boolean", async () => {

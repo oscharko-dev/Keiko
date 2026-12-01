@@ -143,7 +143,35 @@ describe("native file dialog route", () => {
       rejectedSelectionCount: 0,
       dialogResult: "picked",
       helperActiveAtClose: "unknown",
+      helperActivation: "unknown",
     });
+  });
+
+  it("records whether the macOS helper could activate itself before the dialog (#4596)", async () => {
+    for (const [activationFailed, helperActivation] of [
+      [false, "activated"],
+      [true, "failed"],
+      [undefined, "unknown"],
+    ] as const) {
+      const { deps, activity } = buildDeps({
+        adapter: fakeAdapter({
+          cancelled: true,
+          paths: [],
+          ...(activationFailed === undefined ? {} : { activationFailed }),
+        }),
+      });
+
+      await handleNativeFileDialogOpen(openContext({ mode: "open-file" }), deps);
+
+      const event = activity.find((entry) => entry.op === "native-file-dialog.selection.projected");
+      if (event === undefined) throw new Error("expected a selection-projected event");
+      expect(
+        expectActivityLogProof(
+          "native-file-dialog.selection.projected.counts",
+          formatActivityLogProofLine(event),
+        ),
+      ).toMatchObject({ dialogResult: "cancelled", helperActivation });
+    }
   });
 
   it("records a cancelled dialog and the helper's post-close activity sample (#4596)", async () => {

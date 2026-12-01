@@ -22,7 +22,9 @@
 // reports in `activeAtClose` whether it was the active application at the moment the dialog
 // returned — a post-close sample, not the panel's key state while it was open (the blocking
 // dialog call leaves no point to sample that, and macOS activates the helper only once its window
-// exists). A failed sample omits the key, which reads as unknown.
+// exists). A failed sample omits the key, which reads as unknown. A failed activation still opens
+// the dialog but is reported in `activationFailed`, so a picker that cannot be used is told apart
+// from one that lost focus later.
 export const MACOS_NATIVE_FILE_DIALOG_SCRIPT = `
 function activeAtClose() {
   try {
@@ -54,17 +56,22 @@ function run() {
   ) {
     options.ofType = config.extensions;
   }
+  // Bring the dialog forward as the key window. A failed activation must never fail the selection
+  // itself; it is reported with the result.
+  let activationFailed = false;
   try {
-    // Bring the dialog forward as the key window. Best effort: a failed activation must never
-    // fail the selection itself.
     try {
       const nsApp = $.NSApplication.sharedApplication;
       nsApp.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
       nsApp.activateIgnoringOtherApps(true);
-    } catch (policyError) {}
+    } catch (policyError) {
+      activationFailed = true;
+    }
     try {
       app.activate();
-    } catch (activateError) {}
+    } catch (activateError) {
+      activationFailed = true;
+    }
     let picked;
     if (config.mode === "open-directory") {
       picked = [app.chooseFolder(options)];
@@ -78,11 +85,21 @@ function run() {
     const paths = list.map(function (item) {
       return item.toString();
     });
-    return JSON.stringify({ cancelled: false, paths: paths, activeAtClose: activeAtClose() });
+    return JSON.stringify({
+      cancelled: false,
+      paths: paths,
+      activeAtClose: activeAtClose(),
+      activationFailed: activationFailed,
+    });
   } catch (error) {
     // -128 is the AppleScript "User canceled" error: a normal outcome, not a failure.
     if (error && error.errorNumber === -128) {
-      return JSON.stringify({ cancelled: true, paths: [], activeAtClose: activeAtClose() });
+      return JSON.stringify({
+        cancelled: true,
+        paths: [],
+        activeAtClose: activeAtClose(),
+        activationFailed: activationFailed,
+      });
     }
     throw error;
   }

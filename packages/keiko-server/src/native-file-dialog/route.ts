@@ -79,6 +79,14 @@ const NATIVE_FILE_DIALOG_SELECTION_PROJECTED_OPERATION = defineActivityLogOperat
       required: true,
       values: ["active", "inactive", "unknown"],
     },
+    // Whether the macOS helper could activate itself before it opened the dialog: "failed" means the
+    // dialog opened without the activation that makes it usable; "unknown" means no report (Windows).
+    helperActivation: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["activated", "failed", "unknown"],
+    },
   },
   causal: "correlation",
   lifecycle: "end",
@@ -219,11 +227,19 @@ async function validateSelection(
 // indication anything was rejected — a mixed pick silently shrank with no client-observable signal
 // (a rejected path never reaches the wire, so the client cannot even infer it from a count
 // mismatch against what the user selected). `rejectedSelectionCount`/`partial` close that gap.
-type HelperActivity = "active" | "inactive" | "unknown";
+interface HelperEvidence {
+  readonly helperActiveAtClose: "active" | "inactive" | "unknown";
+  readonly helperActivation: "activated" | "failed" | "unknown";
+}
 
-function helperActivityOf(adapterResult: NativeFileDialogAdapterResult): HelperActivity {
-  if (adapterResult.activeAtClose === undefined) return "unknown";
-  return adapterResult.activeAtClose ? "active" : "inactive";
+function helperEvidenceOf(adapterResult: NativeFileDialogAdapterResult): HelperEvidence {
+  const { activeAtClose, activationFailed } = adapterResult;
+  return {
+    helperActiveAtClose:
+      activeAtClose === undefined ? "unknown" : activeAtClose ? "active" : "inactive",
+    helperActivation:
+      activationFailed === undefined ? "unknown" : activationFailed ? "failed" : "activated",
+  };
 }
 
 interface DialogSettlement {
@@ -248,7 +264,7 @@ function emitSelectionProjected(
   activityLog: ServerLogSink,
   correlationId: string | undefined,
   settlement: DialogSettlement,
-  helperActiveAtClose: HelperActivity,
+  helper: HelperEvidence,
 ): void {
   activityLog.write(
     activityLogEvent(
@@ -259,7 +275,8 @@ function emitSelectionProjected(
         selectionCount: settlement.selectionCount,
         rejectedSelectionCount: settlement.rejectedSelectionCount,
         dialogResult: settlement.result,
-        helperActiveAtClose,
+        helperActiveAtClose: helper.helperActiveAtClose,
+        helperActivation: helper.helperActivation,
       },
     ),
   );
@@ -282,7 +299,7 @@ async function projectSelections(
         selectionCount: 0,
         rejectedSelectionCount: adapterResult.paths.length,
       },
-      helperActivityOf(adapterResult),
+      helperEvidenceOf(adapterResult),
     );
     throw new SelectionRejection(INVALID_SELECTION_MESSAGE);
   }
@@ -310,7 +327,7 @@ async function projectSelections(
     activityLog,
     correlationId,
     { result: "picked", selectionCount: selections.length, rejectedSelectionCount },
-    helperActivityOf(adapterResult),
+    helperEvidenceOf(adapterResult),
   );
   if (selections.length === 0) {
     throw firstRejection ?? new SelectionRejection(INVALID_SELECTION_MESSAGE);
@@ -408,7 +425,7 @@ async function openAndProject(
         deps.activityLog ?? processServerLogSink(),
         ctx.correlationId,
         CANCELLED_SETTLEMENT,
-        helperActivityOf(adapterResult),
+        helperEvidenceOf(adapterResult),
       );
       return { status: 200, body: CANCELLED_RESPONSE };
     }

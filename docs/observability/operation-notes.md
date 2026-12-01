@@ -1583,8 +1583,11 @@ reaches the projection and is answered with 502 `NATIVE_DIALOG_FAILED`.
 `helperActiveAtClose` is a post-close sample of whether the dialog helper was the active
 application when the dialog returned. It is a post-close observation only: `inactive` means the
 helper was not active when the sample ran, `active` that it was, and neither says how the helper or
-the panel behaved while the dialog was open; `unknown` means no sample (Windows, or a failed sample). A complaint that the
-picker "selects nothing" is read from this line first (#4596).
+the panel behaved while the dialog was open; `unknown` means no sample (Windows, or a failed
+sample). `helperActivation` says whether the macOS helper could activate itself before it opened
+the dialog: `failed` means the dialog opened without the activation that makes it usable;
+`unknown` means no report (Windows). A complaint that the picker "selects nothing" is read from
+this line first (#4596).
 
 ## Browser approval
 
