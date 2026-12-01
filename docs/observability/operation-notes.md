@@ -1574,14 +1574,16 @@ cannot discard the native feedback or canonical failure evidence.
 
 ## Native file dialog
 
-`native-file-dialog.selection.projected` closes every native dialog the helper finished:
-`dialogResult` is `picked`, `cancelled` or `malformed` (a path count that does not fit the mode,
-refused with 422), and `outcome`, `selectionCount` and `rejectedSelectionCount` count the accepted
-and refused selections. The line is written before an all-refused or malformed 422 as well.
+`native-file-dialog.selection.projected` closes every dialog result the adapter validated:
+`dialogResult` is `picked`, `cancelled` or `malformed` (a validated path count that does not fit the
+mode, refused with 422), and `outcome`, `selectionCount` and `rejectedSelectionCount` count the accepted
+and refused selections. The line is written before an all-refused or malformed 422 as well. Helper output the adapter
+rejects (not JSON, a non-string path, more than `NATIVE_FILE_DIALOG_MAX_SELECTIONS` paths) never
+reaches the projection and is answered with 502 `NATIVE_DIALOG_FAILED`.
 `helperActiveAtClose` is a post-close sample of whether the dialog helper was the active
-application when the dialog returned: `inactive` means it never became active — a dialog the
-person could see but not use; `active` does not prove the panel was usable from the start (a click
-can activate it); `unknown` means no sample (Windows, or a failed sample). A complaint that the
+application when the dialog returned. It is a post-close observation only: `inactive` means the
+helper was not active when the sample ran, `active` that it was, and neither says how the helper or
+the panel behaved while the dialog was open; `unknown` means no sample (Windows, or a failed sample). A complaint that the
 picker "selects nothing" is read from this line first (#4596).
 
 ## Browser approval

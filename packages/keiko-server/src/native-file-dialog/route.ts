@@ -62,17 +62,17 @@ const NATIVE_FILE_DIALOG_SELECTION_PROJECTED_OPERATION = defineActivityLogOperat
     },
     rejectedSelectionCount: { type: "integer", dataClass: "count", required: true },
     selectionCount: { type: "integer", dataClass: "count", required: true },
-    // How the dialog ended: a cancelled dialog selects nothing; "malformed" is a finished helper
-    // whose path count does not fit the mode (refused with 422).
+    // How the dialog ended: a cancelled dialog selects nothing; "malformed" is a validated helper
+    // result whose path count does not fit the mode (refused with 422).
     dialogResult: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
       values: ["picked", "cancelled", "malformed"],
     },
-    // A post-close sample: whether the dialog helper was the active application when the dialog
-    // returned. "inactive" means it never became active (a dialog the person could see but not
-    // use); "unknown" means the helper took no sample (Windows, or a failed sample).
+    // A post-close observation: whether the dialog helper was the active application when the
+    // dialog returned. It says nothing about the time the dialog was open; "unknown" means the
+    // helper took no sample (Windows, or a failed sample).
     helperActiveAtClose: {
       type: "string",
       dataClass: "closed-enum",
