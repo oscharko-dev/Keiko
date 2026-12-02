@@ -1,11 +1,12 @@
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
+import { promisify } from "node:util";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -22,7 +23,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 
-import type { ProcessTable } from "./darwinProcessTable.js";
+import { darwinProcessTableReader, type ProcessTable } from "./darwinProcessTable.js";
 import { RuntimeDescendantTracker } from "./darwinRuntimeDescendants.js";
 import type {
   SandboxMember,
@@ -1255,11 +1256,19 @@ describe("dev-lane runtime process backend", () => {
       );
       const marker = `3901.${String(process.pid)}`;
       try {
-        await new Promise<void>((resolve) => {
-          holder.stdout.once("data", () => {
-            resolve();
+        const zombie = await new Promise<number>((resolve) => {
+          holder.stdout.once("data", (chunk: Buffer) => {
+            resolve(Number(chunk.toString().trim()));
           });
         });
+        const readProcessTable = darwinProcessTableReader(promisify(execFile));
+        await expect
+          .poll(
+            async () =>
+              (await readProcessTable()).records.find(({ pid }) => pid === zombie)?.zombie,
+            { timeout: 10_000 },
+          )
+          .toBe(true);
         for (const [script, outcome] of [
           ["#!/bin/sh\nexit 0\n", "clean"],
           [
