@@ -96,7 +96,8 @@ const LABELS = {
     name: "Name",
     primary: "Default repository",
     delete: "Delete Alpha",
-    confirm: "Delete Alpha?",
+    confirm: "Delete Alpha? It will be disconnected from chats.",
+    deleteFailed: "The GitHub Pod could not be deleted. Try again.",
     choose: "Choose an open Chat",
     connect: "Connect Alpha to Chat",
     connected: "GitHub Pod connected to Chat.",
@@ -108,7 +109,8 @@ const LABELS = {
     name: "Name",
     primary: "Standard-Repository",
     delete: "Alpha löschen",
-    confirm: "Alpha löschen?",
+    confirm: "Alpha löschen? Der Pod wird von Chats getrennt.",
+    deleteFailed: "Der GitHub-Pod konnte nicht gelöscht werden. Versuche es erneut.",
     choose: "Offenen Chat auswählen",
     connect: "Alpha mit Chat verbinden",
     connected: "GitHub-Pod mit Chat verbunden.",
@@ -221,15 +223,56 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     });
   });
 
+  it("changes just the default repository in the accessible editor", async () => {
+    const user = userEvent.setup();
+    const { container } = await showPods(locale);
+    await user.click(await screen.findByRole("button", { name: labels.editRow }));
+    const edit = within(await screen.findByRole("form", { name: labels.edit }));
+    const primary = edit.getByLabelText(labels.primary);
+    expect(await edit.findByRole("checkbox", { name: "org/one" })).toBeChecked();
+    expect(edit.getByRole("checkbox", { name: "org/two" })).toBeChecked();
+    expect(primary).toHaveValue(String(ONE.id));
+    await user.selectOptions(primary, String(TWO.id));
+    expect(await axe(container)).toHaveNoViolations();
+    await user.click(edit.getByRole("button", { name: labels.save }));
+    expect(updateGitHubPod).toHaveBeenCalledExactlyOnceWith(POD.id, {
+      expectedRevision: POD.revision,
+      displayName: POD.displayName,
+      connection: POD.connection,
+      repositories: [ONE, TWO],
+      defaultRepositoryId: TWO.id,
+      templateSource: { kind: "repository" },
+    });
+  });
+
   it("requires a second human action to delete the selected Pod", async () => {
     vi.mocked(removeGitHubPod).mockResolvedValue({ ok: true });
     const user = userEvent.setup();
     await showPods(locale);
     await user.click(await screen.findByRole("button", { name: labels.delete }));
     expect(removeGitHubPod).not.toHaveBeenCalled();
-    expect(screen.getByText(new RegExp(labels.confirm.replace("?", "\\?"), "u"))).toBeVisible();
+    expect(screen.getByText(labels.confirm)).toBeVisible();
     await user.click(screen.getByRole("button", { name: labels.delete }));
     expect(removeGitHubPod).toHaveBeenCalledExactlyOnceWith(POD);
+  });
+
+  it("announces a failed deletion accessibly and leaves the selected Pod available for retry", async () => {
+    vi.mocked(removeGitHubPod)
+      .mockRejectedValueOnce(new Error("Synthetic Pod delete failure"))
+      .mockResolvedValueOnce({ ok: true });
+    const user = userEvent.setup();
+    const { container } = await showPods(locale);
+    await user.click(await screen.findByRole("button", { name: labels.delete }));
+    expect(screen.getByText(labels.confirm)).toBeVisible();
+    expect(await axe(container)).toHaveNoViolations();
+    await user.click(screen.getByRole("button", { name: labels.delete }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.deleteFailed);
+    expect(await axe(container)).toHaveNoViolations();
+    const retry = screen.getByRole("button", { name: labels.delete });
+    expect(retry).toBeEnabled();
+    expect(removeGitHubPod).toHaveBeenCalledExactlyOnceWith(POD);
+    await user.click(retry);
+    expect(removeGitHubPod).toHaveBeenNthCalledWith(2, POD);
   });
 
   it("connects the selected Pod and selected chat through the canonical Hub action", async () => {

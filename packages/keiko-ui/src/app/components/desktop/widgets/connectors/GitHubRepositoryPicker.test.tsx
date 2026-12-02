@@ -25,6 +25,7 @@ const LABELS = {
     retry: "Retry",
     limit: "This Pod has reached the repository limit",
     failure: "GitHub has temporarily limited the request rate.",
+    transportFailure: "GitHub repositories could not be loaded.",
   },
   de: {
     group: "Repositorys",
@@ -33,6 +34,7 @@ const LABELS = {
     retry: "Erneut versuchen",
     limit: "Dieser Pod hat die maximale Anzahl an Repositorys erreicht",
     failure: "GitHub drosselt die Anfragerate vorübergehend.",
+    transportFailure: "GitHub-Repositorys konnten nicht geladen werden.",
   },
 } as const;
 
@@ -103,7 +105,7 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
       });
       list.mockResolvedValueOnce({ status: "listed", repositories: [TWO] });
       const user = userEvent.setup();
-      await show(
+      const { container } = await show(
         locale,
         <GitHubRepositoryPicker
           connection={CONNECTION}
@@ -116,6 +118,7 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
       if (page === 2) await user.click(await group.findByRole("button", { name: labels.more }));
       expect(await group.findByRole("alert")).toHaveTextContent(labels.failure);
       if (page === 2) expect(group.getByRole("checkbox", { name: "fixture/one" })).toBeVisible();
+      expect(await axe(container)).toHaveNoViolations();
       await user.click(group.getByRole("button", { name: labels.retry }));
       expect(await group.findByRole("checkbox", { name: "fixture/two" })).toBeVisible();
       expect(list.mock.calls.at(-1)?.[1]).toBe(page);
@@ -123,13 +126,34 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
     },
   );
 
+  it("announces a rejected repository request and lets the user retry it", async () => {
+    const list = vi.mocked(listGitHubRepositories);
+    list.mockRejectedValueOnce(new Error("Synthetic repository request failure"));
+    list.mockResolvedValueOnce({ status: "listed", repositories: [ONE] });
+    const user = userEvent.setup();
+    const { container } = await show(
+      locale,
+      <GitHubRepositoryPicker
+        connection={CONNECTION}
+        selected={[]}
+        onToggle={vi.fn()}
+        disabled={false}
+      />,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.transportFailure);
+    expect(await axe(container)).toHaveNoViolations();
+    await user.click(screen.getByRole("button", { name: labels.retry }));
+    expect(await screen.findByRole("checkbox", { name: "fixture/one" })).toBeVisible();
+    expect(list.mock.calls.map((call) => call[1])).toEqual([1, 1]);
+  });
+
   it("announces the shared selection limit, preserves unselect, and disables other rows", async () => {
     vi.mocked(listGitHubRepositories).mockResolvedValue({
       status: "listed",
       repositories: [ONE, TWO],
     });
     const user = userEvent.setup();
-    await show(locale, <SelectionAtLimit />);
+    const { container } = await show(locale, <SelectionAtLimit />);
     const one = await screen.findByRole("checkbox", { name: "fixture/one" });
     const two = screen.getByRole("checkbox", { name: "fixture/two" });
     await user.click(one);
@@ -138,6 +162,7 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
     ).toBeVisible();
     expect(two).toBeDisabled();
     expect(one).toBeEnabled();
+    expect(await axe(container)).toHaveNoViolations();
     await user.click(one);
     expect(two).toBeEnabled();
     expect(screen.queryByText(new RegExp(labels.limit, "u"))).toBeNull();

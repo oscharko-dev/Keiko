@@ -1024,6 +1024,9 @@ optional locale catalogs. All nine updater Chromium cases passed in the Linux ar
 with Node 26.13.1, including real BFF outage recovery. The three producer records were refreshed
 there and pass `npm run check:update-ui-evidence`.
 
-The same Linux gates image recorded the editor bundle evidence for commit `879ec5254`.
-The generated static export contained 418 files. The first-load HTML referenced 20 shipped scripts
-with zero Monaco markers, and all editor byte budgets passed `npm run check:editor-release-evidence`.
+The same Linux arm64 gates image recorded the editor bundle evidence for `daecbf12a`, with Node
+26.13.1. The Linux build of `dev` at `8aaa5c32f` referenced 21 first-load scripts. On the branch,
+Turbopack grouped the first-load modules from `2xp13moj0-sko.js` and `3aohqfkx-c-9e.js` into
+`1rexk3jxkuua0.js`. The latter contains all 16 module IDs from the second chunk and 28 of 29 IDs
+from the first. The resulting static export has 418 files and loads 20 scripts with zero Monaco
+markers. All editor byte budgets passed `npm run check:editor-release-evidence`.
