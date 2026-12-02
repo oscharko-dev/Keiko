@@ -69,7 +69,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "a2e63a514b3015a6bdaf5f52e3d31eac03986e09d42d0e1e33f380e376570109"
+      "sha256": "5ad234fef8756dac9f14b4d45276c00e5290c24912a8e90f23a1a73fc3b62b4d"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",

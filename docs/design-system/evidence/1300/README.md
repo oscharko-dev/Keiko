@@ -689,3 +689,10 @@ probes with zero gated differences. The editor replay passed its token checks an
 zero unresolved incomplete findings. The browser replay captured all 108 scenarios with zero
 page errors, unexpected API requests, missing selectors, crashes, visible error notices or
 unavailable workspace trust.
+
+## GitHub API inventory command — 2026-12-02
+
+PR #4622 adds the offline `check:github-api-inventory` command to the root `package.json`.
+The shared evidence hash generator recalculated the four source inventories. The other
+28 inputs matched the Jira relocation run. The Linux captures, CSS digests, measurements,
+tolerances and accessibility records retain the Jira relocation run's provenance.
