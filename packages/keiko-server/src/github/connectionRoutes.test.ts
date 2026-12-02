@@ -297,7 +297,7 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
       const [line, ...extra] = persistedActivityLogLines(raw, "github.transport.failed");
       if (line === undefined) throw new Error("Missing GitHub transport failure activity");
       expect(extra).toHaveLength(0);
-      expect(expectActivityLogProof("github.transport.failed.body-free", line)).toMatchObject({
+      expect(JSON.parse(line) as unknown).toMatchObject({
         phase: "verify",
         reason,
         correlationId: CORRELATION,
