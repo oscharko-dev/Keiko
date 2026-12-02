@@ -3,7 +3,7 @@ import type {
   AtlassianHttpBodyPort,
   AtlassianHttpBodyResult,
 } from "@oscharko-dev/keiko-connectors";
-import { jiraOperationDefinitions } from "./jiraOperationRegistry.js";
+import { jiraOperationDefinitions } from "@oscharko-dev/keiko-connectors/jira-provider";
 import {
   mutationRemoteState,
   nativeRead,

@@ -27,8 +27,8 @@ import {
   jiraChatEmailTemplateComposition,
   jiraEmailTemplateInspection,
 } from "./jiraEmailTemplateComposition.js";
-import { jiraEmailTemplateDeclarationForTool } from "./jiraEmailTemplateDescriptors.js";
-import { jiraAttemptToolResult } from "./jiraMutationResult.js";
+import { jiraEmailTemplateDeclarationForTool } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { jiraAttemptToolResult } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 const roots: string[] = [];
 afterEach(() => {

@@ -328,4 +328,26 @@ describe("visible draft approval stays inside the explicit item set", () => {
     });
     expect(fixture.clicked).toEqual(["Approve this action"]);
   });
+
+  it("waits for the approval card when the persisted approval arrives before rendering", async () => {
+    const fixture = draftFixture();
+    const card = fixture.region.getByRole("region", { name: "Review Jira action" });
+    let rendered = false;
+    fixture.region.getByRole = () => ({
+      filter: () => ({
+        ...card,
+        count: async () => (rendered ? card.count() : 0),
+        nth: (index) => ({
+          waitFor: async () => {
+            rendered = true;
+            await card.nth(index).waitFor();
+          },
+        }),
+      }),
+    });
+
+    await decide(fixture);
+
+    expect(fixture.clicked).toEqual(["Approve this action"]);
+  });
 });

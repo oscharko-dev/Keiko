@@ -72,14 +72,14 @@ import { recordJiraDraftActivity } from "./jiraDraftActivity.js";
 import {
   JIRA_CATALOG_DISCOVERY_TOOLS,
   type JiraCatalogDiscoveryToolName,
-} from "./jiraCatalogDiscovery.js";
+} from "./jiraDiscoveryComposition.js";
 import {
   isCurrentJiraOperationBinding,
   jiraOperationForTool,
   jiraOperationBindingForTool,
-} from "./jiraManagedProvider.js";
-import type { JiraOperationBinding } from "./jiraOperationRegistry.js";
-import { jiraCatalogResult } from "./jiraCatalogResult.js";
+} from "./jiraProviderComposition.js";
+import type { JiraOperationBinding } from "@oscharko-dev/keiko-connectors/jira-operation-registry";
+import { jiraCatalogResult } from "@oscharko-dev/keiko-connectors/jira-catalog-result";
 import { chatApprovalContinuationIsLive } from "../chat-approval-continuation-state.js";
 
 /** Private ordinary-Chat scope. Neither a workspace nor a Coding session is required. */

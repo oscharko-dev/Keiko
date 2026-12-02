@@ -33,9 +33,12 @@ import {
 } from "@oscharko-dev/keiko-connectors";
 import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog";
 import { field, response } from "../../../../tests/support/jira-managed-remote.js";
-import { jiraDeclarationForTool, jiraOperationBindingForTool } from "./jiraManagedProvider.js";
-import { GATED_RESULT_BYTES_MAX } from "./jiraManagedMutationDescriptors.js";
-import { jiraAttemptToolResult, jiraMutationToolResult } from "./jiraMutationResult.js";
+import { jiraDeclarationForTool, jiraOperationBindingForTool } from "./jiraProviderComposition.js";
+import { GATED_RESULT_BYTES_MAX } from "@oscharko-dev/keiko-connectors/jira-provider";
+import {
+  jiraAttemptToolResult,
+  jiraMutationToolResult,
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import { draftResult, type DraftItemResult } from "./jiraChatDraft.js";
 
 // #4354 (live Gemma composer run, 2026-11-14): a Sub-task asked under a Story was refused by the

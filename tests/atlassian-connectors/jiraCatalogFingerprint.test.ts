@@ -1,16 +1,16 @@
 import { expect, it } from "vitest";
 import type { ManagedMcpToolDeclaration } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import { CODING_JIRA_SERVER_NAME } from "../coding-runtime/codingJiraPodBinding.js";
+import { CODING_JIRA_SERVER_NAME } from "../../packages/keiko-server/src/coding-runtime/codingJiraPodBinding.js";
 import {
   JIRA_OUT_OF_RELEASE_GUIDANCE,
   createJiraCatalogDiscoveryProvider,
-} from "./jiraCatalogDiscovery.js";
-import { JIRA_DEFAULT_CATALOG_TOOLS } from "./jiraChatCatalogRuntime.js";
-import { jiraOperationForTool } from "./jiraManagedProvider.js";
-import { jiraOperationDefinitions } from "./jiraOperationRegistry.js";
-import { JIRA_OPERATION_SUMMARIES } from "./jiraOperationSummaries.generated.js";
-import { JIRA_TOOL_GUIDANCE } from "./jiraToolGuidance.js";
+} from "../../packages/keiko-server/src/atlassian/jiraDiscoveryComposition.js";
+import { JIRA_DEFAULT_CATALOG_TOOLS } from "../../packages/keiko-server/src/atlassian/jiraChatCatalogRuntime.js";
+import { jiraOperationForTool } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { jiraOperationDefinitions } from "@oscharko-dev/keiko-connectors/jira-operation-registry";
+import { JIRA_OPERATION_SUMMARIES } from "../../packages/keiko-connectors/src/jira-provider/jiraOperationSummaries.generated.js";
+import { JIRA_TOOL_GUIDANCE } from "@oscharko-dev/keiko-connectors/jira-tool-guidance";
 
 function discoveryDeclarations(
   options?: Parameters<typeof createJiraCatalogDiscoveryProvider>[0],

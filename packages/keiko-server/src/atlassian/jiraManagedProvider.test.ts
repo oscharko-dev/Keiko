@@ -1,11 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { JIRA_MUTATION_OPERATIONS } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog";
-import { jiraAttemptToolResult } from "./jiraMutationResult.js";
+import { jiraAttemptToolResult } from "@oscharko-dev/keiko-connectors/jira-provider";
 import {
   createJiraProviderForCatalog,
   jiraOperationBindingForTool,
-} from "./jiraManagedProvider.js";
+} from "./jiraProviderComposition.js";
 import type {
   JiraManagedConnection,
   JiraManagedMutationExecutor,

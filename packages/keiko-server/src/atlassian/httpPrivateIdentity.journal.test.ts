@@ -15,10 +15,10 @@ import {
   AVATAR_MUTATION_FIXTURE_CASES,
 } from "../../../../tests/support/jira-avatar-mutation-fixture.js";
 import { createNodeUiStore } from "../store/index.js";
-import { createGatewayAtlassianHttpBodyPort } from "./httpPort.js";
+import { createGatewayAtlassianHttpBodyPort } from "./httpComposition.js";
 import { createJiraPrivatePorts } from "./httpPrivateIdentity.js";
 import { executeJiraChatMutation, type JiraChatMutationExecution } from "./jiraChatMutation.js";
-import { createJiraProviderForCatalog } from "./jiraManagedProvider.js";
+import { createJiraProviderForCatalog } from "./jiraProviderComposition.js";
 
 const BASE = "https://jira.example.invalid/context";
 const COOKIE = { name: "JSESSIONID", value: "synthetic-private-journal-session" };

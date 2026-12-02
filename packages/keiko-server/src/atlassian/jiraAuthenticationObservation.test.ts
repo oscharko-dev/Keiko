@@ -21,7 +21,7 @@ import {
   withJiraAuthenticationObservation,
 } from "./jiraAuthenticationObservation.js";
 import { createAtlassianCredentialMetadataStore } from "./credentialMetadataStore.js";
-import { createJiraProviderForCatalog } from "./jiraManagedProvider.js";
+import { createJiraProviderForCatalog } from "./jiraProviderComposition.js";
 import { defaultServerDiagnosticSink } from "../diagnostics-log.js";
 
 const BASE = "https://jira.example.invalid/context";

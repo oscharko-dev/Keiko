@@ -83,6 +83,7 @@ function historyRow(page, chatId) {
         click: async () => {
           expect(page.chats.has(chatId)).toBe(true);
           page.active = chatId;
+          page.historyFrontmost = false;
           if (!page.windows.has(chatId)) page.windows.set(chatId, `window-${chatId}`);
         },
       };
@@ -123,6 +124,7 @@ function uiPage(chats = []) {
     windows: new Map(),
     pods: new Map(),
     historyVisible: false,
+    historyFrontmost: false,
     goto: vi.fn(),
     fillMessage: vi.fn(),
     addInitScript: vi.fn(),
@@ -151,7 +153,8 @@ function uiPage(chats = []) {
     if (role === "button")
       return {
         click: async () => {
-          page.historyVisible = !page.historyVisible;
+          page.historyVisible = !page.historyFrontmost;
+          page.historyFrontmost = page.historyVisible;
         },
       };
     if (role === "option")
@@ -164,12 +167,17 @@ function uiPage(chats = []) {
     throw new TypeError("Unexpected fixture page role");
   };
   page.locator = (selector) => {
-    if (selector === ".chat-history")
+    if (selector === ".chat-history" || selector === '.window[data-top="true"] .chat-history') {
+      const visible = () =>
+        selector === ".chat-history" ? page.historyVisible : page.historyFrontmost;
       return {
-        isVisible: async () => page.historyVisible,
-        waitFor: vi.fn(),
+        isVisible: async () => visible(),
+        waitFor: async ({ state = "visible" } = {}) => {
+          expect(visible()).toBe(state === "visible");
+        },
         locator: (row) => historyRow(page, /data-chat-id="([^"]+)"/u.exec(row)[1]),
       };
+    }
     const windowId = /data-window-id="([^"]+)"/u.exec(selector)?.[1];
     const chatId = [...page.windows].find(([, id]) => id === windowId)?.[0];
     return chatId ? region(page, chatId) : {};
@@ -198,6 +206,7 @@ function installOwners(page) {
     target.chats.set(id, chat);
     target.windows.set(id, `window-${id}`);
     target.historyVisible = true;
+    target.historyFrontmost = false;
     target.emit(response("POST", "/api/desktop/chats", { chat }, 201));
   });
   owners.createPod.mockImplementation(async (target, _session, options) => {
@@ -481,6 +490,17 @@ describe("one ordinary browser owner for the three limit-run Chats", () => {
     expect(opened.chat.title).toBe("Synthetic Jira browser Chat");
     expect(opened.chat.toolMode).toBe("governed-assist");
     expect(owners.bind.mock.calls[0][2]).toBe("Browser Jira");
+  });
+
+  it("raises History behind a new Chat and minimizes it after focusing that Chat", async () => {
+    const page = uiPage();
+    installOwners(page);
+    const opened = await openWorkflowChat(page, CONTEXT, { title: "Synthetic role Chat" });
+
+    expect(opened.chat.title).toBe("Synthetic role Chat");
+    expect(page.active).toBe(opened.chat.id);
+    expect(page.historyVisible).toBe(false);
+    expect(owners.compose).toHaveBeenCalledOnce();
   });
 
   it("observes the Chat History creator route, never the API creator", async () => {

@@ -21,8 +21,8 @@ import {
 import type { ToolDefinition } from "@oscharko-dev/keiko-contracts";
 import { buildUiHandlerDeps } from "../deps.js";
 import { createJiraChatCatalogRuntime } from "./jiraChatCatalogRuntime.js";
-import { jiraMutationDeclarations } from "./jiraManagedMutationDescriptors.js";
-import { jiraOperationDefinitions } from "./jiraOperationRegistry.js";
+import { jiraMutationDeclarations } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { jiraOperationDefinitions } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { KNOWLEDGE_DOCUMENTS_TOOL, KNOWLEDGE_REVIEW_TOOL } from "../requirementsToolName.js";
 
 const JIRA_MUTATION_DECLARATIONS = jiraMutationDeclarations();

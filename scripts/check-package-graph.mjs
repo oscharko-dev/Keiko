@@ -28,14 +28,23 @@ const ALLOWED_WORKSPACE_DEPENDENCIES = new Map([
       "@oscharko-dev/keiko-memory-vault",
     ],
   ],
-  // Governed Atlassian connector domain leaf (ADR-0128 D1): credential custody over the shared
-  // secret vault, the injectable AtlassianHttpPort seam, and the bounded verification probe. It
-  // may depend only on keiko-contracts and keiko-security — never on keiko-model-gateway,
-  // keiko-local-knowledge, or the server; keiko-server is the sole composition root that
-  // implements its ports (vault, metadata store, gatewayFetch-backed transport).
+  // ADR-0185: the provider and its governed HTTP implementation have separate package boundaries.
   [
     "@oscharko-dev/keiko-connectors",
-    ["@oscharko-dev/keiko-contracts", "@oscharko-dev/keiko-security"],
+    [
+      "@oscharko-dev/keiko-contracts",
+      "@oscharko-dev/keiko-security",
+      "@oscharko-dev/keiko-tool-catalog",
+    ],
+  ],
+  [
+    "@oscharko-dev/keiko-connector-runtime",
+    [
+      "@oscharko-dev/keiko-contracts",
+      "@oscharko-dev/keiko-security",
+      "@oscharko-dev/keiko-connectors",
+      "@oscharko-dev/keiko-model-gateway",
+    ],
   ],
   ["@oscharko-dev/keiko-mcp", ["@oscharko-dev/keiko-contracts", "@oscharko-dev/keiko-security"]],
   ["@oscharko-dev/keiko-contracts", []],
@@ -157,6 +166,7 @@ const ALLOWED_WORKSPACE_DEPENDENCIES = new Map([
   [
     "@oscharko-dev/keiko-server",
     [
+      "@oscharko-dev/keiko-connector-runtime",
       "@oscharko-dev/keiko-connectors",
       "@oscharko-dev/keiko-activity-log",
       "@oscharko-dev/keiko-contracts",
@@ -411,13 +421,13 @@ export async function checkWorkspacePackageGraph(root) {
   if (uiPackage) {
     failures.push(...workspaceDependencyAllowlistFailures(uiPackage));
   }
-  for (const pkg of graphPackages) {
-    const tsconfigPath = join(pkg.dir, "tsconfig.json");
-    const tsconfig = await readJson(tsconfigPath);
-    failures.push(...packageGraphFailures(pkg, tsconfig, knownWorkspaceConfigs));
-  }
-
-  return failures;
+  const packageFailures = await Promise.all(
+    graphPackages.map(async (pkg) => {
+      const tsconfig = await readJson(join(pkg.dir, "tsconfig.json"));
+      return packageGraphFailures(pkg, tsconfig, knownWorkspaceConfigs);
+    }),
+  );
+  return [...failures, ...packageFailures.flat()];
 }
 
 export async function main(argv = process.argv.slice(2)) {

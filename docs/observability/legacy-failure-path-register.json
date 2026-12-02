@@ -560,6 +560,12 @@
       "count": 1
     },
     {
+      "path": "packages/keiko-connector-runtime/src/httpPort.ts",
+      "owner": "discardBody",
+      "kind": "unregistered-catch",
+      "count": 1
+    },
+    {
       "path": "packages/keiko-connectors/src/atlassian-credential-custody.ts",
       "owner": "createCredential",
       "kind": "unregistered-catch",
@@ -2008,12 +2014,6 @@
     {
       "path": "packages/keiko-server/src/atlassian/credentialRoutes.ts",
       "owner": "decodeAuthRefParam",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/atlassian/httpPort.ts",
-      "owner": "discardBody",
       "kind": "unregistered-catch",
       "count": 1
     },

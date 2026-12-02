@@ -156,15 +156,15 @@ describe("dependency-cruiser severity gate covers every forbidden rule (KEIKO-02
   });
 
   it("catches a downgrade on a rule neither allow-list matches", () => {
-    // adr-0128-connectors-only-contracts-security is one of the five rules the prefix matching
+    // adr-0128-connectors-only-contracts-security-tool-catalog is one of the five rules the prefix matching
     // missed. Softening it used to be invisible to this whole file; it must not be now.
     const softened = (config.forbidden ?? []).map((rule) =>
-      rule.name === "adr-0128-connectors-only-contracts-security"
+      rule.name === "adr-0128-connectors-only-contracts-security-tool-catalog"
         ? { ...rule, severity: "warn" }
         : rule,
     );
     expect(findSofteningViolations(softened)).toEqual([
-      'adr-0128-connectors-only-contracts-security is at severity "warn"',
+      'adr-0128-connectors-only-contracts-security-tool-catalog is at severity "warn"',
     ]);
   });
 

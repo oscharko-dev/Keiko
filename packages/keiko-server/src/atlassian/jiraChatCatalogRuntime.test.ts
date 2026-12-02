@@ -25,10 +25,10 @@ import {
   JIRA_READ_TOOL_FAMILIES,
   jiraOperationInReleaseScope,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
-import { isCoreMutationTool } from "./jiraManagedMutationDescriptors.js";
-import { jiraOperationForTool } from "./jiraManagedProvider.js";
-import { JIRA_CATALOG_DISCOVERY_TOOLS } from "./jiraCatalogDiscovery.js";
-import { jiraOperationDefinitions } from "./jiraOperationRegistry.js";
+import { isCoreMutationTool } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { jiraOperationForTool } from "./jiraProviderComposition.js";
+import { JIRA_CATALOG_DISCOVERY_TOOLS } from "./jiraDiscoveryComposition.js";
+import { jiraOperationDefinitions } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { selectionBinds } from "../../../../tests/support/jira-binding-probe.js";
 import { KNOWLEDGE_CHAT_TOOLS } from "../requirementsToolName.js";
 

@@ -8,8 +8,8 @@ import { analyzeLogText } from "@oscharko-dev/keiko-activity-log/reader";
 import {
   createJiraProviderForCatalog,
   jiraOperationBindingForTool,
-} from "../atlassian/jiraManagedProvider.js";
-import { jiraReadFailureGuidance } from "../atlassian/jiraReadFailureGuidance.js";
+} from "../atlassian/jiraProviderComposition.js";
+import { jiraReadFailureGuidance } from "@oscharko-dev/keiko-connectors/jira-provider";
 import type {
   ManagedMcpTool,
   ManagedMcpToolResult,

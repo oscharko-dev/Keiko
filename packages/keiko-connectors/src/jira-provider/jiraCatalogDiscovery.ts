@@ -1,6 +1,8 @@
 import {
   TOOL_CATALOG_LIMITS,
   type CatalogJsonObject,
+  type ToolResultReason,
+  type ToolResultStatus,
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
   ManagedMcpProvider,
@@ -14,12 +16,11 @@ import {
   ToolCatalogError,
 } from "@oscharko-dev/keiko-tool-catalog";
 import { mcpToolKey } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
-import { CatalogDispatchFault, requireDispatch } from "../tool-catalog/catalogToolErrors.js";
 import { jiraOperationInReleaseScope } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { jiraOperationDefinitions } from "./jiraOperationRegistry.js";
 import { JIRA_OPERATION_SUMMARIES } from "./jiraOperationSummaries.generated.js";
 import { object, text } from "./jiraManagedSchemas.js";
-import { JIRA_READ_DURATION_MS } from "./actionApprovalLimits.js";
+import { JIRA_READ_DURATION_MS } from "./jiraReadDuration.js";
 
 /** Local catalog metadata operations; these never construct or dispatch Jira HTTP requests. */
 export const JIRA_CATALOG_DISCOVERY_TOOLS = ["jira.discover", "jira.describe"] as const;
@@ -31,7 +32,7 @@ export interface JiraCatalogDiscoveryContext extends ManagedMcpInvocationContext
   /** Identities of the selection the next describe replaces; absent when none is tracked. */
   readonly selectedJiraOperations?: (() => readonly string[]) | undefined;
 }
-interface DiscoveryOptions {
+export interface JiraCatalogDiscoveryOptions {
   /** Server-owned admitted subset; absent retains Chat's ordinary catalog admission. */
   readonly tools?: ReadonlySet<string>;
   readonly nativeToolNames?: true;
@@ -42,6 +43,15 @@ interface DiscoveryOptions {
    */
   readonly callNamespace?: string;
 }
+export interface JiraDiscoveryDispatch {
+  readonly require: (
+    condition: boolean,
+    status: Exclude<ToolResultStatus, "completed">,
+    reason: ToolResultReason,
+  ) => asserts condition;
+  readonly faultReason: (error: unknown) => ToolResultReason | undefined;
+}
+
 type Context = JiraCatalogDiscoveryContext;
 const IDENTITY = text(512);
 /**
@@ -66,7 +76,7 @@ function item(coding: boolean): ReturnType<typeof object> {
 
 /** The exact expression that calls a tool in a Code Mode program, when the catalog is Coding's. */
 function callAsField(
-  options: DiscoveryOptions,
+  options: JiraCatalogDiscoveryOptions,
   tool: string,
 ): { readonly callAs: string } | Record<string, never> {
   return options.callNamespace === undefined
@@ -82,7 +92,7 @@ interface Summary extends CatalogJsonObject {
  * What a hit says about itself: the operation's own plain one-line summary (#4357). A person or a model
  * reads it to choose, so it is the descriptor's first sentence, not the authority action it is gated by.
  */
-function summaries(options: DiscoveryOptions): readonly Summary[] {
+function summaries(options: JiraCatalogDiscoveryOptions): readonly Summary[] {
   return jiraOperationDefinitions()
     .filter((definition) => options.tools === undefined || options.tools.has(definition.tool))
     .filter((definition) => jiraOperationInReleaseScope(definition.tool))
@@ -218,7 +228,7 @@ function candidateWords(
   CANDIDATE_WORDS.set(definition.tool, built);
   return built;
 }
-function candidates(options: DiscoveryOptions): readonly Candidate[] {
+function candidates(options: JiraCatalogDiscoveryOptions): readonly Candidate[] {
   const listed = summaries(options);
   const byIdentity = new Map(jiraOperationDefinitions().map((item) => [item.identity, item]));
   return listed.flatMap((summary) => {
@@ -250,7 +260,7 @@ function scoreOf(candidate: Candidate, terms: readonly string[]): number {
  * tool name, then registry order, breaks ties. Partial agreement still ranks, so a synonym in the query
  * cannot hide every operation.
  */
-function matching(options: DiscoveryOptions, query: string): readonly Summary[] {
+function matching(options: JiraCatalogDiscoveryOptions, query: string): readonly Summary[] {
   const terms = significantTerms(query).slice(0, QUERY_TERMS_MAX);
   const available = candidates(options);
   if (terms.length === 0) return available.map((candidate) => candidate.summary);
@@ -282,7 +292,7 @@ function topScore(entries: readonly Candidate[], terms: readonly string[]): numb
  * operation it offers: nothing found is the plain case, a weaker word shared with an offered one
  * ("issue" in "attach a file to an issue") is the other.
  */
-function namesOutOfReleaseOperation(options: DiscoveryOptions, query: string): boolean {
+function namesOutOfReleaseOperation(options: JiraCatalogDiscoveryOptions, query: string): boolean {
   const terms = significantTerms(query).slice(0, QUERY_TERMS_MAX);
   if (terms.length === 0) return false;
   // Withheld operations are never in the provider's tool set, so the set cannot narrow them.
@@ -300,12 +310,15 @@ function namesOutOfReleaseOperation(options: DiscoveryOptions, query: string): b
 }
 
 /** Exact registry identity lookup: neither user URLs nor HTTP request shapes are accepted. */
-export function jiraToolsForIdentities(identities: readonly string[]): readonly string[] {
+export function jiraToolsForIdentities(
+  identities: readonly string[],
+  dispatch: JiraDiscoveryDispatch,
+): readonly string[] {
   const definitions = jiraOperationDefinitions();
-  requireDispatch(new Set(identities).size === identities.length, "invalid", "invalid-arguments");
+  dispatch.require(new Set(identities).size === identities.length, "invalid", "invalid-arguments");
   return identities.map((identity) => {
     const definition = definitions.find((entry) => entry.identity === identity);
-    requireDispatch(definition !== undefined, "invalid", "invalid-arguments");
+    dispatch.require(definition !== undefined, "invalid", "invalid-arguments");
     return definition.tool;
   });
 }
@@ -323,7 +336,7 @@ export function jiraToolsForIdentities(identities: readonly string[]): readonly 
  */
 function canonicalIdentities(
   requested: readonly string[],
-  options: DiscoveryOptions,
+  options: JiraCatalogDiscoveryOptions,
 ): readonly string[] | undefined {
   const listed = jiraOperationDefinitions().filter(
     (definition) =>
@@ -371,15 +384,16 @@ export function resolveNamedOperation<
 function discover(
   args: CatalogJsonObject,
   context: Context,
-  options: DiscoveryOptions,
+  options: JiraCatalogDiscoveryOptions,
+  dispatch: JiraDiscoveryDispatch,
 ): Promise<ManagedMcpToolResult> {
   context.signal.throwIfAborted();
-  requireDispatch(context.beforeEffect(), "denied", "effect-denied");
+  dispatch.require(context.beforeEffect(), "denied", "effect-denied");
   const startAt = typeof args.startAt === "number" ? args.startAt : 0;
   const maxResults = typeof args.maxResults === "number" ? args.maxResults : 100;
   const available =
     typeof args.query === "string" ? matching(options, args.query) : summaries(options);
-  requireDispatch(context.jiraDiscoveryResultFits !== undefined, "failed", "handler-unavailable");
+  dispatch.require(context.jiraDiscoveryResultFits !== undefined, "failed", "handler-unavailable");
   const noticeOutOfRelease =
     typeof args.query === "string" && namesOutOfReleaseOperation(options, args.query);
   const items: CatalogJsonObject[] = [];
@@ -435,16 +449,17 @@ async function selectedDescription(
   select: NonNullable<Context["selectJiraOperations"]>,
   identities: readonly string[],
   data: CatalogJsonObject,
+  dispatch: JiraDiscoveryDispatch,
 ): Promise<ManagedMcpToolResult> {
   try {
     await select(identities, data);
     return { data };
   } catch (error) {
-    if (!(error instanceof CatalogDispatchFault) && !(error instanceof ToolCatalogError))
-      throw error;
-    if (error.reason === "input-bound") return discoveryFailure(TOO_LARGE_SELECTION);
+    const reason = error instanceof ToolCatalogError ? error.reason : dispatch.faultReason(error);
+    if (reason === undefined) throw error;
+    if (reason === "input-bound") return discoveryFailure(TOO_LARGE_SELECTION);
     return discoveryFailure({
-      reason: error.reason === "budget-exhausted" ? "budget-exhausted" : "selection-unavailable",
+      reason: reason === "budget-exhausted" ? "budget-exhausted" : "selection-unavailable",
     });
   }
 }
@@ -452,10 +467,11 @@ async function selectedDescription(
 async function describe(
   args: CatalogJsonObject,
   context: Context,
-  options: DiscoveryOptions,
+  options: JiraCatalogDiscoveryOptions,
+  dispatch: JiraDiscoveryDispatch,
 ): Promise<ManagedMcpToolResult> {
   context.signal.throwIfAborted();
-  requireDispatch(context.beforeEffect(), "denied", "effect-denied");
+  dispatch.require(context.beforeEffect(), "denied", "effect-denied");
   const invalid = discoveryFailure(INVALID_DESCRIPTION);
   const requested = args.identities;
   if (!Array.isArray(requested) || !requested.every((identity) => typeof identity === "string"))
@@ -464,18 +480,17 @@ async function describe(
   if (identities === undefined) return invalid;
   let tools: readonly string[];
   try {
-    tools = jiraToolsForIdentities(identities);
+    tools = jiraToolsForIdentities(identities, dispatch);
   } catch (error) {
-    if (!(error instanceof CatalogDispatchFault) || error.reason !== "invalid-arguments")
-      throw error;
+    if (dispatch.faultReason(error) !== "invalid-arguments") throw error;
     return invalid;
   }
-  requireDispatch(
+  dispatch.require(
     tools.every((name) => options.tools === undefined || options.tools.has(name)),
     "denied",
     "effect-denied",
   );
-  requireDispatch(context.selectJiraOperations !== undefined, "failed", "handler-unavailable");
+  dispatch.require(context.selectJiraOperations !== undefined, "failed", "handler-unavailable");
   const selected = new Set(identities);
   const previous = new Set(context.selectedJiraOperations?.() ?? []);
   const known = summaries(options);
@@ -492,12 +507,17 @@ async function describe(
     selectedFor: "next-round",
     ...(deselected.length === 0 ? {} : { deselected, guidance: DESELECTED_GUIDANCE }),
   };
-  return selectedDescription(context.selectJiraOperations.bind(context), identities, data);
+  return selectedDescription(
+    context.selectJiraOperations.bind(context),
+    identities,
+    data,
+    dispatch,
+  );
 }
 
 /** A catalog that merges (Coding's) reports what left itself; only a replacing one lists it here. */
 function replacedItems(
-  options: DiscoveryOptions,
+  options: JiraCatalogDiscoveryOptions,
   known: readonly Summary[],
   previous: ReadonlySet<string>,
   selected: ReadonlySet<string>,
@@ -612,7 +632,8 @@ function discoveryDescriptor(
 
 function tool(
   name: JiraCatalogDiscoveryToolName,
-  options: DiscoveryOptions,
+  options: JiraCatalogDiscoveryOptions,
+  dispatch: JiraDiscoveryDispatch,
 ): ManagedMcpTool<Context> {
   const discovery = name === "jira.discover";
   return {
@@ -620,13 +641,16 @@ function tool(
     risk: "read",
     descriptor: discoveryDescriptor(name, options.callNamespace !== undefined),
     execute: (args, context) =>
-      discovery ? discover(args, context, options) : describe(args, context, options),
+      discovery
+        ? discover(args, context, options, dispatch)
+        : describe(args, context, options, dispatch),
   };
 }
 
 export function createJiraCatalogDiscoveryProvider(
-  options: DiscoveryOptions = {},
+  dispatch: JiraDiscoveryDispatch,
+  options: JiraCatalogDiscoveryOptions = {},
 ): ManagedMcpProvider<Context> {
-  const tools = JIRA_CATALOG_DISCOVERY_TOOLS.map((name) => tool(name, options));
+  const tools = JIRA_CATALOG_DISCOVERY_TOOLS.map((name) => tool(name, options, dispatch));
   return { id: "jira-catalog-discovery", tools: () => tools };
 }

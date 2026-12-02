@@ -11,8 +11,8 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
-import { createGatewayAtlassianHttpBodyPort } from "./httpPort.js";
-import { jiraDeclarationForTool } from "./jiraManagedProvider.js";
+import { createGatewayAtlassianHttpBodyPort } from "./httpComposition.js";
+import { jiraDeclarationForTool } from "./jiraProviderComposition.js";
 import { zipTextEntries } from "../../../../tests/support/zip-fixture.js";
 import { defaultServerDiagnosticSink } from "../diagnostics-log.js";
 

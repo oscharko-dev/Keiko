@@ -29,8 +29,20 @@
         "functions": 94.35
       }
     },
+    "keiko-connector-runtime": {
+      "files": 11,
+      "uncoveredFiles": 0,
+      "uncoveredLines": 37,
+      "totalLines": 672,
+      "coverage": {
+        "lines": 94.49,
+        "statements": 90.84,
+        "branches": 89.1,
+        "functions": 94.97
+      }
+    },
     "keiko-connectors": {
-      "files": 275,
+      "files": 369,
       "uncoveredFiles": 5,
       "uncoveredLines": 730,
       "totalLines": 18100,
@@ -42,7 +54,7 @@
       }
     },
     "keiko-contracts": {
-      "files": 276,
+      "files": 277,
       "uncoveredFiles": 13,
       "uncoveredLines": 1726,
       "totalLines": 20942,
@@ -258,7 +270,7 @@
       }
     },
     "keiko-server": {
-      "files": 1279,
+      "files": 1182,
       "uncoveredFiles": 1,
       "uncoveredLines": 6338,
       "totalLines": 113259,

@@ -29,8 +29,10 @@ for each protocol exchange. That is request isolation, not a server/process/list
 configuration per Pod. The injected fetch invokes the handler directly and refuses any
 other address or method. The internal `.invalid` URL is never dialed.
 
-The server dependency graph owns the lazy managed Jira discovery catalog. Concurrent callers
-share its initialization and admitted descriptors. Ordinary Chat can select a narrowed operation
+The host-agnostic Jira provider in `keiko-connectors` owns discovery metadata and on-demand
+descriptor compilation ([ADR-0185](ADR-0185-host-agnostic-jira-provider.md)). The server dependency
+graph composes the managed Jira catalog and owns its admitted selections. Concurrent callers
+share graph initialization and admitted descriptors. Ordinary Chat can select a narrowed operation
 catalog through the same managed-host implementation; the turn closes each replaced selection
 after its in-flight round settles, and graph disposal also closes outstanding selections.
 Closure before/during initialization refuses late consumers. Independently assembled application graphs remain isolated. Connection

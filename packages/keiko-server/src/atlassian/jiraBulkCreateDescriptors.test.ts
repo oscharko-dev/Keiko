@@ -8,7 +8,7 @@ import {
 import {
   JIRA_BULK_CREATE_DEFINITION,
   jiraBulkCreateDeclarationForTool,
-} from "./jiraBulkCreateDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("one native bulk create declaration", () => {
   it("bounds all items and forbids claiming complete success", () => {

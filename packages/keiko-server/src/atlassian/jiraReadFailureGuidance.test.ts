@@ -17,21 +17,21 @@ import {
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
-import { createGatewayAtlassianHttpBodyPort } from "./httpPort.js";
+import { createGatewayAtlassianHttpBodyPort } from "./httpComposition.js";
 import {
   JIRA_READ_FAILURE_GUIDANCE_MAX_BYTES,
   JIRA_READ_FAILURE_READERS,
   JIRA_READ_FAILURE_REASONS,
   jiraReadFailureGuidance,
   withJiraReadFailureGuidance,
-} from "./jiraReadFailureGuidance.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import { isJiraProviderRefusalReason } from "./jiraOperationActivity.js";
 import {
   createJiraProviderForCatalog,
   jiraOperationContracts,
   jiraOperationForTool,
-} from "./jiraManagedProvider.js";
-import { jiraOperationDefinitions } from "./jiraOperationRegistry.js";
+} from "./jiraProviderComposition.js";
+import { jiraOperationDefinitions } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 // #4357: a native error of the Jira side reaches the model as a closed class plus what to change.
 // Every case runs through the result the model RECEIVES: the real provider and its binding, the

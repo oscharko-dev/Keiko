@@ -13,7 +13,7 @@ import {
   JIRA_PRIVATE_ACCOUNT_READ_DEFINITIONS,
   JIRA_PRIVATE_ACCOUNT_WRITE_DEFINITIONS,
   jiraPrivateAccountDeclarationForTool as declaration,
-} from "./jiraPrivateAccountDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("closed private account descriptors", () => {
   it("matches six canonical writes and three separate native POST reads", () => {

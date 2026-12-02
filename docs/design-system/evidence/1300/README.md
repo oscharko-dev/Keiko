@@ -679,3 +679,13 @@ changes the pinned stylesheet digest. All four producers were rerun in the Linux
 (Node 26.13.1) on a copy that carries the real commit, and each passed: equivalence harness,
 browser capture (108 captures), editor capture and the accessibility proof (0 serious or critical
 violations).
+
+## Jira provider package relocation — 2026-12-02
+
+The four original producers ran in isolated Linux arm64 with Node 26.13.1 and npm 11.20.0.
+The package manifests add the bundled connector runtime. The component replay passed all 427
+probes with zero gated differences. The editor replay passed its token checks and retained all
+14 reference captures. The accessibility replay found zero serious or critical violations and
+zero unresolved incomplete findings. The browser replay captured all 108 scenarios with zero
+page errors, unexpected API requests, missing selectors, crashes, visible error notices or
+unavailable workspace trust.

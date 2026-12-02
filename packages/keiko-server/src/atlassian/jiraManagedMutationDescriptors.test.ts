@@ -16,12 +16,15 @@ import {
   validateToolArguments,
   validateToolResultEnvelope,
 } from "@oscharko-dev/keiko-tool-catalog";
-import { KEY_RANGE_ENTRY_CHARS } from "./jiraDraftKeyRanges.js";
+import { KEY_RANGE_ENTRY_CHARS } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { ATLASSIAN_ACTION_APPROVAL_TTL_MS } from "./actionApprovalLimits.js";
 import { checkJiraDraft } from "@oscharko-dev/keiko-connectors";
-import { jiraDraftStageDeclaration } from "./jiraDraftDescriptor.js";
-import { jiraMutationDeclarations } from "./jiraManagedMutationDescriptors.js";
-import { JIRA_REJECTED_GUIDANCE, jiraAttemptToolResult } from "./jiraMutationResult.js";
+import { jiraDraftStageDeclaration } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { jiraMutationDeclarations } from "@oscharko-dev/keiko-connectors/jira-provider";
+import {
+  JIRA_REJECTED_GUIDANCE,
+  jiraAttemptToolResult,
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 const JIRA_MUTATION_DECLARATIONS = jiraMutationDeclarations();
 const JIRA_DRAFT_STAGE_DECLARATION = jiraDraftStageDeclaration();

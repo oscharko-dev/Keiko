@@ -4,7 +4,7 @@ import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog"
 import {
   JIRA_AGILE_PLANNING_WRITE_DEFINITIONS,
   jiraAgilePlanningDeclarationForTool,
-} from "./jiraAgilePlanningDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import { AGILE_PLANNING_FIXTURE_CASES as CASES } from "../../../../tests/support/jira-agile-planning-fixture.js";
 
 it("keeps all four fixed planning declarations bounded and closed", () => {

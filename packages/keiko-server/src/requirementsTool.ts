@@ -34,7 +34,7 @@ import {
   createToolRef,
 } from "@oscharko-dev/keiko-tool-catalog";
 
-import { object, text } from "./atlassian/jiraManagedSchemas.js";
+import { object, text } from "@oscharko-dev/keiko-connectors/jira-tool-schemas";
 import { KNOWLEDGE_REQUIREMENTS_TOOL } from "./requirementsToolName.js";
 import type { UiHandlerDeps } from "./deps.js";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";

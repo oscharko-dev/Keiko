@@ -1,8 +1,8 @@
-import { jiraDeclarationForTool, jiraOperationForTool } from "./jiraManagedProvider.js";
+import { jiraDeclarationForTool, jiraOperationForTool } from "./jiraProviderComposition.js";
 import { largestBindingSelection } from "../../../../tests/support/jira-binding-probe.js";
 import { TOOL_CATALOG_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { processServerLogSink } from "../process-log-sink.js";
-import { jiraOperationDefinitions } from "./jiraOperationRegistry.js";
+import { jiraOperationDefinitions } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog";
 import { invalidateJiraPodChats } from "./jiraPodLifecycle.js";
 import {
@@ -75,9 +75,12 @@ import {
   type AtlassianHttpBodyPort,
 } from "@oscharko-dev/keiko-connectors";
 import { jiraChatActorDigest } from "./jiraPodAccess.js";
-import { JIRA_REJECTED_GUIDANCE, JIRA_UNCERTAIN_GUIDANCE } from "./jiraMutationResult.js";
-import { JIRA_TOOL_GUIDANCE } from "./jiraToolGuidance.js";
-import { createGatewayAtlassianHttpBodyPort } from "./httpPort.js";
+import {
+  JIRA_REJECTED_GUIDANCE,
+  JIRA_UNCERTAIN_GUIDANCE,
+} from "@oscharko-dev/keiko-connectors/jira-provider";
+import { JIRA_TOOL_GUIDANCE } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { createGatewayAtlassianHttpBodyPort } from "./httpComposition.js";
 import {
   SYNTHETIC_JIRA_BASE_URL,
   syntheticJira,

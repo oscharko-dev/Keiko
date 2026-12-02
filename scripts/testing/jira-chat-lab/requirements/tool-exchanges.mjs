@@ -1,4 +1,4 @@
-import { jiraMutationToolId } from "../../../../packages/keiko-server/dist/atlassian/jiraMutationToolId.js";
+import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
 
 /**
  * The canonical tool id the product binds to a managed Jira or Knowledge operation. Reads and

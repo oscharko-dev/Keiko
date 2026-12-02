@@ -24,7 +24,7 @@
         "scripts/testing/jira-chat-lab/compose.yaml",
         "scripts/testing/jira-chat-lab/lab-services.mjs",
         "docs/local-knowledge/jira-api-coverage/evidence/ac7-10.3.26-911041693.json",
-        "packages/keiko-server/src/atlassian/jiraMaintenanceMutationDescriptors.ts"
+        "packages/keiko-connectors/src/jira-provider/jiraMaintenanceMutationDescriptors.ts"
       ]
     },
     {
@@ -36,7 +36,7 @@
       "requiredForQualification": "An owner-approved, snapshot-backed pending-upgrade fixture and independent native task/result observations, without using another operator's data or crossing the release boundary implicitly.",
       "sourceReferences": [
         "scripts/testing/jira-chat-lab/README.md",
-        "packages/keiko-server/src/atlassian/jiraMaintenanceMutationDescriptors.ts"
+        "packages/keiko-connectors/src/jira-provider/jiraMaintenanceMutationDescriptors.ts"
       ]
     },
     {
@@ -48,7 +48,7 @@
       "requiredForQualification": "An owner-approved synthetic mail sink integrated into the existing laboratory and an independent matching delivery observation. No real recipient or external mail service is selected by this proposal.",
       "sourceReferences": [
         "scripts/testing/jira-chat-lab/setup.mjs",
-        "packages/keiko-server/src/atlassian/jiraIssueActionMutationDescriptors.ts"
+        "packages/keiko-connectors/src/jira-provider/jiraIssueActionMutationDescriptors.ts"
       ]
     },
     {
@@ -76,7 +76,7 @@
       "requiredForQualification": "An independent native observation of the same session's temporary avatar state: actor, type, upload digest and bytes, crop, needsCropping and crop geometry.",
       "sourceReferences": [
         "scripts/testing/jira-chat-lab/api-qualification-assets-cases.mjs",
-        "packages/keiko-server/src/atlassian/jiraAvatarMutationDescriptors.ts"
+        "packages/keiko-connectors/src/jira-provider/jiraAvatarMutationDescriptors.ts"
       ]
     },
     {

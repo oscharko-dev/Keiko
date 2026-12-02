@@ -5,13 +5,13 @@ import { WORKFLOW_SCHEME_MUTATION_FIXTURE_CASES as CASES } from "../../../../tes
 import {
   JIRA_WORKFLOW_SCHEME_WRITE_DEFINITIONS as DEFINITIONS,
   jiraWorkflowSchemeMutationDeclarationForTool as declaration,
-} from "./jiraWorkflowSchemeMutationDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import { compileExternalCatalogSchema } from "@oscharko-dev/keiko-tool-catalog";
 import {
   jiraNativeWriteResult,
   jiraNativeIdentitySchema,
-} from "./jiraProjectStructureDescriptors.js";
-import { text } from "./jiraManagedSchemas.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
+import { text } from "@oscharko-dev/keiko-connectors/jira-tool-schemas";
 
 describe("closed workflow scheme configuration declarations", () => {
   it.each(CASES)(

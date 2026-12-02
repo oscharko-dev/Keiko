@@ -5,9 +5,9 @@ import { OPTION_SCHEME_MUTATION_CASES as CASES } from "../../../../tests/support
 import {
   JIRA_OPTION_SCHEME_WRITE_DEFINITIONS,
   jiraOptionSchemeMutationDeclarationForTool as declaration,
-} from "./jiraOptionSchemeMutationDescriptors.js";
-import { jiraAdministrationDeclarationForTool } from "./jiraAdministrationDescriptors.js";
-import { jiraRoleDeclarationForTool } from "./jiraRoleDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
+import { jiraAdministrationDeclarationForTool } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { jiraRoleDeclarationForTool } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 it.each(CASES)(
   "keeps the native confirmation boundary for $tool",

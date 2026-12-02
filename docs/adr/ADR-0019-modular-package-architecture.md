@@ -50,6 +50,8 @@ The first architecture sprint should converge on the following package map. Name
 | `@oscharko-dev/keiko-security` | Redaction, secret handling, safe error shaping, content hashing, trust-boundary helpers. | Product workflows, provider routing, UI state. |
 | `@oscharko-dev/keiko-activity-log` | Activity Log writer, segmented store, and support reader engine. | HTTP routes, CLI parsing/rendering, domain logging ports, UI code. |
 | `@oscharko-dev/keiko-mcp` | Shared managed MCP protocol host; official SDK client/server imports; injected provider/log ports (ADR-0181). | Credentials, policy, catalog compilation, domain HTTP and conversation storage. |
+| `@oscharko-dev/keiko-connectors` | Host-agnostic connector adapters, ports and Jira provider metadata (ADR-0185). | Host composition, concrete egress, storage, provider SDK imports. |
+| `@oscharko-dev/keiko-connector-runtime` | Governed Atlassian HTTP ports, target admission and request lifecycle on gateway HTTP (ADR-0185). | Credential stores, application authority, UI, model-provider routing. |
 | `@oscharko-dev/keiko-model-gateway` | Provider abstraction, OpenAI-compatible calls, discovery, capability probing, routing, resilience, TLS handling. | UI components, workspace file reads, tool execution, direct persistence of customer UI state. |
 | `@oscharko-dev/keiko-workspace` | Workspace discovery, path containment, safe file reads, context packs, retrieval seams. | Provider calls, browser UI, patch application. |
 | `@oscharko-dev/keiko-tools` | Controlled tool execution, terminal/browser adapters, patch parsing, patch writing boundaries. | Model selection, workflow policy decisions, credential storage. |
@@ -75,6 +77,8 @@ The package graph must be a directed acyclic graph. The intended direction is:
 8. `ui` consumes browser-safe wire contracts and same-origin BFF APIs; it must not import Node-only domain packages directly unless the import is type-only and explicitly allowed by the architecture gate.
 9. `mcp` may depend only on `contracts` and `security` inside Keiko. Server composition supplies providers, policy and domain handler ports (ADR-0181; `adr-0181-mcp-only-contracts-security`).
 10. The root product package may compose and bundle internal packages, but should not become a second implementation layer.
+11. `connectors` may depend on `contracts`, `security`, and `tool-catalog` through package exports. Provider and adapter I/O and application policy are supplied through ports (ADR-0185).
+12. `connector-runtime` may depend on `contracts`, `security`, `connectors`, and the exact `model-gateway/internal/http` entry. Server composition consumes the runtime through its package exports. Both connector packages ship in the product bundle (ADR-0185).
 
 Any dependency against this direction is an architecture violation unless a later ADR explicitly permits it.
 

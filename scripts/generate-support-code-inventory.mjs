@@ -15,6 +15,14 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const target = "packages/keiko-activity-log/src/reader/support-code-inventory.generated.ts";
 const dataTarget =
   "packages/keiko-activity-log/src/reader/support-code-inventory-data.generated.json";
+const catalogPath = "docs/observability/op-catalog.generated.json";
+// #4610 Part A relocates a catalog emitter after 1.5.14 was published. Retain the exact already
+// published code inventory until the ordinary version bump puts this release in the history.
+const PUBLISHED_RELEASE_CODE_ARCHIVE = {
+  release: "1.5.14",
+  sourceCommit: "08867b33d6cccc03d05c7c18f18f044478e16181",
+  catalogDigest: "022a81fcee9aa23404c834facca25f44fed0c24fc668fade056205ced86d0dfd",
+};
 const excluded =
   /(?:(?:^|\/)(?:__tests__|test-support|fixtures|__fixtures__)(?:\/|$))|(?:\.(?:test|spec|generated)\.)|(?:\.d\.ts$)/u;
 const tokenFields = new Set([
@@ -373,30 +381,35 @@ export function archivedCodeModules(
       encoding: "utf8",
       maxBuffer: 16 * 1024 * 1024,
     });
-  return supportedReleases(version, execute)
-    .filter(({ release }) => releasePrecedes(release, version))
-    .map(({ release, sourceCommit }) => {
-      const paths = runGit(["ls-tree", "-r", "--name-only", sourceCommit]).trimEnd().split("\n");
-      const modules = paths
-        .filter(
-          (path) =>
-            /^(?:packages\/keiko-[^/]+\/src\/|src\/cli\/).*\.tsx?$/u.test(path) &&
-            !excluded.test(path),
-        )
-        .flatMap((path) => {
-          const frame = path.replace("/src/", "/dist/").replace(/\.tsx?$/u, ".js");
-          const normalized = normalizeKeikoFrame(`${frame}:1:1`);
-          return normalized === undefined ? [] : [normalized];
-        });
-      const registry = JSON.parse(
-        runGit(["show", `${sourceCommit}:docs/observability/op-catalog.generated.json`]),
-      ).typedRegistry;
-      const json = JSON.stringify([...new Set(modules)].sort(compareCodeUnits));
-      if (Buffer.byteLength(json) > 1024 * 1024)
-        throw new RangeError("Archived code inventory exceeds its ceiling");
-      const metadata = { release, sourceCommit, catalogDigest: registry.catalogDigest };
-      return { ...metadata, modules: compressedModuleInventory(json, metadata, previous) };
-    });
+  const releases = supportedReleases(version, execute).filter(({ release }) =>
+    releasePrecedes(release, version),
+  );
+  if (version === PUBLISHED_RELEASE_CODE_ARCHIVE.release)
+    releases.push(PUBLISHED_RELEASE_CODE_ARCHIVE);
+  return releases.map(({ release, sourceCommit, catalogDigest }) => {
+    const { typedRegistry: registry } = JSON.parse(
+      runGit(["show", `${sourceCommit}:${catalogPath}`]),
+    );
+    if (catalogDigest !== undefined && registry.catalogDigest !== catalogDigest)
+      throw new TypeError("Published support code archive catalog identity does not match");
+    const paths = runGit(["ls-tree", "-r", "--name-only", sourceCommit]).trimEnd().split("\n");
+    const modules = paths
+      .filter(
+        (path) =>
+          /^(?:packages\/keiko-[^/]+\/src\/|src\/cli\/).*\.tsx?$/u.test(path) &&
+          !excluded.test(path),
+      )
+      .flatMap((path) => {
+        const frame = path.replace("/src/", "/dist/").replace(/\.tsx?$/u, ".js");
+        const normalized = normalizeKeikoFrame(`${frame}:1:1`);
+        return normalized === undefined ? [] : [normalized];
+      });
+    const json = JSON.stringify([...new Set(modules)].sort(compareCodeUnits));
+    if (Buffer.byteLength(json) > 1024 * 1024)
+      throw new RangeError("Archived code inventory exceeds its ceiling");
+    const metadata = { release, sourceCommit, catalogDigest: registry.catalogDigest };
+    return { ...metadata, modules: compressedModuleInventory(json, metadata, previous) };
+  });
 }
 
 export function generateSupportCodeInventoryData(root = repoRoot) {

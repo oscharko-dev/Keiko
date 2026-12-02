@@ -9,7 +9,7 @@ import {
   type JiraHumanInputHttpRequest,
 } from "@oscharko-dev/keiko-connectors";
 import { classifyAuthenticationFailure } from "./httpAuthenticationFailure.js";
-import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
+import type { AtlassianHttpDiagnosticReporter } from "./httpObservability.js";
 import { directoryAccessHeaders } from "./httpDirectoryAccess.js";
 import { identityExperimentalHeaders } from "./httpIdentityExperimental.js";
 import { decodeCanonicalUriSegment } from "./canonicalUriSegment.js";
@@ -19,6 +19,7 @@ import type { JiraHumanInputView } from "@oscharko-dev/keiko-contracts/runtime/a
 type RequestSnapshot = Readonly<AtlassianHttpRequest | AtlassianHttpBodyRequest>;
 
 export interface AtlassianHttpLifecycleOptions {
+  readonly reportObservationFailure?: AtlassianHttpDiagnosticReporter | undefined;
   /** Server-owned admission after transport preparation; only synchronous true admits. */
   readonly beforeDispatch?: (request: RequestSnapshot) => boolean;
   /** Record the observed status before consuming the body; only synchronous true confirms. */
@@ -50,19 +51,6 @@ function requireConfirmation(result: unknown): void {
       "Atlassian request lifecycle was not synchronously confirmed",
     ]);
   }
-}
-
-function reportObservationFailure(correlationId: string, error: unknown): void {
-  emitServerDiagnostic(
-    undefined,
-    serverDiagnosticFromError({
-      correlationId,
-      operation: "atlassian.http-observation-failed",
-      source: "atlassian-http-lifecycle",
-      error,
-      redact: () => "server-operation-failed",
-    }),
-  );
 }
 
 /** A JSON body is declared as such; a governed upload also carries Jira's XSRF opt-out (#4176). */
@@ -308,7 +296,7 @@ export function atlassianHttpRequestLifecycle(
             );
           });
       } catch (error) {
-        reportObservationFailure(correlationId, error);
+        options.reportObservationFailure?.(correlationId, error);
         await response.body?.cancel().catch(() => undefined);
         throw error;
       }

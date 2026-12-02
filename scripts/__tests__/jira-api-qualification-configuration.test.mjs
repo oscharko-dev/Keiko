@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { URL } from "node:url";
 import { expect, it, vi } from "vitest";
 import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog";
-import { jiraOperationForTool } from "../../packages/keiko-server/dist/atlassian/jiraManagedProvider.js";
+import { jiraOperationForTool } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { DEFAULT_LAB_CONNECTION } from "../testing/jira-chat-lab/lab-client.mjs";
 import { API_QUALIFICATION_CONFIGURATION_CASES } from "../testing/jira-chat-lab/api-qualification-configuration-cases.mjs";
 import { API_QUALIFICATION_ISSUE_CASES } from "../testing/jira-chat-lab/api-qualification-issue-cases.mjs";

@@ -6,6 +6,11 @@ import { inflateSync } from "node:zlib";
 import { format } from "prettier";
 import { describe, expect, it } from "vitest";
 import {
+  CURRENT_SUPPORT_REGISTRY,
+  findSupportRegistry,
+} from "../../packages/keiko-activity-log/src/reader/support-registry.js";
+import { SUPPORT_CODE_MODULE_HISTORY } from "../../packages/keiko-activity-log/src/reader/support-code-inventory.generated.js";
+import {
   captureSupportRegistries,
   FIRST_SUPPORTED_RELEASE,
   generateSupportRegistryHistory,
@@ -59,6 +64,25 @@ function catalog(catalogDigest) {
 }
 
 describe("trusted support registry history", () => {
+  it("retains the published 1.5.14 registry and code modules across the Jira relocation", () => {
+    const published = {
+      registryVersion: 1,
+      schemaDigest: "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
+      catalogDigest: "022a81fcee9aa23404c834facca25f44fed0c24fc668fade056205ced86d0dfd",
+    };
+
+    expect(findSupportRegistry(published)?.catalogDigest).toBe(published.catalogDigest);
+    if (published.catalogDigest !== CURRENT_SUPPORT_REGISTRY.catalogDigest) {
+      expect(SUPPORT_CODE_MODULE_HISTORY).toContainEqual(
+        expect.objectContaining({
+          release: "1.5.14",
+          sourceCommit: "08867b33d6cccc03d05c7c18f18f044478e16181",
+          catalogDigest: published.catalogDigest,
+        }),
+      );
+    }
+  });
+
   it("ships exactly the immutable registry of every supported release older than this version", () => {
     // Discovery: every stable release tag the analyzer of this version must keep validating.
     const allowed = captureSupportRegistries(supportedReleases(VERSION));

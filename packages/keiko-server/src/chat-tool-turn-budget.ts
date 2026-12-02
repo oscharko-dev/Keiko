@@ -1,5 +1,8 @@
 import { DEFAULT_LIMITS, type HarnessLimits } from "@oscharko-dev/keiko-contracts/runtime/harness";
-import type { ChatToolAuthorityEnvelope } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
+import {
+  CHAT_TOOL_TURN_RUNTIME_MS_MAX,
+  type ChatToolAuthorityEnvelope,
+} from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 
 /**
  * The Authority Envelope budget of one accepted Chat tool turn (#4175). It is sized for long
@@ -10,7 +13,7 @@ import type { ChatToolAuthorityEnvelope } from "@oscharko-dev/keiko-contracts/ru
 export const CHAT_TOOL_TURN_BUDGET: ChatToolAuthorityEnvelope["budget"] = Object.freeze({
   // Owner decision 2026-11-24: the models run on the customer's own hardware, so the bounds that
   // end healthy long work are raised (a 200-300 requirement import, long Jira/MCP analyses).
-  maxRuntimeMs: 480 * 60_000,
+  maxRuntimeMs: CHAT_TOOL_TURN_RUNTIME_MS_MAX,
   maxToolCalls: 10_000,
   maxPatchBytes: 0,
 });

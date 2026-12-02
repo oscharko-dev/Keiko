@@ -145,8 +145,8 @@ import {
   jiraTemplateGovernanceOf,
   type JiraMutationOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
-import { ATLASSIAN_ACTION_APPROVAL_TTL_MS } from "./actionApprovalLimits.js";
-import { CHAT_TOOL_TURN_BUDGET } from "../chat-tool-turn-budget.js";
+import { ATLASSIAN_ACTION_APPROVAL_TTL_MS } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import { CHAT_TOOL_TURN_RUNTIME_MS_MAX } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { ManagedMcpToolDeclaration } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import {
@@ -393,7 +393,7 @@ export const GATED_RESULT_BYTES_MAX =
 // 90 seconds, however much time the approval itself still had.
 const WRITE_DURATION_MS_MAX = 90000 + ATLASSIAN_ACTION_APPROVAL_TTL_MS;
 /** Create-all ends ten minutes before the Chat turn that dispatches it, after the batch draft. */
-export const JIRA_CREATE_ALL_DURATION_MS_MAX = CHAT_TOOL_TURN_BUDGET.maxRuntimeMs - 10 * 60_000;
+export const JIRA_CREATE_ALL_DURATION_MS_MAX = CHAT_TOOL_TURN_RUNTIME_MS_MAX - 10 * 60_000;
 const GATED_RESULT_BOUNDS = {
   maxResultBytes: GATED_RESULT_BYTES_MAX,
   maxDurationMs: WRITE_DURATION_MS_MAX,

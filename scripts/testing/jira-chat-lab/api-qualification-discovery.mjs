@@ -4,7 +4,7 @@
 // operation must be the one that is then offered and executed in the same accepted turn. Nothing is
 // addressed by registry identity alone for the operations listed here.
 import assert from "node:assert/strict";
-import { createJiraCatalogDiscoveryProvider } from "../../../packages/keiko-server/dist/atlassian/jiraCatalogDiscovery.js";
+import { createJiraCatalogDiscoveryProvider } from "../../../packages/keiko-server/dist/atlassian/jiraDiscoveryComposition.js";
 
 /** What a person types to find an operation outside the base set: plain operation words, no tool name. */
 export const DISCOVERY_QUERIES = Object.freeze({

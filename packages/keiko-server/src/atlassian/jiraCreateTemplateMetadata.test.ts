@@ -24,7 +24,7 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 import { buildUiStoreOverDatabase } from "../store/index.js";
 import { runMigrations } from "../store/schema.js";
-import { createJiraProviderForCatalog } from "./jiraManagedProvider.js";
+import { createJiraProviderForCatalog } from "./jiraProviderComposition.js";
 import { jiraIssueTemplateSource, recordJiraTemplateMetadata } from "./jiraTemplateLog.js";
 
 const close: (() => void)[] = [];

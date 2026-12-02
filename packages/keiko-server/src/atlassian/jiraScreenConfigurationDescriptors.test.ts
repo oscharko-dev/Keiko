@@ -5,7 +5,7 @@ import { SCREEN_CONFIGURATION_FIXTURE_CASES as CASES } from "../../../../tests/s
 import {
   JIRA_SCREEN_CONFIGURATION_WRITE_DEFINITIONS,
   jiraScreenConfigurationDeclarationForTool,
-} from "./jiraScreenConfigurationDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 it("defines exactly six bounded closed screen administration operations", () => {
   expect(Object.keys(JIRA_SCREEN_CONFIGURATION_WRITE_DEFINITIONS)).toHaveLength(6);

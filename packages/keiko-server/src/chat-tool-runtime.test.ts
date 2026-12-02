@@ -42,7 +42,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import { conversationForGateway } from "./conversation-gateway.js";
-import { jiraOperationForTool } from "./atlassian/jiraManagedProvider.js";
+import { jiraOperationForTool } from "./atlassian/jiraProviderComposition.js";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { NO_LOCAL_VAULT_KEYCHAIN } from "@oscharko-dev/keiko-security/secret-vault";
 import { buildAtlassianConnectorCredentialDeps } from "./atlassian/wiring.js";
@@ -55,11 +55,11 @@ import {
 import {
   jiraOperationActionDigest,
   jiraOperationDefinitions,
-} from "./atlassian/jiraOperationRegistry.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import * as requirementBinding from "./atlassian/jiraChatRequirementBinding.js";
 import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { specification } from "./_requirementSupport.js";
-import { createGatewayAtlassianHttpBodyPort } from "./atlassian/httpPort.js";
+import { createGatewayAtlassianHttpBodyPort } from "./atlassian/httpComposition.js";
 import {
   syntheticJira,
   SYNTHETIC_JIRA_BASE_URL,

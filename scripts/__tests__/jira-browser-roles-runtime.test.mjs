@@ -242,6 +242,30 @@ function expectAllClosed(f, except) {
 }
 
 describe("offline role browser orchestration", () => {
+  it("finishes each role browser startup before activating the next role's shared model", async () => {
+    const f = runtimeFixture();
+    const original = f.ports.openBrowser.getMockImplementation();
+    let opening = false;
+    f.ports.openBrowser.mockImplementation(async (...args) => {
+      if (opening) throw new TypeError("Shared model activation already running");
+      opening = true;
+      try {
+        return await original(...args);
+      } finally {
+        opening = false;
+      }
+    });
+
+    await f.run();
+
+    expect(f.events.filter((event) => event.startsWith("open:"))).toEqual(
+      ROLES.map((role) => `open:${role}`),
+    );
+    expect(f.ports.bindings).toHaveBeenCalledTimes(2);
+    expect(f.ports.sendTurn).toHaveBeenCalledTimes(30);
+    expectAllClosed(f);
+  });
+
   it("runs the actual 11/10/9 plan and checks retained PL bindings before PL8 can write", async () => {
     const f = runtimeFixture();
     await f.run();

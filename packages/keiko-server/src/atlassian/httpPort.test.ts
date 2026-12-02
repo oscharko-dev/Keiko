@@ -21,7 +21,7 @@ import {
   createGatewayAtlassianHttpBodyPort,
   createGatewayAtlassianHttpPort,
   exceedsBodyByteCeiling,
-} from "./httpPort.js";
+} from "./httpComposition.js";
 
 const SYNTHETIC_TOKEN = ["ATATT", "port", "test", "0123456789", "abcdefghij"].join("");
 const SYNTHETIC_EMAIL = ["port-tester", "@", "example", ".", "com"].join("");
@@ -880,7 +880,7 @@ describe("Atlassian connector egress posture — proxied DNS-rebinding refusal (
       vi.doMock("node:dns/promises", () => ({
         lookup: vi.fn(() => Promise.resolve([{ address: "127.0.0.1", family: 4 }])),
       }));
-      const { createGatewayAtlassianHttpPort: freshPort } = await import("./httpPort.js");
+      const { createGatewayAtlassianHttpPort: freshPort } = await import("./httpComposition.js");
       const result = await freshPort({
         baseUrl: "https://mycompany.atlassian.example",
         authRef: AUTH_REF,
@@ -931,7 +931,7 @@ describe("Atlassian connector egress posture — proxied DNS-rebinding refusal (
           ]),
         );
         vi.doMock("node:dns/promises", () => ({ lookup }));
-        const { createGatewayAtlassianHttpPort: freshPort } = await import("./httpPort.js");
+        const { createGatewayAtlassianHttpPort: freshPort } = await import("./httpComposition.js");
         const result = await freshPort({
           baseUrl,
           authRef: AUTH_REF,
@@ -972,7 +972,7 @@ describe("Atlassian connector egress posture — proxied DNS-rebinding refusal (
       vi.resetModules();
       const lookup = vi.fn(() => Promise.resolve([{ address: "203.0.113.10", family: 4 }]));
       vi.doMock("node:dns/promises", () => ({ lookup }));
-      const { createGatewayAtlassianHttpPort: freshPort } = await import("./httpPort.js");
+      const { createGatewayAtlassianHttpPort: freshPort } = await import("./httpComposition.js");
       const result = await freshPort({
         baseUrl: "https://mycompany.atlassian.example",
         authRef: AUTH_REF,
@@ -1031,7 +1031,7 @@ describe("Atlassian write-channel body ceiling — fails closed on a non-finite 
     try {
       let loadError: unknown;
       try {
-        await import("./httpPort.js");
+        await import("./httpComposition.js");
       } catch (error) {
         loadError = error;
       }
@@ -1278,7 +1278,7 @@ it("retains the admitted request snapshot while DNS is pending and resolves no c
   try {
     vi.resetModules();
     vi.doMock("node:dns/promises", () => ({ lookup }));
-    const { createGatewayAtlassianHttpBodyPort: freshPort } = await import("./httpPort.js");
+    const { createGatewayAtlassianHttpBodyPort: freshPort } = await import("./httpComposition.js");
     const pending = freshPort({
       baseUrl: "https://acme.example",
       authRef: AUTH_REF,

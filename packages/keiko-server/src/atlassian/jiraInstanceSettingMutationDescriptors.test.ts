@@ -5,7 +5,7 @@ import { INSTANCE_SETTING_FIXTURE_CASES as CASES } from "../../../../tests/suppo
 import {
   JIRA_INSTANCE_SETTING_WRITE_DEFINITIONS as DEFINITIONS,
   jiraInstanceSettingMutationDeclarationForTool as declaration,
-} from "./jiraInstanceSettingMutationDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("closed instance setting declarations", () => {
   it.each(CASES)(

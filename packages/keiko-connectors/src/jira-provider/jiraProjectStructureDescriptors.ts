@@ -4,6 +4,7 @@ import {
   JIRA_RESULT_GUIDANCE_MAX_CHARS,
   JIRA_MUTATION_DETAIL_LIMITS,
   JIRA_MUTATION_RESULT_STATES,
+  ATLASSIAN_ACTION_APPROVAL_TTL_MS,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import {
   TOOL_CATALOG_LIMITS,
@@ -15,7 +16,7 @@ import {
   createToolDescriptor,
   createToolRef,
 } from "@oscharko-dev/keiko-tool-catalog";
-import { ATLASSIAN_ACTION_APPROVAL_TTL_MS, JIRA_READ_DURATION_MS } from "./actionApprovalLimits.js";
+import { JIRA_READ_DURATION_MS } from "./jiraReadDuration.js";
 import { object, text } from "./jiraManagedSchemas.js";
 
 const ID = {

@@ -9,8 +9,8 @@ import {
   unsupportedApprovalClaimCount,
   unsupportedApprovalCorrection,
 } from "./chat-tool-announced-create.js";
-import { jiraMutationToolId } from "./atlassian/jiraMutationToolId.js";
-import { jiraMutationToolResult } from "./atlassian/jiraMutationResult.js";
+import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
+import { jiraMutationToolResult } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { draftResult, type DraftItemResult } from "./atlassian/jiraChatDraft.js";
 import { checkProperty } from "../../../tests/support/property-testing.js";
 
