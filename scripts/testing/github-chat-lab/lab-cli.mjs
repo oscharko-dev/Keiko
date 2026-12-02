@@ -1,6 +1,7 @@
 import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { privateJson } from "../jira-chat-lab/private-json.mjs";
+import { checkedLabEvidence } from "./lab-evidence.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { labFailure, loadLabAuthorSession, loadLabSession, requireLab } from "./lab-session.mjs";
 import { withResourceGuard } from "./resources.mjs";
@@ -14,11 +15,21 @@ export async function runLabCommand(source, operation, run, failure = defaultFai
   if (process.argv[1] === undefined || pathToFileURL(process.argv[1]).href !== source) return;
   try {
     const result = await run(process.argv.slice(2));
-    console.log(JSON.stringify(result));
+    console.log(JSON.stringify(checkedLabEvidence(result)));
     if (!result.passed) process.exitCode = 1;
   } catch (error) {
-    console.log(JSON.stringify({ operation, passed: false, ...failure(error) }));
+    const refused = { operation, passed: false, ...failure(error) };
+    const safe = safeFailure(refused, operation);
+    console.log(JSON.stringify(safe));
     process.exitCode = 1;
+  }
+}
+
+function safeFailure(refused, operation) {
+  try {
+    return checkedLabEvidence(refused);
+  } catch (error) {
+    return checkedLabEvidence({ operation, passed: false, reason: labFailure(error) });
   }
 }
 
@@ -46,7 +57,10 @@ export async function runReadReceipt(args, { operation, evidenceFile, usage, run
   const session = draft ? loadLabAuthorSession(directory) : loadLabSession(directory);
   return withLabLock(session.directory, async () => {
     const data = await withResourceGuard((signal) => run(session, signal, draft));
-    const result = { operation, passed: true, preflightComplete: !draft, ...data };
+    const result = checkedLabEvidence(
+      { operation, passed: true, preflightComplete: !draft, ...data },
+      [session.directory, session.repository, session.authorToken, session.reviewerToken],
+    );
     privateJson(join(session.directory, evidenceFile), result);
     return result;
   });

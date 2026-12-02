@@ -22,8 +22,14 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           const { FIXTURE_HEAD: head, GITHUB_REPOSITORY: repo, GH_TOKEN: token } = process.env;
+          const slug = typeof repo === "string" ? repo : "";
+          const parts = slug.split("/");
+          const [owner, name] = parts;
           if (!/^[a-f0-9]{40}$/.test(head)
-            || !/^oscharko-dev\/keiko-github-connector-lab(?:-[a-z0-9-]{1,30})?$/.test(repo)) {
+            || parts.length !== 2
+            || !/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i.test(owner)
+            || !/^[a-z0-9][a-z0-9._-]{0,99}$/i.test(name)
+            || !name.toLowerCase().split("-").includes("lab")) {
             throw new Error("Synthetic fixture identity required");
           }
           const headers = {
@@ -33,6 +39,12 @@ jobs:
             "content-type": "application/json",
           };
           const api = "https://api.github.com/repos/" + repo;
+          const repository = await fetch(api, { headers, redirect: "error" });
+          if (!repository.ok) throw new Error("Could not verify the synthetic repository");
+          const target = await repository.json();
+          if (target.private !== true || target.full_name !== repo || target.fork || target.archived) {
+            throw new Error("Private synthetic fixture required");
+          }
           const existing = await fetch(api + "/commits/" + head + "/check-runs", { headers, redirect: "error" });
           if (!existing.ok) throw new Error("Could not read synthetic checks");
           const { check_runs: checks } = await existing.json();

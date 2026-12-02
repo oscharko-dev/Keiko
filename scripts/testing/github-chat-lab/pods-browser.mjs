@@ -15,6 +15,7 @@ import {
 import { assertLabDirectoryOutsideTemporary } from "../jira-chat-lab/lab-directory.mjs";
 import { readPrivateFile } from "../jira-chat-lab/lab-client.mjs";
 import { browserFailure, runLabCommand } from "./lab-cli.mjs";
+import { checkedLabEvidence } from "./lab-evidence.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { labRepositoryName, privateLabRoot, readLabJson } from "./lab-session.mjs";
 import {
@@ -232,7 +233,10 @@ async function main([statePath, tokenPath, sessionPath]) {
   } finally {
     await stop();
   }
-  return { operation: OPERATION, bindings: 3, persisted: true, modelNotice: true, passed: true };
+  return checkedLabEvidence(
+    { operation: OPERATION, bindings: 3, persisted: true, modelNotice: true, passed: true },
+    [directory, token, origin, secret, repository],
+  );
 }
 
 async function runLocked([statePath, tokenPath, sessionPath]) {

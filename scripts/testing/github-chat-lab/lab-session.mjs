@@ -68,12 +68,16 @@ export function readLabJson(directory, name, code) {
 }
 
 export function labRepositoryName(value) {
+  const slug = typeof value === "string" ? value : "";
+  const parts = slug.split("/");
   requireLab(
-    typeof value === "string" &&
-      /^oscharko-dev\/keiko-github-connector-lab(?:-[a-z0-9-]{1,30})?$/u.test(value),
+    parts.length === 2 &&
+      /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/iu.test(parts[0]) &&
+      /^[a-z0-9][a-z0-9._-]{0,99}$/iu.test(parts[1]) &&
+      parts[1].toLowerCase().split("-").includes("lab"),
     "synthetic-repository-name-required",
   );
-  return value;
+  return slug;
 }
 
 function readToken(directory, actor) {

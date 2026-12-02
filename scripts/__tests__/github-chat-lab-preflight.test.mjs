@@ -5,8 +5,9 @@ import { labApi } from "../testing/github-chat-lab/lab-api.mjs";
 import { verifySampleJourney } from "../testing/github-chat-lab/journey.mjs";
 import { assertHeadroom } from "../testing/github-chat-lab/resources.mjs";
 import { fixtureBranch, fixtureTitle } from "../testing/github-chat-lab/fixtures.mjs";
+import { labRepositoryName } from "../testing/github-chat-lab/lab-session.mjs";
 
-const SYNTHETIC_REPOSITORY = "oscharko-dev/keiko-github-connector-lab-synthetic";
+const SYNTHETIC_REPOSITORY = "example-team/fixture-lab-synthetic";
 const AUTHOR_TOKEN = ["synthetic", "unprivileged", "author", "fixture"].join("-");
 const REVIEWER_TOKEN = ["synthetic", "unprivileged", "reviewer", "fixture"].join("-");
 const SESSION = {
@@ -46,12 +47,34 @@ function scriptedFetch(override = () => undefined) {
 }
 
 describe("GitHub lab preflight refuses before reading fixture details", () => {
+  it("allows a neutral private fixture slug without pinning a specific organization", () => {
+    expect(labRepositoryName("another-team/demo-lab-connector")).toBe(
+      "another-team/demo-lab-connector",
+    );
+  });
+
+  it.each([
+    "example-team/ordinary-project",
+    "example-team/demo-lab/extra",
+    "example-team/../demo-lab",
+    "https://example.test/demo-lab",
+  ])("refuses non-lab or malformed repository selectors", (candidate) =>
+    expect(() => labRepositoryName(candidate)).toThrow("synthetic-repository-name-required"),
+  );
+
   it.each([
     {
       code: "author-token-invalid",
       reply: (path, author) =>
         path === "/user" && author
           ? globalThis.Response.json({ message: AUTHOR_TOKEN }, { status: 401 })
+          : undefined,
+    },
+    {
+      code: "synthetic-private-repository-required",
+      reply: (path) =>
+        path === `/repos/${SYNTHETIC_REPOSITORY}`
+          ? globalThis.Response.json({ ...REPO, private: false })
           : undefined,
     },
     {

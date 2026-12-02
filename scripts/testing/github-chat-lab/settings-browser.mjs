@@ -17,6 +17,7 @@ import { redeemWorkflowBrowserSession } from "../jira-chat-lab/browser-workflow-
 import { assertLabDirectoryOutsideTemporary } from "../jira-chat-lab/lab-directory.mjs";
 import { readPrivateFile } from "../jira-chat-lab/lab-client.mjs";
 import { browserFailure, runLabCommand } from "./lab-cli.mjs";
+import { checkedLabEvidence } from "./lab-evidence.mjs";
 
 const STATIC = fileURLToPath(new URL("../../../dist/ui/static", import.meta.url));
 const HASHES = fileURLToPath(new URL("../../../dist/ui/csp-hashes.json", import.meta.url));
@@ -175,7 +176,12 @@ async function main([statePath, tokenPath]) {
     await stop();
     stop = undefined;
     checkPrivateState(directory, token);
-    return { operation: OPERATION, deployment: "github-com", passed: true };
+    return checkedLabEvidence({ operation: OPERATION, deployment: "github-com", passed: true }, [
+      directory,
+      token,
+      origin,
+      secret,
+    ]);
   } finally {
     await browser.close();
     await stop?.();

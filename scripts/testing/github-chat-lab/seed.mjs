@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { pathToFileURL } from "node:url";
 import { assertLabRepository, githubActor, labApi } from "./lab-api.mjs";
 import { readFixtureRegistry, saveFixtureRegistry } from "./fixture-registry.mjs";
-import { labFailure, loadLabAuthorSession, loadLabSession, requireLab } from "./lab-session.mjs";
+import { runLabCommand } from "./lab-cli.mjs";
+import { checkedLabEvidence } from "./lab-evidence.mjs";
+import { loadLabAuthorSession, loadLabSession, requireLab } from "./lab-session.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { prepareDefaultBranch, provisionRepository, seedAuthorFixtures } from "./seed-author.mjs";
 import {
@@ -11,6 +12,8 @@ import {
   seedAuthorReview,
 } from "./seed-reviewer.mjs";
 import { verifyFixtureSet } from "./readback.mjs";
+
+const OPERATION = "github-lab-seed";
 
 async function pendingGeneration(api, session, repository) {
   const ledger = readFixtureRegistry(session.directory, repository.id, { allowMissing: true });
@@ -85,7 +88,7 @@ async function main([mode, directory]) {
     "usage-seed-author-or-reset",
   );
   const session = mode === "author" ? loadLabAuthorSession(directory) : loadLabSession(directory);
-  return withLabLock(session.directory, async () => {
+  const result = await withLabLock(session.directory, async () => {
     const roles = await authenticateRoles(session, mode === "reset");
     const prepared = await seedAuthor(session, roles);
     if (mode === "reset") return completeSeed(session, prepared, roles);
@@ -95,18 +98,12 @@ async function main([mode, directory]) {
       complete: false,
     };
   });
+  return checkedLabEvidence({ operation: OPERATION, passed: true, ...result }, [
+    session.directory,
+    session.repository,
+    session.authorToken,
+    session.reviewerToken,
+  ]);
 }
 
-if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  await main(process.argv.slice(2)).then(
-    (result) => {
-      console.log(JSON.stringify({ operation: "github-lab-seed", passed: true, ...result }));
-    },
-    (error) => {
-      console.log(
-        JSON.stringify({ operation: "github-lab-seed", passed: false, reason: labFailure(error) }),
-      );
-      process.exitCode = 1;
-    },
-  );
-}
+await runLabCommand(import.meta.url, OPERATION, main);

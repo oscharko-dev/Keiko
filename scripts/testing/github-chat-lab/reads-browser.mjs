@@ -24,9 +24,12 @@ import { FIXTURES, syntheticFilePath } from "./fixtures.mjs";
 import { observePull } from "./readback.mjs";
 import { readFixtureRegistry } from "./fixture-registry.mjs";
 import { assertLabRepository, expectGitHub, labApi } from "./lab-api.mjs";
+import { browserFailure, runLabCommand } from "./lab-cli.mjs";
+import { checkedLabEvidence } from "./lab-evidence.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import {
   labFailure,
+  LabError,
   labRepositoryName,
   privateLabRoot,
   readLabJson,
@@ -38,6 +41,7 @@ import { openSettings, saveFromSettings, selectPort, startProduct } from "./sett
 const CSRF = { "X-Keiko-CSRF": "1" };
 const POD_LABEL = "Browser GitHub";
 const SCOPES_ENDPOINT = "/api/github-connectors/pods";
+const OPERATION = "github-reads-browser";
 
 async function readFilePage(api, base) {
   return expectGitHub(
@@ -422,9 +426,13 @@ async function run(directory, token, session, matrix) {
     }
   });
   await verifyRemoteState(api, fixtures);
-  console.log(
-    JSON.stringify({
-      operation: "github-reads-browser",
+  return readReceipt(fixtures, matrixReads, [directory, token, session]);
+}
+
+function readReceipt(fixtures, matrixReads, privateValues) {
+  return checkedLabEvidence(
+    {
+      operation: OPERATION,
       successfulReads: 13,
       drilldowns: 4,
       openAndReviewQueue: true,
@@ -438,7 +446,8 @@ async function run(directory, token, session, matrix) {
       refusedBeforeScopeAddition: true,
       cardsPersisted: true,
       passed: true,
-    }),
+    },
+    [...privateValues, fixtures.inside.repository, fixtures.outside.repository],
   );
 }
 
@@ -457,21 +466,13 @@ async function main([statePath, tokenPath, sessionPath, mode, ...extra]) {
   const token = readPrivateFile(credentials);
   const session = privateLabRoot(sessionPath);
   mkdirSync(directory, { mode: 0o700 });
-  await withLabLock(session, () =>
+  return withLabLock(session, () =>
     run(privateLabRoot(directory), token, session, mode === "--fixture-matrix"),
   );
 }
 
-await main(process.argv.slice(2)).catch((error) => {
-  const sourceLine =
-    error instanceof Error ? Number(error.stack?.match(/reads-browser\.mjs:(\d+)/u)?.[1] ?? 0) : 0;
-  console.log(
-    JSON.stringify({
-      operation: "github-reads-browser",
-      passed: false,
-      reason: labFailure(error),
-      sourceLine,
-    }),
-  );
-  process.exitCode = 1;
-});
+const sourceFailure = browserFailure(import.meta.url, LabError);
+await runLabCommand(import.meta.url, OPERATION, main, (error) => ({
+  ...sourceFailure(error),
+  reason: labFailure(error),
+}));

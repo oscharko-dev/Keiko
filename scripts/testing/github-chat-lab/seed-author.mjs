@@ -15,7 +15,7 @@ import {
   fixtureTree,
   largeFileBody,
 } from "./fixtures.mjs";
-import { requireLab } from "./lab-session.mjs";
+import { labRepositoryName, requireLab } from "./lab-session.mjs";
 
 const CHECK_WORKFLOW_NAME = "keiko-lab-checks.yml";
 const WORKFLOW_BODY = readFileSync(
@@ -28,13 +28,14 @@ function root(repo) {
 }
 
 export async function provisionRepository(api, repository) {
+  const [owner, name] = labRepositoryName(repository).split("/");
   const existing = await api(`/repos/${repository}`, { statusOnly: true });
   if (existing.status === 404) {
     await expectGitHub(
-      await api("/orgs/oscharko-dev/repos", {
+      await api(`/orgs/${owner}/repos`, {
         method: "POST",
         data: {
-          name: repository.split("/")[1],
+          name,
           private: true,
           auto_init: true,
           description: "Synthetic GitHub connector qualification lab",

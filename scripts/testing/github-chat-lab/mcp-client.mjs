@@ -5,6 +5,7 @@ import { isAbsolute } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
 import { pathToFileURL } from "node:url";
 import { MANAGED_MCP_PROTOCOL_VERSION } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { checkedLabEvidence } from "./lab-evidence.mjs";
 
 export const GITHUB_LAB_MCP_REVISIONS = Object.freeze([
   MANAGED_MCP_PROTOCOL_VERSION,
@@ -180,15 +181,18 @@ async function main(values) {
   if (separator !== "--" || command === undefined) throw new McpLabError("invalid-probe");
   const input = JSON.parse(await readFile(inputFile, "utf8"));
   const receipt = await runGitHubLabMcpProbe({ command, args, revision, tool, arguments: input });
-  console.log(
-    JSON.stringify({ revision: receipt.revision, toolCount: receipt.toolCount, passed: true }),
-  );
+  const { revision: reported, toolCount } = receipt;
+  const facts = checkedLabEvidence({ revision: reported, toolCount, passed: true }, [
+    inputFile,
+    command,
+  ]);
+  console.log(JSON.stringify(facts));
 }
 
 if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url) {
   await main(process.argv.slice(2)).catch((error) => {
     const code = error instanceof McpLabError ? error.code : "invalid-probe";
-    console.log(JSON.stringify({ passed: false, code }));
+    console.log(JSON.stringify(checkedLabEvidence({ passed: false, code })));
     process.exitCode = 1;
   });
 }

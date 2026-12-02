@@ -1,0 +1,113 @@
+import { readFileSync } from "node:fs";
+import { URL } from "node:url";
+import { describe, expect, it } from "vitest";
+import { checkedLabEvidence, checkedLabGuide } from "../testing/github-chat-lab/lab-evidence.mjs";
+
+const REPO = "example-team/synthetic-lab-project";
+const PROFILE = "/Users/synthetic/Private QA/browser-profile";
+const ENDPOINT = "https://example.test/fixture";
+const TOKEN = "synthetic-unprivileged-fixture-token";
+
+const RECEIPTS = [
+  { operation: "github-lab-seed", passed: true, fixtureCount: 11, accountCount: 2, complete: true },
+  { operation: "github-lab-preflight", passed: true, accountCount: 2, fixtureCount: 11 },
+  {
+    operation: "github-lab-sample",
+    passed: true,
+    preflightComplete: true,
+    fixture: "small",
+    state: "open",
+    fileCount: 2,
+    headDigest: "a".repeat(64),
+  },
+  {
+    operation: "github-lab-read-qualification",
+    passed: true,
+    preflightComplete: false,
+    cases: [{ tool: "github.pull-request", state: "verified", itemCount: 1 }],
+    large: { passed: true, nativeStatus: 406, filePageCounts: [20, 20, 20] },
+    hiddenContent: [{ tool: "github.content", hiddenCount: 2 }],
+    outsideRequests: 0,
+  },
+  { operation: "github-settings-browser", deployment: "github-com", passed: true },
+  {
+    operation: "github-pod-browser",
+    bindings: 3,
+    persisted: true,
+    modelNotice: true,
+    passed: true,
+  },
+  {
+    operation: "github-reads-browser",
+    successfulReads: 13,
+    drilldowns: 4,
+    openAndReviewQueue: true,
+    reviewQueueCount: 0,
+    fixturePullRequests: 11,
+    fixtureReadChecks: 66,
+    labGenerationComplete: false,
+    remoteStateUnchanged: true,
+    nativeLargeDiffRefused: true,
+    hostileReadsBounded: true,
+    refusedBeforeScopeAddition: true,
+    cardsPersisted: true,
+    passed: true,
+  },
+  { revision: "2025-11-25", toolCount: 1, passed: true },
+  { passed: false, code: "invalid-probe" },
+  {
+    operation: "github-reads-browser",
+    passed: false,
+    reason: "fixture-state-incomplete",
+    sourceLine: 30,
+  },
+];
+
+describe("private GitHub lab receipts", () => {
+  it.each(RECEIPTS)(
+    "admits body-free evidence for case %# and rejects private values",
+    (receipt) => {
+      expect(checkedLabEvidence(receipt, [REPO, PROFILE, ENDPOINT, TOKEN])).toBe(receipt);
+      for (const reason of [REPO, PROFILE, ENDPOINT, TOKEN]) {
+        expect(() =>
+          checkedLabEvidence({ ...receipt, reason }, [REPO, PROFILE, ENDPOINT, TOKEN]),
+        ).toThrow("unsafe-lab-evidence");
+      }
+      expect(() => checkedLabEvidence({ ...receipt, profile: PROFILE })).toThrow(
+        "unsafe-lab-evidence",
+      );
+    },
+  );
+
+  it("refuses an unsafe nested fact even when the receipt describes a passed result", () => {
+    expect(() =>
+      checkedLabEvidence({
+        passed: true,
+        cases: [{ tool: "github.pull-request", state: "verified", itemCount: 1, body: TOKEN }],
+      }),
+    ).toThrow("unsafe-lab-evidence");
+  });
+});
+
+describe("tracked GitHub lab guide", () => {
+  const guide = readFileSync(
+    new URL("../../docs/qa/github-connector-lab.md", import.meta.url),
+    "utf8",
+  );
+
+  it("uses placeholders instead of private lab identifiers, endpoints or profiles", () => {
+    expect(() => checkedLabGuide(guide)).not.toThrow();
+    expect(() => checkedLabGuide("Refer to https://docs.github.com/en/rest.")).not.toThrow();
+  });
+
+  it.each([
+    REPO,
+    PROFILE,
+    ENDPOINT,
+    `https://github.com/${REPO}/pull/3`,
+    "https://[::1]:4242",
+    "ghp_syntheticfixturecredential",
+  ])("rejects a synthetic private value in the guide", (value) =>
+    expect(() => checkedLabGuide(`${guide}\n\n${value}\n`)).toThrow("unsafe-lab-guide"),
+  );
+});

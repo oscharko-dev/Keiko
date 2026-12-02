@@ -1,6 +1,7 @@
 import { assertLabRepository, expectGitHub, githubActor, labApi } from "./lab-api.mjs";
 import { activeFixtureGeneration, readFixtureRegistry } from "./fixture-registry.mjs";
 import { runLabCommand } from "./lab-cli.mjs";
+import { checkedLabEvidence } from "./lab-evidence.mjs";
 import { loadLabSession, requireLab } from "./lab-session.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { verifyFixtureSet } from "./readback.mjs";
@@ -65,12 +66,15 @@ async function main(args) {
   const session = loadLabSession(directory);
   return withLabLock(session.directory, async () => {
     const verdict = await preflight(session);
-    return {
-      operation: OPERATION,
-      passed: true,
-      accountCount: 2,
-      fixtureCount: verdict.fixtures.length,
-    };
+    return checkedLabEvidence(
+      {
+        operation: OPERATION,
+        passed: true,
+        accountCount: 2,
+        fixtureCount: verdict.fixtures.length,
+      },
+      [session.directory, session.repository, session.authorToken, session.reviewerToken],
+    );
   });
 }
 

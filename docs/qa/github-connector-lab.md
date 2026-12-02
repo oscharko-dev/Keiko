@@ -11,9 +11,10 @@ Create a private state directory outside every checkout and temporary directory,
 | `author.token`   | Personal access token for the fixture author                                                                            |
 | `reviewer.token` | Personal access token for a second GitHub account with write access to the private repository                           |
 
-Use the lab naming convention under the owning organization. Choose a repository dedicated to
-synthetic connector qualification. The seeder validates privacy and ownership and creates the
-repository if absent. The author needs Contents, Pull requests, Commit statuses, Workflows and
+Choose a repository dedicated to synthetic connector qualification in the authorized organization.
+Include a separate `lab` segment in the hyphen-separated repository name. The seeder uses the owner
+and repository in the private session descriptor, verifies the exact repository's privacy and
+identity, and creates the private repository if absent. The author needs Contents, Pull requests, Commit statuses, Workflows and
 Actions permissions for the fixture changes inside that repository. The reviewer needs Pull
 requests write, Content read, and read access to checks and commit statuses. GitHub classic tokens
 with `repo` can access the private repository. The author's classic token also needs `workflow` to
@@ -36,7 +37,8 @@ head, review templates, and visible and hidden hostile text. Review creation use
 authenticated account IDs. Each reset builds and verifies a new fixture generation, then closes
 the previous generation's open fixtures. GitHub allocates fresh pull request numbers. The fixture
 shape and expected states stay the same. A private registry records the active set and allows an
-interrupted reset to resume.
+interrupted reset to resume. Keep this operational registry and browser profiles in the private
+session and state directories. Published receipts contain counts and closed outcomes.
 
 Preflight checks both credentials, repository access, rate-limit headroom, and all fixture
 invariants by reading GitHub directly. The sample reads the small fixture through the production

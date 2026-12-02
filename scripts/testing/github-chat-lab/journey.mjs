@@ -3,6 +3,7 @@ import { assertLabRepository, githubActor, labApi } from "./lab-api.mjs";
 import { readFixtureRegistry } from "./fixture-registry.mjs";
 import { FIXTURES } from "./fixtures.mjs";
 import { runLabCommand, runReadReceipt } from "./lab-cli.mjs";
+import { checkedLabEvidence } from "./lab-evidence.mjs";
 import { loadLabSession, requireLab } from "./lab-session.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { preflight } from "./preflight.mjs";
@@ -33,12 +34,15 @@ export async function verifySampleJourney({ reader, repository, generation, run 
     before.raw.head.sha === after.raw.head.sha && sameRead(actual, after),
     "sample-readback-mismatch",
   );
-  return {
-    fixture: "small",
-    state: after.state,
-    fileCount: after.fileCount,
-    headDigest: DIGEST(after.raw.head.sha),
-  };
+  return checkedLabEvidence(
+    {
+      fixture: "small",
+      state: after.state,
+      fileCount: after.fileCount,
+      headDigest: DIGEST(after.raw.head.sha),
+    },
+    [repository.full_name, after.raw.head.sha],
+  );
 }
 
 async function authorDraftAccess(session, signal) {
