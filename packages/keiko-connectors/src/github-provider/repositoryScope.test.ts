@@ -105,3 +105,17 @@ it("keeps invisible Unicode tags and variation selectors out of authored text", 
     },
   });
 });
+
+it.each([
+  ["⚠️ ok ❤️ 1️⃣", "⚠️ ok ❤️ 1️⃣", 0],
+  ["a\uFE0F", "a", 1],
+  ["⚠️\uFE0F", "⚠️", 1],
+  ["❤️\u{E0102}", "❤️", 1],
+  ["⚠\n\uFE0F", "⚠\n", 1],
+  ["start\u180Bend", "startend", 1],
+] as const)("preserves legitimate emoji presentation in %s", (source, text, count) => {
+  expect(projectGitHubAuthoredText(source, "NONE", 100)).toMatchObject({
+    text,
+    hiddenContentCount: count,
+  });
+});
