@@ -112,6 +112,7 @@ async function githubChecksReady(api, repo, fixture) {
 
 async function publishMovedFixture(api, repo, generation, record) {
   const original = generation.pulls["moving-head"];
+  requireLab(original?.initialDraftObserved === true, "moving-head-fixture-incomplete");
   if (original.initialHeadSha !== undefined) return;
   const headSha = await advanceFixtureHead(api, repo, generation, original);
   const path = pullPath(repo, original);
@@ -120,7 +121,7 @@ async function publishMovedFixture(api, repo, generation, record) {
     pull.head?.sha === headSha && typeof pull.node_id === "string",
     "moving-head-pull-update-pending",
   );
-  if (pull.draft) {
+  if (pull.draft === true) {
     const result = await graphql(
       api,
       READY_PULL,
@@ -131,8 +132,13 @@ async function publishMovedFixture(api, repo, generation, record) {
       result.markPullRequestReadyForReview?.pullRequest?.isDraft === false,
       "moving-head-publication-refused",
     );
-  }
-  record("moving-head", { number: original.number, headSha, initialHeadSha: original.headSha });
+  } else requireLab(pull.draft === false, "moving-head-publication-refused");
+  record("moving-head", {
+    number: original.number,
+    headSha,
+    initialHeadSha: original.headSha,
+    initialDraftObserved: true,
+  });
 }
 
 export async function completeReviewFixtures(

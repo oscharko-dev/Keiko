@@ -35,12 +35,17 @@ const QUEUE = "work-project.queue";
 const GENERATION = /^work-project\.lock\.(\d{12})$/;
 let ticketSequence = 0;
 
+function validPid(pid) {
+  return Number.isSafeInteger(pid) && pid > 0 && pid <= 2_147_483_647;
+}
+
 function processAlive(pid) {
+  if (!validPid(pid)) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return error.code === "EPERM";
+    return error.code !== "ESRCH";
   }
 }
 
@@ -52,7 +57,7 @@ function ownerAlive(lock) {
     // Between mkdir and the owner write the holder is alive by construction.
     return true;
   }
-  return Number.isInteger(owner?.pid) && processAlive(owner.pid);
+  return !validPid(owner?.pid) || processAlive(owner.pid);
 }
 
 function released(lock) {
@@ -78,9 +83,8 @@ function generationPath(directory, generation) {
 }
 
 /** The lock a lane still holds: the newest generation, or the unnumbered lock of an older runner. */
-function heldBy(directory) {
+function heldBy(directory, newest) {
   const legacy = join(directory, LOCK);
-  const newest = generations(directory).at(-1);
   if (newest !== undefined) {
     const lock = generationPath(directory, newest);
     if (!released(lock) && ownerAlive(lock)) return lock;
@@ -95,7 +99,7 @@ function heldBy(directory) {
 
 /** True while a lane that is still running holds the work project lock in `directory`. */
 export function workProjectLockHeld(directory) {
-  return heldBy(directory) !== undefined;
+  return heldBy(directory, generations(directory).at(-1)) !== undefined;
 }
 
 /** A ticket name sorts by arrival: zero-padded time, then the process and its own sequence. */
@@ -139,9 +143,9 @@ function publish(directory, generation, id) {
 
 /** Takes the lock when nobody alive holds it; never removes a holder, so it cannot unseat a live one. */
 function tryAcquire(directory, id) {
-  if (heldBy(directory) !== undefined) return false;
-  const newest = generations(directory).at(-1) ?? 0;
-  const generation = newest + 1;
+  const newest = generations(directory).at(-1);
+  if (heldBy(directory, newest) !== undefined) return false;
+  const generation = (newest ?? 0) + 1;
   if (!publish(directory, generation, id)) return false;
   if (generations(directory).at(-1) !== generation) {
     // A dropped older generation was re-created from an outdated observation: not the newest, not held.

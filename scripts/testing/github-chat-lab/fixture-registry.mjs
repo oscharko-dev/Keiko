@@ -21,7 +21,8 @@ function validFixture(record) {
     Number.isSafeInteger(record?.number) &&
     record.number > 0 &&
     COMMIT_SHA.test(record.headSha) &&
-    (record.initialHeadSha === undefined || COMMIT_SHA.test(record.initialHeadSha))
+    (record.initialHeadSha === undefined || COMMIT_SHA.test(record.initialHeadSha)) &&
+    (record.initialDraftObserved === undefined || record.initialDraftObserved === true)
   );
 }
 

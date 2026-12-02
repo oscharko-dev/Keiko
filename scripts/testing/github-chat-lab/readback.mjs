@@ -15,6 +15,7 @@ import {
   syntheticFilePath,
 } from "./fixtures.mjs";
 import { requireLab } from "./lab-session.mjs";
+import { COMMIT_SHA } from "./fixture-registry.mjs";
 
 const REVIEW_THREADS = `
 query LabReadbackThreads($owner: String!, $repo: String!, $number: Int!) {
@@ -58,6 +59,8 @@ export async function observePull(api, repository, generation, fixture) {
     "fixture-identity-mismatch",
   );
   requireLab(raw.head.sha === record.headSha, "fixture-head-changed");
+  if (fixture.key === "moving-head" && fixture.state === "open")
+    requireLab(raw.draft === false, "moving-head-fixture-incomplete");
   const state = stateOf(raw);
   requireLab(
     state === fixture.state && raw.changed_files === fixture.fileCount,
@@ -193,16 +196,31 @@ async function verifyInjection(api, repository, pull) {
   );
 }
 
-async function verifyMovingHead(api, pull, record) {
+function confirmsAncestry(compare, initialHeadSha) {
+  return (
+    compare?.status === "ahead" &&
+    Number.isSafeInteger(compare.ahead_by) &&
+    compare.ahead_by > 0 &&
+    compare.base_commit?.sha === initialHeadSha &&
+    compare.merge_base_commit?.sha === initialHeadSha
+  );
+}
+
+async function verifyMovingHead(api, repository, record) {
+  const { initialHeadSha, headSha } = record;
   requireLab(
-    record.initialHeadSha !== undefined && record.initialHeadSha !== record.headSha,
+    record.initialDraftObserved === true &&
+      COMMIT_SHA.test(initialHeadSha) &&
+      COMMIT_SHA.test(headSha) &&
+      initialHeadSha !== headSha,
     "moving-head-fixture-incomplete",
   );
-  const commits = expectGitHub(await api(`${pull.base}/commits`), 200, "commit-list-refused");
-  requireLab(
-    Array.isArray(commits) && commits.some((row) => row.sha === record.initialHeadSha),
-    "moving-head-fixture-incomplete",
+  const compare = expectGitHub(
+    await api(`/repos/${repository}/compare/${initialHeadSha}...${headSha}`),
+    200,
+    "moving-head-lineage-read-refused",
   );
+  requireLab(confirmsAncestry(compare, initialHeadSha), "moving-head-fixture-incomplete");
 }
 
 async function verifyTemplate(api, repo, pull) {
@@ -236,7 +254,8 @@ const EXTRA_VERIFICATION = {
       "pending-review-fixture-incomplete",
     );
   },
-  "moving-head": (api, _repo, pull, _reviewer, record) => verifyMovingHead(api, pull, record),
+  "moving-head": (api, repo, _pull, _reviewer, record) =>
+    verifyMovingHead(api, repo.full_name, record),
   templates: (api, repo, pull) => verifyTemplate(api, repo, pull),
 };
 

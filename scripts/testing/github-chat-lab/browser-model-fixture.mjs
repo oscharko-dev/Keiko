@@ -112,7 +112,7 @@ async function reply(req, res, scenarios, token, observations) {
   sendCompletion(res, body, message);
 }
 
-async function configAt(port) {
+async function configAt(port, verifyToolCalling) {
   const provider = {
     modelId: BROWSER_MODEL_ID,
     baseUrl: `http://127.0.0.1:${String(port)}/v1`,
@@ -123,7 +123,7 @@ async function configAt(port) {
   };
   const capability = {
     ...createDefaultChatCapability(provider.modelId),
-    toolCalling: true,
+    toolCalling: verifyToolCalling,
     streaming: true,
     structuredOutput: true,
     supportsResponseFormat: true,
@@ -131,6 +131,7 @@ async function configAt(port) {
     maxOutputTokens: 2048,
   };
   const raw = { providers: [provider], capabilities: [capability] };
+  if (!verifyToolCalling) return raw;
   const verdict = await probeGatewayToolCalling(parseGatewayConfig(raw), provider);
   requireLab(verdict === "verified", "scripted-browser-tool-probe-failed");
   raw.capabilities[0] = {
@@ -145,7 +146,12 @@ async function configAt(port) {
   return raw;
 }
 
-export async function withScriptedBrowserModel(scenarios, token, run) {
+export async function withScriptedBrowserModel(
+  scenarios,
+  token,
+  run,
+  { verifyToolCalling = true } = {},
+) {
   const observations = { calls: [], failures: 0 };
   const server = createServer((req, res) => {
     void reply(req, res, scenarios, token, observations).catch(() => {
@@ -158,7 +164,7 @@ export async function withScriptedBrowserModel(scenarios, token, run) {
   server.listen(0, "127.0.0.1");
   try {
     await ready;
-    const raw = await configAt(server.address().port);
+    const raw = await configAt(server.address().port, verifyToolCalling);
     return await run(raw, observations);
   } finally {
     server.closeAllConnections();

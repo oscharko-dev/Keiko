@@ -2824,7 +2824,8 @@
     "github.operation.read.body-free": [
       "packages/keiko-server/src/github/chatCatalogRuntime.test.ts",
       "packages/keiko-server/src/github/chatTurn.test.ts",
-      "packages/keiko-server/src/github/podRoutes.test.ts"
+      "packages/keiko-server/src/github/podRoutes.test.ts",
+      "packages/keiko-server/src/github/readActivity.test.ts"
     ],
     "github.pod.activity.body-free": ["packages/keiko-server/src/github/podRoutes.test.ts"],
     "github.transport.failed.body-free": [

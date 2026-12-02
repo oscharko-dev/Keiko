@@ -9,7 +9,14 @@ const ENDPOINT = "https://example.test/fixture";
 const TOKEN = "synthetic-unprivileged-fixture-token";
 
 const RECEIPTS = [
-  { operation: "github-lab-seed", passed: true, fixtureCount: 11, accountCount: 2, complete: true },
+  {
+    operation: "github-lab-seed",
+    passed: true,
+    fixtureCount: 11,
+    accountCount: 2,
+    complete: true,
+    fixtureDigest: "b".repeat(64),
+  },
   { operation: "github-lab-preflight", passed: true, accountCount: 2, fixtureCount: 11 },
   {
     operation: "github-lab-sample",

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { assertLabRepository, githubActor, labApi } from "./lab-api.mjs";
 import { readFixtureRegistry, saveFixtureRegistry } from "./fixture-registry.mjs";
 import { runLabCommand } from "./lab-cli.mjs";
@@ -32,11 +32,11 @@ function recordFixture(directory, ledger) {
   };
 }
 
-async function authenticateRoles(session, review) {
-  const authorApi = labApi(session.authorToken);
+async function authenticateRoles(session, review, fetchImpl) {
+  const authorApi = labApi(session.authorToken, { fetchImpl });
   const author = await githubActor(authorApi, "author");
   if (!review) return { authorApi, author };
-  const reviewerApi = labApi(session.reviewerToken);
+  const reviewerApi = labApi(session.reviewerToken, { fetchImpl });
   const reviewer = await githubActor(reviewerApi, "reviewer");
   requireLab(author.id !== reviewer.id, "distinct-lab-accounts-required");
   return { authorApi, author, reviewerApi, reviewer };
@@ -79,17 +79,16 @@ async function completeSeed(session, prepared, { reviewerApi, reviewer }) {
     repositoryId: repository.id,
     active: ledger.pending,
   });
-  return { fixtureCount: fixtures.length, accountCount: 2, complete: true };
+  const fixtureDigest = createHash("sha256").update(JSON.stringify(fixtures)).digest("hex");
+  return { fixtureCount: fixtures.length, accountCount: 2, complete: true, fixtureDigest };
 }
 
-async function main([mode, directory]) {
-  requireLab(
-    ["author", "reset"].includes(mode) && process.argv.length === 4,
-    "usage-seed-author-or-reset",
-  );
+/** Seed or reset through the same locked path used by the command. */
+export async function seedGitHubLab(directory, mode, { fetchImpl } = {}) {
+  requireLab(["author", "reset"].includes(mode), "usage-seed-author-or-reset");
   const session = mode === "author" ? loadLabAuthorSession(directory) : loadLabSession(directory);
   const result = await withLabLock(session.directory, async () => {
-    const roles = await authenticateRoles(session, mode === "reset");
+    const roles = await authenticateRoles(session, mode === "reset", fetchImpl);
     const prepared = await seedAuthor(session, roles);
     if (mode === "reset") return completeSeed(session, prepared, roles);
     return {
@@ -104,6 +103,14 @@ async function main([mode, directory]) {
     session.authorToken,
     session.reviewerToken,
   ]);
+}
+
+async function main([mode, directory]) {
+  requireLab(
+    ["author", "reset"].includes(mode) && process.argv.length === 4,
+    "usage-seed-author-or-reset",
+  );
+  return seedGitHubLab(directory, mode);
 }
 
 await runLabCommand(import.meta.url, OPERATION, main);

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { URL, URLSearchParams } from "node:url";
 import { openBrowser } from "../jira-chat-lab/browser-read.mjs";
@@ -14,17 +14,12 @@ import {
 } from "../jira-chat-lab/browser-connections.mjs";
 import { assertLabDirectoryOutsideTemporary } from "../jira-chat-lab/lab-directory.mjs";
 import { readPrivateFile } from "../jira-chat-lab/lab-client.mjs";
+import { BROWSER_MODEL_ID, withScriptedBrowserModel } from "./browser-model-fixture.mjs";
 import { browserFailure, runLabCommand } from "./lab-cli.mjs";
 import { checkedLabEvidence } from "./lab-evidence.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { labRepositoryName, privateLabRoot, readLabJson } from "./lab-session.mjs";
-import {
-  openSettings,
-  saveFromSettings,
-  selectPort,
-  startProduct,
-  writeAppConfiguration,
-} from "./settings-browser.mjs";
+import { openSettings, saveFromSettings, selectPort, startProduct } from "./settings-browser.mjs";
 
 const POD_LABEL = "Browser GitHub";
 const OPERATION = "github-pod-browser";
@@ -48,12 +43,14 @@ async function setupChats(page, projectPath) {
   for (const title of CASES) {
     const response = await page.request.post("/api/chats", {
       headers: { "X-Keiko-CSRF": "1" },
-      data: { projectPath, title, selectedModel: "settings-fixture" },
+      data: { projectPath, title, selectedModel: BROWSER_MODEL_ID },
     });
     requireProof(response.status() === 201, "chat-setup-refused");
     const { chat } = await response.json();
     requireProof(
-      typeof chat.id === "string" && chat.githubPodBinding === undefined,
+      typeof chat.id === "string" &&
+        chat.selectedModel === BROWSER_MODEL_ID &&
+        chat.githubPodBinding === undefined,
       "chat-setup-invalid",
     );
     chats.push(chat);
@@ -174,8 +171,32 @@ async function verifyContextAfterReload(page, context, chat, podId) {
   await currentBindings(page, context, [chat], podId);
 }
 
+async function activateUnverifiedModel(page) {
+  const settled = await page.request.get("/api/models?settleStartup=1");
+  requireProof(settled.ok(), "model-startup-not-settled");
+  const activation = await page.request.post("/api/gateway/readiness", {
+    headers: { "X-Keiko-CSRF": "1" },
+    data: { modelId: BROWSER_MODEL_ID, options: { probes: ["chat"] } },
+  });
+  requireProof(activation.ok(), "unverified-model-chat-activation-refused");
+  const readiness = await activation.json();
+  requireProof(
+    readiness.modelId === BROWSER_MODEL_ID && readiness.overallStatus === "ready",
+    "unverified-model-chat-not-ready",
+  );
+  const catalog = await page.request.get("/api/models?settleStartup=1");
+  requireProof(catalog.ok(), "unverified-model-catalog-refused");
+  const { models } = await catalog.json();
+  const model = models.find(({ id }) => id === BROWSER_MODEL_ID);
+  requireProof(
+    model?.conversationReady === true && model.toolCallingVerification?.status !== "verified",
+    "model-catalog-unverified-chat-missing",
+  );
+}
+
 async function runBrowserWalk(page, context, token, repository) {
   await redeemWorkflowBrowserSession(page, context);
+  await activateUnverifiedModel(page);
   const connectionId = await saveFromSettings(page, await openSettings(page), token);
   const [fromHub, fromContext, fromLasso] = await setupChats(page, context.projectPath);
   const panel = await openPodHub(page);
@@ -213,29 +234,40 @@ async function main([statePath, tokenPath, sessionPath]) {
   const repository = sessionRepository(sessionPath);
   mkdirSync(directory, { mode: 0o700 });
   privateLabRoot(directory);
-  const port = await selectPort();
-  const origin = `http://127.0.0.1:${port}`;
-  writeAppConfiguration(directory, origin);
-  const secret = randomBytes(48).toString("hex");
-  const stop = await startProduct(directory, port, secret);
-  try {
-    const { browser, page } = await openBrowser(undefined, origin);
-    try {
-      await runBrowserWalk(
-        page,
-        { origin, secret, projectPath: join(directory, "workspace") },
-        token,
-        repository,
+  return withScriptedBrowserModel(
+    new Map(),
+    token,
+    async (config, observations) => {
+      writeFileSync(join(directory, "keiko.config.json"), JSON.stringify(config), {
+        mode: 0o600,
+        flag: "wx",
+      });
+      const port = await selectPort();
+      const origin = `http://127.0.0.1:${port}`;
+      const secret = randomBytes(48).toString("hex");
+      const stop = await startProduct(directory, port, secret);
+      try {
+        const { browser, page } = await openBrowser(undefined, origin);
+        try {
+          await runBrowserWalk(
+            page,
+            { origin, secret, projectPath: join(directory, "workspace") },
+            token,
+            repository,
+          );
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await stop();
+      }
+      requireProof(observations.failures === 0, "unverified-model-transport-failed");
+      return checkedLabEvidence(
+        { operation: OPERATION, bindings: 3, persisted: true, modelNotice: true, passed: true },
+        [directory, token, origin, secret, repository],
       );
-    } finally {
-      await browser.close();
-    }
-  } finally {
-    await stop();
-  }
-  return checkedLabEvidence(
-    { operation: OPERATION, bindings: 3, persisted: true, modelNotice: true, passed: true },
-    [directory, token, origin, secret, repository],
+    },
+    { verifyToolCalling: false },
   );
 }
 

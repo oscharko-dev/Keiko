@@ -63,7 +63,7 @@ function safeScalar(field, value) {
   if (NUMERIC_FIELDS.has(field)) return isCount(value);
   if (typeof value !== "string") return false;
   if (field === "operation") return OPERATIONS.has(value);
-  if (field === "headDigest") return /^[a-f0-9]{64}$/u.test(value);
+  if (field === "headDigest" || field === "fixtureDigest") return /^[a-f0-9]{64}$/u.test(value);
   return LABEL_FIELDS.has(field) && value.length <= 100 && LABEL.test(value);
 }
 

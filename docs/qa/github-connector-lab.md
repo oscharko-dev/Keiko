@@ -53,6 +53,10 @@ and supplies the private fixture selection and cancellation signal to the adapte
 and read qualification hold the session lock and sample CPU and available RAM, with a 90%
 ceiling. The evidence files contain closed outcomes, counts and a head digest.
 
+The session lock records its owner process. A later run can recover the session after the owner
+exits. If an older runner left an empty `lab.lock`, move that legacy file aside after confirming
+the older runner has stopped. A cleanup error is reported on stderr and preserves the run's result.
+
 Use `seed.mjs author` to prepare a recoverable draft fixture generation with the author account.
 The scripts accept `--author-seed` for direct connector diagnostics on that pending generation.
 Those receipts carry `preflightComplete: false`. Complete the reset with both accounts before
@@ -121,6 +125,21 @@ generation. The receipt recorded `fixturePullRequests: 11`, `fixtureReadChecks: 
 `labGenerationComplete: false`. In that generation the moving-head fixture was still a draft,
 and GitHub returned no pending review for the author. Full fixture qualification requires the
 reviewer phase and a passing preflight on the completed generation.
+
+The repeatability test now runs two complete resets against the scripted GitHub API using the
+live seeder and lock. Both generations have the same fixture digest, different generation IDs and
+disjoint fixture PRs. Resuming an interrupted review phase uses the retained generation. Native
+readback checks each fixture kind, including the recorded draft state, later publication and
+commit ancestry of the moving-head fixture.
+
+The current Chromium walk verified all three Pod binding paths, read each binding after reloading
+the app, and displayed the notice for a selected conversation-ready model with unverified tool
+calling. A separate Chrome run used a real verified local model against GitHub.com. The app refused
+the linked repository, reported a revision conflict after a concurrent rename, refreshed the
+revision on the person's next click, and read the PR in the same Chat after addition. The run
+independently verified both PRs against GitHub before and after the add. The authored-content run
+read a PR body, a discussion comment and a source file inside one repository. It counted two
+hidden items in each result and found no request outside the Pod scope or change to either PR.
 
 ## Chat catalog budget
 

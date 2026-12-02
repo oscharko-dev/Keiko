@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { URL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -18,6 +19,8 @@ import {
 import { labRepositoryName, requireLab } from "./lab-session.mjs";
 
 const CHECK_WORKFLOW_NAME = "keiko-lab-checks.yml";
+const PREVIOUS_CHECK_WORKFLOW_DIGEST =
+  "28daafe81a8b154844f57f3cc3b1b941632e8f93d59a064492ce9145f122f8ff";
 const WORKFLOW_BODY = readFileSync(
   new URL("./check-fixture.workflow.yml", import.meta.url),
   "utf8",
@@ -48,18 +51,27 @@ export async function provisionRepository(api, repository) {
   return assertLabRepository(api, repository);
 }
 
-async function ensureExactContent(api, repo, path, text) {
+async function ensureExactContent(api, repo, path, text, previousDigest) {
   const route = `${root(repo)}/contents/${path}`;
   const prior = await api(`${route}?ref=${encodeURIComponent(repo.default_branch)}`);
+  let replacement;
   if (prior.status === 200) {
+    const stored = prior.value;
     requireLab(
-      prior.value?.encoding === "base64" &&
-        Buffer.from(prior.value?.content, "base64").toString("utf8") === text,
+      stored?.encoding === "base64" && typeof stored.content === "string",
       "synthetic-base-file-conflict",
     );
-    return;
+    const current = Buffer.from(stored.content, "base64").toString("utf8");
+    if (current === text) return;
+    requireLab(
+      previousDigest !== undefined &&
+        createHash("sha256").update(current).digest("hex") === previousDigest &&
+        COMMIT_SHA.test(stored.sha),
+      "synthetic-base-file-conflict",
+    );
+    replacement = stored.sha;
   }
-  requireLab(prior.status === 404, "synthetic-base-file-read-refused");
+  requireLab(prior.status === 404 || replacement !== undefined, "synthetic-base-file-read-refused");
   expectGitHub(
     await api(route, {
       method: "PUT",
@@ -67,9 +79,10 @@ async function ensureExactContent(api, repo, path, text) {
         message: "Add synthetic GitHub qualification fixture",
         content: Buffer.from(text).toString("base64"),
         branch: repo.default_branch,
+        ...(replacement === undefined ? {} : { sha: replacement }),
       },
     }),
-    201,
+    replacement === undefined ? 201 : 200,
     "synthetic-base-file-create-refused",
   );
 }
@@ -89,6 +102,7 @@ export async function prepareDefaultBranch(api, repository) {
     repository,
     `.github/workflows/${CHECK_WORKFLOW_NAME}`,
     WORKFLOW_BODY,
+    PREVIOUS_CHECK_WORKFLOW_DIGEST,
   );
   const sha = await branchSha(api, repository, repository.default_branch);
   requireLab(sha !== undefined, "synthetic-base-branch-missing");
@@ -151,7 +165,8 @@ function validatePullIdentity(pull, repo, branch, key, author) {
 }
 
 async function existingFixturePull(api, repo, branch, key, author) {
-  const head = encodeURIComponent(`oscharko-dev:${branch}`);
+  const [owner] = labRepositoryName(repo.full_name).split("/");
+  const head = encodeURIComponent(`${owner}:${branch}`);
   const rows = expectGitHub(
     await api(`${root(repo)}/pulls?state=all&head=${head}`),
     200,
@@ -296,9 +311,32 @@ const AFTER_PULL = {
   injection: ensureInjectionComment,
 };
 
+function observedMovingDraft(pull) {
+  requireLab(pull.draft === true, "moving-head-fixture-incomplete");
+  return { number: pull.number, headSha: pull.head.sha, initialDraftObserved: true };
+}
+
+async function recoverObservedDraft(api, repo, generation, author, record) {
+  const fixture = generation.pulls["moving-head"];
+  if (fixture.initialDraftObserved === true) return;
+  const pull = expectGitHub(
+    await api(`${root(repo)}/pulls/${fixture.number}`),
+    200,
+    "moving-head-pull-read-refused",
+  );
+  const branch = fixtureBranch(generation.id, "moving-head");
+  validatePullIdentity(pull, repo, branch, "moving-head", author);
+  requireLab(pull.head.sha === fixture.headSha, "moving-head-fixture-incomplete");
+  record("moving-head", observedMovingDraft(pull));
+}
+
 export async function seedAuthorFixtures(api, repo, generation, author, record) {
   for (const fixture of FIXTURES) {
-    if (generation.pulls[fixture.key] !== undefined) continue;
+    if (generation.pulls[fixture.key] !== undefined) {
+      if (fixture.key === "moving-head")
+        await recoverObservedDraft(api, repo, generation, author, record);
+      continue;
+    }
     const pull = await openFixturePull(api, repo, generation, fixture, author);
     requireLab(
       Number.isSafeInteger(pull?.number) && COMMIT_SHA.test(pull.head?.sha),
@@ -312,7 +350,12 @@ export async function seedAuthorFixtures(api, repo, generation, author, record) 
       author,
     );
     await AFTER_PULL[fixture.key]?.(api, repo, pull);
-    record(fixture.key, { number: pull.number, headSha: pull.head.sha });
+    record(
+      fixture.key,
+      fixture.key === "moving-head"
+        ? observedMovingDraft(pull)
+        : { number: pull.number, headSha: pull.head.sha },
+    );
   }
 }
 
