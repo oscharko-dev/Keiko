@@ -75,26 +75,89 @@ async function resolveFields(
   }
   return { metadata, byNative };
 }
+function singleNativeMarker(value: string, marker: RegExp): string | undefined {
+  const [first, duplicate] = value.matchAll(marker);
+  return duplicate === undefined ? first?.[1] : undefined;
+}
+
+function legacyMatchesCurrentSprint(value: string, current: CatalogJsonObject): boolean {
+  if (
+    value.length > 4096 ||
+    !/^com\.atlassian\.greenhopper\.service\.sprint\.Sprint@[0-9a-f]+\[/iu.test(value) ||
+    !value.endsWith("]")
+  )
+    return false;
+  const id = singleNativeMarker(value, /[[,]id=([^,\]]*)/gu);
+  const state = singleNativeMarker(value, /[[,]state=([^,\]]*)/gu);
+  return id === current.id && state?.toLowerCase() === current.state;
+}
+
+function matchesCurrentSprint(value: unknown, current: CatalogJsonObject): boolean {
+  if (typeof value === "string") return legacyMatchesCurrentSprint(value, current);
+  const sprint = agileSprint(value);
+  return sprint !== undefined && sprint.id === current.id && sprint.state === current.state;
+}
+
+function coreProvesNoHistory(value: unknown, agileCurrent: unknown): boolean {
+  const members = asArray(value);
+  if (agileCurrent === undefined || agileCurrent === null)
+    return value === null || members?.length === 0;
+  const current = agileSprint(agileCurrent);
+  return (
+    current !== undefined &&
+    (current.state === "active" || current.state === "future") &&
+    members?.length === 1 &&
+    matchesCurrentSprint(members[0], current)
+  );
+}
+
+async function corroborateAbsentHistory(
+  requests: JiraAgileRequests,
+  issue: { readonly key: string; readonly id: string },
+  fieldId: string,
+  agileCurrent: unknown,
+): Promise<readonly CatalogJsonObject[] | undefined> {
+  const response = await requests.issue(`issue/${encodeURIComponent(issue.key)}?fields=${fieldId}`);
+  if (!response.ok || response.status !== 200 || response.body?.key !== issue.key) return undefined;
+  const fields = asRecord(response.body.fields);
+  return agileId(response.body.id) === issue.id &&
+    fields !== undefined &&
+    Object.hasOwn(fields, fieldId) &&
+    coreProvesNoHistory(fields[fieldId], agileCurrent)
+    ? []
+    : undefined;
+}
+
+function sprintHistoryProjection(
+  body: Record<string, unknown>,
+  expectedKey: string,
+): { readonly id: string; readonly fields: Record<string, unknown> | undefined } | undefined {
+  const id = agileId(body.id);
+  if (id === undefined || body.key !== expectedKey) return undefined;
+  const rawFields = body.fields;
+  const fields = asRecord(rawFields);
+  if (fields === undefined && rawFields !== undefined && rawFields !== null) return undefined;
+  return { id, fields };
+}
+
 async function closedSprintHistory(
   requests: JiraAgileRequests,
   issueKey: string,
+  fieldId: string,
 ): Promise<readonly CatalogJsonObject[] | undefined> {
   const response = await requests.agile(
-    `issue/${encodeURIComponent(issueKey)}?fields=closedSprints`,
+    `issue/${encodeURIComponent(issueKey)}?fields=sprint,closedSprints`,
   );
-  if (
-    !response.ok ||
-    response.status !== 200 ||
-    response.body?.key !== issueKey ||
-    agileId(response.body.id) === undefined
-  )
-    return undefined;
-  return closedSprints(asRecord(response.body.fields));
+  if (!response.ok || response.status !== 200 || response.body === undefined) return undefined;
+  const projection = sprintHistoryProjection(response.body, issueKey);
+  if (projection === undefined) return undefined;
+  const { id, fields } = projection;
+  if (fields !== undefined && Object.hasOwn(fields, "closedSprints")) return closedSprints(fields);
+  // Data Center omits the closed history field when empty. Require corroboration from the
+  // explicit core Sprint value before treating an omitted projection as empty.
+  return corroborateAbsentHistory(requests, { key: issueKey, id }, fieldId, fields?.sprint);
 }
-function closedSprints(
-  fields: Record<string, unknown> | undefined,
-): readonly CatalogJsonObject[] | undefined {
-  if (fields === undefined || !Object.hasOwn(fields, "closedSprints")) return undefined;
+function closedSprints(fields: Record<string, unknown>): readonly CatalogJsonObject[] | undefined {
   if (fields.closedSprints === null) return [];
   const raw = asArray(fields.closedSprints);
   if (raw === undefined || raw.length > 1000) return undefined;
@@ -132,9 +195,9 @@ async function plannedFields(
   if (fieldId === undefined) return undefined;
   if (epic)
     return target === null || !agileIssueKey(target.key) ? undefined : { [fieldId]: target.key };
-  const history = await closedSprintHistory(requests, issueKey);
+  const history = await closedSprintHistory(requests, issueKey, fieldId);
   if (history === undefined) return undefined;
-  // Semantic post-state for the shared presence/parent predicates; never parse Sprint.toString().
+  // Semantic post-state uses Agile projections. Legacy values only corroborate absence.
   return { [fieldId]: target === null ? history : [...history, target] };
 }
 function needsAdmission(set: JiraIssueTemplateSet): boolean {
