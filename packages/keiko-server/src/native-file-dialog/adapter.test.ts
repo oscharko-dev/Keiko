@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -189,6 +190,215 @@ describe("Windows native dialog adapter", () => {
       paths: ["/tmp/x"],
     });
     expect(captured).toHaveLength(1);
+  });
+});
+
+describe("macOS native dialog focus (#4596)", () => {
+  // osascript is a background-only process. On current macOS its `activate()` no longer brings it
+  // to the front, so the dialog was drawn above the browser but never became the key window: its
+  // default button stayed grey and clicks in it selected nothing. Real WindowServer focus is not
+  // CI-verifiable (ADR-0118); this pins the script invariant the fix relies on, as the Windows
+  // foreground-owner pins below do.
+  it("makes the helper an accessory application and activates it before the dialog opens", () => {
+    const script = MACOS_NATIVE_FILE_DIALOG_SCRIPT;
+    const policy = script.indexOf("setActivationPolicy($.NSApplicationActivationPolicyAccessory)");
+    const activate = script.indexOf("activateIgnoringOtherApps(true)");
+    const firstDialog = Math.min(script.indexOf("chooseFolder("), script.indexOf("chooseFile("));
+    expect(script).toContain('ObjC.import("AppKit")');
+    expect(policy).toBeGreaterThan(-1);
+    expect(activate).toBeGreaterThan(policy);
+    expect(firstDialog).toBeGreaterThan(activate);
+  });
+
+  it("reports a post-close activity sample for a selection and a cancellation", () => {
+    // Both returns sample after the dialog call: the selection and the cancellation.
+    const compact = MACOS_NATIVE_FILE_DIALOG_SCRIPT.replace(/\s+/gu, " ");
+    expect(compact).toContain(
+      "JSON.stringify({ cancelled: false, paths: paths, activeAtClose: activeAtClose(),",
+    );
+    expect(compact).toContain(
+      "JSON.stringify({ cancelled: true, paths: [], activeAtClose: activeAtClose(),",
+    );
+  });
+
+  it("omits the sample instead of reporting inactive when sampling fails", () => {
+    const sampler = MACOS_NATIVE_FILE_DIALOG_SCRIPT.slice(
+      MACOS_NATIVE_FILE_DIALOG_SCRIPT.indexOf("function activeAtClose()"),
+      MACOS_NATIVE_FILE_DIALOG_SCRIPT.indexOf("function run()"),
+    );
+    expect(sampler).toContain("return undefined;");
+    expect(sampler).not.toContain("return false;");
+  });
+
+  it("passes the reported activity sample through, and its absence as no sample", async () => {
+    for (const activeAtClose of [true, false]) {
+      const runner = captureRunner(
+        { stdout: JSON.stringify({ cancelled: true, paths: [], activeAtClose }) },
+        [],
+      );
+      await expect(
+        createMacosNativeFileDialogAdapter(runner).open({ mode: "open-file" }),
+      ).resolves.toEqual({ cancelled: true, paths: [], activeAtClose });
+    }
+    const unsampled = captureRunner({ stdout: JSON.stringify({ cancelled: true, paths: [] }) }, []);
+    await expect(
+      createMacosNativeFileDialogAdapter(unsampled).open({ mode: "open-file" }),
+    ).resolves.toEqual({ cancelled: true, paths: [] });
+  });
+
+  // Runs the shipped JXA in a sandbox whose AppKit and Standard Additions are fakes, so the
+  // activation calls it makes and reports are observed from the script itself, not restated here.
+  function runScript(appKit: {
+    readonly policy?: () => boolean;
+    readonly activate?: () => void;
+    readonly legacyActivate?: () => void;
+    readonly cancel?: boolean;
+  }): { readonly output: Record<string, unknown>; readonly calls: readonly string[] } {
+    const calls: string[] = [];
+    const app = {
+      includeStandardAdditions: false,
+      activate: (): void => {
+        calls.push("legacy-activate");
+        appKit.legacyActivate?.();
+      },
+      chooseFile: (): { toString: () => string } => {
+        calls.push("dialog");
+        if (appKit.cancel === true) throw Object.assign(new Error("cancel"), { errorNumber: -128 });
+        return { toString: () => "/tmp/picked.txt" };
+      },
+    };
+    const sandbox = {
+      ObjC: { import: (): void => undefined },
+      Application: { currentApplication: (): typeof app => app },
+      Path: (path: string): string => path,
+      $: {
+        NSApplication: {
+          sharedApplication: {
+            setActivationPolicy: (): boolean => {
+              calls.push("policy");
+              return appKit.policy?.() ?? true;
+            },
+            activateIgnoringOtherApps: (): void => {
+              calls.push("appkit-activate");
+              appKit.activate?.();
+            },
+          },
+        },
+        NSApplicationActivationPolicyAccessory: 1,
+        NSFileHandle: { fileHandleWithStandardInput: { readDataToEndOfFile: "stdin" } },
+        NSString: {
+          alloc: {
+            initWithDataEncoding: (): { js: string } => ({
+              js: JSON.stringify({ mode: "open-file" }),
+            }),
+          },
+        },
+        NSUTF8StringEncoding: 4,
+        NSRunningApplication: { currentApplication: { active: true } },
+      },
+    };
+    const output = runInNewContext(`${MACOS_NATIVE_FILE_DIALOG_SCRIPT}\nrun();`, sandbox) as string;
+    return { output: JSON.parse(output) as Record<string, unknown>, calls };
+  }
+
+  const thrower = (): never => {
+    throw new Error("appkit");
+  };
+
+  // The foreground measurement on macOS 27.0.1 brought the helper to the front with exactly this
+  // sequence (AppKit request, then the legacy call), while the legacy call alone stayed behind.
+  it("keeps the measured activation sequence before the dialog, whatever a call returns", () => {
+    const measured = ["policy", "appkit-activate", "legacy-activate", "dialog"];
+    expect(runScript({}).calls).toEqual(measured);
+    expect(runScript({ policy: () => false }).calls).toEqual(measured);
+    expect(runScript({ activate: thrower }).calls).toEqual(measured);
+    expect(runScript({ legacyActivate: thrower }).calls).toEqual(measured);
+    expect(runScript({ policy: thrower }).calls).toEqual(["policy", "legacy-activate", "dialog"]);
+  });
+
+  it("reports each activation call on its own, from the shipped script", () => {
+    const report = (appKit: Parameters<typeof runScript>[0]): readonly unknown[] => {
+      const { output } = runScript(appKit);
+      return [output.activationRequest, output.legacyActivation];
+    };
+    expect(report({})).toEqual(["requested", "returned"]);
+    expect(report({ policy: () => false })).toEqual(["policy-refused", "returned"]);
+    expect(report({ policy: thrower })).toEqual(["failed", "returned"]);
+    expect(report({ activate: thrower })).toEqual(["failed", "returned"]);
+    expect(report({ legacyActivate: thrower })).toEqual(["requested", "failed"]);
+    expect(report({ policy: () => false, legacyActivate: thrower })).toEqual([
+      "policy-refused",
+      "failed",
+    ]);
+    expect(report({ policy: thrower, legacyActivate: thrower })).toEqual(["failed", "failed"]);
+    expect(runScript({ policy: () => false, cancel: true }).output).toEqual({
+      cancelled: true,
+      paths: [],
+      activeAtClose: true,
+      activationRequest: "policy-refused",
+      legacyActivation: "returned",
+    });
+  });
+
+  it("passes the reported activation calls through and rejects unknown values", async () => {
+    const opened = (extra: Record<string, unknown>): Promise<unknown> =>
+      createMacosNativeFileDialogAdapter(
+        captureRunner({ stdout: JSON.stringify({ cancelled: true, paths: [], ...extra }) }, []),
+      ).open({ mode: "open-file" });
+    for (const activationRequest of ["requested", "policy-refused", "failed"]) {
+      await expect(opened({ activationRequest })).resolves.toEqual({
+        cancelled: true,
+        paths: [],
+        activationRequest,
+      });
+    }
+    for (const legacyActivation of ["returned", "failed"]) {
+      await expect(opened({ legacyActivation })).resolves.toEqual({
+        cancelled: true,
+        paths: [],
+        legacyActivation,
+      });
+    }
+    for (const extra of [
+      { activationRequest: "activated" },
+      { activationRequest: "fallback" },
+      { activationRequest: true },
+      { legacyActivation: "activated" },
+      { legacyActivation: true },
+    ]) {
+      const error = await adapterFailure(
+        captureRunner({ stdout: JSON.stringify({ cancelled: true, paths: [], ...extra }) }, []),
+      );
+      expect(error.reason).toBe("failed");
+    }
+  });
+
+  it("rejects an activity sample that is not a boolean", async () => {
+    const error = await adapterFailure(
+      captureRunner(
+        { stdout: JSON.stringify({ cancelled: false, paths: ["/tmp/x"], activeAtClose: "yes" }) },
+        [],
+      ),
+    );
+    expect(error.reason).toBe("failed");
+  });
+});
+
+describe("contradictory cancellation output (#4596)", () => {
+  // Both shipped helpers report a cancellation with an empty path list. A cancellation that still
+  // names paths is malformed helper output, not a clean cancel to record as complete.
+  it("rejects a cancellation that names paths as a failed result", async () => {
+    const error = await adapterFailure(
+      captureRunner({ stdout: JSON.stringify({ cancelled: true, paths: ["/tmp/x"] }) }, []),
+    );
+    expect(error.reason).toBe("failed");
+  });
+
+  it("still accepts a cancellation with an empty path list", async () => {
+    const runner = captureRunner({ stdout: JSON.stringify({ cancelled: true, paths: [] }) }, []);
+    await expect(
+      createMacosNativeFileDialogAdapter(runner).open({ mode: "open-file" }),
+    ).resolves.toEqual({ cancelled: true, paths: [] });
   });
 });
 

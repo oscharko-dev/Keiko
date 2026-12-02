@@ -1572,6 +1572,25 @@ keeps the original reason and policy state in the registered failure line with `
 The note and registered line precede the optional console policy hint, so a failed console write
 cannot discard the native feedback or canonical failure evidence.
 
+## Native file dialog
+
+`native-file-dialog.selection.projected` closes every dialog result the adapter validated:
+`dialogResult` is `picked`, `cancelled` or `malformed` (a validated path count that does not fit the
+mode, refused with 422), and `outcome`, `selectionCount` and `rejectedSelectionCount` count the accepted
+and refused selections. The line is written before an all-refused or malformed 422 as well. Helper output the adapter
+rejects (not JSON, a non-string path, more than `NATIVE_FILE_DIALOG_MAX_SELECTIONS` paths, a cancellation that names paths) never
+reaches the projection and is answered with 502 `NATIVE_DIALOG_FAILED`.
+`helperActiveAtClose` is a post-close sample of whether the dialog helper was the active
+application when the dialog returned. It is a post-close observation only: `inactive` means the
+helper was not active when the sample ran, `active` that it was, and neither says how the helper or
+the panel behaved while the dialog was open; `unknown` means no sample (Windows, or a failed
+sample). `helperActivationRequest` says which AppKit activation the macOS helper could request before it
+opened the dialog — a request, not a confirmed activation: `requested`, `policy-refused` (the
+accessory policy was refused, activation still requested) or `failed` (the AppKit calls threw).
+`helperLegacyActivation` says whether the legacy `app.activate()` the helper calls after it
+returned or failed. `unknown` means no report (Windows). A complaint that the picker "selects nothing" is read from
+this line first (#4596).
+
 ## Browser approval
 
 `coding-app-session.browser-approval.state` with `action: inspect` is written once per distinct

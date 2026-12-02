@@ -3374,6 +3374,7 @@
     "keiko-ui/app/components/desktop/windows/managedTaskWorktreePath",
     "keiko-ui/app/components/desktop/windows/startingProjectRoot",
     "keiko-ui/app/components/desktop/windows/types",
+    "keiko-ui/app/components/desktop/windows/useHeaderFocusContinuity",
     "keiko-ui/app/components/desktop/windows/useRememberedGitRoot",
     "keiko-ui/app/components/desktop/workspace-appearance",
     "keiko-ui/app/components/desktop/workspace-trust/WorkspaceTrustPanel",

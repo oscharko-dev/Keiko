@@ -141,6 +141,148 @@ describe("native file dialog route", () => {
       outcome: "complete",
       selectionCount: 1,
       rejectedSelectionCount: 0,
+      dialogResult: "picked",
+      helperActiveAtClose: "unknown",
+      helperActivationRequest: "unknown",
+      helperLegacyActivation: "unknown",
+    });
+  });
+
+  it("records each activation call the macOS helper could make before the dialog (#4596)", async () => {
+    for (const [
+      activationRequest,
+      legacyActivation,
+      helperActivationRequest,
+      helperLegacyActivation,
+    ] of [
+      ["requested", "returned", "requested", "returned"],
+      ["policy-refused", "returned", "policy-refused", "returned"],
+      ["failed", "returned", "failed", "returned"],
+      ["requested", "failed", "requested", "failed"],
+      ["failed", "failed", "failed", "failed"],
+      [undefined, undefined, "unknown", "unknown"],
+    ] as const) {
+      const { deps, activity } = buildDeps({
+        adapter: fakeAdapter({
+          cancelled: true,
+          paths: [],
+          ...(activationRequest === undefined ? {} : { activationRequest }),
+          ...(legacyActivation === undefined ? {} : { legacyActivation }),
+        }),
+      });
+
+      await handleNativeFileDialogOpen(openContext({ mode: "open-file" }), deps);
+
+      const event = activity.find((entry) => entry.op === "native-file-dialog.selection.projected");
+      if (event === undefined) throw new Error("expected a selection-projected event");
+      expect(
+        expectActivityLogProof(
+          "native-file-dialog.selection.projected.counts",
+          formatActivityLogProofLine(event),
+        ),
+      ).toMatchObject({
+        dialogResult: "cancelled",
+        helperActivationRequest,
+        helperLegacyActivation,
+      });
+    }
+  });
+
+  it("records a cancelled dialog and the helper's post-close activity sample (#4596)", async () => {
+    for (const [activeAtClose, helperActiveAtClose] of [
+      [false, "inactive"],
+      [true, "active"],
+      [undefined, "unknown"],
+    ] as const) {
+      const { deps, activity } = buildDeps({
+        adapter: fakeAdapter({
+          cancelled: true,
+          paths: [],
+          ...(activeAtClose === undefined ? {} : { activeAtClose }),
+        }),
+      });
+
+      const result = await handleNativeFileDialogOpen(openContext({ mode: "open-file" }), deps);
+
+      expect(result.status).toBe(200);
+      const event = activity.find((entry) => entry.op === "native-file-dialog.selection.projected");
+      if (event === undefined) throw new Error("expected a selection-projected event");
+      const persisted = expectActivityLogProof(
+        "native-file-dialog.selection.projected.counts",
+        formatActivityLogProofLine(event),
+      );
+      expect(persisted).toMatchObject({
+        correlationId: CORRELATION_ID,
+        outcome: "complete",
+        selectionCount: 0,
+        rejectedSelectionCount: 0,
+        dialogResult: "cancelled",
+        helperActiveAtClose,
+      });
+    }
+  });
+
+  it("records a finished pick whose every selection is refused before the 422 (#4596)", async () => {
+    const { deps, activity } = buildDeps({
+      adapter: fakeAdapter({ cancelled: false, paths: ["relative/path.txt"], activeAtClose: true }),
+    });
+
+    const result = await handleNativeFileDialogOpen(openContext({ mode: "open-file" }), deps);
+
+    expect(result.status).toBe(422);
+    expect(activity).toHaveLength(1);
+    expect(activity[0]).toMatchObject({
+      op: "native-file-dialog.selection.projected",
+      correlationId: CORRELATION_ID,
+      extra: {
+        outcome: "partial",
+        selectionCount: 0,
+        rejectedSelectionCount: 1,
+        dialogResult: "picked",
+        helperActiveAtClose: "active",
+      },
+    });
+  });
+
+  it.each([
+    ["no path", []],
+    ["two paths", ["/tmp/a", "/tmp/b"]],
+  ])(
+    "records a finished open-file helper that returns %s before its 422 (#4596)",
+    async (_label, paths) => {
+      const { deps, activity } = buildDeps({
+        adapter: fakeAdapter({ cancelled: false, paths, activeAtClose: false }),
+      });
+
+      const result = await handleNativeFileDialogOpen(openContext({ mode: "open-file" }), deps);
+
+      expect(result.status).toBe(422);
+      expect(activity).toHaveLength(1);
+      expect(activity[0]).toMatchObject({
+        op: "native-file-dialog.selection.projected",
+        correlationId: CORRELATION_ID,
+        extra: {
+          outcome: "partial",
+          selectionCount: 0,
+          rejectedSelectionCount: paths.length,
+          dialogResult: "malformed",
+          helperActiveAtClose: "inactive",
+        },
+      });
+    },
+  );
+
+  it("records the activity sample the macOS helper reports for a selection (#4596)", async () => {
+    const root = await tempDir("keiko-native-dir-focus-");
+    const { deps, activity } = buildDeps({
+      adapter: fakeAdapter({ cancelled: false, paths: [root], activeAtClose: true }),
+    });
+
+    await handleNativeFileDialogOpen(openContext({ mode: "open-directory" }), deps);
+
+    expect(activity[0]).toMatchObject({
+      op: "native-file-dialog.selection.projected",
+      extra: { dialogResult: "picked", helperActiveAtClose: "active" },
     });
   });
 
@@ -416,7 +558,13 @@ describe("native file dialog route", () => {
       category: "diagnostic",
       op: "native-file-dialog.selection.projected",
       correlationId: CORRELATION_ID,
-      extra: { outcome: "partial", selectionCount: 2, rejectedSelectionCount: 1 },
+      extra: {
+        outcome: "partial",
+        selectionCount: 2,
+        rejectedSelectionCount: 1,
+        dialogResult: "picked",
+        helperActiveAtClose: "unknown",
+      },
     });
     expect(JSON.stringify(activity)).not.toContain(a);
     expect(JSON.stringify(activity)).not.toContain(b);

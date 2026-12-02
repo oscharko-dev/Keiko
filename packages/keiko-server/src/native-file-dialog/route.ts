@@ -41,6 +41,8 @@ import {
   NativeFileDialogAdapterError,
   nativeFileDialogSupported,
   type NativeFileDialogAdapter,
+  type NativeDialogActivationRequest,
+  type NativeDialogLegacyActivation,
   type NativeFileDialogAdapterResult,
 } from "./adapter.js";
 
@@ -62,6 +64,41 @@ const NATIVE_FILE_DIALOG_SELECTION_PROJECTED_OPERATION = defineActivityLogOperat
     },
     rejectedSelectionCount: { type: "integer", dataClass: "count", required: true },
     selectionCount: { type: "integer", dataClass: "count", required: true },
+    // How the dialog ended: a cancelled dialog selects nothing; "malformed" is a validated helper
+    // result whose path count does not fit the mode (refused with 422).
+    dialogResult: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["picked", "cancelled", "malformed"],
+    },
+    // A post-close observation: whether the dialog helper was the active application when the
+    // dialog returned. It says nothing about the time the dialog was open; "unknown" means the
+    // helper took no sample (Windows, or a failed sample).
+    helperActiveAtClose: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["active", "inactive", "unknown"],
+    },
+    // Which AppKit activation the macOS helper could request before it opened the dialog — a
+    // request, not a confirmed activation (macOS activates asynchronously): "requested",
+    // "policy-refused" (the accessory policy was refused, activation still requested), "failed"
+    // (the AppKit calls threw); "unknown" means no report (Windows).
+    helperActivationRequest: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["requested", "policy-refused", "failed", "unknown"],
+    },
+    // Whether the legacy `app.activate()` call the macOS helper makes after the AppKit request
+    // returned or threw — again a request, not an observed activation; "unknown" means no report.
+    helperLegacyActivation: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["returned", "failed", "unknown"],
+    },
   },
   causal: "correlation",
   lifecycle: "end",
@@ -202,20 +239,63 @@ async function validateSelection(
 // indication anything was rejected — a mixed pick silently shrank with no client-observable signal
 // (a rejected path never reaches the wire, so the client cannot even infer it from a count
 // mismatch against what the user selected). `rejectedSelectionCount`/`partial` close that gap.
+interface HelperEvidence {
+  readonly helperActiveAtClose: "active" | "inactive" | "unknown";
+  readonly helperActivationRequest: NativeDialogActivationRequest | "unknown";
+  readonly helperLegacyActivation: NativeDialogLegacyActivation | "unknown";
+}
+
+function sampledActivity(
+  activeAtClose: boolean | undefined,
+): HelperEvidence["helperActiveAtClose"] {
+  if (activeAtClose === undefined) return "unknown";
+  return activeAtClose ? "active" : "inactive";
+}
+
+function helperEvidenceOf(adapterResult: NativeFileDialogAdapterResult): HelperEvidence {
+  return {
+    helperActiveAtClose: sampledActivity(adapterResult.activeAtClose),
+    helperActivationRequest: adapterResult.activationRequest ?? "unknown",
+    helperLegacyActivation: adapterResult.legacyActivation ?? "unknown",
+  };
+}
+
+interface DialogSettlement {
+  readonly result: "picked" | "cancelled" | "malformed";
+  readonly selectionCount: number;
+  readonly rejectedSelectionCount: number;
+}
+
+const CANCELLED_SETTLEMENT: DialogSettlement = {
+  result: "cancelled",
+  selectionCount: 0,
+  rejectedSelectionCount: 0,
+};
+
+// A malformed result returned nothing usable, so it is never complete.
+function settlementOutcome(settlement: DialogSettlement): "complete" | "partial" {
+  if (settlement.result === "malformed") return "partial";
+  return settlement.rejectedSelectionCount > 0 ? "partial" : "complete";
+}
+
 function emitSelectionProjected(
   activityLog: ServerLogSink,
   correlationId: string | undefined,
-  selectionCount: number,
-  rejectedSelectionCount: number,
+  settlement: DialogSettlement,
+  helper: HelperEvidence,
 ): void {
   activityLog.write(
     activityLogEvent(
       NATIVE_FILE_DIALOG_SELECTION_PROJECTED_OPERATION,
       { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
       {
-        outcome: rejectedSelectionCount > 0 ? "partial" : "complete",
-        selectionCount,
-        rejectedSelectionCount,
+        outcome: settlementOutcome(settlement),
+        selectionCount: settlement.selectionCount,
+        rejectedSelectionCount: settlement.rejectedSelectionCount,
+        dialogResult: settlement.result,
+        helperActiveAtClose: helper.helperActiveAtClose,
+        helperActivationRequest: helper.helperActivationRequest,
+        helperLegacyActivation: helper.helperLegacyActivation,
       },
     ),
   );
@@ -228,7 +308,18 @@ async function projectSelections(
   correlationId: string | undefined,
 ): Promise<NativeFileDialogResponse> {
   const bounds = nativeFileDialogSelectionBounds(request.mode);
+  const activityLog = deps.activityLog ?? processServerLogSink();
   if (adapterResult.paths.length < bounds.min || adapterResult.paths.length > bounds.max) {
+    emitSelectionProjected(
+      activityLog,
+      correlationId,
+      {
+        result: "malformed",
+        selectionCount: 0,
+        rejectedSelectionCount: adapterResult.paths.length,
+      },
+      helperEvidenceOf(adapterResult),
+    );
     throw new SelectionRejection(INVALID_SELECTION_MESSAGE);
   }
   const kind = nativeFileDialogExpectedKind(request.mode);
@@ -249,15 +340,17 @@ async function projectSelections(
       rejectedSelectionCount += 1;
     }
   });
+  // Recorded before the all-rejected 422 below, so a dialog the person finished always leaves its
+  // result and focus on the log.
+  emitSelectionProjected(
+    activityLog,
+    correlationId,
+    { result: "picked", selectionCount: selections.length, rejectedSelectionCount },
+    helperEvidenceOf(adapterResult),
+  );
   if (selections.length === 0) {
     throw firstRejection ?? new SelectionRejection(INVALID_SELECTION_MESSAGE);
   }
-  emitSelectionProjected(
-    deps.activityLog ?? processServerLogSink(),
-    correlationId,
-    selections.length,
-    rejectedSelectionCount,
-  );
   return {
     cancelled: false,
     selections,
@@ -347,6 +440,12 @@ async function openAndProject(
   try {
     const adapterResult = await adapter.open(adapterRequest);
     if (adapterResult.cancelled) {
+      emitSelectionProjected(
+        deps.activityLog ?? processServerLogSink(),
+        ctx.correlationId,
+        CANCELLED_SETTLEMENT,
+        helperEvidenceOf(adapterResult),
+      );
       return { status: 200, body: CANCELLED_RESPONSE };
     }
     return {

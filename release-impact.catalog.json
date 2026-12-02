@@ -5219,6 +5219,74 @@
         "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4586#7284514777",
         "rationale": "On 2026-11-30 the repository owner ordered Keiko 1.5.13 released with the Coding Workbench redesign and the workspace layout decision of issue #4586, its pull request merged into dev once the required checks pass on its exact head, every review conversation is resolved and SonarCloud reports zero issues. The protected dev checks, resolved reviews and the exact-commit release workflow govern publication."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-12-01-keiko-1.5.14-dialog-header-styles",
+      "packageVersion": "1.5.14",
+      "releaseTag": "v1.5.14",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13"
+      ],
+      "releaseNoteCategory": "fixes",
+      "releaseNotePriority": "normal",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "Dialog headers show their icon, title, subtitle and close button in one row again, and the close button has its size, hover state and focus ring; the rules were lost with the window launcher in 1.5.13. A narrow window keeps its title readable. On macOS the file and folder picker can be used again.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": [],
+      "stateImpact": [],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "Dialogs: the New window and relationship dialogs lay out their icon, title, subtitle and close button in one row again, and the close button keeps its size, hover state and visible focus ring. #4595",
+        "macOS: the native file and folder picker comes to the front and can be used again; on current macOS it opened behind focus with a grey Choose button and selected nothing. #4596",
+        "Windows: a narrow window keeps its title readable; the folder path next to it gives way instead, so a new Files window no longer reads \"F…\". #4596",
+        "Windows: the content zoom buttons in a window header no longer cover the title or the window buttons on hover; a header too narrow for them leaves them out. #4596"
+      ],
+      "review": {
+        "status": "reviewed",
+        "reviewer": "release-owner",
+        "reviewedAt": "2026-12-01",
+        "humanApproved": true,
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4595#7308990698",
+        "rationale": "On 2026-12-01 the repository owner ordered the dialog header fix of pull request #4595 merged into dev once green and released as Keiko 1.5.14. The pull request merged after the required checks passed on its exact head with no open review conversation and zero SonarCloud issues. The protected dev checks and the exact-commit release workflow govern publication."
+      }
     }
   ]
 }

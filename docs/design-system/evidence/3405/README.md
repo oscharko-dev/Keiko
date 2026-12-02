@@ -1005,3 +1005,14 @@ The dialog header rules lost with the launcher palette came back as dialog-owned
 1.3 minutes on macOS arm64 with Node 26.13.1 (`KEIKO_WRITE_TRACKED_EVIDENCE=1`), including the real
 BFF outage case. Only the three producer records were kept; the fourteen committed captures,
 updater assertions and harness inputs retain their existing values.
+
+## Window header title — 2026-12-01
+
+`globals.css` makes the window header's path pill give way before the title (shrink weight, a
+72px floor that yields only in a narrow header, and no pill in a header too narrow for it), and
+keeps the content zoom group whole, dropping it from a header narrower than 360px (440px next to a
+path pill) unless the window is zoomed, where the path pill, the title and the icon give way before
+the zoom buttons and the reset always stays. The three
+producer records were refreshed with
+`KEIKO_WRITE_TRACKED_EVIDENCE=1 npm run test:e2e:update-ui-1696` (9 passed); the PNG captures were
+kept as committed, and `npm run check:update-ui-evidence` passes.

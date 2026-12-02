@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "9b5100ba650049bee2f93a2bbd889b50eca23c66ce5e55fd050a1c7bd554f215",
+    "catalogDigest": "022a81fcee9aa23404c834facca25f44fed0c24fc668fade056205ced86d0dfd",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -42917,6 +42917,30 @@
             "type": "integer",
             "dataClass": "count",
             "required": true
+          },
+          "dialogResult": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["picked", "cancelled", "malformed"]
+          },
+          "helperActiveAtClose": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["active", "inactive", "unknown"]
+          },
+          "helperActivationRequest": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["requested", "policy-refused", "failed", "unknown"]
+          },
+          "helperLegacyActivation": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["returned", "failed", "unknown"]
           }
         },
         "causal": "correlation",
@@ -42925,8 +42949,8 @@
         "failureClasses": ["native-file-dialog-projection"],
         "proofIds": ["native-file-dialog.selection.projected.counts"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/native-file-dialog/route.ts:49",
-        "emitterSites": ["packages/keiko-server/src/native-file-dialog/route.ts:212"]
+        "registrationSite": "packages/keiko-server/src/native-file-dialog/route.ts:51",
+        "emitterSites": ["packages/keiko-server/src/native-file-dialog/route.ts:288"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -64720,7 +64744,7 @@
         "requiredProofOperations": ["native-file-dialog.selection.projected"],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": ["native-file-dialog.selection.projected"],
-        "requiredEvidenceClasses": ["completeness-state", "count", "loss-state"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
       },
@@ -113471,6 +113495,30 @@
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
+                  "name": "dialogResult",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "helperActivationRequest",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "helperActiveAtClose",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "helperLegacyActivation",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "completeness-state",
@@ -113489,7 +113537,7 @@
                   "required": true
                 }
               ],
-              "evidenceClasses": ["completeness-state", "count", "loss-state"],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
@@ -128718,7 +128766,7 @@
     {
       "op": "POST /api/native-file-dialog/open",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/native-file-dialog/route.ts:280",
+      "site": "packages/keiko-server/src/native-file-dialog/route.ts:373",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -132724,7 +132772,7 @@
     {
       "op": "native-file-dialog.selection.projected",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/native-file-dialog/route.ts:52",
+      "site": "packages/keiko-server/src/native-file-dialog/route.ts:54",
       "package": "keiko-server"
     },
     {

@@ -64,11 +64,11 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "336caadfec1456cda39108d35853504254b5596f3f16cbd1db43002d36dd5996"
+      "sha256": "90bb649569e9813fe23e77abbf3e151e3407a784383d38be4a5bdc5956cdba60"
     },
     {
       "path": "package.json",
-      "sha256": "0d258987a5b1b03b94a734a32a6583723cd2b8998ed607e90696dbe5d7fd16e0"
+      "sha256": "277c7745aa608271a1882281808a252ad86ac7670299aee0e02f054b71ac5676"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -80,7 +80,7 @@
     },
     {
       "path": "packages/keiko-ui/package.json",
-      "sha256": "ad289dbf42651a997504b6d617b10ae2f9adf690f5f7ad276ab81dc7d75f246c"
+      "sha256": "9e7067adcf932da31c4c093a48f1add3021d5c85d64f2b4431fe68aec2eeee5e"
     },
     {
       "path": "packages/keiko-ui/read-stylesheet.mjs",
@@ -96,7 +96,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "ebc6becfbc41553d6d5296d7501f8d63bb8dc339fc9f6a6c4cf3362caa9d0118"
+      "sha256": "3f6c50d10f141b14c19d3f4959e60146367c28d10e278c9d99c794a47b5fceb6"
     },
     {
       "path": "scripts/lib/css-rendered-evidence.mjs",
@@ -119,7 +119,7 @@
       "sha256": "def885e0621a21a7d998dbedce5c5994c5391a3c8a0c1d1fb4070502d1ff0d7f"
     }
   ],
-  "postCssSha256": "7bd0f0125aee06c0755ec7c955b225a75f1b1e5813f1a166e57906d566f7578c",
+  "postCssSha256": "e31a8d37d6c8d6c7cc163d348bbed5056b8952e23cbf3adb8f32e584e8b697d6",
   "referenceFiles": [
     "keiko-tokens.css",
     "keiko-semantic-tokens.css",
@@ -139,9 +139,9 @@
     "keiko-nav.css": "a84751a5e33b29484e57914c3d13bb9c165e9ea8bf2c2a5192bbb2e6db8be71b"
   },
   "run": {
-    "startedAt": "2026-12-01T07:43:22.543Z",
-    "generatedAt": "2026-12-01T07:43:25.663Z",
-    "repoHeadSha": "4602cfeccfb9f3fc694b44455dd5f0e276920943"
+    "startedAt": "2026-12-01T20:21:11.925Z",
+    "generatedAt": "2026-12-01T20:21:15.053Z",
+    "repoHeadSha": "20389e77953f957a00e5e525ca7f055995ccde57"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "groupR": {
@@ -395,7 +395,7 @@
   "boundedRowSmoke": {
     "ok": true,
     "rowCount": 250,
-    "durationMs": 0.09999999403953552,
+    "durationMs": 0.20000000298023224,
     "afterScrollTop": 8113,
     "scrollHeight": 8533,
     "clientHeight": 420,

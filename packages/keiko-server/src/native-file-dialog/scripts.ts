@@ -14,9 +14,54 @@
 // macOS: executed as `/usr/bin/osascript -l JavaScript -e <script>` (JXA). `choose file` /
 // `choose folder` are StandardAdditions user-interaction primitives — they require no TCC
 // automation grant because no Apple events target another application.
+//
+// osascript is a background-only process. On current macOS (seen on 27) its `activate()` no longer
+// brings it to the front, so the dialog was drawn but never became the key window: its default button stayed
+// grey and clicks in it did not select anything. The script therefore registers the process as an
+// accessory application (no Dock icon) and activates it itself, then still calls the legacy
+// `app.activate()`, before it opens the dialog. That is the exact sequence the foreground
+// measurement brought to the front on macOS 27.0.1; `app.activate()` alone stayed behind. It
+// reports in `activeAtClose` whether it was the active application at the moment the dialog
+// returned — a post-close sample, not the panel's key state while it was open (the blocking
+// dialog call leaves no point to sample that, and macOS activates the helper only once its window
+// exists). A failed sample omits the key, which reads as unknown. It reports each activation call
+// on its own, as a request and not as an observed activation (macOS activates asynchronously):
+// `activationRequest` for the AppKit calls — "requested" (accessory policy set, activation
+// requested), "policy-refused" (macOS refused the accessory policy; activation still requested)
+// or "failed" (the AppKit calls threw) — and `legacyActivation` for `app.activate()` — "returned"
+// or "failed". The dialog opens in every case.
 export const MACOS_NATIVE_FILE_DIALOG_SCRIPT = `
+function activeAtClose() {
+  try {
+    return $.NSRunningApplication.currentApplication.active === true;
+  } catch (sampleError) {
+    return undefined;
+  }
+}
+
+function requestActivation() {
+  try {
+    const nsApp = $.NSApplication.sharedApplication;
+    const policySet = nsApp.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+    nsApp.activateIgnoringOtherApps(true);
+    return policySet ? "requested" : "policy-refused";
+  } catch (nativeError) {
+    return "failed";
+  }
+}
+
+function legacyActivation(app) {
+  try {
+    app.activate();
+    return "returned";
+  } catch (legacyError) {
+    return "failed";
+  }
+}
+
 function run() {
   ObjC.import("Foundation");
+  ObjC.import("AppKit");
   const app = Application.currentApplication();
   app.includeStandardAdditions = true;
   const stdinData = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
@@ -36,12 +81,11 @@ function run() {
   ) {
     options.ofType = config.extensions;
   }
+  // Bring the dialog forward as the key window. An activation request that fails never fails the
+  // selection itself; it is reported with the result.
+  const activationRequest = requestActivation();
+  const legacyActivationResult = legacyActivation(app);
   try {
-    // Focus hint only: osascript runs headless behind the browser, so ask macOS to bring the
-    // dialog forward. Best effort — a failed activate must never fail the selection itself.
-    try {
-      app.activate();
-    } catch (activateError) {}
     let picked;
     if (config.mode === "open-directory") {
       picked = [app.chooseFolder(options)];
@@ -55,11 +99,23 @@ function run() {
     const paths = list.map(function (item) {
       return item.toString();
     });
-    return JSON.stringify({ cancelled: false, paths: paths });
+    return JSON.stringify({
+      cancelled: false,
+      paths: paths,
+      activeAtClose: activeAtClose(),
+      activationRequest: activationRequest,
+      legacyActivation: legacyActivationResult,
+    });
   } catch (error) {
     // -128 is the AppleScript "User canceled" error: a normal outcome, not a failure.
     if (error && error.errorNumber === -128) {
-      return JSON.stringify({ cancelled: true, paths: [] });
+      return JSON.stringify({
+        cancelled: true,
+        paths: [],
+        activeAtClose: activeAtClose(),
+        activationRequest: activationRequest,
+        legacyActivation: legacyActivationResult,
+      });
     }
     throw error;
   }

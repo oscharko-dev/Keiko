@@ -657,3 +657,25 @@ rules in `globals.css`, which changes the pinned stylesheet digest. All four pro
 the Linux gates container (Node 26.13.1) on a copy that carries the real commit, and each passed:
 equivalence harness, browser capture, editor capture and the accessibility proof (0 serious or
 critical violations).
+
+## Release 1.5.14 input metadata — 2026-12-01
+
+The release changes the version fields of `package.json`, `package-lock.json` and
+`packages/keiko-ui/package.json`. No stylesheet or capture reads them. The diff of the three files
+against `dev` was checked: every changed line is a `version` field or an internal
+`@oscharko-dev/*` version specifier, so the version-only exception above applies. Only those three
+input digests were updated in the four proofs; the other digests, the captures of the dialog header
+rerun, the rendered CSS digest, the measurements, the tolerances and the accessibility records are
+unchanged, and no producer was rerun.
+
+## Window header title rerun — 2026-12-01
+
+The window header's path pill gives way before the title down to its 72px floor, lets that floor
+yield only in a header too narrow for it and drops out of a header too narrow for the pill; the
+content zoom group keeps its full width and drops out of a header narrower than 360px (440px next
+to a path pill) unless the window is zoomed, where the path pill, the title and the icon give way
+before the zoom buttons and the reset always stays. This
+changes the pinned stylesheet digest. All four producers were rerun in the Linux gates container
+(Node 26.13.1) on a copy that carries the real commit, and each passed: equivalence harness,
+browser capture (108 captures), editor capture and the accessibility proof (0 serious or critical
+violations).

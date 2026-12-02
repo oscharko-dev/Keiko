@@ -9105,7 +9105,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProofOperations: ["native-file-dialog.selection.projected"],
     requiredReplayProofIds: [],
     requiredResourceOperations: ["native-file-dialog.selection.projected"],
-    requiredEvidenceClasses: ["completeness-state", "count", "loss-state"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
     requiredFrameOperations: [],
     requiredCauseOperations: [],
   },

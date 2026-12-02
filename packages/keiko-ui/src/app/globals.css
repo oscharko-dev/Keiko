@@ -4480,6 +4480,68 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   flex: none;
   cursor: grab;
   user-select: none;
+  container-type: inline-size;
+}
+/* A header narrower than the icon, the gaps, the window buttons (14 + 4 × 6 + 94 = 132px) and the
+   pill's 72px floor lets the floor yield: title and pill share half each of what is left, so the
+   window buttons stay inside the frame. Too narrow for the pill's padding, the pill drops out. */
+@container (max-width: 203px) {
+  .win-head .win-sub {
+    min-width: max(0px, calc((100% - 132px) / 2));
+  }
+}
+@container (max-width: 170px) {
+  .win-head .win-sub {
+    display: none;
+  }
+}
+/* The zoom group (86px) needs a header that still leaves the title about 140px. Next to the icon,
+   the gaps and the window buttons (14 + 4 × 6 + 94 = 132px) that takes a header of 360px, so the
+   380px Chat History and the 400px Coding History keep it; next to a path pill's 72px floor and its
+   gap it takes 440px. A narrower unzoomed header drops the group. */
+@container (max-width: 359px) {
+  .win-head:not([data-zoomed]) .win-zoom {
+    display: none;
+  }
+}
+@container (max-width: 439px) {
+  .win-head:not([data-zoomed]):has(.win-sub) .win-zoom {
+    display: none;
+  }
+}
+/* A zoomed header is laid out inside the scaled window content, so zooming in narrows it (a 380px
+   window at 200% lays its header out in 189px). Its zoom controls must stay to undo the zoom, so the
+   other parts give way instead: the path pill, then the title once it would get less than 40px, then
+   the icon, then the zoom in/out buttons, and last the minimize and maximize buttons, so the
+   percentage reset and the Close button always stay. The queries measure the header's content box
+   (without its 17px padding): the full group and the window buttons need 86 + 2 × 6 + 94 = 192px,
+   the icon 20px more, a 40px title 46px more; the reset and the window buttons need
+   36 + 2 × 6 + 94 = 142px, the reset and the Close button 36 + 2 × 6 + 32 = 80px. */
+@container (max-width: 439px) {
+  .win-head[data-zoomed] .win-sub {
+    display: none;
+  }
+}
+@container (max-width: 257px) {
+  .win-head[data-zoomed] .win-title {
+    display: none;
+  }
+}
+@container (max-width: 211px) {
+  .win-head[data-zoomed] .win-ico {
+    display: none;
+  }
+}
+@container (max-width: 191px) {
+  .win-head[data-zoomed] .win-zbtn {
+    display: none;
+  }
+}
+@container (max-width: 140px) {
+  .win-head[data-zoomed] .win-traffic-minimize,
+  .win-head[data-zoomed] .win-traffic-maximize {
+    display: none;
+  }
 }
 .window[data-dragging="true"],
 .window[data-dragging="true"] * {
@@ -4502,7 +4564,9 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 1 auto;
+  /* The pill gives way before the title: its shrink weight makes it reach its 72px floor while the
+     title keeps its width (with an even weight a 290px Files window read "F…"). */
+  flex: 0 100000 auto;
   min-width: 72px;
   min-height: 24px;
   box-sizing: border-box;
@@ -4608,8 +4672,9 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   display: flex;
   align-items: center;
   gap: 1px;
-  flex: 0 1 86px;
-  min-width: 0;
+  /* The group keeps its full width: a shrunk group clipped its buttons at rest and painted them over
+     the title and the window buttons on hover. A header too narrow for it drops it (below). */
+  flex: none;
   overflow: hidden;
   opacity: 0.72;
   pointer-events: auto;
