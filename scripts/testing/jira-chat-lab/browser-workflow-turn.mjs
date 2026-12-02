@@ -492,6 +492,8 @@ export async function approveWorkflowExchange(region, exchange, options, decisio
       .getByRole("button", { name: "Approve this action", exact: true })
       .filter({ visible: true }),
   });
+  // Persisted approval can be visible through Chat history before the browser renders its card.
+  await review.nth(0).waitFor();
   assert.equal(await review.count(), 1, "Only one concrete pending action is reviewed at a time");
   const draft = exchange.approval.operation === "jira.draft";
   const details = draft
