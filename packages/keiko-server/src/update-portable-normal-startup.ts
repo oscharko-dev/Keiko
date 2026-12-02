@@ -528,6 +528,9 @@ function spawnNativeRecoveryProcess(
   const child = spawn(input.coordinator, ["--recover-update", input.activationId], {
     env: { KEIKO_STATE_DIR: input.stateDir },
     stdio: ["pipe", "ignore", "ignore"],
+    // Started hidden like the handoff's own coordinator start: the server owns no console on
+    // Windows, so a visible start would flash a window during recovery (#4624).
+    windowsHide: true,
   });
   return {
     pid: child.pid,
