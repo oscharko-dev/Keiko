@@ -12,51 +12,34 @@
 // keychain entry or keyfile, and a deployment that never stores an Atlassian credential must never
 // grow one.
 
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
 import {
-  createLocalSecretVault,
-  type LocalSecretVault,
-  type LocalVaultKeychainAccess,
-} from "@oscharko-dev/keiko-security/secret-vault";
-// Type-only: the sink itself is supplied by the composition root (wiring.ts), never resolved here.
-import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
-import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
-import { resolveCredentialVaultKey } from "../credentialVault.js";
+  connectorCredentialDirectory,
+  openConnectorCredentialVault,
+  type OpenConnectorCredentialVaultOptions,
+} from "../connector-credential-vault.js";
 
-const CREDENTIALS_SUBDIR = "credentials";
 const ATLASSIAN_STORE_FILE = "atlassian-connector-credentials.vault";
 const ATLASSIAN_KEYFILE = "atlassian-connector-credentials-vault.key";
 const ATLASSIAN_KEY_ENV = "KEIKO_ATLASSIAN_CONNECTOR_CREDENTIALS_KEY";
 const ATLASSIAN_KEYCHAIN_SERVICE = "keiko-atlassian-connector-credentials-vault";
 
 export function atlassianCredentialVaultDir(configPath: string): string {
-  return join(dirname(configPath), CREDENTIALS_SUBDIR);
+  return connectorCredentialDirectory(configPath);
 }
 
 export function atlassianCredentialStorePath(configPath: string): string {
   return join(atlassianCredentialVaultDir(configPath), ATLASSIAN_STORE_FILE);
 }
 
-export interface OpenAtlassianCredentialVaultOptions {
-  readonly configPath: string;
-  readonly env: EnvSource;
-  // Test/non-darwin seam (mirrors the provider vault): inject NO_LOCAL_VAULT_KEYCHAIN to force
-  // the keyfile tier deterministically without touching the real login keychain.
-  readonly keychainAccess?: LocalVaultKeychainAccess | undefined;
-  // Optional activity-log seam (ADR-0019); wired with `processServerLogSink()` in wiring.ts.
-  readonly securityLogSink?: SecurityLogSink | undefined;
-}
-
 export function openAtlassianCredentialVault(
-  options: OpenAtlassianCredentialVaultOptions,
+  options: OpenConnectorCredentialVaultOptions,
 ): LocalSecretVault {
-  const key = resolveCredentialVaultKey(options, {
+  return openConnectorCredentialVault(options, {
+    storeFile: ATLASSIAN_STORE_FILE,
     envVarName: ATLASSIAN_KEY_ENV,
     keychainService: ATLASSIAN_KEYCHAIN_SERVICE,
     keyfileName: ATLASSIAN_KEYFILE,
-  });
-  return createLocalSecretVault({
-    key,
-    storePath: atlassianCredentialStorePath(options.configPath),
   });
 }

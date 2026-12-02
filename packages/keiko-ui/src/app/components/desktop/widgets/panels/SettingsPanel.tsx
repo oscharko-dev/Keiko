@@ -4,6 +4,14 @@ import dynamic from "next/dynamic";
 const McpSettingsPanel = dynamic(() =>
   import("./McpSettingsPanel").then((module) => module.McpSettingsPanel),
 );
+const GitHubConnectionsSettings = dynamic(() =>
+  import("./GitHubConnectionsSettings").then((module) => module.GitHubConnectionsSettings),
+);
+const JiraConnectionsSettings = dynamic(() =>
+  import("../connectors/AtlassianConnectorsPanel").then(
+    (module) => module.AtlassianConnectorsPanel,
+  ),
+);
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { GatewayVerificationState } from "@oscharko-dev/keiko-contracts";
@@ -1582,7 +1590,8 @@ function GeneralPrefs({ voicePersonas, openUpdatesWindow }: GeneralPrefsProps): 
   );
 }
 
-type Tab = "mcp" | "models" | "general" | "editor" | "languages" | "debugging" | "security";
+type Tab =
+  "mcp" | "models" | "connections" | "general" | "editor" | "languages" | "debugging" | "security";
 
 // uiux-fix C287: raw transport strings ("HTTP 500", "Failed to fetch") are
 // codes, not explanations — map them to a human-readable message. Messages
@@ -2191,6 +2200,7 @@ export function SettingsPanel({
           [
             "models",
             "mcp",
+            "connections",
             "general",
             "editor",
             "languages",
@@ -2219,6 +2229,12 @@ export function SettingsPanel({
       </div>
       <div className="set-body">
         {tab === "mcp" && <McpSettingsPanel />}
+        {tab === "connections" && (
+          <>
+            <GitHubConnectionsSettings />
+            <JiraConnectionsSettings jiraLive />
+          </>
+        )}
         {tab === "models" && (
           <ModelsTabContent
             gatewayConfigured={gatewayConfigured}
@@ -2290,6 +2306,7 @@ export function SettingsPanel({
 
 function settingsTabLabel(tab: Tab, t: I18nTranslate): string {
   if (tab === "mcp") return t("settings.tabs.mcp");
+  if (tab === "connections") return t("settings.tabs.connections");
   if (tab === "models") return t("settings.tabs.models");
   if (tab === "general") return t("settings.tabs.general");
   if (tab === "editor") return t("settings.tabs.editor");

@@ -27,6 +27,7 @@ describe("GitHub connector connection over governed HTTP", () => {
     expect(call?.[0]).toBe("https://api.github.com/user");
     const headers = new Headers(call?.[1]?.headers);
     expect(headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+    expect(headers.get("user-agent")).toBe("Keiko-GitHub-Connector");
     expect(headers.get("x-github-api-version")).toBe("2022-11-28");
     expect(resolveToken).toHaveBeenCalledTimes(1);
   });
@@ -100,5 +101,21 @@ describe("GitHub connector connection over governed HTTP", () => {
     });
     expect(result).toEqual({ status: "failed", reason: "credential-reflected" });
     expect(JSON.stringify(result)).not.toContain(TOKEN);
+  });
+
+  it("denies a changed persisted address class before obtaining the saved credential", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const resolveToken = vi.fn(() => TOKEN);
+    await expect(
+      verifyGatewayGitHubConnection({
+        baseUrl: "https://192.168.10.2/forge",
+        expectedAddressClass: "public",
+        fetchImpl,
+        gatewayLog,
+        resolveToken,
+      }),
+    ).resolves.toEqual({ status: "failed", reason: "target-refused" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(resolveToken).not.toHaveBeenCalled();
   });
 });

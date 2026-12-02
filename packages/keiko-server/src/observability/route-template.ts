@@ -68,12 +68,12 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "capabilities capability capsule-sets capsules capture-from-conversation catalog " +
     "challenge channel chat chats check citation-preview cleanup client clone code " +
     "codex-subscription coding-sidecar coding-workbench commands commit compact completion " +
-    "completions config conflicts connect connection consolidation containers content " +
+    "completions config conflicts connect connection connections consolidation containers content " +
     "context control copy correct correction-predecessors create credentials deactivate " +
     "deactivation debug delete dependencies description-draft desktop diagnostics diff directories " +
     "document download draft drafts dryrun-figma dryrun-jira edit editor editor-target " +
     "evaluate events evidence exception-breakpoints execute executions explain export fetch " +
-    "figma files focus folder follow-up forget gateway git git-change github-authorization " +
+    "figma files focus folder follow-up forget gateway git git-change github-authorization github-connectors " +
     "git-delivery grounded handoff health health-scan history hot-exit human-inputs image " +
     "impact import inbox index initialize inline-completion instrumentation issue " +
     "jira-drafts jira-reports jira-templates jobs journey json language local local-branch " +

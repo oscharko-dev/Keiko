@@ -4,6 +4,19 @@
 // instance, the metadata store, and the gatewayFetch-backed AtlassianHttpPort adapter.
 
 export { KEIKO_CONNECTORS_VERSION } from "./version.js";
+export { isSafeConnectorToken } from "./connectorToken.js";
+export {
+  createGitHubConnectionCustody,
+  GitHubConnectionCustodyError,
+  isGitHubConnectionId,
+  isGitHubSecretRef,
+  type GitHubConnectionCustody,
+  type GitHubConnectionExecution,
+  type GitHubConnectionWriteContext,
+  type GitHubStoredConnection,
+  type GitHubTargetAdmission,
+  type GitHubVerifiedCandidate,
+} from "./github-connection-custody.js";
 export {
   githubConnectionEndpoints,
   type GitHubConnectionEndpoints,

@@ -24,6 +24,7 @@
 // enters an error, so a thrown custody error can never leak a secret into a diagnostic record.
 
 import { randomBytes, randomUUID } from "node:crypto";
+import { isSafeConnectorToken } from "./connectorToken.js";
 import { isChatJiraPodId } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   isAtlassianConnectionVerificationStatus,
@@ -62,8 +63,10 @@ import {
 // both are restricted to printable ASCII with no whitespace — a value carrying CR/LF or other
 // control bytes could otherwise attempt header injection at the transport layer.
 export const ATLASSIAN_ACCOUNT_EMAIL_MAX_CHARS = 254;
-export const ATLASSIAN_API_TOKEN_MIN_CHARS = 8;
-export const ATLASSIAN_API_TOKEN_MAX_CHARS = 1024;
+export {
+  CONNECTOR_TOKEN_MIN_CHARS as ATLASSIAN_API_TOKEN_MIN_CHARS,
+  CONNECTOR_TOKEN_MAX_CHARS as ATLASSIAN_API_TOKEN_MAX_CHARS,
+} from "./connectorToken.js";
 
 // Defense-in-depth cap on the number of stored Atlassian credentials/connectors (KEIKO-0826). An
 // independently-appropriate limit for this resource — not shared with, or derived from, the
@@ -73,7 +76,6 @@ export const ATLASSIAN_API_TOKEN_MAX_CHARS = 1024;
 export const ATLASSIAN_CREDENTIAL_CUSTODY_MAX_ENTRIES = 64;
 
 const ACCOUNT_EMAIL_PATTERN = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/u;
-const API_TOKEN_PATTERN = /^[\x21-\x7E]+$/u;
 
 export function isSafeAtlassianAccountEmail(value: unknown): value is string {
   return (
@@ -84,12 +86,7 @@ export function isSafeAtlassianAccountEmail(value: unknown): value is string {
 }
 
 export function isSafeAtlassianApiToken(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length >= ATLASSIAN_API_TOKEN_MIN_CHARS &&
-    value.length <= ATLASSIAN_API_TOKEN_MAX_CHARS &&
-    API_TOKEN_PATTERN.test(value)
-  );
+  return isSafeConnectorToken(value);
 }
 
 // ─── Content-free custody errors ───────────────────────────────────────────────

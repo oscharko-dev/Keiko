@@ -1556,6 +1556,14 @@ paths, URLs and credential values are excluded. A known configuration refusal on
 Settings write is recorded through the routine diagnostic channel with code
 `mcp-settings-update-invalid`.
 
+## GitHub connection settings
+
+`github.connection.activity` records list, create, verify, update, delete and retired-credential
+cleanup. A refused operation records its closed reason, such as a transport failure, token
+rejection or concurrent credential change. Its correlation joins the request and transport
+records. It carries no GitHub account, target URL, repository, credential reference, token or
+upstream response body.
+
 ## Portable launch policy context
 
 `portable.launch.failed` retains the first closed launch `reason`, the `launcherBox` note outcome,

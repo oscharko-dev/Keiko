@@ -39,6 +39,8 @@ export const APP_SESSION_SKILL_DRAFT_COOKIE_PATH = "/api/prompt-enhancement";
 export const APP_SESSION_CHATS_COOKIE_PATH = "/api/chats";
 /** Central MCP configuration and discovery consume the same paired browser authority. */
 export const APP_SESSION_MCP_COOKIE_PATH = "/api/mcp";
+/** GitHub Settings and Pod management use the paired browser's authority. */
+export const APP_SESSION_GITHUB_CONNECTOR_COOKIE_PATH = "/api/github-connectors";
 /**
  * Chat review observation (GET) and decision (POST) revalidate the original paired app session.
  * The route carries the approval id as its last segment, so this prefix contains exactly those two
@@ -66,6 +68,7 @@ const APP_SESSION_ACTIVE_COOKIE_PATHS = [
   APP_SESSION_SKILL_DRAFT_COOKIE_PATH,
   APP_SESSION_CHATS_COOKIE_PATH,
   APP_SESSION_MCP_COOKIE_PATH,
+  APP_SESSION_GITHUB_CONNECTOR_COOKIE_PATH,
   APP_SESSION_CHAT_APPROVAL_COOKIE_PATH,
 ] as const;
 

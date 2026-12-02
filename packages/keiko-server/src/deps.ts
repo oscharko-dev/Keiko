@@ -605,6 +605,7 @@ import type { JiraCodeContextHttpPort } from "./coding-context/jiraCodeContextCo
 import { createGovernedJiraCodeContextHttpPort } from "./coding-context/jiraCodeContextPort.js";
 import type { AtlassianConnectorCredentialDeps } from "./atlassian/credentialRoutes.js";
 import { buildAtlassianConnectorCredentialDeps } from "./atlassian/wiring.js";
+import { createGitHubConnectionRuntime, type GitHubConnectionRuntime } from "./github/wiring.js";
 import { invalidateJiraPodChats, type JiraChatAccessOwners } from "./atlassian/jiraPodLifecycle.js";
 // KEIKO-0565: DI-scoped Atlassian connector registries. The classes are imported (not just their
 // types) so buildUiHandlerDeps can construct one instance per BFF process without depending on
@@ -1163,6 +1164,7 @@ export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
   // legacy tests that do not exercise /api/atlassian-connectors/* keep their fixtures unchanged;
   // the routes degrade to 503 when absent.
   readonly atlassianConnectorCredentials?: AtlassianConnectorCredentialDeps | undefined;
+  readonly githubConnections?: GitHubConnectionRuntime | undefined;
   /** Existing server-owned local operator identity; never supplied by a browser or tool. */
   readonly serverPrincipal?: (() => string | undefined) | undefined;
   // Exact secret literals used by evidence persistence in addition to gateway redaction patterns.
@@ -6219,7 +6221,7 @@ export function codingSidecarGatewayEvidenceRecorder(
 
 type IntegrationUiHandlerDeps = ReturnType<typeof autonomousDeliveryFields> &
   ReturnType<typeof atlassianConnectorCredentialFields> &
-  Pick<UiHandlerDeps, "codingContextJiraPort"> &
+  Pick<UiHandlerDeps, "codingContextJiraPort" | "githubConnections"> &
   Pick<
     UiHandlerDeps,
     | "redactionSecrets"
@@ -6243,6 +6245,13 @@ function buildIntegrationUiHandlerDeps(
   return {
     ...autonomousDeliveryFields(args.options),
     ...atlassian,
+    githubConnections: createGitHubConnectionRuntime({
+      configPath: args.runtimeConfig.storagePath,
+      env: args.options.env,
+      egress: () => args.runtimeConfig.current()?.egress ?? args.egress,
+      securityLogSink: args.options.activityLog ?? processServerLogSink(),
+      activityLog: args.options.activityLog ?? processServerLogSink(),
+    }),
     ...(atlassian.atlassianConnectorCredentials === undefined
       ? {}
       : {

@@ -1047,6 +1047,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "github-connection-custody",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: [],
+      end: ["github.connection.activity"],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["github.connection.activity"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["github.connection.activity"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["github.connection.activity"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "atlassian-credential-custody",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

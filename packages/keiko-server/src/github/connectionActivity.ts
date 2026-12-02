@@ -1,0 +1,98 @@
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import type { GitHubConnectionFailureReason } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+
+type GitHubConnectionAction = "list" | "create" | "verify" | "update" | "delete" | "cleanup";
+type Outcome = "completed" | "refused";
+type Failure =
+  | GitHubConnectionFailureReason
+  | "changed"
+  | "credential-limit"
+  | "storage-busy"
+  | "authorization-changed"
+  | "storage-unavailable";
+
+const GITHUB_CONNECTION_ACTIVITY = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "github.connection.activity",
+  category: "setup",
+  owner: "keiko-server",
+  emitter: "github.connectionActivity.recordGitHubConnectionActivity",
+  fields: {
+    action: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["list", "create", "verify", "update", "delete", "cleanup"],
+    },
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["completed", "refused"],
+    },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "access-forbidden",
+        "credential-reflected",
+        "invalid-or-expired-token",
+        "missing-permission",
+        "not-github-api",
+        "primary-rate-limit",
+        "redirect-refused",
+        "repository-unavailable",
+        "secondary-rate-limit",
+        "sso-authorization-required",
+        "target-refused",
+        "tls-untrusted",
+        "unreachable",
+        "unsupported-enterprise-server",
+        "changed",
+        "credential-limit",
+        "storage-busy",
+        "authorization-changed",
+        "storage-unavailable",
+      ],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "end",
+  diagnosticWhen: [{ field: "outcome", values: ["refused"] }],
+  analyzerProjection: "timeline",
+  failureClasses: ["github-connection-custody"],
+  proofIds: ["github.connection.activity.body-free"],
+  releaseImpact: "minor",
+});
+
+export function recordGitHubConnectionActivity(
+  log: ServerLogSink,
+  correlationId: string,
+  action: GitHubConnectionAction,
+  outcome: Outcome,
+  reason?: Failure,
+): void {
+  const closedReason: (typeof GITHUB_CONNECTION_ACTIVITY.fields.reason.values)[number] | undefined =
+    reason;
+  log.write(
+    activityLogEvent(
+      GITHUB_CONNECTION_ACTIVITY,
+      { correlationId, level: outcome === "completed" ? "info" : "warn" },
+      {
+        action,
+        outcome,
+        completeness: "complete",
+        loss: "none",
+        ...(closedReason === undefined ? {} : { reason: closedReason }),
+      },
+    ),
+  );
+}

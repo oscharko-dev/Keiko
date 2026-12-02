@@ -1786,5 +1786,137 @@
   "settings.mcp.importEntry": {
     "en": "Server {entry} · {problem}",
     "de": "Server {entry} · {problem}"
+  },
+  "settings.tabs.connections": {
+    "en": "Connections",
+    "de": "Verbindungen"
+  },
+  "settings.github.save": {
+    "en": "Verify and save",
+    "de": "Prüfen und speichern"
+  },
+  "settings.github.check": {
+    "en": "Verify connection",
+    "de": "Verbindung prüfen"
+  },
+  "settings.github.edit": {
+    "en": "Edit connection",
+    "de": "Verbindung bearbeiten"
+  },
+  "settings.github.remove": {
+    "en": "Remove connection",
+    "de": "Verbindung entfernen"
+  },
+  "settings.github.cancel": {
+    "en": "Cancel",
+    "de": "Abbrechen"
+  },
+  "settings.github.verified": {
+    "en": "GitHub connection verified.",
+    "de": "GitHub-Verbindung bestätigt."
+  },
+  "settings.github.removed": {
+    "en": "GitHub connection removed.",
+    "de": "GitHub-Verbindung entfernt."
+  },
+  "settings.github.deployment.github-com": {
+    "en": "GitHub.com",
+    "de": "GitHub.com"
+  },
+  "settings.github.deployment.enterprise-cloud": {
+    "en": "GitHub Enterprise Cloud with data residency",
+    "de": "GitHub Enterprise Cloud mit Datenresidenz"
+  },
+  "settings.github.deployment.enterprise-server": {
+    "en": "GitHub Enterprise Server",
+    "de": "GitHub Enterprise Server"
+  },
+  "settings.github.serverVersion": {
+    "en": "Server version {version}",
+    "de": "Serverversion {version}"
+  },
+  "settings.github.expiration": {
+    "en": "Token expires on {time}",
+    "de": "Token läuft am {time} ab"
+  },
+  "settings.github.permissions.unknown": {
+    "en": "Repository permissions are not yet verified.",
+    "de": "Repository-Berechtigungen sind noch nicht bestätigt."
+  },
+  "settings.github.permissions.classic": {
+    "en": "Observed classic token scopes: {scopes}",
+    "de": "Ermittelte Berechtigungsbereiche des klassischen Tokens: {scopes}"
+  },
+  "settings.github.permissions.named": {
+    "en": "Required permissions: {permissions}.",
+    "de": "Erforderliche Berechtigungen: {permissions}."
+  },
+  "settings.github.retrySeconds": {
+    "en": "Retry in {seconds} seconds.",
+    "de": "Versuche es in {seconds} Sekunden erneut."
+  },
+  "settings.github.resetAt": {
+    "en": "The limit resets at {time}.",
+    "de": "Das Limit wird um {time} zurückgesetzt."
+  },
+  "settings.github.failure.storage": {
+    "en": "GitHub connection settings could not be loaded or saved. Reopen Settings and try again.",
+    "de": "Die GitHub-Einstellungen konnten nicht geladen oder gespeichert werden. Öffne die Einstellungen erneut."
+  },
+  "settings.github.failure.access-forbidden": {
+    "en": "GitHub refused access. Check the token and the organization's access policy.",
+    "de": "GitHub hat den Zugriff verweigert. Prüfe das Token und die Zugriffsrichtlinie der Organisation."
+  },
+  "settings.github.failure.credential-reflected": {
+    "en": "The server returned the credential in its response. Verify that the URL is your intended GitHub server.",
+    "de": "Der Server hat das Token in seiner Antwort zurückgegeben. Prüfe die Adresse des GitHub-Servers."
+  },
+  "settings.github.failure.invalid-or-expired-token": {
+    "en": "The personal access token is invalid or has expired. Enter a valid token.",
+    "de": "Das persönliche Zugriffstoken ist ungültig oder abgelaufen. Gib ein gültiges Token ein."
+  },
+  "settings.github.failure.missing-permission": {
+    "en": "The token lacks a permission required for this request. Update its GitHub permissions.",
+    "de": "Dem Token fehlt eine Berechtigung für diese Anfrage. Passe seine Berechtigungen in GitHub an."
+  },
+  "settings.github.failure.not-github-api": {
+    "en": "The address did not return a GitHub API response. Enter the GitHub web address.",
+    "de": "Unter dieser Adresse antwortet keine GitHub-API. Gib die Webadresse von GitHub ein."
+  },
+  "settings.github.failure.primary-rate-limit": {
+    "en": "GitHub's request quota is exhausted. Wait for it to reset.",
+    "de": "Das GitHub-Anfragekontingent ist ausgeschöpft. Warte, bis es zurückgesetzt wird."
+  },
+  "settings.github.failure.redirect-refused": {
+    "en": "GitHub returned a redirect. Enter the final GitHub web address directly.",
+    "de": "GitHub hat eine Weiterleitung zurückgegeben. Gib die endgültige GitHub-Webadresse direkt ein."
+  },
+  "settings.github.failure.repository-unavailable": {
+    "en": "The token cannot see this repository. Check repository selection, organization approval and access.",
+    "de": "Das Token kann dieses Repository nicht lesen. Prüfe die Repository-Auswahl, die Freigabe der Organisation und den Zugriff."
+  },
+  "settings.github.failure.secondary-rate-limit": {
+    "en": "GitHub has temporarily limited the request rate. Wait before retrying.",
+    "de": "GitHub drosselt die Anfragerate vorübergehend. Warte vor dem nächsten Versuch."
+  },
+  "settings.github.failure.sso-authorization-required": {
+    "en": "Authorize the token for the organization’s single sign-on in GitHub and try again.",
+    "de": "Autorisiere das Token in GitHub für die Einzelanmeldung der Organisation und versuche es erneut."
+  },
+  "settings.github.failure.target-refused": {
+    "en": "The address is outside the allowed GitHub connection targets. Check the HTTPS address.",
+    "de": "Die Adresse ist als GitHub-Verbindungsziel unzulässig. Prüfe die HTTPS-Adresse."
+  },
+  "settings.github.failure.tls-untrusted": {
+    "en": "Keiko could not verify the TLS certificate. Check the hostname and configured CA trust.",
+    "de": "Keiko konnte das TLS-Zertifikat nicht bestätigen. Prüfe den Hostnamen und die hinterlegte Zertifizierungsstelle."
+  },
+  "settings.github.failure.unreachable": {
+    "en": "GitHub could not be reached. Check the network connection and address.",
+    "de": "GitHub war nicht erreichbar. Prüfe die Netzwerkverbindung und die Adresse."
+  },
+  "settings.github.failure.unsupported-enterprise-server": {
+    "en": "This GitHub Enterprise Server release is unsupported. Use a supported release.",
+    "de": "Diese Version von GitHub Enterprise Server wird nicht unterstützt. Verwende eine unterstützte Version."
   }
 }

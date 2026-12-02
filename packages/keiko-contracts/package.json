@@ -7,6 +7,10 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
+    "./runtime/github-connectors": {
+      "types": "./dist/github-connectors.d.ts",
+      "import": "./dist/github-connectors.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

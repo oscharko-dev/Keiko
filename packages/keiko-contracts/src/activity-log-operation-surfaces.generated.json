@@ -473,6 +473,7 @@
   "git.status.bounded": "editor-delivery",
   "git.verified-commit": "editor-delivery",
   "git.verified-commit.authority": "tools-workflows",
+  "github.connection.activity": "bff",
   "harness.context.compacted": "tools-workflows",
   "http.gateway.egress.planned": "model-gateway",
   "http.gateway.fetch.completed": "model-gateway",

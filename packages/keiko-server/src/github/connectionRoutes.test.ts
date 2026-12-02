@@ -1,0 +1,226 @@
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import type { GitHubConnectionView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { NO_LOCAL_VAULT_KEYCHAIN } from "@oscharko-dev/keiko-security/secret-vault";
+import {
+  expectActivityLogProof,
+  persistedActivityLogLines,
+  readPersistedActivityLog,
+} from "../../../../tests/support/activity-log-proof.js";
+import {
+  createFakeSessionPairingPort,
+  fakePairingRequestBody,
+} from "../coding-app-session/_support.js";
+import { createCodingAppSessionChannel } from "../coding-app-session/sessionChannel.js";
+import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
+import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js";
+import { createFileServerLogSink } from "../observability/index.js";
+import type { RouteContext, RouteResult } from "../routes.js";
+import { githubConnectionRoutes } from "./connectionRoutes.js";
+import { createGitHubConnectionRuntime, type GitHubConnectionRuntime } from "./wiring.js";
+
+const BASE = "/api/github-connectors/connections";
+const URL = "https://github.com";
+const TOKEN = "synthetic-github-connection-route-secret";
+const REPLACEMENT = "synthetic-github-replacement-route-secret";
+const CORRELATION = "github-settings-route-proof";
+const cleanups: (() => void)[] = [];
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
+
+interface RouteFixture {
+  readonly stateDir: string;
+  readonly cookie: string;
+  readonly channel: ReturnType<typeof createCodingAppSessionChannel>;
+  readonly runtime: GitHubConnectionRuntime;
+  readonly restart: () => GitHubConnectionRuntime;
+  readonly fetchImpl: Mock<typeof fetch>;
+  readonly sink: ReturnType<typeof createFileServerLogSink>;
+}
+
+function fixture(): RouteFixture {
+  const stateDir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-github-connections-"));
+  const sink = createFileServerLogSink(stateDir, { level: "debug" });
+  cleanups.push(() => {
+    sink.close?.();
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+  const channel = createCodingAppSessionChannel({
+    registry: createSessionRegistry(),
+    pairingPort: createFakeSessionPairingPort(),
+  });
+  const paired = channel.pair(fakePairingRequestBody());
+  if (!paired.paired) throw new Error("Could not pair fixture app session.");
+  const fetchImpl = vi.fn<typeof fetch>(() =>
+    Promise.resolve(Response.json({ id: 101, login: "synthetic-account" })),
+  );
+  const restart = (): GitHubConnectionRuntime =>
+    createGitHubConnectionRuntime({
+      configPath: join(stateDir, "keiko.config.json"),
+      env: {},
+      keychainAccess: NO_LOCAL_VAULT_KEYCHAIN,
+      activityLog: sink,
+      egress: () => undefined,
+      fetchImpl,
+    });
+  const runtime = restart();
+  return {
+    stateDir,
+    cookie: `${APP_SESSION_COOKIE_NAME}=${paired.cookieToken}`,
+    channel,
+    runtime,
+    restart,
+    fetchImpl,
+    sink,
+  };
+}
+
+function invoke(
+  f: RouteFixture,
+  method: string,
+  suffix = "",
+  body: unknown = {},
+  identity?: GitHubConnectionView,
+  runtime = f.runtime,
+  cookie = f.cookie,
+): Promise<RouteResult> {
+  const pattern = `${BASE}${suffix}`;
+  const route = githubConnectionRoutes.find(
+    (entry) => entry.method === method && entry.pattern === pattern,
+  );
+  if (route === undefined) throw new Error("Expected GitHub Settings route.");
+  const req = new IncomingMessage(new Socket());
+  req.complete = true;
+  req.headers.cookie = cookie;
+  req.headers["content-type"] = "application/json";
+  req.push(Buffer.from(JSON.stringify(body)));
+  req.push(null);
+  const ctx: RouteContext = {
+    req,
+    res: new ServerResponse(req),
+    params: identity === undefined ? {} : { id: encodeURIComponent(identity.id) },
+    url: new globalThis.URL(pattern, "http://127.0.0.1"),
+    correlationId: CORRELATION,
+  };
+  return Promise.resolve(
+    route.handler(ctx, { codingAppSessionChannel: f.channel, githubConnections: runtime }),
+  );
+}
+
+function readConnection(runtime: GitHubConnectionRuntime): GitHubConnectionView {
+  const [stored] = runtime.custody.list();
+  if (stored === undefined) throw new Error("Expected a saved GitHub connection.");
+  return stored;
+}
+
+function request(
+  runtime: GitHubConnectionRuntime,
+  identity: GitHubConnectionView,
+): ReturnType<GitHubConnectionRuntime["request"]> {
+  return runtime.request(
+    identity,
+    {
+      kind: "rest",
+      path: "/repos/synthetic/resource/pulls/5",
+      query: new URLSearchParams(),
+      accept: "json",
+    },
+    { correlationId: CORRELATION, signal: new AbortController().signal, current: () => true },
+  );
+}
+
+describe("GitHub Settings connection custody on the BFF routes", () => {
+  it("verifies before committing, exposes only public metadata and restores the credential after restart", async () => {
+    const f = fixture();
+    await expect(invoke(f, "POST", "", { baseUrl: URL, token: TOKEN })).resolves.toMatchObject({
+      status: 200,
+      headers: { "cache-control": "no-store" },
+      body: { status: "saved" },
+    });
+    const connection = readConnection(f.runtime);
+    const restarted = f.restart();
+    const listed = await invoke(f, "GET", "", {}, undefined, restarted);
+    expect(listed.body).toEqual({ connections: [connection] });
+    expect(connection).toMatchObject({
+      baseUrl: URL,
+      accountLogin: "synthetic-account",
+      permissions: { state: "not-yet-verified" },
+    });
+    const disk = join(f.stateDir, "credentials", "github-connector-credentials.vault");
+    expect(readFileSync(disk, "utf8")).not.toContain(TOKEN);
+    expect(statSync(disk).mode & 0o077).toBe(0);
+    expect(JSON.stringify(listed.body)).not.toContain(TOKEN);
+    expect(JSON.stringify(listed.body)).not.toContain("secretRef");
+    await expect(request(restarted, connection)).resolves.toMatchObject({ kind: "response" });
+    const [verify, read] = f.fetchImpl.mock.calls;
+    expect(verify?.[0]).toBe("https://api.github.com/user");
+    expect(read?.[0]).toBe("https://api.github.com/repos/synthetic/resource/pulls/5");
+    expect(new Headers(read?.[1]?.headers).get("authorization")).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it("revokes the old persisted generation on replacement and removal", async () => {
+    const f = fixture();
+    await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
+    const original = readConnection(f.runtime);
+    const payload = { baseUrl: URL, token: REPLACEMENT, generation: original.generation };
+    await expect(invoke(f, "PATCH", "/:id", payload, original)).resolves.toMatchObject({
+      body: { status: "saved" },
+    });
+    const replacement = readConnection(f.restart());
+    expect(replacement).toMatchObject({ id: original.id, generation: original.generation + 1 });
+    await expect(request(f.runtime, original)).resolves.toEqual({
+      kind: "transport-failure",
+      reason: "target-refused",
+    });
+    await expect(
+      invoke(f, "DELETE", "/:id", { generation: replacement.generation }, replacement),
+    ).resolves.toMatchObject({ body: { ok: true } });
+    expect(f.restart().custody.list()).toEqual([]);
+    await expect(request(f.runtime, replacement)).resolves.toMatchObject({
+      kind: "transport-failure",
+    });
+    expect(f.fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses an unpaired request and persists only classified GitHub refusal facts", async () => {
+    const f = fixture();
+    await expect(
+      invoke(f, "POST", "", { baseUrl: URL, token: TOKEN }, undefined, f.runtime, ""),
+    ).resolves.toMatchObject({ status: 403 });
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+    f.fetchImpl.mockResolvedValueOnce(
+      Response.json(
+        { message: TOKEN },
+        { status: 403, headers: { "x-accepted-github-permissions": "pull_requests=read" } },
+      ),
+    );
+    const refused = await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
+    expect(refused.body).toEqual({
+      status: "failed",
+      reason: "credential-reflected",
+    });
+    expect(f.runtime.custody.list()).toEqual([]);
+    f.sink.flush?.();
+    const lines = persistedActivityLogLines(
+      readPersistedActivityLog(f.stateDir),
+      "github.connection.activity",
+    );
+    expect(lines).toHaveLength(1);
+    for (const line of lines) {
+      expect(expectActivityLogProof("github.connection.activity.body-free", line)).toMatchObject({
+        action: "create",
+        outcome: "refused",
+        reason: "credential-reflected",
+        correlationId: CORRELATION,
+      });
+      expect(line).not.toContain(TOKEN);
+      expect(line).not.toContain(URL);
+    }
+  });
+});

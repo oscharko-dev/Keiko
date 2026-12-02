@@ -1,13 +1,13 @@
 import {
   GITHUB_REST_API_VERSION,
   githubConnectionEndpoints,
-  isSafeAtlassianApiToken,
+  isSafeConnectorToken,
   verifyGitHubConnection,
-  type GitHubConnectionEndpoints,
   type GitHubConnectionFailure,
   type GitHubConnectionProbe,
-  type GitHubConnectionVerification,
   type GitHubProbeResult,
+  type GitHubTargetAdmission,
+  type GitHubVerifiedCandidate,
 } from "@oscharko-dev/keiko-connectors";
 import {
   GITHUB_REVIEW_THREADS_QUERY,
@@ -56,12 +56,10 @@ export interface GitHubGatewayHttpOptions {
 
 interface GitHubGatewayVerificationOptions extends GitHubGatewayHttpOptions {
   readonly baseUrl: string;
+  readonly expectedAddressClass?: GitHubTargetAdmission["addressClass"] | undefined;
 }
 
-export interface GitHubTargetAdmission {
-  readonly endpoints: GitHubConnectionEndpoints;
-  readonly addressClass: "public" | "private";
-}
+export type { GitHubTargetAdmission } from "@oscharko-dev/keiko-connectors";
 
 interface GitHubWireRequest {
   readonly url: string;
@@ -71,12 +69,6 @@ interface GitHubWireRequest {
   readonly maxResponseBytes: number;
   readonly body?: string;
 }
-
-type GitHubGatewayVerification =
-  | GitHubConnectionFailure
-  | (Extract<GitHubConnectionVerification, { status: "verified" }> & {
-      readonly target: GitHubTargetAdmission;
-    });
 
 class InvalidGitHubToken extends Error {}
 
@@ -93,6 +85,7 @@ function preferredHeaders(request: GitHubWireRequest): Headers {
   const headers = new Headers({
     Accept:
       request.accept === "diff" ? "application/vnd.github.diff" : "application/vnd.github+json",
+    "User-Agent": "Keiko-GitHub-Connector",
     "X-GitHub-Api-Version": GITHUB_REST_API_VERSION,
   });
   if (request.body !== undefined) headers.set("Content-Type", "application/json");
@@ -139,7 +132,7 @@ async function dispatch(
       const headers = preferredHeaders(request);
       if (request.sendCredential) {
         token = options.resolveToken();
-        if (!isSafeAtlassianApiToken(token)) throw new InvalidGitHubToken();
+        if (!isSafeConnectorToken(token)) throw new InvalidGitHubToken();
         headers.set("Authorization", `Bearer ${token}`);
       }
       return headers;
@@ -339,7 +332,7 @@ function gatewayFailure(error: unknown): GitHubConnectionFailure {
 /** Verify one operator-provided connection. Its address class remains fixed across both probes. */
 export async function verifyGatewayGitHubConnection(
   options: GitHubGatewayVerificationOptions,
-): Promise<GitHubGatewayVerification> {
+): Promise<GitHubVerifiedCandidate> {
   const endpoints = githubConnectionEndpoints(options.baseUrl);
   if (endpoints === undefined) return { status: "failed", reason: "target-refused" };
   const timeout = AbortSignal.timeout(30_000);
@@ -350,7 +343,10 @@ export async function verifyGatewayGitHubConnection(
       endpoints.deployment === "enterprise-server"
         ? await resolveConnectorAddressClass(endpoints.restUrl, signal)
         : "public";
-    if (addressClass !== "public" && addressClass !== "private")
+    if (
+      (addressClass !== "public" && addressClass !== "private") ||
+      (options.expectedAddressClass !== undefined && options.expectedAddressClass !== addressClass)
+    )
       return { status: "failed", reason: "target-refused" };
     const target = { endpoints, addressClass };
     const verification = await verifyGitHubConnection(

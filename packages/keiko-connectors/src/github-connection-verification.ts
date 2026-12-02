@@ -1,4 +1,13 @@
+import {
+  GITHUB_REPOSITORY_PERMISSIONS,
+  type GitHubConnectionFailure,
+  type GitHubConnectionFailureReason,
+  type GitHubPermissionObservation,
+  type GitHubRepositoryPermission,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { GitHubConnectionEndpoints } from "./github-connection-url.js";
+
+export type { GitHubConnectionFailure } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 
 export const GITHUB_REST_API_VERSION = "2022-11-28";
 export const GITHUB_ENTERPRISE_SERVER_RELEASES: readonly string[] = [
@@ -8,14 +17,6 @@ export const GITHUB_ENTERPRISE_SERVER_RELEASES: readonly string[] = [
   "3.23",
 ];
 
-const REPOSITORY_PERMISSIONS = [
-  "checks",
-  "contents",
-  "metadata",
-  "pull_requests",
-  "statuses",
-] as const;
-type RepositoryPermission = (typeof REPOSITORY_PERMISSIONS)[number];
 const CLASSIC_SCOPES = new Set([
   "admin:org",
   "admin:org_hook",
@@ -53,32 +54,10 @@ const CLASSIC_SCOPES = new Set([
   "write:ssh_signing_key",
 ]);
 
-type PlainFailureReason =
-  | "access-forbidden"
-  | "credential-reflected"
-  | "invalid-or-expired-token"
-  | "not-github-api"
-  | "redirect-refused"
-  | "repository-unavailable"
-  | "sso-authorization-required"
-  | "target-refused"
-  | "tls-untrusted"
-  | "unreachable"
-  | "unsupported-enterprise-server";
-
-export type GitHubConnectionFailure =
-  | { readonly status: "failed"; readonly reason: PlainFailureReason }
-  | {
-      readonly status: "failed";
-      readonly reason: "missing-permission";
-      readonly permissions: readonly RepositoryPermission[];
-    }
-  | { readonly status: "failed"; readonly reason: "primary-rate-limit"; readonly resetAt?: number }
-  | {
-      readonly status: "failed";
-      readonly reason: "secondary-rate-limit";
-      readonly retryAfterSeconds?: number;
-    };
+type PlainFailureReason = Exclude<
+  GitHubConnectionFailureReason,
+  "missing-permission" | "primary-rate-limit" | "secondary-rate-limit"
+>;
 
 export interface GitHubProbeResponse {
   readonly kind: "response";
@@ -96,10 +75,6 @@ interface GitHubAccount {
   readonly id: number;
   readonly login: string;
 }
-
-type GitHubPermissionObservation =
-  | { readonly state: "not-yet-verified" }
-  | { readonly state: "classic-scopes-observed"; readonly scopes: readonly string[] };
 
 export type GitHubConnectionVerification =
   | GitHubConnectionFailure
@@ -126,9 +101,9 @@ function integerHeader(value: string | null): number | undefined {
   return Number(value);
 }
 
-function acceptedPermissions(header: string): readonly RepositoryPermission[] {
+function acceptedPermissions(header: string): readonly GitHubRepositoryPermission[] {
   const pairs = new Set(header.split(/[,;]/u).map((entry) => entry.trim()));
-  return REPOSITORY_PERMISSIONS.filter(
+  return GITHUB_REPOSITORY_PERMISSIONS.filter(
     (permission) => pairs.has(`${permission}=read`) || pairs.has(`${permission}=write`),
   );
 }

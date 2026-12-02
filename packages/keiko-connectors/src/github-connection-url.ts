@@ -1,6 +1,5 @@
 import { canonicalAtlassianConnectorBaseUrl } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
-
-type GitHubDeployment = "github-com" | "enterprise-cloud" | "enterprise-server";
+import type { GitHubDeployment } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 
 export interface GitHubConnectionEndpoints {
   readonly webUrl: string;
