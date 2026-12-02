@@ -364,7 +364,7 @@ export async function handleCreateAtlassianConnectorCredential(
   if (isRouteResult(guard)) return guard;
   return runHandler(guard, ctx, async () => {
     const body = await readJsonObject(ctx.req);
-    const metadata = guard.custody.create(body, jiraChatActorDigest(deps));
+    const metadata = guard.custody.create(body, jiraChatActorDigest(deps), ctx.correlationId);
     recordCredentialCreated(guard, metadata, ctx.correlationId ?? UNKNOWN_CORRELATION_ID);
     return { status: 200, body: publicAtlassianCredential(metadata) };
   });

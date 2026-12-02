@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import {
   CODING_GITHUB_POD_FIXTURE_CREDENTIAL,
@@ -111,7 +111,9 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
     await expect(
       invoke(relay, RUN, "tools/call", { ...read, name: "github.submit-review" }),
     ).resolves.toMatchObject({ isError: true });
-    f.pods.remove(f.view.id, f.view.revision, f.context);
+    const detachChats = vi.fn<() => void>();
+    f.pods.remove(f.view.id, f.view.revision, f.context, detachChats);
+    expect(detachChats).toHaveBeenCalledOnce();
     await expect(invoke(relay, RUN, "tools/call", read)).rejects.toMatchObject({
       reason: "not-admitted",
     });

@@ -9,12 +9,14 @@ import {
 type GitHubConnectionAction = "list" | "create" | "verify" | "update" | "delete" | "cleanup";
 type Outcome = "completed" | "refused";
 type Failure =
-  | GitHubConnectionFailureReason
+  | Exclude<GitHubConnectionFailureReason, "repository-unavailable">
   | "changed"
   | "credential-limit"
   | "storage-busy"
   | "authorization-changed"
-  | "storage-unavailable";
+  | "storage-unavailable"
+  | "request-cancelled"
+  | "internal";
 
 const GITHUB_CONNECTION_ACTIVITY = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -50,7 +52,6 @@ const GITHUB_CONNECTION_ACTIVITY = defineActivityLogOperation({
         "not-github-api",
         "primary-rate-limit",
         "redirect-refused",
-        "repository-unavailable",
         "secondary-rate-limit",
         "sso-authorization-required",
         "target-refused",
@@ -62,6 +63,8 @@ const GITHUB_CONNECTION_ACTIVITY = defineActivityLogOperation({
         "storage-busy",
         "authorization-changed",
         "storage-unavailable",
+        "request-cancelled",
+        "internal",
       ],
     },
   },

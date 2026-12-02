@@ -4,8 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "jest-axe";
 import {
   GITHUB_CONNECTION_FAILURE_REASONS,
-  type GitHubConnectionFailure,
-  type GitHubConnectionFailureReason,
+  type GitHubConnectionVerificationFailure,
   type GitHubConnectionView,
   type GitHubPodView,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -53,7 +52,9 @@ const LABELS = {
   de: { url: "Basis-URL", token: "API-Token" },
 } as const;
 
-function failure(reason: GitHubConnectionFailureReason): GitHubConnectionFailure {
+function failure(
+  reason: GitHubConnectionVerificationFailure["reason"],
+): GitHubConnectionVerificationFailure {
   if (reason === "missing-permission")
     return { status: "failed", reason, permissions: ["pull_requests"] };
   if (reason === "secondary-rate-limit") return { status: "failed", reason, retryAfterSeconds: 30 };
@@ -161,34 +162,33 @@ describe("GitHub connections in Settings", () => {
   });
 
   describe.each(["en", "de"] as const)("in %s", (locale) => {
-    it.each(GITHUB_CONNECTION_FAILURE_REASONS)(
-      "clears the token and localizes %s",
-      async (reason) => {
-        vi.mocked(saveGitHubConnection).mockResolvedValue(failure(reason));
-        const { container } = await renderLocale(locale);
-        await screen.findByRole("heading", { name: ACCOUNT.accountLogin });
-        const input = screen.getByLabelText(LABELS[locale].token);
-        fireEvent.change(screen.getByLabelText(LABELS[locale].url), {
-          target: { value: ACCOUNT.baseUrl },
-        });
-        fireEvent.change(input, { target: { value: TOKEN } });
-        fireEvent.click(
-          screen.getByRole("button", { name: messages["settings.github.save"][locale] }),
-        );
-        const alert = await screen.findByRole("alert");
-        expect(alert).toHaveTextContent(messages[`settings.github.failure.${reason}`][locale]);
-        expect(input).toHaveValue("");
-        expect(container).not.toHaveTextContent(TOKEN);
-        expect(container).not.toHaveTextContent("secretRef");
-        if (reason === "missing-permission") expect(alert).toHaveTextContent("pull_requests");
-        if (reason === "secondary-rate-limit") expect(alert).toHaveTextContent("30");
-        expect(saveGitHubConnection).toHaveBeenCalledExactlyOnceWith(
-          ACCOUNT.baseUrl,
-          TOKEN,
-          undefined,
-        );
-      },
-    );
+    it.each(
+      GITHUB_CONNECTION_FAILURE_REASONS.filter((reason) => reason !== "repository-unavailable"),
+    )("clears the token and localizes %s", async (reason) => {
+      vi.mocked(saveGitHubConnection).mockResolvedValue(failure(reason));
+      const { container } = await renderLocale(locale);
+      await screen.findByRole("heading", { name: ACCOUNT.accountLogin });
+      const input = screen.getByLabelText(LABELS[locale].token);
+      fireEvent.change(screen.getByLabelText(LABELS[locale].url), {
+        target: { value: ACCOUNT.baseUrl },
+      });
+      fireEvent.change(input, { target: { value: TOKEN } });
+      fireEvent.click(
+        screen.getByRole("button", { name: messages["settings.github.save"][locale] }),
+      );
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(messages[`settings.github.failure.${reason}`][locale]);
+      expect(input).toHaveValue("");
+      expect(container).not.toHaveTextContent(TOKEN);
+      expect(container).not.toHaveTextContent("secretRef");
+      if (reason === "missing-permission") expect(alert).toHaveTextContent("pull_requests");
+      if (reason === "secondary-rate-limit") expect(alert).toHaveTextContent("30");
+      expect(saveGitHubConnection).toHaveBeenCalledExactlyOnceWith(
+        ACCOUNT.baseUrl,
+        TOKEN,
+        undefined,
+      );
+    });
 
     it("names row actions, unknown permissions, a scope-free classic token and a reported expiry", async () => {
       const expiry = "2034-05-04T12:00:00Z";

@@ -54,7 +54,11 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   readonly activity: GitHubReadActivity;
 }
 
-export type GitHubReadFailure = GitHubReadRefusal | "aborted" | "transport";
+export type GitHubReadFailure = GitHubReadRefusal | "aborted" | "internal" | "transport";
+
+type GitHubRequestEffect = (
+  send: () => Promise<GitHubHttpReadResult>,
+) => Promise<GitHubHttpReadResult>;
 
 interface GitHubReadFacts {
   readonly hiddenContentCount: number;
@@ -172,7 +176,7 @@ function operationResult(
   response: GitHubHttpReadResult,
   options: Parameters<typeof projectGitHubOperation>[2],
 ): ManagedMcpToolResult {
-  if (response.kind === "stale-connection") return refusal("connector-scope-missing");
+  if (response.kind === "stale-connection") return refusal("connection-changed");
   const failure = observedRemoteFailure(operation.tool, response);
   if (failure !== undefined) return failure;
   return response.kind === "response"
@@ -194,6 +198,7 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   operation: GitHubReadOperation,
   input: CatalogJsonObject,
   context: Context,
+  requestEffect: GitHubRequestEffect,
 ): Promise<ManagedMcpToolResult> {
   const verified = argumentsFor(input, operation);
   if (verified === undefined) return refusal("invalid-arguments");
@@ -205,8 +210,8 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   const request = githubOperationRequest(operation, repository, args);
   if (request === undefined) return refusal("invalid-arguments");
   context.signal.throwIfAborted();
-  if (!context.beforeEffect()) return refusal("connector-scope-missing");
-  const response = await options.request(binding, request, context);
+  if (!context.beforeEffect()) return refusal("authorization-changed");
+  const response = await requestEffect(() => options.request(binding, request, context));
   return operationResult(operation, response, {
     repository,
     accountId: binding.accountId,
@@ -223,7 +228,7 @@ function observeResult(result: ManagedMcpToolResult): GitHubReadObservation {
     trimmed: truncated === true,
   };
   return result.isError === true
-    ? { ...facts, outcome: "refused", reason: isGitHubReadRefusal(reason) ? reason : "transport" }
+    ? { ...facts, outcome: "refused", reason: isGitHubReadRefusal(reason) ? reason : "internal" }
     : { ...facts, outcome: "completed" };
 }
 
@@ -231,11 +236,20 @@ export async function observeRead<Result extends ManagedMcpToolResult>(
   activity: GitHubReadActivity,
   operation: GitHubReadTool,
   context: ManagedMcpInvocationContext,
-  run: () => Promise<Result>,
+  run: (requestEffect: GitHubRequestEffect) => Promise<Result>,
 ): Promise<Result> {
   let observation: GitHubReadObservation | undefined;
+  let thrownReason: GitHubReadFailure = "internal";
+  const requestEffect: GitHubRequestEffect = async (send) => {
+    try {
+      return await send();
+    } catch (error) {
+      thrownReason = "transport";
+      throw error;
+    }
+  };
   try {
-    const result = await run();
+    const result = await run(requestEffect);
     observation = observeResult(result);
     return { ...result, data: { ...result.data, operation } };
   } finally {
@@ -244,7 +258,7 @@ export async function observeRead<Result extends ManagedMcpToolResult>(
       operation,
       observation ?? {
         outcome: "refused",
-        reason: context.signal.aborted ? "aborted" : "transport",
+        reason: context.signal.aborted ? "aborted" : thrownReason,
         hiddenContentCount: 0,
         trimmed: false,
       },
@@ -261,8 +275,8 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
       Object.freeze({
         ...operation.declaration,
         execute(args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> {
-          return observeRead(options.activity, operation.tool, context, () =>
-            execute(options, operation, args, context),
+          return observeRead(options.activity, operation.tool, context, (requestEffect) =>
+            execute(options, operation, args, context, requestEffect),
           );
         },
       }),

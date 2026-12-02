@@ -1,15 +1,94 @@
 import {
   activityLogEvent,
+  activityLogErrorKindOr,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type {
   AtlassianCredentialMetadata,
+  AtlassianCredentialCleanup,
   JiraHumanInputBinding,
 } from "@oscharko-dev/keiko-connectors";
 import type { AtlassianConnectionVerificationStatus } from "@oscharko-dev/keiko-contracts";
 import { contentFreeErrorClass, emitServerDiagnostic } from "../diagnostics-log.js";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { AtlassianConnectorCredentialDeps } from "./credentialRoutes.js";
+import { errorKindOf } from "@oscharko-dev/keiko-activity-log";
+import { defaultServerDiagnosticSink, serverDiagnosticFromError } from "../diagnostics-log.js";
+
+const ATLASSIAN_CREDENTIAL_CLEANUP_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "atlassian.credential.cleanup",
+  category: "setup",
+  owner: "keiko-server",
+  emitter: "atlassian.credentialActivity.recordJiraCredentialCleanup",
+  fields: {
+    phase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["rollback", "recovery"],
+    },
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["completed", "refused"],
+    },
+    recoveredCount: { type: "integer", dataClass: "count", required: false },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "end",
+  diagnosticWhen: [{ field: "outcome", values: ["refused"] }],
+  analyzerProjection: "timeline",
+  failureClasses: ["atlassian-credential-custody"],
+  proofIds: ["atlassian.credential.cleanup.body-free"],
+  releaseImpact: "patch",
+});
+
+export function recordJiraCredentialCleanup(
+  { activityLog }: Pick<AtlassianConnectorCredentialDeps, "activityLog">,
+  correlationId: string,
+  cleanup: AtlassianCredentialCleanup,
+): void {
+  const kind = cleanup.outcome === "refused" ? errorKindOf(cleanup.error) : undefined;
+  const errorKind =
+    kind === "EACCES" || kind === "EPERM" || kind === "EROFS"
+      ? "permission-denied"
+      : activityLogErrorKindOr(kind, "write-failed");
+  try {
+    activityLog?.write(
+      activityLogEvent(
+        ATLASSIAN_CREDENTIAL_CLEANUP_OPERATION,
+        {
+          correlationId,
+          level: cleanup.outcome === "refused" ? "warn" : "info",
+          ...(cleanup.outcome === "refused" ? { errorKind } : {}),
+        },
+        {
+          phase: cleanup.phase,
+          outcome: cleanup.outcome,
+          completeness: "complete",
+          loss: "none",
+          ...(cleanup.outcome === "completed" ? { recoveredCount: cleanup.recoveredCount } : {}),
+        },
+      ),
+    );
+  } catch (error) {
+    emitServerDiagnostic(
+      defaultServerDiagnosticSink,
+      serverDiagnosticFromError({
+        correlationId,
+        operation: "atlassian.credential.cleanup",
+        source: "atlassian.credential-activity.record-cleanup",
+        error,
+        redact: () => "server-operation-failed",
+      }),
+    );
+  }
+}
 
 const ATLASSIAN_CREDENTIAL_LISTED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",

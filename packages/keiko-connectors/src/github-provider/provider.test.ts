@@ -92,6 +92,16 @@ describe("GitHub managed provider", () => {
       },
     });
     expect(f.request).not.toHaveBeenCalled();
+    expect(f.activity.recordRead).toHaveBeenLastCalledWith(
+      context.correlationId,
+      "github.pull-request",
+      {
+        outcome: "refused",
+        reason: "repository-outside-scope",
+        hiddenContentCount: 0,
+        trimmed: false,
+      },
+    );
   });
 
   it.each(["url", "method", "headers", "query", "credential"])(
@@ -109,6 +119,16 @@ describe("GitHub managed provider", () => {
       });
       expect(f.binding).not.toHaveBeenCalled();
       expect(f.request).not.toHaveBeenCalled();
+      expect(f.activity.recordRead).toHaveBeenLastCalledWith(
+        context.correlationId,
+        "github.pull-request",
+        {
+          outcome: "refused",
+          reason: "invalid-arguments",
+          hiddenContentCount: 0,
+          trimmed: false,
+        },
+      );
     },
   );
 
@@ -417,14 +437,49 @@ describe("GitHub managed read refusals", () => {
 
   it("distinguishes stale scope from an unusable response", async () => {
     const f = fixture();
+    f.binding.mockReturnValueOnce(undefined);
+    await expect(f.detail.execute({ number: 42 }, context)).resolves.toMatchObject({
+      data: { outcome: "refused", reason: "connector-scope-missing" },
+    });
+    expect(f.activity.recordRead).toHaveBeenLastCalledWith(
+      context.correlationId,
+      "github.pull-request",
+      {
+        outcome: "refused",
+        reason: "connector-scope-missing",
+        hiddenContentCount: 0,
+        trimmed: false,
+      },
+    );
+    expect(f.request).not.toHaveBeenCalled();
     f.request.mockResolvedValueOnce({ kind: "stale-connection" });
     f.request.mockResolvedValueOnce(response(null));
     await expect(f.detail.execute({ number: 42 }, context)).resolves.toMatchObject({
-      data: { outcome: "refused", reason: "connector-scope-missing" },
+      data: { outcome: "refused", reason: "connection-changed" },
     });
     await expect(f.detail.execute({ number: 42 }, context)).resolves.toMatchObject({
       data: { outcome: "refused", reason: "github-response-unavailable" },
     });
+  });
+
+  it("records a local implementation failure with an internal reason", async () => {
+    const f = fixture();
+    const error = new Error("Synthetic local binding failure");
+    f.binding.mockImplementationOnce(() => {
+      throw error;
+    });
+    await expect(f.detail.execute({ number: 42 }, context)).rejects.toThrow(error);
+    expect(f.activity.recordRead).toHaveBeenCalledExactlyOnceWith(
+      context.correlationId,
+      "github.pull-request",
+      {
+        outcome: "refused",
+        reason: "internal",
+        hiddenContentCount: 0,
+        trimmed: false,
+      },
+    );
+    expect(f.request).not.toHaveBeenCalled();
   });
 
   it.each(["aborted", "transport"] as const)(
@@ -494,7 +549,14 @@ it("routes repository listing through a Settings-only managed declaration", asyn
   await expect(
     list.execute(args, { ...context, beforeEffect: () => false }),
   ).resolves.toMatchObject({
-    data: { status: "failed", reason: "target-refused" },
+    data: { status: "failed", reason: "authorization-changed" },
+  });
+  await expect(list.execute({ page: 0 }, context)).resolves.toMatchObject({
+    data: { status: "failed", reason: "invalid-arguments" },
   });
   expect(request).toHaveBeenCalledTimes(1);
+  request.mockResolvedValueOnce({ kind: "stale-connection" });
+  await expect(list.execute(args, context)).resolves.toMatchObject({
+    data: { status: "failed", reason: "connection-changed" },
+  });
 });

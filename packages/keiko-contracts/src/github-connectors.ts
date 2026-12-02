@@ -27,12 +27,15 @@ export const GITHUB_REPOSITORY_PERMISSIONS = [
 ] as const;
 export type GitHubRepositoryPermission = (typeof GITHUB_REPOSITORY_PERMISSIONS)[number];
 
-export type GitHubConnectionFailure =
+export type GitHubConnectionVerificationFailure =
   | {
       readonly status: "failed";
       readonly reason: Exclude<
         GitHubConnectionFailureReason,
-        "missing-permission" | "primary-rate-limit" | "secondary-rate-limit"
+        | "missing-permission"
+        | "primary-rate-limit"
+        | "secondary-rate-limit"
+        | "repository-unavailable"
       >;
     }
   | {
@@ -46,6 +49,10 @@ export type GitHubConnectionFailure =
       readonly reason: "secondary-rate-limit";
       readonly retryAfterSeconds?: number;
     };
+
+export type GitHubConnectionFailure =
+  | GitHubConnectionVerificationFailure
+  | { readonly status: "failed"; readonly reason: "repository-unavailable" };
 
 export type GitHubPermissionObservation =
   | { readonly state: "not-yet-verified" }
@@ -68,7 +75,8 @@ export interface GitHubConnectionListResponse {
 }
 
 export type GitHubConnectionSaveResponse =
-  GitHubConnectionFailure | { readonly status: "saved"; readonly connection: GitHubConnectionView };
+  | GitHubConnectionVerificationFailure
+  | { readonly status: "saved"; readonly connection: GitHubConnectionView };
 
 export function isGitHubPodId(value: unknown): value is string {
   return (
@@ -145,8 +153,15 @@ export interface GitHubPodAddRepositoryRequest {
   readonly repository: string;
 }
 
-export type GitHubRepositoryPageResponse =
+export type GitHubRepositoryPageRefusal =
+  "authorization-changed" | "connection-changed" | "invalid-arguments";
+
+export type GitHubRepositoryPageFailure =
   | GitHubConnectionFailure
+  | { readonly status: "failed"; readonly reason: GitHubRepositoryPageRefusal };
+
+export type GitHubRepositoryPageResponse =
+  | GitHubRepositoryPageFailure
   | {
       readonly status: "listed";
       readonly repositories: readonly GitHubRepositoryIdentity[];

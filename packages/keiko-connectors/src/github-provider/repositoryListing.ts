@@ -1,4 +1,4 @@
-import type { GitHubConnectionFailure } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type { GitHubRepositoryPageFailure } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
   ManagedMcpInvocationContext,
@@ -22,7 +22,7 @@ import { parseGitHubRepositoryIdentity, type GitHubRepository } from "./reposito
 import { githubOperationRequest, type GitHubOperationRequest } from "./requests.js";
 
 type RepositoryListData =
-  | (GitHubConnectionFailure & { readonly rule: string })
+  | (GitHubRepositoryPageFailure & { readonly rule: string })
   | {
       readonly status: "listed";
       readonly repositories: readonly (GitHubRepository & CatalogJsonObject)[];
@@ -41,7 +41,7 @@ interface RepositoryListOptions<Context extends ManagedMcpInvocationContext> {
   readonly activity: GitHubReadActivity;
 }
 
-function repositoryListFailure(failure: GitHubConnectionFailure): RepositoryListResult {
+function repositoryListFailure(failure: GitHubRepositoryPageFailure): RepositoryListResult {
   return { isError: true, data: { ...failure, rule: GITHUB_READ_REFUSAL_RULES[failure.reason] } };
 }
 
@@ -53,7 +53,7 @@ function upstreamField(value: unknown, key: string): unknown {
 
 function projectRepositoryList(response: GitHubHttpReadResult, page: number): RepositoryListResult {
   if (response.kind === "stale-connection")
-    return repositoryListFailure({ status: "failed", reason: "target-refused" });
+    return repositoryListFailure({ status: "failed", reason: "connection-changed" });
   const failure = githubResponseFailure(response);
   if (failure !== undefined) return repositoryListFailure(failure);
   if (
@@ -86,14 +86,16 @@ export function createGitHubRepositoryListTool<Context extends ManagedMcpInvocat
   return Object.freeze({
     ...operation.declaration,
     execute(input: CatalogJsonObject, context: Context): Promise<RepositoryListResult> {
-      return observeRead(options.activity, operation.tool, context, async () => {
+      return observeRead(options.activity, operation.tool, context, async (requestEffect) => {
         const args = argumentsFor(input, operation);
         const request =
           args === undefined ? undefined : githubOperationRequest(operation, undefined, args);
         context.signal.throwIfAborted();
-        if (request === undefined || !context.beforeEffect())
-          return repositoryListFailure({ status: "failed", reason: "target-refused" });
-        const response = await options.request(request, context);
+        if (request === undefined)
+          return repositoryListFailure({ status: "failed", reason: "invalid-arguments" });
+        if (!context.beforeEffect())
+          return repositoryListFailure({ status: "failed", reason: "authorization-changed" });
+        const response = await requestEffect(() => options.request(request, context));
         return projectRepositoryList(response, typeof args?.page === "number" ? args.page : 1);
       });
     },

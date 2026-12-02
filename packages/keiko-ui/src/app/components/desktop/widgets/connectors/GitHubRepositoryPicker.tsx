@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   MAX_GITHUB_POD_REPOSITORIES,
-  type GitHubConnectionFailure,
+  type GitHubRepositoryPageFailure,
   type GitHubConnectionIdentity,
   type GitHubRepositoryIdentity,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -21,7 +21,7 @@ interface RepositoryPage {
 interface RepositoryCatalog {
   readonly page: RepositoryPage;
   readonly loading: boolean;
-  readonly error: GitHubConnectionFailure | "request" | undefined;
+  readonly error: GitHubRepositoryPageFailure | "request" | undefined;
   readonly next: () => void;
   readonly retry: () => void;
 }

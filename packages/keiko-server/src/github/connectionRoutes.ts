@@ -1,20 +1,30 @@
 import {
   GitHubConnectionCustodyError,
+  GitHubConnectionStorageError,
   isGitHubConnectionId,
   type GitHubConnectionWriteContext,
 } from "@oscharko-dev/keiko-connectors";
 import type { GitHubConnectionSaveResponse } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { readJsonRequestBodyOutcome } from "../bounded-request-body.js";
+import { readJsonRequestBodyOutcome, RequestBodyCancelledError } from "../bounded-request-body.js";
 import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
+import {
+  defaultServerDiagnosticSink,
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+  type ServerDiagnosticSink,
+} from "../diagnostics-log.js";
 import { createRequestCancellation } from "../request-cancellation.js";
 import { errorBody } from "../route-error.js";
 import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
 import { recordGitHubConnectionActivity } from "./connectionActivity.js";
 import type { GitHubConnectionRuntime } from "./wiring.js";
 
-type SettingsDeps = Pick<UiHandlerDeps, "codingAppSessionChannel" | "githubConnections">;
+type SettingsDeps = Pick<
+  UiHandlerDeps,
+  "codingAppSessionChannel" | "githubConnections" | "diagnostics"
+>;
 type Action = "create" | "update" | "verify" | "delete";
 const BASE = "/api/github-connectors/connections";
 const NO_STORE = { "cache-control": "no-store" };
@@ -48,6 +58,47 @@ function invalid(context: RouteContext): RouteResult {
   return failure(400, "BAD_REQUEST", "GitHub connection settings are invalid.", context);
 }
 
+function reportUnexpectedError(
+  context: RouteContext,
+  runtime: GitHubConnectionRuntime,
+  action: Action | "list",
+  diagnostics: ServerDiagnosticSink | undefined,
+  error: unknown,
+): RouteResult {
+  const correlationId = correlationIdOrUnknown(context.correlationId);
+  const storage = error instanceof GitHubConnectionStorageError ? error : undefined;
+  const reason = storage === undefined ? "internal" : "storage-unavailable";
+  recordGitHubConnectionActivity(
+    runtime.activityLog,
+    correlationId,
+    action,
+    "refused",
+    reason,
+    storage?.kind ?? "internal",
+  );
+  emitServerDiagnostic(
+    diagnostics ?? defaultServerDiagnosticSink,
+    serverDiagnosticFromError({
+      correlationId,
+      operation:
+        storage === undefined
+          ? "github.connection.route"
+          : `github.connection.store-${storage.phase}`,
+      source: "github-connection-routes",
+      error,
+      redact: () => "server-operation-failed",
+    }),
+  );
+  return storage === undefined
+    ? failure(
+        500,
+        "INTERNAL_ERROR",
+        "The GitHub connection request could not be completed.",
+        context,
+      )
+    : unavailable(context);
+}
+
 function settingsList(context: RouteContext, deps: SettingsDeps): RouteResult {
   if (resolveAppSessionReadAuthority(deps, context.req) === undefined) return denied(context);
   const runtime = deps.githubConnections;
@@ -57,15 +108,8 @@ function settingsList(context: RouteContext, deps: SettingsDeps): RouteResult {
     const connections = runtime.custody.list(correlation);
     recordGitHubConnectionActivity(runtime.activityLog, correlation, "list", "completed");
     return { status: 200, headers: NO_STORE, body: { connections } };
-  } catch {
-    recordGitHubConnectionActivity(
-      runtime.activityLog,
-      correlation,
-      "list",
-      "refused",
-      "storage-unavailable",
-    );
-    return unavailable(context);
+  } catch (error) {
+    return reportUnexpectedError(context, runtime, "list", deps.diagnostics, error);
   }
 }
 
@@ -134,41 +178,48 @@ function actionFields(action: Action): ReadonlySet<string> {
   return action === "update" ? UPDATE_FIELDS : IDENTITY_FIELDS;
 }
 
+function reportInterrupted(
+  context: RouteContext,
+  runtime: GitHubConnectionRuntime,
+  action: Action,
+  correlationId: string,
+  reason: "request-cancelled" | "authorization-changed",
+): RouteResult {
+  const cancelled = reason === "request-cancelled";
+  recordGitHubConnectionActivity(
+    runtime.activityLog,
+    correlationId,
+    action,
+    "refused",
+    reason,
+    cancelled ? "cancelled" : "authority-denied",
+  );
+  return cancelled
+    ? failure(499, "REQUEST_CANCELLED", "The GitHub connection request was cancelled.", context)
+    : denied(context);
+}
+
 function recordMutationError(
   context: RouteContext,
   runtime: GitHubConnectionRuntime,
   action: Action,
-  { signal, correlationId }: GitHubConnectionWriteContext,
+  write: GitHubConnectionWriteContext,
+  diagnostics: ServerDiagnosticSink | undefined,
   error: unknown,
 ): RouteResult {
-  if (signal?.aborted === true) {
-    recordGitHubConnectionActivity(
-      runtime.activityLog,
-      correlationId,
-      action,
-      "refused",
-      "authorization-changed",
-    );
-    return denied(context);
-  }
+  if (write.signal?.aborted === true)
+    return reportInterrupted(context, runtime, action, write.correlationId, "request-cancelled");
   if (error instanceof GitHubConnectionCustodyError) {
     recordGitHubConnectionActivity(
       runtime.activityLog,
-      correlationId,
+      write.correlationId,
       action,
       "refused",
       error.code,
     );
     return documentedError(context, error);
   }
-  recordGitHubConnectionActivity(
-    runtime.activityLog,
-    correlationId,
-    action,
-    "refused",
-    "storage-unavailable",
-  );
-  return unavailable(context);
+  return reportUnexpectedError(context, runtime, action, diagnostics, error);
 }
 
 async function applyMutation(
@@ -177,6 +228,7 @@ async function applyMutation(
   action: Action,
   body: Record<string, unknown>,
   write: GitHubConnectionWriteContext,
+  diagnostics: ServerDiagnosticSink | undefined,
 ): Promise<RouteResult> {
   const correlation = write.correlationId;
   const fields = actionFields(action);
@@ -196,7 +248,7 @@ async function applyMutation(
     const result = await runtime.custody.save(body.baseUrl, body.token, edit, write);
     return recordSave(runtime, correlation, action, result);
   } catch (error) {
-    return recordMutationError(context, runtime, action, write, error);
+    return recordMutationError(context, runtime, action, write, diagnostics, error);
   }
 }
 
@@ -219,15 +271,24 @@ async function mutate(
       session.rotationCount === authority.rotationCount
     );
   };
+  const write = { correlationId, current, signal: cancellation.signal };
   try {
+    write.signal.throwIfAborted();
     const body = await readJsonRequestBodyOutcome(context.req, 8192, correlationId);
-    if (!current()) return denied(context);
+    if (!current())
+      return reportInterrupted(
+        context,
+        runtime,
+        action,
+        correlationId,
+        write.signal.aborted ? "request-cancelled" : "authorization-changed",
+      );
     if (body.kind === "rejected") return body.response;
-    return await applyMutation(context, runtime, action, body.value, {
-      correlationId,
-      current,
-      signal: cancellation.signal,
-    });
+    return await applyMutation(context, runtime, action, body.value, write, deps.diagnostics);
+  } catch (error) {
+    if (write.signal.aborted || error instanceof RequestBodyCancelledError)
+      return reportInterrupted(context, runtime, action, correlationId, "request-cancelled");
+    throw error;
   } finally {
     cancellation.dispose();
   }

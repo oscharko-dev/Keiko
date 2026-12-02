@@ -1559,10 +1559,10 @@ Settings write is recorded through the routine diagnostic channel with code
 ## GitHub connection settings
 
 `github.connection.activity` records list, create, verify, update, delete and retired-credential
-cleanup. A refused operation records its closed reason, such as a transport failure, token
-rejection or concurrent credential change. Its correlation joins the request and transport
-records. It carries no GitHub account, target URL, repository, credential reference, token or
-upstream response body.
+cleanup. A refused operation records its closed reason, including a cancelled client request,
+revoked authorization, a storage problem or an internal fault. Its correlation joins the request,
+transport and redacted diagnostic records. It carries no GitHub account, target URL, repository,
+credential reference, token or upstream response body.
 
 `github.transport.failed` records the closed `read` or `verify` phase and reason when the governed
 GitHub transport converts an exception into a connector outcome. Its correlation joins any
@@ -1572,9 +1572,15 @@ It carries no error message, upstream response, credential or endpoint.
 `github.pod.activity` records repository-selection and lifecycle outcomes, including binds and
 unbinds. `github.operation.read` records the closed operation name, outcome, hidden-content count
 and whether the result was trimmed, including repository listings from Settings. A refusal carries
-the closed cause, including cancellation or a thrown transport error. The correlation joins the
-request, provider and transport records without retaining the repository name, pull request number,
-author text or credential.
+the closed cause, including a changed connection, invalid arguments, cancellation, a thrown
+transport error or an internal read failure. The correlation joins the request, provider and
+transport records without retaining the repository name, pull request number, author text or
+credential.
+
+`atlassian.credential.cleanup` records a failed vault rollback and the recovery of orphaned
+credential entries. Refusals carry a closed error kind. Recovery records the affected count
+under its request correlation. The original metadata failure remains the caller-visible error
+when rollback also fails.
 
 ## Portable launch policy context
 

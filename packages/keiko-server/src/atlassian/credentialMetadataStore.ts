@@ -14,8 +14,9 @@
 // (savePrivateJson), and the file holds a versioned envelope so a future shape change is a
 // migration, not a silent re-interpretation.
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { errorKindOf } from "@oscharko-dev/keiko-activity-log";
 import {
   isAtlassianCredentialMetadata,
   type AtlassianCredentialMetadata,
@@ -112,11 +113,11 @@ function isMetadataStoreFile(value: unknown): value is MetadataStoreFile {
 }
 
 function readStore(storePath: string): MetadataStoreFile {
-  if (!existsSync(storePath)) return { version: STORE_VERSION, credentials: {} };
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(storePath, "utf8"));
   } catch (error) {
+    if (errorKindOf(error) === "ENOENT") return { version: STORE_VERSION, credentials: {} };
     throw new AtlassianCredentialMetadataStoreError("METADATA_STORE_INVALID_JSON", error);
   }
   if (!isMetadataStoreFile(parsed)) {

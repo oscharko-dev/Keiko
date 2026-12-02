@@ -2,6 +2,7 @@ import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.j
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import {
   recordConnectionCheck,
+  recordJiraCredentialCleanup,
   recordJiraHumanInput,
   type ConnectionCheckDetail,
   type ProbeCause,
@@ -192,19 +193,24 @@ export function buildAtlassianConnectorCredentialDeps(
 ): AtlassianConnectorCredentialDeps {
   const listenerPorts = new Set<number>();
   const metadataStore = createAtlassianCredentialMetadataStore({ configPath: options.configPath });
-  let maintainInputs = (): void => undefined;
-  const { custody, executionResolver } = createAtlassianCredentialCustody({
-    vault: lazyVaultPort(options, () => {
-      maintainInputs();
-    }),
-    metadataStore,
-    onLivePodInvalidated: options.onLivePodInvalidated,
-    onHumanInputCleared: (correlationId, phase): void => {
-      recordJiraHumanInput(options, correlationIdOrUnknown(correlationId), phase);
-    },
-  });
-  maintainInputs = (): void => {
+  let maintainVault = (): void => undefined;
+  const { custody, executionResolver, recoverOrphanedCredentials } =
+    createAtlassianCredentialCustody({
+      vault: lazyVaultPort(options, () => {
+        maintainVault();
+      }),
+      metadataStore,
+      onLivePodInvalidated: options.onLivePodInvalidated,
+      onHumanInputCleared: (correlationId, phase): void => {
+        recordJiraHumanInput(options, correlationIdOrUnknown(correlationId), phase);
+      },
+      onCredentialCleanup: (correlationId, cleanup): void => {
+        recordJiraCredentialCleanup(options, correlationIdOrUnknown(correlationId), cleanup);
+      },
+    });
+  maintainVault = (): void => {
     custody.humanInputs?.sweepExpired();
+    recoverOrphanedCredentials();
   };
   const owner: CredentialTransportOwner = {
     options,

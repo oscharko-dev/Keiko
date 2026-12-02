@@ -23,6 +23,18 @@ with `repo` can access the private repository. The author's classic token also n
 create the lab workflow. Apply organization approval or SSO authorization in GitHub as required.
 The checked-in workflow uses a repository-scoped GitHub Actions credential to create checks.
 
+The [owner's live qualification decision](https://github.com/oscharko-dev/Keiko/pull/4622#issuecomment-7357118551)
+uses the synthetic repository's GitHub Actions bot as the fixture author and the existing GitHub
+account as reviewer. This produces native pending, approved and changes-requested reviews under
+different identities. The author job would need the repository-only permission to create pull
+requests and an explicit workflow dispatch for the checks.
+
+On 2026-12-02 GitHub returned 409 to the repository-only permissions update. Independent readback
+confirmed that the default workflow permission remained read-only and pull-request creation and
+approval remained disabled. The live author workflow stopped at this prerequisite under the
+organization's inherited policy. The two-token commands below support the existing qualification
+harness and the scripted two-identity tests. The live reset and reviewer proofs remain open.
+
 ## Seed, preflight and read back
 
 ```sh

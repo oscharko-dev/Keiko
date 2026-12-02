@@ -1907,6 +1907,18 @@
     "en": "GitHub connection settings could not be loaded or saved. Reopen Settings and try again.",
     "de": "Die GitHub-Einstellungen konnten nicht geladen oder gespeichert werden. Öffne die Einstellungen erneut."
   },
+  "settings.github.failure.authorization-changed": {
+    "en": "Your authorization changed. Reopen the repository picker.",
+    "de": "Deine Freigabe wurde geändert. Öffne die Repository-Auswahl erneut."
+  },
+  "settings.github.failure.connection-changed": {
+    "en": "The GitHub connection changed. Select the current connection to load its repositories.",
+    "de": "Die GitHub-Verbindung wurde geändert. Wähle die aktuelle Verbindung aus, um ihre Repositories zu laden."
+  },
+  "settings.github.failure.invalid-arguments": {
+    "en": "Keiko could not open this repository page. Reopen the repository picker.",
+    "de": "Keiko konnte diese Repository-Seite nicht öffnen. Öffne die Repository-Auswahl erneut."
+  },
   "settings.github.failure.access-forbidden": {
     "en": "GitHub refused access. Check the token and the organization's access policy.",
     "de": "GitHub hat den Zugriff verweigert. Prüfe das Token und die Zugriffsrichtlinie der Organisation."

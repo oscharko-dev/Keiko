@@ -3,7 +3,10 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
-import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
+import {
+  GitHubConnectionStorageError,
+  githubConnectionEndpoints,
+} from "@oscharko-dev/keiko-connectors";
 import {
   requestGatewayGitHubRead,
   verifyGatewayGitHubConnection,
@@ -53,6 +56,24 @@ describe("GitHub connector connection over governed HTTP", () => {
       }),
     ).rejects.toBe(cancellation);
     expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(write.mock.calls.some(([line]) => line.op === "github.transport.failed")).toBe(false);
+  });
+
+  it("propagates a local storage fault before sending a GitHub verification request", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
+    const fault = new GitHubConnectionStorageError("read", "permission-denied", new Error(TOKEN));
+    await expect(
+      verifyGatewayGitHubConnection({
+        baseUrl: "https://github.com",
+        fetchImpl,
+        gatewayLog: () => ({ write }),
+        resolveToken: () => {
+          throw fault;
+        },
+      }),
+    ).rejects.toBe(fault);
+    expect(fetchImpl).not.toHaveBeenCalled();
     expect(write.mock.calls.some(([line]) => line.op === "github.transport.failed")).toBe(false);
   });
 

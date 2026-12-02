@@ -3389,6 +3389,7 @@
         ],
         "end": [
           "atlassian.connection.checked",
+          "atlassian.credential.cleanup",
           "atlassian.credential.created",
           "atlassian.credential.listed",
           "atlassian.credential.updated"
@@ -3399,6 +3400,10 @@
       "causalEdges": [
         {
           "op": "atlassian.connection.checked",
+          "mode": "correlation"
+        },
+        {
+          "op": "atlassian.credential.cleanup",
           "mode": "correlation"
         },
         {
@@ -3433,6 +3438,7 @@
       "lossSignals": [],
       "resourceSignals": [
         "atlassian.connection.checked",
+        "atlassian.credential.cleanup",
         "atlassian.credential.created",
         "atlassian.credential.listed",
         "atlassian.credential.updated",
@@ -3515,6 +3521,42 @@
             "atlassian.connection.checked.observed-authentication",
             "atlassian.connection.checked.compatibility"
           ],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "atlassian.credential.cleanup",
+          "owner": "keiko-server",
+          "category": "setup",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "phase",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "recoveredCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["atlassian.credential.cleanup.body-free"],
           "replayReferences": [],
           "missingObligations": []
         },

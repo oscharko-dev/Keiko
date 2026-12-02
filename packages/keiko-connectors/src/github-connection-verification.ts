@@ -2,6 +2,7 @@ import {
   GITHUB_REPOSITORY_PERMISSIONS,
   type GitHubConnectionFailure,
   type GitHubConnectionFailureReason,
+  type GitHubConnectionVerificationFailure,
   type GitHubPermissionObservation,
   type GitHubRepositoryPermission,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -77,7 +78,7 @@ interface GitHubAccount {
 }
 
 export type GitHubConnectionVerification =
-  | GitHubConnectionFailure
+  | GitHubConnectionVerificationFailure
   | {
       readonly status: "verified";
       readonly account: GitHubAccount;
@@ -86,7 +87,9 @@ export type GitHubConnectionVerification =
       readonly serverVersion?: string;
     };
 
-function failure(reason: PlainFailureReason): GitHubConnectionFailure {
+function failure<Reason extends PlainFailureReason>(
+  reason: Reason,
+): { readonly status: "failed"; readonly reason: Reason } {
   return { status: "failed", reason };
 }
 
@@ -186,7 +189,7 @@ function permissionsFromHeader(header: string | null): GitHubPermissionObservati
 
 async function observeEnterpriseServer(
   probe: GitHubConnectionProbe,
-): Promise<string | GitHubConnectionFailure> {
+): Promise<string | GitHubConnectionVerificationFailure> {
   const response = await probe("meta");
   const refusal = githubResponseFailure(response);
   if (refusal !== undefined) {

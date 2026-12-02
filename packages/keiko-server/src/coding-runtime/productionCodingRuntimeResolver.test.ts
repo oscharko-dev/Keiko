@@ -1689,7 +1689,11 @@ describe("production coding runtime resolver", () => {
   }) => {
     const workspace = workspaceFixture();
     const confirmations = confirmationFixture();
-    const request = launchRequest(workspace.workspace);
+    const request = {
+      ...launchRequest(workspace.workspace),
+      // The production runtime orchestrator projects a run UUID to a decimal evidence label.
+      runId: "run-71498232386635969776547670243483002381",
+    };
     const github = await createCodingGitHubPodFixture(request.runId, onTestFinished);
     const bound = github.native.resolve(github.view.id);
     const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
@@ -1712,21 +1716,22 @@ describe("production coding runtime resolver", () => {
     );
     const launch = host.launchResolver.resolve(selected);
     const manager = host.createManager(vi.fn());
-    await manager.start({
+    const started = await manager.start({
       ...launch,
       runId: request.runId,
       workspaceRoot: workspace.workspace,
       requestedMode: request.requestedMode,
     });
-    await manager.stop(request.runId);
+    expect(started).toMatchObject({ ok: true, runId: request.runId, status: "ready" });
+    expect(await manager.stop(request.runId)).toMatchObject({ ok: true, status: "stopped" });
     const lines = github.activity.events.filter(({ op }) => op === "github.pod.activity");
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatchObject({
-      correlationId: "unknown-correlation-id",
+      correlationId: request.runId,
       extra: { action: "bind", outcome: "completed" },
     });
     expect(lines[1]).toMatchObject({
-      correlationId: "unknown-correlation-id",
+      correlationId: request.runId,
       extra: { action: "unbind", outcome: "completed" },
     });
   });

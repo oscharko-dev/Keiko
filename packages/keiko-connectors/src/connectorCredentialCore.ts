@@ -55,6 +55,19 @@ export function retireConnectorSecret(
   }
 }
 
+export function recoverUnreferencedConnectorSecrets(
+  vault: Pick<LocalSecretVault, "list">,
+  liveReferences: readonly string[],
+  owns: (reference: string) => boolean,
+  limit: number,
+  remove: (reference: string) => boolean,
+): { readonly complete: boolean; readonly recoveredCount: number } {
+  const live = new Set(liveReferences);
+  const orphans = vault.list().filter((reference) => owns(reference) && !live.has(reference));
+  const recoveredCount = orphans.slice(0, limit).filter((reference) => remove(reference)).length;
+  return { complete: recoveredCount === orphans.length, recoveredCount };
+}
+
 interface ConnectorCredentialReplacement<T> {
   readonly writeSecret: () => void;
   readonly commitMetadata: () => T;

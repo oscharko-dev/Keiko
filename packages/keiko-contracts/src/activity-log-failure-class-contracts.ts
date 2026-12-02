@@ -1142,6 +1142,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       ],
       end: [
         "atlassian.connection.checked",
+        "atlassian.credential.cleanup",
         "atlassian.credential.created",
         "atlassian.credential.listed",
         "atlassian.credential.updated",
@@ -1151,6 +1152,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     },
     requiredCausalOperations: [
       "atlassian.connection.checked",
+      "atlassian.credential.cleanup",
       "atlassian.credential.created",
       "atlassian.credential.listed",
       "atlassian.credential.updated",
@@ -1161,6 +1163,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredLossOperations: [],
     requiredProofOperations: [
       "atlassian.connection.checked",
+      "atlassian.credential.cleanup",
       "atlassian.credential.created",
       "atlassian.credential.listed",
       "atlassian.credential.rejected",
@@ -1172,6 +1175,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredReplayProofIds: [],
     requiredResourceOperations: [
       "atlassian.connection.checked",
+      "atlassian.credential.cleanup",
       "atlassian.credential.created",
       "atlassian.credential.listed",
       "atlassian.credential.updated",

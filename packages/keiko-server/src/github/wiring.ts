@@ -1,12 +1,13 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { errorKindOf, type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   requestGatewayGitHubRead,
   verifyGatewayGitHubConnection,
   type GitHubGatewayHttpOptions,
 } from "@oscharko-dev/keiko-connector-runtime";
 import {
+  GitHubConnectionStorageError,
   createGitHubConnectionCustody,
   githubConnectionEndpoints,
   type GitHubConnectionCustody,
@@ -19,15 +20,14 @@ import type {
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
 import {
-  activityLogErrorKindOr,
-  type ActivityLogErrorKind,
-} from "@oscharko-dev/keiko-contracts/runtime/observability";
-import {
   connectorCredentialDirectory,
   openConnectorCredentialVault,
   type OpenConnectorCredentialVaultOptions,
 } from "../connector-credential-vault.js";
-import { createGitHubConnectionMetadataStore } from "./connectionStore.js";
+import {
+  createGitHubConnectionMetadataStore,
+  withGitHubConnectionStorage,
+} from "./connectionStore.js";
 import { recordGitHubConnectionActivity } from "./connectionActivity.js";
 
 type Identity = Pick<GitHubStoredConnection["view"], "id" | "generation">;
@@ -69,15 +69,20 @@ function lazyVault(
   const vault = (): LocalSecretVault =>
     (opened ??= openConnectorCredentialVault(options, GITHUB_VAULT_DOMAIN));
   return {
-    get: (reference) => vault().get(reference),
-    list: () => vault().list(),
+    get: (reference) => withGitHubConnectionStorage("read", () => vault().get(reference)),
+    list: () => withGitHubConnectionStorage("read", () => vault().list()),
     set: (reference, secret): void => {
-      vault().set(reference, secret);
+      withGitHubConnectionStorage("write", () => {
+        vault().set(reference, secret);
+      });
     },
     delete: (reference): void => {
-      vault().delete(reference);
+      withGitHubConnectionStorage("write", () => {
+        vault().delete(reference);
+      });
     },
-    acquireLease: (reference, scope) => vault().acquireLease?.(reference, scope),
+    acquireLease: (reference, scope) =>
+      withGitHubConnectionStorage("write", () => vault().acquireLease?.(reference, scope)),
   };
 }
 
@@ -96,12 +101,6 @@ function gatewayOptions(
     ...(egress === undefined ? {} : { egress }),
     ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
   };
-}
-
-function cleanupErrorKind(error: unknown): ActivityLogErrorKind {
-  const kind = errorKindOf(error);
-  if (kind === "EACCES" || kind === "EPERM" || kind === "EROFS") return "permission-denied";
-  return activityLogErrorKindOr(kind, "write-failed");
 }
 
 function createConnectionRequest(
@@ -155,7 +154,7 @@ export function createGitHubConnectionRuntime(
         "cleanup",
         "refused",
         "storage-unavailable",
-        cleanupErrorKind(error),
+        error instanceof GitHubConnectionStorageError ? error.kind : "internal",
       );
     },
   });

@@ -1,6 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { errorKindOf } from "@oscharko-dev/keiko-activity-log";
 import {
+  activityLogErrorKindOr,
+  type ActivityLogErrorKind,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import {
+  GitHubConnectionStorageError,
   githubConnectionEndpoints,
   isGitHubConnectionId,
   isGitHubSecretRef,
@@ -22,6 +28,24 @@ const VIEW_KEYS = new Set([
   "serverVersion",
 ]);
 const ROW_KEYS = new Set(["view", "secretRef", "accountId", "addressClass"]);
+
+class InvalidGitHubConnectionMetadata extends Error {}
+
+function storageErrorKind(error: unknown, phase: "read" | "write"): ActivityLogErrorKind {
+  if (error instanceof InvalidGitHubConnectionMetadata || error instanceof SyntaxError)
+    return "validation-failed";
+  const kind = errorKindOf(error);
+  if (kind === "EACCES" || kind === "EPERM" || kind === "EROFS") return "permission-denied";
+  return activityLogErrorKindOr(kind, phase === "read" ? "read-failed" : "write-failed");
+}
+
+export function withGitHubConnectionStorage<T>(phase: "read" | "write", work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    throw new GitHubConnectionStorageError(phase, storageErrorKind(error, phase), error);
+  }
+}
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -95,27 +119,31 @@ function validConnection(value: unknown): value is GitHubStoredConnection {
 
 function checkRecords(value: unknown): readonly GitHubStoredConnection[] {
   if (!Array.isArray(value) || value.length > 32 || !value.every(validConnection))
-    throw new TypeError("GitHub connection metadata is invalid");
+    throw new InvalidGitHubConnectionMetadata("GitHub connection metadata is invalid");
   if (
     new Set(value.map(({ view }) => view.id)).size !== value.length ||
     new Set(value.map(({ secretRef }) => secretRef)).size !== value.length
   )
-    throw new TypeError("GitHub connection metadata contains duplicate records");
+    throw new InvalidGitHubConnectionMetadata(
+      "GitHub connection metadata contains duplicate records",
+    );
   return value;
 }
 
 function readStore(path: string): readonly GitHubStoredConnection[] {
   assertNoSymlinkedPathSegments(path);
-  if (!existsSync(path)) return [];
   let value: unknown;
   try {
     value = JSON.parse(readFileSync(path, "utf8")) as unknown;
-  } catch {
-    throw new TypeError("GitHub connection metadata cannot be read");
+  } catch (error) {
+    if (errorKindOf(error) === "ENOENT") return [];
+    throw error;
   }
   const store = record(value);
   if (store?.version !== 1 || Object.keys(store).length !== 2)
-    throw new TypeError("GitHub connection metadata has an unsupported version");
+    throw new InvalidGitHubConnectionMetadata(
+      "GitHub connection metadata has an unsupported version",
+    );
   return checkRecords(store.connections);
 }
 
@@ -128,9 +156,11 @@ export function createGitHubConnectionMetadataStore(configPath: string): {
     "github-connections.metadata.json",
   );
   return {
-    list: () => readStore(path),
+    list: () => withGitHubConnectionStorage("read", () => readStore(path)),
     write: (records): void => {
-      savePrivateJson(path, { version: 1, connections: checkRecords(records) });
+      withGitHubConnectionStorage("write", () => {
+        savePrivateJson(path, { version: 1, connections: checkRecords(records) });
+      });
     },
   };
 }

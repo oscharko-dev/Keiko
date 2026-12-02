@@ -1,6 +1,7 @@
 import {
   GITHUB_REST_API_VERSION,
   GitHubConnectionCustodyError,
+  GitHubConnectionStorageError,
   githubConnectionEndpoints,
   isSafeConnectorToken,
   verifyGitHubConnection,
@@ -359,6 +360,7 @@ function recordGitHubReadFailure(
       return { kind: "stale-connection" };
     throw error;
   }
+  if (error instanceof GitHubConnectionStorageError) throw error;
   const reason = gatewayFailureReason(error);
   recordGitHubTransportFailure(options, "read", reason);
   if (reason === "invalid-or-expired-token")
@@ -423,7 +425,11 @@ export async function verifyGatewayGitHubConnection(
     return verification.status === "verified" ? { ...verification, target } : verification;
   } catch (error) {
     options.signal?.throwIfAborted();
-    if (error instanceof GitHubConnectionCustodyError) throw error;
+    if (
+      error instanceof GitHubConnectionCustodyError ||
+      error instanceof GitHubConnectionStorageError
+    )
+      throw error;
     const reason = gatewayFailureReason(error);
     recordGitHubTransportFailure(options, "verify", reason);
     return { status: "failed", reason };

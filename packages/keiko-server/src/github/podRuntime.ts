@@ -199,10 +199,10 @@ class PodRuntime implements GitHubPodRuntime {
     const result = await listGitHubRepositoryCandidates(
       this.#options.connections,
       connection,
-      this.#repositoryContext(connection, context),
+      context,
       page,
     );
-    return context.current() ? result : { status: "failed", reason: "target-refused" };
+    return context.current() ? result : { status: "failed", reason: "authorization-changed" };
   }
 
   #original(podId: string, revision: number, context: OperationContext): GitHubStoredPod {

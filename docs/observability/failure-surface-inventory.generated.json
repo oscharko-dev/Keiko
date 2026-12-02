@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ec68a7c54d27370b19b0784585f7620e530bfa0cf29bbc188838d11dc3b7d18e"
+    "catalogDigest": "70f5365a9f82774f2472dd6ad2b987c221399024d4cd5df2480ce8cf59286542"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 751,
-    "proofCount": 777,
-    "resolvedProofCount": 777,
+    "operationCount": 752,
+    "proofCount": 778,
+    "resolvedProofCount": 778,
     "failureClassCount": 425,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -111,6 +111,7 @@
       "operations": [
         "atlassian.action.outcome",
         "atlassian.connection.checked",
+        "atlassian.credential.cleanup",
         "atlassian.credential.created",
         "atlassian.credential.listed",
         "atlassian.credential.rejected",
@@ -1432,6 +1433,9 @@
     ],
     "atlassian.connection.checked.compatibility": [
       "packages/keiko-server/src/atlassian/credentialVerification.compatibility.test.ts"
+    ],
+    "atlassian.credential.cleanup.body-free": [
+      "packages/keiko-server/src/atlassian/credentialRollback.test.ts"
     ],
     "atlassian.credential.created.line": [
       "packages/keiko-server/src/atlassian/credentialActivity.test.ts"
@@ -2827,7 +2831,10 @@
       "packages/keiko-server/src/github/podRoutes.test.ts",
       "packages/keiko-server/src/github/readActivity.test.ts"
     ],
-    "github.pod.activity.body-free": ["packages/keiko-server/src/github/podRoutes.test.ts"],
+    "github.pod.activity.body-free": [
+      "packages/keiko-server/src/github/podRoutes.test.ts",
+      "packages/keiko-server/src/github/podSupportAnalysis.test.ts"
+    ],
     "github.transport.failed.body-free": [
       "packages/keiko-connector-runtime/src/githubHttpProbe.test.ts"
     ],

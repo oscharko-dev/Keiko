@@ -1,13 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type {
-  GitHubConnectionFailure,
+  GitHubConnectionVerificationFailure,
   GitHubConnectionSaveResponse,
   GitHubConnectionView,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
-import { ACTIVITY_LOG_UNKNOWN_CORRELATION_ID } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import {
+  ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
+  type ActivityLogErrorKind,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   connectorCredentialIsCurrent,
+  recoverUnreferencedConnectorSecrets,
   replaceConnectorCredential,
   resolveConnectorSecret,
   retireConnectorSecret,
@@ -28,7 +32,7 @@ export type GitHubTargetAdmission = ConnectorTargetAdmission<
 >;
 
 export type GitHubVerifiedCandidate =
-  | GitHubConnectionFailure
+  | GitHubConnectionVerificationFailure
   | (Extract<GitHubConnectionVerification, { status: "verified" }> & {
       readonly target: GitHubTargetAdmission;
     });
@@ -69,6 +73,17 @@ type CustodyErrorCode = "changed" | "credential-limit" | "storage-busy" | "autho
 export class GitHubConnectionCustodyError extends Error {
   constructor(readonly code: CustodyErrorCode) {
     super(`GitHub connection custody failed (${code})`);
+  }
+}
+
+export class GitHubConnectionStorageError extends Error {
+  constructor(
+    readonly phase: "read" | "write",
+    readonly kind: ActivityLogErrorKind,
+    cause: unknown,
+  ) {
+    super("GitHub connection storage failed.", { cause });
+    this.name = "GitHubConnectionStorageError";
   }
 }
 
@@ -135,15 +150,14 @@ function recoverRetiredSecrets(options: GitHubConnectionCustodyOptions): Recover
         CUSTODY_LEASE,
         "collection",
         () => false,
-        () => {
-          const live = new Set(metadata.list().map(({ secretRef }) => secretRef));
-          const stale = vault.list().filter((ref) => isGitHubSecretRef(ref) && !live.has(ref));
-          let failures = 0;
-          for (const ref of stale.slice(0, MAX_STALE_SECRETS_PER_SWEEP)) {
-            if (!cleanupSecret(options, ref, correlationId)) failures += 1;
-          }
-          return failures === 0 && stale.length <= MAX_STALE_SECRETS_PER_SWEEP;
-        },
+        () =>
+          recoverUnreferencedConnectorSecrets(
+            vault,
+            metadata.list().map(({ secretRef }) => secretRef),
+            isGitHubSecretRef,
+            MAX_STALE_SECRETS_PER_SWEEP,
+            (ref) => cleanupSecret(options, ref, correlationId),
+          ).complete,
       );
     } catch (error) {
       recordCleanupFailure(correlationId, error);

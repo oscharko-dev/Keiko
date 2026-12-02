@@ -1,4 +1,7 @@
-import type { GitHubConnectionFailureReason } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type {
+  GitHubConnectionFailureReason,
+  GitHubRepositoryPageRefusal,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 
@@ -6,12 +9,13 @@ type LocalRefusal =
   | "connector-scope-missing"
   | "github-diff-unavailable"
   | "github-response-unavailable"
-  | "invalid-arguments"
   | "repository-outside-scope"
   | "unknown-operation";
 
 export const GITHUB_READ_REFUSAL_RULES = {
   "access-forbidden": "Use a connection whose token is allowed to perform this read.",
+  "authorization-changed": "Ask the person to restore authority for this GitHub read.",
+  "connection-changed": "Reload the current GitHub connection before retrying this read.",
   "connector-scope-missing":
     "Use a current connection and a Pod that is still bound to this session.",
   "credential-reflected":
@@ -39,7 +43,9 @@ export const GITHUB_READ_REFUSAL_RULES = {
   "unknown-operation": "Choose a read listed by GitHub discovery.",
   unreachable: "Report the unavailable GitHub API. Do not invent a result.",
   "unsupported-enterprise-server": "Use a supported GitHub Enterprise Server release.",
-} as const satisfies Readonly<Record<GitHubConnectionFailureReason | LocalRefusal, string>>;
+} as const satisfies Readonly<
+  Record<GitHubConnectionFailureReason | GitHubRepositoryPageRefusal | LocalRefusal, string>
+>;
 
 export type GitHubReadRefusal = keyof typeof GITHUB_READ_REFUSAL_RULES;
 export const GITHUB_READ_REFUSAL_SCHEMA = {

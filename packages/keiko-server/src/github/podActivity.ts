@@ -1,5 +1,8 @@
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import type { GitHubConnectionFailureReason } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type {
+  GitHubConnectionFailureReason,
+  GitHubRepositoryPageRefusal,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -19,12 +22,12 @@ export type GitHubPodAction =
 type Outcome = "completed" | "refused";
 export type GitHubPodFailure =
   | GitHubConnectionFailureReason
+  | GitHubRepositoryPageRefusal
   | "invalid-scope"
   | "invalid-request"
   | "changed"
   | "limit"
   | "storage-busy"
-  | "authorization-changed"
   | "storage-unavailable"
   | "internal"
   | "unsupported-runtime"
@@ -69,7 +72,9 @@ const GITHUB_POD_ACTIVITY = defineActivityLogOperation({
       required: false,
       values: [
         "access-forbidden",
+        "connection-changed",
         "credential-reflected",
+        "invalid-arguments",
         "invalid-or-expired-token",
         "missing-permission",
         "not-github-api",

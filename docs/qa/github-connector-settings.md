@@ -43,3 +43,29 @@ Settings verifies the GitHub identity without selecting a repository. A 404 from
 server metadata probe means the configured URL did not answer as a supported GitHub API. The
 repository-unavailable result applies to GitHub Pod repository selection and scoped reads, where
 a specific repository has been requested.
+
+## Custody and verification ownership
+
+`connectorCredentialCore.ts` owns the shared synchronous lease, generation comparison, secret
+resolution, vault replacement, rollback, retirement and bounded orphan selection. Both adapters
+use that core. GitHub writes a generation-bound metadata snapshot through
+`github/connectionStore.ts`. Jira keeps its existing auth-reference-keyed envelope, including the
+Data Center target admissions in `atlassian/credentialMetadataStore.ts`. Its Cloud credentials
+share the established auth-reference namespace. Keeping these adapters preserves persisted stores
+and lets Jira manage Live Pod verification revisions independently of credential generations.
+
+`github-connection-custody.ts` checks the current Settings session and generation before and
+after a GitHub probe. `atlassian-credential-custody.ts` retains Jira's field-level validation
+details and its durable Live Pod verification and revocation phases. The deployment probes
+likewise keep their protocol rules. GitHub checks the release and authenticated account through
+`/meta` and `/user`. Jira checks Data Center identity through `verifyJiraDataCenterIdentity`.
+Both use the admission and governed transport in `connectorEgress.ts`.
+
+The two private-session leases in `jira-private-session-custody.ts` are held across asynchronous
+session access or logout. The synchronous credential helper covers the metadata and ciphertext
+transaction. The `privateCustodyVault` and `lazyVaultPort` adapters forward the same underlying
+lease primitive and preserve their vault error and lazy opening rules.
+
+Jira credential rollback records a correlated cleanup failure while preserving the original
+metadata error. The next authorized vault open reclaims only unreferenced credential records,
+under the same collection lease that protects new credential commits.

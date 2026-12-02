@@ -549,6 +549,21 @@ scope and credential generation. Deleting a GitHub Pod increments the affected C
 generations and records their unbinds at the delete correlation. Jira credential invalidation
 preserves the independent GitHub binding.
 
+The two Pod adapters retain their persisted authority models. Jira's single project scope and
+authentication generation are part of its credential record, which the Jira custody owner updates
+under its lease. GitHub allows multiple repository sets for one connection. Its own Pod records
+use a revision for edit conflicts and a separate scope generation for authority. A GitHub delete
+validates the owner and revision under the Pod write lease and detaches the Chats before removing
+the Pod record. A Chat-store failure leaves a valid retry against the same revision.
+
+Coding uses the central one-use start-confirmation claim for both Pod kinds. Each adapter supplies
+the identity facts that can invalidate its binding. The two relay services share abort and
+transport lifetime binding. The Jira service also carries the approval and recovery journal for
+remote writes. The GitHub service holds a read-only repository scope and rechecks the Pod and
+connection generations at each effect boundary. Both route families reuse local owner identity,
+Chat invalidation and authority revocation. Jira routes resolve credential-owned project scope.
+GitHub routes resolve app-session ownership, edit revisions, and the token-proven repository set.
+
 ### D6 — Path validation policy (fail-closed)
 
 All path validation for project paths is centralized in `src/ui/store/validation.ts`. No path

@@ -12,6 +12,7 @@ export type {
 export {
   createGitHubConnectionCustody,
   GitHubConnectionCustodyError,
+  GitHubConnectionStorageError,
   isGitHubConnectionId,
   isGitHubSecretRef,
   type GitHubConnectionCustody,
@@ -48,6 +49,7 @@ export {
   isSafeAtlassianApiToken,
   type AtlassianCredentialCustody,
   type AtlassianCredentialCustodyDeps,
+  type AtlassianCredentialCleanup,
   type AtlassianCredentialCustodyErrorCode,
   type AtlassianCredentialExecutionResolver,
   type AtlassianCredentialMetadata,

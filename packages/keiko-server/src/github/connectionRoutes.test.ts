@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { EventEmitter, once } from "node:events";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import { GitHubConnectionCustodyError } from "@oscharko-dev/keiko-connectors";
 import type {
   GitHubConnectionFailureReason,
   GitHubConnectionView,
@@ -26,6 +27,8 @@ import { createCodingAppSessionChannel } from "../coding-app-session/sessionChan
 import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
 import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js";
 import * as connectorVault from "../connector-credential-vault.js";
+import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
+import * as privateJson from "../private-json.js";
 import { createFileServerLogSink } from "../observability/index.js";
 import type { RouteContext, RouteResult } from "../routes.js";
 import { githubConnectionRoutes } from "./connectionRoutes.js";
@@ -53,6 +56,7 @@ interface RouteFixture {
   readonly restart: () => GitHubConnectionRuntime;
   readonly fetchImpl: Mock<typeof fetch>;
   readonly sink: ReturnType<typeof createFileServerLogSink>;
+  readonly diagnostic: Mock<(record: ServerDiagnosticRecord) => void>;
 }
 
 interface VerificationHttpFailure {
@@ -67,7 +71,13 @@ interface ConnectionActivityCase {
   readonly method: string;
   readonly suffix: string;
   readonly status: number;
-  readonly reason?: "changed" | "target-refused" | "invalid-or-expired-token";
+  readonly reason?:
+    | "changed"
+    | "target-refused"
+    | "invalid-or-expired-token"
+    | "credential-limit"
+    | "storage-busy"
+    | "authorization-changed";
 }
 
 function fixture(): RouteFixture {
@@ -104,7 +114,14 @@ function fixture(): RouteFixture {
     restart,
     fetchImpl,
     sink,
+    diagnostic: vi.fn(),
   };
+}
+
+interface RouteControls {
+  readonly runtime?: GitHubConnectionRuntime;
+  readonly cookie?: string;
+  readonly observe?: (context: RouteContext) => void;
 }
 
 function invoke(
@@ -113,8 +130,7 @@ function invoke(
   suffix = "",
   body: unknown = {},
   identity?: GitHubConnectionView,
-  runtime = f.runtime,
-  cookie = f.cookie,
+  controls: RouteControls = {},
 ): Promise<RouteResult> {
   const pattern = `${BASE}${suffix}`;
   const route = githubConnectionRoutes.find(
@@ -123,7 +139,7 @@ function invoke(
   if (route === undefined) throw new Error("Expected GitHub Settings route.");
   const req = new IncomingMessage(new Socket());
   req.complete = true;
-  req.headers.cookie = cookie;
+  req.headers.cookie = controls.cookie ?? f.cookie;
   req.headers["content-type"] = "application/json";
   req.push(Buffer.from(JSON.stringify(body)));
   req.push(null);
@@ -134,8 +150,13 @@ function invoke(
     url: new globalThis.URL(pattern, "http://127.0.0.1"),
     correlationId: CORRELATION,
   };
+  controls.observe?.(ctx);
   return Promise.resolve(
-    route.handler(ctx, { codingAppSessionChannel: f.channel, githubConnections: runtime }),
+    route.handler(ctx, {
+      codingAppSessionChannel: f.channel,
+      githubConnections: controls.runtime ?? f.runtime,
+      diagnostics: { record: f.diagnostic },
+    }),
   );
 }
 
@@ -221,7 +242,162 @@ function connectionActivityInput(
   return input;
 }
 
+function injectConnectionActivityCase(f: RouteFixture, row: ConnectionActivityCase): void {
+  if (row.reason === "invalid-or-expired-token") {
+    f.fetchImpl.mockResolvedValueOnce(Response.json({ message: UPSTREAM_DETAIL }, { status: 401 }));
+  }
+  if (row.reason === "authorization-changed") {
+    f.fetchImpl.mockImplementationOnce(() => {
+      expect(f.channel.signOut(f.cookie.slice(APP_SESSION_COOKIE_NAME.length + 1))).toBe(true);
+      return Promise.resolve(Response.json({ id: 101, login: "synthetic-account" }));
+    });
+  }
+  if (row.reason === "credential-limit" || row.reason === "storage-busy") {
+    const save = vi
+      .spyOn(f.runtime.custody, "save")
+      .mockRejectedValueOnce(new GitHubConnectionCustodyError(row.reason));
+    cleanups.push(() => {
+      save.mockRestore();
+    });
+  }
+}
+
+function expectConnectionDiagnostic(
+  f: RouteFixture,
+  action: "list" | "create",
+  reason: "storage-unavailable" | "internal",
+  errorKind: "validation-failed" | "permission-denied" | "internal",
+  operation: string,
+): void {
+  expect(f.diagnostic).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ correlationId: CORRELATION, operation }),
+  );
+  f.sink.flush?.();
+  const raw = readPersistedActivityLog(f.stateDir);
+  const line = persistedActivityLogLines(raw, "github.connection.activity").at(-1);
+  if (line === undefined) throw new Error("Missing GitHub connection diagnostic activity");
+  expect(expectActivityLogProof("github.connection.activity.body-free", line)).toMatchObject({
+    action,
+    reason,
+    errorKind,
+    outcome: "refused",
+    correlationId: CORRELATION,
+  });
+  for (const secret of [TOKEN, UPSTREAM_DETAIL, f.stateDir]) {
+    expect(JSON.stringify(f.diagnostic.mock.calls)).not.toContain(secret);
+    expect(raw).not.toContain(secret);
+  }
+}
+
 describe("GitHub Settings connection custody on the BFF routes", () => {
+  it("reports cancellation when the request body disconnects before verification", async () => {
+    const f = fixture();
+    const observation: RouteControls = {
+      observe: ({ req }): void => {
+        process.nextTick(() => {
+          req.emit("aborted");
+        });
+      },
+    };
+    const result = await invoke(
+      f,
+      "POST",
+      "",
+      { baseUrl: URL, token: TOKEN },
+      undefined,
+      observation,
+    );
+    expect(result).toMatchObject({ status: 499, body: { error: { code: "REQUEST_CANCELLED" } } });
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+    f.sink.flush?.();
+    const [line] = persistedActivityLogLines(
+      readPersistedActivityLog(f.stateDir),
+      "github.connection.activity",
+    );
+    if (line === undefined) throw new Error("Missing GitHub request cancellation");
+    expect(expectActivityLogProof("github.connection.activity.body-free", line)).toMatchObject({
+      action: "create",
+      reason: "request-cancelled",
+      outcome: "refused",
+      correlationId: CORRELATION,
+    });
+  });
+
+  it("reports a closed client request separately from revoked authorization", async () => {
+    const f = fixture();
+    let response: ServerResponse | undefined;
+    f.fetchImpl.mockImplementationOnce(() => {
+      response?.emit("close");
+      return Promise.resolve(Response.json({ id: 101, login: "synthetic-account" }));
+    });
+    const cancelled = await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN }, undefined, {
+      observe: ({ res }) => {
+        response = res;
+      },
+    });
+    expect(cancelled).toMatchObject({
+      status: 499,
+      body: { error: { code: "REQUEST_CANCELLED" } },
+    });
+    f.sink.flush?.();
+    const raw = readPersistedActivityLog(f.stateDir);
+    const [line] = persistedActivityLogLines(raw, "github.connection.activity");
+    if (line === undefined) throw new Error("Missing GitHub request cancellation");
+    expect(expectActivityLogProof("github.connection.activity.body-free", line)).toMatchObject({
+      action: "create",
+      reason: "request-cancelled",
+      outcome: "refused",
+      correlationId: CORRELATION,
+    });
+    expect(persistedActivityLogLines(raw, "github.transport.failed")).toEqual([]);
+    expect(raw).not.toContain(TOKEN);
+  });
+
+  it("diagnoses malformed retained metadata on the list route", async () => {
+    const f = fixture();
+    await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
+    readConnection(f.runtime);
+    writeFileSync(join(f.stateDir, "credentials", "github-connections.metadata.json"), TOKEN);
+    expect((await invoke(f, "GET")).status).toBe(503);
+    expectConnectionDiagnostic(
+      f,
+      "list",
+      "storage-unavailable",
+      "validation-failed",
+      "github.connection.store-read",
+    );
+  });
+
+  it("diagnoses a denied metadata write in a mutation", async ({ onTestFinished }) => {
+    const f = fixture();
+    const save = vi.spyOn(privateJson, "savePrivateJson").mockImplementation(() => {
+      throw Object.assign(new Error(UPSTREAM_DETAIL), { code: "EACCES" });
+    });
+    onTestFinished(() => {
+      save.mockRestore();
+    });
+    expect((await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN })).status).toBe(503);
+    expectConnectionDiagnostic(
+      f,
+      "create",
+      "storage-unavailable",
+      "permission-denied",
+      "github.connection.store-write",
+    );
+  });
+
+  it("reports an unexpected route error as internal", async ({ onTestFinished }) => {
+    const f = fixture();
+    const save = vi
+      .spyOn(f.runtime.custody, "save")
+      .mockRejectedValue(new TypeError(UPSTREAM_DETAIL));
+    onTestFinished(() => {
+      save.mockRestore();
+    });
+    expect((await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN })).status).toBe(500);
+    expectConnectionDiagnostic(f, "create", "internal", "internal", "github.connection.route");
+  });
+
   it.each<ConnectionActivityCase>([
     { action: "list", method: "GET", suffix: "", status: 200 },
     { action: "create", method: "POST", suffix: "", status: 200 },
@@ -244,16 +420,15 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
       reason: "invalid-or-expired-token",
     },
     { action: "delete", method: "DELETE", suffix: "/:id", status: 409, reason: "changed" },
+    { action: "create", method: "POST", suffix: "", status: 409, reason: "credential-limit" },
+    { action: "create", method: "POST", suffix: "", status: 503, reason: "storage-busy" },
+    { action: "create", method: "POST", suffix: "", status: 403, reason: "authorization-changed" },
   ])("persists correlated body-free $action activity ($status, $reason)", async (row) => {
     const f = fixture();
     if (row.suffix !== "") await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
     const identity = row.suffix === "" ? undefined : readConnection(f.runtime);
     const input = connectionActivityInput(row, identity);
-    if (row.reason === "invalid-or-expired-token") {
-      f.fetchImpl.mockResolvedValueOnce(
-        Response.json({ message: UPSTREAM_DETAIL }, { status: 401 }),
-      );
-    }
+    injectConnectionActivityCase(f, row);
     await expect(invoke(f, row.method, row.suffix, input, identity)).resolves.toMatchObject({
       status: row.status,
     });
@@ -303,7 +478,9 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
     if (first === undefined) throw new Error("Missing fixture vault");
     expect(first.list()).toHaveLength(2);
     refuseDelete = false;
-    await expect(invoke(f, "GET", "", {}, undefined, f.restart())).resolves.toMatchObject({
+    await expect(
+      invoke(f, "GET", "", {}, undefined, { runtime: f.restart() }),
+    ).resolves.toMatchObject({
       status: 200,
     });
     expect(first.list()).toHaveLength(1);
@@ -373,7 +550,7 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
     });
     const connection = readConnection(f.runtime);
     const restarted = f.restart();
-    const listed = await invoke(f, "GET", "", {}, undefined, restarted);
+    const listed = await invoke(f, "GET", "", {}, undefined, { runtime: restarted });
     expect(listed.body).toEqual({ connections: [connection] });
     expect(connection).toMatchObject({
       baseUrl: URL,
@@ -505,7 +682,7 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
   it("refuses an unpaired request and persists only classified GitHub refusal facts", async () => {
     const f = fixture();
     await expect(
-      invoke(f, "POST", "", { baseUrl: URL, token: TOKEN }, undefined, f.runtime, ""),
+      invoke(f, "POST", "", { baseUrl: URL, token: TOKEN }, undefined, { cookie: "" }),
     ).resolves.toMatchObject({ status: 403 });
     expect(f.fetchImpl).not.toHaveBeenCalled();
     f.fetchImpl.mockResolvedValueOnce(

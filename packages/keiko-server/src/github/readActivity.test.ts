@@ -33,9 +33,12 @@ const CASES = [
   ["connector-scope-missing", { number: 7 }],
   ["primary-rate-limit", { number: 7 }],
   ["aborted", { number: 7 }],
+  ["internal", { number: 7 }],
   ["transport", { number: 7 }],
 ] as const;
 type Reason = (typeof CASES)[number][0];
+const THROWN_REASONS = new Set<Reason>(["aborted", "internal", "transport"]);
+const DISPATCHED_REASONS = new Set<Reason>(["aborted", "primary-rate-limit", "transport"]);
 
 function request(reason: Reason, controller: AbortController): Promise<GitHubHttpReadResult> {
   if (reason === "aborted") {
@@ -68,7 +71,10 @@ describe("registered GitHub read diagnostics", () => {
     };
     const upstream = vi.fn(() => request(reason, controller));
     const provider = createGitHubReadProvider({
-      binding: () => (reason === "connector-scope-missing" ? undefined : binding),
+      binding: () => {
+        if (reason === "internal") throw new Error(DETAIL);
+        return reason === "connector-scope-missing" ? undefined : binding;
+      },
       maxTextBytes: () => 2048,
       request: upstream,
       activity: {
@@ -80,12 +86,9 @@ describe("registered GitHub read diagnostics", () => {
     const read = provider.tools().find(({ name }) => name === "github.pull-request");
     if (read === undefined) throw new Error("Missing GitHub read");
     const result = read.execute(args, invocation);
-    if (reason === "aborted" || reason === "transport")
-      await expect(result).rejects.toThrow(DETAIL);
+    if (THROWN_REASONS.has(reason)) await expect(result).rejects.toThrow(DETAIL);
     else await expect(result).resolves.toMatchObject({ isError: true, data: { reason } });
-    expect(upstream).toHaveBeenCalledTimes(
-      reason === "primary-rate-limit" || reason === "transport" || reason === "aborted" ? 1 : 0,
-    );
+    expect(upstream).toHaveBeenCalledTimes(DISPATCHED_REASONS.has(reason) ? 1 : 0);
     const [event] = events;
     expect(events).toHaveLength(1);
     if (event === undefined) throw new Error("Missing GitHub read Activity Log event");
