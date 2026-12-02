@@ -1020,6 +1020,10 @@ kept as committed, and `npm run check:update-ui-evidence` passes.
 ## GitHub Pod and pull request Chat — 2026-12-02
 
 GitHub Chat binding changed the shared client API, and the Pod and result cards changed both
-optional locale catalogs. All nine updater Chromium cases passed on macOS arm64 with Node 26.13.1,
-including real BFF outage recovery. The three producer records were refreshed and pass
-`npm run check:update-ui-evidence`. The committed updater screenshots retain their existing renderer.
+optional locale catalogs. All nine updater Chromium cases passed in the Linux arm64 gates image
+with Node 26.13.1, including real BFF outage recovery. The three producer records were refreshed
+there and pass `npm run check:update-ui-evidence`.
+
+The same Linux gates image recorded the editor bundle evidence for commit `879ec5254`.
+The generated static export contained 418 files. The first-load HTML referenced 20 shipped scripts
+with zero Monaco markers, and all editor byte budgets passed `npm run check:editor-release-evidence`.
