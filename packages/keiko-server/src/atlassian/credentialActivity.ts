@@ -9,11 +9,15 @@ import type {
   JiraHumanInputBinding,
 } from "@oscharko-dev/keiko-connectors";
 import type { AtlassianConnectionVerificationStatus } from "@oscharko-dev/keiko-contracts";
-import { contentFreeErrorClass, emitServerDiagnostic } from "../diagnostics-log.js";
+import {
+  contentFreeErrorClass,
+  defaultServerDiagnosticSink,
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+} from "../diagnostics-log.js";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { AtlassianConnectorCredentialDeps } from "./credentialRoutes.js";
 import { errorKindOf } from "@oscharko-dev/keiko-activity-log";
-import { defaultServerDiagnosticSink, serverDiagnosticFromError } from "../diagnostics-log.js";
 
 const ATLASSIAN_CREDENTIAL_CLEANUP_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
