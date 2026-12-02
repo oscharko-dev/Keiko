@@ -113,7 +113,7 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
       .spyOn(relayProtocol, "createMcpRelayEndpoint")
       .mockImplementationOnce((...args) => {
         const endpoint = create(...args);
-        return { ...endpoint, close: () => closeEndpoint(endpoint) };
+        return { ...endpoint, close: (): Promise<void> => closeEndpoint(endpoint) };
       });
     const startRun = (runId: string): AbortSignal =>
       f.native

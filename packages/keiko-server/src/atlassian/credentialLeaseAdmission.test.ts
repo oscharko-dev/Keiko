@@ -11,7 +11,9 @@ it("returns Jira vault-unavailable when a real connector custody lease stays occ
   onTestFinished,
 }) => {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-jira-lease-admission-"));
-  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  onTestFinished(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
   const options = {
     configPath: join(directory, "keiko.config.json"),
     env: { KEIKO_OS_KEYCHAIN: "off" },
