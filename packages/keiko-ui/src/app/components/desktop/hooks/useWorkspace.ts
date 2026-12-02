@@ -2240,8 +2240,9 @@ interface UseFitMaximizedArgs {
 // Exported for tests. Maximized windows track the viewport exactly; floating
 // windows are clamped so at least a 120px-wide strip of the title bar (38px
 // tall) stays inside the visible workspace — the same margins as the drag
-// clamp in WindowFrame. Without this, shrinking the viewport could strand a
-// window entirely off-screen with no visible recovery path (audit C132).
+// clamp in WindowFrame (audit C132). A workspace resize applies the floating
+// clamp only to the displayed frame (computeDisplayFits), never to the stored
+// layout (#4587).
 export function fitWindowToViewport(w: AppWindow, vp: ViewportWorld): AppWindow {
   if (w.max) {
     if (w.x === vp.x && w.y === vp.y && w.w === vp.w && w.h === vp.h) return w;
@@ -2272,6 +2273,10 @@ function fitMaximizedWindows(windows: AppWindow[], viewport: ViewportWorld): App
   return next.every((window, index) => window === windows[index]) ? windows : next;
 }
 
+// A resize writes only maximized frames and this session's untouched automatic frames into the
+// stored layout. A floating window the person placed keeps its stored position; when the smaller
+// workspace strands it, useDisplayFittedWindows shows it within reach without rewriting it, so the
+// arrangement returns once the workspace is large enough again (#4587).
 function fitCurrentWorkspaceWindows(
   windows: AppWindow[] | null,
   viewport: ViewportWorld,
@@ -2280,7 +2285,8 @@ function fitCurrentWorkspaceWindows(
   if (windows === null) return windows;
   const fitted = windows.map(
     (window) =>
-      fitAutomaticWindow(window, viewport, geometries) ?? fitWindowToViewport(window, viewport),
+      fitAutomaticWindow(window, viewport, geometries) ??
+      (window.max ? fitWindowToViewport(window, viewport) : window),
   );
   return fitted.every((window, index) => window === windows[index]) ? windows : fitted;
 }

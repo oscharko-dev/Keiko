@@ -99,11 +99,20 @@ late browser-approval notice. A manual geometry change, maximize, minimize or cl
 that automatic record. Configuration and focus alone do not. Applying a persisted, sibling or server
 snapshot retires local allocation provenance even when identifiers and geometry match. Acknowledging
 an own server PUT or ignoring an unchanged storage echo does not. Saved and externally restored frames
-are not enrolled; ordinary floating-window title-bar recovery and maximized restore geometry keep
-their existing semantics. A viewport smaller than the type minimum retains that usable minimum.
-These records do not enter persistence or grant authority. The existing registered
-`workspace-viewport-fitted` and `workspace-window-sizing-retired` client activities report fitting and
-external ownership retirement without window identifiers, configuration, paths or content.
+are not enrolled; maximized restore geometry keeps its existing semantics. A viewport smaller than
+the type minimum retains that usable minimum. These records do not enter persistence or grant
+authority.
+
+A workspace resize, such as moving the browser to a monitor with another resolution or scaling,
+never rewrites the stored frame of a floating window the person placed (#4587). Only maximized
+frames and the automatic records above follow the new viewport. Title-bar recovery for a floating
+window that the smaller workspace strands (audit C132) is a display-only fit: the window is shown at
+the nearest position that keeps a grabbable title-bar strip, and its stored frame returns as soon as
+the workspace is large enough again. A drag from the shown position stores the new position as usual.
+
+The existing registered `workspace-viewport-fitted` and `workspace-window-sizing-retired` client
+activities report fitting, display-only recovery of stranded windows, and external ownership
+retirement without window identifiers, configuration, paths or content.
 
 ### D3 - Marquee selection belongs to `Workspace.tsx`, not embedded windows
 
