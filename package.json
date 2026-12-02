@@ -161,6 +161,7 @@
     "check:review-bot-suppression": "node scripts/check-review-bot-suppression.mjs",
     "check:semantic-duplication": "node scripts/check-semantic-duplication.mjs",
     "check:jira-api-inventory": "node scripts/check-jira-api-inventory.mjs",
+    "check:github-api-inventory": "node scripts/testing/github-chat-lab/openapi-inventory.mjs --check-offline",
     "check:runtime-toolchain": "node scripts/check-runtime-toolchain.mjs",
     "check:typescript-toolchain": "node scripts/check-typescript-toolchain.mjs",
     "check:git-delivery-evidence": "node scripts/check-git-delivery-evidence.mjs",

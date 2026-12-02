@@ -5,6 +5,8 @@ import { URL, pathToFileURL } from "node:url";
 
 const TREE = "2ffaf02fb335954c9f580adf4b92df39505123e3";
 const VERSION = "2022-11-28";
+// Review and update this pin after regenerating from the verified upstream descriptions.
+const MANIFEST_SHA256 = "a92c51c159e41e4235791a4e1aad3ccad646767e245e2a58be43870a15b623f5";
 const DESCRIPTION_ROOT = `https://raw.githubusercontent.com/github/rest-api-description/${TREE}/descriptions`;
 const DESTINATION = new URL(
   "../../../docs/local-knowledge/github-api-coverage/manifest.json",
@@ -165,15 +167,48 @@ export async function buildGitHubOpenApiManifest(directory) {
   };
 }
 
+export function validateGitHubOpenApiManifest(manifest) {
+  requireValue(manifest.upstreamRevision === TREE && manifest.restVersion === VERSION, "revision");
+  requireValue(manifest.sources?.length === SOURCES.length, "source-count");
+  for (const [index, { id, sha256 }] of SOURCES.entries()) {
+    const source = manifest.sources[index];
+    requireValue(source?.id === id && source.sha256 === sha256, "source-provenance");
+    requireValue(
+      [...CONNECTOR_READS].every(
+        (identity) =>
+          Object.hasOwn(source.connectorRequests, identity) &&
+          Object.hasOwn(manifest.operations[identity] ?? {}, id),
+      ),
+      "missing-connector-route",
+    );
+  }
+  requireValue(digest(JSON.stringify(manifest)) === MANIFEST_SHA256, "manifest-drift");
+}
+
+async function checkTrackedManifest() {
+  const manifest = JSON.parse(await readFile(DESTINATION, "utf8"));
+  validateGitHubOpenApiManifest(manifest);
+  return manifest;
+}
+
 async function main([mode, directory]) {
+  if (mode === "--check-offline" && directory === undefined) {
+    const manifest = await checkTrackedManifest();
+    reportInventory(manifest);
+    return;
+  }
   requireValue((mode === "--write" || mode === "--check") && Boolean(directory), "usage");
   const manifest = await buildGitHubOpenApiManifest(directory);
   if (mode === "--write") {
     await writeFile(DESTINATION, `${JSON.stringify(manifest, null, 2)}\n`);
   } else {
-    const recorded = JSON.parse(await readFile(DESTINATION, "utf8"));
+    const recorded = await checkTrackedManifest();
     requireValue(JSON.stringify(recorded) === JSON.stringify(manifest), "manifest-drift");
   }
+  reportInventory(manifest);
+}
+
+function reportInventory(manifest) {
   console.log(
     `github-openapi-inventory: PASS across ${manifest.sources.length} sources and ${manifest.operationCount} operations.`,
   );

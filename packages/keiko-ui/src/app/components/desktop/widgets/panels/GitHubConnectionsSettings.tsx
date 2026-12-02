@@ -7,6 +7,7 @@ import type {
 import {
   useEffect,
   useId,
+  useRef,
   useState,
   type Dispatch,
   type SubmitEvent,
@@ -22,6 +23,7 @@ import {
 import { ApiError } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { bffRequestErrorKind } from "@/lib/http";
+import { useGitHubPodsCatalog } from "../../useGitHubPodChoices";
 import { TextField } from "../connectors/TextField";
 import styles from "../connectors/connectors.module.css";
 import { useSettingsTranslate, type I18nTranslate } from "./settings-i18n";
@@ -104,8 +106,10 @@ function useConnectionSettings(t: I18nTranslate): SettingsController {
   const { entries, setEntries, loading } = useSavedConnections(t, setNotice);
   const [busy, setBusy] = useState(false);
   const [edited, setEdited] = useState<GitHubConnectionView>();
+  const active = useRef(false);
   const run = async (work: () => void | Promise<void>): Promise<void> => {
-    if (busy || loading) return;
+    if (active.current || loading) return;
+    active.current = true;
     setBusy(true);
     setNotice(undefined);
     try {
@@ -114,6 +118,7 @@ function useConnectionSettings(t: I18nTranslate): SettingsController {
       recordFailure(error);
       setNotice({ type: "error", message: t("settings.github.failure.storage") });
     } finally {
+      active.current = false;
       setBusy(false);
     }
   };
@@ -228,12 +233,7 @@ function GitHubSavedConnection({
   readonly controller: SettingsController;
   readonly t: I18nTranslate;
 }): ReactNode {
-  const permissions =
-    connection.permissions.state === "not-yet-verified"
-      ? t("settings.github.permissions.unknown")
-      : t("settings.github.permissions.classic", {
-          scopes: connection.permissions.scopes.join(", ") || "—",
-        });
+  const permissions = connectionPermissions(t, connection.permissions);
   return (
     <article className="acx-card">
       <h3>{connection.accountLogin}</h3>
@@ -255,20 +255,115 @@ function GitHubSavedConnection({
   );
 }
 
-function GitHubConnectionActions({
-  connection,
-  controller,
-  t,
-}: {
+function connectionPermissions(
+  t: I18nTranslate,
+  permissions: GitHubConnectionView["permissions"],
+): string {
+  if (permissions.state === "not-yet-verified") return t("settings.github.permissions.unknown");
+  if (permissions.scopes.length === 0) return t("settings.github.permissions.classicEmpty");
+  return t("settings.github.permissions.classic", { scopes: permissions.scopes.join(", ") });
+}
+
+interface ConnectionActionsProps {
   readonly connection: GitHubConnectionView;
   readonly controller: SettingsController;
   readonly t: I18nTranslate;
+}
+
+function GitHubRemoveConfirmation({
+  connection,
+  controller,
+  t,
+  onCancel,
+}: ConnectionActionsProps & { readonly onCancel: () => void }): ReactNode {
+  const id = useId();
+  const cancel = useRef<HTMLButtonElement>(null);
+  const catalog = useGitHubPodsCatalog(true);
+  useEffect(() => cancel.current?.focus(), []);
+  const count = catalog.pods.filter((pod) => pod.connection.id === connection.id).length;
+  return (
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape uses the dialog's Cancel action.
+    <div
+      role="alertdialog"
+      aria-labelledby={id}
+      className="acx-notice"
+      data-tone="danger"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || controller.busy) return;
+        event.stopPropagation();
+        onCancel();
+      }}
+    >
+      <p id={id}>{t("settings.github.removeConfirm", { account: connection.accountLogin })}</p>
+      <GitHubRemoveImpact catalog={catalog} count={count} t={t} />
+      <div className="acx-actions">
+        <button
+          ref={cancel}
+          type="button"
+          className="lk-btn lk-btn-ghost"
+          onClick={onCancel}
+          disabled={controller.busy}
+        >
+          {t("settings.github.cancel")}
+        </button>
+        <button
+          type="button"
+          className="lk-btn lk-btn-danger"
+          disabled={controller.busy || catalog.loading || catalog.failed}
+          onClick={() => {
+            void controller.remove(connection);
+          }}
+        >
+          {t("settings.github.remove")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function GitHubRemoveImpact({
+  catalog,
+  count,
+  t,
+}: {
+  readonly catalog: ReturnType<typeof useGitHubPodsCatalog>;
+  readonly count: number;
+  readonly t: I18nTranslate;
 }): ReactNode {
+  if (catalog.loading) return <output>{t("settings.github.loadingPods")}</output>;
+  if (catalog.failed)
+    return (
+      <div role="alert" className="acx-actions">
+        <p>{t("settings.github.podCountFailed")}</p>
+        <button type="button" className="lk-btn lk-btn-ghost" onClick={catalog.reload}>
+          {t("settings.github.retry")}
+        </button>
+      </div>
+    );
+  return <p>{t("settings.github.removeImpact", { count })}</p>;
+}
+
+function GitHubConnectionActions(props: ConnectionActionsProps): ReactNode {
+  const { connection, controller, t } = props;
+  const [confirm, setConfirm] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const account = connection.accountLogin;
+  if (confirm)
+    return (
+      <GitHubRemoveConfirmation
+        {...props}
+        onCancel={() => {
+          setConfirm(false);
+          requestAnimationFrame(() => trigger.current?.focus());
+        }}
+      />
+    );
   return (
     <div className="acx-actions">
       <button
         type="button"
         className="lk-btn"
+        aria-label={t("settings.github.checkAccount", { account })}
         disabled={controller.busy}
         onClick={() => {
           void controller.verify(connection);
@@ -279,18 +374,19 @@ function GitHubConnectionActions({
       <button
         type="button"
         className="lk-btn"
+        aria-label={t("settings.github.editAccount", { account })}
         disabled={controller.busy}
         onClick={() => controller.edit(connection)}
       >
         {t("settings.github.edit")}
       </button>
       <button
+        ref={trigger}
         type="button"
         className="lk-btn lk-btn-danger"
+        aria-label={t("settings.github.removeAccount", { account })}
         disabled={controller.busy}
-        onClick={() => {
-          void controller.remove(connection);
-        }}
+        onClick={() => setConfirm(true)}
       >
         {t("settings.github.remove")}
       </button>

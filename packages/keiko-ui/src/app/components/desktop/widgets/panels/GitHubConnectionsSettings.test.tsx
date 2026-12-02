@@ -15,6 +15,7 @@ import {
 } from "@/lib/github-connectors-api";
 import { listGitHubPods } from "@/lib/github-pods-api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages, type Locale } from "@/lib/i18n";
+import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import { GitHubConnectionsSettings } from "./GitHubConnectionsSettings";
 import messages from "./settings-i18n.messages.json";
 
@@ -60,7 +61,7 @@ function failure(reason: GitHubConnectionFailureReason): GitHubConnectionFailure
 }
 
 async function renderLocale(locale: Locale): Promise<ReturnType<typeof render>> {
-  await loadLocaleMessages(locale);
+  await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
   localStorage.setItem(I18N_STORAGE_KEY, locale);
   return render(
     <I18nProvider>

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { URL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { validateGitHubOpenApiManifest } from "../testing/github-chat-lab/openapi-inventory.mjs";
 
 const manifest = JSON.parse(
   readFileSync(
@@ -12,6 +13,25 @@ const manifest = JSON.parse(
 const operations = Object.entries(manifest.operations);
 
 describe("GitHub OpenAPI provenance", () => {
+  it("passes the offline gate against the pinned descriptions", () => {
+    expect(() => validateGitHubOpenApiManifest(manifest)).not.toThrow();
+  });
+
+  it("rejects a changed source digest", () => {
+    const changed = structuredClone(manifest);
+    changed.sources[0].sha256 = "a".repeat(64);
+    expect(() => validateGitHubOpenApiManifest(changed)).toThrow("source-provenance");
+  });
+
+  it("rejects an edited operation even when the edited inventory has a matching digest", () => {
+    const changed = structuredClone(manifest);
+    changed.operations["GET /user/repos"]["api.github.com"] = "changed-family";
+    changed.inventorySha256 = createHash("sha256")
+      .update(JSON.stringify(changed.operations))
+      .digest("hex");
+    expect(() => validateGitHubOpenApiManifest(changed)).toThrow("manifest-drift");
+  });
+
   it("retains the complete keyed operation union and its digest", () => {
     expect(manifest.restVersion).toBe("2022-11-28");
     expect(operations).toHaveLength(manifest.operationCount);

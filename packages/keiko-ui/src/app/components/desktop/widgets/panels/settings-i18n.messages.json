@@ -1811,6 +1811,38 @@
     "en": "Remove connection",
     "de": "Verbindung entfernen"
   },
+  "settings.github.checkAccount": {
+    "en": "Verify connection for {account}",
+    "de": "Verbindung für {account} prüfen"
+  },
+  "settings.github.editAccount": {
+    "en": "Edit connection for {account}",
+    "de": "Verbindung für {account} bearbeiten"
+  },
+  "settings.github.removeAccount": {
+    "en": "Remove connection for {account}",
+    "de": "Verbindung für {account} entfernen"
+  },
+  "settings.github.removeConfirm": {
+    "en": "Remove the connection for {account}?",
+    "de": "Verbindung für {account} entfernen?"
+  },
+  "settings.github.removeImpact": {
+    "en": "Linked GitHub Pods will lose access ({count}).",
+    "de": "Verknüpfte GitHub-Pods verlieren den Zugriff ({count})."
+  },
+  "settings.github.loadingPods": {
+    "en": "Checking which GitHub Pods use this connection…",
+    "de": "Verknüpfte GitHub-Pods werden geprüft…"
+  },
+  "settings.github.podCountFailed": {
+    "en": "Could not check which GitHub Pods use this connection.",
+    "de": "Verknüpfte GitHub-Pods konnten nicht geprüft werden."
+  },
+  "settings.github.retry": {
+    "en": "Retry",
+    "de": "Erneut versuchen"
+  },
   "settings.github.cancel": {
     "en": "Cancel",
     "de": "Abbrechen"
@@ -1850,6 +1882,10 @@
   "settings.github.permissions.classic": {
     "en": "Observed classic token scopes: {scopes}",
     "de": "Ermittelte Berechtigungsbereiche des klassischen Tokens: {scopes}"
+  },
+  "settings.github.permissions.classicEmpty": {
+    "en": "GitHub reported no classic token scopes.",
+    "de": "GitHub hat keine Berechtigungsbereiche für das klassische Token gemeldet."
   },
   "settings.github.permissions.named": {
     "en": "Required permissions: {permissions}.",
