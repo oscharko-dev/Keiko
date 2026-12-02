@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "openApiCommit": "2ffaf02fb335954c9f580adf4b92df39505123e3",
+  "upstreamRevision": "2ffaf02fb335954c9f580adf4b92df39505123e3",
   "restVersion": "2022-11-28",
   "operationCount": 1709,
   "inventorySha256": "c848825c2846d573f193246144dfe554f7c23eb7c291c0a52ec6be3275e40499",

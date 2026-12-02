@@ -32,7 +32,7 @@ describe("GitHub OpenAPI provenance", () => {
     "reconstructs the exact $id inventory and selected read parameters",
     (source) => {
       expect(source.url).toContain(
-        `github/rest-api-description/${manifest.openApiCommit}/descriptions/${source.id}/`,
+        `github/rest-api-description/${manifest.upstreamRevision}/descriptions/${source.id}/`,
       );
       expect(source.sha256).toMatch(/^[a-f0-9]{64}$/u);
       const native = operations.filter(([, variants]) => Object.hasOwn(variants, source.id));

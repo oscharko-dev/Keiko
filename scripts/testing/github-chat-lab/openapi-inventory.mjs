@@ -13,12 +13,15 @@ const DESTINATION = new URL(
 const METHODS = new Set(["get", "post", "put", "patch", "delete", "head", "options", "trace"]);
 
 const SOURCES = [
-  ["api.github.com", "130194bbeda357174f75c7528e4381c6114e8efc76baee4c61a04706f134f09f"],
-  ["ghec", "baf0fd2fed294c412390f1a48230c3daac69260f710f142675983ed0b5da16fa"],
-  ["ghes-3.20", "12dec7b896605a2e24b52b3dfd14fbdd33135ac31be93421f8e6a01bc132820d"],
-  ["ghes-3.21", "24cedc36e46ca3d37c4c31dde0417fe476d15f27a9f7abea731566b0d98f84d3"],
-  ["ghes-3.22", "c61d0914500b7732b380dfefc22a8992f636c143ea1932b9047feb0f1cf961de"],
-  ["ghes-3.23", "9d5d4b6471e42c7a816b017b3220ef4408a961703cd9433caacaf0ca00514459"],
+  {
+    id: "api.github.com",
+    sha256: "130194bbeda357174f75c7528e4381c6114e8efc76baee4c61a04706f134f09f",
+  },
+  { id: "ghec", sha256: "baf0fd2fed294c412390f1a48230c3daac69260f710f142675983ed0b5da16fa" },
+  { id: "ghes-3.20", sha256: "12dec7b896605a2e24b52b3dfd14fbdd33135ac31be93421f8e6a01bc132820d" },
+  { id: "ghes-3.21", sha256: "24cedc36e46ca3d37c4c31dde0417fe476d15f27a9f7abea731566b0d98f84d3" },
+  { id: "ghes-3.22", sha256: "c61d0914500b7732b380dfefc22a8992f636c143ea1932b9047feb0f1cf961de" },
+  { id: "ghes-3.23", sha256: "9d5d4b6471e42c7a816b017b3220ef4408a961703cd9433caacaf0ca00514459" },
 ];
 
 const CONNECTOR_READS = new Set([
@@ -132,7 +135,7 @@ function sourceRows(source, union) {
   };
 }
 
-async function loadSource(directory, [id, sha256]) {
+async function loadSource(directory, { id, sha256 }) {
   const filename = `${id}.${VERSION}.json`;
   const bytes = await readFile(join(directory, filename));
   requireValue(digest(bytes) === sha256, "source-digest");
@@ -153,7 +156,7 @@ export async function buildGitHubOpenApiManifest(directory) {
   );
   return {
     schemaVersion: 1,
-    openApiCommit: TREE,
+    upstreamRevision: TREE,
     restVersion: VERSION,
     operationCount: union.size,
     inventorySha256: digest(JSON.stringify(operations)),
