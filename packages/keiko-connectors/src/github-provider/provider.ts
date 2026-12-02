@@ -22,6 +22,7 @@ import { resolveGitHubRepository, type GitHubRepositoryScope } from "./repositor
 
 export type GitHubHttpReadResult =
   | Exclude<GitHubProbeResult, GitHubProbeResponse>
+  | { readonly kind: "stale-connection" }
   | (GitHubProbeResponse & { readonly more?: boolean; readonly truncated?: boolean });
 
 export interface GitHubReadBinding {
@@ -73,7 +74,7 @@ function refusal(reason: string, facts: CatalogJsonObject = {}): ManagedMcpToolR
 
 function observedRemoteFailure(
   tool: GitHubReadTool,
-  response: GitHubHttpReadResult,
+  response: Exclude<GitHubHttpReadResult, { kind: "stale-connection" }>,
 ): ManagedMcpToolResult | undefined {
   if (
     tool === "github.pull-request-diff" &&
@@ -153,6 +154,7 @@ function operationResult(
   response: GitHubHttpReadResult,
   options: Parameters<typeof projectGitHubOperation>[2],
 ): ManagedMcpToolResult {
+  if (response.kind === "stale-connection") return refusal("connector-scope-missing");
   const failure = observedRemoteFailure(operation.tool, response);
   if (failure !== undefined) return failure;
   return response.kind === "response"

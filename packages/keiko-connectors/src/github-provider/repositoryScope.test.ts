@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { checkProperty } from "../../../../tests/support/property-testing.js";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
 import {
   createGitHubRepositoryScope,
@@ -47,6 +48,21 @@ describe("repository authority", () => {
       ),
     ).toBeUndefined();
   });
+
+  it("recognizes GitHub pull request tabs without accepting further path segments", () => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new TypeError("Invalid fixture URL");
+    const pull = "https://github.com/Fixture/Alpha/pull/42";
+    for (const tab of ["files", "commits", "checks"]) {
+      expect(parseGitHubPullLink(`${pull}/${tab}#review`, endpoints)).toEqual({
+        repository: "fixture/alpha",
+        number: 42,
+      });
+    }
+    for (const suffix of ["/other", "/files/other", "/files/"]) {
+      expect(parseGitHubPullLink(`${pull}${suffix}`, endpoints)).toBeUndefined();
+    }
+  });
 });
 
 it("removes and counts hidden authored content while preserving a bounded UTF-8 prefix", () => {
@@ -64,5 +80,28 @@ it("removes and counts hidden authored content while preserving a bounded UTF-8 
     authorAssociation: "UNKNOWN",
     hiddenContentCount: 0,
     trimmed: true,
+  });
+});
+
+it("keeps invisible Unicode tags and variation selectors out of authored text", async () => {
+  expect(projectGitHubAuthoredText("start\u{E0061}\uFE0F\u{E0100}end", "NONE", 100)).toEqual({
+    text: "startend",
+    authorAssociation: "NONE",
+    hiddenContentCount: 3,
+    trimmed: false,
+  });
+  await checkProperty({
+    name: "invisible GitHub authored text",
+    generate: (random) =>
+      [
+        random.integer(0xe0000, 0xe007f),
+        random.integer(0xfe00, 0xfe0f),
+        random.integer(0xe0100, 0xe01ef),
+      ].map((codePoint) => String.fromCodePoint(codePoint)),
+    property: (hidden) => {
+      const projection = projectGitHubAuthoredText(`é🙂${hidden.join("")}終`, "OWNER", 100);
+      expect(projection.text).toBe("é🙂終");
+      expect(projection.hiddenContentCount).toBe(hidden.length);
+    },
   });
 });

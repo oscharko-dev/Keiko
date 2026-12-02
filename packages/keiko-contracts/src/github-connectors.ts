@@ -1,4 +1,5 @@
 export type GitHubDeployment = "github-com" | "enterprise-cloud" | "enterprise-server";
+export const MAX_GITHUB_POD_REPOSITORIES = 50;
 
 export const GITHUB_CONNECTION_FAILURE_REASONS = [
   "access-forbidden",

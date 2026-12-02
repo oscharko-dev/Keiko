@@ -1,3 +1,4 @@
+import { MAX_GITHUB_POD_REPOSITORIES } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { GitHubConnectionEndpoints } from "../github-connection-url.js";
 
 export interface GitHubRepository {
@@ -19,7 +20,7 @@ interface GitHubPullReference {
 
 const OWNER = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/u;
 const NAME = /^[A-Za-z0-9._-]{1,100}$/u;
-const MAX_REPOSITORIES = 50;
+const PULL_TABS = new Set(["files", "commits", "checks"]);
 
 function validRepositoryName(owner: string, name: string): boolean {
   return OWNER.test(owner) && NAME.test(name) && name !== "." && name !== "..";
@@ -48,7 +49,7 @@ export function createGitHubRepositoryScope(
   if (
     !positiveIdentity(generation) ||
     repositories.length === 0 ||
-    repositories.length > MAX_REPOSITORIES
+    repositories.length > MAX_GITHUB_POD_REPOSITORIES
   )
     throw new TypeError("Invalid GitHub repository scope");
   const identities = new Set<number>();
@@ -92,15 +93,10 @@ export function parseGitHubPullLink(
 }
 
 function parsePullPath(path: string): GitHubPullReference | undefined {
-  const [, owner, repo, segment, id, trailing] = path.split("/");
-  const repository = githubRepositorySlug(`${owner ?? ""}/${repo ?? ""}`);
-  const number = Number(id);
-  return repository !== undefined &&
-    segment === "pull" &&
-    trailing === undefined &&
-    typeof id === "string" &&
-    /^[1-9]\d{0,14}$/u.test(id) &&
-    positiveIdentity(number)
-    ? { repository, number }
+  const [, owner = "", repo = "", segment, id = "", tab, extra] = path.split("/");
+  if (extra !== undefined || (tab !== undefined && !PULL_TABS.has(tab))) return undefined;
+  const repository = githubRepositorySlug(`${owner}/${repo}`);
+  return repository !== undefined && segment === "pull" && /^[1-9]\d{0,14}$/u.test(id)
+    ? { repository, number: Number(id) }
     : undefined;
 }

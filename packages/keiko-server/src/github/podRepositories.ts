@@ -35,6 +35,7 @@ export function createGitHubRepositoryProbe(
       { kind: "rest", accept: "json", path, query: new URLSearchParams(params) },
       context,
     );
+    if (response.kind === "stale-connection") return { status: "failed", reason: "target-refused" };
     const failure = githubResponseFailure(response);
     if (failure !== undefined) return failure;
     if (response.kind !== "response" || response.truncated === true) return invalidResponse();

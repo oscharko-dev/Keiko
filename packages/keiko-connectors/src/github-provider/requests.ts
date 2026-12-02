@@ -56,6 +56,12 @@ function encodedFilePath(path: unknown = ""): string | undefined {
   return segments.every(safePathSegment) ? segments.map(encodeURIComponent).join("/") : undefined;
 }
 
+function encodedRef(value: unknown): string | undefined {
+  return typeof value === "string" && safePathSegment(value) && !/\p{Surrogate}/u.test(value)
+    ? encodeURIComponent(value)
+    : undefined;
+}
+
 function restPath(
   template: string,
   repository: GitHubRepository,
@@ -64,14 +70,14 @@ function restPath(
   const file = encodedFilePath(args.path);
   if (file === undefined) return undefined;
   const number = typeof args.number === "number" ? String(args.number) : undefined;
-  const base = text(args.base);
-  const head = text(args.head);
+  const base = encodedRef(args.base);
+  const head = encodedRef(args.head);
   const segments: Readonly<Record<string, string | undefined>> = {
     owner: encodeURIComponent(repository.owner),
     repo: encodeURIComponent(repository.name),
     pull_number: number,
     issue_number: number,
-    ref: text(args.commit),
+    ref: encodedRef(args.commit),
     basehead: base === undefined || head === undefined ? undefined : `${base}...${head}`,
     path: file,
   };
@@ -86,7 +92,7 @@ function substituteRoute(
   for (const [placeholder, key] of template.matchAll(/\{([a-z_]+)\}/gu)) {
     const segment = key !== undefined && Object.hasOwn(segments, key) ? segments[key] : undefined;
     if (segment === undefined) return undefined;
-    result = result.replace(placeholder, segment);
+    result = result.replace(placeholder, () => segment);
   }
   return result;
 }

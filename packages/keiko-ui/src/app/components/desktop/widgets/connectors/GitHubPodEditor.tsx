@@ -209,9 +209,7 @@ function usePodEditor(
   const locked = useRef(false);
   const selection = connection === undefined ? undefined : scopeInput(connection, scope);
   const renameOnly =
-    pod !== undefined &&
-    pod.connection.id === connectionId &&
-    (connection === undefined || sameScope(pod, selection));
+    pod?.connection.id === connectionId && (connection === undefined || sameScope(pod, selection));
   const name = displayName.trim();
   const valid = name.length > 0 && (selection !== undefined || renameOnly);
   return {
