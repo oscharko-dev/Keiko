@@ -180,8 +180,11 @@ async function closeRoles(opened, group) {
 }
 
 async function openRoles(shared, ports, opened) {
-  const results = await Promise.allSettled(
-    Object.keys(ROLE_LABELS).map(async (role) => {
+  // Every browser activates the same installed model. Open them in order so their readiness
+  // requests do not compete on the local gateway.
+  const failed = await Object.keys(ROLE_LABELS).reduce(async (previous, role) => {
+    const earlierFailure = await previous;
+    try {
       const browser = await ports.openBrowser(shared.context, {
         label: ROLE_LABELS[role],
         tokenFile: shared.fixture.actors[role].tokenFile,
@@ -192,10 +195,12 @@ async function openRoles(shared, ports, opened) {
       shared.group.chats ??= {};
       shared.group.chats[role] = browser.chat.id;
       shared.persist();
-    }),
-  );
-  if (results.some(({ status }) => status === "rejected"))
-    throw new TypeError("Role browser initialization is unavailable");
+      return earlierFailure;
+    } catch {
+      return true;
+    }
+  }, Promise.resolve(false));
+  if (failed) throw new TypeError("Role browser initialization is unavailable");
 }
 
 function executePlan(shared, opened, ports) {
