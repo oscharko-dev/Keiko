@@ -149,7 +149,11 @@ describe("GitHub managed provider", () => {
   });
 });
 
-function response(body: unknown, status = 200, headers?: HeadersInit): GitHubHttpReadResult {
+function response(
+  body: unknown,
+  status = 200,
+  headers?: HeadersInit,
+): Extract<GitHubHttpReadResult, { kind: "response" }> {
   return { kind: "response", status, headers: new Headers(headers), body };
 }
 

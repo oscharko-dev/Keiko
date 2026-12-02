@@ -917,7 +917,7 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     const result = lastNativeResult(f);
     expect(result).toMatchObject({ status: "completed", data: { outcome: "succeeded" } });
     const data = result?.data;
-    if (data === null || typeof data !== "object" || Array.isArray(data))
+    if (data === null || typeof data !== "object" || !("items" in data))
       throw new Error("Missing result projection");
     if (scenario.resultItem === undefined) expect(data.items).toEqual([]);
     else expect(data.items).toContainEqual(expect.objectContaining(scenario.resultItem));
