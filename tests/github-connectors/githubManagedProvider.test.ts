@@ -11,6 +11,7 @@ import {
   GITHUB_REVIEW_THREADS_QUERY,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 
 const TOKEN = "synthetic-github-management-token";
 
@@ -107,4 +108,11 @@ it("keeps the GraphQL document fixed and follows no advertised pagination URL", 
   expect(call?.[0]).toBe(target.endpoints.graphqlUrl);
   expect(call?.[1]?.method).toBe("POST");
   expect(call?.[1]?.body).toBe(JSON.stringify({ query: GITHUB_REVIEW_THREADS_QUERY, variables }));
+});
+
+it("keeps the review-thread query validated against the six official GitHub schemas", () => {
+  // Source snapshots and revalidation steps are in docs/local-knowledge/github-api-coverage/README.md.
+  expect(sha256Hex(GITHUB_REVIEW_THREADS_QUERY)).toBe(
+    "ca69a5f9399297f9b2ce2b392a0d2b461823adf5ff5bca505384a95bd5790591",
+  );
 });

@@ -4,7 +4,10 @@ import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
-import type { GitHubConnectionView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type {
+  GitHubConnectionFailureReason,
+  GitHubConnectionView,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { NO_LOCAL_VAULT_KEYCHAIN } from "@oscharko-dev/keiko-security/secret-vault";
 import {
   expectActivityLogProof,
@@ -27,6 +30,9 @@ const BASE = "/api/github-connectors/connections";
 const URL = "https://github.com";
 const TOKEN = "synthetic-github-connection-route-secret";
 const REPLACEMENT = "synthetic-github-replacement-route-secret";
+const UPSTREAM_DETAIL = "private verification response detail";
+const ADVISORY_HOST = "synthetic-advisory.invalid";
+const ENTERPRISE_URL = "https://192.168.10.2/forge";
 const CORRELATION = "github-settings-route-proof";
 const cleanups: (() => void)[] = [];
 
@@ -42,6 +48,13 @@ interface RouteFixture {
   readonly restart: () => GitHubConnectionRuntime;
   readonly fetchImpl: Mock<typeof fetch>;
   readonly sink: ReturnType<typeof createFileServerLogSink>;
+}
+
+interface VerificationHttpFailure {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly reason: GitHubConnectionFailureReason;
+  readonly facts?: Readonly<Record<string, unknown>>;
 }
 
 function fixture(): RouteFixture {
@@ -135,6 +148,33 @@ function request(
   );
 }
 
+function expectClosedRefusal(
+  f: RouteFixture,
+  result: RouteResult,
+  expected: { readonly status: "failed"; readonly reason: GitHubConnectionFailureReason },
+): string {
+  expect(result).toMatchObject({ status: 200, headers: { "cache-control": "no-store" } });
+  expect(result.body).toEqual(expected);
+  expect(f.restart().custody.list()).toEqual([]);
+  f.sink.flush?.();
+  const raw = readPersistedActivityLog(f.stateDir);
+  const lines = persistedActivityLogLines(raw, "github.connection.activity");
+  expect(lines).toHaveLength(1);
+  const [line] = lines;
+  if (line === undefined) throw new Error("Missing GitHub connection refusal activity");
+  expect(expectActivityLogProof("github.connection.activity.body-free", line)).toMatchObject({
+    action: "create",
+    outcome: "refused",
+    reason: expected.reason,
+    correlationId: CORRELATION,
+  });
+  for (const secret of [TOKEN, UPSTREAM_DETAIL, ADVISORY_HOST, "secretRef"]) {
+    expect(JSON.stringify(result)).not.toContain(secret);
+    expect(raw).not.toContain(secret);
+  }
+  return raw;
+}
+
 describe("GitHub Settings connection custody on the BFF routes", () => {
   it("verifies before committing, exposes only public metadata and restores the credential after restart", async () => {
     const f = fixture();
@@ -188,11 +228,11 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
     expect(f.fetchImpl).toHaveBeenCalledTimes(2);
   });
 
-  it.each([
+  it.each<VerificationHttpFailure>([
     { status: 401, headers: {}, reason: "invalid-or-expired-token" },
     {
       status: 403,
-      headers: { "x-github-sso": "required; url=https://synthetic.invalid/secret" },
+      headers: { "x-github-sso": `required; url=https://${ADVISORY_HOST}/` },
       reason: "sso-authorization-required",
     },
     {
@@ -217,7 +257,7 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
     { status: 403, headers: {}, reason: "access-forbidden" },
     {
       status: 302,
-      headers: { location: "https://synthetic.invalid/secret" },
+      headers: { location: `https://${ADVISORY_HOST}/` },
       reason: "redirect-refused",
     },
     { status: 503, headers: {}, reason: "unreachable" },
@@ -228,26 +268,56 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
       const f = fixture();
       f.fetchImpl.mockResolvedValueOnce(
         Response.json(
-          { message: "Synthetic native message" },
+          { message: UPSTREAM_DETAIL },
           { status, headers: new Headers(Object.entries(headers)) },
         ),
       );
       const result = await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
-      expect(result.body).toEqual({ status: "failed", reason, ...facts });
-      expect(JSON.stringify(result.body)).not.toContain(TOKEN);
-      expect(JSON.stringify(result.body)).not.toContain("Synthetic native message");
-      expect(f.runtime.custody.list()).toEqual([]);
-      f.sink.flush?.();
-      const lines = persistedActivityLogLines(
-        readPersistedActivityLog(f.stateDir),
-        "github.connection.activity",
-      );
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain(`"reason":"${reason}"`);
-      expect(lines[0]).not.toContain(TOKEN);
-      expect(lines[0]).not.toContain("synthetic.invalid");
+      expectClosedRefusal(f, result, { status: "failed", reason, ...facts });
+      expect(f.fetchImpl).toHaveBeenCalledTimes(1);
+      const [url, options] = f.fetchImpl.mock.calls[0] ?? [];
+      expect(url).toBe("https://api.github.com/user");
+      expect(options?.body).toBeUndefined();
+      expect(new Headers(options?.headers).get("authorization")).toBe(`Bearer ${TOKEN}`);
     },
   );
+
+  it.each([
+    ["DEPTH_ZERO_SELF_SIGNED_CERT", "tls-untrusted"],
+    ["ERR_TLS_CERT_ALTNAME_INVALID", "tls-untrusted"],
+    ["ECONNREFUSED", "unreachable"],
+  ] as const)(
+    "classifies transport failure %s without exposing its details",
+    async (code, reason) => {
+      const f = fixture();
+      const cause = Object.assign(new Error(TOKEN), { code });
+      f.fetchImpl.mockRejectedValue(new TypeError(UPSTREAM_DETAIL, { cause }));
+      const refused = await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
+      const raw = expectClosedRefusal(f, refused, { status: "failed", reason });
+      const [line, ...extra] = persistedActivityLogLines(raw, "github.transport.failed");
+      if (line === undefined) throw new Error("Missing GitHub transport failure activity");
+      expect(extra).toHaveLength(0);
+      expect(expectActivityLogProof("github.transport.failed.body-free", line)).toMatchObject({
+        phase: "verify",
+        reason,
+        correlationId: CORRELATION,
+      });
+    },
+  );
+
+  it("refuses an unsupported Enterprise Server before dispatching its token", async () => {
+    const f = fixture();
+    f.fetchImpl.mockResolvedValueOnce(
+      Response.json({ installed_version: "3.19.99", message: UPSTREAM_DETAIL }),
+    );
+    const refused = await invoke(f, "POST", "", { baseUrl: ENTERPRISE_URL, token: TOKEN });
+    expectClosedRefusal(f, refused, { status: "failed", reason: "unsupported-enterprise-server" });
+    expect(f.fetchImpl).toHaveBeenCalledTimes(1);
+    const [url, options] = f.fetchImpl.mock.calls[0] ?? [];
+    expect(url).toBe(`${ENTERPRISE_URL}/api/v3/meta`);
+    expect(options?.body).toBeUndefined();
+    expect(new Headers(options?.headers).has("authorization")).toBe(false);
+  });
 
   it("refuses an unpaired request and persists only classified GitHub refusal facts", async () => {
     const f = fixture();

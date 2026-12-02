@@ -20,3 +20,27 @@ An update to the upstream commit or supported Enterprise Server releases require
 pinned sources, rebuilding with `--write` and reviewing the operation and parameter diff.
 
 [GitHub's OpenAPI documentation](https://docs.github.com/en/rest/about-the-rest-api/about-the-openapi-description-for-the-rest-api)
+
+## GraphQL review threads
+
+The fixed `github.review-threads` document passed GraphQL.js 16.12.0 validation against
+GitHub's published SDL for every supported deployment. The hermetic managed-provider test pins the
+SHA-256 of that exact production document. GitHub publishes the SDL through its public schema
+documentation. [GitHub GraphQL public schema](https://docs.github.com/en/graphql/overview/public-schema)
+
+The validation used these immutable schema snapshots from the `github/docs` repository.
+
+| Deployment                                                                                                                                                                 | SHA-256                                                            |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| [GitHub.com](https://raw.githubusercontent.com/github/docs/25e3666845c5e8b5958c3cce76acc0d72e48bd6c/src/graphql/data/fpt/schema.docs.graphql)                              | `2d1e72e608b866a977e522db4e6f3d2fe7950af9f4a5def843939757718a1277` |
+| [Enterprise Cloud](https://raw.githubusercontent.com/github/docs/25e3666845c5e8b5958c3cce76acc0d72e48bd6c/src/graphql/data/ghec/schema.docs.graphql)                       | `2d1e72e608b866a977e522db4e6f3d2fe7950af9f4a5def843939757718a1277` |
+| [Enterprise Server 3.20](https://raw.githubusercontent.com/github/docs/25e3666845c5e8b5958c3cce76acc0d72e48bd6c/src/graphql/data/ghes-3.20/schema.docs-enterprise.graphql) | `decea572d89c706e91f0a8584c451b45638e5f50ce9b8df96516b0e335111ec3` |
+| [Enterprise Server 3.21](https://raw.githubusercontent.com/github/docs/25e3666845c5e8b5958c3cce76acc0d72e48bd6c/src/graphql/data/ghes-3.21/schema.docs-enterprise.graphql) | `d9b6d056044116892caf384207a56aeab02832d5c567ccce893a2eea08abff01` |
+| [Enterprise Server 3.22](https://raw.githubusercontent.com/github/docs/25e3666845c5e8b5958c3cce76acc0d72e48bd6c/src/graphql/data/ghes-3.22/schema.docs-enterprise.graphql) | `fe9c21b8fa21a2991cbbb9cfa73a13b8f2642691f64d24184b324347b9fe1391` |
+| [Enterprise Server 3.23](https://raw.githubusercontent.com/github/docs/25e3666845c5e8b5958c3cce76acc0d72e48bd6c/src/graphql/data/ghes-3.23/schema.docs-enterprise.graphql) | `c637fe88e1b40d41a20e08a1a2ddd5fb8dfab8dd4802ec2ce49fddd23dbb9812` |
+
+To reproduce the validation, build the connector package and download the snapshots to a private
+cache. Check their digests. Use a separate GraphQL.js installation to run
+`validate(buildSchema(schemaText), parse(GITHUB_REVIEW_THREADS_QUERY))` against each snapshot.
+Import the query from the built connector package and confirm that all six error arrays are empty
+before updating the pin.
