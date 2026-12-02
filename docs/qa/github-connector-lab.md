@@ -5,17 +5,19 @@
 Create a private state directory outside every checkout and temporary directory, with mode
 `0700`. Keep these three files in that directory with mode `0600`.
 
-| File             | Contents                                                                                                                |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `session.json`   | `{"version":1,"syntheticOnly":true,"repository":"OWNER/REPOSITORY"}` with the selected synthetic repository's full name |
-| `author.token`   | Personal access token for the fixture author                                                                            |
-| `reviewer.token` | Personal access token for a second GitHub account with write access to the private repository                           |
+| File             | Contents                                                                                      |
+| ---------------- | --------------------------------------------------------------------------------------------- |
+| `session.json`   | `{"version":1,"syntheticOnly":true,"organization":"OWNER","repository":"OWNER/REPOSITORY"}`   |
+| `author.token`   | Personal access token for the fixture author                                                  |
+| `reviewer.token` | Personal access token for a second GitHub account with write access to the private repository |
 
 Choose a repository dedicated to synthetic connector qualification in the authorized organization.
-Include a separate `lab` segment in the hyphen-separated repository name. The seeder uses the owner
-and repository in the private session descriptor, verifies the exact repository's privacy and
-identity, and creates the private repository if absent. The author needs Contents, Pull requests, Commit statuses, Workflows and
-Actions permissions for the fixture changes inside that repository. The reviewer needs Pull
+Include a separate `lab` segment in the hyphen-separated repository name. The seeder requires the
+repository owner to match the separately declared organization and checks the exact description
+`Synthetic GitHub connector qualification lab` in GitHub before changing any fixture. The seeder
+sets this description when it creates the private repository. The check workflow verifies the same
+marker before uploading check runs. The author needs Contents, Pull requests, Commit statuses,
+Workflows and Actions permissions for the fixture changes inside that repository. The reviewer needs Pull
 requests write, Content read, and read access to checks and commit statuses. GitHub classic tokens
 with `repo` can access the private repository. The author's classic token also needs `workflow` to
 create the lab workflow. Apply organization approval or SSO authorization in GitHub as required.

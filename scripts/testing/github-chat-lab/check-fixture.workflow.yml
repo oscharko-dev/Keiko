@@ -45,6 +45,9 @@ jobs:
           if (target.private !== true || target.full_name !== repo || target.fork || target.archived) {
             throw new Error("Private synthetic fixture required");
           }
+          if (target.description !== "Synthetic GitHub connector qualification lab") {
+            throw new Error("Synthetic lab marker required");
+          }
           const existing = await fetch(api + "/commits/" + head + "/check-runs", { headers, redirect: "error" });
           if (!existing.ok) throw new Error("Could not read synthetic checks");
           const { check_runs: checks } = await existing.json();

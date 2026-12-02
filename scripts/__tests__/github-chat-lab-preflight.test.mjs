@@ -20,6 +20,7 @@ const REPO = {
   id: 33,
   full_name: SYNTHETIC_REPOSITORY,
   private: true,
+  description: "Synthetic GitHub connector qualification lab",
   default_branch: "main",
   permissions: { pull: true, push: true },
 };

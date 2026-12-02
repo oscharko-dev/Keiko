@@ -22,7 +22,12 @@ function fixture() {
   const gitHub = scriptedGitHubSeed();
   writeFileSync(
     join(directory, "session.json"),
-    JSON.stringify({ version: 1, syntheticOnly: true, repository: SYNTHETIC_LAB.full_name }),
+    JSON.stringify({
+      version: 1,
+      syntheticOnly: true,
+      organization: "example-team",
+      repository: SYNTHETIC_LAB.full_name,
+    }),
     { mode: 0o600 },
   );
   writeFileSync(join(directory, "author.token"), AUTHOR_TOKEN, { mode: 0o600 });

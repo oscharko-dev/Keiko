@@ -80,6 +80,19 @@ export function labRepositoryName(value) {
   return slug;
 }
 
+const DEFAULT_LAB_ORGANIZATION = "oscharko-dev";
+
+function sessionRepository(session) {
+  const repository = labRepositoryName(session.repository);
+  const organization = session.organization ?? DEFAULT_LAB_ORGANIZATION;
+  requireLab(
+    typeof organization === "string" &&
+      organization.toLowerCase() === repository.split("/")[0].toLowerCase(),
+    "lab-organization-mismatch",
+  );
+  return repository;
+}
+
 function readToken(directory, actor) {
   const code = `${actor}-token-file-invalid`;
   const token = readBoundedFile(directory, `${actor}.token`, 512, code).trim();
@@ -91,7 +104,7 @@ export function loadLabAuthorSession(input) {
   const directory = privateLabRoot(input);
   const session = readLabJson(directory, "session.json", "invalid-private-session");
   requireLab(session?.version === 1 && session.syntheticOnly === true, "invalid-private-session");
-  const repository = labRepositoryName(session.repository);
+  const repository = sessionRepository(session);
   return { directory, repository, authorToken: readToken(directory, "author") };
 }
 

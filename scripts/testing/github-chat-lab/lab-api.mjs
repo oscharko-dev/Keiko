@@ -5,6 +5,7 @@ import { LabError, requireLab } from "./lab-session.mjs";
 const API = "https://api.github.com";
 const MAX_RESPONSE_BYTES = 2_000_000;
 const REQUEST_TIMEOUT_MS = 30_000;
+export const SYNTHETIC_LAB_REPOSITORY_DESCRIPTION = "Synthetic GitHub connector qualification lab";
 
 function requestUrl(path) {
   requireLab(
@@ -103,6 +104,10 @@ export async function assertLabRepository(api, repository) {
   requireLab(
     repo?.private === true && repo.full_name === repository && !repo.fork && !repo.archived,
     "synthetic-private-repository-required",
+  );
+  requireLab(
+    repo.description === SYNTHETIC_LAB_REPOSITORY_DESCRIPTION,
+    "synthetic-lab-marker-required",
   );
   requireLab(
     Number.isSafeInteger(repo.id) &&

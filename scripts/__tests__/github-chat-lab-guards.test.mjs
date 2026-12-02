@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { assertLabRepository } from "../testing/github-chat-lab/lab-api.mjs";
 import { withLabLock } from "../testing/github-chat-lab/lab-lock.mjs";
+import { provisionRepository } from "../testing/github-chat-lab/seed-author.mjs";
 import {
   loadLabAuthorSession,
   loadLabSession,
@@ -32,8 +33,14 @@ function scratch(root = homedir()) {
   return directory;
 }
 
-function privateSession(directory) {
-  const descriptor = { version: 1, syntheticOnly: true, repository: REPO };
+function privateSession(directory, fields = {}) {
+  const descriptor = {
+    version: 1,
+    syntheticOnly: true,
+    repository: REPO,
+    organization: "example-team",
+    ...fields,
+  };
   writeFileSync(join(directory, "session.json"), JSON.stringify(descriptor), { mode: 0o600 });
   writeFileSync(join(directory, "author.token"), AUTHOR, { mode: 0o600 });
   writeFileSync(join(directory, "reviewer.token"), REVIEWER, { mode: 0o600 });
@@ -54,6 +61,12 @@ describe("private GitHub lab directory and credentials", () => {
       authorToken: AUTHOR,
       reviewerToken: REVIEWER,
     });
+  });
+
+  it("refuses a copied session whose repository is outside its explicitly allowed organization", () => {
+    const directory = scratch();
+    privateSession(directory, { repository: "another-team/synthetic-lab-project" });
+    expect(() => loadLabAuthorSession(directory)).toThrow("lab-organization-mismatch");
   });
 
   it.each([
@@ -120,6 +133,7 @@ describe("GitHub lab repository admission", () => {
     archived: false,
     id: 12,
     default_branch: "main",
+    description: "Synthetic GitHub connector qualification lab",
   };
   function directReply(overrides) {
     return vi.fn(() =>
@@ -135,6 +149,12 @@ describe("GitHub lab repository admission", () => {
     const api = directReply({});
     await expect(assertLabRepository(api, REPO)).resolves.toMatchObject(PRIVATE_REPO);
     expect(api).toHaveBeenCalledExactlyOnceWith(`/repos/${REPO}`);
+  });
+
+  it("refuses an unmarked private repo before issuing any write", async () => {
+    const api = directReply({ description: "Ordinary private engineering repository" });
+    await expect(provisionRepository(api, REPO)).rejects.toThrow("synthetic-lab-marker-required");
+    expect(api.mock.calls).toEqual([[`/repos/${REPO}`, { statusOnly: true }], [`/repos/${REPO}`]]);
   });
 
   it.each([

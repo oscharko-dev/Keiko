@@ -6,6 +6,7 @@ export const SYNTHETIC_LAB = {
   id: 401,
   full_name: "example-team/synthetic-lab-reset",
   private: true,
+  description: "Synthetic GitHub connector qualification lab",
   archived: false,
   fork: false,
   default_branch: "main",

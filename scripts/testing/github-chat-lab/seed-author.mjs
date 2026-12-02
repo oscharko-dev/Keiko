@@ -3,7 +3,11 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { URL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { assertLabRepository, expectGitHub } from "./lab-api.mjs";
+import {
+  assertLabRepository,
+  expectGitHub,
+  SYNTHETIC_LAB_REPOSITORY_DESCRIPTION,
+} from "./lab-api.mjs";
 import { COMMIT_SHA } from "./fixture-registry.mjs";
 import {
   BASE_REVIEW_TEMPLATE,
@@ -19,8 +23,10 @@ import {
 import { labRepositoryName, requireLab } from "./lab-session.mjs";
 
 const CHECK_WORKFLOW_NAME = "keiko-lab-checks.yml";
-const PREVIOUS_CHECK_WORKFLOW_DIGEST =
-  "28daafe81a8b154844f57f3cc3b1b941632e8f93d59a064492ce9145f122f8ff";
+const PREVIOUS_CHECK_WORKFLOW_DIGESTS = new Set([
+  "28daafe81a8b154844f57f3cc3b1b941632e8f93d59a064492ce9145f122f8ff",
+  "1e664cbc754629cf6fe9f776dd48c3cc873fa07512ed553efcb5b6b1b6347c2c",
+]);
 const WORKFLOW_BODY = readFileSync(
   new URL("./check-fixture.workflow.yml", import.meta.url),
   "utf8",
@@ -41,7 +47,7 @@ export async function provisionRepository(api, repository) {
           name,
           private: true,
           auto_init: true,
-          description: "Synthetic GitHub connector qualification lab",
+          description: SYNTHETIC_LAB_REPOSITORY_DESCRIPTION,
         },
       }),
       201,
@@ -51,7 +57,7 @@ export async function provisionRepository(api, repository) {
   return assertLabRepository(api, repository);
 }
 
-async function ensureExactContent(api, repo, path, text, previousDigest) {
+async function ensureExactContent(api, repo, path, text, previousDigests) {
   const route = `${root(repo)}/contents/${path}`;
   const prior = await api(`${route}?ref=${encodeURIComponent(repo.default_branch)}`);
   let replacement;
@@ -64,8 +70,7 @@ async function ensureExactContent(api, repo, path, text, previousDigest) {
     const current = Buffer.from(stored.content, "base64").toString("utf8");
     if (current === text) return;
     requireLab(
-      previousDigest !== undefined &&
-        createHash("sha256").update(current).digest("hex") === previousDigest &&
+      previousDigests?.has(createHash("sha256").update(current).digest("hex")) === true &&
         COMMIT_SHA.test(stored.sha),
       "synthetic-base-file-conflict",
     );
@@ -102,7 +107,7 @@ export async function prepareDefaultBranch(api, repository) {
     repository,
     `.github/workflows/${CHECK_WORKFLOW_NAME}`,
     WORKFLOW_BODY,
-    PREVIOUS_CHECK_WORKFLOW_DIGEST,
+    PREVIOUS_CHECK_WORKFLOW_DIGESTS,
   );
   const sha = await branchSha(api, repository, repository.default_branch);
   requireLab(sha !== undefined, "synthetic-base-branch-missing");
