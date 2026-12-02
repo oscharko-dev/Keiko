@@ -6,10 +6,12 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   useEffect,
+  useEffectEvent,
   useId,
   useRef,
   useState,
   type Dispatch,
+  type RefObject,
   type SubmitEvent,
   type ReactNode,
   type SetStateAction,
@@ -270,6 +272,29 @@ interface ConnectionActionsProps {
   readonly t: I18nTranslate;
 }
 
+function useRemoveConfirmationKeyboard(
+  busy: boolean,
+  onCancel: () => void,
+): {
+  readonly dialog: RefObject<HTMLDivElement | null>;
+  readonly cancel: RefObject<HTMLButtonElement | null>;
+} {
+  const dialog = useRef<HTMLDivElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const dismiss = useEffectEvent((event: KeyboardEvent): void => {
+    if (event.key !== "Escape" || busy) return;
+    event.stopPropagation();
+    onCancel();
+  });
+  useEffect(() => {
+    cancel.current?.focus();
+    const element = dialog.current;
+    element?.addEventListener("keydown", dismiss);
+    return (): void => element?.removeEventListener("keydown", dismiss);
+  }, []);
+  return { dialog, cancel };
+}
+
 function GitHubRemoveConfirmation({
   connection,
   controller,
@@ -277,22 +302,16 @@ function GitHubRemoveConfirmation({
   onCancel,
 }: ConnectionActionsProps & { readonly onCancel: () => void }): ReactNode {
   const id = useId();
-  const cancel = useRef<HTMLButtonElement>(null);
+  const { dialog, cancel } = useRemoveConfirmationKeyboard(controller.busy, onCancel);
   const catalog = useGitHubPodsCatalog(true);
-  useEffect(() => cancel.current?.focus(), []);
   const count = catalog.pods.filter((pod) => pod.connection.id === connection.id).length;
   return (
-    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape uses the dialog's Cancel action.
     <div
+      ref={dialog}
       role="alertdialog"
       aria-labelledby={id}
       className="acx-notice"
       data-tone="danger"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || controller.busy) return;
-        event.stopPropagation();
-        onCancel();
-      }}
     >
       <p id={id}>{t("settings.github.removeConfirm", { account: connection.accountLogin })}</p>
       <GitHubRemoveImpact catalog={catalog} count={count} t={t} />
@@ -309,7 +328,7 @@ function GitHubRemoveConfirmation({
         <button
           type="button"
           className="lk-btn lk-btn-danger"
-          disabled={controller.busy || catalog.loading || catalog.failed}
+          disabled={controller.busy}
           onClick={() => {
             void controller.remove(connection);
           }}
@@ -340,7 +359,13 @@ function GitHubRemoveImpact({
         </button>
       </div>
     );
-  return <p>{t("settings.github.removeImpact", { count })}</p>;
+  return (
+    <p>
+      {count === 0
+        ? t("settings.github.removeImpactZero")
+        : t("settings.github.removeImpact", { count })}
+    </p>
+  );
 }
 
 function GitHubConnectionActions(props: ConnectionActionsProps): ReactNode {

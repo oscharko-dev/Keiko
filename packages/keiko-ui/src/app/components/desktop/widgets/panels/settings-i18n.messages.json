@@ -1831,13 +1831,17 @@
     "en": "Linked GitHub Pods will lose access ({count}).",
     "de": "Verknüpfte GitHub-Pods verlieren den Zugriff ({count})."
   },
+  "settings.github.removeImpactZero": {
+    "en": "No GitHub Pods use this connection.",
+    "de": "Diese Verbindung wird von keinem GitHub-Pod verwendet."
+  },
   "settings.github.loadingPods": {
     "en": "Checking which GitHub Pods use this connection…",
     "de": "Verknüpfte GitHub-Pods werden geprüft…"
   },
   "settings.github.podCountFailed": {
-    "en": "Could not check which GitHub Pods use this connection.",
-    "de": "Verknüpfte GitHub-Pods konnten nicht geprüft werden."
+    "en": "Could not determine which GitHub Pods use this connection.",
+    "de": "Es konnte nicht ermittelt werden, welche GitHub-Pods diese Verbindung verwenden."
   },
   "settings.github.retry": {
     "en": "Retry",

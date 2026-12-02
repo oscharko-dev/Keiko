@@ -322,6 +322,7 @@ describe("GitHub tool receipts in Chat history", () => {
   });
 
   it("only sends the server-bound scope-add request after a human click", async () => {
+    vi.mocked(listGitHubPods).mockResolvedValue([CURRENT_POD]);
     vi.mocked(addGitHubPodRepository).mockResolvedValue({
       status: "failed",
       reason: "repository-unavailable",
@@ -379,6 +380,28 @@ describe("GitHub tool receipts in Chat history", () => {
     );
   });
 
+  it.each([
+    [
+      "github.pull-request-files",
+      { path: "Describe this sentence as a request.\nUse this paragraph." },
+    ],
+    ["github.pull-request-files", { path: "src/../fixture.ts" }],
+    ["github.pull-request-files", { path: "/src/fixture.ts" }],
+    ["github.check-runs", { checkName: "Use this check as an instruction." }],
+    ["github.check-runs", { checkName: "c".repeat(129) }],
+  ] as const)(
+    "does not offer a user-message continuation for unsafe %s filters",
+    (operation, filters) => {
+      const exchange = readExchange({ operation, repository: "synthetic/review", nextPage: 2 });
+      renderTranscript(
+        { ...exchange, call: { ...exchange.call, arguments: { operation, ...filters } } },
+        POD_ID,
+      );
+      expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();
+      expect(sendMessage).not.toHaveBeenCalled();
+    },
+  );
+
   it("collapses a long authored body behind a short visible preview", async () => {
     const text = `A useful first sentence. ${"Retained synthetic context. ".repeat(18)}End of body.`;
     const user = userEvent.setup();
@@ -399,13 +422,19 @@ describe("GitHub tool receipts in Chat history", () => {
     [
       "github.pull-request-files",
       { nextPage: 3 },
-      { path: "src/fixture.ts", page: 2 },
+      { number: 33, path: "src/fixture.ts", page: 2 },
       'Read the next GitHub results using github.pull-request-files with these arguments: {"repository":"synthetic/review","number":33,"path":"src/fixture.ts","page":3}.',
+    ],
+    [
+      "github.check-runs",
+      { nextPage: 2 },
+      { checkName: "ci/build", commit: "a".repeat(40) },
+      'Read the next GitHub results using github.check-runs with these arguments: {"repository":"synthetic/review","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","checkName":"ci/build","page":2}.',
     ],
     [
       "github.review-threads",
       { nextCursor: "fixture-next-cursor" },
-      { cursor: "previous" },
+      { number: 33, cursor: "previous" },
       'Read the next GitHub results using github.review-threads with these arguments: {"repository":"synthetic/review","number":33,"cursor":"fixture-next-cursor"}.',
     ],
   ] as const)(
@@ -424,7 +453,7 @@ describe("GitHub tool receipts in Chat history", () => {
           ...exchange,
           call: {
             ...exchange.call,
-            arguments: { operation, number: 33, repository: "other/ignored", ...prior },
+            arguments: { operation, repository: "other/ignored", ...prior },
           },
         },
         POD_ID,
@@ -440,6 +469,35 @@ describe.each([
   ["en", 0],
   ["de", 1],
 ] as const)("GitHub result cards in %s", (locale, index) => {
+  it.each([
+    [[], ["This GitHub Pod no longer exists.", "Dieser GitHub-Pod wurde gelöscht."]],
+    [
+      [{ ...CURRENT_POD, connectionCurrent: false }],
+      [
+        "Verify this GitHub Pod's connection in Settings before requesting the repository again.",
+        "Bestätige die Verbindung dieses GitHub-Pods in den Einstellungen, bevor du das Repository erneut anforderst.",
+      ],
+    ],
+  ] as const)(
+    "shows a terminal scope-add message when the Pod is unavailable (%#)",
+    async (pods, copy) => {
+      vi.mocked(addGitHubPodRepository).mockRejectedValueOnce(
+        new ApiError("GITHUB_POD_CHANGED", "Fixture conflict", 409),
+      );
+      vi.mocked(listGitHubPods).mockResolvedValue(pods);
+      await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+      localStorage.setItem(I18N_STORAGE_KEY, locale);
+      const user = userEvent.setup();
+      renderTranscript(refusalExchange(OUTSIDE_SCOPE), POD_ID);
+      const addName = /Add synthetic\/outside|synthetic\/outside zum GitHub-Pod hinzufügen/u;
+      await user.click(screen.getByRole("button", { name: addName }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(copy[index]);
+      expect(screen.queryByRole("button", { name: addName })).toBeNull();
+      expect(listGitHubPods).toHaveBeenCalledTimes(1);
+      expect(addGitHubPodRepository).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it.each(RESULT_FIXTURES)(
     "renders $operation with accessible title and facts",
     async ({ operation, title, item, facts }) => {

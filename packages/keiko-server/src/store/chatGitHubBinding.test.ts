@@ -2,14 +2,41 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, type TestContext } from "vitest";
 import { decodeGitHubChatState } from "./chatGitHubBinding.js";
 import { decodeJiraChatState } from "./chatJiraBinding.js";
 import { MIGRATIONS, runMigrations } from "./schema.js";
-import { createNodeUiStore } from "./index.js";
+import { createNodeUiStore, type UiStore } from "./index.js";
 
 const GITHUB = "aa6262ad-003d-4440-8519-5b84c3f87f01";
 const JIRA = "aa6262ad-003d-4440-8519-5b84c3f87f02";
+const SECOND_GITHUB = "aa6262ad-003d-4440-8519-5b84c3f87f03";
+
+function chatFixture({ onTestFinished }: TestContext): {
+  readonly store: UiStore;
+  readonly path: string;
+  readonly chat: ReturnType<UiStore["createChat"]>;
+  readonly setTime: (value: number) => void;
+} {
+  const project = mkdtempSync(join(realpathSync(tmpdir()), "keiko-chat-github-binding-"));
+  const path = join(project, "ui.db");
+  let now = 100;
+  const store = createNodeUiStore(path, { now: () => now });
+  onTestFinished(() => {
+    store.close();
+    rmSync(project, { recursive: true, force: true });
+  });
+  store.createProject(project);
+  const chat = store.createChat(project, "Synthetic Chat", "synthetic-model");
+  return {
+    store,
+    path,
+    chat,
+    setTime: (value): void => {
+      now = value;
+    },
+  };
+}
 
 function jiraJson(path: string, chatId: string): string {
   const db = new DatabaseSync(path, { readOnly: true });
@@ -48,6 +75,67 @@ describe("GitHub Chat binding storage", () => {
       }),
     ])
       expect(() => decodeGitHubChatState(raw)).toThrow("Stored GitHub Chat binding is invalid.");
+  });
+
+  it("requires verification of the exact valid Pod on both initial bind and rebind", (context) => {
+    const { store, chat } = chatFixture(context);
+    for (const [githubPodId, options] of [
+      [GITHUB, undefined],
+      [GITHUB, { verifiedGitHubPodId: SECOND_GITHUB }],
+      ["outside", { verifiedGitHubPodId: "outside" }],
+    ] as const) {
+      expect(() => store.updateChat(chat.id, { githubPodId }, options)).toThrow(
+        "A current verified GitHub Pod is required.",
+      );
+      expect(store.findChatById(chat.id)).toEqual(chat);
+    }
+    const patch = { githubPodId: GITHUB };
+    const bound = store.updateChat(chat.id, patch, { verifiedGitHubPodId: GITHUB });
+    expect(bound.githubPodBinding?.podId).toBe(GITHUB);
+    expect(() => store.updateChat(chat.id, patch)).toThrow(
+      "A current verified GitHub Pod is required.",
+    );
+    expect(store.findChatById(chat.id)).toEqual(bound);
+  });
+
+  it("retains the original generation and connection time when rebinding the same verified Pod", (context) => {
+    const { store, chat, setTime } = chatFixture(context);
+    const patch = { githubPodId: GITHUB };
+    const verified = { verifiedGitHubPodId: GITHUB };
+    const bound = store.updateChat(chat.id, patch, verified);
+    expect(bound.githubPodBinding).toEqual({
+      podId: GITHUB,
+      bindingGeneration: 1,
+      connectedAtMs: 100,
+    });
+    setTime(200);
+    const rebound = store.updateChat(chat.id, patch, verified);
+    expect(rebound.githubPodBinding).toEqual(bound.githubPodBinding);
+    expect(rebound.githubBindingGeneration).toBe(bound.githubBindingGeneration);
+    expect(store.findChatById(chat.id)?.githubPodBinding).toEqual(bound.githubPodBinding);
+  });
+
+  it("refuses to advance past the last safe generation without changing the saved binding", (context) => {
+    const { store, chat, path } = chatFixture(context);
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare("UPDATE chats SET github_pod_state_json = ? WHERE id = ?").run(
+        JSON.stringify({ generation: Number.MAX_SAFE_INTEGER - 1 }),
+        chat.id,
+      );
+    } finally {
+      db.close();
+    }
+    const bound = store.updateChat(
+      chat.id,
+      { githubPodId: GITHUB },
+      { verifiedGitHubPodId: GITHUB },
+    );
+    expect(bound.githubPodBinding?.bindingGeneration).toBe(Number.MAX_SAFE_INTEGER);
+    expect(() => store.updateChat(chat.id, { githubPodId: null })).toThrow(
+      "Chat GitHub binding generation is exhausted.",
+    );
+    expect(store.findChatById(chat.id)).toEqual(bound);
   });
 
   it("moves a preview binding forward and preserves both the Jira value and unrelated rows", () => {

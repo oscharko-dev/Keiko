@@ -2551,6 +2551,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.scopeAdded": "Repository added. Ask again to read the pull request.",
   "githubResults.scopeAddChanged":
     "The GitHub Pod changed. Select Add again to use its current settings.",
+  "githubResults.scopeAddMissing": "This GitHub Pod no longer exists.",
+  "githubResults.scopeAddDisconnected":
+    "Verify this GitHub Pod's connection in Settings before requesting the repository again.",
   "githubResults.scopeAddFailed":
     "The repository could not be added. Check the GitHub Pod and its connection, then try the request again.",
   "chat.connectors.jiraAdministration": "Administer the Jira instance",

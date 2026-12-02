@@ -377,8 +377,9 @@ async function updateExisting(
     return invalidRequest(ctx, pods, action === "update" ? updateAction(body) : action);
   if (action === "delete") {
     if (Object.keys(body).length !== 1) return invalidRequest(ctx, pods, action);
-    pods.remove(podId, expectedRevision, authority);
-    detachDeletedPod(deps, pods, podId, authority.correlationId);
+    pods.remove(podId, expectedRevision, authority, () => {
+      detachDeletedPod(deps, pods, podId, authority.correlationId);
+    });
     recordGitHubPodActivity(pods.activityLog, authority.correlationId, action, "completed");
     return result({ ok: true });
   }

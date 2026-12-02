@@ -310,6 +310,44 @@ describe("GitHub Pod human routes", () => {
     }
   });
 
+  it("retries a Pod delete with the same revision after Chat invalidation fails", async () => {
+    const f = fixture();
+    const pod = await createPod(f, await connection(f));
+    const chat = f.store.createChat(f.stateDir, "Synthetic bound Chat", "synthetic-model");
+    f.store.updateChat(chat.id, { githubPodId: pod.id }, { verifiedGitHubPodId: pod.id });
+    const invalidate = vi.spyOn(f.store, "invalidateGitHubPod").mockImplementationOnce(() => {
+      throw new Error("Synthetic Chat invalidation failure");
+    });
+    const deletion = {
+      method: "DELETE",
+      suffix: "/pods/:id",
+      id: pod.id,
+      body: { expectedRevision: pod.revision },
+    };
+    try {
+      expect((await invoke(f, deletion)).status).toBe(500);
+      expect(f.pods.get(f.ownerDigest, pod.id)?.revision).toBe(pod.revision);
+      expect(f.store.findChatById(chat.id)?.githubPodBinding?.podId).toBe(pod.id);
+      expect((await invoke(f, deletion)).status).toBe(200);
+      expect(f.pods.get(f.ownerDigest, pod.id)).toBeUndefined();
+      expect(f.store.findChatById(chat.id)?.githubPodBinding).toBeUndefined();
+      f.sink.flush?.();
+      const activities = persistedActivityLogLines(
+        readPersistedActivityLog(f.stateDir),
+        "github.pod.activity",
+      )
+        .filter((line) => line.includes('"action":"unbind"') || line.includes('"action":"delete"'))
+        .map((line) => expectActivityLogProof("github.pod.activity.body-free", line));
+      expect(activities).toEqual([
+        expect.objectContaining({ action: "delete", outcome: "refused", reason: "internal" }),
+        expect.objectContaining({ action: "unbind", outcome: "completed" }),
+        expect.objectContaining({ action: "delete", outcome: "completed" }),
+      ]);
+    } finally {
+      invalidate.mockRestore();
+    }
+  });
+
   it("validates the default repository and template scope before fetching any candidate", async () => {
     const f = fixture();
     const verified = await connection(f);

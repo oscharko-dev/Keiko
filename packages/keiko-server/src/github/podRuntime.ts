@@ -72,7 +72,12 @@ export interface GitHubPodRuntime {
     request: GitHubPodAddRepositoryRequest,
     context: OperationContext,
   ) => Promise<GitHubPodSaveResponse>;
-  readonly remove: (podId: string, revision: number, context: OperationContext) => void;
+  readonly remove: (
+    podId: string,
+    revision: number,
+    context: OperationContext,
+    beforeRemove: () => void,
+  ) => void;
   readonly activityLog: GitHubConnectionRuntime["activityLog"];
 }
 
@@ -331,10 +336,17 @@ class PodRuntime implements GitHubPodRuntime {
     );
   }
 
-  remove(podId: string, revision: number, context: OperationContext): void {
+  remove(
+    podId: string,
+    revision: number,
+    context: OperationContext,
+    beforeRemove: () => void,
+  ): void {
     this.#options.connections.withPodWriteLease(() => {
       this.#original(podId, revision, context);
-      this.#store.write(this.#store.read().filter(({ id }) => id !== podId));
+      const retained = this.#store.read().filter(({ id }) => id !== podId);
+      beforeRemove();
+      this.#store.write(retained);
     });
   }
 }

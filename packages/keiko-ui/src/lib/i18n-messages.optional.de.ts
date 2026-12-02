@@ -2704,6 +2704,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.scopeAdded": "Repository hinzugefügt. Frage erneut, um den Pull Request zu lesen.",
   "githubResults.scopeAddChanged":
     "Der GitHub-Pod wurde geändert. Wähle erneut Hinzufügen, um seine aktuellen Einstellungen zu verwenden.",
+  "githubResults.scopeAddMissing": "Dieser GitHub-Pod wurde gelöscht.",
+  "githubResults.scopeAddDisconnected":
+    "Bestätige die Verbindung dieses GitHub-Pods in den Einstellungen, bevor du das Repository erneut anforderst.",
   "githubResults.scopeAddFailed":
     "Das Repository konnte nicht hinzugefügt werden. Prüfe den GitHub-Pod und seine Verbindung und wiederhole die Anfrage.",
   "chat.connectors.jiraAdministration": "Jira-Instanz administrieren",

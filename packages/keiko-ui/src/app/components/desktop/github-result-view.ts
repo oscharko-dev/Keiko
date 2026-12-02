@@ -1,7 +1,6 @@
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { foldToolOperationName } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { isGitHubPodId } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { isBoundedText } from "@/lib/api-shared-primitives";
 import type { WidgetMessageKey } from "@/lib/optional-widget-i18n";
 
 export type GitHubResultRecord = Readonly<Record<string, unknown>>;
@@ -120,12 +119,37 @@ function isPullRequestNumber(value: number | undefined): value is number {
   return value !== undefined && value >= 1 && value <= 2_147_483_647;
 }
 
+function validPathFilter(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > 512) return false;
+  return value
+    .split("/")
+    .every(
+      (segment) => segment !== "." && segment !== ".." && /^[A-Za-z0-9._@+-]+$/u.test(segment),
+    );
+}
+
+function continuationNameFilters(
+  args: GitHubResultRecord,
+): Readonly<Record<string, string>> | undefined {
+  const { path, checkName } = args;
+  const filters: Record<string, string> = {};
+  // These values go into a user-role message, unlike the provider's general path and name inputs.
+  if (path !== undefined && path !== "") {
+    if (!validPathFilter(path)) return undefined;
+    filters.path = path;
+  }
+  if (checkName !== undefined) {
+    if (typeof checkName !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/@+-]{0,127}$/u.test(checkName))
+      return undefined;
+    filters.checkName = checkName;
+  }
+  return filters;
+}
+
 function retainedFilters(args: GitHubResultRecord): Readonly<Record<string, string | number>> {
   const filters: Record<string, string | number> = {};
   const number = gitHubResultCount(args.number);
   if (isPullRequestNumber(number)) filters.number = number;
-  for (const key of ["path", "checkName"])
-    if (isBoundedText(args[key], 512)) filters[key] = args[key];
   for (const key of ["commit", "base", "head"]) {
     const sha = gitHubResultText(args[key]);
     if (sha !== undefined && /^[a-f0-9]{40}$/iu.test(sha)) filters[key] = sha;
@@ -144,10 +168,11 @@ function readContinuation(
   const operation = gitHubResultText(data.operation);
   if (operation === undefined) return undefined;
   const pointer = continuationPointer(operation, data);
-  if (pointer === undefined) return undefined;
+  const names = continuationNameFilters(exchange.call.arguments);
+  if (pointer === undefined || names === undefined) return undefined;
   return {
     operation,
-    parameters: { repository, ...retainedFilters(exchange.call.arguments), ...pointer },
+    parameters: { repository, ...retainedFilters(exchange.call.arguments), ...names, ...pointer },
   };
 }
 

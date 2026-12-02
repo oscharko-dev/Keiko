@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "jest-axe";
 import {
@@ -125,6 +126,38 @@ describe("GitHub connections in Settings", () => {
     ).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: /Remove connection/u }));
     expect(removeGitHubConnection).toHaveBeenCalledExactlyOnceWith(ACCOUNT);
+  });
+
+  it("reports an unavailable Pod count while keeping confirmed removal available", async () => {
+    vi.mocked(listGitHubPods).mockRejectedValueOnce(new Error("Synthetic Pod catalog failure"));
+    vi.mocked(removeGitHubConnection).mockResolvedValue({ ok: true });
+    const user = userEvent.setup();
+    await renderLocale("en");
+    await user.click(
+      await screen.findByRole("button", { name: /Remove connection for fixture-alex/u }),
+    );
+    const dialog = screen.getByRole("alertdialog", { name: /fixture-alex/u });
+    expect(await within(dialog).findByText(/Could not determine which GitHub Pods/u)).toBeVisible();
+    const remove = within(dialog).getByRole("button", { name: "Remove connection" });
+    expect(remove).toBeEnabled();
+    expect(removeGitHubConnection).not.toHaveBeenCalled();
+    await user.click(remove);
+    expect(removeGitHubConnection).toHaveBeenCalledExactlyOnceWith(ACCOUNT);
+  });
+
+  it("names zero linked Pods and restores trigger focus after Escape without removing", async () => {
+    const user = userEvent.setup();
+    await renderLocale("en");
+    const triggerName = /Remove connection for fixture-alex/u;
+    const trigger = await screen.findByRole("button", { name: triggerName });
+    await user.click(trigger);
+    const dialog = screen.getByRole("alertdialog", { name: /fixture-alex/u });
+    expect(await within(dialog).findByText("No GitHub Pods use this connection.")).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: triggerName })).toHaveFocus());
+    expect(removeGitHubConnection).not.toHaveBeenCalled();
   });
 
   describe.each(["en", "de"] as const)("in %s", (locale) => {
