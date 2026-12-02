@@ -15,3 +15,17 @@ export function bindPodRelayLifetime(runSignal: AbortSignal | undefined): AbortC
   if (runSignal?.aborted === true) endRun();
   return lifetime;
 }
+
+/** Share a teardown, including a close request re-entered by abort notification. */
+export function createPodRelayDisposer<Entry extends object>(
+  dispose: (entry: Entry) => Promise<void>,
+): (entry: Entry) => Promise<void> {
+  const disposals = new WeakMap<Entry, Promise<void>>();
+  return (entry): Promise<void> => {
+    const existing = disposals.get(entry);
+    if (existing !== undefined) return existing;
+    const pending = Promise.resolve().then(() => dispose(entry));
+    disposals.set(entry, pending);
+    return pending;
+  };
+}

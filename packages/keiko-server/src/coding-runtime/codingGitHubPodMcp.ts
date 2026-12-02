@@ -1,5 +1,5 @@
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import { bindPodRelayLifetime } from "./connector-pod-relay.js";
+import { bindPodRelayLifetime, createPodRelayDisposer } from "./connector-pod-relay.js";
 import {
   createGitHubReadProvider,
   githubPodReadOperations,
@@ -116,6 +116,13 @@ function nativeTools(host: Host): ExternalMcpConnection["tools"] {
 class CodingGitHubPodService implements CodingGitHubPods {
   readonly #log: ServerLogSink | undefined;
   readonly #runs = new Map<string, Entry>();
+  readonly #dispose = createPodRelayDisposer(async (entry: Entry): Promise<void> => {
+    try {
+      await entry.endpoint.close();
+    } finally {
+      await entry.host.close();
+    }
+  });
   readonly #bound = new Set<string>();
   #deps: Deps | undefined;
   #closed = false;
@@ -310,14 +317,14 @@ class CodingGitHubPodService implements CodingGitHubPods {
   async closeRun(runId: string): Promise<void> {
     const wasBound = this.#bound.delete(runId);
     const entry = this.#runs.get(runId);
-    this.#runs.delete(runId);
     try {
       if (entry !== undefined) {
+        const disposal = this.#dispose(entry);
         entry.lifetime.abort();
         try {
-          await entry.endpoint.close();
+          await disposal;
         } finally {
-          await entry.host.close();
+          if (this.#runs.get(runId) === entry) this.#runs.delete(runId);
         }
       }
     } finally {

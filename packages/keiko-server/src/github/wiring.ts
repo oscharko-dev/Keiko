@@ -1,16 +1,18 @@
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
-import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { errorKindOf, type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import {
+  activityLogErrorKindOr,
+  type ActivityLogErrorKind,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   requestGatewayGitHubRead,
   verifyGatewayGitHubConnection,
   type GitHubGatewayHttpOptions,
 } from "@oscharko-dev/keiko-connector-runtime";
 import {
-  ConnectorCredentialMetadataMissingError,
   GitHubConnectionStorageError,
   createGitHubConnectionCustody,
   githubConnectionEndpoints,
+  isGitHubSecretRef,
   type GitHubConnectionCustody,
   type GitHubConnectionExecution,
   type GitHubStoredConnection,
@@ -21,10 +23,10 @@ import type {
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
 import {
-  connectorCredentialDirectory,
   openConnectorCredentialVault,
   type OpenConnectorCredentialVaultOptions,
 } from "../connector-credential-vault.js";
+import { createConnectorCredentialRetirementJournal } from "../connector-credential-retirement.js";
 import {
   createGitHubConnectionMetadataStore,
   withGitHubConnectionStorage,
@@ -138,10 +140,11 @@ export function createGitHubConnectionRuntime(
   const { custody, execution } = createGitHubConnectionCustody({
     metadata: createGitHubConnectionMetadataStore(options.configPath),
     vault: lazyVault(options),
-    hasExistingVault: () =>
-      existsSync(
-        resolve(connectorCredentialDirectory(options.configPath), GITHUB_VAULT_DOMAIN.storeFile),
-      ),
+    retirementJournal: createConnectorCredentialRetirementJournal(
+      options.configPath,
+      "github-connection-retirements.json",
+      isGitHubSecretRef,
+    ),
     verify: (baseUrl, resolveToken, expectedAddressClass, signal, correlationId) =>
       verifyGatewayGitHubConnection({
         ...gatewayOptions(options, resolveToken, signal, correlationId),
@@ -149,15 +152,24 @@ export function createGitHubConnectionRuntime(
         expectedAddressClass,
       }),
     recordCleanupFailure: (correlationId, error) => {
-      const missing = error instanceof ConnectorCredentialMetadataMissingError;
-      const storageKind = error instanceof GitHubConnectionStorageError ? error.kind : "internal";
       recordGitHubConnectionActivity(
         options.activityLog,
         correlationId,
         "cleanup",
         "refused",
-        missing ? "metadata-missing" : "storage-unavailable",
-        missing ? "read-failed" : storageKind,
+        errorKindOf(error) === "storage-busy" ? "storage-busy" : "storage-unavailable",
+        cleanupErrorKind(error),
+      );
+    },
+    recordCleanupCompleted: (correlationId, recoveredCount) => {
+      recordGitHubConnectionActivity(
+        options.activityLog,
+        correlationId,
+        "cleanup",
+        "completed",
+        undefined,
+        undefined,
+        recoveredCount,
       );
     },
   });
@@ -168,4 +180,11 @@ export function createGitHubConnectionRuntime(
     withPodWriteLease: execution.withCustodyLease,
     request: createConnectionRequest(options, execution),
   };
+}
+
+function cleanupErrorKind(error: unknown): ActivityLogErrorKind {
+  if (error instanceof GitHubConnectionStorageError) return error.kind;
+  const kind = errorKindOf(error);
+  if (kind === "EACCES" || kind === "EPERM" || kind === "EROFS") return "permission-denied";
+  return activityLogErrorKindOr(kind, "write-failed");
 }

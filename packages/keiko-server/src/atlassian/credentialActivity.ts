@@ -18,6 +18,7 @@ import {
   serverDiagnosticFromError,
 } from "../diagnostics-log.js";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import { AtlassianCredentialMetadataStoreError } from "./credentialMetadataStore.js";
 import type { AtlassianConnectorCredentialDeps } from "./credentialRoutes.js";
 import { errorKindOf } from "@oscharko-dev/keiko-activity-log";
 
@@ -62,6 +63,7 @@ const ATLASSIAN_CREDENTIAL_CLEANUP_OPERATION = defineActivityLogOperation({
 
 function jiraCleanupErrorKind(error: unknown): ActivityLogErrorKind {
   if (error instanceof ConnectorCredentialMetadataMissingError) return "read-failed";
+  if (error instanceof AtlassianCredentialMetadataStoreError) return error.errorKind;
   const kind = errorKindOf(error);
   return kind === "EACCES" || kind === "EPERM" || kind === "EROFS"
     ? "permission-denied"

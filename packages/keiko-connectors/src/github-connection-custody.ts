@@ -7,14 +7,14 @@ import type {
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
 import type { ActivityLogErrorKind } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
-  ConnectorCredentialMetadataMissingError,
   connectorCredentialIsCurrent,
-  createConnectorCredentialRecovery,
+  createConnectorCredentialRetirement,
   replaceConnectorCredential,
   resolveConnectorSecret,
   retireConnectorSecret,
   withConnectorCredentialLease,
-  type ConnectorCredentialRecovery,
+  type ConnectorCredentialRetirement,
+  type ConnectorCredentialRetirementJournal,
 } from "./connectorCredentialCore.js";
 import { isSafeConnectorToken } from "./connectorToken.js";
 import type { ConnectorTargetAdmission } from "./connectorTargetAdmission.js";
@@ -61,7 +61,8 @@ interface GitHubConnectionCustodyOptions {
     correlationId: string,
   ) => Promise<GitHubVerifiedCandidate>;
   readonly recordCleanupFailure: (correlationId: string, error: unknown) => void;
-  readonly hasExistingVault?: () => boolean;
+  readonly recordCleanupCompleted?: (correlationId: string, recoveredCount: number) => void;
+  readonly retirementJournal?: ConnectorCredentialRetirementJournal;
   readonly now?: () => number;
 }
 
@@ -92,7 +93,6 @@ const MAX_CONNECTIONS = 32;
 const CONNECTION_ID = /^github:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const SECRET_REF = /^github-pat:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const CUSTODY_LEASE = "github-connection-custody";
-const MAX_STALE_SECRETS_PER_SWEEP = 32;
 
 export function isGitHubConnectionId(value: unknown): value is string {
   return typeof value === "string" && CONNECTION_ID.test(value);
@@ -135,26 +135,26 @@ function cleanupSecret(
   { vault, recordCleanupFailure }: GitHubConnectionCustodyOptions,
   ref: string,
   correlationId: string,
+  retirement: ConnectorCredentialRetirement | undefined,
 ): boolean {
   return retireConnectorSecret(vault, ref, (error) => {
+    retirement?.defer(ref, correlationId);
     recordCleanupFailure(correlationId, error);
   });
 }
 
 function recoverRetiredSecrets(
   options: GitHubConnectionCustodyOptions,
-): ConnectorCredentialRecovery {
-  return createConnectorCredentialRecovery({
+): ConnectorCredentialRetirement | undefined {
+  const { retirementJournal, recordCleanupCompleted } = options;
+  if (retirementJournal === undefined) return undefined;
+  return createConnectorCredentialRetirement({
     vault: options.vault,
     leaseReference: CUSTODY_LEASE,
-    owns: isGitHubSecretRef,
+    journal: retirementJournal,
     readSecretReferences: options.metadata.readSecretReferences,
-    limit: MAX_STALE_SECRETS_PER_SWEEP,
-    remove: (reference, correlationId) => cleanupSecret(options, reference, correlationId),
     refused: options.recordCleanupFailure,
-    ...(options.hasExistingVault === undefined
-      ? {}
-      : { hasExistingVault: options.hasExistingVault }),
+    ...(recordCleanupCompleted === undefined ? {} : { completed: recordCleanupCompleted }),
   });
 }
 
@@ -185,6 +185,7 @@ function replaceStoredSecret(
   records: readonly GitHubStoredConnection[],
   prior: GitHubStoredConnection | undefined,
   correlationId: string,
+  retirement: ConnectorCredentialRetirement | undefined,
 ): void {
   replaceConnectorCredential({
     writeSecret: () => {
@@ -194,10 +195,10 @@ function replaceStoredSecret(
       options.metadata.write([...records.filter(({ view }) => view.id !== record.view.id), record]);
     },
     rollbackSecret: () => {
-      cleanupSecret(options, record.secretRef, correlationId);
+      cleanupSecret(options, record.secretRef, correlationId, retirement);
     },
     retirePrior: () => {
-      if (prior !== undefined) cleanupSecret(options, prior.secretRef, correlationId);
+      if (prior !== undefined) cleanupSecret(options, prior.secretRef, correlationId, retirement);
     },
   });
 }
@@ -222,12 +223,10 @@ function commitCandidate(
   token: string,
   edit: EditIdentity | undefined,
   correlationId: string,
-  recovery: ConnectorCredentialRecovery,
+  retirement: ConnectorCredentialRetirement | undefined,
 ): GitHubConnectionView {
   return withCustodyLease(options, () => {
-    const snapshot = options.metadata.snapshot();
-    assertGitHubMetadataWritable(recovery, correlationId, snapshot === undefined);
-    const records = snapshot ?? [];
+    const records = options.metadata.snapshot() ?? [];
     const prior = priorRecord(records, edit);
     const id = prior?.view.id ?? `github:${randomUUID()}`;
     const view = createView(
@@ -242,22 +241,9 @@ function commitCandidate(
       accountId: verification.account.id,
       addressClass: verification.target.addressClass,
     };
-    replaceStoredSecret(options, token, stored, records, prior, correlationId);
+    replaceStoredSecret(options, token, stored, records, prior, correlationId, retirement);
     return view;
   });
-}
-
-function assertGitHubMetadataWritable(
-  recovery: ConnectorCredentialRecovery,
-  correlationId: string,
-  snapshotMissing: boolean,
-): void {
-  try {
-    recovery.assertWritable(correlationId, snapshotMissing);
-  } catch (error) {
-    if (!(error instanceof ConnectorCredentialMetadataMissingError)) throw error;
-    throw new GitHubConnectionStorageError("write", "read-failed", error);
-  }
 }
 
 function resolver(
@@ -317,7 +303,7 @@ async function save(
   token: unknown,
   edit: EditIdentity | undefined,
   context: GitHubConnectionWriteContext,
-  recovery: ConnectorCredentialRecovery,
+  retirement: ConnectorCredentialRetirement | undefined,
 ): Promise<GitHubConnectionSaveResponse> {
   const endpoints = githubConnectionEndpoints(baseUrl);
   assertWriteAuthority(context);
@@ -338,10 +324,10 @@ async function save(
   assertWriteAuthority(context);
   assertCurrentEdit(options, edit);
   if (verified.status === "failed") return verified;
-  recovery.recover(context.correlationId);
+  retirement?.recover(context.correlationId);
   return {
     status: "saved",
-    connection: commitCandidate(options, verified, token, edit, context.correlationId, recovery),
+    connection: commitCandidate(options, verified, token, edit, context.correlationId, retirement),
   };
 }
 
@@ -349,7 +335,7 @@ async function verifySaved(
   options: GitHubConnectionCustodyOptions,
   identity: EditIdentity,
   context: GitHubConnectionWriteContext,
-  recover: ConnectorCredentialRecovery["recover"],
+  retirement: ConnectorCredentialRetirement | undefined,
 ): Promise<GitHubConnectionSaveResponse> {
   const live = liveRecord(options, identity);
   assertWriteAuthority(context);
@@ -358,7 +344,7 @@ async function verifySaved(
     live.view.baseUrl,
     () => {
       assertWriteAuthority(context);
-      recover(context.correlationId);
+      retirement?.recover(context.correlationId);
       return resolver(options, identity);
     },
     live.addressClass,
@@ -385,16 +371,16 @@ function remove(
   options: GitHubConnectionCustodyOptions,
   identity: EditIdentity,
   context: GitHubConnectionWriteContext,
-  recover: ConnectorCredentialRecovery["recover"],
+  retirement: ConnectorCredentialRetirement | undefined,
 ): void {
   assertWriteAuthority(context);
-  recover(context.correlationId);
+  retirement?.recover(context.correlationId);
   withCustodyLease(options, () => {
     const snapshot = options.metadata.snapshot() ?? [];
     const live = findRecord(snapshot, identity);
     if (live === undefined) throw new GitHubConnectionCustodyError("changed");
     options.metadata.write(snapshot.filter(({ view }) => view.id !== identity.id));
-    cleanupSecret(options, live.secretRef, context.correlationId);
+    cleanupSecret(options, live.secretRef, context.correlationId, retirement);
   });
 }
 
@@ -402,25 +388,24 @@ export function createGitHubConnectionCustody(options: GitHubConnectionCustodyOp
   readonly custody: GitHubConnectionCustody;
   readonly execution: GitHubConnectionExecution;
 } {
-  const recovery = recoverRetiredSecrets(options);
-  const { recover } = recovery;
+  const retirement = recoverRetiredSecrets(options);
   return {
     custody: {
       list: (correlationId): readonly GitHubConnectionView[] => {
-        recover(correlationId);
+        retirement?.recover(correlationId);
         return options.metadata.list().map(({ view }) => view);
       },
-      save: (url, token, edit, context) => save(options, url, token, edit, context, recovery),
-      verify: (identity, context) => verifySaved(options, identity, context, recover),
+      save: (url, token, edit, context) => save(options, url, token, edit, context, retirement),
+      verify: (identity, context) => verifySaved(options, identity, context, retirement),
       remove: (identity, context): void => {
-        remove(options, identity, context, recover);
+        remove(options, identity, context, retirement);
       },
     },
     execution: {
       withCustodyLease: (operation) => withCustodyLease(options, operation),
       read: (identity) => liveRecord(options, identity),
       resolveForExecution: (identity, correlationId): string | undefined => {
-        recover(correlationId);
+        retirement?.recover(correlationId);
         return resolver(options, identity);
       },
     },

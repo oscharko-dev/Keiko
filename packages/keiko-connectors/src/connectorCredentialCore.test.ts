@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   connectorCredentialIsCurrent,
-  createConnectorCredentialRecovery,
-  recoverUnreferencedConnectorSecrets,
+  createConnectorCredentialRetirement,
   replaceConnectorCredential,
   resolveConnectorSecret,
   retireConnectorSecret,
@@ -74,69 +73,98 @@ describe("connector credential core", () => {
     expect(() => retireConnectorSecret({ delete: remove }, "ref")).toThrow(fault);
   });
 
-  it("recovers only bounded orphaned credentials in the selected domain", () => {
-    const vault = {
-      list: (): string[] => [
-        "connector:live",
-        "elsewhere:one",
-        "connector:orphan",
-        "connector:next",
-      ],
-    };
-    const remove = vi
-      .fn<(reference: string) => boolean>()
-      .mockReturnValueOnce(false)
-      .mockReturnValue(true);
-    const reconcile = (limit: number): ReturnType<typeof recoverUnreferencedConnectorSecrets> =>
-      recoverUnreferencedConnectorSecrets(
-        vault,
-        ["connector:live"],
-        (ref) => ref.startsWith("connector:"),
-        limit,
-        remove,
-      );
-    expect(reconcile(1)).toEqual({ complete: false, recoveredCount: 0 });
-    expect(remove).toHaveBeenCalledExactlyOnceWith("connector:orphan");
-    remove.mockClear();
-    expect(reconcile(2)).toEqual({ complete: true, recoveredCount: 2 });
-    expect(remove.mock.calls).toEqual([["connector:orphan"], ["connector:next"]]);
-  });
-
-  it("retries a skipped busy sweep and continues an incomplete batch on the next access", () => {
-    const stored = new Set(["live", "orphan-one", "orphan-two", "foreign"]);
-    const readSecretReferences = vi.fn(() => ["live"]);
+  it("retires only journaled entries and cancels a positively restored reference", () => {
+    const pending = new Set(["retired", "restored", "last-retired"]);
+    const deleteSecret = vi.fn();
+    const readSecretReferences = vi.fn(() => ["restored"]);
     const release = vi.fn();
-    const acquireLease = vi
-      .fn<() => (() => void) | undefined>()
-      .mockReturnValueOnce(undefined)
-      .mockReturnValue(release);
+    const acquireLease = vi.fn(() => release);
     const completed = vi.fn();
     const refused = vi.fn();
-    const recovery = createConnectorCredentialRecovery({
-      vault: { list: () => [...stored], acquireLease },
+    const retirement = createConnectorCredentialRetirement({
+      vault: { delete: deleteSecret, acquireLease },
       leaseReference: "fixture",
-      owns: (reference) => reference !== "foreign",
+      journal: {
+        list: () => [...pending],
+        add: () => false,
+        remove: (reference): void => {
+          pending.delete(reference);
+        },
+      },
       readSecretReferences,
-      limit: 1,
-      remove: (reference) => stored.delete(reference),
       refused,
       completed,
     });
-    recovery.recover("busy-recovery-fixture");
-    expect(readSecretReferences).not.toHaveBeenCalled();
-    expect(stored.size).toBe(4);
-    recovery.recover("first-recovery-fixture");
-    expect(stored).toEqual(new Set(["live", "orphan-two", "foreign"]));
-    recovery.recover("next-recovery-fixture");
-    expect(stored).toEqual(new Set(["live", "foreign"]));
-    recovery.recover("complete-recovery-fixture");
-    expect(completed.mock.calls).toEqual([
-      ["first-recovery-fixture", 1],
-      ["next-recovery-fixture", 1],
-    ]);
-    expect(readSecretReferences).toHaveBeenCalledTimes(2);
-    expect(release).toHaveBeenCalledTimes(2);
+    retirement.recover("first-retirement-fixture");
+    retirement.recover("later-read-fixture");
+    expect(deleteSecret.mock.calls).toEqual([["retired"], ["last-retired"]]);
+    expect(pending.size).toBe(0);
+    expect(readSecretReferences).toHaveBeenCalledTimes(3);
+    expect(acquireLease).toHaveBeenCalledTimes(3);
+    expect(release).toHaveBeenCalledTimes(3);
+    expect(completed).toHaveBeenCalledExactlyOnceWith("first-retirement-fixture", 2);
     expect(refused).not.toHaveBeenCalled();
+  });
+
+  it("retries only after a new pending entry and leaves a failed deletion recorded", () => {
+    const pending = new Set(["old-ref"]);
+    const fault = new Error("Synthetic cannot delete");
+    const deleteSecret = vi.fn<(reference: string) => void>().mockImplementationOnce(() => {
+      throw fault;
+    });
+    const list = vi.fn(() => [...pending]);
+    const refused = vi.fn();
+    const completed = vi.fn();
+    const retirement = createConnectorCredentialRetirement({
+      vault: { delete: deleteSecret, acquireLease: () => (): undefined => undefined },
+      leaseReference: "fixture",
+      journal: {
+        list,
+        add: (reference) => !pending.has(reference) && pending.add(reference).has(reference),
+        remove: (reference): void => {
+          pending.delete(reference);
+        },
+      },
+      readSecretReferences: () => undefined,
+      refused,
+      completed,
+    });
+    retirement.recover();
+    retirement.recover("ordinary-read-fixture");
+    expect(pending).toEqual(new Set(["old-ref"]));
+    expect(deleteSecret).toHaveBeenCalledExactlyOnceWith("old-ref");
+    expect(refused).toHaveBeenCalledExactlyOnceWith("unknown-correlation-id", fault);
+    retirement.defer("new-ref", "failed-retirement-fixture");
+    expect(deleteSecret).toHaveBeenCalledTimes(1);
+    retirement.recover("next-custody-fixture");
+    expect(deleteSecret.mock.calls).toEqual([["old-ref"], ["old-ref"], ["new-ref"]]);
+    expect(pending.size).toBe(0);
+    expect(completed).toHaveBeenCalledExactlyOnceWith("next-custody-fixture", 2);
+  });
+
+  it("leaves a busy journal entry pending and reports only once for ordinary reads", () => {
+    const list = vi.fn(() => ["retired-ref"]);
+    const deleteSecret = vi.fn();
+    const acquireLease = vi.fn(() => undefined);
+    const refused = vi.fn();
+    const remove = vi.fn();
+    const retirement = createConnectorCredentialRetirement({
+      vault: { delete: deleteSecret, acquireLease },
+      leaseReference: "fixture",
+      journal: { list, add: () => false, remove },
+      readSecretReferences: () => [],
+      refused,
+    });
+    retirement.recover("busy-retirement-fixture");
+    retirement.recover("ordinary-read-fixture");
+    expect(list).toHaveBeenCalledOnce();
+    expect(acquireLease).toHaveBeenCalledExactlyOnceWith("fixture", "connector-custody");
+    expect(refused).toHaveBeenCalledExactlyOnceWith(
+      "busy-retirement-fixture",
+      expect.objectContaining({ code: "storage-busy" }),
+    );
+    expect(deleteSecret).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it("retires the prior secret only after the new secret and metadata are committed", () => {

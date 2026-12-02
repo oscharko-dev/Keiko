@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import { createConnectorCredentialRetirementJournal } from "../connector-credential-retirement.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import {
   recordConnectionCheck,
@@ -62,7 +62,8 @@ import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import type { OutboundHttpEgressConfig } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import { atlassianCredentialStorePath, openAtlassianCredentialVault } from "./credentialVault.js";
+import { openAtlassianCredentialVault } from "./credentialVault.js";
+import { isAtlassianConnectorAuthRef } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import {
   createAtlassianCredentialMetadataStore,
   type AtlassianCredentialMetadataStore,
@@ -189,6 +190,16 @@ function samePrivateVerification(
   );
 }
 
+function atlassianRetirementJournal(
+  configPath: string,
+): ReturnType<typeof createConnectorCredentialRetirementJournal> {
+  return createConnectorCredentialRetirementJournal(
+    configPath,
+    "atlassian-connector-credentials.retirements.json",
+    isAtlassianConnectorAuthRef,
+  );
+}
+
 export function buildAtlassianConnectorCredentialDeps(
   options: BuildAtlassianConnectorCredentialDepsOptions,
 ): AtlassianConnectorCredentialDeps {
@@ -200,7 +211,7 @@ export function buildAtlassianConnectorCredentialDeps(
       maintainVault();
     }),
     metadataStore,
-    hasExistingVault: () => existsSync(atlassianCredentialStorePath(options.configPath)),
+    retirementJournal: atlassianRetirementJournal(options.configPath),
     onLivePodInvalidated: options.onLivePodInvalidated,
     onHumanInputCleared: (correlationId, phase): void => {
       recordJiraHumanInput(options, correlationIdOrUnknown(correlationId), phase);

@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "dea3a604129ca0f0891f4eed2586184aedf3983787a32fec557b4baae2fd7fd5"
+    "catalogDigest": "e050a3206b0486c2c0c29fd29fb036c520621e109c74032174165255f7003100"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -1435,6 +1435,7 @@
       "packages/keiko-server/src/atlassian/credentialVerification.compatibility.test.ts"
     ],
     "atlassian.credential.cleanup.body-free": [
+      "packages/keiko-server/src/atlassian/credentialMetadataDiagnostics.test.ts",
       "packages/keiko-server/src/atlassian/credentialRollback.test.ts"
     ],
     "atlassian.credential.created.line": [

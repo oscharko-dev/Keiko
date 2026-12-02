@@ -15,6 +15,7 @@
 // migration, not a silent re-interpretation.
 
 import { join } from "node:path";
+import { errorKindOf } from "@oscharko-dev/keiko-activity-log";
 import {
   ConnectorCredentialMetadataMissingError,
   isAtlassianCredentialMetadata,
@@ -22,6 +23,10 @@ import {
   type AtlassianCredentialMetadataStore as AtlassianCredentialMetadataStorePort,
 } from "@oscharko-dev/keiko-connectors";
 import { canonicalAtlassianConnectorBaseUrl } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import {
+  activityLogErrorKindOr,
+  type ActivityLogErrorKind,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   createKeyedConnectorMetadataFile,
   type KeyedConnectorMetadataFile,
@@ -42,22 +47,34 @@ export function atlassianCredentialMetadataPath(configPath: string): string {
 }
 
 export type AtlassianCredentialMetadataStoreErrorCode =
-  "METADATA_STORE_INVALID_JSON" | "METADATA_STORE_INVALID_SCHEMA";
+  "METADATA_STORE_INVALID_JSON" | "METADATA_STORE_INVALID_SCHEMA" | "METADATA_STORE_READ_FAILED";
+
+const METADATA_STORE_FAILURES: Readonly<Record<AtlassianCredentialMetadataStoreErrorCode, string>> =
+  {
+    METADATA_STORE_INVALID_JSON: "not valid JSON",
+    METADATA_STORE_INVALID_SCHEMA: "not a supported credential metadata store",
+    METADATA_STORE_READ_FAILED: "file read failed",
+  };
+
+function metadataReadErrorKind(cause: unknown): ActivityLogErrorKind {
+  const kind = errorKindOf(cause);
+  if (kind === "EACCES" || kind === "EPERM" || kind === "EROFS") return "permission-denied";
+  return activityLogErrorKindOr(kind, "read-failed");
+}
 
 export class AtlassianCredentialMetadataStoreError extends Error {
   readonly code: AtlassianCredentialMetadataStoreErrorCode;
+  readonly errorKind: ActivityLogErrorKind;
 
   constructor(code: AtlassianCredentialMetadataStoreErrorCode, cause?: unknown) {
-    const reason =
-      code === "METADATA_STORE_INVALID_JSON"
-        ? "not valid JSON"
-        : "not a supported credential metadata store";
     super(
-      `Atlassian connector credential metadata store is unreadable (${reason}); refusing to treat it as empty`,
+      `Atlassian connector credential metadata store is unreadable (${METADATA_STORE_FAILURES[code]}); refusing to treat it as empty`,
       cause === undefined ? undefined : { cause },
     );
     this.name = "AtlassianCredentialMetadataStoreError";
     this.code = code;
+    this.errorKind =
+      code === "METADATA_STORE_READ_FAILED" ? metadataReadErrorKind(cause) : "validation-failed";
   }
 }
 
@@ -189,7 +206,10 @@ export function createAtlassianCredentialMetadataStore(
     entries: ({ credentials }) => Object.entries(credentials),
     secretReference: ({ authRef }) => authRef,
     onReadFailure: (error) => {
-      throw new AtlassianCredentialMetadataStoreError("METADATA_STORE_INVALID_JSON", error);
+      throw new AtlassianCredentialMetadataStoreError(
+        error instanceof SyntaxError ? "METADATA_STORE_INVALID_JSON" : "METADATA_STORE_READ_FAILED",
+        error,
+      );
     },
     storage: (_phase, operation) => operation(),
   });

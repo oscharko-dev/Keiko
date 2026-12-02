@@ -558,9 +558,9 @@ owner identity, Chat grant revocation and affected-run interruption. `invalidate
 owner in the records that carry the corresponding authority:
 
 - Jira's `listOwnedJiraPods`, `findOwnedJiraPod` and `isReadyJiraPod` in
-  [`jiraPodAccess.ts`](../../packages/keiko-server/src/atlassian/jiraPodAccess.ts) use the credential's
-  owner digest, single project scope and verification state. The owned Data Center credential is the
-  authority for that scope. `jiraChatUpdateOptions` in
+  [`jiraPodAccess.ts`](../../packages/keiko-server/src/atlassian/jiraPodAccess.ts) find the caller's
+  Data Center credentials by owner digest and Pod ID. Readiness uses verification status and
+  checks for a pending operation. `jiraChatUpdateOptions` in
   [`jiraChatBindingPatch.ts`](../../packages/keiko-server/src/atlassian/jiraChatBindingPatch.ts)
   records that credential's authentication generation and verification revision in the Chat binding.
   `pendingLivePodOperation` and `updateLivePod` in
@@ -579,9 +579,10 @@ owner in the records that carry the corresponding authority:
 `withBoundJiraPod` and `withBoundGitHubPod` in
 [`productionCodingRuntimeResolver.ts`](../../packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts)
 select the verified binding for the shared `consumeStartConfirmation` claim. `runPrivateFinalizer`
-closes both services when that run ends. Both relay adapters use `bindPodRelayLifetime` in
+closes both services when that run ends. Both relay adapters use `bindPodRelayLifetime` and
+`createPodRelayDisposer` in
 [`connector-pod-relay.ts`](../../packages/keiko-server/src/coding-runtime/connector-pod-relay.ts) to
-bind the relay signal to the run's signal and remove its listener when the relay ends.
+bind the relay signal to the run and share a single teardown among concurrent closes.
 
 The relay entries have different admission and retirement rules:
 
@@ -596,9 +597,9 @@ The relay entries have different admission and retirement rules:
   [`codingGitHubPodMcp.ts`](../../packages/keiko-server/src/coding-runtime/codingGitHubPodMcp.ts) uses
   one entry per run because the catalog has one read scope. `#current` checks the chosen Pod and
   connection generations, and the invocation checks read scope again at effect time. `connections`
-  retains the observed relay so a closed generation stays revoked. `closeRun` removes the run's
-  entry, aborts its relay, closes its endpoint and host, and emits the correlated unbind once for
-  each confirmed binding. It also emits the unbind when the run ended before opening an endpoint.
+  retains the observed relay so a closed generation stays revoked. `closeRun` aborts the relay and
+  keeps the run in the capacity limit until its endpoint and host have closed. It emits the
+  correlated unbind once per confirmed binding, including a run that ended before opening an endpoint.
 
 ### D6 — Path validation policy (fail-closed)
 

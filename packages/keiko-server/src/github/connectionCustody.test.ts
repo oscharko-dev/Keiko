@@ -15,13 +15,18 @@ import {
   createGitHubConnectionCustody,
   githubConnectionEndpoints,
   GitHubConnectionStorageError,
+  isGitHubSecretRef,
 } from "@oscharko-dev/keiko-connectors";
 import { createLocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
 import { createGitHubConnectionMetadataStore } from "./connectionStore.js";
+import { createConnectorCredentialRetirementJournal } from "../connector-credential-retirement.js";
 
 const CORRELATION = "github-custody-recovery-test";
 const TOKEN = "synthetic-github-credential";
 const CONTEXT = { correlationId: CORRELATION, current: (): boolean => true };
+const UNJOURNALED = [1, 2, 3].map(
+  (id) => `github-pat:bd2c53ed-1244-4444-8444-41d7aba12c4${String(id)}`,
+);
 
 function fixture({ onTestFinished }: TestContext): {
   readonly configPath: string;
@@ -47,6 +52,11 @@ function fixture({ onTestFinished }: TestContext): {
     createGitHubConnectionCustody({
       metadata: createGitHubConnectionMetadataStore(configPath),
       vault,
+      retirementJournal: createConnectorCredentialRetirementJournal(
+        configPath,
+        "github-connection-retirements.json",
+        isGitHubSecretRef,
+      ),
       verify: (_url, resolveToken) => {
         if (resolveToken() === undefined) throw new Error("Missing fixture candidate token");
         return Promise.resolve({
@@ -61,7 +71,17 @@ function fixture({ onTestFinished }: TestContext): {
   return { configPath, metadataPath, open, vault, cleanup };
 }
 
-it("keeps GitHub ciphertext when its metadata is missing and retries after a valid snapshot returns", async (context) => {
+it("keeps three unjournaled GitHub tokens with a valid empty metadata snapshot", async (context) => {
+  const { open, metadataPath, vault, cleanup } = fixture(context);
+  await open().custody.save("https://github.com", TOKEN, undefined, CONTEXT);
+  vault.replaceAll(new Map(UNJOURNALED.map((reference) => [reference, TOKEN])));
+  writeFileSync(metadataPath, '{"version":1,"connections":[]}', { mode: 0o600 });
+  expect(open().custody.list(CORRELATION)).toEqual([]);
+  expect([...vault.list()].sort()).toEqual([...UNJOURNALED].sort());
+  expect(cleanup).not.toHaveBeenCalled();
+});
+
+it("creates GitHub metadata again without retiring unjournaled refs from the missing snapshot", async (context) => {
   const { open, metadataPath, vault, cleanup } = fixture(context);
   const stored = await open().custody.save("https://github.com", TOKEN, undefined, CONTEXT);
   if (stored.status !== "saved") throw new Error("Missing saved fixture credential");
@@ -75,20 +95,26 @@ it("keeps GitHub ciphertext when its metadata is missing and retries after a val
   const { custody, execution } = open();
   expect(custody.list(CORRELATION)).toEqual([]);
   expect([...vault.list()].sort()).toEqual([orphan, retained].sort());
-  await expect(custody.save("https://github.com", TOKEN, undefined, CONTEXT)).rejects.toThrow();
-  expect(cleanup).toHaveBeenCalledExactlyOnceWith(
-    CORRELATION,
-    expect.objectContaining({ code: "metadata-missing" }),
-  );
-  expect([...vault.list()].sort()).toEqual([orphan, retained].sort());
-
   expect(existsSync(metadataPath)).toBe(false);
+  const replacement = await custody.save(
+    "https://github.com",
+    `${TOKEN}-other`,
+    undefined,
+    CONTEXT,
+  );
+  if (replacement.status !== "saved") throw new Error("Missing new fixture credential");
+  expect(custody.list(CORRELATION)).toEqual([replacement.connection]);
+  const retainedAfterCreate = vault.list();
+  expect(retainedAfterCreate).toHaveLength(3);
+  expect(retainedAfterCreate).toContain(orphan);
+  expect(retainedAfterCreate).toContain(retained);
   writeFileSync(metadataPath, "{invalid", { mode: 0o600 });
   expect(() => custody.list(CORRELATION)).toThrow(GitHubConnectionStorageError);
-  expect([...vault.list()].sort()).toEqual([orphan, retained].sort());
+  expect(vault.list()).toEqual(retainedAfterCreate);
   writeFileSync(metadataPath, metadata, { mode: 0o600 });
   expect(execution.resolveForExecution(stored.connection, CORRELATION)).toBe(TOKEN);
-  expect(vault.list()).toEqual([retained]);
+  expect(vault.list()).toEqual(retainedAfterCreate);
+  expect(cleanup).not.toHaveBeenCalled();
 });
 
 it("rotates and removes a GitHub credential through the direct custody and execution ports", async (context) => {

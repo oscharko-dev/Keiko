@@ -1,4 +1,3 @@
-import { Buffer } from "node:buffer";
 import {
   existsSync,
   mkdtempSync,
@@ -20,6 +19,7 @@ import { buildAtlassianConnectorCredentialDeps } from "./wiring.js";
 
 const CORRELATION = "jira-credential-recovery-fixture";
 const ORPHAN = "atlassian-cred:aaaaaaaaaaaaaaaaaaaaaa";
+const UNJOURNALED = ["a", "b", "c"].map((digit) => `atlassian-cred:${digit.repeat(22)}`);
 const input = {
   provider: "jira",
   displayName: "Synthetic Jira credential",
@@ -55,7 +55,17 @@ function fixture({ onTestFinished }: TestContext): {
   };
 }
 
-it("keeps Jira ciphertext when its metadata is missing and retries after a valid snapshot returns", (context) => {
+it("keeps three unjournaled Jira tokens with a valid empty metadata snapshot", (context) => {
+  const { open, path, vault, log } = fixture(context);
+  open().create(input);
+  vault.replaceAll(new Map(UNJOURNALED.map((reference) => [reference, input.apiToken])));
+  writeFileSync(path, '{"version":1,"credentials":{}}', { mode: 0o600 });
+  const created = open().create(input, undefined, CORRELATION);
+  expect([...vault.list()].sort()).toEqual([...UNJOURNALED, created.authRef].sort());
+  expect(log.events.filter(({ op }) => op === "atlassian.credential.cleanup")).toEqual([]);
+});
+
+it("creates Jira metadata again without retiring unjournaled refs from the missing snapshot", (context) => {
   const { open, path, vault, log } = fixture(context);
   const stored = open().create(input);
   const metadata = readFileSync(path);
@@ -63,28 +73,14 @@ it("keeps Jira ciphertext when its metadata is missing and retries after a valid
   unlinkSync(path);
 
   const custody = open();
-  expect(() => custody.create(input, undefined, CORRELATION)).toThrow(
-    expect.objectContaining({ code: "vault-unavailable" }),
-  );
-  expect([...vault.list()].sort()).toEqual([ORPHAN, stored.authRef].sort());
   expect(existsSync(path)).toBe(false);
-  const cleanup = log.events.filter(({ op }) => op === "atlassian.credential.cleanup");
-  expect(cleanup).toHaveLength(1);
-  expect(cleanup[0]).toMatchObject({
-    correlationId: CORRELATION,
-    extra: { phase: "recovery", outcome: "refused", reason: "metadata-missing" },
-  });
-
-  writeFileSync(path, metadata, { mode: 0o600 });
   const next = custody.create(input, undefined, CORRELATION);
-  expect([...vault.list()].sort()).toEqual([stored.authRef, next.authRef].sort());
-  expect(
-    log.events.filter(({ op }) => op === "atlassian.credential.cleanup").at(-1)?.extra,
-  ).toMatchObject({
-    phase: "recovery",
-    outcome: "completed",
-    recoveredCount: 1,
-  });
+  expect(custody.getMetadata(next.authRef)).toEqual(next);
+  expect([...vault.list()].sort()).toEqual([ORPHAN, stored.authRef, next.authRef].sort());
+  writeFileSync(path, metadata, { mode: 0o600 });
+  expect(custody.getMetadata(stored.authRef)).toEqual(stored);
+  expect([...vault.list()].sort()).toEqual([ORPHAN, stored.authRef, next.authRef].sort());
+  expect(log.events.filter(({ op }) => op === "atlassian.credential.cleanup")).toEqual([]);
 });
 
 it("creates a Jira credential while the same reference holds an unrelated collection lease", (context) => {
@@ -100,7 +96,7 @@ it("creates a Jira credential while the same reference holds an unrelated collec
 });
 
 it.skipIf(process.platform === "win32")(
-  "rejects a linked empty Jira metadata file during recovery",
+  "rejects recreating Jira metadata through a linked empty file and keeps existing tokens",
   (context) => {
     const { open, path, vault, log } = fixture(context);
     const retained = open().create(input);
@@ -111,30 +107,6 @@ it.skipIf(process.platform === "win32")(
 
     expect(() => open().create(input, undefined, CORRELATION)).toThrow("symlinked path");
     expect(vault.list()).toEqual([retained.authRef]);
-    expect(log.events.find(({ op }) => op === "atlassian.credential.cleanup")).toMatchObject({
-      correlationId: CORRELATION,
-      extra: { phase: "recovery", outcome: "refused" },
-    });
+    expect(log.events.filter(({ op }) => op === "atlassian.credential.cleanup")).toEqual([]);
   },
 );
-
-it("resumes Jira cleanup on a later credential operation when a bounded pass was incomplete", (context) => {
-  const { open, vault, log } = fixture(context);
-  const retained = open().create(input);
-  const orphans = Array.from({ length: 65 }, (_, index) => {
-    const key = Buffer.alloc(16);
-    key.writeUInt8(index);
-    return [`atlassian-cred:${key.toString("base64url")}`, "synthetic-jira-orphan"] as const;
-  });
-  vault.setMany(new Map(orphans));
-  const custody = open();
-  const first = custody.create(input, undefined, CORRELATION);
-  expect(vault.list()).toHaveLength(3);
-  const next = custody.create(input, undefined, "jira-next-recovery-fixture");
-  expect([...vault.list()].sort()).toEqual([retained.authRef, first.authRef, next.authRef].sort());
-  const events = log.events.filter(({ op }) => op === "atlassian.credential.cleanup");
-  expect(events.map(({ correlationId, extra }) => [correlationId, extra?.recoveredCount])).toEqual([
-    [CORRELATION, 64],
-    ["jira-next-recovery-fixture", 1],
-  ]);
-});

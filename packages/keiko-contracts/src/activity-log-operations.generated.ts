@@ -34702,6 +34702,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         values: ["completed", "refused"],
       },
+      recoveredCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       reason: {
         type: "string",
         dataClass: "closed-enum",

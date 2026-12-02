@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import * as relayProtocol from "@oscharko-dev/keiko-mcp";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import {
   CODING_GITHUB_POD_FIXTURE_CREDENTIAL,
@@ -53,6 +54,16 @@ async function invoke(
   return result ?? { isError: true };
 }
 
+function deferred(): { readonly ready: Promise<void>; readonly release: () => void } {
+  let release: () => void = () => {
+    throw new Error("Deferred relay close has not been initialized.");
+  };
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { ready, release };
+}
+
 describe("bound GitHub Pod in the native Coding MCP relay", () => {
   it("uses the same provider for a run-scoped pull-request read and keeps its token in custody", async ({
     onTestFinished,
@@ -83,6 +94,56 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
       `Bearer ${CODING_GITHUB_POD_FIXTURE_CREDENTIAL}`,
     );
     expect(f.fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds a closing run in capacity and joins concurrent closes", async ({ onTestFinished }) => {
+    const f = await createCodingGitHubPodFixture(RUN, onTestFinished);
+    const binding = f.native.resolve(f.view.id);
+    if (binding === undefined) throw new Error("Expected a current Coding Pod.");
+    const server = codingGitHubServerDefinition(binding);
+    const closing = deferred();
+    const finish = deferred();
+    const create = relayProtocol.createMcpRelayEndpoint;
+    const closeEndpoint = vi.fn(async (endpoint: ReturnType<typeof create>): Promise<void> => {
+      closing.release();
+      await finish.ready;
+      await endpoint.close();
+    });
+    const spy = vi
+      .spyOn(relayProtocol, "createMcpRelayEndpoint")
+      .mockImplementationOnce((...args) => {
+        const endpoint = create(...args);
+        return { ...endpoint, close: () => closeEndpoint(endpoint) };
+      });
+    const startRun = (runId: string): AbortSignal =>
+      f.native
+        .connections(undefined, binding, { runId, currentScopes: () => ["source-control.read"] })
+        .generation(server, runId);
+    let close: Promise<void> | undefined;
+    let duplicate: Promise<void> | undefined;
+    try {
+      const generation = startRun(RUN);
+      for (let index = 1; index < 32; index += 1) {
+        expect(startRun(`${RUN}-${String(index)}`).aborted).toBe(false);
+      }
+      close = f.native.closeRun(RUN);
+      await closing.ready;
+      expect(generation.aborted).toBe(true);
+      const duplicateSettled = vi.fn<() => void>();
+      duplicate = f.native.closeRun(RUN).then(duplicateSettled);
+      await Promise.resolve();
+      expect(() => startRun(`${RUN}-next`)).toThrow();
+      expect(duplicateSettled).not.toHaveBeenCalled();
+      finish.release();
+      await Promise.all([close, duplicate]);
+      expect(duplicateSettled).toHaveBeenCalledOnce();
+      expect(closeEndpoint).toHaveBeenCalledOnce();
+      expect(startRun(`${RUN}-next`).aborted).toBe(false);
+    } finally {
+      finish.release();
+      await Promise.all([close, duplicate]);
+      spy.mockRestore();
+    }
   });
 
   it("refuses other runs, out-of-scope repositories, write names and revoked Pod generations", async ({

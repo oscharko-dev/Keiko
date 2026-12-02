@@ -1,5 +1,5 @@
 import type { CodingWorkbenchConnectorScope } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
-import { bindPodRelayLifetime } from "./connector-pod-relay.js";
+import { bindPodRelayLifetime, createPodRelayDisposer } from "./connector-pod-relay.js";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import {
   prepareCodingJiraHumanInput,
@@ -358,7 +358,7 @@ function preflightRefusal(
 
 class CodingJiraPodService implements CodingJiraPods {
   readonly #entries = new Map<string, PodEntry>();
-  readonly #disposed = new WeakMap<PodEntry, Promise<void>>();
+  readonly #dispose = createPodRelayDisposer((entry: PodEntry) => this.disposeEntry(entry));
   /** Reports of Coding runs; each belongs to the Pod binding that started it. */
   readonly #reports: JiraReportStore = createJiraReportStore();
   #deps: CodingJiraPodDeps | undefined;
@@ -422,7 +422,7 @@ class CodingJiraPodService implements CodingJiraPods {
     this.#closed = true;
     const entries = [...this.#entries.values()];
     this.#entries.clear();
-    await Promise.allSettled(entries.map((entry) => this.dispose(entry)));
+    await Promise.allSettled(entries.map((entry) => this.#dispose(entry)));
   }
   public async closeRun(runId: string): Promise<void> {
     const entries = [...this.#entries].filter(([, entry]) => entry.runId === runId);
@@ -506,19 +506,10 @@ class CodingJiraPodService implements CodingJiraPods {
 
   private async forget(key: string, entry: PodEntry): Promise<void> {
     try {
-      await this.dispose(entry);
+      await this.#dispose(entry);
     } finally {
       if (this.#entries.get(key) === entry) this.#entries.delete(key);
     }
-  }
-
-  private async dispose(entry: PodEntry): Promise<void> {
-    const previous = this.#disposed.get(entry);
-    if (previous !== undefined) return previous;
-    // Publish the disposal promise before abort synchronously notifies the same entry again.
-    const disposal = Promise.resolve().then(() => this.disposeEntry(entry));
-    this.#disposed.set(entry, disposal);
-    return disposal;
   }
 
   private async disposeEntry(entry: PodEntry): Promise<void> {

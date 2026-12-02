@@ -537,6 +537,51 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
     if (row.reason === "target-refused") expect(f.fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("reports real connector lease contention as a busy Settings store", async ({
+    onTestFinished,
+  }) => {
+    const f = fixture();
+    const openVault = connectorVault.openConnectorCredentialVault;
+    const opened: LocalSecretVault[] = [];
+    const spy = vi
+      .spyOn(connectorVault, "openConnectorCredentialVault")
+      .mockImplementation((...args) => {
+        const vault = openVault(...args);
+        opened.push(vault);
+        return vault;
+      });
+    onTestFinished(() => {
+      spy.mockRestore();
+    });
+
+    await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
+    const release = opened[0]?.acquireLease?.("fixture-other-connector", "connector-custody");
+    if (release === undefined) throw new Error("Missing fixture connector custody lease");
+    try {
+      await expect(
+        invoke(f, "POST", "", { baseUrl: URL, token: REPLACEMENT }),
+      ).resolves.toMatchObject({
+        status: 503,
+        body: { error: { code: "GITHUB_CONNECTIONS_BUSY" } },
+      });
+      expectConnectionActivity(f, {
+        action: "create",
+        method: "POST",
+        suffix: "",
+        status: 503,
+        reason: "storage-busy",
+      });
+    } finally {
+      release();
+    }
+    await expect(
+      invoke(f, "POST", "", { baseUrl: URL, token: REPLACEMENT }),
+    ).resolves.toMatchObject({
+      status: 200,
+      body: { status: "saved" },
+    });
+  });
+
   it("records failed secret cleanup and reclaims the retired reference on the next authorized open", async ({
     onTestFinished,
   }) => {
@@ -599,6 +644,16 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
         correlationId: CORRELATION,
       }),
     );
+    expect(
+      records.filter(({ action, outcome }) => action === "cleanup" && outcome === "completed"),
+    ).toEqual([
+      expect.objectContaining({
+        action: "cleanup",
+        outcome: "completed",
+        recoveredCount: 1,
+        correlationId: CORRELATION,
+      }),
+    ]);
     expect(raw).not.toContain(TOKEN);
     expect(raw).not.toContain(UPSTREAM_DETAIL);
   });
@@ -817,7 +872,7 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
   });
 });
 
-it("preserves a stored GitHub token and logs one refused cleanup when metadata disappears", async () => {
+it("allows a new GitHub connection after metadata loss and preserves the earlier token", async () => {
   const f = fixture();
   await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
   const identity = readConnection(f.runtime);
@@ -826,27 +881,18 @@ it("preserves a stored GitHub token and logs one refused cleanup when metadata d
   rmSync(metadataPath);
   const runtime = f.restart();
 
-  await expect(invoke(f, "GET", "", {}, undefined, { runtime })).resolves.toMatchObject({
-    status: 200,
-  });
-  await expect(invoke(f, "GET", "", {}, undefined, { runtime })).resolves.toMatchObject({
-    status: 200,
-  });
+  await expect(
+    invoke(f, "POST", "", { baseUrl: URL, token: REPLACEMENT }, undefined, { runtime }),
+  ).resolves.toMatchObject({ status: 200, body: { status: "saved" } });
+  expect(readConnection(runtime).id).not.toBe(identity.id);
   f.sink.flush?.();
   const raw = readPersistedActivityLog(f.stateDir);
   const cleanupRecords = persistedActivityLogLines(raw, "github.connection.activity")
     .map((line) => expectActivityLogProof("github.connection.activity.body-free", line))
     .filter(({ action }) => action === "cleanup");
-  expect(cleanupRecords).toEqual([
-    expect.objectContaining({
-      action: "cleanup",
-      outcome: "refused",
-      reason: "metadata-missing",
-      errorKind: "read-failed",
-      correlationId: CORRELATION,
-    }),
-  ]);
+  expect(cleanupRecords).toEqual([]);
   expect(raw).not.toContain(TOKEN);
+  expect(raw).not.toContain(REPLACEMENT);
   expect(raw).not.toContain(metadataPath);
 
   writeFileSync(metadataPath, metadata, { mode: 0o600 });

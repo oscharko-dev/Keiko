@@ -52,14 +52,14 @@ import type {
   LocalSecretVaultLeaseScope,
 } from "@oscharko-dev/keiko-security/secret-vault";
 import {
-  ConnectorCredentialMetadataMissingError,
   connectorCredentialIsCurrent,
-  createConnectorCredentialRecovery,
+  createConnectorCredentialRetirement,
   replaceConnectorCredential,
   resolveConnectorSecret,
   retireConnectorSecret,
   withConnectorCredentialLease,
-  type ConnectorCredentialRecovery,
+  type ConnectorCredentialRetirement,
+  type ConnectorCredentialRetirementJournal,
 } from "./connectorCredentialCore.js";
 import {
   createJiraHumanInputCustody,
@@ -390,7 +390,7 @@ export interface AtlassianCredentialCustodyDeps {
     correlationId: string | undefined,
     cleanup: AtlassianCredentialCleanup,
   ) => void;
-  readonly hasExistingVault?: () => boolean;
+  readonly retirementJournal?: ConnectorCredentialRetirementJournal;
 }
 
 export type AtlassianCredentialCleanup =
@@ -404,7 +404,6 @@ export type AtlassianCredentialCleanup =
 export interface CreatedAtlassianCredentialCustody {
   readonly custody: AtlassianCredentialCustody;
   readonly executionResolver: AtlassianCredentialExecutionResolver;
-  readonly recoverOrphanedCredentials: (correlationId?: string) => void;
 }
 
 // Additive v1 envelopes preserve existing Cloud vault records.
@@ -602,34 +601,24 @@ function parseSecretEnvelope(raw: string): AtlassianResolvedCredential {
 
 const ATLASSIAN_CREDENTIAL_LEASE = "atlassian-credential-custody";
 
-function credentialRecovery(
+function credentialRetirement(
   deps: AtlassianCredentialCustodyDeps,
-): ConnectorCredentialRecovery | undefined {
-  const { vault, metadataStore, onCredentialCleanup: recordCleanup } = deps;
-  const { list } = vault;
+): ConnectorCredentialRetirement | undefined {
+  const { vault, metadataStore, retirementJournal, onCredentialCleanup: recordCleanup } = deps;
   const { readSecretReferences } = metadataStore;
-  if (list === undefined || readSecretReferences === undefined) return undefined;
+  if (retirementJournal === undefined || readSecretReferences === undefined) return undefined;
   const refused = (correlationId: string, error: unknown): void => {
     recordCleanup?.(correlationId, { phase: "recovery", outcome: "refused", error });
   };
-  return createConnectorCredentialRecovery({
-    vault: {
-      list: () => vaultOp(list),
-      ...(vault.acquireLease === undefined ? {} : { acquireLease: vault.acquireLease }),
-    },
+  return createConnectorCredentialRetirement({
+    vault,
     leaseReference: ATLASSIAN_CREDENTIAL_LEASE,
-    owns: isAtlassianConnectorAuthRef,
+    journal: retirementJournal,
     readSecretReferences,
-    limit: ATLASSIAN_CREDENTIAL_CUSTODY_MAX_ENTRIES,
-    remove: (reference, correlationId) =>
-      retireConnectorSecret(vault, reference, (error) => {
-        refused(correlationId, error);
-      }),
     refused,
     completed: (correlationId, recoveredCount) => {
       recordCleanup?.(correlationId, { phase: "recovery", outcome: "completed", recoveredCount });
     },
-    hasExistingVault: () => recordCleanup !== undefined && deps.hasExistingVault?.() !== false,
   });
 }
 
@@ -655,26 +644,13 @@ function createCredential(
   input: unknown,
   livePodOwnerDigest?: string,
   correlationId?: string,
-  recovery?: ConnectorCredentialRecovery,
+  retirement?: ConnectorCredentialRetirement,
 ): AtlassianCredentialMetadata {
   const validated = validateCreateInput(input);
-  recovery?.recover(correlationId);
-  return withNewCredentialLease(deps, () => {
-    try {
-      const requireExisting = recovery?.assertWritable(correlationId) ?? false;
-      return commitNewCredential(
-        deps,
-        now,
-        validated,
-        livePodOwnerDigest,
-        correlationId,
-        requireExisting,
-      );
-    } catch (error) {
-      if (!(error instanceof ConnectorCredentialMetadataMissingError)) throw error;
-      throw new AtlassianCredentialCustodyError("vault-unavailable", [], error);
-    }
-  });
+  retirement?.recover(correlationId);
+  return withNewCredentialLease(deps, () =>
+    commitNewCredential(deps, now, validated, livePodOwnerDigest, correlationId, retirement),
+  );
 }
 
 function commitNewCredential(
@@ -683,7 +659,7 @@ function commitNewCredential(
   validated: ValidatedCreateInput,
   livePodOwnerDigest: string | undefined,
   correlationId: string | undefined,
-  requireExisting: boolean,
+  retirement: ConnectorCredentialRetirement | undefined,
 ): AtlassianCredentialMetadata {
   const livePod = newLivePodMetadata(deps, validated, livePodOwnerDigest);
   // Fail closed once the storage cap is reached (KEIKO-0826), before the vault write — a caller
@@ -725,13 +701,13 @@ function commitNewCredential(
       });
     },
     commitMetadata: () => {
-      if (requireExisting) deps.metadataStore.insert(metadata, true);
-      else deps.metadataStore.insert(metadata);
+      deps.metadataStore.insert(metadata);
       return metadata;
     },
     // Keep the metadata error authoritative and report a failed deletion for later recovery.
     rollbackSecret: () =>
       retireConnectorSecret(deps.vault, authRef, (error) => {
+        retirement?.defer(authRef, correlationId);
         deps.onCredentialCleanup?.(correlationId, { phase: "rollback", outcome: "refused", error });
       }),
   });
@@ -1099,6 +1075,7 @@ function deleteCredential(
   deps: AtlassianCredentialCustodyDeps,
   authRef: string,
   correlationId?: string,
+  retirement?: ConnectorCredentialRetirement,
 ): boolean {
   if (!isAtlassianConnectorAuthRef(authRef)) return false;
   const metadata = deps.metadataStore.get(authRef);
@@ -1111,8 +1088,29 @@ function deleteCredential(
   }
   // A durable Live-Pod intent denies execution even if either subsequent cleanup fails.
   // Legacy Cloud deletion retains its original ciphertext-first ordering.
-  vaultOp(() => retireConnectorSecret(deps.vault, authRef));
+  try {
+    vaultOp(() => retireConnectorSecret(deps.vault, authRef));
+  } catch (error) {
+    if (retirement !== undefined) deferFailedJiraDeletion(deps, retirement, authRef, correlationId);
+    throw error;
+  }
   return deps.metadataStore.delete(authRef);
+}
+
+function deferFailedJiraDeletion(
+  deps: AtlassianCredentialCustodyDeps,
+  retirement: ConnectorCredentialRetirement,
+  authRef: string,
+  correlationId: string | undefined,
+): void {
+  const { onCredentialCleanup: recordRetirementRefusal } = deps;
+  try {
+    withNewCredentialLease(deps, () => {
+      retirement.defer(authRef, correlationId);
+    });
+  } catch (error) {
+    recordRetirementRefusal?.(correlationId, { phase: "recovery", outcome: "refused", error });
+  }
 }
 
 function privateCustodyVault(deps: AtlassianCredentialCustodyDeps): AtlassianCredentialVaultPort {
@@ -1152,14 +1150,14 @@ function credentialCustodyPort(
   deps: AtlassianCredentialCustodyDeps,
   now: () => number,
   humanInputs: JiraHumanInputCustody,
-  recovery: ConnectorCredentialRecovery | undefined,
+  retirement: ConnectorCredentialRetirement | undefined,
 ): AtlassianCredentialCustody {
   return {
     humanInputs,
     create: (input, ownerDigest, correlationId) =>
-      createCredential(deps, now, input, ownerDigest, correlationId, recovery),
+      createCredential(deps, now, input, ownerDigest, correlationId, retirement),
     updateLivePod: (authRef, input, correlationId): AtlassianCredentialMetadata => {
-      recovery?.recover(correlationId);
+      retirement?.recover(correlationId);
       return updateLivePod(deps, authRef, input, correlationId);
     },
     beginVerification: (authRef, expectedGeneration) =>
@@ -1188,8 +1186,8 @@ function credentialCustodyPort(
         .filter(isAtlassianCredentialMetadata)
         .sort(compareAtlassianCredentialMetadata),
     delete: (authRef, correlationId): boolean => {
-      recovery?.recover(correlationId);
-      return deleteCredential(deps, authRef, correlationId);
+      retirement?.recover(correlationId);
+      return deleteCredential(deps, authRef, correlationId, retirement);
     },
   };
 }
@@ -1211,11 +1209,10 @@ export function createAtlassianCredentialCustody(
     },
   });
   const sessions = createJiraPrivateSessionCustody({ vault: privateVault, now, metadata });
-  const recovery = credentialRecovery(deps);
-  const custody = credentialCustodyPort(deps, now, humanInputs.custody, recovery);
+  const retirement = credentialRetirement(deps);
+  const custody = credentialCustodyPort(deps, now, humanInputs.custody, retirement);
   return {
     custody,
-    recoverOrphanedCredentials: (correlationId): void => recovery?.recover(correlationId),
     executionResolver: {
       humanInputs: humanInputs.executionResolver,
       sessions,
@@ -1224,7 +1221,7 @@ export function createAtlassianCredentialCustody(
         expectedGeneration?: number,
         correlationId?: string,
       ): AtlassianResolvedCredential => {
-        recovery?.recover(correlationId);
+        retirement?.recover(correlationId);
         return resolveForExecution(deps, authRef, expectedGeneration);
       },
     },

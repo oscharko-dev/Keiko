@@ -39,6 +39,7 @@ const GITHUB_CONNECTION_ACTIVITY = defineActivityLogOperation({
       required: true,
       values: ["completed", "refused"],
     },
+    recoveredCount: { type: "integer", dataClass: "count", required: false },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
     reason: {
@@ -86,6 +87,7 @@ export function recordGitHubConnectionActivity(
   outcome: Outcome,
   reason?: Failure,
   errorKind?: ActivityLogErrorKind,
+  recoveredCount?: number,
 ): void {
   const closedReason: (typeof GITHUB_CONNECTION_ACTIVITY.fields.reason.values)[number] | undefined =
     reason;
@@ -103,6 +105,7 @@ export function recordGitHubConnectionActivity(
         completeness: "complete",
         loss: "none",
         ...(closedReason === undefined ? {} : { reason: closedReason }),
+        ...(recoveredCount === undefined ? {} : { recoveredCount }),
       },
     ),
   );

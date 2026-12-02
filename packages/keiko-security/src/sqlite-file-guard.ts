@@ -10,6 +10,7 @@ export function acquireSqliteFileGuard(
   const guard = new DatabaseSync(path);
   try {
     afterOpen?.();
+    // SQLite's busy handler blocks the Node thread. Only synchronous connector custody opts in.
     guard.exec(
       waitForBusy
         ? "PRAGMA busy_timeout=125; BEGIN IMMEDIATE"
