@@ -7,7 +7,8 @@ import type {
   CanonicalToolId,
   CatalogJsonObject,
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import { addGitHubPodRepository } from "@/lib/github-pods-api";
+import { ApiError } from "@/lib/api-shared-primitives";
+import { addGitHubPodRepository, listGitHubPods } from "@/lib/github-pods-api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import { JiraChatTools } from "./JiraChatTools";
@@ -15,9 +16,29 @@ import { JiraChatTools } from "./JiraChatTools";
 vi.mock("@/lib/github-pods-api", async (original) => ({
   ...(await original<typeof import("@/lib/github-pods-api")>()),
   addGitHubPodRepository: vi.fn(),
+  listGitHubPods: vi.fn(),
+}));
+vi.mock("./context/ChatSessionContext", async (original) => ({
+  ...(await original<typeof import("./context/ChatSessionContext")>()),
+  useOptionalChatSessionActions: (): { readonly sendMessage: typeof sendMessage } => ({
+    sendMessage,
+  }),
 }));
 
+const sendMessage = vi.fn();
+
 const POD_ID = "ce709380-30d3-4f4a-9c44-507157a34269";
+const CURRENT_POD = {
+  id: POD_ID,
+  displayName: "Fixture Pod",
+  revision: 5,
+  generation: 1,
+  connection: { id: "fixture-connection", generation: 1 },
+  connectionCurrent: true,
+  repositories: [],
+  defaultRepositoryId: 1,
+  templateSource: { kind: "repository" },
+} as const;
 const OUTSIDE_SCOPE = {
   operation: "github.pull-request",
   reason: "repository-outside-scope",
@@ -36,6 +57,128 @@ const call = {
   name: "github_read",
   arguments: { number: 33 },
 };
+
+interface ResultFixture {
+  readonly operation: string;
+  readonly title: readonly [string, string];
+  readonly item: CatalogJsonObject;
+  readonly facts: readonly (readonly [string, string])[];
+}
+
+const RESULT_FIXTURES: readonly ResultFixture[] = [
+  {
+    operation: "github.pull-request",
+    title: ["GitHub pull request", "GitHub-Pull-Request"],
+    item: { number: 33, state: "open", fileCount: 2 },
+    facts: [
+      ["Open", "Offen"],
+      ["Files: 2", "Dateien: 2"],
+    ],
+  },
+  {
+    operation: "github.pull-requests",
+    title: ["GitHub pull requests", "GitHub-Pull-Requests"],
+    item: { number: 33, state: "closed" },
+    facts: [["Closed", "Geschlossen"]],
+  },
+  {
+    operation: "github.review-queue",
+    title: [
+      "GitHub pull requests awaiting your review",
+      "GitHub-Pull-Requests, die auf dein Review warten",
+    ],
+    item: { number: 33, state: "open", draft: true },
+    facts: [["Draft", "Entwurf"]],
+  },
+  {
+    operation: "github.pull-request-diff",
+    title: ["Combined GitHub diff", "Kombinierter GitHub-Diff"],
+    item: { patch: "+a synthetic change" },
+    facts: [["Show diff", "Diff anzeigen"]],
+  },
+  {
+    operation: "github.pull-request-commits",
+    title: ["Pull request commits", "Commits des Pull Requests"],
+    item: { commit: "a".repeat(40), text: "Fixture commit message" },
+    facts: [["Fixture commit message", "Fixture commit message"]],
+  },
+  {
+    operation: "github.pull-request-files",
+    title: ["Changed files", "Geänderte Dateien"],
+    item: { path: "tracked.txt", additions: 3, deletions: 1, patchState: "omitted" },
+    facts: [
+      ["Added: 3", "Hinzugefügt: 3"],
+      ["Removed: 1", "Entfernt: 1"],
+    ],
+  },
+  {
+    operation: "github.content",
+    title: ["File at the reviewed commit", "Datei im geprüften Commit"],
+    item: { path: "tracked.txt", type: "file", text: "Synthetic file", byteCount: 14 },
+    facts: [
+      ["14 bytes", "14 Byte"],
+      ["Synthetic file", "Synthetic file"],
+    ],
+  },
+  {
+    operation: "github.compare",
+    title: ["Commit comparison", "Commit-Vergleich"],
+    item: { path: "tracked.txt", additions: 4, deletions: 2, patch: "+other change" },
+    facts: [
+      ["Added: 4", "Hinzugefügt: 4"],
+      ["Removed: 2", "Entfernt: 2"],
+    ],
+  },
+  {
+    operation: "github.check-runs",
+    title: ["GitHub checks", "GitHub-Checks"],
+    item: { id: "501", name: "Fixture check", status: "completed", conclusion: "failure" },
+    facts: [
+      ["Failed", "Fehlgeschlagen"],
+      ["Fixture check", "Fixture check"],
+    ],
+  },
+  {
+    operation: "github.commit-status",
+    title: ["Commit statuses", "Commit-Status"],
+    item: { id: "502", state: "success" },
+    facts: [["Passed", "Bestanden"]],
+  },
+  {
+    operation: "github.reviews",
+    title: ["GitHub reviews", "GitHub-Reviews"],
+    item: { id: "503", state: "CHANGES_REQUESTED", text: "Fixture review" },
+    facts: [["Changes requested", "Änderungen angefordert"]],
+  },
+  {
+    operation: "github.pending-review",
+    title: ["Pending GitHub review", "Ausstehendes GitHub-Review"],
+    item: { id: "504", state: "PENDING" },
+    facts: [["Pending", "Ausstehend"]],
+  },
+  {
+    operation: "github.review-comments",
+    title: ["Inline review comments", "Inline-Review-Kommentare"],
+    item: { id: "505", line: 42, text: "Fixture inline comment" },
+    facts: [["Line 42", "Zeile 42"]],
+  },
+  {
+    operation: "github.issue-comments",
+    title: ["Pull request comments", "Pull-Request-Kommentare"],
+    item: { id: "506", text: "Fixture conversation comment" },
+    facts: [["Fixture conversation comment", "Fixture conversation comment"]],
+  },
+  {
+    operation: "github.review-threads",
+    title: ["GitHub review threads", "GitHub-Review-Threads"],
+    item: { id: "PRRT_fixture", resolved: false, line: 9, commentCount: 3 },
+    facts: [
+      ["Unresolved", "Unerledigt"],
+      ["Line 9", "Zeile 9"],
+      ["Comments: 3", "Kommentare: 3"],
+    ],
+  },
+];
 
 afterEach(() => {
   localStorage.removeItem(I18N_STORAGE_KEY);
@@ -210,5 +353,148 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(card.getByText("This repository is outside the GitHub Pod's scope.")).toBeVisible();
     expect(card.queryByRole("button", { name: /Add synthetic\/outside/u })).toBeNull();
     expect(addGitHubPodRepository).not.toHaveBeenCalled();
+  });
+
+  it("uses the current Pod revision only after a new explicit scope-add click", async () => {
+    vi.mocked(addGitHubPodRepository)
+      .mockRejectedValueOnce(new ApiError("GITHUB_POD_CHANGED", "Fixture conflict", 409))
+      .mockResolvedValueOnce({ status: "saved", pod: CURRENT_POD });
+    vi.mocked(listGitHubPods).mockResolvedValue([CURRENT_POD]);
+    const user = userEvent.setup();
+    renderTranscript(refusalExchange(OUTSIDE_SCOPE), POD_ID);
+    const button = screen.getByRole("button", { name: /Add synthetic\/outside/u });
+    await user.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/GitHub Pod changed/u);
+    expect(addGitHubPodRepository).toHaveBeenCalledExactlyOnceWith(
+      { id: POD_ID, revision: 4 },
+      "synthetic/outside",
+    );
+    await user.click(button);
+    expect(await screen.findByText(/Repository added/u)).toBeVisible();
+    expect(listGitHubPods).toHaveBeenCalledTimes(1);
+    expect(addGitHubPodRepository).toHaveBeenNthCalledWith(
+      2,
+      { id: POD_ID, revision: 5 },
+      "synthetic/outside",
+    );
+  });
+
+  it("collapses a long authored body behind a short visible preview", async () => {
+    const text = `A useful first sentence. ${"Retained synthetic context. ".repeat(18)}End of body.`;
+    const user = userEvent.setup();
+    renderTranscript(
+      readExchange({
+        operation: "github.issue-comments",
+        items: [{ id: "fixture-comment", text }],
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "Pull request comments" }));
+    expect(card.getByText(/^A useful first sentence.*…$/u)).toBeVisible();
+    expect(card.getByText(text)).not.toBeVisible();
+    await user.click(card.getByText("Show full text"));
+    expect(card.getByText(text)).toBeVisible();
+  });
+
+  it.each([
+    [
+      "github.pull-request-files",
+      { nextPage: 3 },
+      { path: "src/fixture.ts", page: 2 },
+      'Read the next GitHub results using github.pull-request-files with these arguments: {"repository":"synthetic/review","number":33,"path":"src/fixture.ts","page":3}.',
+    ],
+    [
+      "github.review-threads",
+      { nextCursor: "fixture-next-cursor" },
+      { cursor: "previous" },
+      'Read the next GitHub results using github.review-threads with these arguments: {"repository":"synthetic/review","number":33,"cursor":"fixture-next-cursor"}.',
+    ],
+  ] as const)(
+    "sends the exact next request for %s only after a click",
+    async (operation, next, prior, expected) => {
+      sendMessage.mockResolvedValue({ status: "completed" });
+      const user = userEvent.setup();
+      const exchange = readExchange({
+        operation,
+        repository: "synthetic/review",
+        truncated: true,
+        ...next,
+      });
+      renderTranscript(
+        {
+          ...exchange,
+          call: {
+            ...exchange.call,
+            arguments: { operation, number: 33, repository: "other/ignored", ...prior },
+          },
+        },
+        POD_ID,
+      );
+      expect(sendMessage).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Show more GitHub results" }));
+      expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ text: expected, reportOutcome: true });
+    },
+  );
+});
+
+describe.each([
+  ["en", 0],
+  ["de", 1],
+] as const)("GitHub result cards in %s", (locale, index) => {
+  it.each(RESULT_FIXTURES)(
+    "renders $operation with accessible title and facts",
+    async ({ operation, title, item, facts }) => {
+      await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+      localStorage.setItem(I18N_STORAGE_KEY, locale);
+      const { container } = renderTranscript(
+        readExchange({
+          operation,
+          repository: "synthetic/review",
+          items: [item],
+        }),
+      );
+      const card = within(screen.getByRole("region", { name: title[index] }));
+      expect(card.getByText("synthetic/review")).toBeVisible();
+      const row = within(card.getByRole("listitem"));
+      for (const fact of facts) expect(row.getByText(fact[index], { exact: false })).toBeVisible();
+      expect(await axe(container)).toHaveNoViolations();
+    },
+  );
+});
+
+describe("reloaded GitHub tool receipts", () => {
+  it.each([
+    [
+      readExchange({
+        operation: "github.pull-request",
+        items: [{ number: 33, title: "Persisted PR" }],
+      }),
+      "GitHub pull request",
+      "#33 Persisted PR",
+    ],
+    [
+      readExchange({ operation: "github.pull-request-files", items: [{ path: "persisted.txt" }] }),
+      "Changed files",
+      "persisted.txt",
+    ],
+    [
+      refusalExchange(OUTSIDE_SCOPE),
+      "GitHub pull request",
+      "This repository is outside the GitHub Pod's scope.",
+    ],
+  ] as const)(
+    "restores the card and visible facts of case %# from serialized history",
+    (saved, title, fact) => {
+      const restored = JSON.parse(JSON.stringify(saved)) as ChatToolExchange;
+      renderTranscript(restored, POD_ID);
+      expect(within(screen.getByRole("region", { name: title })).getByText(fact)).toBeVisible();
+    },
+  );
+
+  it("fails closed if a saved card's canonical tool identity was renamed", () => {
+    const receipt = refusalExchange(OUTSIDE_SCOPE, "keiko.github.renamed" as CanonicalToolId);
+    const restored = JSON.parse(JSON.stringify(receipt)) as ChatToolExchange;
+    renderTranscript(restored, POD_ID);
+    expect(screen.queryByRole("region", { name: "GitHub pull request" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Add synthetic\/outside/u })).toBeNull();
   });
 });

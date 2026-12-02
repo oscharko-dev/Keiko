@@ -2442,6 +2442,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.grounding.jiraAndGithub": "Jira and GitHub Pods only",
   "githubPods.create": "Create GitHub Pod",
   "githubPods.edit": "Edit GitHub Pod",
+  "githubPods.editNamed": "Edit {name}",
   "githubPods.name": "Name",
   "githubPods.connection": "GitHub connection",
   "githubPods.chooseConnection": "Choose a connection",
@@ -2450,6 +2451,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.repositoriesFailed": "GitHub repositories could not be loaded.",
   "githubPods.repositories": "Repositories",
   "githubPods.noRepositories": "This connection has no accessible repositories.",
+  "githubPods.repositoryLimit":
+    "This Pod has reached the repository limit of {limit}. Deselect a repository to add another.",
   "githubPods.loadMore": "Load more repositories",
   "githubPods.defaultRepository": "Default repository",
   "githubPods.templateSource": "Review template source",
@@ -2462,10 +2465,13 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.save": "Save GitHub Pod",
   "githubPods.saveFailed": "The GitHub Pod could not be saved. Reopen it and try again.",
   "githubPods.delete": "Delete GitHub Pod",
+  "githubPods.deleteNamed": "Delete {name}",
   "githubPods.deleteConfirm": "Delete {name}? It will be disconnected from chats.",
   "githubPods.deleteFailed": "The GitHub Pod could not be deleted. Try again.",
   "githubPods.connect": "Connect to Chat",
+  "githubPods.connectNamed": "Connect {name} to Chat",
   "githubPods.drag": "Drag GitHub Pod {name}",
+  "githubPods.workspaceNamed": "Add {name} to workspace",
   "githubPods.workspaceHint":
     "Drag this GitHub Pod onto the workspace, or add it with this button. Connect its port to a Chat.",
   "githubPods.noChats": "No open chats in this workspace.",
@@ -2518,6 +2524,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.unresolved": "Unresolved",
   "githubResults.newTab": "(opens in a new tab)",
   "githubResults.showDiff": "Show diff",
+  "githubResults.showFullText": "Show full text",
   "githubResults.patchOmitted": "GitHub did not supply the patch for this file.",
   "githubResults.fileOmitted": "GitHub did not supply readable text for this file.",
   "githubResults.outsideScope": "This repository is outside the GitHub Pod's scope.",
@@ -2531,6 +2538,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.ssoRequired": "Authorize the GitHub token for this organization's single sign-on.",
   "githubResults.refused": "This GitHub read could not be completed.",
   "githubResults.morePages": "Only this page is shown. More results are available.",
+  "githubResults.showMore": "Show more GitHub results",
+  "githubResults.followUpPrompt":
+    "Read the next GitHub results using {operation} with these arguments: {parameters}.",
+  "githubResults.followUpFailed": "The follow-up could not be sent. You can ask: {text}",
   "githubResults.trimmed": "Some results or text were omitted to keep the read within its limit.",
   "githubResults.nativeRefused": "GitHub omitted some file content or patches.",
   "githubResults.hidden": "Hidden content removed: {count}",
@@ -2538,6 +2549,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.items": "GitHub results",
   "githubResults.addRepository": "Add {repository} to the GitHub Pod",
   "githubResults.scopeAdded": "Repository added. Ask again to read the pull request.",
+  "githubResults.scopeAddChanged":
+    "The GitHub Pod changed. Select Add again to use its current settings.",
   "githubResults.scopeAddFailed":
     "The repository could not be added. Check the GitHub Pod and its connection, then try the request again.",
   "chat.connectors.jiraAdministration": "Administer the Jira instance",

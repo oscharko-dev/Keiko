@@ -116,7 +116,7 @@ export async function createPod(page, panel, connectionId, repository) {
 }
 
 async function bindFromHub(card, chat) {
-  const connect = card.getByRole("button", { name: "Connect to Chat", exact: true });
+  const connect = card.getByRole("button", { name: `Connect ${POD_LABEL} to Chat`, exact: true });
   await connect.click();
   await card.getByLabel("Choose an open Chat", { exact: true }).selectOption(chat.id);
   await connect.click();
@@ -124,7 +124,9 @@ async function bindFromHub(card, chat) {
 }
 
 async function bindByLasso(page, card, chat, context) {
-  await card.getByRole("button", { name: "Add to workspace", exact: true }).press("Enter");
+  await card
+    .getByRole("button", { name: `Add ${POD_LABEL} to workspace`, exact: true })
+    .press("Enter");
   await page
     .getByRole("region", { name: /^Local Knowledge(?: —.*)?$/u })
     .getByRole("button", { name: "Minimize Local Knowledge window", exact: true })

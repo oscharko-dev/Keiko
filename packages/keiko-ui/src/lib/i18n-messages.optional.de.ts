@@ -2585,6 +2585,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.grounding.jiraAndGithub": "Nur Jira- und GitHub-Pod",
   "githubPods.create": "GitHub-Pod erstellen",
   "githubPods.edit": "GitHub-Pod bearbeiten",
+  "githubPods.editNamed": "{name} bearbeiten",
   "githubPods.name": "Name",
   "githubPods.connection": "GitHub-Verbindung",
   "githubPods.chooseConnection": "Verbindung auswählen",
@@ -2594,6 +2595,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.repositoriesFailed": "GitHub-Repositorys konnten nicht geladen werden.",
   "githubPods.repositories": "Repositorys",
   "githubPods.noRepositories": "Über diese Verbindung sind keine Repositorys erreichbar.",
+  "githubPods.repositoryLimit":
+    "Dieser Pod hat die maximale Anzahl an Repositorys erreicht ({limit}). Hebe eine Auswahl auf, um ein anderes Repository hinzuzufügen.",
   "githubPods.loadMore": "Weitere Repositorys laden",
   "githubPods.defaultRepository": "Standard-Repository",
   "githubPods.templateSource": "Quelle für Review-Vorlagen",
@@ -2607,10 +2610,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.saveFailed":
     "Der GitHub-Pod konnte nicht gespeichert werden. Öffne ihn erneut und versuche es noch einmal.",
   "githubPods.delete": "GitHub-Pod löschen",
+  "githubPods.deleteNamed": "{name} löschen",
   "githubPods.deleteConfirm": "{name} löschen? Der Pod wird von Chats getrennt.",
   "githubPods.deleteFailed": "Der GitHub-Pod konnte nicht gelöscht werden. Versuche es erneut.",
   "githubPods.connect": "Mit Chat verbinden",
+  "githubPods.connectNamed": "{name} mit Chat verbinden",
   "githubPods.drag": "GitHub-Pod {name} ziehen",
+  "githubPods.workspaceNamed": "{name} zur Arbeitsfläche hinzufügen",
   "githubPods.workspaceHint":
     "Ziehe diesen GitHub-Pod auf die Arbeitsfläche oder füge ihn mit dieser Schaltfläche hinzu. Verbinde seinen Anschluss mit einem Chat.",
   "githubPods.noChats": "Keine offenen Chats in diesem Arbeitsbereich.",
@@ -2664,6 +2670,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.unresolved": "Unerledigt",
   "githubResults.newTab": "(öffnet in einem neuen Tab)",
   "githubResults.showDiff": "Diff anzeigen",
+  "githubResults.showFullText": "Vollständigen Text anzeigen",
   "githubResults.patchOmitted": "GitHub hat für diese Datei keinen Patch geliefert.",
   "githubResults.fileOmitted": "GitHub hat für diese Datei keinen lesbaren Text geliefert.",
   "githubResults.outsideScope": "Dieses Repository liegt außerhalb des Bereichs des GitHub-Pods.",
@@ -2682,6 +2689,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Autorisiere den GitHub-Token für die einmalige Anmeldung dieser Organisation.",
   "githubResults.refused": "Dieser GitHub-Lesezugriff konnte nicht abgeschlossen werden.",
   "githubResults.morePages": "Nur diese Seite wird angezeigt. Weitere Ergebnisse sind verfügbar.",
+  "githubResults.showMore": "Weitere GitHub-Ergebnisse anzeigen",
+  "githubResults.followUpPrompt":
+    "Lies die nächsten GitHub-Ergebnisse mit {operation} und diesen Argumenten: {parameters}.",
+  "githubResults.followUpFailed":
+    "Die Folgefrage konnte nicht gesendet werden. Du kannst fragen: {text}",
   "githubResults.trimmed":
     "Einige Ergebnisse oder Textteile wurden wegen der Größenbegrenzung ausgelassen.",
   "githubResults.nativeRefused": "GitHub hat einige Dateiinhalte oder Patches ausgelassen.",
@@ -2690,6 +2702,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.items": "GitHub-Ergebnisse",
   "githubResults.addRepository": "{repository} zum GitHub-Pod hinzufügen",
   "githubResults.scopeAdded": "Repository hinzugefügt. Frage erneut, um den Pull Request zu lesen.",
+  "githubResults.scopeAddChanged":
+    "Der GitHub-Pod wurde geändert. Wähle erneut Hinzufügen, um seine aktuellen Einstellungen zu verwenden.",
   "githubResults.scopeAddFailed":
     "Das Repository konnte nicht hinzugefügt werden. Prüfe den GitHub-Pod und seine Verbindung und wiederhole die Anfrage.",
   "chat.connectors.jiraAdministration": "Jira-Instanz administrieren",

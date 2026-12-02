@@ -3370,6 +3370,48 @@ describe("confirmConnect — bind veto + bind-time snapshot (Release 0.2.0)", ()
     expect(store.conns).toHaveLength(0);
   });
 
+  it.each([true, false])(
+    "creates the exact GitHub lasso edge only after acceptance %s",
+    async (ok) => {
+      const podId = "fa9fcaa1-04e6-41ac-9748-423991f02f1d";
+      const store = { conns: [] as Connection[] };
+      const pending = deferredValue<boolean>();
+      const bind = vi.fn(() => pending.promise);
+      const harness = makeConnectHarness(
+        [
+          win("connector", { selectedKind: "github-live", selectedId: podId }, "conn-1"),
+          win("chat", { chatId: "chat-github", projectPath: "/synthetic" }, "chat-1"),
+        ],
+        [],
+        {
+          connecting: { from: "conn-1", x: 0, y: 0 },
+          setConns: collectingSetConns(store),
+          onConnectorBind: bind,
+        },
+      );
+      harness.confirmConnect("chat-1", evt);
+      expect(bind).toHaveBeenCalledExactlyOnceWith(
+        "chat-1",
+        { kind: "github-live", podId, connectedAtMs: expect.any(Number) },
+        expect.objectContaining({ conversationId: "chat-github", projectPath: "/synthetic" }),
+      );
+      expect(store.conns).toEqual([]);
+      pending.resolve(ok);
+      await pending.promise;
+      await flushAsyncBind();
+      expect(store.conns).toEqual(
+        ok
+          ? [
+              expect.objectContaining({
+                boundConnectorKind: "github-live",
+                boundConnectorId: podId,
+              }),
+            ]
+          : [],
+      );
+    },
+  );
+
   it("rejects a late Jira acknowledgement after the source node selects a different Pod", async () => {
     const store = { conns: [] as Connection[] };
     const cfg = { selectedKind: "jira-live", selectedId: "jira-one" };

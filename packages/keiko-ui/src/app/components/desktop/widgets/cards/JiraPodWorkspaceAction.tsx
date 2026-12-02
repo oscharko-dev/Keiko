@@ -33,15 +33,18 @@ export function LivePodWorkspaceAction({
   payload,
   disabled = false,
   primary = false,
+  ariaLabel,
 }: {
   readonly payload: LocalKnowledgeConnectorDragPayload;
   readonly disabled?: boolean;
   readonly primary?: boolean;
+  readonly ariaLabel?: string;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
     <button
       type="button"
+      aria-label={ariaLabel}
       className={primary ? "lk-btn lk-btn-primary" : "lk-btn lk-btn-ghost"}
       disabled={disabled}
       draggable={!disabled}

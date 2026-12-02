@@ -13,9 +13,11 @@ import { GitHubPodEditor } from "./GitHubPodEditor";
 import { repositoryLabel } from "./GitHubRepositoryPicker";
 import styles from "./connectors.module.css";
 
-function GitHubPodDelete({ pod }: { readonly pod: GitHubPodView }): ReactNode {
-  const t = useOptionalWidgetTranslate();
-  const [confirm, setConfirm] = useState(false);
+function useGitHubPodDelete(pod: GitHubPodView): {
+  readonly busy: boolean;
+  readonly failed: boolean;
+  readonly remove: () => void;
+} {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const locked = useRef(false);
@@ -38,16 +40,35 @@ function GitHubPodDelete({ pod }: { readonly pod: GitHubPodView }): ReactNode {
         setBusy(false);
       });
   };
+  return { busy, failed, remove };
+}
+
+function GitHubPodDelete({ pod }: { readonly pod: GitHubPodView }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const [confirm, setConfirm] = useState(false);
+  const { busy, failed, remove } = useGitHubPodDelete(pod);
+  const actionLabel = t("githubPods.deleteNamed", { name: pod.displayName });
   if (!confirm)
     return (
-      <button type="button" className="lk-btn lk-btn-ghost" onClick={() => setConfirm(true)}>
+      <button
+        type="button"
+        className="lk-btn lk-btn-ghost"
+        aria-label={actionLabel}
+        onClick={() => setConfirm(true)}
+      >
         {t("githubPods.delete")}
       </button>
     );
   return (
     <div className="acx-actions">
       <p>{t("githubPods.deleteConfirm", { name: pod.displayName })}</p>
-      <button type="button" className="lk-btn lk-btn-danger" disabled={busy} onClick={remove}>
+      <button
+        type="button"
+        className="lk-btn lk-btn-danger"
+        aria-label={actionLabel}
+        disabled={busy}
+        onClick={remove}
+      >
         {t("githubPods.delete")}
       </button>
       <button
@@ -82,9 +103,22 @@ function GitHubPodCard({
           label={t("githubPods.drag", { name: pod.displayName })}
         />
         <div className="acx-actions">
-          <LivePodWorkspaceAction payload={payload} disabled={!pod.connectionCurrent} />
-          <GitHubPodConnectAction podId={pod.id} disabled={!pod.connectionCurrent} />
-          <button type="button" className="lk-btn lk-btn-ghost" onClick={onEdit}>
+          <LivePodWorkspaceAction
+            payload={payload}
+            disabled={!pod.connectionCurrent}
+            ariaLabel={t("githubPods.workspaceNamed", { name: pod.displayName })}
+          />
+          <GitHubPodConnectAction
+            podId={pod.id}
+            podName={pod.displayName}
+            disabled={!pod.connectionCurrent}
+          />
+          <button
+            type="button"
+            className="lk-btn lk-btn-ghost"
+            aria-label={t("githubPods.editNamed", { name: pod.displayName })}
+            onClick={onEdit}
+          >
             {t("githubPods.edit")}
           </button>
           <GitHubPodDelete pod={pod} />

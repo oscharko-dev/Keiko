@@ -12,6 +12,7 @@ import {
 
 interface GitHubPodChatFormProps {
   readonly podId: string;
+  readonly actionLabel: string;
   readonly chats: readonly Chat[];
   readonly onChatChanged: (chat: Chat) => void;
   readonly onDone: () => void;
@@ -23,7 +24,7 @@ function useChatSelection({
   chats,
   onChatChanged,
   onDone,
-}: Omit<GitHubPodChatFormProps, "onCancel">): {
+}: Omit<GitHubPodChatFormProps, "onCancel" | "actionLabel">): {
   readonly chatId: string;
   readonly setChatId: (chatId: string) => void;
   readonly canSubmit: boolean;
@@ -92,7 +93,12 @@ function ChatSelectForm(props: GitHubPodChatFormProps): ReactNode {
       {chats.length === 0 ? <p className="acx-meta">{t("githubPods.noChats")}</p> : null}
       {failed ? <p role="alert">{t("githubPods.connectFailed")}</p> : null}
       <div className="acx-actions">
-        <button type="submit" className="lk-btn lk-btn-primary" disabled={busy || !canSubmit}>
+        <button
+          type="submit"
+          className="lk-btn lk-btn-primary"
+          disabled={busy || !canSubmit}
+          aria-label={props.actionLabel}
+        >
           {t("githubPods.connect")}
         </button>
         <button type="button" className="lk-btn lk-btn-ghost" onClick={onCancel} disabled={busy}>
@@ -105,9 +111,11 @@ function ChatSelectForm(props: GitHubPodChatFormProps): ReactNode {
 
 export function GitHubPodConnectAction({
   podId,
+  podName,
   disabled,
 }: {
   readonly podId: string;
+  readonly podName: string;
   readonly disabled: boolean;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
@@ -117,10 +125,12 @@ export function GitHubPodConnectAction({
   const [connected, setConnected] = useState(false);
   if (actions === null || session === null) return null;
   const chats = session.chats.filter((chat) => chat.status !== "closed");
+  const actionLabel = t("githubPods.connectNamed", { name: podName });
   if (open)
     return (
       <ChatSelectForm
         podId={podId}
+        actionLabel={actionLabel}
         chats={chats}
         onChatChanged={actions.replaceChat}
         onDone={() => {
@@ -135,6 +145,7 @@ export function GitHubPodConnectAction({
       <button
         type="button"
         className="lk-btn lk-btn-ghost"
+        aria-label={actionLabel}
         disabled={disabled}
         onClick={() => {
           setConnected(false);

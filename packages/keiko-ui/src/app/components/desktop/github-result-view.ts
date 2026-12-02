@@ -1,6 +1,7 @@
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { foldToolOperationName } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { isGitHubPodId } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { isBoundedText } from "@/lib/api-shared-primitives";
 import type { WidgetMessageKey } from "@/lib/optional-widget-i18n";
 
 export type GitHubResultRecord = Readonly<Record<string, unknown>>;
@@ -76,7 +77,78 @@ export interface GitHubResultView {
   readonly nativeRefused: boolean;
   readonly hiddenContentCount: number;
   readonly more: boolean;
+  readonly continuation: GitHubReadContinuation | undefined;
   readonly scopeAdd: GitHubScopeAdd | undefined;
+}
+
+export interface GitHubReadContinuation {
+  readonly operation: string;
+  readonly parameters: Readonly<Record<string, string | number>>;
+}
+
+const PAGED_READS = new Set([
+  "github.pull-requests",
+  "github.review-queue",
+  "github.pull-request-commits",
+  "github.pull-request-files",
+  "github.compare",
+  "github.check-runs",
+  "github.commit-status",
+  "github.reviews",
+  "github.pending-review",
+  "github.review-comments",
+  "github.issue-comments",
+]);
+
+function continuationPointer(
+  operation: string,
+  data: GitHubResultRecord,
+): Readonly<Record<string, string | number>> | undefined {
+  if (operation === "github.review-threads") {
+    const cursor = gitHubResultText(data.nextCursor);
+    return cursor !== undefined && /^[A-Za-z0-9_+/=-]{1,512}$/u.test(cursor)
+      ? { cursor }
+      : undefined;
+  }
+  const page = gitHubResultCount(data.nextPage);
+  return PAGED_READS.has(operation) && page !== undefined && page > 1 && page <= 100
+    ? { page }
+    : undefined;
+}
+
+function isPullRequestNumber(value: number | undefined): value is number {
+  return value !== undefined && value >= 1 && value <= 2_147_483_647;
+}
+
+function retainedFilters(args: GitHubResultRecord): Readonly<Record<string, string | number>> {
+  const filters: Record<string, string | number> = {};
+  const number = gitHubResultCount(args.number);
+  if (isPullRequestNumber(number)) filters.number = number;
+  for (const key of ["path", "checkName"])
+    if (isBoundedText(args[key], 512)) filters[key] = args[key];
+  for (const key of ["commit", "base", "head"]) {
+    const sha = gitHubResultText(args[key]);
+    if (sha !== undefined && /^[a-f0-9]{40}$/iu.test(sha)) filters[key] = sha;
+  }
+  const state = args.state;
+  if (state === "open" || state === "closed" || state === "all") filters.state = state;
+  return filters;
+}
+
+function readContinuation(
+  exchange: ChatToolExchange,
+  data: GitHubResultRecord,
+  repository: string | undefined,
+): GitHubReadContinuation | undefined {
+  if (exchange.result?.status !== "completed" || repository === undefined) return undefined;
+  const operation = gitHubResultText(data.operation);
+  if (operation === undefined) return undefined;
+  const pointer = continuationPointer(operation, data);
+  if (pointer === undefined) return undefined;
+  return {
+    operation,
+    parameters: { repository, ...retainedFilters(exchange.call.arguments), ...pointer },
+  };
 }
 
 function scopeAddOf(data: GitHubResultRecord): GitHubScopeAdd | undefined {
@@ -124,10 +196,11 @@ export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView |
   const items = Array.isArray(data.items)
     ? data.items.map(record).filter((item) => item !== undefined)
     : [];
+  const repository = gitHubRepositoryName(data.repository);
   return {
     title,
     items,
-    repository: gitHubRepositoryName(data.repository),
+    repository,
     reason: gitHubResultText(data.reason),
     trimmed: data.truncated === true,
     nativeRefused: data.nativeRefused === true,
@@ -135,6 +208,7 @@ export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView |
     more:
       gitHubResultCount(data.nextPage) !== undefined ||
       gitHubResultText(data.nextCursor) !== undefined,
+    continuation: readContinuation(exchange, data, repository),
     scopeAdd: result?.status === "failed" ? scopeAddOf(data) : undefined,
   };
 }

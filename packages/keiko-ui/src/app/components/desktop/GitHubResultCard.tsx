@@ -1,7 +1,12 @@
 "use client";
 import { useId, useRef, useState, type ReactNode } from "react";
+import { ApiError } from "@/lib/api-shared-primitives";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
-import { addGitHubPodRepository, notifyGitHubConnectorsChanged } from "@/lib/github-pods-api";
+import {
+  addGitHubPodRepository,
+  listGitHubPods,
+  notifyGitHubConnectorsChanged,
+} from "@/lib/github-pods-api";
 import { bffRequestErrorKind } from "@/lib/http";
 import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
 import {
@@ -10,10 +15,12 @@ import {
   gitHubResultText,
   type GitHubResultRecord,
   type GitHubResultView,
+  type GitHubReadContinuation,
   type GitHubScopeAdd,
 } from "./github-result-view";
 import styles from "./JiraChatTools.module.css";
 import githubStyles from "./GitHubResults.module.css";
+import { useOptionalChatSessionActions } from "./context/ChatSessionContext";
 
 const ITEM_COUNTS: readonly (readonly [string, WidgetMessageKey])[] = [
   ["fileCount", "githubResults.fileCount"],
@@ -103,6 +110,21 @@ function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
   return facts.length === 0 ? null : <p>{facts.join(" · ")}</p>;
 }
 
+function AuthoredBody({ body }: { readonly body: string }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const excerpt = Array.from(body).slice(0, 240).join("");
+  if (excerpt === body) return <p className={styles.cmpResultText}>{body}</p>;
+  return (
+    <>
+      <p className={styles.cmpResultText}>{`${excerpt.trimEnd()}…`}</p>
+      <details className={styles.cmpResultMore}>
+        <summary>{t("githubResults.showFullText")}</summary>
+        <p className={styles.cmpResultText}>{body}</p>
+      </details>
+    </>
+  );
+}
+
 function ResultItem({
   item,
   repository,
@@ -119,7 +141,7 @@ function ResultItem({
     <li className={githubStyles.cmpEntry}>
       <ItemHeading item={item} repository={repository} />
       <ItemFacts item={item} />
-      {body === undefined ? null : <p className={styles.cmpResultText}>{body}</p>}
+      {body === undefined ? null : <AuthoredBody body={body} />}
       {patch === undefined ? null : (
         <details className={styles.cmpResultMore}>
           <summary>{t("githubResults.showDiff")}</summary>
@@ -169,30 +191,54 @@ function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode
   );
 }
 
-function AddRepository({ target }: { readonly target: GitHubScopeAdd }): ReactNode {
-  const t = useOptionalWidgetTranslate();
+type ScopeAddState = "available" | "pending" | "added" | "changed" | "failed";
+
+async function addAtCurrentRevision(
+  target: GitHubScopeAdd,
+  refresh: boolean,
+): Promise<"added" | "changed" | "failed"> {
+  let revision = target.expectedRevision;
+  if (refresh) {
+    const pod = (await listGitHubPods()).find(({ id }) => id === target.podId);
+    if (pod?.connectionCurrent !== true) return "changed";
+    if (
+      pod.repositories.some(
+        ({ owner, name }) => `${owner}/${name}`.toLowerCase() === target.repository.toLowerCase(),
+      )
+    )
+      return "added";
+    revision = pod.revision;
+  }
+  const result = await addGitHubPodRepository({ id: target.podId, revision }, target.repository);
+  return result.status === "saved" ? "added" : "failed";
+}
+
+function useScopeAdd(target: GitHubScopeAdd): {
+  readonly state: ScopeAddState;
+  readonly add: () => void;
+} {
   const locked = useRef(false);
-  const [state, setState] = useState<"available" | "pending" | "added" | "failed">("available");
+  const revisionChanged = useRef(false);
+  const [state, setState] = useState<ScopeAddState>("available");
   const add = (): void => {
     if (locked.current || state === "added") return;
     locked.current = true;
     setState("pending");
-    void addGitHubPodRepository(
-      { id: target.podId, revision: target.expectedRevision },
-      target.repository,
-    )
-      .then((result) => {
-        if (result.status !== "saved") {
-          setState("failed");
-          return;
-        }
-        notifyGitHubConnectorsChanged();
-        setState("added");
+    void addAtCurrentRevision(target, revisionChanged.current)
+      .then((next) => {
+        if (next === "added") notifyGitHubConnectorsChanged();
+        setState(next);
       })
       .catch((error: unknown) => {
+        if (error instanceof ApiError && error.code === "GITHUB_POD_CHANGED") {
+          revisionChanged.current = true;
+          setState("changed");
+          return;
+        }
         reportClientDiagnostic("GitHub repository scope addition failed.", {
           kind: "other",
           errorKind: bffRequestErrorKind(error),
+          correlationId: error instanceof ApiError ? error.correlationId : undefined,
         });
         setState("failed");
       })
@@ -200,6 +246,12 @@ function AddRepository({ target }: { readonly target: GitHubScopeAdd }): ReactNo
         locked.current = false;
       });
   };
+  return { state, add };
+}
+
+function AddRepository({ target }: { readonly target: GitHubScopeAdd }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const { state, add } = useScopeAdd(target);
   if (state === "added") return <output>{t("githubResults.scopeAdded")}</output>;
   return (
     <div className={styles.cmpActions}>
@@ -212,6 +264,53 @@ function AddRepository({ target }: { readonly target: GitHubScopeAdd }): ReactNo
         {t("githubResults.addRepository", { repository: target.repository })}
       </button>
       {state === "failed" ? <p role="alert">{t("githubResults.scopeAddFailed")}</p> : null}
+      {state === "changed" ? <p role="alert">{t("githubResults.scopeAddChanged")}</p> : null}
+    </div>
+  );
+}
+
+function GitHubNextPage({
+  continuation,
+  maySend,
+}: {
+  readonly continuation: GitHubReadContinuation;
+  readonly maySend: boolean;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const actions = useOptionalChatSessionActions();
+  const [state, setState] = useState<"available" | "pending" | "failed">("available");
+  const text = t("githubResults.followUpPrompt", {
+    operation: continuation.operation,
+    parameters: JSON.stringify(continuation.parameters),
+  });
+  const request = (): void => {
+    if (actions === null || state === "pending") return;
+    setState("pending");
+    void actions.sendMessage({ text, reportOutcome: true }).then(
+      (result) => setState(result.status === "completed" ? "available" : "failed"),
+      (error: unknown) => {
+        reportClientDiagnostic("GitHub results continuation failed.", {
+          kind: "other",
+          errorKind: bffRequestErrorKind(error),
+        });
+        setState("failed");
+      },
+    );
+  };
+  if (!maySend || actions === null) return <p>{text}</p>;
+  return (
+    <div className={styles.cmpActions}>
+      <button
+        type="button"
+        className="lk-btn lk-btn-ghost"
+        onClick={request}
+        disabled={state === "pending"}
+      >
+        {t("githubResults.showMore")}
+      </button>
+      {state === "failed" ? (
+        <p role="alert">{t("githubResults.followUpFailed", { text })}</p>
+      ) : null}
     </div>
   );
 }
@@ -250,6 +349,12 @@ export function GitHubResultCard({
       {view.scopeAdd !== undefined && view.scopeAdd.podId === currentGitHubPodId ? (
         <AddRepository target={view.scopeAdd} />
       ) : null}
+      {view.continuation === undefined ? null : (
+        <GitHubNextPage
+          continuation={view.continuation}
+          maySend={currentGitHubPodId !== undefined}
+        />
+      )}
     </section>
   );
 }

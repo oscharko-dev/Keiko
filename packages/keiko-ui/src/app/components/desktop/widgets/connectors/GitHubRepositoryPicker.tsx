@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type {
-  GitHubConnectionFailure,
-  GitHubConnectionIdentity,
-  GitHubRepositoryIdentity,
+import {
+  MAX_GITHUB_POD_REPOSITORIES,
+  type GitHubConnectionFailure,
+  type GitHubConnectionIdentity,
+  type GitHubRepositoryIdentity,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { listGitHubRepositories } from "@/lib/github-pods-api";
@@ -107,6 +108,7 @@ function RepositoryList({
   readonly disabled: boolean;
 }): ReactNode {
   const selection = new Set(selected.map(({ id }) => id));
+  const atLimit = selection.size >= MAX_GITHUB_POD_REPOSITORIES;
   const rows = new Map([...selected, ...repositories].map((repo) => [repo.id, repo]));
   return [...rows.values()].map((repo) => (
     <label key={repo.id} className="acx-field">
@@ -114,7 +116,7 @@ function RepositoryList({
         <input
           type="checkbox"
           checked={selection.has(repo.id)}
-          disabled={disabled || (selection.size >= 50 && !selection.has(repo.id))}
+          disabled={disabled || (atLimit && !selection.has(repo.id))}
           onChange={() => onToggle(repo)}
         />{" "}
         {repositoryLabel(repo)}
@@ -156,6 +158,11 @@ export function GitHubRepositoryPicker({
       <GitHubRepositoryFailure problem={catalog.error} />
       {catalog.loading ? <output>{t("githubPods.loading")}</output> : null}
       <EmptyRepositories catalog={catalog} selectedCount={selected.length} />
+      {selected.length >= MAX_GITHUB_POD_REPOSITORIES ? (
+        <p role="status" className="acx-hint">
+          {t("githubPods.repositoryLimit", { limit: MAX_GITHUB_POD_REPOSITORIES })}
+        </p>
+      ) : null}
       <RepositoryList
         repositories={catalog.page.repositories}
         selected={selected}
