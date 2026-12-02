@@ -10,6 +10,11 @@ import {
   type GitHubProbeResult,
 } from "@oscharko-dev/keiko-connectors";
 import {
+  GITHUB_REVIEW_THREADS_QUERY,
+  type GitHubHttpReadResult,
+  type GitHubOperationRequest,
+} from "@oscharko-dev/keiko-connectors/github-provider";
+import {
   GatewayResponseBodyValidationError,
   gatewayFetch,
   OutboundHttpEgressError,
@@ -27,6 +32,7 @@ import {
   isConnectorTlsFailure,
   resolveConnectorAddressClass,
 } from "./connectorEgress.js";
+import { readBodyBounded } from "./boundedResponseBody.js";
 
 const VERIFY_MAX_BYTES = 65_536;
 const RESPONSE_HEADERS = [
@@ -39,8 +45,7 @@ const RESPONSE_HEADERS = [
   "x-ratelimit-reset",
 ] as const;
 
-interface GitHubGatewayVerificationOptions {
-  readonly baseUrl: string;
+export interface GitHubGatewayHttpOptions {
   readonly resolveToken: () => string | undefined;
   readonly gatewayLog: () => NonNullable<GatewayFetchOptions["log"]>;
   readonly egress?: OutboundHttpEgressConfig;
@@ -49,9 +54,22 @@ interface GitHubGatewayVerificationOptions {
   readonly correlationId?: string;
 }
 
-interface GitHubTargetAdmission {
+interface GitHubGatewayVerificationOptions extends GitHubGatewayHttpOptions {
+  readonly baseUrl: string;
+}
+
+export interface GitHubTargetAdmission {
   readonly endpoints: GitHubConnectionEndpoints;
   readonly addressClass: "public" | "private";
+}
+
+interface GitHubWireRequest {
+  readonly url: string;
+  readonly method: "GET" | "POST";
+  readonly accept: "json" | "diff";
+  readonly sendCredential: boolean;
+  readonly maxResponseBytes: number;
+  readonly body?: string;
 }
 
 type GitHubGatewayVerification =
@@ -68,6 +86,16 @@ function probeHeaders(response: Response): Headers {
     const value = response.headers.get(name);
     if (value !== null && value.length <= 2048) headers.set(name, value);
   }
+  return headers;
+}
+
+function preferredHeaders(request: GitHubWireRequest): Headers {
+  const headers = new Headers({
+    Accept:
+      request.accept === "diff" ? "application/vnd.github.diff" : "application/vnd.github+json",
+    "X-GitHub-Api-Version": GITHUB_REST_API_VERSION,
+  });
+  if (request.body !== undefined) headers.set("Content-Type", "application/json");
   return headers;
 }
 
@@ -98,6 +126,35 @@ function parseProbeBody(text: string): unknown {
   }
 }
 
+async function dispatch(
+  options: GitHubGatewayHttpOptions,
+  target: GitHubTargetAdmission,
+  request: GitHubWireRequest,
+  signal: AbortSignal,
+): Promise<{ response: Response; token: string | undefined }> {
+  let token: string | undefined;
+  const response = await gatewayFetch(request.url, {
+    method: request.method,
+    prepareHeaders: () => {
+      const headers = preferredHeaders(request);
+      if (request.sendCredential) {
+        token = options.resolveToken();
+        if (!isSafeAtlassianApiToken(token)) throw new InvalidGitHubToken();
+        headers.set("Authorization", `Bearer ${token}`);
+      }
+      return headers;
+    },
+    ...(request.body === undefined ? {} : { body: request.body, singleAttempt: true }),
+    signal,
+    egress: connectorEgressPolicy(options.egress, target.addressClass),
+    maxResponseBytes: request.maxResponseBytes + 65_536,
+    log: options.gatewayLog(),
+    logContext: { correlationId: options.correlationId },
+    fetchImpl: options.fetchImpl,
+  });
+  return { response, token };
+}
+
 async function probeResponse(
   response: Response,
   token: string | undefined,
@@ -121,30 +178,151 @@ function gatewayProbe(
   signal: AbortSignal,
 ): GitHubConnectionProbe {
   return async (resource): Promise<GitHubProbeResult> => {
-    let token: string | undefined;
-    const response = await gatewayFetch(`${target.endpoints.restUrl}/${resource}`, {
-      method: "GET",
-      prepareHeaders: () => {
-        const headers = new Headers({
-          Accept: "application/vnd.github+json",
-          "X-GitHub-Api-Version": GITHUB_REST_API_VERSION,
-        });
-        if (resource === "user") {
-          token = options.resolveToken();
-          if (!isSafeAtlassianApiToken(token)) throw new InvalidGitHubToken();
-          headers.set("Authorization", `Bearer ${token}`);
-        }
-        return headers;
+    const { response, token } = await dispatch(
+      options,
+      target,
+      {
+        url: `${target.endpoints.restUrl}/${resource}`,
+        method: "GET",
+        accept: "json",
+        sendCredential: resource === "user",
+        maxResponseBytes: VERIFY_MAX_BYTES,
       },
       signal,
-      egress: connectorEgressPolicy(options.egress, target.addressClass),
-      maxResponseBytes: VERIFY_MAX_BYTES,
-      log: options.gatewayLog(),
-      logContext: { correlationId: options.correlationId },
-      fetchImpl: options.fetchImpl,
-    });
+    );
     return probeResponse(response, token);
   };
+}
+
+const READ_MAX_BYTES = 1_000_000;
+
+function operationWire(
+  request: GitHubOperationRequest,
+  target: GitHubTargetAdmission,
+): GitHubWireRequest | undefined {
+  if (request.kind === "review-threads") {
+    return {
+      url: target.endpoints.graphqlUrl,
+      method: "POST",
+      accept: "json",
+      sendCredential: true,
+      maxResponseBytes: READ_MAX_BYTES,
+      body: JSON.stringify({ query: GITHUB_REVIEW_THREADS_QUERY, variables: request.variables }),
+    };
+  }
+  if (
+    !request.path.startsWith("/") ||
+    request.path.startsWith("//") ||
+    /[?#\\]/u.test(request.path)
+  )
+    return undefined;
+  const root = new URL(target.endpoints.restUrl);
+  const url = new URL(`${target.endpoints.restUrl}${request.path}`);
+  if (
+    url.origin !== root.origin ||
+    url.pathname !== `${root.pathname.replace(/\/$/u, "")}${request.path}`
+  )
+    return undefined;
+  url.search = request.query.toString();
+  return {
+    url: url.toString(),
+    method: "GET",
+    accept: request.accept,
+    sendCredential: true,
+    maxResponseBytes: READ_MAX_BYTES,
+  };
+}
+
+function compatibleAddressClass(
+  value: unknown,
+  deployment: GitHubTargetAdmission["endpoints"]["deployment"],
+): boolean {
+  return value === "public" || (value === "private" && deployment === "enterprise-server");
+}
+
+function targetCurrent(target: GitHubTargetAdmission): boolean {
+  const canonical = githubConnectionEndpoints(target.endpoints.webUrl);
+  return (
+    canonical?.restUrl === target.endpoints.restUrl &&
+    canonical.graphqlUrl === target.endpoints.graphqlUrl &&
+    canonical.deployment === target.endpoints.deployment &&
+    compatibleAddressClass(target.addressClass, canonical.deployment)
+  );
+}
+
+function advertisesNext(headers: Headers): boolean {
+  const link = headers.get("link");
+  if (link === null || link.length > 16_384) return false;
+  return link.split(",").some((entry) => {
+    const tail = entry.indexOf(">");
+    return (
+      tail >= 0 &&
+      entry
+        .slice(tail + 1)
+        .split(";")
+        .map((parameter) => parameter.trim().toLowerCase())
+        .includes('rel="next"')
+    );
+  });
+}
+
+async function readOperationResponse(
+  response: Response,
+  token: string | undefined,
+  request: GitHubWireRequest,
+): Promise<GitHubHttpReadResult> {
+  const headers = probeHeaders(response);
+  const more = advertisesNext(response.headers);
+  const read = await readBodyBounded(response, request.maxResponseBytes).catch((error: unknown) => {
+    if (error instanceof GatewayResponseBodyValidationError) return undefined;
+    throw error;
+  });
+  if (read === undefined)
+    return {
+      kind: "response",
+      status: response.status,
+      headers,
+      body: undefined,
+      more,
+      truncated: true,
+    };
+  if (reflectedCredential(read.bodyText, headers, token))
+    return { kind: "transport-failure", reason: "credential-reflected" };
+  const body =
+    request.accept === "diff" && response.ok ? read.bodyText : parseProbeBody(read.bodyText);
+  return {
+    kind: "response",
+    status: response.status,
+    headers,
+    body,
+    more,
+    truncated: read.truncated,
+  };
+}
+
+/** Issue only an operation prepared by the scoped provider or the human repository picker. */
+export async function requestGatewayGitHubRead(
+  options: GitHubGatewayHttpOptions,
+  target: GitHubTargetAdmission,
+  operation: GitHubOperationRequest,
+): Promise<GitHubHttpReadResult> {
+  if (!targetCurrent(target)) return { kind: "transport-failure", reason: "target-refused" };
+  const request = operationWire(operation, target);
+  if (request === undefined) return { kind: "transport-failure", reason: "target-refused" };
+  const timeout = AbortSignal.timeout(30_000);
+  const signal =
+    options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]);
+  try {
+    const { response, token } = await dispatch(options, target, request, signal);
+    return await readOperationResponse(response, token, request);
+  } catch (error) {
+    const failure = gatewayFailure(error);
+    if (failure.reason === "invalid-or-expired-token")
+      return { kind: "response", status: 401, headers: new Headers(), body: undefined };
+    if (failure.reason === "target-refused" || failure.reason === "tls-untrusted")
+      return { kind: "transport-failure", reason: failure.reason };
+    return { kind: "transport-failure", reason: "unreachable" };
+  }
 }
 
 function gatewayFailure(error: unknown): GitHubConnectionFailure {

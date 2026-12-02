@@ -1,5 +1,10 @@
 export * from "./canonicalUriSegment.js";
-export { verifyGatewayGitHubConnection } from "./githubHttpProbe.js";
+export {
+  requestGatewayGitHubRead,
+  verifyGatewayGitHubConnection,
+  type GitHubGatewayHttpOptions,
+  type GitHubTargetAdmission,
+} from "./githubHttpProbe.js";
 export * from "./httpAvatarSession.js";
 export * from "./httpHumanInput.js";
 export * from "./targetAdmission.js";

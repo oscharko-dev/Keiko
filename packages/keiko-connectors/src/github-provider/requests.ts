@@ -1,0 +1,144 @@
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import type { GitHubReadOperation, GitHubReadTool } from "./registry.js";
+import type { GitHubRepository } from "./repositoryScope.js";
+
+export type GitHubOperationRequest =
+  | {
+      readonly kind: "rest";
+      readonly path: string;
+      readonly query: URLSearchParams;
+      readonly accept: "json" | "diff";
+    }
+  | { readonly kind: "review-threads"; readonly variables: CatalogJsonObject };
+
+export const GITHUB_READ_PAGE_SIZE = 20;
+
+const PAGED = new Set<GitHubReadTool>([
+  "github.pull-requests",
+  "github.review-queue",
+  "github.pull-request-commits",
+  "github.pull-request-files",
+  "github.compare",
+  "github.check-runs",
+  "github.commit-status",
+  "github.reviews",
+  "github.pending-review",
+  "github.review-comments",
+  "github.issue-comments",
+]);
+
+function text(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function containsControlCharacter(value: string): boolean {
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0;
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
+}
+
+function safePathSegment(segment: string): boolean {
+  return (
+    segment.length > 0 &&
+    segment !== "." &&
+    segment !== ".." &&
+    !segment.includes("\\") &&
+    !containsControlCharacter(segment)
+  );
+}
+
+function encodedFilePath(path: unknown = ""): string | undefined {
+  if (path === "") return "";
+  if (typeof path !== "string" || /\p{Surrogate}/u.test(path)) return undefined;
+  const segments = path.split("/");
+  return segments.every(safePathSegment) ? segments.map(encodeURIComponent).join("/") : undefined;
+}
+
+function restPath(
+  template: string,
+  repository: GitHubRepository,
+  args: CatalogJsonObject,
+): string | undefined {
+  const file = encodedFilePath(args.path);
+  if (file === undefined) return undefined;
+  const number = typeof args.number === "number" ? String(args.number) : undefined;
+  const base = text(args.base);
+  const head = text(args.head);
+  const segments: Readonly<Record<string, string | undefined>> = {
+    owner: encodeURIComponent(repository.owner),
+    repo: encodeURIComponent(repository.name),
+    pull_number: number,
+    issue_number: number,
+    ref: text(args.commit),
+    basehead: base === undefined || head === undefined ? undefined : `${base}...${head}`,
+    path: file,
+  };
+  return substituteRoute(template, segments);
+}
+
+function substituteRoute(
+  template: string,
+  segments: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  let result = template;
+  for (const [placeholder, key] of template.matchAll(/\{([a-z_]+)\}/gu)) {
+    const segment = key !== undefined && Object.hasOwn(segments, key) ? segments[key] : undefined;
+    if (segment === undefined) return undefined;
+    result = result.replace(placeholder, segment);
+  }
+  return result;
+}
+
+function searchQuery(repository: GitHubRepository): string {
+  return `is:pr is:open review-requested:@me repo:${repository.owner}/${repository.name}`;
+}
+
+function restQuery(
+  tool: GitHubReadTool,
+  repository: GitHubRepository,
+  args: CatalogJsonObject,
+): URLSearchParams {
+  const query = new URLSearchParams();
+  if (PAGED.has(tool)) {
+    query.set("per_page", String(GITHUB_READ_PAGE_SIZE));
+    query.set("page", String(typeof args.page === "number" ? args.page : 1));
+  }
+  if (tool === "github.pull-requests" && typeof args.state === "string")
+    query.set("state", args.state);
+  if (tool === "github.review-queue") query.set("q", searchQuery(repository));
+  if (tool === "github.content" && typeof args.commit === "string") query.set("ref", args.commit);
+  if (tool === "github.check-runs" && typeof args.checkName === "string")
+    query.set("check_name", args.checkName);
+  return query;
+}
+
+/** Call only with catalog-validated arguments and a repository from the live scope. */
+export function githubOperationRequest(
+  operation: GitHubReadOperation,
+  repository: GitHubRepository,
+  args: CatalogJsonObject,
+): GitHubOperationRequest | undefined {
+  if (operation.tool === "github.review-threads") {
+    if (typeof args.number !== "number") return undefined;
+    return {
+      kind: "review-threads",
+      variables: {
+        owner: repository.owner,
+        repository: repository.name,
+        number: args.number,
+        first: 6,
+        cursor: text(args.cursor) ?? null,
+      },
+    };
+  }
+  const path = restPath(operation.nativePath, repository, args);
+  if (path === undefined) return undefined;
+  return {
+    kind: "rest",
+    path,
+    query: restQuery(operation.tool, repository, args),
+    accept: operation.tool === "github.pull-request-diff" ? "diff" : "json",
+  };
+}

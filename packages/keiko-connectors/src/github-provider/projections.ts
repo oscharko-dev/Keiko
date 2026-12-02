@@ -1,0 +1,295 @@
+import { Buffer } from "node:buffer";
+import {
+  type CatalogJsonObject,
+  type CatalogJsonValue,
+} from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { projectGitHubAuthoredText } from "./authoredText.js";
+import type { GitHubReadTool } from "./registry.js";
+import type { GitHubRepository } from "./repositoryScope.js";
+
+type UpstreamObject = Readonly<Record<string, unknown>>;
+interface ProjectionBudget {
+  remaining: number;
+  hidden: number;
+  trimmed: boolean;
+}
+
+interface ProjectionContext {
+  readonly budget: ProjectionBudget;
+  readonly baseURL: string;
+  readonly repository: GitHubRepository;
+  readonly accountId: number;
+  readonly arguments: CatalogJsonObject;
+}
+
+interface ProjectedPage {
+  readonly items: readonly CatalogJsonObject[];
+  readonly truncated: boolean;
+  readonly hiddenContentCount: number;
+  readonly nativeRefused: boolean;
+  readonly nextCursor?: string;
+}
+
+function record(input: unknown): UpstreamObject | undefined {
+  return typeof input === "object" && input !== null && !Array.isArray(input)
+    ? (input as UpstreamObject)
+    : undefined;
+}
+
+function integer(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function identity(value: unknown): string | undefined {
+  if (typeof value === "string" && /^[A-Za-z0-9_+/=.-]{1,128}$/u.test(value)) return value;
+  const numeric = integer(value);
+  return numeric === undefined ? undefined : String(numeric);
+}
+
+function field(name: string, value: CatalogJsonValue | undefined): CatalogJsonObject {
+  return value === undefined ? {} : { [name]: value };
+}
+
+function projected(
+  name: string,
+  value: unknown,
+  association: unknown,
+  budget: ProjectionBudget,
+  maxBytes = 8192,
+): CatalogJsonObject {
+  if (typeof value !== "string") return {};
+  const fact = projectGitHubAuthoredText(value, association, Math.min(budget.remaining, maxBytes));
+  budget.remaining -= Buffer.byteLength(fact.text);
+  budget.hidden += fact.hiddenContentCount;
+  budget.trimmed ||= fact.trimmed;
+  return {
+    [name]: fact.text,
+    ...(name === "path" ? {} : { authorAssociation: fact.authorAssociation }),
+  };
+}
+
+function projectedFields(input: UpstreamObject, budget: ProjectionBudget): CatalogJsonObject {
+  return {
+    ...projected("title", input.title, input.author_association, budget, 512),
+    ...projected("text", input.body, input.author_association, budget),
+    ...projected("name", input.name, input.author_association, budget, 512),
+  };
+}
+
+function pullItem(input: UpstreamObject, context: ProjectionContext): CatalogJsonObject {
+  const number = integer(input.number);
+  const { baseURL, repository, budget } = context;
+  return {
+    ...projectedFields(input, budget),
+    ...field("id", identity(input.id)),
+    ...field("number", number),
+    ...field("state", identity(input.state)),
+    ...field("author", identity(record(input.user)?.login)),
+    ...field("head", identity(record(input.head)?.sha)),
+    ...field("base", identity(record(input.base)?.sha)),
+    ...field(
+      "url",
+      number === undefined
+        ? undefined
+        : `${baseURL}/${repository.owner}/${repository.name}/pull/${String(number)}`,
+    ),
+    ...field("draft", typeof input.draft === "boolean" ? input.draft : undefined),
+    ...field("merged", typeof input.merged === "boolean" ? input.merged : undefined),
+    ...field("fileCount", integer(input.changed_files)),
+    ...field("commentCount", integer(input.comments)),
+    ...field("reviewCount", integer(input.review_comments)),
+    ...field("commitCount", integer(input.commits)),
+  };
+}
+
+function fileItem(input: UpstreamObject, context: ProjectionContext): CatalogJsonObject {
+  const { budget } = context;
+  const path = input.filename ?? input.path ?? input.name;
+  return {
+    ...projected("path", path, undefined, budget, 512),
+    ...projected("patch", input.patch, input.author_association, budget),
+    patchState: typeof input.patch === "string" ? "provided" : "omitted",
+    ...field("status", identity(input.status)),
+    ...field("additions", integer(input.additions)),
+    ...field("deletions", integer(input.deletions)),
+    ...field("changes", integer(input.changes)),
+  };
+}
+
+function displayItem(input: UpstreamObject, context: ProjectionContext): CatalogJsonObject {
+  const recordCommit = record(input.commit);
+  const output = record(input.output);
+  const body = input.body ?? input.message ?? recordCommit?.message ?? output?.summary;
+  return {
+    ...projected("title", input.title, input.author_association, context.budget, 512),
+    ...projected("name", input.name, input.author_association, context.budget, 512),
+    ...projected("text", body, input.author_association ?? input.authorAssociation, context.budget),
+    ...projected("path", input.path, undefined, context.budget, 512),
+    ...field("id", identity(input.id)),
+    ...field("commit", identity(input.sha)),
+    ...field("state", identity(input.state)),
+    ...field("status", identity(input.status)),
+    ...field("conclusion", identity(input.conclusion)),
+    ...field("author", identity(record(input.user ?? input.author)?.login)),
+    ...field("line", integer(input.line)),
+  };
+}
+
+function contentsText(input: UpstreamObject): string | undefined {
+  if (input.encoding !== "base64" || typeof input.content !== "string") return undefined;
+  const encoded = input.content.replaceAll(/\s/gu, "");
+  if (!/^[A-Za-z0-9+/]*={0,2}$/u.test(encoded)) return undefined;
+  const bytes = Buffer.from(encoded, "base64");
+  if (bytes.includes(0)) return undefined;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch (error) {
+    if (error instanceof TypeError) return undefined;
+    throw error;
+  }
+}
+
+function contentItem(input: UpstreamObject, context: ProjectionContext): CatalogJsonObject {
+  const text = contentsText(input);
+  return {
+    ...projected("path", input.path, undefined, context.budget, 512),
+    ...projected("text", text, undefined, context.budget),
+    ...field("type", identity(input.type)),
+    ...field("commit", identity(context.arguments.commit)),
+    ...field("byteCount", integer(input.size)),
+    ...field("patchState", input.type === "file" && text === undefined ? "omitted" : undefined),
+  };
+}
+
+function readonlyRows(input: unknown): readonly UpstreamObject[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  const rows = input.map(record);
+  return rows.every((row) => row !== undefined) ? rows : undefined;
+}
+
+function threadConnection(body: unknown): UpstreamObject | undefined {
+  const repository = record(record(record(body)?.data)?.repository);
+  return record(record(repository?.pullRequest)?.reviewThreads);
+}
+
+function threadItems(
+  input: UpstreamObject,
+  context: ProjectionContext,
+): readonly CatalogJsonObject[] {
+  const connection = record(input.comments);
+  const comments = readonlyRows(connection?.nodes) ?? [];
+  const totalCount = integer(connection?.totalCount);
+  if (totalCount !== undefined && totalCount > comments.length) context.budget.trimmed = true;
+  const id = identity(input.id);
+  const row: CatalogJsonObject = {
+    ...projected("path", input.path, undefined, context.budget, 512),
+    ...field("id", id),
+    ...field("line", integer(input.line)),
+    ...field("resolved", typeof input.isResolved === "boolean" ? input.isResolved : undefined),
+    ...field("outdated", typeof input.isOutdated === "boolean" ? input.isOutdated : undefined),
+    ...field("commentCount", totalCount),
+  };
+  return [
+    row,
+    ...comments.map((comment) => ({ ...displayItem(comment, context), ...field("threadId", id) })),
+  ];
+}
+
+type RowProjector = (input: UpstreamObject, context: ProjectionContext) => CatalogJsonObject;
+const PROJECTORS: Readonly<Partial<Record<GitHubReadTool, RowProjector>>> = {
+  "github.pull-request": pullItem,
+  "github.pull-requests": pullItem,
+  "github.review-queue": pullItem,
+  "github.pull-request-files": fileItem,
+  "github.compare": fileItem,
+  "github.content": contentItem,
+};
+
+function payloadRows(tool: GitHubReadTool, body: unknown): readonly UpstreamObject[] | undefined {
+  if (Array.isArray(body)) return readonlyRows(body);
+  const value = record(body);
+  if (value === undefined) return undefined;
+  switch (tool) {
+    case "github.pull-request":
+    case "github.content":
+      return [value];
+    case "github.review-queue":
+      return readonlyRows(value.items);
+    case "github.compare":
+      return readonlyRows(value.files);
+    case "github.check-runs":
+      return readonlyRows(value.check_runs);
+    case "github.commit-status":
+      return readonlyRows(value.statuses);
+    default:
+      return undefined;
+  }
+}
+
+function scopedRows(
+  tool: GitHubReadTool,
+  rows: readonly UpstreamObject[],
+  context: ProjectionContext,
+): readonly UpstreamObject[] {
+  if (tool === "github.pending-review")
+    return rows.filter(
+      (row) => row.state === "PENDING" && record(row.user)?.id === context.accountId,
+    );
+  const path = context.arguments.path;
+  if (tool === "github.pull-request-files" && typeof path === "string") {
+    return rows.filter((row) => row.filename === path);
+  }
+  return rows;
+}
+
+function projectPayload(
+  tool: GitHubReadTool,
+  body: unknown,
+  context: ProjectionContext,
+): readonly CatalogJsonObject[] | undefined {
+  if (tool === "github.pull-request-diff") {
+    if (typeof body !== "string") return undefined;
+    return [projected("patch", body, undefined, context.budget, context.budget.remaining)];
+  }
+  if (tool === "github.review-threads")
+    return readonlyRows(threadConnection(body)?.nodes)?.flatMap((thread) =>
+      threadItems(thread, context),
+    );
+  const rows = payloadRows(tool, body);
+  const project = PROJECTORS[tool] ?? displayItem;
+  return rows === undefined
+    ? undefined
+    : scopedRows(tool, rows, context).map((row) => project(row, context));
+}
+
+function cursorFor(body: unknown): string | undefined {
+  const info = record(threadConnection(body)?.pageInfo);
+  const cursor = info?.endCursor;
+  return info?.hasNextPage === true &&
+    typeof cursor === "string" &&
+    /^[A-Za-z0-9_+/=-]{1,512}$/u.test(cursor)
+    ? cursor
+    : undefined;
+}
+
+export function projectGitHubOperation(
+  tool: GitHubReadTool,
+  body: unknown,
+  options: Omit<ProjectionContext, "budget"> & { readonly maxTextBytes: number },
+): ProjectedPage | undefined {
+  const context = {
+    ...options,
+    budget: { remaining: options.maxTextBytes, hidden: 0, trimmed: false },
+  };
+  const rows = projectPayload(tool, body, context);
+  if (rows === undefined) return undefined;
+  const items = rows.slice(0, 60);
+  const nextCursor = tool === "github.review-threads" ? cursorFor(body) : undefined;
+  return {
+    items,
+    truncated: context.budget.trimmed || items.length < rows.length,
+    hiddenContentCount: context.budget.hidden,
+    nativeRefused: items.some((item) => item.patchState === "omitted"),
+    ...(nextCursor === undefined ? {} : { nextCursor }),
+  };
+}

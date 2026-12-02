@@ -1,0 +1,293 @@
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import type { ManagedMcpToolDeclaration } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
+
+const REPO = "/repos/{owner}/{repo}";
+const PULL = `${REPO}/pulls/{pull_number}`;
+const SHA = { type: "string", pattern: "^[0-9a-fA-F]{40}$" } as const;
+const PAGE = { type: "integer", minimum: 1, maximum: 100 } as const;
+const NUMBER = { type: "integer", minimum: 1, maximum: 2_147_483_647 } as const;
+const PATH = { type: "string", maxLength: 512 } as const;
+const REPOSITORY = {
+  type: "string",
+  minLength: 3,
+  maxLength: 164,
+  pattern: "^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$",
+} as const;
+
+const INPUT_FIELDS = {
+  number: NUMBER,
+  page: PAGE,
+  state: { type: "string", enum: ["open", "closed", "all"] },
+  path: PATH,
+  commit: SHA,
+  base: SHA,
+  head: SHA,
+  checkName: { type: "string", minLength: 1, maxLength: 128 },
+  cursor: { type: "string", pattern: "^[A-Za-z0-9_+/=-]{1,512}$" },
+} as const satisfies Readonly<Record<string, CatalogJsonObject>>;
+type InputField = keyof typeof INPUT_FIELDS;
+
+type Permission = "pull_requests:read" | "contents:read" | "checks:read" | "statuses:read";
+type ReadDefinition = readonly [
+  title: string,
+  nativePath: string,
+  permission: Permission,
+  required: readonly InputField[],
+  optional?: readonly InputField[],
+];
+
+export const GITHUB_REVIEW_THREADS_QUERY = `query KeikoPullRequestReviewThreads(
+  $owner: String!, $repository: String!, $number: Int!, $first: Int!, $cursor: String
+) {
+  repository(owner: $owner, name: $repository) {
+    pullRequest(number: $number) {
+      reviewThreads(first: $first, after: $cursor) {
+        pageInfo { endCursor hasNextPage }
+        nodes {
+          id isResolved isOutdated path line
+          comments(first: 8) {
+            totalCount
+            nodes { id body authorAssociation url }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+const READS = {
+  "github.pull-requests": [
+    "List pull requests",
+    `${REPO}/pulls`,
+    "pull_requests:read",
+    [],
+    ["state", "page"],
+  ],
+  "github.review-queue": [
+    "List pull requests requesting my review",
+    "/search/issues",
+    "pull_requests:read",
+    [],
+    ["page"],
+  ],
+  "github.pull-request": ["Read a pull request", PULL, "pull_requests:read", ["number"]],
+  "github.pull-request-diff": [
+    "Read the combined pull request diff",
+    PULL,
+    "pull_requests:read",
+    ["number"],
+  ],
+  "github.pull-request-commits": [
+    "Read pull request commits",
+    `${PULL}/commits`,
+    "pull_requests:read",
+    ["number"],
+    ["page"],
+  ],
+  "github.pull-request-files": [
+    "Read changed files and patches",
+    `${PULL}/files`,
+    "pull_requests:read",
+    ["number"],
+    ["path", "page"],
+  ],
+  "github.content": [
+    "Read a file or directory at a commit",
+    `${REPO}/contents/{path}`,
+    "contents:read",
+    ["commit"],
+    ["path"],
+  ],
+  "github.compare": [
+    "Compare two commits",
+    `${REPO}/compare/{basehead}`,
+    "contents:read",
+    ["base", "head"],
+    ["page"],
+  ],
+  "github.check-runs": [
+    "Read checks for a commit",
+    `${REPO}/commits/{ref}/check-runs`,
+    "checks:read",
+    ["commit"],
+    ["checkName", "page"],
+  ],
+  "github.commit-status": [
+    "Read commit statuses",
+    `${REPO}/commits/{ref}/status`,
+    "statuses:read",
+    ["commit"],
+    ["page"],
+  ],
+  "github.reviews": [
+    "Read pull request reviews",
+    `${PULL}/reviews`,
+    "pull_requests:read",
+    ["number"],
+    ["page"],
+  ],
+  "github.pending-review": [
+    "Find my pending pull request review",
+    `${PULL}/reviews`,
+    "pull_requests:read",
+    ["number"],
+    ["page"],
+  ],
+  "github.review-comments": [
+    "Read pull request review comments",
+    `${PULL}/comments`,
+    "pull_requests:read",
+    ["number"],
+    ["page"],
+  ],
+  "github.issue-comments": [
+    "Read pull request conversation comments",
+    `${REPO}/issues/{issue_number}/comments`,
+    "pull_requests:read",
+    ["number"],
+    ["page"],
+  ],
+  "github.review-threads": [
+    "Read review threads and their resolution state",
+    "KeikoPullRequestReviewThreads",
+    "pull_requests:read",
+    ["number"],
+    ["cursor"],
+  ],
+} as const satisfies Readonly<Record<string, ReadDefinition>>;
+
+export type GitHubReadTool = keyof typeof READS;
+export interface GitHubReadOperation {
+  readonly tool: GitHubReadTool;
+  readonly effect: "remote-read";
+  readonly permission: Permission;
+  readonly nativePath: string;
+  readonly method: "GET" | "POST";
+  readonly identity: string;
+  readonly contractDigest: string;
+  readonly declaration: ManagedMcpToolDeclaration;
+}
+
+const TEXT_FIELDS = [
+  "id",
+  "title",
+  "text",
+  "url",
+  "state",
+  "author",
+  "authorAssociation",
+  "commit",
+  "base",
+  "head",
+  "path",
+  "name",
+  "type",
+  "status",
+  "conclusion",
+  "patch",
+  "patchState",
+  "threadId",
+] as const;
+const COUNT_FIELDS = [
+  "number",
+  "hiddenContentCount",
+  "line",
+  "fileCount",
+  "reviewCount",
+  "commentCount",
+  "commitCount",
+  "checkCount",
+  "additions",
+  "deletions",
+  "changes",
+  "byteCount",
+] as const;
+const FLAG_FIELDS = ["trimmed", "draft", "merged", "resolved", "outdated"] as const;
+const ITEM = {
+  type: "object",
+  properties: {
+    ...Object.fromEntries(TEXT_FIELDS.map((name) => [name, { type: "string" }])),
+    ...Object.fromEntries(COUNT_FIELDS.map((name) => [name, { type: "integer", minimum: 0 }])),
+    ...Object.fromEntries(FLAG_FIELDS.map((name) => [name, { type: "boolean" }])),
+  },
+  required: [],
+  additionalProperties: false,
+};
+const RESULT = {
+  type: "object",
+  properties: {
+    outcome: { type: "string", enum: ["succeeded", "refused"] },
+    reason: { type: "string" },
+    repository: { type: "string", maxLength: 164 },
+    items: { type: "array", maxItems: 60, items: ITEM },
+    nextPage: PAGE,
+    nextCursor: INPUT_FIELDS.cursor,
+    truncated: { type: "boolean" },
+    nativeRefused: { type: "boolean" },
+    hiddenContentCount: { type: "integer", minimum: 0 },
+    retryAfterSeconds: { type: "integer", minimum: 0 },
+    resetAt: { type: "integer", minimum: 0 },
+  },
+  required: ["outcome"],
+  additionalProperties: false,
+};
+
+function inputSchema(
+  required: readonly InputField[],
+  optional: readonly InputField[],
+): CatalogJsonObject {
+  const properties: Record<string, CatalogJsonObject> = { repository: REPOSITORY };
+  for (const field of [...required, ...optional]) properties[field] = INPUT_FIELDS[field];
+  return { type: "object", properties, required, additionalProperties: false };
+}
+
+function operation(tool: GitHubReadTool, definition: ReadDefinition): GitHubReadOperation {
+  const [title, nativePath, permission, required, optional = []] = definition;
+  const graph = tool === "github.review-threads";
+  const method = graph ? "POST" : "GET";
+  const identity = graph
+    ? `${nativePath} ${sha256Hex(GITHUB_REVIEW_THREADS_QUERY)}`
+    : `GET ${nativePath}`;
+  const descriptor = createToolDescriptor({
+    toolRef: createToolRef(`keiko.${tool.replaceAll("-", ".")}`, 1),
+    description: title,
+    inputSchema: inputSchema(required, optional),
+    resultSchema: RESULT,
+    effects: ["workspace-read"],
+    actionMapping: [{ action: tool, effects: ["workspace-read"] }],
+    policyReferences: ["adr-0128"],
+    handlerRequirement: { id: "github-read", contractVersion: 1 },
+    bounds: {
+      maxArgumentBytes: 4096,
+      maxResultBytes: 65536,
+      maxResultCount: 60,
+      maxDurationMs: 30000,
+    },
+    idempotency: "read-only",
+    cancellation: "before-effect",
+  });
+  const contractDigest = sha256Hex(
+    canonicalise({ tool, identity, permission, descriptor: descriptor.descriptorDigest }),
+  );
+  const declaration = Object.freeze({ name: tool, title, risk: "read" as const, descriptor });
+  return Object.freeze({
+    tool,
+    effect: "remote-read",
+    permission,
+    method,
+    nativePath,
+    identity,
+    contractDigest,
+    declaration,
+  });
+}
+
+const operations = Object.freeze(
+  (Object.keys(READS) as GitHubReadTool[]).map((tool) => operation(tool, READS[tool])),
+);
+
+export function githubReadOperations(): readonly GitHubReadOperation[] {
+  return operations;
+}

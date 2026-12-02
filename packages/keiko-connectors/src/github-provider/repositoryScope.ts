@@ -1,0 +1,106 @@
+import type { GitHubConnectionEndpoints } from "../github-connection-url.js";
+
+export interface GitHubRepository {
+  readonly id: number;
+  readonly owner: string;
+  readonly name: string;
+}
+
+export interface GitHubRepositoryScope {
+  readonly generation: number;
+  readonly repositories: readonly GitHubRepository[];
+  readonly defaultRepositoryId: number;
+}
+
+interface GitHubPullReference {
+  readonly repository: string;
+  readonly number: number;
+}
+
+const OWNER = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/u;
+const NAME = /^[A-Za-z0-9._-]{1,100}$/u;
+const MAX_REPOSITORIES = 50;
+
+function validRepositoryName(owner: string, name: string): boolean {
+  return OWNER.test(owner) && NAME.test(name) && name !== "." && name !== "..";
+}
+
+export function githubRepositorySlug(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 164) return undefined;
+  const [owner, name, extra] = value.split("/");
+  return owner !== undefined &&
+    name !== undefined &&
+    extra === undefined &&
+    validRepositoryName(owner, name)
+    ? `${owner.toLowerCase()}/${name.toLowerCase()}`
+    : undefined;
+}
+
+function positiveIdentity(value: number): boolean {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+export function createGitHubRepositoryScope(
+  repositories: readonly GitHubRepository[],
+  defaultRepositoryId: number,
+  generation: number,
+): GitHubRepositoryScope {
+  if (
+    !positiveIdentity(generation) ||
+    repositories.length === 0 ||
+    repositories.length > MAX_REPOSITORIES
+  )
+    throw new TypeError("Invalid GitHub repository scope");
+  const identities = new Set<number>();
+  const slugs = new Set<string>();
+  const retained = repositories.map(({ id, owner, name }) => {
+    const slug = githubRepositorySlug(`${owner}/${name}`);
+    if (!positiveIdentity(id) || slug === undefined || identities.has(id) || slugs.has(slug))
+      throw new TypeError("Invalid GitHub repository scope member");
+    identities.add(id);
+    slugs.add(slug);
+    return Object.freeze({ id, owner, name });
+  });
+  if (!identities.has(defaultRepositoryId))
+    throw new TypeError("Missing default GitHub repository");
+  return Object.freeze({ generation, repositories: Object.freeze(retained), defaultRepositoryId });
+}
+
+export function resolveGitHubRepository(
+  scope: GitHubRepositoryScope,
+  requested: unknown,
+): GitHubRepository | undefined {
+  if (requested === undefined) {
+    return scope.repositories.find(({ id }) => id === scope.defaultRepositoryId);
+  }
+  const slug = githubRepositorySlug(requested);
+  if (slug === undefined) return undefined;
+  return scope.repositories.find(({ owner, name }) => `${owner}/${name}`.toLowerCase() === slug);
+}
+
+/** User navigation input yields a repository selector and number. The provider never receives a URL. */
+export function parseGitHubPullLink(
+  value: string,
+  endpoints: GitHubConnectionEndpoints,
+): GitHubPullReference | undefined {
+  if (value.length > 2048 || !URL.canParse(value) || /\s|\\|@/u.test(value)) return undefined;
+  const link = new URL(value);
+  const root = new URL(endpoints.webUrl);
+  const prefix = root.pathname.replace(/\/$/u, "");
+  if (link.origin !== root.origin || !link.pathname.startsWith(`${prefix}/`)) return undefined;
+  return parsePullPath(link.pathname.slice(prefix.length));
+}
+
+function parsePullPath(path: string): GitHubPullReference | undefined {
+  const [, owner, repo, segment, id, trailing] = path.split("/");
+  const repository = githubRepositorySlug(`${owner ?? ""}/${repo ?? ""}`);
+  const number = Number(id);
+  return repository !== undefined &&
+    segment === "pull" &&
+    trailing === undefined &&
+    typeof id === "string" &&
+    /^[1-9]\d{0,14}$/u.test(id) &&
+    positiveIdentity(number)
+    ? { repository, number }
+    : undefined;
+}
