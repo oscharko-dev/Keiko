@@ -16,11 +16,13 @@ import { openBrowser } from "../jira-chat-lab/browser-read.mjs";
 import { redeemWorkflowBrowserSession } from "../jira-chat-lab/browser-workflow-turn.mjs";
 import { assertLabDirectoryOutsideTemporary } from "../jira-chat-lab/lab-directory.mjs";
 import { readPrivateFile } from "../jira-chat-lab/lab-client.mjs";
+import { browserFailure, runLabCommand } from "./lab-cli.mjs";
 
 const STATIC = fileURLToPath(new URL("../../../dist/ui/static", import.meta.url));
 const HASHES = fileURLToPath(new URL("../../../dist/ui/csp-hashes.json", import.meta.url));
 const PUBLIC_GITHUB_WEB = "https://github.com";
 const LIST = "/api/github-connectors/connections";
+const OPERATION = "github-settings-browser";
 
 class SettingsProofError extends Error {}
 
@@ -173,34 +175,16 @@ async function main([statePath, tokenPath]) {
     await stop();
     stop = undefined;
     checkPrivateState(directory, token);
-    console.log(
-      JSON.stringify({
-        operation: "github-settings-browser",
-        deployment: "github-com",
-        passed: true,
-      }),
-    );
+    return { operation: OPERATION, deployment: "github-com", passed: true };
   } finally {
     await browser.close();
     await stop?.();
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await main(process.argv.slice(2)).catch((error) => {
-    // Browser or filesystem errors may include a URL, a local path, or a request argument.
-    const sourceLine =
-      error instanceof Error
-        ? Number(error.stack?.match(/settings-browser\.mjs:(\d+)/u)?.[1] ?? 0)
-        : 0;
-    console.log(
-      JSON.stringify({
-        operation: "github-settings-browser",
-        passed: false,
-        sourceLine,
-        ...(error instanceof SettingsProofError ? { reason: error.message } : {}),
-      }),
-    );
-    process.exitCode = 1;
-  });
-}
+await runLabCommand(
+  import.meta.url,
+  OPERATION,
+  main,
+  browserFailure(import.meta.url, SettingsProofError),
+);

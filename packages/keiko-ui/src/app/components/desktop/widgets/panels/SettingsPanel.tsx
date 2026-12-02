@@ -2223,7 +2223,7 @@ export function SettingsPanel({
             onClick={() => setTab(id)}
           >
             {/* uiux-fix C147: the tab shows the remote model gateway, not local models */}
-            {settingsTabLabel(id, t)}
+            {t(`settings.tabs.${id}`)}
           </button>
         ))}
       </div>
@@ -2302,15 +2302,4 @@ export function SettingsPanel({
       </div>
     </div>
   );
-}
-
-function settingsTabLabel(tab: Tab, t: I18nTranslate): string {
-  if (tab === "mcp") return t("settings.tabs.mcp");
-  if (tab === "connections") return t("settings.tabs.connections");
-  if (tab === "models") return t("settings.tabs.models");
-  if (tab === "general") return t("settings.tabs.general");
-  if (tab === "editor") return t("settings.tabs.editor");
-  if (tab === "languages") return t("settings.tabs.languages");
-  if (tab === "debugging") return t("settings.tabs.debugging");
-  return t("settings.tabs.security");
 }

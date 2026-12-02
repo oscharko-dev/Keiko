@@ -1,11 +1,9 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { privateJson } from "../jira-chat-lab/private-json.mjs";
 import { scopeForSample } from "./journey.mjs";
-import { labFailure, loadLabAuthorSession, loadLabSession, requireLab } from "./lab-session.mjs";
-import { withLabLock } from "./lab-lock.mjs";
+import { runLabCommand, runReadReceipt } from "./lab-cli.mjs";
+import { labFailure, requireLab } from "./lab-session.mjs";
 import { qualificationCases, verifyHiddenContent } from "./qualification-cases.mjs";
-import { withResourceGuard } from "./resources.mjs";
+
+const OPERATION = "github-lab-read-qualification";
 
 async function qualifyCase(invoke, scenario) {
   try {
@@ -89,7 +87,8 @@ async function qualify(session, signal, draft) {
       } catch (error) {
         large = { passed: false, reason: labFailure(error) };
       }
-      return { cases, large, hiddenContent, outsideRequests: 0 };
+      const passed = cases.every((entry) => entry.state !== "failed") && large.passed;
+      return { cases, large, hiddenContent, outsideRequests: 0, passed };
     },
     () => {
       dispatches += 1;
@@ -97,44 +96,11 @@ async function qualify(session, signal, draft) {
   );
 }
 
-async function main(args) {
-  const [directory, mode] = args;
-  requireLab(
-    directory !== undefined &&
-      (args.length === 1 || (args.length === 2 && mode === "--author-seed")),
-    "usage-qualify-private-directory",
-  );
-  const draft = mode === "--author-seed";
-  const session = draft ? loadLabAuthorSession(directory) : loadLabSession(directory);
-  return withLabLock(session.directory, async () => {
-    const data = await withResourceGuard((signal) => qualify(session, signal, draft));
-    const passed = data.cases.every((entry) => entry.state !== "failed") && data.large.passed;
-    const result = {
-      operation: "github-lab-read-qualification",
-      passed,
-      preflightComplete: !draft,
-      ...data,
-    };
-    privateJson(join(session.directory, "read-qualification.evidence.json"), result);
-    return result;
-  });
-}
-
-if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  await main(process.argv.slice(2)).then(
-    (result) => {
-      console.log(JSON.stringify(result));
-      if (!result.passed) process.exitCode = 1;
-    },
-    (error) => {
-      console.log(
-        JSON.stringify({
-          operation: "github-lab-read-qualification",
-          passed: false,
-          reason: labFailure(error),
-        }),
-      );
-      process.exitCode = 1;
-    },
-  );
-}
+await runLabCommand(import.meta.url, OPERATION, (args) =>
+  runReadReceipt(args, {
+    operation: OPERATION,
+    evidenceFile: "read-qualification.evidence.json",
+    usage: "usage-qualify-private-directory",
+    run: qualify,
+  }),
+);

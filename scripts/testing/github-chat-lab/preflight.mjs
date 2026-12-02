@@ -1,9 +1,11 @@
-import { pathToFileURL } from "node:url";
 import { assertLabRepository, expectGitHub, githubActor, labApi } from "./lab-api.mjs";
 import { activeFixtureGeneration, readFixtureRegistry } from "./fixture-registry.mjs";
-import { labFailure, loadLabSession, requireLab } from "./lab-session.mjs";
+import { runLabCommand } from "./lab-cli.mjs";
+import { loadLabSession, requireLab } from "./lab-session.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { verifyFixtureSet } from "./readback.mjs";
+
+const OPERATION = "github-lab-preflight";
 
 function scopesAllowPrivateLab(scopes) {
   return scopes === null || scopes.split(",").some((scope) => scope.trim() === "repo");
@@ -64,7 +66,7 @@ async function main(args) {
   return withLabLock(session.directory, async () => {
     const verdict = await preflight(session);
     return {
-      operation: "github-lab-preflight",
+      operation: OPERATION,
       passed: true,
       accountCount: 2,
       fixtureCount: verdict.fixtures.length,
@@ -72,20 +74,4 @@ async function main(args) {
   });
 }
 
-if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  await main(process.argv.slice(2)).then(
-    (result) => {
-      console.log(JSON.stringify(result));
-    },
-    (error) => {
-      console.log(
-        JSON.stringify({
-          operation: "github-lab-preflight",
-          passed: false,
-          reason: labFailure(error),
-        }),
-      );
-      process.exitCode = 1;
-    },
-  );
-}
+await runLabCommand(import.meta.url, OPERATION, main);

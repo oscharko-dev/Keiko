@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, URL, URLSearchParams } from "node:url";
+import { URL, URLSearchParams } from "node:url";
 import { openBrowser } from "../jira-chat-lab/browser-read.mjs";
 import {
   focusWorkflowChat,
@@ -14,6 +14,7 @@ import {
 } from "../jira-chat-lab/browser-connections.mjs";
 import { assertLabDirectoryOutsideTemporary } from "../jira-chat-lab/lab-directory.mjs";
 import { readPrivateFile } from "../jira-chat-lab/lab-client.mjs";
+import { browserFailure, runLabCommand } from "./lab-cli.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { labRepositoryName, privateLabRoot, readLabJson } from "./lab-session.mjs";
 import {
@@ -25,6 +26,7 @@ import {
 } from "./settings-browser.mjs";
 
 const POD_LABEL = "Browser GitHub";
+const OPERATION = "github-pod-browser";
 const SCOPES_ENDPOINT = "/api/github-connectors/pods";
 const CASES = ["Hub", "Context management", "Lasso"];
 
@@ -228,15 +230,7 @@ async function main([statePath, tokenPath, sessionPath]) {
   } finally {
     await stop();
   }
-  console.log(
-    JSON.stringify({
-      operation: "github-pod-browser",
-      bindings: 3,
-      persisted: true,
-      modelNotice: true,
-      passed: true,
-    }),
-  );
+  return { operation: OPERATION, bindings: 3, persisted: true, modelNotice: true, passed: true };
 }
 
 async function runLocked([statePath, tokenPath, sessionPath]) {
@@ -245,18 +239,9 @@ async function runLocked([statePath, tokenPath, sessionPath]) {
   return withLabLock(session, () => main([statePath, tokenPath, session]));
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await runLocked(process.argv.slice(2)).catch((error) => {
-    const sourceLine =
-      error instanceof Error ? Number(error.stack?.match(/pods-browser\.mjs:(\d+)/u)?.[1] ?? 0) : 0;
-    console.log(
-      JSON.stringify({
-        operation: "github-pod-browser",
-        passed: false,
-        sourceLine,
-        ...(error instanceof PodProofError ? { reason: error.message } : {}),
-      }),
-    );
-    process.exitCode = 1;
-  });
-}
+await runLabCommand(
+  import.meta.url,
+  OPERATION,
+  runLocked,
+  browserFailure(import.meta.url, PodProofError),
+);

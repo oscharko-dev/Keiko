@@ -1,0 +1,53 @@
+import { basename, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { privateJson } from "../jira-chat-lab/private-json.mjs";
+import { withLabLock } from "./lab-lock.mjs";
+import { labFailure, loadLabAuthorSession, loadLabSession, requireLab } from "./lab-session.mjs";
+import { withResourceGuard } from "./resources.mjs";
+
+function defaultFailure(error) {
+  return { reason: labFailure(error) };
+}
+
+/** Do not print raw exceptions: they may contain a private path, URL, or credential. */
+export async function runLabCommand(source, operation, run, failure = defaultFailure) {
+  if (process.argv[1] === undefined || pathToFileURL(process.argv[1]).href !== source) return;
+  try {
+    const result = await run(process.argv.slice(2));
+    console.log(JSON.stringify(result));
+    if (!result.passed) process.exitCode = 1;
+  } catch (error) {
+    console.log(JSON.stringify({ operation, passed: false, ...failure(error) }));
+    process.exitCode = 1;
+  }
+}
+
+export function browserFailure(source, ProofError) {
+  const file = basename(fileURLToPath(source));
+  return (error) => {
+    const stack = error instanceof Error ? error.stack : undefined;
+    const frame = stack?.split("\n").find((line) => line.includes(`/${file}:`));
+    const line = Number(frame?.split(`/${file}:`)[1]?.split(":")[0] ?? 0);
+    return {
+      sourceLine: Number.isSafeInteger(line) ? line : 0,
+      ...(error instanceof ProofError ? { reason: error.message } : {}),
+    };
+  };
+}
+
+export async function runReadReceipt(args, { operation, evidenceFile, usage, run }) {
+  const [directory, mode] = args;
+  requireLab(
+    directory !== undefined &&
+      (args.length === 1 || (args.length === 2 && mode === "--author-seed")),
+    usage,
+  );
+  const draft = mode === "--author-seed";
+  const session = draft ? loadLabAuthorSession(directory) : loadLabSession(directory);
+  return withLabLock(session.directory, async () => {
+    const data = await withResourceGuard((signal) => run(session, signal, draft));
+    const result = { operation, passed: true, preflightComplete: !draft, ...data };
+    privateJson(join(session.directory, evidenceFile), result);
+    return result;
+  });
+}

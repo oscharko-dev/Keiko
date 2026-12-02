@@ -1,17 +1,16 @@
 import { createHash } from "node:crypto";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { privateJson } from "../jira-chat-lab/private-json.mjs";
 import { assertLabRepository, githubActor, labApi } from "./lab-api.mjs";
 import { readFixtureRegistry } from "./fixture-registry.mjs";
 import { FIXTURES } from "./fixtures.mjs";
-import { labFailure, loadLabAuthorSession, loadLabSession, requireLab } from "./lab-session.mjs";
+import { runLabCommand, runReadReceipt } from "./lab-cli.mjs";
+import { loadLabSession, requireLab } from "./lab-session.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { preflight } from "./preflight.mjs";
 import { observePull } from "./readback.mjs";
 import { withResourceGuard } from "./resources.mjs";
 
 const SAMPLE_FIXTURE = FIXTURES.find(({ key }) => key === "small");
+const OPERATION = "github-lab-sample";
 const DIGEST = (value) => createHash("sha256").update(value).digest("hex");
 
 function sameRead(item, observed) {
@@ -102,42 +101,11 @@ export async function runModelSample(directory, modelId, browserProbe) {
   );
 }
 
-async function main(args) {
-  const [directory, mode] = args;
-  requireLab(
-    directory !== undefined &&
-      (args.length === 1 || (args.length === 2 && mode === "--author-seed")),
-    "usage-journey-private-directory",
-  );
-  const draft = mode === "--author-seed";
-  const session = draft ? loadLabAuthorSession(directory) : loadLabSession(directory);
-  return withLabLock(session.directory, async () => {
-    const facts = await withResourceGuard((signal) => runSample(session, signal, draft));
-    const result = {
-      operation: "github-lab-sample",
-      passed: true,
-      preflightComplete: !draft,
-      ...facts,
-    };
-    privateJson(join(session.directory, "sample-journey.evidence.json"), result);
-    return result;
-  });
-}
-
-if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  await main(process.argv.slice(2)).then(
-    (result) => {
-      console.log(JSON.stringify(result));
-    },
-    (error) => {
-      console.log(
-        JSON.stringify({
-          operation: "github-lab-sample",
-          passed: false,
-          reason: labFailure(error),
-        }),
-      );
-      process.exitCode = 1;
-    },
-  );
-}
+await runLabCommand(import.meta.url, OPERATION, (args) =>
+  runReadReceipt(args, {
+    operation: OPERATION,
+    evidenceFile: "sample-journey.evidence.json",
+    usage: "usage-journey-private-directory",
+    run: runSample,
+  }),
+);
