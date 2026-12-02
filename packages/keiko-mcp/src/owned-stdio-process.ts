@@ -56,6 +56,8 @@ export async function runOwnedStdio(options: OwnedStdioOptions): Promise<number>
     detached: options.stopOwner === undefined,
     shell: false,
     stdio: ["pipe", "pipe", "pipe"],
+    // A provider must never open a console window of its own on Windows (#4621).
+    windowsHide: true,
   }) as ChildProcessWithoutNullStreams;
   let stopping: Promise<boolean> | undefined;
   let drainDeadline: ReturnType<typeof setTimeout> | undefined;
