@@ -1,3 +1,4 @@
+import { jiraProviderTestActivity } from "./_support.js";
 import { expect, it, vi } from "vitest";
 import {
   JIRA_ENTITY_PROPERTY_MUTATIONS,
@@ -144,7 +145,9 @@ it.each(CASES)(
       });
       const connection = vi.fn();
       const execute = vi.fn();
-      expect(createJiraProviderForCatalog(connection, [name], execute).tools()).toHaveLength(1);
+      expect(
+        createJiraProviderForCatalog(jiraProviderTestActivity, connection, [name], execute).tools(),
+      ).toHaveLength(1);
       expect(connection).not.toHaveBeenCalled();
       expect(execute).not.toHaveBeenCalled();
     }

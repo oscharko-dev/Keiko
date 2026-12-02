@@ -1,3 +1,4 @@
+import { jiraProviderTestActivity } from "./_support.js";
 import { expect, it, vi } from "vitest";
 import {
   JIRA_MANAGED_READ_TOOLS,
@@ -34,7 +35,12 @@ it.each([...JIRA_MANAGED_READ_TOOLS, ...JIRA_MUTATION_OPERATIONS])(
     const mutation = vi.fn((): never => {
       throw new TypeError("Schema admission must not execute a Jira mutation");
     });
-    const provider = createJiraProviderForCatalog(connection, [name], mutation);
+    const provider = createJiraProviderForCatalog(
+      jiraProviderTestActivity,
+      connection,
+      [name],
+      mutation,
+    );
     const host = createManagedMcpHost({
       providers: [provider],
       log: { write: () => undefined },

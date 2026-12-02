@@ -1,3 +1,4 @@
+import { jiraProviderTestActivity } from "./_support.js";
 import { expect, it, vi } from "vitest";
 import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog";
 import { jiraAdministrationDeclarationForTool } from "./jiraAdministrationDescriptors.js";
@@ -140,7 +141,7 @@ it.each([
       }),
     ).toBeUndefined();
     const connection = vi.fn();
-    const provider = createJiraProviderForCatalog(connection, [name]);
+    const provider = createJiraProviderForCatalog(jiraProviderTestActivity, connection, [name]);
     expect(provider.tools()).toHaveLength(1);
     expect(provider.tools()[0]?.descriptor.inputSchema).toEqual(declaration.descriptor.inputSchema);
     expect(connection).not.toHaveBeenCalled();

@@ -51,5 +51,5 @@ export function createJiraProviderForCatalog<Context extends ManagedMcpInvocatio
   draft?: JiraDraftToolDeps<Context>,
   batch?: JiraDraftBatchExecutor<Context>,
 ): ManagedMcpProvider<Context> {
-  return createProvider(connection, tools, executeMutation, report, draft, batch, activity);
+  return createProvider(activity, connection, tools, executeMutation, report, draft, batch);
 }

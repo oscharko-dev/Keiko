@@ -1,3 +1,4 @@
+import { jiraProviderTestActivity } from "./_support.js";
 import { expect, it, vi } from "vitest";
 import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
@@ -36,7 +37,12 @@ const WRITES = [
 it.each([...READS, ...WRITES])("offers the selected closed %s declaration", (name, args) => {
   const connection = vi.fn();
   const executeMutation = vi.fn();
-  const provider = createJiraProviderForCatalog(connection, [name], executeMutation);
+  const provider = createJiraProviderForCatalog(
+    jiraProviderTestActivity,
+    connection,
+    [name],
+    executeMutation,
+  );
   const tools = provider.tools();
   expect(tools).toHaveLength(1);
   const tool = tools[0];
@@ -61,7 +67,9 @@ it.each([...READS, ...WRITES])("offers the selected closed %s declaration", (nam
 
 it.each(WRITES)("requires the existing mutation executor for %s", (name) => {
   const connection = vi.fn();
-  expect(() => createJiraProviderForCatalog(connection, [name])).toThrow(TypeError);
+  expect(() => createJiraProviderForCatalog(jiraProviderTestActivity, connection, [name])).toThrow(
+    TypeError,
+  );
   expect(connection).not.toHaveBeenCalled();
 });
 
@@ -73,6 +81,6 @@ it("keeps core project and issue declarations available beside the selected Agil
     "jira.board",
     "jira.sprint-update",
   ] as const;
-  const provider = createJiraProviderForCatalog(vi.fn(), names, vi.fn());
+  const provider = createJiraProviderForCatalog(jiraProviderTestActivity, vi.fn(), names, vi.fn());
   expect(provider.tools().map((tool) => tool.name)).toEqual(names);
 });

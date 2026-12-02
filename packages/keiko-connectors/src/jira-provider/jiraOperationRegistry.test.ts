@@ -1,3 +1,4 @@
+import { jiraProviderTestActivity } from "./_support.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   createJiraProviderForCatalog,
@@ -842,6 +843,7 @@ describe("server-owned Jira operation contracts", () => {
   it("keeps Cloud outside the Data Center operation path", async () => {
     const http = vi.fn();
     const provider = createJiraProviderForCatalog(
+      jiraProviderTestActivity,
       () => ({
         deployment: "cloud",
         baseUrl: "https://jira.example.invalid",
@@ -866,7 +868,9 @@ describe("server-owned Jira operation contracts", () => {
   });
 
   it("binds catalog validation and results to the native operation contract", () => {
-    const provider = createJiraProviderForCatalog(vi.fn(), ["jira.projects"]);
+    const provider = createJiraProviderForCatalog(jiraProviderTestActivity, vi.fn(), [
+      "jira.projects",
+    ]);
     const descriptor = provider.tools()[0]?.descriptor;
     expect(descriptor?.toolRef.contractVersion).toBe(3);
     expect(descriptor?.policyReferences).toContainEqual(
@@ -877,6 +881,7 @@ describe("server-owned Jira operation contracts", () => {
 
   it("overwrites a provider-supplied binding with the reviewed server contract", async () => {
     const provider = createJiraProviderForCatalog(
+      jiraProviderTestActivity,
       () => ({
         deployment: "data-center",
         baseUrl: "https://jira.example.invalid/context",

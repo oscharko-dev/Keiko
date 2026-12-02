@@ -3,6 +3,7 @@ import {
   atlassianHttpRequestLifecycle as requestLifecycle,
   createGatewayAtlassianHttpBodyPort as createBodyPort,
   createGatewayAtlassianHttpPort as createHttpPort,
+  type AtlassianHttpLifecycleOptions as RuntimeLifecycleOptions,
   type CreateAtlassianHttpPortOptions as RuntimeOptions,
 } from "@oscharko-dev/keiko-connector-runtime";
 import type { AtlassianHttpBodyPort, AtlassianHttpPort } from "@oscharko-dev/keiko-connectors";
@@ -14,7 +15,6 @@ import { recordTargetAdmission } from "./targetAdmissionActivity.js";
 export {
   ATLASSIAN_HTTP_MAX_TIMEOUT_MS,
   exceedsBodyByteCeiling,
-  type AtlassianHttpLifecycleOptions,
   type JiraPrivateAuthentication,
 } from "@oscharko-dev/keiko-connector-runtime";
 
@@ -43,6 +43,11 @@ function reportCredentialScanFailure(correlationId: string, error: unknown): voi
     }),
   );
 }
+
+export type AtlassianHttpLifecycleOptions = Omit<
+  RuntimeLifecycleOptions,
+  "reportObservationFailure"
+>;
 
 export interface CreateAtlassianHttpPortOptions extends Omit<
   RuntimeOptions,
@@ -82,7 +87,7 @@ export function createGatewayAtlassianHttpBodyPort(
 }
 
 export function atlassianHttpRequestLifecycle(
-  options: Parameters<typeof requestLifecycle>[0],
+  options: Omit<Parameters<typeof requestLifecycle>[0], "reportObservationFailure">,
   request: Parameters<typeof requestLifecycle>[1],
 ): ReturnType<typeof requestLifecycle> {
   return requestLifecycle({ ...options, reportObservationFailure }, request);

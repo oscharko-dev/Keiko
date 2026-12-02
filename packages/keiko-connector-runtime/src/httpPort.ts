@@ -128,9 +128,9 @@ export interface CreateAtlassianHttpPortOptions extends AtlassianHttpLifecycleOp
   /** Derived from current saved Data Center metadata; never a request-body authority flag. */
   readonly targetAdmission?:
     ((signal: AbortSignal) => Promise<AtlassianTargetAdmission | undefined>) | undefined;
-  readonly activity?: AtlassianHttpActivity | undefined;
-  readonly reportCredentialScanFailure?: AtlassianHttpDiagnosticReporter | undefined;
-  readonly gatewayLog?: (() => GatewayFetchOptions["log"]) | undefined;
+  readonly activity: AtlassianHttpActivity;
+  readonly reportCredentialScanFailure: AtlassianHttpDiagnosticReporter;
+  readonly gatewayLog: () => NonNullable<GatewayFetchOptions["log"]>;
   readonly deniedLoopbackPorts?: () => readonly number[];
   readonly baseUrl: string;
   readonly authRef: string;
@@ -187,7 +187,7 @@ function recordAdmission(
   outcome: "admitted" | "blocked" | "failed",
   addressClass?: AtlassianTargetAdmission["addressClass"],
 ): void {
-  options.activity?.recordTargetAdmission(
+  options.activity.recordTargetAdmission(
     options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
     options.targetAdmission === undefined ? "default-public" : "saved-data-center",
     outcome,
@@ -351,7 +351,7 @@ export function createGatewayAtlassianHttpPort(
         ...(options.singleAttempt === true ? { singleAttempt: true } : {}),
         signal,
         egress,
-        log: options.gatewayLog?.(),
+        log: options.gatewayLog(),
         logContext: { correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID },
         ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
       });
@@ -741,7 +741,7 @@ function reportCredentialScanFailure(
   options: CreateAtlassianHttpPortOptions,
   error: unknown,
 ): void {
-  options.reportCredentialScanFailure?.(
+  options.reportCredentialScanFailure(
     options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
     error,
   );
@@ -753,7 +753,7 @@ function recordCredentialReflection(
   reason: AtlassianCredentialReflectionReason,
   count: number,
 ): void {
-  options.activity?.recordCredentialReflection(
+  options.activity.recordCredentialReflection(
     options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
     status,
     reason,
@@ -945,7 +945,7 @@ function bodyRequestPort(
         ...requestBody(request, options),
         signal,
         egress,
-        log: options.gatewayLog?.(),
+        log: options.gatewayLog(),
         logContext: { correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID },
         ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
       });

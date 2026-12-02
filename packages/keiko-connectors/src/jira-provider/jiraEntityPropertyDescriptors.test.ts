@@ -1,3 +1,4 @@
+import { jiraProviderTestActivity } from "./_support.js";
 import { expect, it, vi } from "vitest";
 import { JIRA_READ_TOOL_FAMILIES } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog";
@@ -36,7 +37,9 @@ it("admits all sixteen entity-property definitions through the unchanged bounded
     expect(isBoundedExternalJsonSchema(definition.result), `${name} result`).toBe(true);
     expect(jiraEntityPropertyDeclarationForTool(name)?.name).toBe(name);
     const connection = vi.fn();
-    expect(createJiraProviderForCatalog(connection, [name]).tools()).toHaveLength(1);
+    expect(
+      createJiraProviderForCatalog(jiraProviderTestActivity, connection, [name]).tools(),
+    ).toHaveLength(1);
     expect(connection).not.toHaveBeenCalled();
   }
 });

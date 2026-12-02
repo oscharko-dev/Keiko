@@ -1,3 +1,4 @@
+import { jiraProviderTestActivity } from "./_support.js";
 import { expect, it, vi } from "vitest";
 import {
   ATLASSIAN_CONNECTOR_ACTION_APPROVAL_RISK,
@@ -103,7 +104,14 @@ it.each([
   });
   const connection = vi.fn();
   const executeMutation = vi.fn();
-  expect(createJiraProviderForCatalog(connection, [name], executeMutation).tools()).toHaveLength(1);
+  expect(
+    createJiraProviderForCatalog(
+      jiraProviderTestActivity,
+      connection,
+      [name],
+      executeMutation,
+    ).tools(),
+  ).toHaveLength(1);
   expect(connection).not.toHaveBeenCalled();
   expect(executeMutation).not.toHaveBeenCalled();
 });

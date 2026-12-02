@@ -1,3 +1,4 @@
+import { jiraProviderTestActivity } from "./_support.js";
 import { expect, it, vi } from "vitest";
 import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog";
 import { isBoundedExternalJsonSchema } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
@@ -34,7 +35,9 @@ it.each([
     }),
   ).toBeUndefined();
   const connection = vi.fn();
-  expect(createJiraProviderForCatalog(connection, [name]).tools()).toHaveLength(1);
+  expect(
+    createJiraProviderForCatalog(jiraProviderTestActivity, connection, [name]).tools(),
+  ).toHaveLength(1);
   expect(connection).not.toHaveBeenCalled();
 });
 it.each([

@@ -19,7 +19,7 @@ import type { JiraHumanInputView } from "@oscharko-dev/keiko-contracts/runtime/a
 type RequestSnapshot = Readonly<AtlassianHttpRequest | AtlassianHttpBodyRequest>;
 
 export interface AtlassianHttpLifecycleOptions {
-  readonly reportObservationFailure?: AtlassianHttpDiagnosticReporter | undefined;
+  readonly reportObservationFailure: AtlassianHttpDiagnosticReporter;
   /** Server-owned admission after transport preparation; only synchronous true admits. */
   readonly beforeDispatch?: (request: RequestSnapshot) => boolean;
   /** Record the observed status before consuming the body; only synchronous true confirms. */
@@ -296,7 +296,7 @@ export function atlassianHttpRequestLifecycle(
             );
           });
       } catch (error) {
-        options.reportObservationFailure?.(correlationId, error);
+        options.reportObservationFailure(correlationId, error);
         await response.body?.cancel().catch(() => undefined);
         throw error;
       }

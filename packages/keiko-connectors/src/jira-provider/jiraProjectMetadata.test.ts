@@ -1,3 +1,4 @@
+import { jiraProviderTestActivity } from "./_support.js";
 import { expect, it, vi } from "vitest";
 import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog";
 import {
@@ -8,7 +9,12 @@ import {
 it.each(["jira.create-project", "jira.update-project"] as const)(
   "advertises the actual native lead/website bounds for %s",
   (operation) => {
-    const provider = createJiraProviderForCatalog(vi.fn(), [operation], vi.fn());
+    const provider = createJiraProviderForCatalog(
+      jiraProviderTestActivity,
+      vi.fn(),
+      [operation],
+      vi.fn(),
+    );
     const descriptor = provider.tools()[0]?.descriptor;
     if (descriptor === undefined) throw new TypeError("Missing project descriptor");
     const base =
@@ -38,7 +44,9 @@ it.each(["jira.create-project", "jira.update-project"] as const)(
 );
 
 it("admits only the closed count of omitted optional project metadata", () => {
-  const descriptor = createJiraProviderForCatalog(vi.fn(), ["jira.project"]).tools()[0]?.descriptor;
+  const descriptor = createJiraProviderForCatalog(jiraProviderTestActivity, vi.fn(), [
+    "jira.project",
+  ]).tools()[0]?.descriptor;
   const binding = jiraOperationBindingForTool("jira.project");
   if (descriptor === undefined || binding === undefined)
     throw new TypeError("Missing project read descriptor");

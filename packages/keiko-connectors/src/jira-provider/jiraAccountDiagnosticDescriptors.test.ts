@@ -1,3 +1,4 @@
+import { jiraProviderTestActivity } from "./_support.js";
 import { expect, it, vi } from "vitest";
 import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog";
 import { isBoundedExternalJsonSchema } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
@@ -19,7 +20,9 @@ it("declares four bounded account observations without creating a connection", (
     expect(isBoundedExternalJsonSchema(definition.input), `${name} input`).toBe(true);
     expect(isBoundedExternalJsonSchema(definition.result), `${name} result`).toBe(true);
     const connection = vi.fn();
-    const declaration = createJiraProviderForCatalog(connection, [name]).tools();
+    const declaration = createJiraProviderForCatalog(jiraProviderTestActivity, connection, [
+      name,
+    ]).tools();
     expect(declaration).toHaveLength(1);
     expect(declaration[0]).toMatchObject({ name, risk: "read" });
     expect(connection).not.toHaveBeenCalled();

@@ -1,10 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AtlassianResolvedCredential } from "@oscharko-dev/keiko-connectors";
 import {
   authenticationMarkerHeaders,
   classifyAuthenticationFailure,
 } from "./httpAuthenticationFailure.js";
-import { createGatewayAtlassianHttpBodyPort, createGatewayAtlassianHttpPort } from "./httpPort.js";
+import {
+  createGatewayAtlassianHttpBodyPort,
+  createGatewayAtlassianHttpPort,
+  type CreateAtlassianHttpPortOptions,
+} from "./httpPort.js";
 
 // Observed on the laboratory Jira Data Center 10.3 (read-only requests, no credential of a
 // person): a missing or unknown bearer token, which is also how an expired or a revoked personal
@@ -73,6 +77,12 @@ function ports(
       }),
     },
     fetchImpl: (): Promise<Response> => Promise.resolve(new Response(body, { status, headers })),
+    activity: { recordTargetAdmission: vi.fn(), recordCredentialReflection: vi.fn() },
+    reportCredentialScanFailure: vi.fn(),
+    reportObservationFailure: vi.fn(),
+    gatewayLog: (): ReturnType<CreateAtlassianHttpPortOptions["gatewayLog"]> => ({
+      write: vi.fn(),
+    }),
   };
   const request = {
     method: "GET" as const,

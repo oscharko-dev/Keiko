@@ -662,7 +662,7 @@ function recordProviderResult(
  * Provider response content never chooses the operation or its contract authority.
  */
 function receivedProviderResult(
-  activity: JiraProviderActivity | undefined,
+  activity: JiraProviderActivity,
   operation: JiraManagedReadToolName | JiraMutationOperation,
   args: CatalogJsonObject,
   correlationId: string,
@@ -670,14 +670,13 @@ function receivedProviderResult(
   binding: JiraOperationBinding,
 ): ManagedMcpToolResult {
   const explained = withJiraReadFailureGuidance(jiraOperationForTool(operation), args, result);
-  if (activity !== undefined)
-    recordProviderResult(
-      activity,
-      correlationId,
-      operation,
-      explained.result,
-      explained.class !== undefined,
-    );
+  recordProviderResult(
+    activity,
+    correlationId,
+    operation,
+    explained.result,
+    explained.class !== undefined,
+  );
   return { ...explained.result, data: { ...explained.result.data, operationBinding: binding } };
 }
 
@@ -697,7 +696,7 @@ export interface JiraProviderActivity {
 function bindProviderTool<Context extends ManagedMcpInvocationContext>(
   tool: ManagedMcpTool<Context>,
   tools: readonly (JiraManagedReadToolName | JiraMutationOperation)[],
-  activity: JiraProviderActivity | undefined,
+  activity: JiraProviderActivity,
 ): ManagedMcpTool<Context> {
   const operation = tools.find((name) => name === tool.name);
   if (operation === undefined) throw new TypeError("Unselected Jira operation");
@@ -710,7 +709,7 @@ function bindProviderTool<Context extends ManagedMcpInvocationContext>(
       try {
         result = await tool.execute(...args);
       } catch (error) {
-        activity?.recordCall(args[1].correlationId, operation, "failed");
+        activity.recordCall(args[1].correlationId, operation, "failed");
         throw error;
       }
       return receivedProviderResult(
@@ -727,13 +726,13 @@ function bindProviderTool<Context extends ManagedMcpInvocationContext>(
 
 /** Binds the canonical declarations to the host's connection and execution ports. */
 export function createJiraProviderForCatalog<Context extends ManagedMcpInvocationContext>(
+  activity: JiraProviderActivity,
   connection: (context: Context) => JiraManagedConnection | Promise<JiraManagedConnection>,
   tools: readonly (JiraManagedReadToolName | JiraMutationOperation)[] = JIRA_MANAGED_READ_TOOLS,
   executeMutation?: JiraManagedMutationExecutor<Context>,
   report?: JiraReportToolDeps<Context>,
   draft?: JiraDraftToolDeps<Context>,
   batch?: JiraDraftBatchExecutor<Context>,
-  activity?: JiraProviderActivity,
 ): ManagedMcpProvider<Context> {
   const selected = tools.map((name) => {
     const declaration = jiraDeclarationForTool(name);

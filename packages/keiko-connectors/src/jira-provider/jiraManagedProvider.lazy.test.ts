@@ -1,3 +1,4 @@
+import { jiraProviderTestActivity } from "./_support.js";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   JIRA_MANAGED_READ_TOOLS,
@@ -38,9 +39,11 @@ it("isolates an unrequested invalid read schema while preserving later fail-clos
   expect(provider.jiraOperationForTool("jira.projects")).toBe(selected);
   expect(bind).toHaveBeenCalledTimes(1);
   const connection = vi.fn();
-  expect(provider.createJiraProviderForCatalog(connection, ["jira.projects"]).tools()).toHaveLength(
-    1,
-  );
+  expect(
+    provider
+      .createJiraProviderForCatalog(jiraProviderTestActivity, connection, ["jira.projects"])
+      .tools(),
+  ).toHaveLength(1);
   expect(connection).not.toHaveBeenCalled();
   expect(() => provider.jiraOperationForTool("jira.notification-schemes")).toThrow(
     ToolCatalogError,
