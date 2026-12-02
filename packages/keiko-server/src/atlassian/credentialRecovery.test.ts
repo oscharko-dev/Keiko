@@ -10,11 +10,19 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { expect, it, type TestContext } from "vitest";
+import { expect, it, vi, type TestContext } from "vitest";
+import { isAtlassianConnectorAuthRef } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { NO_LOCAL_VAULT_KEYCHAIN } from "@oscharko-dev/keiko-security/secret-vault";
+import {
+  expectActivityLogProof,
+  persistedActivityLogLines,
+  readPersistedActivityLog,
+} from "../../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { createConnectorCredentialRetirementJournal } from "../connector-credential-retirement.js";
+import { createFileServerLogSink } from "../observability/index.js";
 import { atlassianCredentialMetadataPath } from "./credentialMetadataStore.js";
-import { openAtlassianCredentialVault } from "./credentialVault.js";
+import * as credentialVault from "./credentialVault.js";
 import { buildAtlassianConnectorCredentialDeps } from "./wiring.js";
 
 const CORRELATION = "jira-credential-recovery-fixture";
@@ -28,12 +36,25 @@ const input = {
   accountEmail: "fixture@example.invalid",
   apiToken: "synthetic-jira-credential",
 };
+const livePodInput = {
+  provider: "jira",
+  displayName: "Synthetic Jira Live Pod",
+  baseUrl: "https://jira.example.invalid",
+  authScheme: "bearer-pat",
+  deployment: "data-center",
+  apiToken: "synthetic-jira-live-pod-credential",
+};
+
+type WiringOptions = Parameters<typeof buildAtlassianConnectorCredentialDeps>[0];
 
 function fixture({ onTestFinished }: TestContext): {
+  readonly configPath: string;
   readonly log: ReturnType<typeof createBufferedServerLogSink>;
   readonly path: string;
-  readonly vault: ReturnType<typeof openAtlassianCredentialVault>;
-  readonly open: () => ReturnType<typeof buildAtlassianConnectorCredentialDeps>["custody"];
+  readonly vault: ReturnType<typeof credentialVault.openAtlassianCredentialVault>;
+  readonly open: (
+    activityLog?: WiringOptions["activityLog"],
+  ) => ReturnType<typeof buildAtlassianConnectorCredentialDeps>["custody"];
 } {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-jira-credential-recovery-"));
   onTestFinished(() => {
@@ -48,12 +69,108 @@ function fixture({ onTestFinished }: TestContext): {
     activityLog: log,
   };
   return {
+    configPath: options.configPath,
     log,
     path: atlassianCredentialMetadataPath(options.configPath),
-    vault: openAtlassianCredentialVault(options),
-    open: () => buildAtlassianConnectorCredentialDeps(options).custody,
+    vault: credentialVault.openAtlassianCredentialVault(options),
+    open: (activityLog = log) =>
+      buildAtlassianConnectorCredentialDeps({ ...options, activityLog }).custody,
   };
 }
+
+function refuseNextRetirement({ onTestFinished }: TestContext): (reference: string) => void {
+  const openVault = credentialVault.openAtlassianCredentialVault;
+  let failReference: string | undefined;
+  const openSpy = vi
+    .spyOn(credentialVault, "openAtlassianCredentialVault")
+    .mockImplementation((options) => {
+      const vault = openVault(options);
+      return {
+        ...vault,
+        delete: (reference): void => {
+          if (reference === failReference) {
+            failReference = undefined;
+            throw Object.assign(new Error("synthetic private retirement failure"), {
+              code: "EACCES",
+            });
+          }
+          vault.delete(reference);
+        },
+      };
+    });
+  onTestFinished(() => {
+    openSpy.mockRestore();
+  });
+  return (reference): void => {
+    failReference = reference;
+  };
+}
+
+it.for(["first Settings list after restart", "repeated DELETE"] as const)(
+  "settles a failed Live Pod deletion on %s",
+  (trigger, context) => {
+    const { configPath, open, vault } = fixture(context);
+    const stateDir = dirname(configPath);
+    const sink = createFileServerLogSink(stateDir, { level: "debug" });
+    context.onTestFinished(() => sink.close?.());
+    const refuse = refuseNextRetirement(context);
+    const journal = createConnectorCredentialRetirementJournal(
+      configPath,
+      "atlassian-connector-credentials.retirements.json",
+      isAtlassianConnectorAuthRef,
+    );
+    const custody = open(sink);
+    const owner = "a".repeat(64);
+    const retired = custody.create(
+      { ...livePodInput, livePodCreationRequestId: "7765d9e4-fc9a-46d5-aea4-24880fec5e1e" },
+      owner,
+    );
+    const active = custody.create(
+      { ...livePodInput, livePodCreationRequestId: "b097410b-aae0-4991-b09a-2d247a3d08ff" },
+      owner,
+    );
+    const cloud = custody.create({ ...input, deployment: "cloud" });
+    const retained = [active.authRef, cloud.authRef].sort();
+    refuse(retired.authRef);
+    expect(() => custody.delete(retired.authRef, CORRELATION)).toThrow(
+      expect.objectContaining({ code: "vault-unavailable" }),
+    );
+    expect(custody.getMetadata(retired.authRef)).toMatchObject({
+      livePod: { credentialOperation: "delete" },
+    });
+    expect(journal.list()).toEqual([retired.authRef]);
+    expect([...vault.list()].sort()).toEqual([...retained, retired.authRef].sort());
+
+    const recovered = trigger === "first Settings list after restart" ? open(sink) : custody;
+    if (trigger === "repeated DELETE")
+      expect(recovered.delete(retired.authRef, CORRELATION)).toBe(true);
+    const listed = recovered.list(CORRELATION);
+    expect([...vault.list()].sort()).toEqual(retained);
+    expect(recovered.getMetadata(retired.authRef)).toBeUndefined();
+    expect(journal.list()).toEqual([]);
+    expect(listed.map(({ authRef }) => authRef).sort()).toEqual(retained);
+    expect(recovered.list()).toEqual(listed);
+    sink.flush?.();
+    const raw = readPersistedActivityLog(stateDir);
+    const recovery = persistedActivityLogLines(raw, "atlassian.credential.cleanup").map((line) =>
+      expectActivityLogProof("atlassian.credential.cleanup.body-free", line),
+    );
+    expect(recovery.filter(({ outcome }) => outcome === "completed")).toEqual([
+      expect.objectContaining({
+        correlationId: CORRELATION,
+        phase: "recovery",
+        outcome: "completed",
+        recoveredCount: 1,
+      }),
+    ]);
+    for (const canary of [
+      retired.authRef,
+      livePodInput.apiToken,
+      "synthetic private retirement failure",
+    ])
+      expect(raw).not.toContain(canary);
+  },
+);
 
 it("keeps three unjournaled Jira tokens with a valid empty metadata snapshot", (context) => {
   const { open, path, vault, log } = fixture(context);

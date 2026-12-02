@@ -283,6 +283,8 @@ export interface AtlassianCredentialMetadataStore {
   readonly get: (authRef: string) => AtlassianCredentialMetadata | undefined;
   readonly list: () => readonly AtlassianCredentialMetadata[];
   readonly readSecretReferences?: () => readonly string[] | undefined;
+  /** Called under the custody lease to finish any metadata change after deleting the secret. */
+  readonly settleRetirement?: (authRef: string, deleteSecret: () => void) => void;
   readonly delete: (authRef: string) => boolean;
 }
 
@@ -364,7 +366,7 @@ export interface AtlassianCredentialCustody {
     correlationId?: string,
   ) => boolean;
   readonly getMetadata: (authRef: string) => AtlassianCredentialMetadata | undefined;
-  readonly list: () => readonly AtlassianCredentialMetadata[];
+  readonly list: (correlationId?: string) => readonly AtlassianCredentialMetadata[];
   // Removes ciphertext AND metadata; returns false when the authRef is unknown.
   readonly delete: (authRef: string, correlationId?: string) => boolean;
 }
@@ -605,13 +607,22 @@ function credentialRetirement(
   deps: AtlassianCredentialCustodyDeps,
 ): ConnectorCredentialRetirement | undefined {
   const { vault, metadataStore, retirementJournal, onCredentialCleanup: recordCleanup } = deps;
-  const { readSecretReferences } = metadataStore;
+  const { readSecretReferences, settleRetirement } = metadataStore;
   if (retirementJournal === undefined || readSecretReferences === undefined) return undefined;
   const refused = (correlationId: string, error: unknown): void => {
     recordCleanup?.(correlationId, { phase: "recovery", outcome: "refused", error });
   };
   return createConnectorCredentialRetirement({
-    vault,
+    vault: {
+      acquireLease: (reference, scope) => vault.acquireLease?.(reference, scope),
+      delete: (reference): void => {
+        const deleteSecret = (): void => {
+          vault.delete(reference);
+        };
+        if (settleRetirement === undefined) deleteSecret();
+        else settleRetirement(reference, deleteSecret);
+      },
+    },
     leaseReference: ATLASSIAN_CREDENTIAL_LEASE,
     journal: retirementJournal,
     readSecretReferences,
@@ -1181,13 +1192,18 @@ function credentialCustodyPort(
     // credential from the UI, and this mirrors getMetadata's per-item "not there" posture above
     // rather than treating the entire list as unreadable (KEIKO-0894 — this is the documented
     // choice the finding asked for).
-    list: (): readonly AtlassianCredentialMetadata[] =>
-      [...deps.metadataStore.list()]
-        .filter(isAtlassianCredentialMetadata)
-        .sort(compareAtlassianCredentialMetadata),
-    delete: (authRef, correlationId): boolean => {
+    list: (correlationId): readonly AtlassianCredentialMetadata[] => {
       retirement?.recover(correlationId);
-      return deleteCredential(deps, authRef, correlationId, retirement);
+      return [...deps.metadataStore.list()]
+        .filter(isAtlassianCredentialMetadata)
+        .sort(compareAtlassianCredentialMetadata);
+    },
+    delete: (authRef, correlationId): boolean => {
+      const alreadyPending =
+        retirement !== undefined &&
+        livePodCredential(deps, authRef)?.livePod.credentialOperation === "delete";
+      retirement?.recover(correlationId);
+      return deleteCredential(deps, authRef, correlationId, retirement) || alreadyPending;
     },
   };
 }

@@ -87,9 +87,11 @@ finalization finish. `privateCustodyVault` and `lazyVaultPort` forward the lease
 Jira's lazy opening and error mapping.
 
 Recovery visits only the references Keiko added to its retirement journal after a failed deletion or
-rollback. It checks pending entries once per process start and after a new local journal entry. Each
-entry has its own custody lease. If current validated metadata still references a journaled secret,
-recovery leaves that secret in place. A missing, empty or older metadata file therefore cannot
-trigger a vault sweep. Creating a connection can recreate a missing metadata file while an update to
-an existing Jira credential still requires its original record. Jira rollback reports cleanup
-failure while preserving the original metadata error.
+rollback. It checks pending entries on the first authorized custody access, including the Settings
+list, and after a new local journal entry. Reading an empty journal leaves the vault unopened. Each
+entry has its own custody lease. Recovery preserves secrets referenced by active validated metadata.
+For a journaled Jira Live Pod deletion, it removes the matching pending metadata only after the
+vault confirms deletion, then removes the journal entry. A missing, empty or older metadata file
+therefore cannot trigger a vault sweep. Creating a connection can recreate a missing metadata file
+while an update to an existing Jira credential still requires its original record. Jira rollback
+reports cleanup failure while preserving the original metadata error.

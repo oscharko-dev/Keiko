@@ -1436,6 +1436,7 @@
     ],
     "atlassian.credential.cleanup.body-free": [
       "packages/keiko-server/src/atlassian/credentialMetadataDiagnostics.test.ts",
+      "packages/keiko-server/src/atlassian/credentialRecovery.test.ts",
       "packages/keiko-server/src/atlassian/credentialRollback.test.ts"
     ],
     "atlassian.credential.created.line": [

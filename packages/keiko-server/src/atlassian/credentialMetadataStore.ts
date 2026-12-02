@@ -15,8 +15,10 @@
 // migration, not a silent re-interpretation.
 
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { errorKindOf } from "@oscharko-dev/keiko-activity-log";
 import {
+  AtlassianCredentialCustodyError,
   ConnectorCredentialMetadataMissingError,
   isAtlassianCredentialMetadata,
   type AtlassianCredentialMetadata,
@@ -140,6 +142,7 @@ function validateFile(value: unknown): MetadataStoreFile {
 
 export interface AtlassianCredentialMetadataStore extends AtlassianCredentialMetadataStorePort {
   readonly readSecretReferences: () => readonly string[] | undefined;
+  readonly settleRetirement: (authRef: string, deleteSecret: () => void) => void;
   readonly getTargetAdmission: (
     metadata: AtlassianCredentialMetadata,
   ) => AtlassianTargetAdmission | undefined;
@@ -178,21 +181,58 @@ function bindTargetAdmission(
   return { ...admission };
 }
 
-function deleteCredentialMetadata(
+function removeCredentialMetadata(
   file: KeyedConnectorMetadataFile<MetadataStoreFile, AtlassianCredentialMetadata>,
+  store: MetadataStoreFile,
   authRef: string,
 ): boolean {
-  const store = file.read();
-  const entries = store.credentials;
-  if (!(authRef in entries)) return false;
+  if (!Object.hasOwn(store.credentials, authRef)) return false;
   const credentials = Object.fromEntries(
-    Object.entries(entries).filter(([storedRef]) => storedRef !== authRef),
+    Object.entries(store.credentials).filter(([storedRef]) => storedRef !== authRef),
   );
   const targetAdmissions = Object.fromEntries(
     Object.entries(store.targetAdmissions ?? {}).filter(([storedRef]) => storedRef !== authRef),
   );
   file.write({ version: STORE_VERSION, credentials, targetAdmissions });
   return true;
+}
+
+function isPendingLivePodDeletion(metadata: AtlassianCredentialMetadata): boolean {
+  return (
+    metadata.deployment === "data-center" && metadata.livePod?.credentialOperation === "delete"
+  );
+}
+
+function retirementMetadata(
+  path: string,
+  file: KeyedConnectorMetadataFile<MetadataStoreFile, AtlassianCredentialMetadata>,
+): Pick<AtlassianCredentialMetadataStore, "readSecretReferences" | "settleRetirement"> {
+  const snapshot = (): MetadataStoreFile | undefined => {
+    assertNoSymlinkedPathSegments(path);
+    return file.snapshot();
+  };
+  return {
+    readSecretReferences: (): readonly string[] | undefined => {
+      const store = snapshot();
+      return (
+        store &&
+        Object.values(store.credentials)
+          .filter((metadata) => !isPendingLivePodDeletion(metadata))
+          .map(({ authRef }) => authRef)
+      );
+    },
+    settleRetirement: (authRef, deleteSecret): void => {
+      const pending = snapshot()?.credentials[authRef];
+      if (pending !== undefined && !isPendingLivePodDeletion(pending))
+        throw new AtlassianCredentialCustodyError("credential-changed");
+      deleteSecret();
+      const current = snapshot();
+      if (current === undefined || !Object.hasOwn(current.credentials, authRef)) return;
+      if (!isDeepStrictEqual(current.credentials[authRef], pending))
+        throw new AtlassianCredentialCustodyError("credential-changed");
+      removeCredentialMetadata(file, current, authRef);
+    },
+  };
 }
 
 export function createAtlassianCredentialMetadataStore(
@@ -226,11 +266,8 @@ export function createAtlassianCredentialMetadataStore(
     },
     get: file.get,
     list: (): readonly AtlassianCredentialMetadata[] => Object.values(file.read().credentials),
-    readSecretReferences: (): readonly string[] | undefined => {
-      assertNoSymlinkedPathSegments(path);
-      return file.readSecretReferences();
-    },
-    delete: (authRef) => deleteCredentialMetadata(file, authRef),
+    ...retirementMetadata(path, file),
+    delete: (authRef) => removeCredentialMetadata(file, file.read(), authRef),
     getTargetAdmission: (metadata): AtlassianTargetAdmission | undefined => {
       const store = file.read();
       if (!isCurrentAtlassianDataCenterMetadata(store.credentials[metadata.authRef], metadata))
