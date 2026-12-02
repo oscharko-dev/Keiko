@@ -421,13 +421,13 @@ export async function checkWorkspacePackageGraph(root) {
   if (uiPackage) {
     failures.push(...workspaceDependencyAllowlistFailures(uiPackage));
   }
-  for (const pkg of graphPackages) {
-    const tsconfigPath = join(pkg.dir, "tsconfig.json");
-    const tsconfig = await readJson(tsconfigPath);
-    failures.push(...packageGraphFailures(pkg, tsconfig, knownWorkspaceConfigs));
-  }
-
-  return failures;
+  const packageFailures = await Promise.all(
+    graphPackages.map(async (pkg) => {
+      const tsconfig = await readJson(join(pkg.dir, "tsconfig.json"));
+      return packageGraphFailures(pkg, tsconfig, knownWorkspaceConfigs);
+    }),
+  );
+  return [...failures, ...packageFailures.flat()];
 }
 
 export async function main(argv = process.argv.slice(2)) {

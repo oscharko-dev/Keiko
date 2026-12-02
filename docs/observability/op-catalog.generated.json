@@ -132273,7 +132273,7 @@
     {
       "op": "jira.mutation-execution-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/jiraChatDraft.ts:354",
+      "site": "packages/keiko-server/src/atlassian/jiraChatDraft.ts:352",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

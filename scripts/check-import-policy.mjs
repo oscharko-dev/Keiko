@@ -1,4 +1,5 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import { extname, join, posix, relative, resolve, sep } from "node:path";
 
 import ts from "typescript";
@@ -499,34 +500,29 @@ async function pathExists(path) {
 async function collectFiles(dir) {
   if (!(await pathExists(dir))) return [];
   const entries = await readdir(dir, { withFileTypes: true });
-  const files = [];
-  for (const entry of entries) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...(await collectFiles(path)));
-      continue;
-    }
-    if (entry.isFile() && isSourceFile(path)) {
-      files.push(path);
-    }
-  }
-  return files;
+  const files = await Promise.all(
+    entries.map((entry) => {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) return collectFiles(path);
+      return entry.isFile() && isSourceFile(path) ? [path] : [];
+    }),
+  );
+  return files.flat();
 }
 
 async function collectProductionFiles(root) {
-  const files = [];
-  files.push(...(await collectFiles(join(root, "src"))));
-
   const packagesDir = join(root, "packages");
-  if (await pathExists(packagesDir)) {
-    for (const entry of await readdir(packagesDir, { withFileTypes: true })) {
-      if (entry.isDirectory() && entry.name.startsWith("keiko-")) {
-        files.push(...(await collectFiles(join(packagesDir, entry.name, "src"))));
-      }
-    }
-  }
-
+  const entries = (await pathExists(packagesDir))
+    ? await readdir(packagesDir, { withFileTypes: true })
+    : [];
+  const packageRoots = entries
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith("keiko-"))
+    .map((entry) => join(packagesDir, entry.name, "src"));
+  const files = await Promise.all(
+    [join(root, "src"), ...packageRoots].map((dir) => collectFiles(dir)),
+  );
   return files
+    .flat()
     .map((file) => ({ file, relativePath: normalizePath(relative(root, file)) }))
     .filter(({ relativePath }) => !isProductionTestFile(relativePath));
 }
@@ -675,8 +671,8 @@ function matchingRules(relativePath, mode, specifierEntry) {
   );
 }
 
-async function violationsForFile(file, relativePath, mode) {
-  const text = await readFile(file, "utf8");
+function violationsForFile(file, relativePath, mode) {
+  const text = readFileSync(file, "utf8");
   const sourceFile = parseSourceFile(file, text);
   const violations = [];
   for (const specifierEntry of collectImportSpecifiers(sourceFile)) {
@@ -698,7 +694,7 @@ export async function checkArchitectureImportPolicy(root, options = {}) {
   const violations = [];
 
   for (const { file, relativePath } of files) {
-    violations.push(...(await violationsForFile(file, relativePath, mode)));
+    violations.push(...violationsForFile(file, relativePath, mode));
   }
 
   return violations.sort((a, b) => {

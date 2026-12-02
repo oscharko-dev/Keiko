@@ -724,7 +724,7 @@ module.exports = {
         "keiko-contracts, keiko-security, " +
         "keiko-model-gateway, keiko-workspace, keiko-tools, keiko-harness, keiko-verification, " +
         "keiko-quality-intelligence, and " +
-        "keiko-evidence and keiko-connector-runtime only, and must reach those allowed dependencies through their " +
+        "keiko-evidence only, and must reach those allowed dependencies through their " +
         "public package surfaces (`@oscharko-dev/keiko-<name>`). The to.path therefore forbids " +
         "both non-allow-listed siblings (`cli|ui|evaluations`) AND retired root `src/*` shims, " +
         "including allow-listed domains such as `src/workspace/` and `src/tools/`, so production " +

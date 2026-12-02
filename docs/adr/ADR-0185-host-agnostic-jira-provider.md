@@ -31,6 +31,10 @@ sink, and vetted diagnostic projection at composition. Catalog binding, approval
 routes, and stores remain in `keiko-server`. The current protocol and tool admission remain
 governed by [ADR-0181](ADR-0181-shared-managed-mcp-host.md).
 
+The Activity Log identity binds the catalog's registration and emission sites. The development
+build retains the published 1.5.14 registry and code-module inventory at their exact release
+identity so historical diagnostics remain readable across the relocation.
+
 ### D3 — Distribution and follow-up
 
 The product bundle includes both packages. The Jira provider's host-independent entry point

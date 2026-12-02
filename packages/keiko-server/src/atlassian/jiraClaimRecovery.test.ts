@@ -174,7 +174,7 @@ it("survives SIGKILL after create dispatch without issuing another create on res
     import { DatabaseSync } from "node:sqlite";
     import { buildUiStoreOverDatabase } from "./packages/keiko-server/dist/store/index.js";
     import { executeJiraChatMutation } from "./packages/keiko-server/dist/atlassian/jiraChatMutation.js";
-    import { createGatewayAtlassianHttpBodyPort } from "./packages/keiko-server/dist/atlassian/httpPort.js";
+    import { createGatewayAtlassianHttpBodyPort } from "./packages/keiko-server/dist/atlassian/httpComposition.js";
     const [path, marker, serialized] = process.argv.slice(1);
     const store = buildUiStoreOverDatabase(new DatabaseSync(path));
     const intent = JSON.parse(serialized);

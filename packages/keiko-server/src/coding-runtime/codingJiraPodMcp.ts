@@ -24,7 +24,13 @@ import {
 } from "./codingJiraCatalog.js";
 import type { CodingJiraRunNames } from "./codingJiraWriteReview.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import { JIRA_TOOL_GUIDANCE } from "@oscharko-dev/keiko-connectors/jira-provider";
+import {
+  JIRA_TOOL_GUIDANCE,
+  jiraAttemptToolResult,
+  jiraLinkCountsOfResult,
+  jiraMutationToolResult,
+  validJiraMutationAttempt,
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import {
   checkJiraManagedMutation,
   createJiraReportStore,
@@ -55,12 +61,6 @@ import type { AtlassianConnectorCredentialDeps } from "../atlassian/credentialRo
 import { createJiraProviderForCatalog } from "../atlassian/jiraProviderComposition.js";
 import { recordJiraReleaseScopeRefusal } from "../atlassian/jiraOperationActivity.js";
 import { recordJiraReportActivity } from "../atlassian/jiraReportActivity.js";
-import {
-  jiraAttemptToolResult,
-  jiraLinkCountsOfResult,
-  jiraMutationToolResult,
-  validJiraMutationAttempt,
-} from "@oscharko-dev/keiko-connectors/jira-provider";
 import {
   jiraIssueTemplateSource,
   recordJiraTemplateAttempt,

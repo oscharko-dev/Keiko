@@ -43,19 +43,17 @@ import type {
 import type { AtlassianHttpLifecycleOptions } from "./httpComposition.js";
 import { executeJiraChatMutation } from "./jiraChatMutation.js";
 import { ATLASSIAN_ACTION_APPROVAL_TTL_MS } from "./actionApprovalLimits.js";
-import { JIRA_CREATE_ALL_DURATION_MS_MAX } from "@oscharko-dev/keiko-connectors/jira-provider";
-import { draftProblemData } from "./jiraChatDraftArguments.js";
 import {
+  JIRA_CREATE_ALL_DURATION_MS_MAX,
   JIRA_DRAFT_UNLISTED_GUIDANCE,
   listIssueKeys,
-} from "@oscharko-dev/keiko-connectors/jira-provider";
-import {
   JIRA_ALREADY_REFUSED_GUIDANCE,
   JIRA_LOCAL_REFUSAL_GUIDANCE,
   JIRA_REJECTED_GUIDANCE,
   jiraRefusalSource,
   JIRA_UNCERTAIN_GUIDANCE,
 } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { draftProblemData } from "./jiraChatDraftArguments.js";
 import {
   logTrace,
   newTally,
