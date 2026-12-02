@@ -410,6 +410,39 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     expect(transcript?.exchanges[0]?.approval).toBeUndefined();
   });
 
+  it("returns discoverable GitHub operations through the ordinary governed Chat route", async () => {
+    const f = await fixture({
+      actions: [
+        { name: "github_discover", arguments: {} },
+        { name: "github_describe", arguments: { operation: "github_pull_request" } },
+        { name: "github_read", arguments: { operation: "github_pull_request", number: 7 } },
+      ],
+    });
+    const response = await send(f, "Discover and read GitHub pull request #7");
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    const user = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user");
+    const transcript = user?.toolTranscript;
+    if (transcript === undefined) throw new Error("Missing GitHub tool transcript");
+    const results = transcript.exchanges.map(({ result }) => result);
+    expect(results.map((result) => result?.status)).toEqual([
+      "completed",
+      "completed",
+      "completed",
+    ]);
+    const [discovery, description, read] = results;
+    expect(discovery?.data).toMatchObject({
+      operations: expect.arrayContaining([
+        { name: "github_pull_request", description: "Read a pull request" },
+      ]) as unknown,
+    });
+    expect(description?.data).toMatchObject({
+      name: "github_pull_request",
+      required: ["number"],
+    });
+    expect(read?.data).toMatchObject({ operation: "github.pull-request" });
+    expect(f.github).toHaveBeenCalledTimes(1);
+  });
+
   it("withholds the GitHub catalog from a model without tool-calling verification", async () => {
     const f = await fixture({ verified: false });
     const response = await send(f, "Read pull request 7");

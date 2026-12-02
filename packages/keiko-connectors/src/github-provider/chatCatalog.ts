@@ -164,6 +164,14 @@ function read<Context extends ManagedMcpInvocationContext>(
   return tool.execute(parameters, context);
 }
 
+function projectCatalog(
+  context: ManagedMcpInvocationContext,
+  project: () => ManagedMcpToolResult,
+): Promise<ManagedMcpToolResult> {
+  context.signal.throwIfAborted();
+  return Promise.resolve(context.beforeEffect() ? project() : refuse("connector-scope-missing"));
+}
+
 /** Discover/describe are local reads. The compact dispatcher always uses the exact registry schema. */
 export function createGitHubChatProvider<Context extends ManagedMcpInvocationContext>(
   provider: ManagedMcpProvider<Context>,
@@ -175,8 +183,11 @@ export function createGitHubChatProvider<Context extends ManagedMcpInvocationCon
   });
   const curated: readonly ManagedMcpTool<Context>[] = [
     ...base,
-    { ...DISCOVER, execute: (): Promise<ManagedMcpToolResult> => Promise.resolve(discover()) },
-    { ...DESCRIBE, execute: (args) => Promise.resolve(describe(args.operation)) },
+    { ...DISCOVER, execute: (_args, context) => projectCatalog(context, discover) },
+    {
+      ...DESCRIBE,
+      execute: (args, context) => projectCatalog(context, () => describe(args.operation)),
+    },
     { ...READ, execute: (args, context) => read(tools, args, context) },
   ];
   return { id: provider.id, tools: () => curated };
