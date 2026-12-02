@@ -1,4 +1,3 @@
-/* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The virtualized overflow list and restored timeline heading need programmatic keyboard focus. */
 "use client";
 
 import {
@@ -16,10 +15,10 @@ import {
   type SyntheticEvent,
   type RefCallback,
   type RefObject,
-  type UIEvent,
 } from "react";
 import type {
   AvailableCodingSafeActivityFeed,
+  CodingSafeActivityToolDetail,
   CodingSafeActivityMessage,
   CodingSafeActivityTextPart,
   CodingSafeActivityPlan,
@@ -39,6 +38,11 @@ import type {
   CodingWorkbenchAnswerText,
   CodingWorkbenchAnswers,
 } from "@/lib/useCodingWorkbenchAnswers";
+import {
+  useCodingWorkbenchToolDetails,
+  type CodingWorkbenchToolDetails,
+  type CodingWorkbenchToolDetailState,
+} from "@/lib/useCodingWorkbenchToolDetails";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import {
@@ -46,10 +50,8 @@ import {
   reportCodingWorkbenchInteraction,
 } from "@/lib/coding-workbench-interaction";
 import { useLocale, type Locale } from "@/lib/i18n";
-import { useFollowNewest } from "@/lib/useFollowNewest";
 import { isActivityLogCorrelationId } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { AnswerCopyButton, type AnswerCopyButtonLabels } from "../../AnswerCopyButton";
-import { ListFollowContext } from "./CodingWorkbenchJumpToLatest";
 import { SupportReportButton } from "../../SupportReportButton";
 import { SafeMarkdownBoundary } from "../../SafeMarkdown";
 import {
@@ -66,16 +68,18 @@ import {
 import { CodingWorkbenchQuestionsSurface } from "./CodingWorkbenchQuestions";
 import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
+import { Icons } from "../../Icons";
+import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { useSecondClock } from "./useSecondClock";
 import {
+  CommandError,
+  CommandOutput,
   moveRowFocus,
   opensWithFailure,
-  ToolCommandPreview,
   ToolDuration,
   ToolFailureExplanation,
   ToolFailureLabel,
-  ToolOutputShortenedLabel,
   ToolTextDetail,
   toolFailureOrigin,
   toolGroupSummary,
@@ -242,6 +246,63 @@ const RunEndedContext = createContext(false);
 // the feed still reports open reads as waiting for that decision, never as running.
 const HeldForTrustContext = createContext(false);
 
+// #4586: the texts of calls whose rows the feed shed, read per call when a row is shown.
+interface ToolDetailsView {
+  readonly details: CodingWorkbenchToolDetails;
+  readonly read: (callId: string, version?: string) => void;
+  readonly retry: (callId: string) => void;
+}
+const NO_TOOL_DETAILS: ToolDetailsView = {
+  details: new Map(),
+  read: () => undefined,
+  retry: () => undefined,
+};
+const ToolDetailsContext = createContext<ToolDetailsView>(NO_TOOL_DETAILS);
+
+function useToolDetailsView(runId: string | undefined): ToolDetailsView {
+  const { details, readToolDetail, retryToolDetail } = useCodingWorkbenchToolDetails(runId);
+  return useMemo(
+    () => ({ details, read: readToolDetail, retry: retryToolDetail }),
+    [details, readToolDetail, retryToolDetail],
+  );
+}
+
+interface ShownTool {
+  readonly tool: CodingSafeActivityTool;
+  /** How reading the shed texts stands; undefined for a row that carries its own texts. */
+  readonly detail: CodingWorkbenchToolDetailState | undefined;
+}
+
+// A row whose texts the feed shed asks for them once it is shown and then reads as if it carried
+// them, so a long run never loses the command it ran or what it printed.
+function useShownTool(feedTool: CodingSafeActivityTool): ShownTool {
+  const { details, read } = useContext(ToolDetailsContext);
+  const omitted = feedTool.presentation?.detailOmitted === true;
+  // A call shed while it ran holds other texts once it settled: its state is the read's version.
+  useEffect(() => {
+    if (omitted) read(feedTool.callId, feedTool.state);
+  }, [omitted, read, feedTool.callId, feedTool.state]);
+  const state = omitted ? (details.get(feedTool.callId) ?? READING) : undefined;
+  return useMemo(
+    () => ({
+      tool: state?.status === "read" ? withToolDetail(feedTool, state.detail) : feedTool,
+      detail: state,
+    }),
+    [feedTool, state],
+  );
+}
+
+const READING: CodingWorkbenchToolDetailState = { status: "reading" };
+
+function withToolDetail(
+  tool: CodingSafeActivityTool,
+  detail: CodingSafeActivityToolDetail,
+): CodingSafeActivityTool {
+  const { detailOmitted: _omitted, ...facts } = tool.presentation ?? {};
+  const { schemaVersion: _version, runId: _run, callId: _call, ...texts } = detail;
+  return { ...tool, presentation: { ...facts, ...texts } };
+}
+
 // The complete answers read beside the bounded feed reach each message row the same way.
 // The complete model texts read beside the bounded feed reach each message row the same way, with
 // the reasoning blocks the person opened, so a row the virtual list remounts keeps its state.
@@ -306,9 +367,10 @@ export function Timeline({
   const [showEvents, setShowEvents] = useState(false);
   const allItems = useTimelineItems(events, activity, generating, active);
   const items = useShownItems(allItems, showEvents);
-  const timeline = useTimelineWindow(items, questions.questions);
+  const timeline = useTimelineWindow(items);
   const attention = useShownActivityAttention(activity);
   const modelTexts = useModelTextsView(activity);
+  const toolDetails = useToolDetailsView(activity.feed?.runId);
   if (!active && allItems.length + questions.questions.length === 0 && !attention) return null;
   return (
     <TimelineContexts
@@ -316,6 +378,7 @@ export function Timeline({
       runEnded={!active}
       heldForTrust={pausedForTrust}
       modelTexts={modelTexts}
+      toolDetails={toolDetails}
     >
       <section className={styles.cmpConversation} aria-labelledby="timeline-title">
         <TimelineHeading titleRef={titleRef} t={t} />
@@ -327,7 +390,6 @@ export function Timeline({
           t={t}
         />
         <QuestionSummary questions={questions} />
-        <FirstStepWait waitKey={awaitedFirstStep(activity.feed, generating)} t={t} />
         <TimelineContent
           items={items}
           timeline={timeline}
@@ -335,6 +397,7 @@ export function Timeline({
           restoreFocusRef={titleRef}
           t={t}
         />
+        <FirstStepWait waitKey={awaitedFirstStep(activity.feed, generating)} t={t} />
       </section>
     </TimelineContexts>
   );
@@ -347,19 +410,25 @@ function TimelineContexts({
   runEnded,
   heldForTrust,
   modelTexts,
+  toolDetails,
   children,
 }: {
   readonly awaitingApprovalCallId: string | undefined;
   readonly runEnded: boolean;
   readonly heldForTrust: boolean;
   readonly modelTexts: ModelTextsView;
+  readonly toolDetails: ToolDetailsView;
   readonly children: ReactNode;
 }): ReactNode {
   return (
     <AwaitingApprovalCallIdContext.Provider value={awaitingApprovalCallId}>
       <RunEndedContext.Provider value={runEnded}>
         <HeldForTrustContext.Provider value={heldForTrust}>
-          <ModelTextsContext.Provider value={modelTexts}>{children}</ModelTextsContext.Provider>
+          <ModelTextsContext.Provider value={modelTexts}>
+            <ToolDetailsContext.Provider value={toolDetails}>
+              {children}
+            </ToolDetailsContext.Provider>
+          </ModelTextsContext.Provider>
         </HeldForTrustContext.Provider>
       </RunEndedContext.Provider>
     </AwaitingApprovalCallIdContext.Provider>
@@ -384,7 +453,8 @@ function awaitedFirstStep(
 }
 
 // A run between the person's request and the model's first step says it waits, and after ten
-// seconds that the model is slow, so a quiet stream never reads as a stuck Workbench.
+// seconds that the model is slow, so a quiet stream never reads as a stuck Workbench. It follows the
+// request it answers, below the rows.
 function FirstStepWait({
   waitKey,
   t,
@@ -473,6 +543,7 @@ function RunDetailsToggle({
       }}
     >
       {t("codingWorkbench.timeline.details")}
+      <DisclosureChevron />
     </button>
   );
 }
@@ -876,11 +947,11 @@ function groupCompletedTools(items: readonly TimelineItem[]): readonly TimelineI
   const grouped: TimelineItem[] = [];
   for (const item of items) {
     const previous = grouped.at(-1);
-    if (item.kind !== "tool" || !shownAsSucceeded(item.tool)) {
+    if (item.kind !== "tool" || !foldsIntoGroup(item.tool)) {
       grouped.push(item);
     } else if (previous?.kind === "group") {
       grouped[grouped.length - 1] = { ...previous, tools: [...previous.tools, item] };
-    } else if (previous?.kind === "tool" && shownAsSucceeded(previous.tool)) {
+    } else if (previous?.kind === "tool" && foldsIntoGroup(previous.tool)) {
       grouped[grouped.length - 1] = {
         kind: "group",
         id: `group:${previous.id}`,
@@ -897,8 +968,15 @@ function groupCompletedTools(items: readonly TimelineItem[]): readonly TimelineI
 
 // A call folds into the "N steps" group only when its card itself reads "Succeeded": a Git step
 // Keiko refused keeps the call state `succeeded` but must stay visible on its own (lab T37, #4271).
-function shownAsSucceeded(tool: CodingSafeActivityTool): boolean {
-  return shownToolState(tool) === "succeeded";
+// A shell command never folds (#4586): every command a run executed stays on its own row with its
+// command line, so no command is hidden behind a count.
+function foldsIntoGroup(tool: CodingSafeActivityTool): boolean {
+  return !isCommandTool(tool) && shownToolState(tool) === "succeeded";
+}
+
+/** A native shell call: shown as a command row with its command line, exit status and output. */
+function isCommandTool(tool: CodingSafeActivityTool): boolean {
+  return tool.tool === "shell";
 }
 
 function canMergeToolItem(
@@ -909,6 +987,7 @@ function canMergeToolItem(
     previous?.kind === "tool" &&
     previous.tool.state === "succeeded" &&
     tool.state === "succeeded" &&
+    !isCommandTool(tool) &&
     previous.tool.tool === tool.tool &&
     previous.tool.presentation === undefined &&
     tool.presentation === undefined
@@ -920,8 +999,7 @@ interface TimelineWindow {
   readonly start: number;
   readonly visible: readonly TimelineItem[];
   readonly end: number;
-  readonly onScroll: (event: UIEvent<HTMLOListElement>) => void;
-  /** Binds the virtualized list so it follows its own newest rows (and a question) when long. */
+  /** Binds the list, which windows its rows against the session stream's scroll when long. */
   readonly listRef: RefCallback<HTMLElement>;
   /** Rows measure themselves only while the list is virtualized; a short list needs no heights. */
   readonly measure: boolean;
@@ -941,6 +1019,7 @@ function useCumulativeOffsets(
   heightsRef: RefObject<ReadonlyMap<string, number>>,
   heightsVersion: number,
   virtual: boolean,
+  gap: number,
 ): readonly number[] {
   return useMemo(() => {
     // A short list renders every row and never reads an offset: skip the O(n) build entirely.
@@ -954,7 +1033,8 @@ function useCumulativeOffsets(
       if (item === undefined) continue;
       liveIds.add(item.id);
       const known = measured.get(item.id);
-      offsets[index + 1] = (offsets[index] ?? 0) + (known ?? ROW_HEIGHT_BY_KIND[item.kind]);
+      // A measured slot holds the gap after its row; an estimate gets the same gap added.
+      offsets[index + 1] = (offsets[index] ?? 0) + (known ?? ROW_HEIGHT_BY_KIND[item.kind] + gap);
     }
     if (measured.size > liveIds.size) {
       const pruned = new Map<string, number>();
@@ -965,7 +1045,7 @@ function useCumulativeOffsets(
     // heightsVersion is the reactive signal that a cached height changed; heightsRef itself is
     // reference-stable, so React would otherwise never re-evaluate this memo on remeasurement.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, heightsVersion, virtual]);
+  }, [items, heightsVersion, virtual, gap]);
 }
 
 // First index whose cumulative end offset is strictly greater than the scroll offset. Binary
@@ -982,42 +1062,57 @@ function indexAtOffset(cumulative: readonly number[], offset: number): number {
   return lo;
 }
 
-// The virtualized list is its own scroller inside the session stream, which follows the newest
-// content by itself. Without this the stream's follow-newest scrolled to the list's outer edge
-// while the list stayed at its oldest rows: new rows and a pending question landed below the
-// list's inner fold. The same hook the stream uses keeps the list at its newest rows while the
-// reader is at the bottom, and never yanks a reader who scrolled up into the history.
-function useVirtualListFollow(
-  virtual: boolean,
-  items: readonly TimelineItem[],
-  totalHeight: number,
-  questions: readonly unknown[],
-): { readonly listRef: RefCallback<HTMLElement>; readonly onScroll: () => void } {
-  const scrollRef = useRef<HTMLElement | null>(null);
-  const questionKey = questions.length === 0 ? "" : String(questions.length);
-  const growthKey = virtual
-    ? `${String(items.length)}:${items.at(-1)?.id ?? ""}:${String(totalHeight)}:${questionKey}`
-    : "short";
-  const follow = useFollowNewest(scrollRef, growthKey);
-  const { resume, paused } = follow;
-  // A question is a decision the run waits for: a new one brings the list to its end even when the
-  // reader had scrolled up, as the stream itself does for the run's own prompts.
+// #4586: a long list has no scroller of its own. It sits in the session stream, which alone scrolls
+// and follows the newest content; the list windows its rows against that stream's position. A second,
+// nested scroller had its own thumb, its own follow and its own way back.
+function streamScroller(list: HTMLElement): HTMLElement | null {
+  return list.closest<HTMLElement>('[role="log"]');
+}
+
+// How far the stream's visible top lies below the list's top edge: the list's own scroll offset.
+function offsetInStream(list: HTMLElement, scroller: HTMLElement): number {
+  return Math.max(0, scroller.getBoundingClientRect().top - list.getBoundingClientRect().top);
+}
+
+/**
+ * The list's offset inside the stream that scrolls it. It starts at the newest rows, where a stream
+ * that follows its end opens, and is read again on every stream scroll and resize, once per frame.
+ */
+function useStreamOffset(virtual: boolean): {
+  readonly offset: number;
+  readonly gap: number;
+  readonly listRef: RefCallback<HTMLElement>;
+} {
+  const [offset, setOffset] = useState(Number.POSITIVE_INFINITY);
+  const [gap, setGap] = useState(0);
+  const [list, setList] = useState<HTMLElement | null>(null);
+  const listRef = useCallback((element: HTMLElement | null): void => {
+    setList(element);
+  }, []);
   useEffect(() => {
-    if (virtual && questionKey !== "") resume();
-  }, [virtual, questionKey, resume]);
-  // The stream's way back to the newest row shows while this list stopped following, and resumes it.
-  const reportList = useContext(ListFollowContext);
-  const listPaused = virtual && paused;
-  useEffect(() => {
-    reportList?.({ paused: listPaused, resume });
-  }, [reportList, listPaused, resume]);
-  useEffect(
-    () => (): void => {
-      reportList?.({ paused: false, resume: () => undefined });
-    },
-    [reportList],
-  );
-  return { listRef: follow.regionRef, onScroll: follow.onScroll };
+    if (!virtual || list === null) return undefined;
+    const scroller = streamScroller(list);
+    // The Workbench always hosts the list in its `role="log"` stream. Outside one there is nothing
+    // to window against, and the list keeps the newest rows a following stream opens at.
+    if (scroller === null) return undefined;
+    let frame: number | undefined;
+    const read = (): void => {
+      frame ??= requestAnimationFrame(() => {
+        frame = undefined;
+        setOffset(offsetInStream(list, scroller));
+        setGap(listGap(list));
+      });
+    };
+    read();
+    scroller.addEventListener("scroll", read, { passive: true });
+    window.addEventListener("resize", read);
+    return (): void => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      scroller.removeEventListener("scroll", read);
+      window.removeEventListener("resize", read);
+    };
+  }, [virtual, list]);
+  return { offset, gap, listRef };
 }
 
 // The measured heights of the rows the virtualizer has laid out, by row id. Held in a ref so a
@@ -1042,24 +1137,12 @@ function useRowHeights(): {
   return { heightsRef, heightsVersion, measureRow, hasMeasured };
 }
 
-function useTimelineWindow(
-  items: readonly TimelineItem[],
-  questions: readonly unknown[],
-): TimelineWindow {
-  const [scrollTop, setScrollTop] = useState(0);
+function useTimelineWindow(items: readonly TimelineItem[]): TimelineWindow {
   const { heightsRef, heightsVersion, measureRow, hasMeasured } = useRowHeights();
   const virtual = items.length > VIRTUAL_THRESHOLD;
-  const cumulative = useCumulativeOffsets(items, heightsRef, heightsVersion, virtual);
-  const follow = useVirtualListFollow(virtual, items, cumulative.at(-1) ?? 0, questions);
-  const { onScroll: followScroll } = follow;
-  const onScroll = useCallback(
-    (event: UIEvent<HTMLOListElement>): void => {
-      followScroll();
-      setScrollTop(event.currentTarget.scrollTop);
-    },
-    [followScroll],
-  );
-  const common = { onScroll, listRef: follow.listRef, measure: virtual, measureRow, hasMeasured };
+  const { offset, gap, listRef } = useStreamOffset(virtual);
+  const cumulative = useCumulativeOffsets(items, heightsRef, heightsVersion, virtual, gap);
+  const common = { listRef, measure: virtual, measureRow, hasMeasured };
   if (!virtual) {
     return {
       ...common,
@@ -1071,7 +1154,7 @@ function useTimelineWindow(
       spacerAfter: 0,
     };
   }
-  const startIndex = Math.max(0, indexAtOffset(cumulative, scrollTop) - OVERSCAN_ROWS);
+  const startIndex = Math.max(0, indexAtOffset(cumulative, offset) - OVERSCAN_ROWS);
   const start = Math.min(startIndex, Math.max(0, items.length - VISIBLE_ROWS));
   const end = Math.min(items.length, start + VISIBLE_ROWS);
   const totalHeight = cumulative[items.length] ?? 0;
@@ -1081,8 +1164,9 @@ function useTimelineWindow(
     start,
     visible: items.slice(start, end),
     end,
-    spacerBefore: cumulative[start] ?? 0,
-    spacerAfter: Math.max(0, totalHeight - (cumulative[end] ?? totalHeight)),
+    // Each offset holds the gap after its rows; a spacer is followed by a gap of its own.
+    spacerBefore: Math.max(0, (cumulative[start] ?? 0) - gap),
+    spacerAfter: Math.max(0, totalHeight - (cumulative[end] ?? totalHeight) - gap),
   };
 }
 
@@ -1179,20 +1263,13 @@ function TimelineContent({
     return null;
   }
   return (
-    <>
-      {timeline.virtual ? (
-        <p id="coding-workbench-timeline-instructions" className={styles.helpText}>
-          {t("codingWorkbench.timeline.instructions")}
-        </p>
-      ) : null}
-      <TimelineList
-        items={items}
-        timeline={timeline}
-        questions={questions}
-        restoreFocusRef={restoreFocusRef}
-        t={t}
-      />
-    </>
+    <TimelineList
+      items={items}
+      timeline={timeline}
+      questions={questions}
+      restoreFocusRef={restoreFocusRef}
+      t={t}
+    />
   );
 }
 
@@ -1211,7 +1288,7 @@ function TimelineList({
   restoreFocusRef,
   t,
 }: TimelineListProps): ReactNode {
-  const { virtual, end, onScroll, listRef, spacerBefore, spacerAfter } = timeline;
+  const { virtual, end, listRef, spacerBefore, spacerAfter } = timeline;
   const questionCount = questions.questions.length > 0 ? 1 : 0;
   const total = items.length + questionCount;
   return (
@@ -1220,9 +1297,6 @@ function TimelineList({
       className={styles.timeline}
       data-virtual={virtual}
       aria-label={t("codingWorkbench.timeline.listLabel")}
-      aria-describedby={virtual ? "coding-workbench-timeline-instructions" : undefined}
-      tabIndex={virtual ? 0 : undefined}
-      onScroll={onScroll}
       data-timeline-rows=""
     >
       {virtual && spacerBefore > 0 ? <TimelineSpacer size={spacerBefore} /> : null}
@@ -1286,8 +1360,9 @@ function useRowMeasurement(
   useLayoutEffect(() => {
     const node = ref.current;
     if (!enabled || node === null || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (node.offsetHeight > 0) measureRow(id, node.offsetHeight);
+    const observer = new ResizeObserver((entries) => {
+      const slot = observedSlot(entries, node);
+      if (slot > 0) measureRow(id, slot);
     });
     observer.observe(node);
     return (): void => observer.disconnect();
@@ -1301,10 +1376,39 @@ function useRowMeasurement(
     if (!enabled || hasMeasured(id)) return;
     const node = ref.current;
     if (node === null) return;
-    const height = node.offsetHeight;
-    if (height > 0) measureRow(id, height);
+    const slot = rowSlot(node);
+    if (slot > 0) measureRow(id, slot);
   });
   return ref;
+}
+
+// The space a row takes in the list: its exact box and the gap that follows it. Measured as a
+// rounded box without the gap, every window shift moved the rows on screen by what it hid or showed;
+// the browser's scroll anchoring answered with a scroll that shifted the window back, each frame.
+function rowSlot(node: HTMLElement): number {
+  const box = node.getBoundingClientRect().height;
+  const height = box > 0 ? box : node.offsetHeight;
+  return height > 0 ? height + listGap(node.parentElement) : 0;
+}
+
+// The observer reports the row's layout box, which a transform on an ancestor (a window opening at
+// a slight scale) never changes. A rect read during such an animation measures the scaled row; the
+// observer's first report, which every observe() delivers, puts the layout height in its place.
+function observedSlot(
+  entries: readonly ResizeObserverEntry[] | undefined,
+  node: HTMLElement,
+): number {
+  // An older WebView reports no border box; the row is then read from its rect.
+  const boxes = entries?.at(-1)?.borderBoxSize as readonly ResizeObserverSize[] | undefined;
+  const size = boxes?.at(0)?.blockSize;
+  if (size === undefined || size <= 0) return rowSlot(node);
+  return size + listGap(node.parentElement);
+}
+
+function listGap(list: Element | null): number {
+  if (list === null) return 0;
+  const gap = Number.parseFloat(getComputedStyle(list).rowGap);
+  return Number.isFinite(gap) ? gap : 0;
 }
 
 // Memoized so a height measurement (which re-renders the list) leaves every row whose item,
@@ -1427,6 +1531,7 @@ function KeikoNote({
       <details className={styles.cmpKeikoNote}>
         <summary className={styles.cmpActivitySummary}>
           <span>{t("codingWorkbench.activity.role.keiko")}</span>
+          <DisclosureChevron />
         </summary>
         <p className={styles.cmpKeikoNoteText}>
           {message.segments.map((segment) => segment.text).join("")}
@@ -1474,6 +1579,7 @@ function ModelReasoning({
   );
   const onToggle = (event: SyntheticEvent<HTMLDetailsElement>): void =>
     toggleReasoning(texts, event.currentTarget.open, openKey, own ? messageId : undefined);
+  const title = reasoningTitle(message, live);
   return (
     <details
       className={styles.cmpReasoning}
@@ -1481,12 +1587,7 @@ function ModelReasoning({
       open={texts.openReasoning.has(openKey)}
       onToggle={onToggle}
     >
-      <summary
-        className={styles.cmpActivitySummary}
-        onClick={(event) => reportCodingWorkbenchSummaryActivated("model-reasoning", event)}
-      >
-        <span>{t(reasoningTitle(message, live))}</span>
-      </summary>
+      <ReasoningSummary title={title} source={shown.source} t={t} />
       <p className={styles.cmpReasoningText}>
         {shown.source}
         <TextTrailing
@@ -1496,6 +1597,59 @@ function ModelReasoning({
         />
       </p>
     </details>
+  );
+}
+
+function ReasoningSummary({
+  title,
+  source,
+  t,
+}: {
+  readonly title: ReturnType<typeof reasoningTitle>;
+  readonly source: string;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  return (
+    <summary
+      className={`${styles.cmpActivitySummary} ${styles.cmpReasoningSummary}`}
+      onClick={(event) => reportCodingWorkbenchSummaryActivated("model-reasoning", event)}
+    >
+      <span className={styles.cmpReasoningLabel}>{t(title)}</span>
+      <ReasoningPreview
+        source={source}
+        thinking={title === "codingWorkbench.activity.reasoning.thinking"}
+      />
+      <DisclosureChevron />
+    </summary>
+  );
+}
+
+/** Characters of the reasoning a closed block previews on its summary line. */
+const REASONING_PREVIEW_CHARS = 160;
+
+// #4586: a closed reasoning block previews one line of what the model thought, dimmed, instead of a
+// bare "Thought" row: the newest line while it still thinks, the first once it moved on. The preview
+// is visual only and drawn from an attribute: the block's text stays the model's text once, and the
+// summary keeps its plain name. The opened block reads the whole text.
+function ReasoningPreview({
+  source,
+  thinking,
+}: {
+  readonly source: string;
+  readonly thinking: boolean;
+}): ReactNode {
+  const lines = source
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const line = (thinking ? lines.at(-1) : lines[0]) ?? "";
+  if (line === "") return null;
+  return (
+    <span
+      className={styles.cmpReasoningPreview}
+      data-preview={line.slice(0, REASONING_PREVIEW_CHARS)}
+      aria-hidden="true"
+    />
   );
 }
 
@@ -1543,12 +1697,20 @@ function MessageContent({
   // Segments are the feed's transport bound (4,096 characters each), not paragraphs: a long prompt
   // is one text, so it renders as one block. A paragraph per segment opened a gap at an arbitrary
   // character, mid-word or between the CR and LF of a Windows line ending (#4068 W12).
+  const text = message.segments.map((segment) => segment.text).join("");
+  if (text.trim() === "" && message.truncated) return <MessageShedNote t={t} />;
   return (
     <p>
-      {message.segments.map((segment) => segment.text).join("")}
+      {text}
       {truncationFor(message, t) ?? null}
     </p>
   );
+}
+
+// #4586: a message the feed's bound left without any text says that in a sentence, instead of a
+// lone truncation mark with nothing before it.
+function MessageShedNote({ t }: { readonly t: CodingWorkbenchTranslate }): ReactNode {
+  return <p className={styles.cmpMessageShed}>{t("codingWorkbench.activity.messageShed")}</p>;
 }
 
 // What an answer shows: its complete Markdown source once read, otherwise the part the feed carries.
@@ -1623,6 +1785,7 @@ function AssistantAnswer({
   // React skip the stale ones and keep the window responsive, and always settles on the newest.
   const deferredSource = useDeferredValue(shown.source);
   const source = live ? deferredSource : shown.source;
+  if (shown.state === "cut" && shown.source.trim() === "") return <MessageShedNote t={t} />;
   // While the answer still streams, SafeMarkdown renders its code without highlighting or list
   // evidence on every update; the finished answer renders in full as soon as it is finished — also
   // while the run waits for the operator's decision.
@@ -1761,33 +1924,51 @@ function truncationFor(
   ) : undefined;
 }
 
-function ToolRow({
+type ToolRowProps = RowProps<Extract<TimelineItem, { kind: "tool" }>> & {
+  readonly grouped?: boolean;
+};
+
+function ToolRow(props: ToolRowProps): ReactNode {
+  return isCommandTool(props.item.tool) ? <CommandRow {...props} /> : <StepRow {...props} />;
+}
+
+interface ToolRowState extends ShownTool {
+  readonly rowRef: RefObject<HTMLLIElement | null>;
+  readonly shownState: ShownToolState;
+  readonly origin: CodingSafeActivityToolFailureOrigin | undefined;
+}
+
+// What every tool row derives from its item: its measurement, the shown call (with any shed
+// detail read back), the state it shows and where a failure came from.
+function useToolRowState({
   item,
   grouped = false,
-  position,
-  total,
-  t,
   measureRow,
   hasMeasured,
   measure,
-}: RowProps<Extract<TimelineItem, { kind: "tool" }>> & { readonly grouped?: boolean }): ReactNode {
+}: ToolRowProps): ToolRowState {
   const rowRef = useRowMeasurement(item.id, measureRow, hasMeasured, measure && !grouped);
-  const { tool } = item;
-  const shownState = useShownToolState(tool, item.superseded === true);
-  const origin = toolFailureOrigin(tool);
+  const shown = useShownTool(item.tool);
+  const shownState = useShownToolState(shown.tool, item.superseded === true);
+  return { ...shown, rowRef, shownState, origin: toolFailureOrigin(shown.tool) };
+}
+
+// The failure origin as a data attribute, absent when the call did not fail.
+function failureOriginAttribute(origin: CodingSafeActivityToolFailureOrigin | undefined): {
+  readonly "data-failure-origin"?: CodingSafeActivityToolFailureOrigin;
+} {
+  return origin === undefined ? {} : { "data-failure-origin": origin };
+}
+
+function StepRow(props: ToolRowProps): ReactNode {
+  const { item, position, total, t } = props;
+  const { rowRef, tool, detail, shownState, origin } = useToolRowState(props);
   return (
-    <li
-      ref={rowRef}
-      className={styles.timelineItem}
-      aria-posinset={position}
-      aria-setsize={total}
-      aria-busy={shownState === "running" || shownState === "pending"}
-      data-timeline-kind="tool"
-    >
+    <ToolRowItem rowRef={rowRef} position={position} total={total} state={shownState}>
       <details
         className={styles.toolCard}
         data-tool-state={shownState}
-        {...(origin === undefined ? {} : { "data-failure-origin": origin })}
+        {...failureOriginAttribute(origin)}
         open={opensWithFailure(origin) || OPEN_WITH_REASON_STATES.has(shownState)}
       >
         <summary
@@ -1796,7 +1977,7 @@ function ToolRow({
           onKeyDown={moveRowFocus}
           onClick={(event) => reportCodingWorkbenchSummaryActivated("tool", event)}
         >
-          <span className={styles.toolIcon} aria-hidden="true" />
+          <ToolStateIcon state={shownState} />
           <ToolRowTitle tool={tool} label={item.redeemedLabel} t={t} />
           {item.count > 1 ? (
             <span className={styles.toolCount}>
@@ -1804,10 +1985,289 @@ function ToolRow({
             </span>
           ) : null}
           <ToolSummaryEnd tool={tool} state={shownState} origin={origin} t={t} />
+          <DisclosureChevron />
         </summary>
-        <ToolRowBody tool={tool} origin={origin} state={shownState} t={t} />
+        <ToolRowBody
+          tool={tool}
+          reading={detail?.status === "reading"}
+          origin={origin}
+          state={shownState}
+          t={t}
+        />
       </details>
+    </ToolRowItem>
+  );
+}
+
+// One tool call's list item: its place in the list and whether it is still working.
+function ToolRowItem({
+  rowRef,
+  position,
+  total,
+  state,
+  children,
+}: {
+  readonly rowRef: RefObject<HTMLLIElement | null>;
+  readonly position: number;
+  readonly total: number;
+  readonly state: ShownToolState;
+  readonly children: ReactNode;
+}): ReactNode {
+  return (
+    <li
+      ref={rowRef}
+      className={styles.timelineItem}
+      aria-posinset={position}
+      aria-setsize={total}
+      aria-busy={state === "running" || state === "pending"}
+      data-timeline-kind="tool"
+    >
+      {children}
     </li>
+  );
+}
+
+// #4586: a shell call reads as the command line it ran, verbatim, with its exit status, duration
+// and line count beside it, and opens to its output as one console panel. A failure opens by
+// itself and shows what the command printed instead of a sentence about it.
+function CommandRow(props: ToolRowProps): ReactNode {
+  const { position, total, t } = props;
+  const { rowRef, tool, detail, shownState, origin } = useToolRowState(props);
+  const opens =
+    shownState === "running" || opensWithFailure(origin) || OPEN_WITH_REASON_STATES.has(shownState);
+  return (
+    <ToolRowItem rowRef={rowRef} position={position} total={total} state={shownState}>
+      <details
+        className={styles.cmpCmdCard}
+        data-tool-state={shownState}
+        {...failureOriginAttribute(origin)}
+        open={opens}
+      >
+        <summary
+          className={styles.cmpCmdSummary}
+          data-timeline-row=""
+          onKeyDown={moveRowFocus}
+          onClick={(event) => reportCodingWorkbenchSummaryActivated("tool", event)}
+        >
+          <CommandLine tool={tool} detail={detail} t={t} />
+          <CommandMeta tool={tool} state={shownState} origin={origin} t={t} />
+          <DisclosureChevron />
+        </summary>
+        <CommandBody tool={tool} detail={detail} origin={origin} state={shownState} t={t} />
+      </details>
+    </ToolRowItem>
+  );
+}
+
+// The command line itself, verbatim and wrapped, never cut to one line. While a shed command is
+// read the row says so; a command no longer held falls back to the tool's name.
+function CommandLine({
+  tool,
+  detail,
+  t,
+}: {
+  readonly tool: CodingSafeActivityTool;
+  readonly detail: CodingWorkbenchToolDetailState | undefined;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const command = tool.presentation?.command;
+  if (command === undefined) {
+    return (
+      <span className={styles.cmpCmdLine} title={tool.tool}>
+        <span className={styles.cmpCmdPrompt} aria-hidden="true">
+          $
+        </span>
+        <span className={styles.cmpCmdPending} data-tool-title="">
+          {detail?.status === "reading"
+            ? t("codingWorkbench.activity.commandRow.loading")
+            : t("codingWorkbench.timeline.tool.shell")}
+        </span>
+      </span>
+    );
+  }
+  return (
+    <span className={styles.cmpCmdLine}>
+      <span className={styles.cmpCmdPrompt} aria-hidden="true">
+        $
+      </span>{" "}
+      <code className={styles.cmpCmdText} translate="no">
+        {command.truncated ? `${command.text}…` : command.text}
+      </code>
+    </span>
+  );
+}
+
+interface CommandRunFactsProps {
+  readonly tool: CodingSafeActivityTool;
+  readonly state: ShownToolState;
+  readonly t: CodingWorkbenchTranslate;
+}
+
+interface CommandFactsProps extends CommandRunFactsProps {
+  readonly origin: CodingSafeActivityToolFailureOrigin | undefined;
+}
+
+// The row's right-hand facts: how it ended, how long it ran or has been running, and how many lines
+// it printed.
+function CommandMeta(props: CommandFactsProps): ReactNode {
+  return (
+    <span className={styles.cmpCmdMeta}>
+      <CommandOutcomeFacts {...props} />
+      <CommandRunFacts {...props} />
+    </span>
+  );
+}
+
+// How it ended: a non-zero exit code marked as such, a failure Keiko or the clock caused by name, a
+// state that is not an ordinary exit as its badge. A success and a failed command speak only to a
+// screen reader; the exit code shows it.
+function CommandOutcomeFacts({ tool, state, origin, t }: CommandFactsProps): ReactNode {
+  const exitCode = tool.presentation?.exitCode;
+  const failedOrigin = origin !== undefined && origin !== "command-failed" ? origin : undefined;
+  const spoken = spokenOutcome(state, origin, t);
+  return (
+    <>
+      {spoken === undefined ? null : <span className="sr-only">{spoken}</span>}
+      {failedOrigin === undefined ? null : (
+        <ToolFailureLabel tool={tool} origin={failedOrigin} t={t} />
+      )}
+      {exitCode === undefined || exitCode === 0 ? null : (
+        <span className={styles.cmpCmdExit} data-exit="non-zero">
+          {t("codingWorkbench.activity.commandRow.exit", { code: exitCode })}
+        </span>
+      )}
+      {showsStateBadge(state, origin) ? <ToolStateBadge tool={tool} state={state} t={t} /> : null}
+    </>
+  );
+}
+
+function spokenOutcome(
+  state: ShownToolState,
+  origin: CodingSafeActivityToolFailureOrigin | undefined,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  if (origin === "command-failed")
+    return t("codingWorkbench.activity.failureOrigin.command-failed");
+  return state === "succeeded" ? t("codingWorkbench.activity.toolState.succeeded") : undefined;
+}
+
+function showsStateBadge(
+  state: ShownToolState,
+  origin: CodingSafeActivityToolFailureOrigin | undefined,
+): boolean {
+  return state !== "succeeded" && state !== "exited" && origin === undefined;
+}
+
+function CommandRunFacts({ tool, state, t }: CommandRunFactsProps): ReactNode {
+  const runningSince = useExecutionStart(state, tool.occurredAt);
+  const lineCount = tool.presentation?.output?.lineCount;
+  if (state === "running") return <RunningFor since={runningSince} t={t} />;
+  return (
+    <>
+      {lineCount === undefined ? null : (
+        <span className={styles.cmpCmdFact}>
+          {lineCount === 1
+            ? t("codingWorkbench.activity.commandRow.lines.one")
+            : t("codingWorkbench.activity.commandRow.lines", { count: lineCount })}
+        </span>
+      )}
+      <ToolRowDuration tool={tool} t={t} />
+    </>
+  );
+}
+
+// An opened command row: why it did not run (only where no output can say it), its error message
+// and its output. A shed command that cannot be read says so and offers a retry.
+function CommandBody({
+  tool,
+  detail,
+  origin,
+  state,
+  t,
+}: {
+  readonly tool: CodingSafeActivityTool;
+  readonly detail: CodingWorkbenchToolDetailState | undefined;
+  readonly origin: CodingSafeActivityToolFailureOrigin | undefined;
+  readonly state: ShownToolState;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  return (
+    <div className={styles.cmpCmdBody}>
+      <CommandWhy tool={tool} origin={origin} state={state} t={t} />
+      <CommandDetailStatus tool={tool} detail={detail} t={t} />
+      {detail === undefined || detail.status === "read" ? (
+        <>
+          <CommandError text={tool.presentation?.errorText} t={t} />
+          {reportsOutput(tool, state) ? <CommandOutput tool={tool} t={t} /> : null}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+// A command that has not run, or never will, has no output to report, and neither has one still
+// running that printed nothing yet: "No output" there would read as a command that ran and printed
+// nothing.
+const UNRUN_COMMAND_STATES: ReadonlySet<ShownToolState> = new Set([
+  "pending",
+  "waiting-for-approval",
+  "waiting-for-trust",
+  "denied",
+]);
+
+function reportsOutput(tool: CodingSafeActivityTool, state: ShownToolState): boolean {
+  if (UNRUN_COMMAND_STATES.has(state)) return false;
+  return state !== "running" || tool.presentation?.output !== undefined;
+}
+
+// Why it ended as it did, where the output cannot say it, and how often the same command failed.
+function CommandWhy({ tool, origin, state, t }: CommandFactsProps): ReactNode {
+  const repeated = tool.presentation?.failureCount ?? 1;
+  return (
+    <>
+      {origin === undefined || origin === "command-failed" ? (
+        <ToolOutcome tool={tool} state={state} t={t} />
+      ) : (
+        <ToolFailureExplanation tool={tool} origin={origin} t={t} />
+      )}
+      {origin === "command-failed" && repeated > 1 ? (
+        <p className={styles.cmpToolHint}>
+          {t("codingWorkbench.activity.failedTimes", { count: repeated })}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function CommandDetailStatus({
+  tool,
+  detail,
+  t,
+}: {
+  readonly tool: CodingSafeActivityTool;
+  readonly detail: CodingWorkbenchToolDetailState | undefined;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const { retry } = useContext(ToolDetailsContext);
+  if (detail?.status === "gone") {
+    return (
+      <p className={styles.cmpToolHint}>{t("codingWorkbench.activity.commandRow.unavailable")}</p>
+    );
+  }
+  if (detail?.status !== "failed") return null;
+  return (
+    <p className={styles.cmpToolHint}>
+      {t("codingWorkbench.activity.commandRow.readFailed")}{" "}
+      <button
+        type="button"
+        className={styles.cmpCmdRetry}
+        onClick={() => {
+          retry(tool.callId);
+        }}
+      >
+        {t("codingWorkbench.activity.commandRow.retry")}
+      </button>
+    </p>
   );
 }
 
@@ -1834,11 +2294,14 @@ function ToolRowTitle({
 // An opened row: a failure's plain explanation and duration first, then the call's own text.
 function ToolRowBody({
   tool,
+  reading,
   origin,
   state,
   t,
 }: {
   readonly tool: CodingSafeActivityTool;
+  /** The row's shed texts are being read: it shows them once they arrive, no notice before. */
+  readonly reading: boolean;
   readonly origin: CodingSafeActivityToolFailureOrigin | undefined;
   readonly state: ShownToolState;
   readonly t: CodingWorkbenchTranslate;
@@ -1853,7 +2316,7 @@ function ToolRowBody({
           <ToolRowDuration tool={tool} t={t} />
         </>
       )}
-      <ToolTextDetail tool={tool} t={t} />
+      {reading ? null : <ToolTextDetail tool={tool} t={t} />}
       <ToolPresentationDetails tool={tool} t={t} />
     </>
   );
@@ -1861,8 +2324,6 @@ function ToolRowBody({
 
 // What the row is about: a shell call's command line, else the file a read returned.
 function ToolSubject({ tool }: { readonly tool: CodingSafeActivityTool }): ReactNode {
-  const command = tool.presentation?.command;
-  if (command !== undefined) return <ToolCommandPreview command={command} />;
   const path = tool.presentation?.relativePath;
   if (path !== undefined) return <code className={styles.toolName}>{path}</code>;
   const task = subagentSubject(tool);
@@ -1917,7 +2378,6 @@ function ToolSummaryEnd({
     return (
       <>
         <span className="sr-only">{t("codingWorkbench.activity.toolState.succeeded")}</span>
-        <ToolOutputShortenedLabel tool={tool} t={t} />
         <ToolRowDuration tool={tool} t={t} />
       </>
     );
@@ -1991,6 +2451,21 @@ type UnfinishedGitState = "not-done" | "waiting-for-approval" | "prepared";
 // A proposal that a completed execute step carried out: a commit reads "committed", any other
 // governed Git step "carried-out", never "prepared" beside the execute row that finished it.
 type RedeemedGitState = "committed" | "carried-out";
+// A tool row's state mark, from the design system's icons (#4586): done, working, or neither.
+function ToolStateIcon({ state }: { readonly state: ShownToolState }): ReactNode {
+  const Glyph = toolStateGlyph(state);
+  return (
+    <span className={styles.toolIcon} aria-hidden="true">
+      <Glyph size={14} />
+    </span>
+  );
+}
+
+function toolStateGlyph(state: ShownToolState): (typeof Icons)["check"] {
+  if (state === "succeeded") return Icons.check;
+  return state === "running" ? Icons.activity : Icons.dots;
+}
+
 type ShownToolState =
   | CodingSafeActivityTool["state"]
   | "exited"
@@ -2232,6 +2707,7 @@ function ToolGroupRow({
           }}
         >
           {toolGroupSummary(item.tools, t)}
+          <DisclosureChevron />
         </summary>
         {opened ? (
           <GroupedTools item={item} t={t} measureRow={measureRow} hasMeasured={hasMeasured} />
@@ -2311,6 +2787,7 @@ function PlanRow({
         >
           <p className={styles.timelineTitle}>{t("codingWorkbench.activity.plan.title")}</p>
           <PlanProgress steps={item.plan.steps} t={t} />
+          <DisclosureChevron />
         </summary>
         <ol className={styles.planSteps}>
           {item.plan.steps.map((step, index) => (
@@ -2376,6 +2853,7 @@ function EventRow({
           onClick={(event) => reportCodingWorkbenchSummaryActivated("event", event)}
         >
           {eventTitle(item.event, t)}
+          <DisclosureChevron />
         </summary>
         {detail.length > 0 ? <p className={styles.timelineDetail}>{detail}</p> : null}
         <VerificationDetail event={item.event} t={t} />

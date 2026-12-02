@@ -55,6 +55,15 @@ function workspace(partial: Partial<UseWorkspaceResult>): UseWorkspaceResult {
   };
 }
 
+// The header's workspace zoom (owner decision 2026-11-30); fit stays disabled on an empty canvas.
+const zoomControls = {
+  zoom: 1,
+  canFit: false,
+  onZoomTo: vi.fn(),
+  onFit: vi.fn(),
+  onReset: vi.fn(),
+};
+
 describe("Workspace shell accessibility", () => {
   it("passes jest-axe across the shell regions and focused governance panel", async () => {
     const reviewWindow = appWindow({
@@ -70,6 +79,7 @@ describe("Workspace shell accessibility", () => {
     const { container } = render(
       <div className="app">
         <Header
+          workspaceZoom={zoomControls}
           layoutLocked={false}
           onToggleLayoutLock={vi.fn()}
           onTileAll={vi.fn()}
@@ -81,6 +91,7 @@ describe("Workspace shell accessibility", () => {
             openTools={new Set(["project", "inspector"])}
             onTool={vi.fn()}
             onNewChat={vi.fn()}
+            onOpenFiles={vi.fn()}
             theme="dark"
             onToggleTheme={vi.fn()}
           />
@@ -88,7 +99,7 @@ describe("Workspace shell accessibility", () => {
             <Workspace
               ws={workspace({ wins: [reviewWindow] })}
               wsRef={{ current: null }}
-              openPalette={vi.fn()}
+              onNewChat={vi.fn()}
             />
           </div>
           <RightRail openTools={new Set(["inspector"])} onTool={vi.fn()} />
@@ -127,6 +138,7 @@ describe("Workspace shell accessibility", () => {
       const { container } = render(
         <div className="app" data-theme="light">
           <Header
+            workspaceZoom={zoomControls}
             layoutLocked={false}
             onToggleLayoutLock={vi.fn()}
             onTileAll={vi.fn()}
@@ -138,6 +150,7 @@ describe("Workspace shell accessibility", () => {
               openTools={new Set(["project", "inspector"])}
               onTool={vi.fn()}
               onNewChat={vi.fn()}
+              onOpenFiles={vi.fn()}
               theme="light"
               onToggleTheme={vi.fn()}
             />
@@ -145,7 +158,7 @@ describe("Workspace shell accessibility", () => {
               <Workspace
                 ws={workspace({ wins: [reviewWindow] })}
                 wsRef={{ current: null }}
-                openPalette={vi.fn()}
+                onNewChat={vi.fn()}
               />
             </div>
             <RightRail openTools={new Set(["inspector"])} onTool={vi.fn()} />
@@ -201,7 +214,7 @@ describe("Workspace shell accessibility", () => {
       <Workspace
         ws={workspace({ wins: [reviewWindow], api: api({ copySelectedWindows }) })}
         wsRef={{ current: null }}
-        openPalette={vi.fn()}
+        onNewChat={vi.fn()}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -224,12 +237,13 @@ describe("Workspace shell accessibility", () => {
     const onNewChat = vi.fn();
     const onTool = vi.fn();
     const onToggleTheme = vi.fn();
-    const openPalette = vi.fn();
+    const onOpenFiles = vi.fn();
     const wsApi = api();
 
     render(
       <div className="app">
         <Header
+          workspaceZoom={zoomControls}
           layoutLocked={false}
           onToggleLayoutLock={vi.fn()}
           onTileAll={onTileAll}
@@ -241,6 +255,7 @@ describe("Workspace shell accessibility", () => {
             openTools={new Set(["chatHistory"])}
             onTool={onTool}
             onNewChat={onNewChat}
+            onOpenFiles={onOpenFiles}
             theme="dark"
             onToggleTheme={onToggleTheme}
           />
@@ -248,7 +263,7 @@ describe("Workspace shell accessibility", () => {
             <Workspace
               ws={workspace({ wins: [], api: wsApi })}
               wsRef={{ current: null }}
-              openPalette={openPalette}
+              onNewChat={onNewChat}
             />
           </div>
         </div>
@@ -259,6 +274,17 @@ describe("Workspace shell accessibility", () => {
       await user.tab();
       expect(element).toHaveFocus();
     };
+
+    await tabTo(screen.getByRole("button", { name: "Zoom out" }));
+    await user.keyboard("{Enter}");
+    expect(zoomControls.onZoomTo).toHaveBeenLastCalledWith(0.8);
+    // Fit is disabled without visible windows, so focus moves on to the percentage.
+    await tabTo(screen.getByRole("button", { name: "100% - reset" }));
+    await user.keyboard("{Enter}");
+    expect(zoomControls.onReset).toHaveBeenCalled();
+    await tabTo(screen.getByRole("button", { name: "Zoom in" }));
+    await user.keyboard("{Enter}");
+    expect(zoomControls.onZoomTo).toHaveBeenLastCalledWith(1.2);
 
     await tabTo(screen.getByRole("button", { name: "Lock layout" }));
     await tabTo(screen.getByRole("button", { name: "Tile all windows" }));
@@ -273,6 +299,10 @@ describe("Workspace shell accessibility", () => {
     await tabTo(screen.getByRole("button", { name: "New chat" }));
     await user.keyboard(" ");
     expect(onNewChat).toHaveBeenCalledTimes(1);
+
+    await tabTo(screen.getByRole("button", { name: "Files" }));
+    await user.keyboard("{Enter}");
+    expect(onOpenFiles).toHaveBeenCalledTimes(1);
 
     await tabTo(screen.getByRole("button", { name: "Chat History" }));
     await user.keyboard("{Enter}");
@@ -297,25 +327,14 @@ describe("Workspace shell accessibility", () => {
 
     await tabTo(screen.getByRole("button", { name: "Settings" }));
     await tabTo(screen.getByRole("main", { name: "Workspace surface" }));
-    await tabTo(screen.getByRole("button", { name: "Open a new window" }));
+    await tabTo(screen.getByRole("button", { name: "Start a new chat" }));
     await user.keyboard("{Enter}");
-    expect(openPalette).toHaveBeenCalledTimes(1);
+    expect(onNewChat).toHaveBeenCalledTimes(2);
 
-    await tabTo(screen.getByRole("button", { name: "Zoom out" }));
-    await user.keyboard("{Enter}");
-    expect(wsApi.zoomTo).toHaveBeenNthCalledWith(1, 0.8);
-
-    await tabTo(screen.getByRole("button", { name: /100%.*reset/u }));
-    await user.keyboard("{Enter}");
-    expect(wsApi.resetView).toHaveBeenCalledTimes(1);
-
-    await tabTo(screen.getByRole("button", { name: "Zoom in" }));
-    await user.keyboard("{Enter}");
-    expect(wsApi.zoomTo).toHaveBeenNthCalledWith(2, 1.2);
-
-    await tabTo(screen.getByRole("button", { name: "New window" }));
-    await user.keyboard("{Enter}");
-    expect(openPalette).toHaveBeenCalledTimes(2);
+    // The empty-state blob is the last stop: no zoom strip or window launcher follows it.
+    await user.tab();
+    expect(document.body).toHaveFocus();
+    expect(wsApi.panBy).not.toHaveBeenCalled();
 
     expect(onSplitFront).not.toHaveBeenCalled();
   });

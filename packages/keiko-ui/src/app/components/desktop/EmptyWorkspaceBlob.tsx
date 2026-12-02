@@ -46,7 +46,7 @@ export function emptyWorkspaceBlobPath(t: number): string {
 }
 
 interface EmptyWorkspaceBlobProps {
-  readonly onNewWindow: () => void;
+  readonly onNewChat: () => void;
 }
 
 interface OrganicWorkspaceBubbleBaseProps {
@@ -222,15 +222,15 @@ export function OrganicWorkspaceBubble({
   );
 }
 
-export function EmptyWorkspaceBlob({ onNewWindow }: EmptyWorkspaceBlobProps): ReactNode {
+export function EmptyWorkspaceBlob({ onNewChat }: EmptyWorkspaceBlobProps): ReactNode {
   const t = useTranslate();
   return (
     <OrganicWorkspaceBubble
       accessibleDescription={t("workspace.empty.description")}
-      actionLabel={t("workspace.empty.openWindow")}
+      actionLabel={t("workspace.empty.newChat")}
       title={t("workspace.empty.title")}
       subtitle={t("workspace.empty.subtitle")}
-      onActivate={onNewWindow}
+      onActivate={onNewChat}
     />
   );
 }

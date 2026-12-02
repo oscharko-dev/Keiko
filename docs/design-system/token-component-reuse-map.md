@@ -166,7 +166,7 @@ blocks in `globals.css`. Anchored by `WorkspaceShell.a11y.test.tsx`.
 > surface tokens, `--focus-ring`, named z/space/radius scales, raw-primitive drift guard) + the extended
 > Dark/Light `WorkspaceShell.a11y.test.tsx`. Browser evidence: [evidence/1293](evidence/1293/) — 840
 > computed-value probes, 0 differences across 7 modes. The three `required` Light-Mode shell shadow rows
-> (Table A: `.hd-tool-cta`, `.ws-zoom`, `.ws-fab`/C415) stay with **#1295** (shadow/scrim tokenisation is a
+> (Table A: `.hd-tool-cta`, `.ws-zoom`, `.ws-fab`/C415; the last two retired on 2026-11-30) stay with **#1295** (shadow/scrim tokenisation is a
 > Light visual change, out of scope for this no-visual-change migration); the eight `[data-theme="light"]` shell
 > overrides are kept verbatim as approved deviations (ADR-0049 gate 4).
 
@@ -184,7 +184,7 @@ blocks in `globals.css`. Anchored by `WorkspaceShell.a11y.test.tsx`.
 > Kept verbatim as documented non-migrations: the accent-family brand primitives (`--accent`, …), the raw
 > literals with no token (`#fff`, `oklch` amber inks, green Light scrims, disabled opacities `0.45 / 0.55 / 0.6`),
 > the approved `[data-theme="light"]` deviations, and the #1295-owned Light shadow/scrim rows (`.dlg-overlay`,
-> `.cmdk-overlay`, `.mc-dialog-backdrop`, `.wf-dialog-overlay`, `.gw-setup-backdrop`, `.ws-fab`/C415). Gated by
+> `.cmdk-overlay`, `.mc-dialog-backdrop`, `.wf-dialog-overlay`, `.gw-setup-backdrop`, `.ws-fab`/C415, retired on 2026-11-30). Gated by
 > the `Issue #1294` describe block in `globals.css.test.ts` (per-component routing pins + a scope-wide component
 > drift guard, 0 offenders). Browser evidence: [evidence/1294](evidence/1294/) — 1106 computed-value probes,
 > 0 differences across 7 modes.

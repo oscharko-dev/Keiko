@@ -3,6 +3,7 @@
 import type {
   CodingAppSessionAnswerResponse,
   CodingAppSessionChannelSnapshot,
+  CodingAppSessionToolDetailResponse,
   CodingSafeActivityTextPart,
   CodingWorkbenchValidationResult,
 } from "@oscharko-dev/keiko-contracts";
@@ -10,6 +11,7 @@ import {
   CODING_APP_SESSION_CHANNEL_MAX_UTF8_BYTES,
   validateCodingAppSessionAnswerResponse,
   validateCodingAppSessionChannelSnapshot,
+  validateCodingAppSessionToolDetailResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 
 import { ApiError } from "./api";
@@ -20,6 +22,7 @@ import { bffFetchJson, newClientCorrelationId, CORRELATION_HEADER } from "./http
 const CHANNEL_PATH = "/api/coding-workbench/app-session/channel";
 const CHANNEL_STREAM_PATH = `${CHANNEL_PATH}/stream`;
 const CHANNEL_ANSWER_PATH = `${CHANNEL_PATH}/answer`;
+const CHANNEL_TOOL_DETAIL_PATH = `${CHANNEL_PATH}/tool-detail`;
 const MAX_STREAM_BUFFER_CHARS = CODING_APP_SESSION_CHANNEL_MAX_UTF8_BYTES * 2;
 
 // KEIKO-0308 — the server heartbeats this stream every 15s even when it has nothing to deliver
@@ -92,6 +95,33 @@ export function getCodingAppSessionAnswerPage(
     `${CHANNEL_ANSWER_PATH}?${query.toString()}`,
     { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
     { validator: answerValidator },
+  );
+}
+
+function toolDetailValidator(path: string, value: unknown): CodingAppSessionToolDetailResponse {
+  const result: CodingWorkbenchValidationResult<CodingAppSessionToolDetailResponse> =
+    validateCodingAppSessionToolDetailResponse(value);
+  if (result.ok) return result.value;
+  throw new ApiError(
+    "CONTRACT_VALIDATION_FAILED",
+    `BFF response for ${path} failed contract validation.`,
+    502,
+  );
+}
+
+/**
+ * Read the command, output and error text of a call whose row the feed shed (`detailOmitted`). The
+ * authority is the app-session cookie; the query names only the run and the call.
+ */
+export function getCodingAppSessionToolDetail(
+  request: { readonly runId: string; readonly callId: string },
+  signal?: AbortSignal,
+): Promise<CodingAppSessionToolDetailResponse> {
+  const query = new URLSearchParams({ runId: request.runId, callId: request.callId });
+  return bffFetchJson(
+    `${CHANNEL_TOOL_DETAIL_PATH}?${query.toString()}`,
+    { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
+    { validator: toolDetailValidator },
   );
 }
 

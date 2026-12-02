@@ -116,38 +116,28 @@ describe("M1 — empty startup layout", () => {
       <Workspace
         ws={workspace({ wins: [] })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     expect(await screen.findByText("Empty workspace")).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Open a new window" })).toHaveClass(
+    expect(await screen.findByRole("button", { name: "Start a new chat" })).toHaveClass(
       "empty-workspace-blob",
     );
   });
 
-  it("calls openPalette when the empty-state blob button is clicked", async () => {
-    const openPalette = vi.fn();
+  it("starts a new chat from the empty-state blob and offers no window launcher", async () => {
+    const onNewChat = vi.fn();
     const user = userEvent.setup();
-    // Opening the launcher is routine evidence the palette records on its own stage; the
-    // workspace adds no warning-level note for it (#4271).
-    const diagnostics: string[] = [];
-    setClientDiagnosticWriter((message) => diagnostics.push(message));
-    try {
-      render(
-        <Workspace
-          ws={workspace({ wins: [] })}
-          wsRef={createRef<HTMLDivElement>()}
-          openPalette={openPalette}
-        />,
-      );
-      await user.click(await screen.findByRole("button", { name: "Open a new window" }));
-      expect(openPalette).toHaveBeenCalledTimes(1);
-      await user.click(screen.getByRole("button", { name: "New window" }));
-      expect(openPalette).toHaveBeenCalledTimes(2);
-      expect(diagnostics).not.toContain("Workspace window palette opened.");
-    } finally {
-      resetClientDiagnosticWriter();
-    }
+    render(
+      <Workspace
+        ws={workspace({ wins: [] })}
+        wsRef={createRef<HTMLDivElement>()}
+        onNewChat={onNewChat}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Start a new chat" }));
+    expect(onNewChat).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "New window" })).toBeNull();
   });
 
   it("does not render the empty-state when wins has at least one window", () => {
@@ -157,7 +147,7 @@ describe("M1 — empty startup layout", () => {
       <Workspace
         ws={workspace({ wins })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     expect(screen.queryByText("Empty workspace")).toBeNull();
@@ -172,7 +162,7 @@ describe("M1 — empty startup layout", () => {
       <Workspace
         ws={workspace({ wins })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     await act(async () => {
@@ -195,7 +185,7 @@ describe("Workspace card connections", () => {
       <Workspace
         ws={workspace({})}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     expect(screen.getByRole("main", { name: "Workspace surface" })).toBeInTheDocument();
@@ -203,11 +193,7 @@ describe("Workspace card connections", () => {
 
   it("renders canvas overlay children inside the workspace surface", () => {
     render(
-      <Workspace
-        ws={workspace({})}
-        wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
-      >
+      <Workspace ws={workspace({})} wsRef={createRef<HTMLDivElement>()} onNewChat={() => undefined}>
         <div data-testid="canvas-overlay-slot">Canvas overlay</div>
       </Workspace>,
     );
@@ -223,7 +209,7 @@ describe("Workspace card connections", () => {
       <Workspace
         ws={workspace({ wins })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -232,16 +218,13 @@ describe("Workspace card connections", () => {
     ).toBeNull();
   });
 
-  it("keeps the workspace controls and window launcher available when a window is maximized", () => {
+  it("gives the canvas the whole frame: no zoom strip and no launcher, even with a maximized window", () => {
     const wins = [appWindow({ id: "agents-1", type: "agents", max: true })];
-    const zoomTo = vi.fn();
-    const openPalette = vi.fn();
-    render(
+    const { container } = render(
       <Workspace
-        ws={workspace({ wins, api: api({ zoomTo }) })}
+        ws={workspace({ wins })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={openPalette}
-        palette={<div role="dialog" aria-label="New window" />}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -249,11 +232,10 @@ describe("Workspace card connections", () => {
       "data-window-maxed",
       "true",
     );
-    expect(screen.getByRole("dialog", { name: "New window" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
-    fireEvent.click(screen.getByRole("button", { name: "New window" }));
-    expect(zoomTo).toHaveBeenCalledWith(1.2);
-    expect(openPalette).toHaveBeenCalledOnce();
+    for (const name of ["Zoom in", "Zoom out", "Fit workspace to windows", "New window"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(container.firstElementChild?.querySelector(":scope > fieldset")).toBeNull();
   });
 
   it("confirms a valid target even when a target child stops pointer bubbling", async () => {
@@ -269,7 +251,7 @@ describe("Workspace card connections", () => {
       api: workspaceApi,
     });
 
-    render(<Workspace ws={ws} wsRef={createRef<HTMLDivElement>()} openPalette={() => undefined} />);
+    render(<Workspace ws={ws} wsRef={createRef<HTMLDivElement>()} onNewChat={() => undefined} />);
     await act(async () => {
       await vi.dynamicImportSettled();
     });
@@ -294,7 +276,7 @@ describe("Workspace card connections", () => {
       <Workspace
         ws={workspace({ wins, api: workspaceApi })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     await act(async () => {
@@ -324,7 +306,7 @@ describe("Workspace card connections", () => {
       <Workspace
         ws={workspace({ view: { x: 12, y: 34, zoom: 1.75 } })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -341,7 +323,7 @@ describe("Workspace card connections", () => {
       <Workspace
         ws={workspace({ view: { x: 0, y: 0, zoom: 1 } })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -363,7 +345,7 @@ describe("Workspace card connections", () => {
       <Workspace
         ws={workspace({ wins: [], api: api({ add }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -389,7 +371,7 @@ describe("Workspace card connections", () => {
           api: workspaceApi,
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -449,7 +431,7 @@ describe("Workspace card connections", () => {
           api: workspaceApi,
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -503,7 +485,7 @@ describe("Workspace card connections", () => {
           api: workspaceApi,
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -560,7 +542,7 @@ describe("Workspace card connections", () => {
           api: workspaceApi,
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -634,7 +616,7 @@ describe("Workspace card connections", () => {
             api: workspaceApi,
           })}
           wsRef={createRef<HTMLDivElement>()}
-          openPalette={() => undefined}
+          onNewChat={() => undefined}
         />,
       );
 
@@ -706,7 +688,7 @@ describe("Workspace card connections", () => {
           api: workspaceApi,
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -767,7 +749,7 @@ describe("Workspace card connections", () => {
             api: workspaceApi,
           })}
           wsRef={createRef<HTMLDivElement>()}
-          openPalette={() => undefined}
+          onNewChat={() => undefined}
         />,
       );
 
@@ -839,7 +821,7 @@ describe("Workspace card connections", () => {
           api: workspaceApi,
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -911,7 +893,7 @@ describe("Workspace card connections", () => {
       <Workspace
         ws={workspace({ wins, api: workspaceApi })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     await act(async () => {
@@ -950,7 +932,7 @@ describe("Workspace card connections", () => {
           api: workspaceApi,
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     await act(async () => {
@@ -990,7 +972,7 @@ describe("Workspace card connections", () => {
           api: workspaceApi,
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     await act(async () => {
@@ -1012,7 +994,7 @@ describe("Workspace card connections", () => {
       appWindow({ id: "files-1", type: "files" }),
       appWindow({ id: "chat-1", type: "chat" }),
     ];
-    const props = { wsRef: createRef<HTMLDivElement>(), openPalette: (): void => undefined };
+    const props = { wsRef: createRef<HTMLDivElement>(), onNewChat: (): void => undefined };
     const { container, rerender } = render(
       <Workspace
         {...props}
@@ -1066,7 +1048,7 @@ describe("Workspace card connections", () => {
       appWindow({ id: "chat-1", type: "chat" }),
       appWindow({ id: "files-2", type: "files" }),
     ];
-    const props = { wsRef: createRef<HTMLDivElement>(), openPalette: (): void => undefined };
+    const props = { wsRef: createRef<HTMLDivElement>(), onNewChat: (): void => undefined };
     const connecting = { from: "files-2", x: 100, y: 100 };
     const { container, rerender } = render(
       <Workspace
@@ -1093,7 +1075,7 @@ describe("Workspace card connections", () => {
       appWindow({ id: "files-1", type: "files" }),
       appWindow({ id: "chat-1", type: "chat" }),
     ];
-    const props = { wsRef: createRef<HTMLDivElement>(), openPalette: (): void => undefined };
+    const props = { wsRef: createRef<HTMLDivElement>(), onNewChat: (): void => undefined };
     const { container, rerender } = render(
       <Workspace {...props} ws={workspace({ wins, connectionOutcome: { kind: "pending" } })} />,
     );
@@ -1116,7 +1098,7 @@ describe("Workspace card connections", () => {
       appWindow({ id: "files-1", type: "files" }),
       appWindow({ id: "chat-1", type: "chat" }),
     ];
-    const props = { wsRef: createRef<HTMLDivElement>(), openPalette: (): void => undefined };
+    const props = { wsRef: createRef<HTMLDivElement>(), onNewChat: (): void => undefined };
     const connectionOutcome = { kind: "connected", fromId: "files-1", toId: "chat-1" } as const;
     const conns = [{ id: "files-1~chat-1", a: "files-1", b: "chat-1" }];
     const { container, rerender } = render(
@@ -1149,7 +1131,7 @@ describe("Workspace card connections", () => {
     ];
     const connectionOutcome = { kind: "connected", fromId: "files-1", toId: "chat-1" } as const;
     const conns = [{ id: "files-1~chat-1", a: "files-1", b: "chat-1" }];
-    const props = { wsRef: createRef<HTMLDivElement>(), openPalette: (): void => undefined };
+    const props = { wsRef: createRef<HTMLDivElement>(), onNewChat: (): void => undefined };
     const { container, rerender } = render(
       <Workspace {...props} ws={workspace({ wins, conns, connectionOutcome })} />,
     );
@@ -1177,7 +1159,7 @@ describe("Workspace card connections", () => {
       <Workspace
         ws={workspace({ wins, connecting: { from: "agents-1", x: 100, y: 100 } })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -1194,7 +1176,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({})}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1209,7 +1191,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: { ...workspaceApi, replaceSelection } })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1240,7 +1222,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ wins: [appWindow({ id: "agents-1", type: "agents" })] })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     await act(async () => {
@@ -1271,7 +1253,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ panBy }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1294,7 +1276,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ wins, api: workspaceApi })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     await act(async () => {
@@ -1327,7 +1309,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: workspaceApi })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1356,7 +1338,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ wins, api: api({ panBy, replaceSelection }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1399,7 +1381,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
           api: api({ replaceSelection }),
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1436,7 +1418,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
           api: api({ replaceSelection }),
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1468,7 +1450,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
           api: api({ replaceSelection }),
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     fireEvent.pointerDown(surface, { button: 0, metaKey: true, clientX: 20, clientY: 20 });
@@ -1485,7 +1467,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ wins, api: api({ replaceSelection }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1522,7 +1504,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
           api: api({ replaceSelection }),
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1552,7 +1534,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ copySelectedWindows, pasteCopiedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1577,7 +1559,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         <Workspace
           ws={workspace({ api: api({ copySelectedWindows }) })}
           wsRef={createRef<HTMLDivElement>()}
-          openPalette={() => undefined}
+          onNewChat={() => undefined}
         />,
       );
       const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1600,7 +1582,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         <Workspace
           ws={workspace({ api: api({ copySelectedWindows }) })}
           wsRef={createRef<HTMLDivElement>()}
-          openPalette={() => undefined}
+          onNewChat={() => undefined}
         />,
       );
       const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1630,7 +1612,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
             api: api({ clearSelection, cancelConnect }),
           })}
           wsRef={createRef<HTMLDivElement>()}
-          openPalette={() => undefined}
+          onNewChat={() => undefined}
         />,
       );
       const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1647,7 +1629,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
     }
   });
 
-  it.each(["surface", "control"] as const)(
+  it.each(["surface"] as const)(
     "clears workspace selection with Escape from the focused %s",
     (target) => {
       const clearSelection = vi.fn();
@@ -1660,13 +1642,10 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
             api: api({ clearSelection }),
           })}
           wsRef={createRef<HTMLDivElement>()}
-          openPalette={() => undefined}
+          onNewChat={() => undefined}
         />,
       );
-      const surface =
-        target === "surface"
-          ? screen.getByRole("main", { name: "Workspace surface" })
-          : screen.getByRole("button", { name: "New window" });
+      const surface = screen.getByRole("main", { name: `Workspace ${target}` });
       const escape = createEvent.keyDown(surface, { key: "Escape" });
 
       fireEvent(surface, escape);
@@ -1688,7 +1667,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
             api: api({ clearSelection }),
           })}
           wsRef={createRef<HTMLDivElement>()}
-          openPalette={() => undefined}
+          onNewChat={() => undefined}
         />,
       );
       fireEvent.keyDown(screen.getByRole("main", { name: "Workspace surface" }), {
@@ -1702,7 +1681,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         <Workspace
           ws={workspace({ api: api({ clearSelection }) })}
           wsRef={createRef<HTMLDivElement>()}
-          openPalette={() => undefined}
+          onNewChat={() => undefined}
         />,
       );
       fireEvent.keyDown(screen.getByRole("main", { name: "Workspace surface" }), {
@@ -1731,7 +1710,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
           },
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -1755,7 +1734,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ wins, api: api({ copySelectedWindows, pasteCopiedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     await act(async () => {
@@ -1783,7 +1762,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ wins, api: api({ copySelectedWindows, pasteCopiedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     await act(async () => {
@@ -1812,7 +1791,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
           api: api({ copySelectedWindows }),
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     await act(async () => {
@@ -1848,7 +1827,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ copySelectedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1884,7 +1863,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
             api: api({ copySelectedWindows, cutSelectedWindows, pasteCopiedWindows }),
           })}
           wsRef={createRef<HTMLDivElement>()}
-          openPalette={() => undefined}
+          onNewChat={() => undefined}
         />,
       );
       const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1918,7 +1897,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ copySelectedWindows, pasteCopiedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1937,7 +1916,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ pasteCopiedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -1960,7 +1939,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ copySelectedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -1988,7 +1967,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
           api: api({ clearSelection }),
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     await act(async () => {
@@ -2017,7 +1996,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
           api: api({ clearSelection }),
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const windowEl = container.querySelector<HTMLElement>(".window");
@@ -2037,7 +2016,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ wins, api: api({ copySelectedWindows, pasteCopiedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     await act(async () => {
@@ -2065,7 +2044,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ cutSelectedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2092,7 +2071,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ copySelectedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2114,7 +2093,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ copySelectedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2139,7 +2118,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ copySelectedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2169,7 +2148,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ copySelectedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2187,7 +2166,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ cutSelectedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2211,7 +2190,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ cutSelectedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2231,7 +2210,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ pasteCopiedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2253,7 +2232,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: api({ pasteCopiedWindows }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2277,7 +2256,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         <Workspace
           ws={workspace({ api: api({ copySelectedWindows }) })}
           wsRef={createRef<HTMLDivElement>()}
-          openPalette={() => undefined}
+          onNewChat={() => undefined}
         />,
       );
       const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2318,7 +2297,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ wins, api: api({ toggleWindowSelection }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2342,7 +2321,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ wins, api: api({ focus, panBy, replaceSelection }) })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const windowEl = container.querySelector<HTMLElement>(".window");
@@ -2362,7 +2341,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({})}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2374,18 +2353,16 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
     expect(surface).not.toHaveAttribute("data-panning");
   });
 
-  it("does not arm the Space hand tool from an interactive control", () => {
+  it("does not arm the Space hand tool from an interactive control", async () => {
     render(
       <Workspace
-        ws={workspace({})}
+        ws={workspace({ wins: [] })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
-    const button = document.querySelector<HTMLElement>(".ws-fab");
-    if (button === null) throw new Error("missing workspace FAB");
-    expect(button).toHaveClass("cmp-tip-end");
+    const button = await screen.findByRole("button", { name: "Start a new chat" });
     const event = createEvent.keyDown(button, { key: " ", code: "Space" });
 
     fireEvent(button, event);
@@ -2401,7 +2378,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
         <Workspace
           ws={workspace({})}
           wsRef={createRef<HTMLDivElement>()}
-          openPalette={() => undefined}
+          onNewChat={() => undefined}
         />,
       );
       const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2420,7 +2397,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({})}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2432,35 +2409,6 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
     expect(document.body.style.userSelect).toBe("");
   });
 
-  it("fits the workspace to visible windows from the zoom control strip", async () => {
-    const fitView = vi.fn();
-    const user = userEvent.setup();
-    const wins = [appWindow({ id: "agents-1", type: "agents", z: 1 })];
-    render(
-      <Workspace
-        ws={workspace({ wins, api: api({ fitView }) })}
-        wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
-      />,
-    );
-
-    await user.click(screen.getByRole("button", { name: "Fit workspace to windows" }));
-
-    expect(fitView).toHaveBeenCalledTimes(1);
-  });
-
-  it("disables fit-to-windows when the workspace has no visible windows", () => {
-    render(
-      <Workspace
-        ws={workspace({ wins: [] })}
-        wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
-      />,
-    );
-
-    expect(screen.getByRole("button", { name: "Fit workspace to windows" })).toBeDisabled();
-  });
-
   it("ArrowLeft pans content right (panBy +step, 0)", () => {
     const panBy = vi.fn();
     const workspaceApi = api({ panBy });
@@ -2468,7 +2416,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: workspaceApi })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2484,7 +2432,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: workspaceApi })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2500,7 +2448,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: workspaceApi })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2516,7 +2464,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: workspaceApi })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2532,7 +2480,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: workspaceApi })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2548,7 +2496,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: workspaceApi })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2565,7 +2513,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ api: workspaceApi })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     const surface = screen.getByRole("main", { name: "Workspace surface" });
@@ -2584,7 +2532,7 @@ describe("WC-01 — keyboard pan on the workspace surface (WCAG 2.1.1)", () => {
       <Workspace
         ws={workspace({ wins, api: workspaceApi })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     // Find a child inside the workspace (e.g., the window element) and fire
@@ -2614,7 +2562,7 @@ describe("selection ring overlay stacking", () => {
           selection: { focusedWindowId: "back", selectedWindowIds: ["back"] },
         })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -2639,7 +2587,7 @@ describe("selection ring overlay stacking", () => {
       <Workspace
         ws={workspace({ wins })}
         wsRef={createRef<HTMLDivElement>()}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     expect(container.querySelector('[data-testid^="selection-ring-"]')).toBeNull();
@@ -2671,7 +2619,7 @@ describe("Workspace window body identity (U-3)", () => {
     const first = appWindow({ id: "workbench-1", type: "promptEnhancer", z: 1, w: 900, h: 700 });
     const second = appWindow({ id: "git-1", type: "promptEnhancer", z: 2, w: 900, h: 700 });
     const view = render(
-      <Workspace ws={workspace({ wins: [first, second] })} wsRef={wsRef} openPalette={vi.fn()} />,
+      <Workspace ws={workspace({ wins: [first, second] })} wsRef={wsRef} onNewChat={vi.fn()} />,
     );
     await act(async () => {
       await vi.dynamicImportSettled();
@@ -2699,7 +2647,7 @@ describe("Workspace window body identity (U-3)", () => {
       { wins: [second, { ...configured, z: 6, minimized: false }] },
     ];
     for (const step of steps) {
-      view.rerender(<Workspace ws={workspace(step)} wsRef={wsRef} openPalette={vi.fn()} />);
+      view.rerender(<Workspace ws={workspace(step)} wsRef={wsRef} onNewChat={vi.fn()} />);
       await act(async () => {
         await vi.dynamicImportSettled();
       });

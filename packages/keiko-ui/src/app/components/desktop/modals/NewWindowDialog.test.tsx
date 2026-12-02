@@ -148,10 +148,10 @@ describe("NewWindowDialog: focus-restoration guaranteed fallback (MD-05)", () =>
     background.remove();
   });
 
-  it("focuses document.body when no top-window or FAB is available on close", () => {
-    // Ensure no stray .window[data-top=true] or .ws-fab elements exist.
+  it("focuses document.body when no top-window or workspace surface is available on close", () => {
+    // Ensure no stray .window[data-top=true] or workspace surface elements exist.
     expect(document.querySelector('.window[data-top="true"]')).toBeNull();
-    expect(document.querySelector(".ws-fab")).toBeNull();
+    expect(document.querySelector("main.workspace")).toBeNull();
 
     const { unmount } = render(
       <NewWindowDialog type="chat" types={WIN_TYPES} onConfirm={vi.fn()} onClose={vi.fn()} />,
@@ -164,9 +164,10 @@ describe("NewWindowDialog: focus-restoration guaranteed fallback (MD-05)", () =>
     expect(document.activeElement).toBe(document.body);
   });
 
-  it("does not treat document.body as a valid opener and uses the deterministic FAB fallback", async () => {
-    const fab = document.createElement("button");
-    fab.className = "ws-fab";
+  it("does not treat document.body as a valid opener and uses the deterministic surface fallback", async () => {
+    const fab = document.createElement("main");
+    fab.className = "workspace";
+    fab.tabIndex = 0;
     document.body.appendChild(fab);
 
     const { unmount } = render(

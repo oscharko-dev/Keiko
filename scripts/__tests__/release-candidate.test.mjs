@@ -424,7 +424,7 @@ describe("applyReleaseCandidatePlan", () => {
     // body carries the ref just written, atomic with the write — that is what proves the write,
     // not a subsequent GET.
     const { result, writes } = apply("create");
-    expect(result).toBe(true);
+    expect(result).toBe("written");
     expect(writes).toStrictEqual([
       [
         "api",
@@ -462,6 +462,54 @@ describe("applyReleaseCandidatePlan", () => {
     expect(() => apply("create", { write: { status: 1, stdout: "", stderr: "HTTP 422" } })).toThrow(
       "could not be written (create)",
     );
+  });
+
+  // 2026-12-02: the 1.5.14 release button ran 19 s after the merge push, so the candidate run and
+  // the request run both found no v1.5.14 tag and both POSTed it. The request won; the candidate's
+  // POST got "Reference already exists (HTTP 422)" and turned dev red although the tag pointed at
+  // exactly the commit the candidate wanted. A refused write now reads the tag back with the tag
+  // token: the plan's goal already holding is not a failure, anything else still is.
+  function applyAfterRefusal(action, tagRead) {
+    const calls = [];
+    const result = applyReleaseCandidatePlan({
+      candidateSha: CANDIDATE,
+      plan: { action, reason: "test", tag: TAG },
+      repository: REPO,
+      runGhWithTagToken: (args) => {
+        calls.push(args);
+        if (args[0] === "api" && args[1] === "--method") {
+          return { status: 1, stdout: "", stderr: "gh: Reference already exists (HTTP 422)" };
+        }
+        if (args.at(-1) === `repos/${REPO}/git/ref/tags/${TAG}`) return tagRead;
+        throw new Error(`unexpected gh call: ${args.join(" ")}`);
+      },
+    });
+    return { calls, result };
+  }
+
+  it.each(["create", "move"])(
+    "accepts a refused %s when a concurrent writer already pointed the tag at the candidate",
+    (action) => {
+      const { calls, result } = applyAfterRefusal(
+        action,
+        ok({ object: { sha: CANDIDATE, type: "commit" } }),
+      );
+      expect(result).toBe("already-current");
+      expect(calls.at(-1)).toStrictEqual(["api", `repos/${REPO}/git/ref/tags/${TAG}`]);
+    },
+  );
+
+  it("still fails a refused create when the tag points at another commit", () => {
+    expect(() =>
+      applyAfterRefusal("create", ok({ object: { sha: OLDER, type: "commit" } })),
+    ).toThrow(`could not be written (create); it points at ${OLDER}, not ${CANDIDATE}`);
+  });
+
+  it.each([
+    ["missing", NOT_FOUND],
+    ["unreadable", SERVER_ERROR],
+  ])("still fails a refused create when the tag read back is %s", (_label, tagRead) => {
+    expect(() => applyAfterRefusal("create", tagRead)).toThrow("could not be written (create)");
   });
 
   it("fails when the write response body reports a different SHA", () => {
@@ -564,6 +612,32 @@ describe("runReleaseCandidate", () => {
       `Release candidate ${CANDIDATE}: ${TAG} written (create), ${TAG} does not exist yet.`,
     );
     expect(appended).toStrictEqual([]);
+  });
+
+  it("reports a create that a concurrent release request already made, without failing", () => {
+    const github = fakeGithub();
+    const result = runReleaseCandidate({
+      appendFile: () => undefined,
+      decideReadiness: () => READY,
+      env: {
+        CANDIDATE_SHA: CANDIDATE,
+        GITHUB_REPOSITORY: REPO,
+        KEIKO_RELEASE_TAG_TOKEN: "app-token",
+      },
+      mode: "--apply",
+      readText: (path) =>
+        path === "package.json" ? JSON.stringify(ROOT_PACKAGE) : '{"entries":[]}',
+      runGh: github.runGh,
+      runGhWithTagToken: (args) =>
+        args[1] === "--method"
+          ? { status: 1, stdout: "", stderr: "gh: Reference already exists (HTTP 422)" }
+          : ok({ object: { sha: CANDIDATE, type: "commit" } }),
+      runNpm: NPM_MISSING,
+    });
+    expect(result.line).toBe(
+      `Release candidate ${CANDIDATE}: ${TAG} already written by a concurrent run (create ` +
+        `refused), ${TAG} does not exist yet.`,
+    );
   });
 
   it("refuses to apply a write without the tag token", () => {

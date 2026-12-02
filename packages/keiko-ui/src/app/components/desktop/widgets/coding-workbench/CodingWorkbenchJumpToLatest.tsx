@@ -1,48 +1,10 @@
 "use client";
 
-import { createContext, useCallback, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { AvailableCodingSafeActivityFeed } from "@oscharko-dev/keiko-contracts";
 
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import styles from "./CodingWorkbenchWindow.module.css";
-
-/** Whether a long timeline's own scroller stopped following its newest row, and how to resume it. */
-export interface ListFollow {
-  readonly paused: boolean;
-  readonly resume: () => void;
-}
-
-const NOT_FOLLOWING_A_LIST: ListFollow = { paused: false, resume: () => undefined };
-
-/**
- * Where a long, windowed timeline reports its own scroller's follow state. That list scrolls by
- * itself inside the stream, so a reader can scroll up in it while the stream stays at its end; the
- * way back to the newest row has to know and resume both.
- */
-export const ListFollowContext = createContext<((follow: ListFollow) => void) | null>(null);
-
-/** The stream's and its windowed list's follow state, joined into one way back to the newest row. */
-export function useJoinedFollow(
-  streamPaused: boolean,
-  resumeStream: () => void,
-): {
-  readonly paused: boolean;
-  readonly jump: () => void;
-  readonly reportList: (follow: ListFollow) => void;
-} {
-  const [list, setList] = useState<ListFollow>(NOT_FOLLOWING_A_LIST);
-  const reportList = useCallback((follow: ListFollow): void => {
-    setList((current) =>
-      current.paused === follow.paused && current.resume === follow.resume ? current : follow,
-    );
-  }, []);
-  const { resume: resumeList } = list;
-  const jump = useCallback((): void => {
-    resumeStream();
-    resumeList();
-  }, [resumeStream, resumeList]);
-  return { paused: streamPaused || list.paused, jump, reportList };
-}
 
 /**
  * The identities of the rows a feed shows: its messages and its tool calls. A count could not tell

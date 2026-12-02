@@ -6,7 +6,9 @@ import {
   codingAppSessionAcknowledgement,
   contentFreeCodingAppSessionAnswerResponse,
   contentFreeCodingAppSessionChannelSnapshot,
+  contentFreeCodingAppSessionToolDetailResponse,
   validateCodingAppSessionAnswerResponse,
+  validateCodingAppSessionToolDetailResponse,
   validateCodingAppSessionChannelContent,
   validateCodingAppSessionChannelSnapshot,
 } from "./coding-app-session.js";
@@ -164,6 +166,73 @@ describe("coding app-session answer response contract", () => {
     ["a non-object", "page"],
   ] as const)("rejects %s", (_label, value) => {
     expect(validateCodingAppSessionAnswerResponse(value).ok).toBe(false);
+  });
+});
+
+// #4586: a call whose row the feed shed is read by id; the response fails closed like a page.
+describe("coding app-session tool detail response", () => {
+  const detail = {
+    schemaVersion: "1",
+    runId: "run-1",
+    callId: "call-1",
+    command: { text: "npm test", truncated: false },
+    output: { head: "PASS", tail: "", lineCount: 1, hiddenLineCount: 0, truncated: false },
+    errorText: { text: "exit 1", truncated: false },
+    taskPrompt: { text: "Review the parser", truncated: true },
+  };
+
+  it("serves one fail-closed detail-free shape and accepts a valid detail", () => {
+    expect(contentFreeCodingAppSessionToolDetailResponse()).toEqual({
+      schemaVersion: "1",
+      detail: null,
+    });
+    expect(
+      validateCodingAppSessionToolDetailResponse(contentFreeCodingAppSessionToolDetailResponse())
+        .ok,
+    ).toBe(true);
+    expect(validateCodingAppSessionToolDetailResponse({ schemaVersion: "1", detail }).ok).toBe(
+      true,
+    );
+    const { output: _o, errorText: _e, taskPrompt: _t, ...commandOnly } = detail;
+    expect(
+      validateCodingAppSessionToolDetailResponse({ schemaVersion: "1", detail: commandOnly }).ok,
+    ).toBe(true);
+  });
+
+  it.each([
+    ["a missing detail", { schemaVersion: "1" }],
+    ["a wrong version", { schemaVersion: "2", detail: null }],
+    ["an extra key", { schemaVersion: "1", detail: null, page: null }],
+    [
+      "a detail without texts",
+      { schemaVersion: "1", detail: { schemaVersion: "1", runId: "r", callId: "c" } },
+    ],
+    ["an unsafe call id", { schemaVersion: "1", detail: { ...detail, callId: "../call" } }],
+    [
+      "an empty command",
+      { schemaVersion: "1", detail: { ...detail, command: { text: "", truncated: false } } },
+    ],
+    [
+      "an overlong command",
+      {
+        schemaVersion: "1",
+        detail: { ...detail, command: { text: "c".repeat(1_001), truncated: true } },
+      },
+    ],
+    [
+      "an output that hides every line",
+      {
+        schemaVersion: "1",
+        detail: { ...detail, output: { ...detail.output, hiddenLineCount: 1 } },
+      },
+    ],
+    [
+      "an unknown text key",
+      { schemaVersion: "1", detail: { ...detail, agentName: { text: "x", truncated: false } } },
+    ],
+    ["a non-object", "detail"],
+  ] as const)("rejects %s", (_label, value) => {
+    expect(validateCodingAppSessionToolDetailResponse(value).ok).toBe(false);
   });
 });
 

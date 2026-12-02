@@ -27,6 +27,7 @@ import {
   runStartedAt,
   type CodingWorkbenchRunPhase,
 } from "./codingWorkbenchRunFacts";
+import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchRunStatus.module.css";
 import { useSecondClock } from "./useSecondClock";
 
@@ -187,6 +188,7 @@ function ReadinessDetails({
     <details className={styles.cmpRunStatusReadiness}>
       <summary onClick={(event) => reportCodingWorkbenchSummaryActivated("readiness", event)}>
         {t("codingWorkbench.runStatus.readiness")}
+        <DisclosureChevron />
       </summary>
       <p data-testid="coding-runtime-readiness">{facts}</p>
     </details>
@@ -231,6 +233,14 @@ function VerificationGapDetailNote({
   );
 }
 
+// #4586: the one working indicator of the Workbench. It turns from the moment the start request is
+// sent and while the run works, and stops for a decision, a pause or a settled run; the sentence
+// beside it says which.
+function workingState(state: CodingWorkbenchRuntimeState, starting: boolean): boolean {
+  const name = state.run.value?.state;
+  return starting || name === "starting" || name === "running" || name === "stopping";
+}
+
 export interface CodingWorkbenchRunStatusProps {
   readonly state: CodingWorkbenchRuntimeState;
   readonly researchGrant: CodingWorkbenchRuntimeResearchGrant | null;
@@ -241,6 +251,12 @@ export interface CodingWorkbenchRunStatusProps {
   readonly answeredWithoutTools?: boolean;
   /** A file change waits for the person's review while the run itself still reads running. */
   readonly awaitingApproval?: boolean;
+  /** A question of the model waits for the person's answer while the run itself still reads running. */
+  readonly questionPending?: boolean;
+  /** The start request is sent and no run snapshot has answered it yet. */
+  readonly starting?: boolean;
+  /** The way to an open decision, beside the sentence that names it. */
+  readonly action?: ReactNode;
 }
 
 /**
@@ -264,12 +280,23 @@ export function CodingWorkbenchRunStatus({
   failedCommandCount = 0,
   answeredWithoutTools = false,
   awaitingApproval = false,
+  questionPending = false,
+  starting = false,
+  action = null,
 }: CodingWorkbenchRunStatusProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const elapsed = useRunElapsed(state);
+  const awaits = { review: awaitingApproval, answer: questionPending };
+  // A new turn's start never shows the previous run's duration beside "Starting".
   return (
-    <div className={styles.cmpRunStatus} data-testid="coding-runtime-status">
+    <div
+      className={styles.cmpRunStatus}
+      data-testid="coding-runtime-status"
+      data-working={workingState(state, starting)}
+      data-attention={phase === "decision"}
+    >
       <p className={styles.cmpRunStatusLine}>
+        <span className={styles.cmpRunStatusIndicator} aria-hidden="true" />
         <span
           className={styles.cmpRunStatusSummary}
           role="status"
@@ -277,14 +304,15 @@ export function CodingWorkbenchRunStatus({
           aria-live="polite"
           aria-atomic="true"
         >
-          {runStatusAnnouncement(state, t, researchGrant, phase, awaitingApproval)}
+          {runStatusAnnouncement(state, t, researchGrant, phase, awaits)}
         </span>
-        <ElapsedTime elapsed={elapsed} t={t} />
+        <ElapsedTime elapsed={starting ? null : elapsed} t={t} />
         <ActiveAgent state={state} t={t} />
         <RunPhase phase={phase} state={state} t={t} />
         <FailedCommands count={failedCommandCount} t={t} />
         <NativeRetry state={state} t={t} />
       </p>
+      {action}
       {answeredWithoutTools ? (
         <p className={styles.cmpRunStatusNote} data-testid="coding-runtime-answered-without-tools">
           {t("codingWorkbench.runStatus.answeredWithoutTools")}

@@ -114,7 +114,7 @@ describe("Workspace drop-listener / registry perf (STEP 07 cluster B)", () => {
     const wins = [appWindow({ id: "agents-1", type: "agents" })];
     const ws = workspace(api, { wins });
     const wsRef = createRef<HTMLDivElement>();
-    const { rerender } = render(<Workspace ws={ws} wsRef={wsRef} openPalette={() => undefined} />);
+    const { rerender } = render(<Workspace ws={ws} wsRef={wsRef} onNewChat={() => undefined} />);
 
     const countAdds = (): number =>
       addSpy.mock.calls.filter(([type]) =>
@@ -134,14 +134,14 @@ describe("Workspace drop-listener / registry perf (STEP 07 cluster B)", () => {
       <Workspace
         ws={{ ...ws, view: { x: -40, y: -20, zoom: 1.2 } }}
         wsRef={wsRef}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     rerender(
       <Workspace
         ws={{ ...ws, view: { x: -80, y: -60, zoom: 1.5 } }}
         wsRef={wsRef}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
 
@@ -155,7 +155,7 @@ describe("Workspace drop-listener / registry perf (STEP 07 cluster B)", () => {
     const win = appWindow({ id: "agents-1", type: "agents" });
     const ws = workspace(api, { wins: [win] });
     const wsRef = createRef<HTMLDivElement>();
-    const { rerender } = render(<Workspace ws={ws} wsRef={wsRef} openPalette={() => undefined} />);
+    const { rerender } = render(<Workspace ws={ws} wsRef={wsRef} onNewChat={() => undefined} />);
     await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(1));
     syncSpy.mockClear();
 
@@ -164,7 +164,7 @@ describe("Workspace drop-listener / registry perf (STEP 07 cluster B)", () => {
       <Workspace
         ws={{ ...ws, wins: [{ ...win, x: 300 }] }}
         wsRef={wsRef}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     expect(syncSpy).not.toHaveBeenCalled();
@@ -174,7 +174,7 @@ describe("Workspace drop-listener / registry perf (STEP 07 cluster B)", () => {
       <Workspace
         ws={{ ...ws, wins: [win, appWindow({ id: "agents-2", type: "agents", x: 600 })] }}
         wsRef={wsRef}
-        openPalette={() => undefined}
+        onNewChat={() => undefined}
       />,
     );
     await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(1));
@@ -189,7 +189,7 @@ describe("Workspace drop-listener / registry perf (STEP 07 cluster B)", () => {
       const api: WorkspaceApi = { ...baseApi, add, update };
       const ws = workspace(api, { wins: [] });
       const wsRef = createRef<HTMLDivElement>();
-      render(<Workspace ws={ws} wsRef={wsRef} openPalette={() => undefined} />);
+      render(<Workspace ws={ws} wsRef={wsRef} onNewChat={() => undefined} />);
 
       window.dispatchEvent(
         new CustomEvent("keiko:local-knowledge-connector-drop", {

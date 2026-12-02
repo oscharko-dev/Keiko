@@ -4,6 +4,7 @@ import type { CodingAppSessionChannelSnapshot } from "@oscharko-dev/keiko-contra
 import {
   getCodingAppSessionAnswerPage,
   getCodingAppSessionChannelSnapshot,
+  getCodingAppSessionToolDetail,
   streamCodingAppSessionChannelSnapshots,
   STREAM_INACTIVITY_TIMEOUT_MS,
 } from "./coding-app-session-channel-api";
@@ -252,6 +253,33 @@ describe("coding app-session answer pages", () => {
       page: null,
     });
     await expect(getCodingAppSessionAnswerPage(request)).rejects.toThrow();
+  });
+
+  // #4586: a shed row's command and output are read by run and call id, validated like a page.
+  it("reads a shed call's validated detail and fails closed on one that breaks the contract", async () => {
+    const detail = {
+      schemaVersion: "1",
+      runId: "run-1",
+      callId: "call-1",
+      command: { text: "npm test", truncated: false },
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ schemaVersion: "1", detail }))
+      .mockResolvedValueOnce(
+        jsonResponse({ schemaVersion: "1", detail: { ...detail, command: undefined } }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const request = { runId: "run-1", callId: "call-1" };
+    await expect(getCodingAppSessionToolDetail(request)).resolves.toEqual({
+      schemaVersion: "1",
+      detail,
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/coding-workbench/app-session/channel/tool-detail?runId=run-1&callId=call-1",
+      expect.objectContaining({ cache: "no-store" }),
+    );
+    await expect(getCodingAppSessionToolDetail(request)).rejects.toThrow();
   });
 });
 

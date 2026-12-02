@@ -48,6 +48,7 @@ import {
 } from "./WindowsRegistry";
 import { WindowBodyBoundary } from "./WindowBodyBoundary";
 import { startingProjectRoot } from "./startingProjectRoot";
+import { useHeaderFocusContinuity } from "./useHeaderFocusContinuity";
 import type { AppWindow, ConnState, View } from "./types";
 import type { WorkspaceApi, WorkspaceLinkedGitChangeComparison } from "../hooks/useWorkspace.types";
 import selectionStyles from "../WorkspaceSelection.module.css";
@@ -77,6 +78,9 @@ const CONTENT_MIN_ZOOM = 0.5;
 const CONTENT_MAX_ZOOM = 2;
 const HEADER_CONTROL_GUTTER_PX = 210;
 const HEADER_ZOOM_MIN_WIDTH_PX = 340;
+// The tightest zoomed header keeps the reset and the Close button: 17px padding + 36 + 2 × 6 + 32 =
+// 97 layout px.
+const HEADER_ZOOM_RESET_MIN_LAYOUT_PX = 100;
 const AUTO_GROW_EPSILON_PX = 8;
 // .window uses border-box geometry; content zoom must fit its bordered inner frame.
 const WINDOW_FRAME_BORDER_PX = 2;
@@ -147,6 +151,24 @@ function TooSmall({ icon, title, body }: TooSmallProps): ReactNode {
 
 function clampContentZoom(z: number): number {
   return Math.max(CONTENT_MIN_ZOOM, Math.min(CONTENT_MAX_ZOOM, Math.round(z * 10) / 10));
+}
+
+// A changed zoom must never take away the controls that undo it (#4596): the window's own width
+// decides, not the zoomed layout width `ew`, a zoomed window keeps the group even when its zoomed
+// content falls back to a compact body, and a narrower zoomed window keeps it while its header still
+// fits the reset.
+function headerShowsZoom(
+  fullBody: boolean,
+  zoom: number,
+  windowWidth: number,
+  ew: number,
+): boolean {
+  if (zoom === 1)
+    return fullBody && windowWidth - WINDOW_FRAME_BORDER_PX >= HEADER_ZOOM_MIN_WIDTH_PX;
+  return (
+    windowWidth - WINDOW_FRAME_BORDER_PX >= HEADER_ZOOM_MIN_WIDTH_PX ||
+    ew >= HEADER_ZOOM_RESET_MIN_LAYOUT_PX
+  );
 }
 
 function contentMaxWidthForZoom(zoom: number): string | undefined {
@@ -1349,15 +1371,15 @@ function WindowFrameImpl({
   // which window is on top. Capture that frontmost window at interaction time and
   // prefer restoring focus to it — re-querying after the mutation can transiently
   // miss it while React re-commits data-top. Fall back to the post-mutation
-  // next-top / .ws-fab chain, and finally to any surviving window, so focus can
-  // never land on <body>.
+  // next-top window, then to the focusable workspace surface (the last window
+  // closed), and finally to any surviving window, so focus never lands on <body>.
   const restoreFocusAfterRemoval = useCallback((): void => {
     const priorTop = top ? null : document.querySelector<HTMLElement>('.window[data-top="true"]');
     requestAnimationFrame(() => {
       const target =
         (priorTop?.isConnected ? priorTop : null) ??
         document.querySelector<HTMLElement>('.window[data-top="true"]') ??
-        document.querySelector<HTMLElement>(".ws-fab") ??
+        document.querySelector<HTMLElement>("main.workspace") ??
         document.querySelector<HTMLElement>(".window[data-window-id]");
       target?.focus({ preventScroll: true });
     });
@@ -1405,7 +1427,8 @@ function WindowFrameImpl({
   const sub = bodyMode === "full" ? subText(win.type, win.cfg) : null;
   const windowTitle = localizedWindowTitle(t, win.type);
   const windowLabel = accessibleWindowLabel(windowTitle, sub, selected, t);
-  const showHeaderZoom = bodyMode === "full" && ew >= HEADER_ZOOM_MIN_WIDTH_PX;
+  const headerFocus = useHeaderFocusContinuity();
+  const showHeaderZoom = headerShowsZoom(bodyMode === "full", zoom, win.w, ew);
   // Issue #1580 — bound per-window layout/style recalc (item 8: `contain`) so a
   // scene-zoom relayout or an intra-window reflow does not cascade across all N
   // windows, and skip layout/paint for windows panned off the viewport (item 10:
@@ -1505,8 +1528,12 @@ function WindowFrameImpl({
           {/* Header is a drag surface; keyboard equivalent is ⌘+Arrows handled by useKeyboardCtrls. */}
           {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
           <header
+            ref={headerFocus.headerRef}
             className="win-head"
             data-window-header
+            onFocus={headerFocus.onHeaderFocus}
+            onBlur={headerFocus.onHeaderBlur}
+            data-zoomed={zoom === 1 ? undefined : "true"}
             onPointerDown={onHeaderPointerDown}
             onDoubleClick={(e) => {
               if (!layoutLocked && shouldMaximizeFromHeaderDoubleClick(e)) api.maximize(win.id);

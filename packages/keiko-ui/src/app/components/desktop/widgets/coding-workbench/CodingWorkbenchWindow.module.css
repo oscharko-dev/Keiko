@@ -21,6 +21,9 @@
   background: transparent;
   overflow: hidden;
   container-type: inline-size;
+  /* #4586: every scroller in the Workbench draws its thumb in the line tokens, in dark and light.
+     The property inherits, so no nested region falls back to a light platform thumb. */
+  scrollbar-color: var(--border-strong) transparent;
 }
 
 .statusBadge,
@@ -408,6 +411,8 @@
 }
 
 .session {
+  /* The reading column the stream and the composer dock share (#4586). */
+  --workbench-column: 64rem;
   display: grid;
   min-width: 0;
   min-height: 0;
@@ -424,14 +429,9 @@
   display: grid;
   min-width: 0;
   min-height: 0;
-  /* Keep a usable transcript line below its padding when readiness expands. */
-  grid-template-rows: minmax(0, auto) minmax(3rem, 1fr);
+  /* The stream alone: the run status line sits in the composer dock (#4586). */
+  grid-template-rows: minmax(3rem, 1fr);
   overflow: clip;
-}
-
-.cmpSessionContent > :first-child {
-  min-height: 0;
-  overflow-y: auto;
 }
 
 .sessionStream {
@@ -449,10 +449,12 @@
   scrollbar-gutter: stable both-edges;
 }
 
-/* The conversation is as wide as the Chat window's (owner, 2026-11-28): no fixed column, so a wide
-   window gives answer tables and code room. */
+/* #4586 (owner-approved design, 2026-11-30): one centred reading column for the stream, the status
+   line and the composer. It is wide enough for answer tables and code (the 2026-11-28 reason for
+   dropping the 760 px column) and keeps row facts and chevrons next to what they describe instead
+   of at the far edge of a wide window. `--workbench-column` is set on `.session`. */
 .sessionStream > * {
-  width: 100%;
+  width: min(100%, var(--workbench-column, 64rem));
   flex: 0 0 auto;
 }
 
@@ -624,8 +626,8 @@
   z-index: 2;
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
-  /* As wide as the session stream above it (Chat parity, owner 2026-11-28): no fixed column. */
-  width: calc(100% - 2 * var(--space-5));
+  /* The stream's reading column, inside the stream's gutter (#4586). */
+  width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 64rem));
   min-width: 0;
   min-height: 0;
   max-height: 100%;
@@ -1335,11 +1337,6 @@
   list-style: none;
 }
 
-.timeline:focus-visible {
-  outline: var(--focus-w) solid var(--focus-ring);
-  outline-offset: var(--space-1);
-}
-
 .timelineItem {
   min-width: 0;
   padding: 0;
@@ -1458,6 +1455,36 @@
   color: var(--text-secondary);
 }
 
+/* #4586: a closed reasoning block is one dimmed line: its label and a preview of the thought. */
+.cmpReasoningSummary {
+  min-width: 0;
+  min-height: 1.75rem;
+  color: var(--text-tertiary);
+}
+
+.cmpReasoningLabel {
+  flex: 0 0 auto;
+  font-weight: var(--weight-medium);
+}
+
+.cmpReasoningPreview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-style: italic;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmpReasoningPreview::before {
+  content: attr(data-preview);
+}
+
+details[open] > .cmpReasoningSummary > .cmpReasoningPreview {
+  display: none;
+}
+
 .cmpReasoningText {
   margin: var(--space-2) 0 0;
   font-size: var(--text-body-sm);
@@ -1476,7 +1503,9 @@
   align-items: center;
   gap: var(--space-2);
   min-height: 2rem;
-  padding-block: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  margin-inline: calc(-1 * var(--space-2));
+  border-radius: var(--radius-control);
   cursor: pointer;
   font-size: var(--text-body-sm);
   line-height: 1.5;
@@ -1488,29 +1517,45 @@
   display: none;
 }
 
-.cmpActivitySummary::after {
-  content: "";
-  flex: 0 0 0.35rem;
-  width: 0.35rem;
-  height: 0.35rem;
+/* #4586: a disclosure opens with the design system's chevron (Icons.chevron), never a drawn mark. */
+.cmpDisclosureChevron {
+  display: inline-flex;
+  flex: none;
+  vertical-align: -0.15em;
   margin-inline: var(--space-1);
-  border-right: 1px solid currentColor;
-  border-bottom: 1px solid currentColor;
-  transform: rotate(45deg) translateY(-2px);
+  color: var(--text-tertiary);
+  transition: transform var(--dur-fast) var(--ease-standard);
 }
 
-details[open] > .cmpActivitySummary::after {
-  transform: rotate(225deg) translate(-1px, -1px);
+details[open] > summary > .cmpDisclosureChevron,
+[aria-expanded="true"] > .cmpDisclosureChevron {
+  transform: rotate(180deg);
 }
 
-.cmpActivitySummary:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-  border-radius: var(--radius-control);
+/* A summary that carries the chevron drops the browser's own triangle. */
+summary:has(> .cmpDisclosureChevron) {
+  list-style: none;
+}
+
+summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmpDisclosureChevron {
+    transition: none;
+  }
 }
 
 .cmpActivitySummary:hover {
   color: var(--text-primary);
+  background: var(--button-ghost-surface-hover);
+}
+
+/* #4586: the ring stays inside its row, rounded, instead of drawing lines past the column. */
+.cmpActivitySummary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .toolCard .activityBadge {
@@ -1520,46 +1565,24 @@ details[open] > .cmpActivitySummary::after {
 }
 
 .toolIcon {
-  display: grid;
-  place-items: center;
-  width: 1rem;
-  height: 1rem;
-  flex: 0 0 1rem;
+  display: inline-flex;
+  flex: 0 0 auto;
   color: var(--text-tertiary);
 }
 
-.toolIcon::before {
-  content: "";
-  width: 0.55rem;
-  height: 0.55rem;
-  border: 1.5px solid currentColor;
-  border-radius: 50%;
-}
-
-.toolCard[data-tool-state="running"] .toolIcon::before {
-  border-top-color: transparent;
+.toolCard[data-tool-state="running"] .toolIcon {
   color: var(--text-accent);
-  animation: workbench-tool-spin 1s linear infinite;
+  animation: workbench-tool-pulse 1.6s var(--ease-standard) infinite;
 }
 
-.toolCard[data-tool-state="succeeded"] .toolIcon::before {
-  width: 0.45rem;
-  height: 0.65rem;
-  border: 0;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  border-radius: 0;
-  transform: rotate(45deg) translateY(-1px);
-}
-
-@keyframes workbench-tool-spin {
-  to {
-    transform: rotate(360deg);
+@keyframes workbench-tool-pulse {
+  50% {
+    opacity: 0.45;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .toolCard[data-tool-state="running"] .toolIcon::before {
+  .toolCard[data-tool-state="running"] .toolIcon {
     animation: none;
   }
 }
@@ -1625,18 +1648,6 @@ details[open] > .cmpActivitySummary::after {
 
 .toolCard[data-failure-origin="cancelled"] .toolIcon {
   color: var(--text-tertiary);
-}
-
-.cmpToolCommandLine {
-  display: block;
-  max-width: 100%;
-  margin-top: var(--space-1);
-  overflow: hidden;
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .cmpToolFailureLabels {
@@ -1731,9 +1742,10 @@ details[open] > .cmpActivitySummary::after {
 }
 
 .cmpToolText {
-  max-height: 20rem;
+  /* No height cap: the feed already bounds a tool's text, and a capped box was a second scroller
+     inside the stream (#4586). Long lines wrap. */
   margin: 0;
-  overflow: auto;
+  overflow-x: auto;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   padding: var(--space-2);
@@ -1751,6 +1763,244 @@ details[open] > .cmpActivitySummary::after {
   color: var(--text-tertiary);
   font-size: var(--text-caption);
   font-style: italic;
+}
+
+/* #4586: a shell call reads as its command line, verbatim, with the exit status, duration and line
+   count beside it, and opens to its output as one inset console panel. The card carries the state:
+   a failed command's border and exit code are marked, never colour alone. */
+.cmpCmdCard {
+  width: 100%;
+  min-width: 0;
+  margin-block: var(--space-1);
+  border: 1px solid var(--ai-tool-border, var(--border-subtle));
+  border-radius: var(--radius-control);
+  background: var(--ai-tool-surface, var(--surface-secondary));
+}
+
+.cmpCmdCard[data-tool-state="exited"],
+.cmpCmdCard[data-tool-state="failed"],
+.cmpCmdCard[data-failure-origin="command-failed"],
+.cmpCmdCard[data-failure-origin="keiko-refused"] {
+  border-color: color-mix(in oklch, var(--feedback-danger) 55%, var(--border-subtle));
+}
+
+.cmpCmdCard[data-failure-origin="timed-out"],
+.cmpCmdCard[data-failure-origin="tool-error"] {
+  border-color: color-mix(in oklch, var(--feedback-warning) 55%, var(--border-subtle));
+}
+
+.cmpCmdSummary {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: inherit;
+  cursor: pointer;
+  list-style: none;
+}
+
+.cmpCmdSummary::-webkit-details-marker {
+  display: none;
+}
+
+.cmpCmdSummary > .cmpDisclosureChevron {
+  margin-top: 0.15rem;
+}
+
+details[open] > .cmpCmdSummary {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+/* The focus ring sits inside the card, so it outlines the row it belongs to and nothing wider. */
+.cmpCmdSummary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.cmpCmdSummary:hover {
+  background: color-mix(in oklch, var(--surface-inset) 45%, transparent);
+}
+
+.cmpCmdLine {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-body-sm);
+  line-height: 1.55;
+}
+
+.cmpCmdPrompt {
+  flex: 0 0 auto;
+  color: var(--text-accent);
+  user-select: none;
+}
+
+.cmpCmdText {
+  min-width: 0;
+  padding: 0;
+  color: inherit;
+  background: none;
+  font-family: inherit;
+  font-size: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cmpCmdPending {
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+}
+
+.cmpCmdMeta {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  max-width: 45%;
+  padding-top: 0.15rem;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmpCmdMeta > * {
+  white-space: nowrap;
+}
+
+.cmpCmdMeta .cmpToolDuration,
+.cmpCmdMeta .cmpToolFailureLabels {
+  margin-inline-start: 0;
+}
+
+.cmpCmdMeta .activityBadge {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.cmpCmdExit {
+  border-radius: var(--radius-control);
+  padding: 0 var(--space-1);
+  font-family: var(--font-mono);
+}
+
+.cmpCmdExit[data-exit="non-zero"] {
+  color: var(--feedback-danger);
+  background: var(--feedback-danger-surface, transparent);
+  font-weight: var(--weight-medium);
+}
+
+.cmpCmdCard[data-tool-state="running"] .cmpCmdPrompt {
+  animation: workbench-command-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes workbench-command-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmpCmdCard[data-tool-state="running"] .cmpCmdPrompt {
+    animation: none;
+  }
+}
+
+.cmpCmdBody {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+.cmpCmdBody > .cmpToolOutcome,
+.cmpCmdBody > .cmpToolHint,
+.cmpCmdBody > .cmpToolFailure {
+  margin: 0;
+}
+
+.cmpCmdOutput {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-inset);
+}
+
+.cmpCmdOutputText {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cmpCmdHiddenLines {
+  margin: var(--space-1) 0;
+  border-block: 1px dashed var(--border-subtle);
+  padding-block: var(--space-1);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+
+.cmpCmdOutputFooter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0 0;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--space-1);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+
+.cmpCmdNoOutput {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-style: italic;
+}
+
+.cmpCmdError {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid color-mix(in oklch, var(--feedback-danger) 45%, var(--border-subtle));
+  border-radius: var(--radius-control);
+  padding: var(--space-2) var(--space-3);
+  background: var(--feedback-danger-surface, var(--surface-inset));
+}
+
+.cmpCmdErrorLabel {
+  display: block;
+  margin-bottom: var(--space-1);
+  color: var(--feedback-danger);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}
+
+.cmpCmdRetry {
+  border: 0;
+  padding: 0;
+  color: var(--text-accent);
+  background: none;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cmpCmdRetry:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
 }
 
 /* The facts an opened tool card states (bytes read, returned paths, the affected file, how long
@@ -2141,12 +2391,20 @@ details[open] > .cmpActivitySummary::after {
   margin-top: var(--space-1);
 }
 
+/* #4586: a cut text ends in a quiet, attached mark — a fact about that text, not an alarm. */
 .truncationMark {
   display: block;
   margin-top: var(--space-1);
-  color: var(--feedback-warning);
+  color: var(--text-tertiary);
   font-size: var(--text-caption);
-  font-weight: var(--weight-semibold);
+  font-style: italic;
+}
+
+.cmpMessageShed {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-style: italic;
 }
 
 @container (max-width: 720px) {
@@ -2335,12 +2593,6 @@ details[open] > .cmpActivitySummary::after {
   font-size: var(--text-caption);
   cursor: pointer;
 }
-.cmpRunDetails::after {
-  content: "⌄";
-}
-.cmpRunDetails[aria-expanded="true"]::after {
-  content: "⌃";
-}
 .cmpRunDetails:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -2351,12 +2603,6 @@ details[open] > .cmpActivitySummary::after {
   border-inline-start: 1px solid var(--border-subtle);
   list-style: none;
 }
-.timeline[data-virtual="true"] {
-  max-height: 60vh;
-  overflow-y: auto;
-  /* Chain to the session stream at the list's edges so the wheel never dead-ends inside it. */
-  overscroll-behavior: auto;
-}
 
 .cmpConversation {
   min-width: 0;
@@ -2364,6 +2610,29 @@ details[open] > .cmpActivitySummary::after {
 
 .cmpChangesDisclosure {
   min-width: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* #4586: one change card. It disappears while neither part has anything to say. */
+.cmpChangeCard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--ai-tool-border);
+  border-radius: var(--radius-control);
+  padding: var(--space-1) var(--space-3);
+  background: var(--ai-tool-surface);
+}
+
+.cmpChangeCard:empty {
+  display: none;
+}
+
+.cmpChangeCard > .cmpChangesDisclosure {
+  border-top: 0;
+}
+
+.cmpChangeCard > * + .cmpChangesDisclosure {
   border-top: 1px solid var(--border-subtle);
 }
 

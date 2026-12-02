@@ -574,6 +574,32 @@ describe("runStatusAnnouncement run phase", () => {
     );
   });
 
+  // Audit of #4586: the bar that said "Your answer is needed" in its own live region is gone; a run
+  // that waits for an answer still reads `running` on the server, so the sentence has to say it.
+  it("names a question that waits for the person's answer, and a review before it", () => {
+    const en: CodingWorkbenchTranslate = (key, values) =>
+      translateCodingWorkbench("en", key, values);
+    expect(
+      runStatusAnnouncement(running, en, null, "decision", { review: false, answer: true }),
+    ).toBe("Your answer is needed");
+    expect(
+      runStatusAnnouncement(running, en, null, "decision", { review: true, answer: true }),
+    ).toBe("Approval required");
+    const idle: CodingWorkbenchRuntimeState = {
+      ...running,
+      run: ready({
+        schemaVersion: "1",
+        state: "succeeded",
+        revision: 5,
+        updatedAt: AT,
+        runId: "run-1",
+      }),
+    };
+    expect(runStatusAnnouncement(idle, en, null, null, { review: false, answer: true })).toBe(
+      runStatusAnnouncement(idle, en),
+    );
+  });
+
   it("reads as one sentence in the operator's language", () => {
     const en: CodingWorkbenchTranslate = (key, values) =>
       translateCodingWorkbench("en", key, values);

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import type { ReactElement } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   AvailableCodingSafeActivityFeed,
   CodingSafeActivityTool,
@@ -418,7 +418,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(shell?.open).toBe(true);
     expect(shell?.dataset.failureOrigin).toBe("command-failed");
     expect(shell).toHaveTextContent("Command failed");
-    expect(shell).toHaveTextContent("The command did not finish successfully (exit code 1).");
+    expect(shell).toHaveTextContent("exit 1");
     expect(shell).not.toHaveTextContent("Failed");
     expect(shell).not.toHaveTextContent("reported an error");
   });
@@ -1239,24 +1239,31 @@ describe("CodingWorkbenchTimeline", () => {
     // start at items.length - VISIBLE_ROWS = 404 and produces 404 * 64 = 25 856 — which is
     // strictly less than any assertion above 40 000.
     const events = Array.from({ length: 500 }, (_, index) => event(index + 1));
+    const geometry = installStreamGeometry();
+    onTestFinished(() => {
+      geometry.restore();
+    });
     const view = render(
-      <Timeline events={events} activity={activityLike(bareFeed())} questions={IDLE_QUESTIONS} />,
+      <InStream>
+        <Timeline events={events} activity={activityLike(bareFeed())} questions={IDLE_QUESTIONS} />
+      </InStream>,
     );
     fireEvent.click(screen.getByText("Run details"));
+    // The first frame reads the stream at the list's top: the oldest rows render and measure.
+    geometry.flush();
     paintRowHeights(view.container, () => 240);
     view.rerender(
-      <Timeline events={events} activity={activityLike(bareFeed())} questions={IDLE_QUESTIONS} />,
+      <InStream>
+        <Timeline events={events} activity={activityLike(bareFeed())} questions={IDLE_QUESTIONS} />
+      </InStream>,
     );
-    const list = view.container.querySelector<HTMLElement>(`.${styles.timeline}`);
-    if (list === null) throw new Error("timeline list not found");
-    // Writable: the list follows its newest rows and may assign its own scrollTop.
-    Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: 50_000 });
-    act(() => {
-      list.dispatchEvent(new UIEvent("scroll", { bubbles: true }));
-    });
+    // The stream that scrolls the list moved 50 000 px into it.
+    geometry.scrollTo(50_000);
     paintRowHeights(view.container, () => 240);
     view.rerender(
-      <Timeline events={events} activity={activityLike(bareFeed())} questions={IDLE_QUESTIONS} />,
+      <InStream>
+        <Timeline events={events} activity={activityLike(bareFeed())} questions={IDLE_QUESTIONS} />
+      </InStream>,
     );
 
     const [headSpacer] = spacers(view.container);
@@ -1883,6 +1890,52 @@ describe("CodingWorkbenchTimeline model reasoning", () => {
     expect(reasoningBlock(container).querySelector("summary")?.textContent).toBe("Thought");
   });
 
+  it("previews one line of the reasoning on its closed summary, newest while it thinks (#4586)", () => {
+    const multi = { text: "First idea.\n\n  Second idea.  ", truncated: false };
+    const { container, rerender } = render(
+      <Timeline
+        active
+        generating
+        events={[]}
+        activity={activityLike(feedWithReasoning(multi, ""))}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    const preview = (): Element | null =>
+      reasoningBlock(container).querySelector(`.${styles.cmpReasoningPreview}`);
+    expect(preview()).toHaveAttribute("data-preview", "Second idea.");
+    expect(preview()).toHaveAttribute("aria-hidden", "true");
+    // The preview is drawn from its attribute: the block's text holds the model's text once.
+    expect(preview()?.textContent).toBe("");
+    rerender(
+      <Timeline
+        active
+        generating
+        events={[]}
+        activity={activityLike(feedWithReasoning(multi, "Fixing"))}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    expect(preview()).toHaveAttribute("data-preview", "First idea.");
+    const long = { text: "x".repeat(400), truncated: false };
+    rerender(
+      <Timeline
+        events={[]}
+        activity={activityLike(feedWithReasoning(long, "Done"))}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    expect(preview()?.getAttribute("data-preview")).toHaveLength(160);
+    rerender(
+      <Timeline
+        events={[]}
+        activity={activityLike(feedWithReasoning({ text: " \n ", truncated: false }, "Done"))}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    expect(preview()).toBeNull();
+  });
+
   it("is collapsed by default, also while its turn streams, and never opens by itself", () => {
     const { container, rerender } = render(
       <Timeline
@@ -2018,7 +2071,7 @@ describe("CodingWorkbenchTimeline model reasoning", () => {
         questions={IDLE_QUESTIONS}
       />,
     );
-    expect(reasoningBlock(container)).toHaveTextContent("Output truncated");
+    expect(reasoningBlock(container)).toHaveTextContent("Text shortened");
   });
 
   it("reports each summary activation, which is always the reader's, and nothing else", () => {
@@ -2620,9 +2673,11 @@ describe("CodingWorkbenchTimeline native tool labels", () => {
   }
 
   function titles(container: HTMLElement): readonly string[] {
-    return [...container.querySelectorAll('[data-timeline-kind="tool"] summary p')].map(
-      (node) => node.textContent ?? "",
-    );
+    return [
+      ...container.querySelectorAll(
+        '[data-timeline-kind="tool"] summary p, [data-timeline-kind="tool"] summary [data-tool-title]',
+      ),
+    ].map((node) => node.textContent ?? "");
   }
 
   const NATIVE_TOOLS = [
@@ -2955,161 +3010,257 @@ function feedWithMessages(count: number): AvailableCodingSafeActivityFeed {
   };
 }
 
-const PENDING_QUESTIONS: UseCodingWorkbenchQuestionsResult = {
-  ...IDLE_QUESTIONS,
-  status: "ready",
-  questions: [
-    {
-      id: "que_1",
-      questions: [
-        { header: "Pick", question: "Continue?", options: [{ label: "Yes", description: "Go" }] },
-      ],
-    },
-  ] as unknown as UseCodingWorkbenchQuestionsResult["questions"],
-};
-
-// jsdom has no layout, so the list's scroll geometry is supplied: a tall scroll height and a
-// scrollTop that records every assignment the component makes.
-function installListGeometry(): {
-  readonly assigned: number[];
-  readonly set: (value: number) => void;
+// jsdom has no layout. The list sits in the session stream (`role="log"`), which alone scrolls; the
+// list's top edge lies `offset` pixels above the stream's visible top once the stream scrolled.
+// Animation frames are queued and flushed in the act() of each stream scroll.
+function installStreamGeometry(): {
+  readonly scrollTo: (offset: number) => void;
+  readonly flush: () => void;
   readonly restore: () => void;
 } {
-  const assigned: number[] = [];
-  const offsets = new WeakMap<object, number>();
-  const heightDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
-  const topDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
-  Object.defineProperty(Element.prototype, "scrollHeight", {
-    configurable: true,
-    get: () => 100_000,
+  let offset = 0;
+  const frames: FrameRequestCallback[] = [];
+  const flush = (): void => {
+    act(() => {
+      for (const frame of frames.splice(0)) frame(0);
+    });
+  };
+  const rect = (top: number): DOMRect => new DOMRect(0, top, 800, 0);
+  const rectSpy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: Element,
+  ): DOMRect {
+    return this.matches("[data-timeline-rows]") ? rect(-offset) : rect(0);
   });
-  Object.defineProperty(Element.prototype, "scrollTop", {
-    configurable: true,
-    get(this: Element) {
-      return offsets.get(this) ?? 0;
-    },
-    set(this: Element, value: number) {
-      assigned.push(value);
-      offsets.set(this, value);
-    },
-  });
+  const frameSpy = vi
+    .spyOn(window, "requestAnimationFrame")
+    .mockImplementation((callback) => frames.push(callback));
   return {
-    assigned,
-    set: (value): void => {
-      for (const list of document.querySelectorAll("ol[data-virtual]")) offsets.set(list, value);
+    flush,
+    scrollTo: (next): void => {
+      offset = next;
+      const stream = document.querySelector('[role="log"]');
+      if (stream === null) throw new TypeError("expected the session stream");
+      fireEvent.scroll(stream);
+      flush();
     },
     restore: (): void => {
-      if (heightDescriptor)
-        Object.defineProperty(Element.prototype, "scrollHeight", heightDescriptor);
-      if (topDescriptor) Object.defineProperty(Element.prototype, "scrollTop", topDescriptor);
+      rectSpy.mockRestore();
+      frameSpy.mockRestore();
     },
   };
+}
+
+function InStream({ children }: { readonly children: ReactElement }): ReactElement {
+  return <div role="log">{children}</div>;
+}
+
+// A windowed list of 300 messages scrolled to 5,000 px, with the list's row gap and each row's laid
+// out height, if any: where its window starts and ends and how tall its two spacers are.
+function windowedAt(layout: {
+  readonly gap?: string | undefined;
+  readonly rowHeight?: number | undefined;
+}): {
+  readonly start: number;
+  readonly end: number;
+  readonly head: number;
+  readonly tail: number;
+} {
+  const geometry = installStreamGeometry();
+  onTestFinished(() => {
+    geometry.restore();
+  });
+  const timeline = (): ReactElement => (
+    <InStream>
+      <Timeline
+        active
+        events={[]}
+        activity={activityLike(feedWithMessages(300))}
+        questions={IDLE_QUESTIONS}
+      />
+    </InStream>
+  );
+  const view = render(timeline());
+  const list = view.container.querySelector<HTMLOListElement>("ol[data-virtual='true']");
+  if (list === null) throw new TypeError("expected the windowed list");
+  if (layout.gap !== undefined) list.style.rowGap = layout.gap;
+  geometry.flush();
+  const { rowHeight } = layout;
+  // Laid out heights reach every row: each window the scroll passes paints the rows it shows.
+  if (rowHeight !== undefined) {
+    for (const offset of [0, 9_000, 18_000, 1_000_000]) {
+      geometry.scrollTo(offset);
+      paintRowHeights(view.container, () => rowHeight);
+      view.rerender(timeline());
+    }
+  }
+  geometry.scrollTo(5_000);
+  const rows = [...list.querySelectorAll("li:not([aria-hidden])")];
+  const position = (row: Element | undefined): number => Number(row?.getAttribute("aria-posinset"));
+  const [head = 0, tail = 0] = spacers(view.container);
+  return { start: position(rows[0]) - 1, end: position(rows.at(-1)), head, tail };
 }
 
 describe("CodingWorkbenchTimeline long runs", () => {
   afterEach(() => cleanup());
 
-  it("keeps the virtualized list at its newest rows instead of stranding it at the oldest", () => {
-    const geometry = installListGeometry();
+  it("opens a long list at its newest rows, where a following stream opens", () => {
+    render(
+      <Timeline
+        active
+        events={[]}
+        activity={activityLike(feedWithMessages(150))}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    expect(screen.getByText("Answer 150")).toBeInTheDocument();
+    expect(screen.queryByText("Answer 1")).not.toBeInTheDocument();
+  });
+
+  // #4586: a nested scroller had its own thumb, its own follow and its own way back. The list now
+  // windows its rows against the one stream that scrolls.
+  it("has no scroller of its own and windows its rows against the stream's scroll", () => {
+    const geometry = installStreamGeometry();
     try {
       const { container } = render(
-        <Timeline
-          active
-          events={[]}
-          activity={activityLike(feedWithMessages(150))}
-          questions={IDLE_QUESTIONS}
-        />,
+        <InStream>
+          <Timeline
+            active
+            events={[]}
+            activity={activityLike(feedWithMessages(150))}
+            questions={IDLE_QUESTIONS}
+          />
+        </InStream>,
       );
       const list = container.querySelector<HTMLOListElement>("ol[data-virtual='true']");
-      if (list === null) throw new TypeError("expected the virtualized list");
-      act(() => {
-        fireEvent.scroll(list);
-      });
+      if (list === null) throw new TypeError("expected the windowed list");
+      expect(list).not.toHaveAttribute("tabindex");
+      expect(list).not.toHaveAttribute("aria-describedby");
+      // Until the first frame reads the stream, the list shows its newest rows.
+      expect(screen.getByText("Answer 150")).toBeInTheDocument();
+      // Mounted while the stream's top still sits at the list's top: the oldest rows.
+      geometry.flush();
+      expect(screen.getByText("Answer 1")).toBeInTheDocument();
 
+      geometry.scrollTo(1_000_000);
       expect(screen.getByText("Answer 150")).toBeInTheDocument();
       expect(screen.queryByText("Answer 1")).not.toBeInTheDocument();
+
+      geometry.scrollTo(0);
+      expect(screen.getByText("Answer 1")).toBeInTheDocument();
+      expect(screen.queryByText("Answer 150")).not.toBeInTheDocument();
     } finally {
       geometry.restore();
     }
   });
 
-  it("does not yank a reader who scrolled up, but follows again once they return to the end", () => {
-    const geometry = installListGeometry();
-    try {
-      const view = render(
-        <Timeline
-          active
-          events={[]}
-          activity={activityLike(feedWithMessages(150))}
-          questions={IDLE_QUESTIONS}
-        />,
-      );
-      const list = view.container.querySelector<HTMLOListElement>("ol[data-virtual='true']");
-      if (list === null) throw new TypeError("expected the virtualized list");
-      geometry.set(0);
-      act(() => {
-        fireEvent.scroll(list);
-      });
-      const before = geometry.assigned.length;
-
-      view.rerender(
-        <Timeline
-          active
-          events={[]}
-          activity={activityLike(feedWithMessages(151))}
-          questions={IDLE_QUESTIONS}
-        />,
-      );
-      expect(geometry.assigned).toHaveLength(before);
-
-      geometry.set(99_950);
-      act(() => {
-        fireEvent.scroll(list);
-      });
-      view.rerender(
-        <Timeline
-          active
-          events={[]}
-          activity={activityLike(feedWithMessages(152))}
-          questions={IDLE_QUESTIONS}
-        />,
-      );
-      expect(geometry.assigned.length).toBeGreaterThan(before);
-    } finally {
-      geometry.restore();
-    }
+  // A finished run kept twitching at a customer: the list measured its rows without the gap between
+  // them, so every window shift moved the rows on screen by the gaps it hid or showed. The browser's
+  // scroll anchoring answered with a scroll, the scroll shifted the window back, and so on each frame.
+  it("lays every windowed row out where it sits in the whole list, the gap included", () => {
+    const { start, end, head, tail } = windowedAt({ gap: "2px", rowHeight: 100 });
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeLessThan(300);
+    // Each spacer and the gap after it stand for exactly the rows they hide, gaps included.
+    expect(head + 2).toBe(start * 102);
+    expect(tail + 2).toBe((300 - end) * 102);
   });
 
-  it("brings a newly raised question into view even when the reader had scrolled up", () => {
-    const geometry = installListGeometry();
+  it("lays the rows of a list without a gap out on their measured heights alone", () => {
+    const { start, end, head, tail } = windowedAt({ gap: undefined, rowHeight: 100 });
+    expect(start).toBeGreaterThan(0);
+    expect(head).toBe(start * 100);
+    expect(tail).toBe((300 - end) * 100);
+  });
+
+  // Rows not laid out yet stand in with the estimate for their kind; each gets the gap after it too,
+  // or the first scroll over them would shift the rows on screen by every gap they hide.
+  it("counts the gap after every row it has not measured yet", () => {
+    const plain = windowedAt({ gap: undefined, rowHeight: undefined });
+    cleanup();
+    const spaced = windowedAt({ gap: "2px", rowHeight: undefined });
+    expect(plain.start).toBeGreaterThan(0);
+    expect(spaced.start).toBeGreaterThan(0);
+    const estimate = plain.head / plain.start;
+    expect(spaced.head + 2).toBe(spaced.start * (estimate + 2));
+  });
+
+  // A window opening at a slight scale shows its rows scaled: a rect read then is smaller than the
+  // row's layout. The observer reports the layout box, and that height is the one the list keeps.
+  it("keeps the layout height the row observer reports, not a scaled rect", () => {
+    const observers: { readonly callback: ResizeObserverCallback; readonly node: Element }[] = [];
+    class LayoutBoxObserver {
+      public constructor(private readonly callback: ResizeObserverCallback) {}
+      public observe(node: Element): void {
+        observers.push({ callback: this.callback, node });
+      }
+      public disconnect(): void {
+        return undefined;
+      }
+    }
+    vi.stubGlobal("ResizeObserver", LayoutBoxObserver);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const geometry = installStreamGeometry();
+    onTestFinished(() => {
+      geometry.restore();
+    });
+    const view = render(
+      <InStream>
+        <Timeline
+          active
+          events={[]}
+          activity={activityLike(feedWithMessages(300))}
+          questions={IDLE_QUESTIONS}
+        />
+      </InStream>,
+    );
+    geometry.flush();
+    const entry = {
+      borderBoxSize: [{ blockSize: 100, inlineSize: 800 }],
+    } as unknown as ResizeObserverEntry;
+    act(() => {
+      for (const { callback, node } of observers) {
+        if (node.isConnected) callback([entry], {} as ResizeObserver);
+      }
+    });
+    geometry.scrollTo(5_000);
+    const first = view.container.querySelector("ol[data-virtual='true'] > li:not([aria-hidden])");
+    const start = Number(first?.getAttribute("aria-posinset")) - 1;
+    const [head] = spacers(view.container);
+    expect(start).toBeGreaterThan(0);
+    expect(head).toBe(start * 100);
+  });
+
+  it("stops reading the stream once the list is short again or gone", () => {
+    const geometry = installStreamGeometry();
     try {
       const view = render(
-        <Timeline
-          active
-          events={[]}
-          activity={activityLike(feedWithMessages(150))}
-          questions={IDLE_QUESTIONS}
-        />,
+        <InStream>
+          <Timeline
+            active
+            events={[]}
+            activity={activityLike(feedWithMessages(150))}
+            questions={IDLE_QUESTIONS}
+          />
+        </InStream>,
       );
-      const list = view.container.querySelector<HTMLOListElement>("ol[data-virtual='true']");
-      if (list === null) throw new TypeError("expected the virtualized list");
-      geometry.set(0);
-      act(() => {
-        fireEvent.scroll(list);
-      });
-      const before = geometry.assigned.length;
-
+      const stream = view.container.querySelector('[role="log"]');
+      if (stream === null) throw new TypeError("expected the session stream");
+      const removed = vi.spyOn(stream, "removeEventListener");
       view.rerender(
-        <Timeline
-          active
-          events={[]}
-          activity={activityLike(feedWithMessages(150))}
-          questions={PENDING_QUESTIONS}
-        />,
+        <InStream>
+          <Timeline
+            active
+            events={[]}
+            activity={activityLike(feedWithMessages(3))}
+            questions={IDLE_QUESTIONS}
+          />
+        </InStream>,
       );
-
-      expect(geometry.assigned.length).toBeGreaterThan(before);
-      expect(geometry.assigned.at(-1)).toBe(100_000);
+      expect(removed).toHaveBeenCalledWith("scroll", expect.any(Function));
+      expect(view.container.querySelector("ol[data-virtual='true']")).toBeNull();
+      expect(screen.getByText("Answer 3")).toBeInTheDocument();
     } finally {
       geometry.restore();
     }

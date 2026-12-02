@@ -1,6 +1,7 @@
 import type { GatewayConfig } from "@oscharko-dev/keiko-model-gateway";
 import type { CodingAppSessionContentSource } from "./coding-app-session/sessionChannel.js";
 import { validateCodingSafeActivityFeed } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import type { CodingSafeActivityToolDetail } from "@oscharko-dev/keiko-contracts";
 import { redactToolTexts } from "./coding-runtime/codingSafeActivityToolDetail.js";
 import type {
   CodingSafeActivityContent,
@@ -59,7 +60,29 @@ export function codingSafeActivityContentSource(
           }),
         answerPageFor: ({ runId, ...request }) =>
           request.part === "reasoning" && !visible() ? null : projection.answerPage(runId, request),
+        toolDetailFor: ({ runId, callId }) =>
+          presentToolDetail(projection.toolDetail(runId, callId), secrets()),
       };
+}
+
+/** A held call's texts with the deployment's own secret values removed, as its row would show them. */
+export function presentToolDetail(
+  detail: CodingSafeActivityToolDetail | null,
+  secrets: readonly string[],
+): CodingSafeActivityToolDetail | null {
+  if (detail === null || secrets.length === 0) return detail;
+  const { schemaVersion, runId, callId, ...texts } = detail;
+  const { command, input, output, errorText, taskPrompt } = redactToolTexts(texts, secrets);
+  return {
+    schemaVersion,
+    runId,
+    callId,
+    ...(command === undefined ? {} : { command }),
+    ...(input === undefined ? {} : { input }),
+    ...(output === undefined ? {} : { output }),
+    ...(errorText === undefined ? {} : { errorText }),
+    ...(taskPrompt === undefined ? {} : { taskPrompt }),
+  };
 }
 
 /**
@@ -114,6 +137,7 @@ function withoutChangedTexts(original: AvailableFeed, redacted: AvailableFeed): 
     if (JSON.stringify(redactedById.get(tool.callId)) === JSON.stringify(presentation)) return tool;
     const {
       command: _command,
+      input: _input,
       output: _output,
       errorText: _errorText,
       taskPrompt: _taskPrompt,

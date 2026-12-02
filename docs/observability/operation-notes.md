@@ -757,6 +757,27 @@ of the run's retention bound, so a long chain of thought never pushes an answer 
 update's append-only `textDeltas` (at most 32 Ki characters each; a larger growth is read as pages)
 are never logged: they carry model text.
 
+Every tool call carries what the model sent and what came back (#4586): a shell's command line, any
+other tool's arguments as indented JSON (`input`, up to 4,000 characters), its result as first and
+last lines (a file change's diff, any other call's returned content) and its error message. These
+texts pass the credential floor, which masks recognised credential forms (such as private-key blocks,
+bearer tokens and provider key formats) and the deployment's own secret values; an arbitrary value under a JSON key such as `"password"` is not a recognised form and is
+shown as the model wrote it, as it is in a shell command. A
+settled call's command, arguments, output, error message and subagent prompt are kept the same way when the
+bounded feed sheds them from the row (`detailOmitted`, #4586): the projection holds the shed texts
+per call under a bound of 8 Mi characters per run, oldest call first, and releases them when the row
+leaves the feed. The Workbench reads them back per call through the authenticated app-session
+channel, at most four reads at a time, and shows every command verbatim with its output.
+`coding-app-session.tool-detail.read` writes one line per read under the run's id:
+`outcome=served` with whether the detail carried a command, output, error text, task prompt or
+arguments (`hasCommand`, `hasOutput`, `hasErrorText`, `hasTaskPrompt`, `hasInput`), its size as `detailChars` and the call
+only as `callIdSha256`. A refused read (`outcome=unavailable`: no such run, call or session, a call
+whose detail is no longer held, or an id that is not a safe identifier) is written at its 1st, 2nd,
+4th, 8th … occurrence with that running `occurrenceCount`. The texts are secret-redacted before they
+are served and never logged. The browser reports a failed read under the run's correlation
+(`errorKind=unavailable`) and offers a retry on the row; a call the server no longer holds reads
+"details no longer available".
+
 A tool update the projection refuses (`event=dropped reason=projection-rejected
 rejection=tool-transition-refused`) names the transition it refused: `refusedFromState` (the call's
 state in the feed, `absent` when the call is not listed), `refusedToState` (the state the update
@@ -1550,6 +1571,25 @@ text, query output, path, URL or process output is copied into the Activity Log.
 keeps the original reason and policy state in the registered failure line with `launcherBox: failed`.
 The note and registered line precede the optional console policy hint, so a failed console write
 cannot discard the native feedback or canonical failure evidence.
+
+## Native file dialog
+
+`native-file-dialog.selection.projected` closes every dialog result the adapter validated:
+`dialogResult` is `picked`, `cancelled` or `malformed` (a validated path count that does not fit the
+mode, refused with 422), and `outcome`, `selectionCount` and `rejectedSelectionCount` count the accepted
+and refused selections. The line is written before an all-refused or malformed 422 as well. Helper output the adapter
+rejects (not JSON, a non-string path, more than `NATIVE_FILE_DIALOG_MAX_SELECTIONS` paths, a cancellation that names paths) never
+reaches the projection and is answered with 502 `NATIVE_DIALOG_FAILED`.
+`helperActiveAtClose` is a post-close sample of whether the dialog helper was the active
+application when the dialog returned. It is a post-close observation only: `inactive` means the
+helper was not active when the sample ran, `active` that it was, and neither says how the helper or
+the panel behaved while the dialog was open; `unknown` means no sample (Windows, or a failed
+sample). `helperActivationRequest` says which AppKit activation the macOS helper could request before it
+opened the dialog — a request, not a confirmed activation: `requested`, `policy-refused` (the
+accessory policy was refused, activation still requested) or `failed` (the AppKit calls threw).
+`helperLegacyActivation` says whether the legacy `app.activate()` the helper calls after it
+returned or failed. `unknown` means no report (Windows). A complaint that the picker "selects nothing" is read from
+this line first (#4596).
 
 ## Browser approval
 

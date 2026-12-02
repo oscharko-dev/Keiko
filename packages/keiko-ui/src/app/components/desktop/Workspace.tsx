@@ -12,7 +12,6 @@ import type {
 } from "react";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
-import { Icons } from "./Icons";
 import {
   acquireGrabbingBodyStyle,
   hasActiveTextSelection,
@@ -29,7 +28,6 @@ import { createWindowChunkFallback } from "./widgets/WindowChunkFallback";
 import { KNOWLEDGE_CONNECTOR_NODE_SIZE, localizedWindowTitle } from "./windows/WindowsRegistry";
 import { canConnect, relLabel } from "./windows/connectionUtils";
 import type { AppWindow, ConnState, ConnectingState, Connection, SnapPrev } from "./windows/types";
-import { MAX_ZOOM, MIN_ZOOM } from "./hooks/useWorkspace";
 import { useLinkRevision } from "./hooks/useLinkRevision";
 import { useDisplayFittedWindows } from "./hooks/workspaceWindowSizing";
 import type {
@@ -72,18 +70,12 @@ import selectionStyles from "./WorkspaceSelection.module.css";
 import controlStyles from "./WorkspaceControls.module.css";
 import clipboardStatusStyles from "./WorkspaceClipboardStatus.module.css";
 
-// PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const WORKSPACE_DRAG_TYPES: ReadonlySet<string> = new Set([
   LOCAL_KNOWLEDGE_CONNECTOR_DRAG_TYPE,
   FIGMA_VIEW_DRAG_TYPE,
   FIGMA_JSON_DRAG_TYPE,
   FIGMA_IMAGE_DRAG_TYPE,
 ]);
-
-const ZoomOutIcon = Icons.zoomOut;
-const ExpandIcon = Icons.expand;
-const ZoomInIcon = Icons.zoomIn;
-const AddIcon = Icons.add;
 
 // Window chrome is only needed when a window exists; keep the empty canvas interactive first.
 const WindowFrame = dynamic(
@@ -116,8 +108,7 @@ const EmptyWorkspaceBlob = dynamic(
 interface WorkspaceProps {
   readonly ws: UseWorkspaceResult;
   readonly wsRef: RefObject<HTMLDivElement | null>;
-  readonly openPalette: () => void;
-  readonly palette?: ReactNode;
+  readonly onNewChat: () => void;
   readonly children?: ReactNode;
 }
 
@@ -193,15 +184,6 @@ function isFigmaImageDropDetail(detail: unknown): detail is FigmaImageDropDetail
     typeof payload["imageSrc"] === "string" &&
     isSafeFigmaImageSrc(payload["imageSrc"], payload["snapshotRunId"])
   );
-}
-
-// Step the view zoom by ±0.2, snapping onto 100% when a step would jump across
-// it — after hitting the 30% floor the ±0.2 ladder is offset (30→50→70→90→110)
-// and 100% would otherwise only be reachable via reset (audit C361).
-function stepViewZoom(current: number, delta: number): number {
-  const next = current + delta;
-  if ((current < 1 && next > 1) || (current > 1 && next < 1)) return 1;
-  return next;
 }
 
 function topWindow(wins: readonly AppWindow[] | null): AppWindow | null {
@@ -846,14 +828,14 @@ function WorkspaceConnectHint({ connecting, t }: WorkspaceConnectHintProps): Rea
 
 interface WorkspaceEmptyStateProps {
   readonly empty: boolean;
-  readonly onNewWindow: () => void;
+  readonly onNewChat: () => void;
 }
 
-function WorkspaceEmptyState({ empty, onNewWindow }: WorkspaceEmptyStateProps): ReactNode {
+function WorkspaceEmptyState({ empty, onNewChat }: WorkspaceEmptyStateProps): ReactNode {
   if (!empty) return null;
   return (
     <div className="ws-empty">
-      <EmptyWorkspaceBlob onNewWindow={onNewWindow} />
+      <EmptyWorkspaceBlob onNewChat={onNewChat} />
     </div>
   );
 }
@@ -947,13 +929,7 @@ function WorkspaceScene({
   );
 }
 
-export function Workspace({
-  ws,
-  wsRef,
-  openPalette,
-  palette,
-  children,
-}: WorkspaceProps): ReactNode {
+export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): ReactNode {
   const t = useTranslate();
   const { wins, view, snapPrev, conns, connecting, selection, api, layoutLocked } = ws;
   // GEN-PERF-WORKSPACE-003 — the four drop-handler add*Node callbacks read the live
@@ -1545,7 +1521,7 @@ export function Workspace({
         </p>
         <WorkspaceClipboardStatusView status={clipboardStatus} />
         <WorkspaceConnectHint connecting={connecting} t={t} />
-        <WorkspaceEmptyState empty={empty} onNewWindow={openPalette} />
+        <WorkspaceEmptyState empty={empty} onNewChat={onNewChat} />
 
         <WorkspaceScene
           layoutLocked={layoutLocked}
@@ -1563,65 +1539,8 @@ export function Workspace({
           selectedWindowIds={selectedWindowIds}
         />
 
-        {palette}
         {children}
       </main>
-
-      <fieldset className={controlStyles.cmpWorkspaceDock} onKeyDown={onSurfaceKeyDown}>
-        <div className={`ws-zoom ${controlStyles.cmpWorkspaceControl}`}>
-          <button
-            type="button"
-            className="ws-zoom-btn ui-tip cmp-tip-start"
-            onClick={() => api.zoomTo(stepViewZoom(view.zoom, -0.2))}
-            disabled={layoutLocked || view.zoom <= MIN_ZOOM}
-            aria-label={t("workspace.zoomOut")}
-            data-tip={t("workspace.zoomOut")}
-          >
-            <ZoomOutIcon size={15} />
-          </button>
-          <button
-            type="button"
-            className="ws-zoom-btn ui-tip cmp-tip-start"
-            onClick={api.fitView}
-            disabled={layoutLocked || visibleWins === null || visibleWins.length === 0}
-            aria-label={t("workspace.fitToWindows")}
-            data-tip={t("workspace.fitToWindows")}
-          >
-            <ExpandIcon size={15} />
-          </button>
-          <button
-            type="button"
-            className="ws-zoom-pct mono ui-tip"
-            onClick={api.resetView}
-            disabled={layoutLocked}
-            aria-label={t("workspace.zoomReset", { percent: Math.round(view.zoom * 100) })}
-            data-tip={t("workspace.reset")}
-          >
-            {Math.round(view.zoom * 100)}%
-          </button>
-          <button
-            type="button"
-            className="ws-zoom-btn ui-tip cmp-tip-end"
-            onClick={() => api.zoomTo(stepViewZoom(view.zoom, 0.2))}
-            disabled={layoutLocked || view.zoom >= MAX_ZOOM}
-            aria-label={t("workspace.zoomIn")}
-            data-tip={t("workspace.zoomIn")}
-          >
-            <ZoomInIcon size={15} />
-          </button>
-        </div>
-
-        <button
-          type="button"
-          className={`ws-fab ui-tip cmp-tip-end ${controlStyles.cmpWorkspaceControl}`}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={openPalette}
-          aria-label={t("workspace.newWindow")}
-          data-tip={t("workspace.newWindow")}
-        >
-          <AddIcon size={20} />
-        </button>
-      </fieldset>
     </div>
   );
   /* eslint-enable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */

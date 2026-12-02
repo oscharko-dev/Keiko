@@ -343,10 +343,10 @@ export function RelationshipCreateDialog({ onClose }: RelationshipCreateDialogPr
             {tUi("relationshipDialog.ui.createANewRelationshipBetween")}
           </span>
           {/* Same close-control identity as Palette/NewWindowDialog: square
-              .palette-x with the Icons.close glyph, aria-label === title (audit C037). */}
+              .dlg-x with the Icons.close glyph, aria-label === title (audit C037). */}
           <button
             type="button"
-            className="palette-x"
+            className="dlg-x"
             onClick={() => onClose(null)}
             aria-label={tUi("relationshipDialog.ui.close")}
             title={tUi("relationshipDialog.ui.close")}

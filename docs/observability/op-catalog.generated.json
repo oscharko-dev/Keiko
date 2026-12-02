@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "56d7e3d1979e7531ba5177a3565492c69db3752f5acfe2f1a2f6cc13bed94267",
+    "catalogDigest": "022a81fcee9aa23404c834facca25f44fed0c24fc668fade056205ced86d0dfd",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -9034,10 +9034,10 @@
         "failureClasses": ["coding-app-session-channel"],
         "proofIds": ["coding-app-session.answer-page.read.outcome"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:94",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:99",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:687",
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:703"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:728",
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:744"
         ]
       },
       {
@@ -9197,9 +9197,9 @@
         "failureClasses": ["coding-app-session-channel"],
         "proofIds": ["coding-app-session.channel.closed.duration"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:140",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:181",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:465"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:506"
         ]
       },
       {
@@ -9232,9 +9232,9 @@
         "failureClasses": ["coding-app-session-channel"],
         "proofIds": ["coding-app-session.channel.opened.live"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:73",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:78",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:457"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:498"
         ]
       },
       {
@@ -9316,9 +9316,9 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.local-session.confirmed.request"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:186",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:227",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:593"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:634"
         ]
       },
       {
@@ -9417,9 +9417,9 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.local-session.denied.request"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:223",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:264",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:311"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:352"
         ]
       },
       {
@@ -9480,9 +9480,9 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.local-session.refused.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:256",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:297",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:293"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:334"
         ]
       },
       {
@@ -9598,9 +9598,9 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.paired.request"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:156",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:197",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:557"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:598"
         ]
       },
       {
@@ -9707,9 +9707,9 @@
         "failureClasses": ["coding-app-session-rotation"],
         "proofIds": ["coding-app-session.rotated.request"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:377",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:418",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:874"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:1013"
         ]
       },
       {
@@ -9776,9 +9776,87 @@
         "failureClasses": ["coding-app-session-sign-out"],
         "proofIds": ["coding-app-session.signed-out.request"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:396",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:437",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:894"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:1033"
+        ]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "coding-app-session.tool-detail.read",
+        "category": "http",
+        "owner": "keiko-server",
+        "emitter": "coding-app-session.codingAppSessionRoutes.handleCodingAppSessionToolDetail",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["served", "unavailable"]
+          },
+          "hasCommand": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
+          "hasOutput": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
+          "hasErrorText": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
+          "hasTaskPrompt": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
+          "hasInput": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
+          "detailChars": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "callIdSha256": {
+            "type": "string",
+            "dataClass": "digest",
+            "required": false,
+            "maxLength": 64
+          },
+          "occurrenceCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["coding-app-session-channel"],
+        "proofIds": ["coding-app-session.tool-detail.read.outcome"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:141",
+        "emitterSites": [
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:832",
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:842"
         ]
       },
       {
@@ -14448,9 +14526,9 @@
         "failureClasses": ["coding-runtime-native-policy"],
         "proofIds": ["coding-runtime.native-tool.denied.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:264",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:276",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:1250"
+          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:1291"
         ]
       },
       {
@@ -18271,13 +18349,13 @@
         "failureClasses": ["coding-safe-activity-projection"],
         "proofIds": ["coding-runtime.safe-activity.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:113",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:125",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:856",
-          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:1026",
-          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:1108",
-          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:1186",
-          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:1271"
+          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:878",
+          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:1067",
+          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:1149",
+          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:1227",
+          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:1312"
         ]
       },
       {
@@ -19193,9 +19271,9 @@
         "failureClasses": ["coding-safe-activity-projection"],
         "proofIds": ["coding-runtime.tool-output.shortened.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:339",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:351",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:1229"
+          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:1270"
         ]
       },
       {
@@ -19521,9 +19599,9 @@
         "failureClasses": ["coding-safe-activity-projection"],
         "proofIds": ["coding-runtime.tool.failed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:295",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:307",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:816"
+          "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:838"
         ]
       },
       {
@@ -42839,6 +42917,30 @@
             "type": "integer",
             "dataClass": "count",
             "required": true
+          },
+          "dialogResult": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["picked", "cancelled", "malformed"]
+          },
+          "helperActiveAtClose": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["active", "inactive", "unknown"]
+          },
+          "helperActivationRequest": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["requested", "policy-refused", "failed", "unknown"]
+          },
+          "helperLegacyActivation": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["returned", "failed", "unknown"]
           }
         },
         "causal": "correlation",
@@ -42847,8 +42949,8 @@
         "failureClasses": ["native-file-dialog-projection"],
         "proofIds": ["native-file-dialog.selection.projected.counts"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/native-file-dialog/route.ts:49",
-        "emitterSites": ["packages/keiko-server/src/native-file-dialog/route.ts:212"]
+        "registrationSite": "packages/keiko-server/src/native-file-dialog/route.ts:51",
+        "emitterSites": ["packages/keiko-server/src/native-file-dialog/route.ts:288"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -57227,7 +57329,7 @@
         "requiredProductSurfaces": ["keiko-server"],
         "requiredLifecycleOperations": {
           "start": ["coding-app-session.channel.opened"],
-          "state": ["coding-app-session.answer-page.read"],
+          "state": ["coding-app-session.answer-page.read", "coding-app-session.tool-detail.read"],
           "end": ["coding-app-session.channel.closed"],
           "failure": [],
           "loss": []
@@ -57235,19 +57337,22 @@
         "requiredCausalOperations": [
           "coding-app-session.answer-page.read",
           "coding-app-session.channel.closed",
-          "coding-app-session.channel.opened"
+          "coding-app-session.channel.opened",
+          "coding-app-session.tool-detail.read"
         ],
         "requiredLossOperations": [],
         "requiredProofOperations": [
           "coding-app-session.answer-page.read",
           "coding-app-session.channel.closed",
-          "coding-app-session.channel.opened"
+          "coding-app-session.channel.opened",
+          "coding-app-session.tool-detail.read"
         ],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": [
           "coding-app-session.answer-page.read",
           "coding-app-session.channel.closed",
-          "coding-app-session.channel.opened"
+          "coding-app-session.channel.opened",
+          "coding-app-session.tool-detail.read"
         ],
         "requiredEvidenceClasses": [
           "closed-enum",
@@ -64639,7 +64744,7 @@
         "requiredProofOperations": ["native-file-dialog.selection.projected"],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": ["native-file-dialog.selection.projected"],
-        "requiredEvidenceClasses": ["completeness-state", "count", "loss-state"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
       },
@@ -77512,7 +77617,7 @@
           "lifecycleTransitions": ["end", "start", "state"],
           "lifecycleOperations": {
             "start": ["coding-app-session.channel.opened"],
-            "state": ["coding-app-session.answer-page.read"],
+            "state": ["coding-app-session.answer-page.read", "coding-app-session.tool-detail.read"],
             "end": ["coding-app-session.channel.closed"],
             "failure": [],
             "loss": []
@@ -77529,13 +77634,18 @@
             {
               "op": "coding-app-session.channel.opened",
               "mode": "correlation"
+            },
+            {
+              "op": "coding-app-session.tool-detail.read",
+              "mode": "correlation"
             }
           ],
           "lossSignals": [],
           "resourceSignals": [
             "coding-app-session.answer-page.read",
             "coding-app-session.channel.closed",
-            "coding-app-session.channel.opened"
+            "coding-app-session.channel.opened",
+            "coding-app-session.tool-detail.read"
           ],
           "replayReferences": [],
           "operations": [
@@ -77680,6 +77790,84 @@
                 "causeChain": false
               },
               "proofIds": ["coding-app-session.channel.opened.live"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "coding-app-session.tool-detail.read",
+              "owner": "keiko-server",
+              "category": "http",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "callIdSha256",
+                  "type": "string",
+                  "dataClass": "digest",
+                  "required": false
+                },
+                {
+                  "name": "detailChars",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "hasCommand",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "hasErrorText",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "hasInput",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "hasOutput",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "hasTaskPrompt",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "occurrenceCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": [
+                "closed-enum",
+                "completeness-state",
+                "count",
+                "digest",
+                "loss-state"
+              ],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["coding-app-session.tool-detail.read.outcome"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -113307,6 +113495,30 @@
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
+                  "name": "dialogResult",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "helperActivationRequest",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "helperActiveAtClose",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "helperLegacyActivation",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "completeness-state",
@@ -113325,7 +113537,7 @@
                   "required": true
                 }
               ],
-              "evidenceClasses": ["completeness-state", "count", "loss-state"],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
@@ -128081,7 +128293,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:426",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:467",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -128554,7 +128766,7 @@
     {
       "op": "POST /api/native-file-dialog/open",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/native-file-dialog/route.ts:280",
+      "site": "packages/keiko-server/src/native-file-dialog/route.ts:373",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -129242,7 +129454,7 @@
     {
       "op": "coding-app-session.answer-page.read",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:97",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:102",
       "package": "keiko-server"
     },
     {
@@ -129260,19 +129472,19 @@
     {
       "op": "coding-app-session.channel.closed",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:143",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:184",
       "package": "keiko-server"
     },
     {
       "op": "coding-app-session.channel.opened",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:76",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:81",
       "package": "keiko-server"
     },
     {
       "op": "coding-app-session.channel.subscribe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-app-session/sessionChannel.ts:310",
+      "site": "packages/keiko-server/src/coding-app-session/sessionChannel.ts:350",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -129292,26 +129504,26 @@
     {
       "op": "coding-app-session.local-session.confirmed",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:189",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:230",
       "package": "keiko-server"
     },
     {
       "op": "coding-app-session.local-session.denied",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:226",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:267",
       "package": "keiko-server"
     },
     {
       "op": "coding-app-session.local-session.denied",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:349",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:390",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-app-session.local-session.refused",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:259",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:300",
       "package": "keiko-server"
     },
     {
@@ -129330,7 +129542,7 @@
     {
       "op": "coding-app-session.paired",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:159",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:200",
       "package": "keiko-server"
     },
     {
@@ -129342,7 +129554,7 @@
     {
       "op": "coding-app-session.rotated",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:380",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:421",
       "package": "keiko-server"
     },
     {
@@ -129354,7 +129566,13 @@
     {
       "op": "coding-app-session.signed-out",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:399",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:440",
+      "package": "keiko-server"
+    },
+    {
+      "op": "coding-app-session.tool-detail.read",
+      "category": "http",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:144",
       "package": "keiko-server"
     },
     {
@@ -129848,7 +130066,7 @@
     {
       "op": "coding-runtime.native-tool.denied",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:267",
+      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:279",
       "package": "keiko-server"
     },
     {
@@ -130160,20 +130378,20 @@
     {
       "op": "coding-runtime.safe-activity",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:116",
+      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:128",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.safe-activity",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:2704",
+      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:2791",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.safe-activity",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:2722",
+      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:2809",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -130367,7 +130585,7 @@
     {
       "op": "coding-runtime.tool-output.shortened",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:342",
+      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:354",
       "package": "keiko-server"
     },
     {
@@ -130399,7 +130617,7 @@
     {
       "op": "coding-runtime.tool.failed",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:298",
+      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:310",
       "package": "keiko-server"
     },
     {
@@ -132554,7 +132772,7 @@
     {
       "op": "native-file-dialog.selection.projected",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/native-file-dialog/route.ts:52",
+      "site": "packages/keiko-server/src/native-file-dialog/route.ts:54",
       "package": "keiko-server"
     },
     {
@@ -133734,6 +133952,7 @@
     "coding-app-session.rotated",
     "coding-app-session.rotation.state",
     "coding-app-session.signed-out",
+    "coding-app-session.tool-detail.read",
     "coding-context.github-authorization.changed",
     "coding-context.github-authorization.evaluated",
     "coding-context.github-remote.evaluated",

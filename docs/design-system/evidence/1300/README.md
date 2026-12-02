@@ -604,3 +604,78 @@ files against `v1.5.11` was checked: every changed line is a `version` field or 
 input digests were updated in the four proofs; the other digests, the Linux captures, the rendered
 CSS digest, the measurements, the tolerances and the accessibility records are unchanged, and no
 producer was rerun.
+
+## Workspace zoom in the header, Files in the rail — 2026-11-30
+
+The workspace zoom moved from a control row under the canvas into the header, the "New window"
+button and the window-launcher palette were removed, and Files joined the left rail under New chat
+(owner decision 2026-11-30, #4586). `globals.css`, a declared producer input, lost the `.ws-zoom`,
+`.ws-fab` and palette rules and gained the rail's launch-group spacing. All four original producers
+were rerun in the isolated Linux arm64 gates container (`docker/gates`) with Node 26.13.1 and the
+Playwright Chromium revision the lockfile pins, after `npm ci` and `npm run build:packages` in that
+container.
+
+Component fidelity passed with zero gated differences and no missing selectors. Editor fidelity
+passed its gated probes and all 14 reference captures with no capture errors; its documented accent
+and reference-only differences remain recorded. The seven accessibility modes reported zero serious
+or critical violations and zero unresolved incomplete findings. All 108 browser captures have zero
+page errors, unexpected API requests, missing selectors, crashed windows, visible error notices or
+unavailable workspace-trust states. The recaptured PNGs were committed as produced: the shell
+captures show the header zoom, the Files rail button and the canvas reaching its frame's lower edge. No producer
+assertion, tolerance, disposition, fixture or budget changed. These remain synthetic fixture proofs.
+
+## Release 1.5.13 input metadata — 2026-11-30
+
+The release changes the version fields of `package.json`, `package-lock.json` and
+`packages/keiko-ui/package.json` (#4586). No stylesheet or capture reads them. The diff of the three
+files against `dev` was checked: every changed line is a `version` field or an internal
+`@oscharko-dev/*` version specifier, so the version-only exception above applies. Only those three
+input digests were updated in the four proofs; the other digests, the captures of the 2026-11-30
+rerun, the rendered CSS digest, the measurements, the tolerances and the accessibility records are
+unchanged, and no producer was rerun.
+
+## glob 14.0.6 lockfile rerun — 2026-12-01
+
+The root override `"glob@^13"` moves from 14.0.3 to 14.0.6 (GHSA-qxr8-q827-836c), a non-version
+change of `package-lock.json`, so the version-only exception does not apply. All four producers
+were rerun in the Linux gates container (Node 26.13.1) on a copy that carries the real commit, and
+each passed: equivalence harness, browser capture, editor capture and the accessibility proof
+(0 serious or critical violations). The proofs now record that commit as `repoHeadSha`.
+
+## cross-spawn 7.1.0 lockfile rerun — 2026-12-01
+
+`keiko-mcp` pins `cross-spawn` 7.1.0 (GHSA-ghv9-86vm-4v8m), a non-version change of
+`package-lock.json`, so the version-only exception does not apply. All four producers were rerun in
+the Linux gates container (Node 26.13.1) on a copy that carries the real commit, and each passed:
+equivalence harness, browser capture, editor capture and the accessibility proof (0 serious or
+critical violations).
+
+## Dialog header styles rerun — 2026-12-01
+
+The dialog header rules lost with the retired launcher palette came back as dialog-owned `.dlg-*`
+rules in `globals.css`, which changes the pinned stylesheet digest. All four producers were rerun in
+the Linux gates container (Node 26.13.1) on a copy that carries the real commit, and each passed:
+equivalence harness, browser capture, editor capture and the accessibility proof (0 serious or
+critical violations).
+
+## Release 1.5.14 input metadata — 2026-12-01
+
+The release changes the version fields of `package.json`, `package-lock.json` and
+`packages/keiko-ui/package.json`. No stylesheet or capture reads them. The diff of the three files
+against `dev` was checked: every changed line is a `version` field or an internal
+`@oscharko-dev/*` version specifier, so the version-only exception above applies. Only those three
+input digests were updated in the four proofs; the other digests, the captures of the dialog header
+rerun, the rendered CSS digest, the measurements, the tolerances and the accessibility records are
+unchanged, and no producer was rerun.
+
+## Window header title rerun — 2026-12-01
+
+The window header's path pill gives way before the title down to its 72px floor, lets that floor
+yield only in a header too narrow for it and drops out of a header too narrow for the pill; the
+content zoom group keeps its full width and drops out of a header narrower than 360px (440px next
+to a path pill) unless the window is zoomed, where the path pill, the title and the icon give way
+before the zoom buttons and the reset always stays. This
+changes the pinned stylesheet digest. All four producers were rerun in the Linux gates container
+(Node 26.13.1) on a copy that carries the real commit, and each passed: equivalence harness,
+browser capture (108 captures), editor capture and the accessibility proof (0 serious or critical
+violations).

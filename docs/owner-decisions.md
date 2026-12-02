@@ -129,6 +129,24 @@ do not take anyway. The reader stores nothing and keeps the content projection (
 default). The text is not copied into the Workbench's working folder: writing into the person's
 repository would change their Git state.
 
+## Every tool call shows what went in and what came back (2026-11-30)
+
+The owner opened a finished Coding run and found the rows of a file edit and a task-list update
+empty: the feed carried a shell's command and output, but no other tool's arguments or result. He
+asked for everything the runtime delivers from the model to be shown, the reasoning, every tool call
+and its result, a failed call's result included, each folded until opened. So every OpenCode tool
+row carries, beside its closed facts, the arguments the model sent it as indented JSON (`input`, up
+to 4,000 characters; a shell keeps its `command`, a subagent its agent, task and prompt), what it
+returned as first and last lines (`output`: a file change's diff from the runtime's `metadata.diff`,
+any other call's returned content) and the error message it returned. A failed call opens by
+itself; a successful one stays one folded line. These texts follow the content threshold: the
+credential floor at the source, the deployment's own secret values removed again when presented,
+rendered as text, shed and held like a command when the feed's budget is tight, and never written to
+the Activity Log, Coding History or any evidence, which keep counts and closed facts (the tool-detail
+read records `hasInput`). The runtime's error type, status, provider body and every other metadata
+field stay out, and a question's arguments and answers stay in its question card, not in the tool
+row. See ADR-0137.
+
 ## Knowledge Pod scope (2026-11-04)
 
 Knowledge Pods use local storage and have
@@ -273,3 +291,13 @@ in history accounting/compaction and the existing private recall index, and keep
 Publish staging keeps external ownership in vendor archives and the root, while the physical npm
 bundle omits equivalently promoted external edges. Preserve required/optional reachability and
 qualify project npm, isolated global npm and Yarn installs without bundling the external closure.
+
+## Workspace zoom in the header, no window launcher (2026-11-30)
+
+The workspace canvas fills its whole frame: no control row is reserved under it, and there is no
+"New window" button and no window-launcher dialog. The workspace zoom (zoom out, fit to windows,
+percentage with reset, zoom in) sits in the header, left of the layout tools. The left rail is
+where windows open: New chat, then Files (which asks for its folder in the New Window dialog),
+then Chat History and Coding History below a gap, then the tool groups. Editor and Knowledge Pod
+open from their rail entries. Do not bring back a launcher button, a launcher palette or a control
+row under the canvas.

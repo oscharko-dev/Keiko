@@ -27,6 +27,11 @@ export interface CodingWorkbenchRevertBarProps {
   readonly revert: CodingWorkbenchRuntimeRevertState | null;
   /** A runtime mutation is in flight: the control waits instead of racing it. */
   readonly busy: boolean;
+  /**
+   * The in-flight mutation is this bar's own undo or restore (default: any `busy` one). Another
+   * mutation, a new turn's start for one, only waits the control and never reads "Applying…".
+   */
+  readonly applying?: boolean;
   readonly onRevert: (action: CodingWorkbenchRuntimeRevertAction) => void;
   /** The last send was refused as an invalid intent; while a revert is unsettled this is why. */
   readonly sendRefused?: boolean;
@@ -188,17 +193,18 @@ export function CodingWorkbenchRevertBar({
 function RevertRow({
   revert,
   busy,
+  applying = busy,
   onRevert,
 }: Omit<CodingWorkbenchRevertBarProps, "sendRefused">): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const action: CodingWorkbenchRuntimeRevertAction = revert?.staged === true ? "restore" : "undo";
   const confirmation = useRevertConfirmation(action, busy);
   const { open } = confirmation;
-  if (revert === null || !isRevertRowShown(revert, busy || open !== null)) return null;
+  if (revert === null || !isRevertRowShown(revert, applying || open !== null)) return null;
   return (
     <section className={styles.cmpRevert} aria-label={t("codingWorkbench.revert.region")}>
       <output className={styles.cmpRevertSummary}>
-        {busy ? t("codingWorkbench.revert.busy") : summaryText(revert, t)}
+        {applying ? t("codingWorkbench.revert.busy") : summaryText(revert, t)}
       </output>
       {open === null ? (
         <button
@@ -208,7 +214,7 @@ function RevertRow({
           disabled={busy || !hasRevertTarget(revert)}
           onClick={confirmation.ask}
         >
-          {t(action === "undo" ? "codingWorkbench.revert.undo" : "codingWorkbench.revert.restore")}
+          {t(TRIGGER_KEYS[action])}
         </button>
       ) : (
         <RevertConfirmation
@@ -225,6 +231,11 @@ function RevertRow({
     </section>
   );
 }
+
+const TRIGGER_KEYS = {
+  undo: "codingWorkbench.revert.undo",
+  restore: "codingWorkbench.revert.restore",
+} as const satisfies Record<CodingWorkbenchRuntimeRevertAction, CodingWorkbenchMessageKey>;
 
 const CONFIRMATION_KEYS = {
   undo: {

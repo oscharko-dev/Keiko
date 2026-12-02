@@ -4,9 +4,9 @@ import { EmptyWorkspaceBlob, emptyWorkspaceBlobPath } from "./EmptyWorkspaceBlob
 
 describe("EmptyWorkspaceBlob", () => {
   it("renders a real button with the masked empty-workspace copy", () => {
-    render(<EmptyWorkspaceBlob onNewWindow={vi.fn()} />);
+    render(<EmptyWorkspaceBlob onNewChat={vi.fn()} />);
 
-    const button = screen.getByRole("button", { name: "Open a new window" });
+    const button = screen.getByRole("button", { name: "Start a new chat" });
     expect(button).toHaveClass("empty-workspace-blob");
     expect(screen.getByText("Empty workspace")).toBeInTheDocument();
     expect(screen.getByText("Open a window to start working")).toBeInTheDocument();
@@ -21,9 +21,9 @@ describe("EmptyWorkspaceBlob", () => {
   // GEN-UI-A11Y-026 — the empty-state copy lives only inside the aria-hidden SVG mask, so it must be
   // carried to AT via an accessible description associated with the button.
   it("exposes the empty-state copy to assistive tech as the button's description", () => {
-    render(<EmptyWorkspaceBlob onNewWindow={vi.fn()} />);
+    render(<EmptyWorkspaceBlob onNewChat={vi.fn()} />);
 
-    const button = screen.getByRole("button", { name: "Open a new window" });
+    const button = screen.getByRole("button", { name: "Start a new chat" });
     const describedBy = button.getAttribute("aria-describedby");
     expect(describedBy).not.toBeNull();
 
@@ -35,22 +35,22 @@ describe("EmptyWorkspaceBlob", () => {
   });
 
   it("uses the 25 percent larger logo knockout scale", () => {
-    render(<EmptyWorkspaceBlob onNewWindow={vi.fn()} />);
+    render(<EmptyWorkspaceBlob onNewChat={vi.fn()} />);
 
     expect(
       screen
-        .getByRole("button", { name: "Open a new window" })
+        .getByRole("button", { name: "Start a new chat" })
         .querySelector('g[transform="translate(107,64) scale(0.080625)"]'),
     ).not.toBeNull();
   });
 
   it("activates the new-window callback from the whole blob", () => {
-    const onNewWindow = vi.fn();
-    render(<EmptyWorkspaceBlob onNewWindow={onNewWindow} />);
+    const onNewChat = vi.fn();
+    render(<EmptyWorkspaceBlob onNewChat={onNewChat} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Open a new window" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start a new chat" }));
 
-    expect(onNewWindow).toHaveBeenCalledTimes(1);
+    expect(onNewChat).toHaveBeenCalledTimes(1);
   });
 
   it("generates an organic closed SVG path", () => {

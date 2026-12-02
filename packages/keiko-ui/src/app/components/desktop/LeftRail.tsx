@@ -8,6 +8,7 @@ import type { Theme } from "./hooks/useTheme";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const NewChatIcon = Icons.newChat;
+const FilesIcon = Icons.files;
 const BrainIcon = Icons.brain;
 const CheckIcon = Icons.check;
 const SparkIcon = Icons.spark;
@@ -62,12 +63,14 @@ function LeftRailImpl({
   openTools,
   onTool,
   onNewChat,
+  onOpenFiles,
   theme,
   onToggleTheme,
 }: {
   readonly openTools: ReadonlySet<string>;
   readonly onTool: (id: string) => void;
   readonly onNewChat: () => void;
+  readonly onOpenFiles: () => void;
   readonly theme: Theme;
   readonly onToggleTheme: () => void;
 }): ReactNode {
@@ -86,7 +89,17 @@ function LeftRailImpl({
       >
         <NewChatIcon size={18} />
       </button>
-      <div className="rail-div" />
+      <button
+        type="button"
+        className="rail-new"
+        onClick={onOpenFiles}
+        data-side="left"
+        aria-label={t("rail.files")}
+        data-tip={t("rail.files")}
+      >
+        <FilesIcon size={18} />
+      </button>
+      <div className="rail-div rail-div-launch" />
       <div className="rail-group">
         {PRIMARY.map((tool) => (
           <RailButton

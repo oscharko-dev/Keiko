@@ -414,6 +414,49 @@ describe("WindowFrame content zoom controls", () => {
     expect(contentZoom).toHaveStyle({ width: "604px", transform: "scale(0.5)" });
   });
 
+  it.each([1, 1.1, 1.5, 2])(
+    "keeps the zoom reset of a 380px Chat History window at %sx content zoom (#4596)",
+    (zoom) => {
+      const { container } = render(
+        <WindowFrame
+          win={appWindow({ id: "chatHistory", type: "chatHistory", w: 380, h: 520, zoom })}
+          top
+          connState={null}
+          linkRevision={0}
+          api={api()}
+          wsRef={createRef<HTMLElement>()}
+        />,
+      );
+      const header = container.querySelector<HTMLElement>(".win-head");
+      expect(header?.getAttribute("data-zoomed")).toBe(zoom === 1 ? null : "true");
+      expect(container.querySelector(".win-zoom .win-zpct")?.textContent).toBe(
+        `${String(Math.round(zoom * 100))}%`,
+      );
+    },
+  );
+
+  it.each([
+    [320, 1, false],
+    [320, 0.5, true],
+    [320, 2, true],
+    [190, 2, false],
+  ] as const)(
+    "gives a %spx window a zoom group at %sx only while its zoomed header fits the reset: %s",
+    (w, zoom, shown) => {
+      const { container } = render(
+        <WindowFrame
+          win={appWindow({ id: "chatHistory", type: "chatHistory", w, h: 520, zoom })}
+          top
+          connState={null}
+          linkRevision={0}
+          api={api()}
+          wsRef={createRef<HTMLElement>()}
+        />,
+      );
+      expect(container.querySelector(".win-zoom .win-zpct") !== null).toBe(shown);
+    },
+  );
+
   it.each([
     ["chat", "chat-body"],
     ["governedGit", "git-body"],
@@ -2026,9 +2069,7 @@ function FocusRestoreHarness({
           wsRef={wsRef}
         />
       ))}
-      <button type="button" className="ws-fab" aria-label="New window">
-        New window
-      </button>
+      <main className="workspace" tabIndex={-1} aria-label="Workspace surface" />
     </div>
   );
 }
@@ -2157,7 +2198,7 @@ describe("WindowFrame close/minimize focus restore (GEN-UI-FOCUS-012)", () => {
     });
   });
 
-  it("never leaves focus on <body> when the last window is closed (falls back to the FAB)", async () => {
+  it("never leaves focus on <body> when the last window is closed (falls back to the workspace surface)", async () => {
     const user = userEvent.setup();
     render(
       <FocusRestoreHarness
@@ -2170,7 +2211,7 @@ describe("WindowFrame close/minimize focus restore (GEN-UI-FOCUS-012)", () => {
     await waitFor(() => {
       const active = document.activeElement;
       expect(active).not.toBe(document.body);
-      expect(active).toHaveClass("ws-fab");
+      expect(active).toHaveClass("workspace");
     });
   });
 });

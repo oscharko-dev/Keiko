@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CODING_SAFE_ACTIVITY_MAX_TOOL_COMMAND_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TOOL_ERROR_CHARS,
+  CODING_SAFE_ACTIVITY_MAX_TOOL_INPUT_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TOOL_OUTPUT_PART_CHARS,
   CODING_SAFE_ACTIVITY_TOOL_OUTPUT_HEAD_LINES,
   CODING_SAFE_ACTIVITY_TOOL_OUTPUT_TAIL_LINES,
@@ -128,7 +129,12 @@ describe("a shell call's command, output and duration", () => {
   it("names no command for another tool and no duration without both timestamps", () => {
     const state = { status: "completed", input: { command: "not a shell" } };
     const detail = openCodeToolDetail("read", shellPart(state, { created: 1 }), state, "succeeded");
-    expect(detail).toEqual({});
+    // Another tool's arguments are its input, never a command line it ran.
+    expect(detail).toEqual({
+      input: { text: '{\n  "command": "not a shell"\n}', truncated: false },
+    });
+    expect(detail).not.toHaveProperty("command");
+    expect(detail).not.toHaveProperty("durationMs");
   });
 
   it("removes the credential floor from the command, the output and the error", () => {
@@ -429,6 +435,70 @@ describe("the output a shell streams while it runs and keeps when it is stopped"
   });
 });
 
+// #4586: every call opens to what the model sent it and what came back, not to its name alone.
+describe("what any tool call was sent and returned", () => {
+  function part(
+    name: string,
+    state: Readonly<Record<string, unknown>>,
+  ): Readonly<Record<string, unknown>> {
+    return { type: "tool", id: "call", name, time: { created: 1 }, state };
+  }
+
+  it("shows a file edit's arguments and the diff it made", () => {
+    const state = {
+      status: "completed",
+      input: { filePath: "src/ledger.js", oldString: "let i = 1", newString: "let i = 0" },
+      content: [{ type: "text", text: "Edit applied successfully." }],
+      metadata: { diff: "--- a/src/ledger.js\n+++ b/src/ledger.js\n-let i = 1\n+let i = 0\n" },
+    };
+    const detail = openCodeToolDetail("edit", part("edit", state), state, "succeeded");
+    expect(JSON.parse(detail.input?.text ?? "")).toEqual(state.input);
+    expect(detail.output?.head).toBe(
+      "--- a/src/ledger.js\n+++ b/src/ledger.js\n-let i = 1\n+let i = 0",
+    );
+    expect(isCodingSafeActivityToolPresentation(detail)).toBe(true);
+  });
+
+  it("shows any other call's result, and the error with the arguments of one that failed", () => {
+    const todos = {
+      status: "completed",
+      input: { todos: [{ content: "Add median", status: "pending" }] },
+      content: [{ type: "text", text: "1 todo" }],
+    };
+    const listed = openCodeToolDetail("todowrite", part("todowrite", todos), todos, "succeeded");
+    expect(listed.input?.text).toContain('"content": "Add median"');
+    expect(listed.output?.head).toBe("1 todo");
+    const failed = {
+      status: "error",
+      input: { filePath: "missing.js" },
+      error: { type: "tool.execution", message: "File not found" },
+    };
+    const detail = openCodeToolDetail("read", part("read", failed), failed, "failed");
+    expect(detail.input?.text).toContain('"filePath": "missing.js"');
+    expect(detail.errorText).toEqual({ text: "File not found", truncated: false });
+    expect(detail).not.toHaveProperty("output");
+  });
+
+  it("bounds the arguments, applies the credential floor and shows none for an empty input", () => {
+    const long = { status: "completed", input: { content: `${TOKEN} ${"x".repeat(9_000)}` } };
+    const detail = openCodeToolDetail("write", part("write", long), long, "succeeded");
+    expect(detail.input?.truncated).toBe(true);
+    expect(detail.input?.text.length).toBe(CODING_SAFE_ACTIVITY_MAX_TOOL_INPUT_CHARS);
+    expect(JSON.stringify(detail)).not.toContain(TOKEN);
+    expect(isCodingSafeActivityToolPresentation(detail)).toBe(true);
+    const empty = { status: "completed", input: {} };
+    expect(openCodeToolDetail("glob", part("glob", empty), empty, "succeeded")).toEqual({});
+  });
+
+  it("redacts a deployment secret in the arguments", () => {
+    const secret = "fixture-deployment-secret-2026";
+    const shown = redactToolTexts({ input: { text: `{"key": "${secret}"}`, truncated: false } }, [
+      secret,
+    ]);
+    expect(shown.input?.text).not.toContain(secret);
+  });
+});
+
 describe("a subagent call's agent, description and prompt (U-52)", () => {
   const secret = "fixture-deployment-secret-2026";
   const state = {
@@ -499,9 +569,12 @@ describe("a Code Mode program row keeps the neutral label", () => {
     expect(program(code)).not.toHaveProperty("programKind");
   });
 
-  it("carries nothing of the program's text", () => {
-    const detail = program('return await tools.automation.create({ prompt: "SECRET_BODY" });');
-    expect(JSON.stringify(detail)).not.toContain("SECRET_BODY");
+  // The program is the call's input (owner decision 2026-11-30); its kind still never comes from it.
+  it("shows the program as its input and takes no kind from its text", () => {
+    const code = 'return await tools.automation.create({ prompt: "BODY" });';
+    const detail = program(code);
+    expect(JSON.parse(detail.input?.text ?? "")).toEqual({ code });
+    expect(detail).not.toHaveProperty("programKind");
   });
 });
 

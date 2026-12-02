@@ -243,12 +243,21 @@
   font-size: var(--text-caption);
   color: var(--text-secondary);
 }
+/* #4586: the task is the header's first fact, the window chrome around it stays quiet. */
 .cmpSessionIdentity {
   min-width: 0;
   flex: 1;
+  color: var(--text-primary);
+  font-size: var(--text-body-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-snug, 1.35);
+  /* Up to two lines, then an ellipsis: a long task stays recognisable (#4586). */
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 .cmpSessionActions {
   display: flex;

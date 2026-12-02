@@ -9,6 +9,7 @@ import {
   validateCodingSafeActivityAnswerPage,
   validateCodingSafeActivityFeed,
   validateCodingSafeActivityTextDeltas,
+  validateCodingSafeActivityToolDetail,
   type CodingSafeActivityTextPart,
   type CodingSafeActivityTool,
   type CodingSafeActivityToolPresentation,
@@ -3080,6 +3081,101 @@ describe("failed tool rows", () => {
     expect(toolOf(projection, "call_ok").presentation).toMatchObject({ detailOmitted: true });
     expect(toolOf(projection, "call_ok").presentation).not.toHaveProperty("command");
     expect(toolOf(projection, "call_bad").presentation?.command?.text).toContain("call_bad");
+  });
+
+  // #4586: a row whose detail the feed shed showed "no longer shown live" and nothing else, so a
+  // long run lost every command it ran and everything it printed. The projection holds the shed
+  // texts beside the feed and serves them per call, as it does a long answer's pages.
+  it("serves a shed call's command and output by its call id", () => {
+    const projection = assistantTurn({ limits: { maxTurnBytes: 2_200, maxTotalBytes: 4_096 } });
+    const bulky = (callId: string): CodingSafeActivitySignal =>
+      shellCall(callId, "succeeded", {
+        exitCode: 0,
+        command: { text: `${callId} ${"c".repeat(400)}`, truncated: false },
+        output: {
+          head: "o".repeat(500),
+          tail: "",
+          lineCount: 1,
+          hiddenLineCount: 0,
+          truncated: false,
+        },
+      });
+    projection.ingest(RUN_ID, bulky("call_ok"));
+    projection.ingest(RUN_ID, bulky("call_ok2"));
+    projection.ingest(RUN_ID, bulky("call_ok3"));
+    expect(toolOf(projection, "call_ok").presentation).toMatchObject({ detailOmitted: true });
+    const detail = projection.toolDetail(RUN_ID, "call_ok");
+    expect(detail).toEqual({
+      schemaVersion: "1",
+      runId: RUN_ID,
+      callId: "call_ok",
+      command: { text: `call_ok ${"c".repeat(400)}`, truncated: false },
+      output: {
+        head: "o".repeat(500),
+        tail: "",
+        lineCount: 1,
+        hiddenLineCount: 0,
+        truncated: false,
+      },
+    });
+    expect(validateCodingSafeActivityToolDetail(detail).ok).toBe(true);
+    // A row that still carries its texts is served from the row itself.
+    expect(projection.toolDetail(RUN_ID, "call_ok3")?.command?.text).toContain("call_ok3");
+    // An unknown call, another run and a call without texts read nothing.
+    expect(projection.toolDetail(RUN_ID, "call_unknown")).toBeNull();
+    expect(projection.toolDetail("run-other", "call_ok")).toBeNull();
+    projection.ingest(RUN_ID, shellCall("call_plain", "succeeded", { exitCode: 0 }));
+    expect(projection.toolDetail(RUN_ID, "call_plain")).toBeNull();
+  });
+
+  // #4586 audit: a running call shed under pressure held its command; the settle that then brought
+  // only the output ended the omission and released the held command unread.
+  it("keeps a shed running call's command when its settle brings only the output", () => {
+    const projection = assistantTurn({ limits: { maxTurnBytes: 2_200, maxTotalBytes: 4_096 } });
+    const running = (callId: string): CodingSafeActivitySignal =>
+      shellCall(callId, "running", {
+        command: { text: `${callId} ${"c".repeat(800)}`, truncated: false },
+      });
+    projection.ingest(RUN_ID, running("call_1"));
+    projection.ingest(RUN_ID, running("call_2"));
+    projection.ingest(RUN_ID, running("call_3"));
+    expect(toolOf(projection, "call_1").presentation).toMatchObject({ detailOmitted: true });
+    projection.ingest(
+      RUN_ID,
+      shellCall("call_1", "succeeded", {
+        exitCode: 0,
+        output: { head: "done", tail: "", lineCount: 1, hiddenLineCount: 0, truncated: false },
+      }),
+    );
+    const detail = projection.toolDetail(RUN_ID, "call_1");
+    expect(detail?.command?.text).toBe(`call_1 ${"c".repeat(800)}`);
+    expect(detail?.output?.head).toBe("done");
+  });
+
+  it("releases a shed call's held detail when its row leaves the feed", () => {
+    const projection = assistantTurn({
+      limits: { maxToolsPerTurn: 3, maxTurnBytes: 2_200, maxTotalBytes: 4_096 },
+    });
+    const bulky = (callId: string): CodingSafeActivitySignal =>
+      shellCall(callId, "succeeded", {
+        exitCode: 0,
+        command: { text: `${callId} ${"c".repeat(400)}`, truncated: false },
+        output: {
+          head: "o".repeat(500),
+          tail: "",
+          lineCount: 1,
+          hiddenLineCount: 0,
+          truncated: false,
+        },
+      });
+    for (const callId of ["call_1", "call_2", "call_3"]) projection.ingest(RUN_ID, bulky(callId));
+    expect(projection.toolDetail(RUN_ID, "call_1")?.command?.text).toContain("call_1");
+    // A fourth call displaces the oldest row; its detail goes with it.
+    projection.ingest(RUN_ID, bulky("call_4"));
+    expect(() => toolOf(projection, "call_1")).toThrow();
+    expect(projection.toolDetail(RUN_ID, "call_1")).toBeNull();
+    projection.purge(RUN_ID, "stop");
+    expect(projection.toolDetail(RUN_ID, "call_2")).toBeNull();
   });
 });
 

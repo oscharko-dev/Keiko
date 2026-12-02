@@ -71,7 +71,7 @@ waiver-scope gate. The reviewed 11.0.8 pin below is unchanged.
 
 The CI-identical OSV Scanner 2.7.0 scan reproduced three affected package instances:
 `glob@13.0.6`, modern `minimatch@10.2.6` and dev-only legacy `minimatch@3.1.5`.
-The root overrides now resolve `glob@14.0.3` and modern `minimatch@11.0.3`, including
+The root overrides now resolve `glob@14.0.6` and modern `minimatch@11.0.3`, including
 the shipped `@tufjs/models` dependency. The legacy brace-expansion pin stays in place;
 the modern matcher requires the already patched `brace-expansion@^5.0.12` itself.
 

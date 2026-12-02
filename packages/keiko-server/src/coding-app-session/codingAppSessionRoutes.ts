@@ -16,11 +16,16 @@ import {
   codingAppSessionAcknowledgement,
   contentFreeCodingAppSessionAnswerResponse,
   contentFreeCodingAppSessionChannelSnapshot,
+  contentFreeCodingAppSessionToolDetailResponse,
   type CodingAppSessionAnswerResponse,
   type CodingAppSessionChannelSnapshot,
+  type CodingAppSessionToolDetailResponse,
 } from "./channelContract.js";
 import type { UiHandlerDeps } from "../deps.js";
-import type { CodingAppSessionAnswerRequest } from "./sessionChannel.js";
+import type {
+  CodingAppSessionAnswerRequest,
+  CodingAppSessionToolDetailRequest,
+} from "./sessionChannel.js";
 import {
   emitServerDiagnostic,
   serverDiagnosticFromError,
@@ -126,6 +131,42 @@ const CODING_APP_SESSION_ANSWER_PAGE_OPERATION = defineActivityLogOperation({
   analyzerProjection: "timeline",
   failureClasses: ["coding-app-session-channel"],
   proofIds: ["coding-app-session.answer-page.read.outcome"],
+  releaseImpact: "patch",
+});
+
+// One read of a call's texts whose row the feed shed (#4586), body-free: which texts it carried and
+// how many characters they hold, the call id only as a digest. A refused or unknown read is
+// recorded at its 1st, 2nd, 4th, 8th … occurrence with the count, so a client retrying a gone call
+// cannot flood the log.
+const CODING_APP_SESSION_TOOL_DETAIL_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-app-session.tool-detail.read",
+  category: "http",
+  owner: "keiko-server",
+  emitter: "coding-app-session.codingAppSessionRoutes.handleCodingAppSessionToolDetail",
+  fields: {
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["served", "unavailable"],
+    },
+    hasCommand: { type: "boolean", dataClass: "closed-enum", required: false },
+    hasOutput: { type: "boolean", dataClass: "closed-enum", required: false },
+    hasErrorText: { type: "boolean", dataClass: "closed-enum", required: false },
+    hasTaskPrompt: { type: "boolean", dataClass: "closed-enum", required: false },
+    hasInput: { type: "boolean", dataClass: "closed-enum", required: false },
+    detailChars: { type: "integer", dataClass: "count", required: true },
+    callIdSha256: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    // Refused or unknown reads so far in this server process.
+    occurrenceCount: { type: "integer", dataClass: "count", required: false },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["coding-app-session-channel"],
+  proofIds: ["coding-app-session.tool-detail.read.outcome"],
   releaseImpact: "patch",
 });
 
@@ -717,6 +758,104 @@ function writeAnswerPageLine(
   );
 }
 
+const TOOL_DETAIL_QUERY_KEYS: ReadonlySet<string> = new Set(["runId", "callId"]);
+
+/** The call a request names, or undefined for any other query shape. */
+function toolDetailRequest(url: URL): CodingAppSessionToolDetailRequest | undefined {
+  const params = url.searchParams;
+  if ([...params.keys()].some((key) => !TOOL_DETAIL_QUERY_KEYS.has(key))) return undefined;
+  if (params.getAll("runId").length !== 1 || params.getAll("callId").length !== 1) return undefined;
+  const runId = params.get("runId");
+  const callId = params.get("callId");
+  if (runId === null || callId === null) return undefined;
+  if (!isCodingSafeActivityIdentifier(runId) || !isCodingSafeActivityIdentifier(callId)) {
+    return undefined;
+  }
+  return { runId, callId };
+}
+
+function toolDetailResponse(
+  deps: UiHandlerDeps,
+  req: IncomingMessage,
+  request: CodingAppSessionToolDetailRequest | undefined,
+): CodingAppSessionToolDetailResponse {
+  const channel = deps.codingAppSessionChannel;
+  if (channel === undefined || request === undefined) {
+    return contentFreeCodingAppSessionToolDetailResponse();
+  }
+  return channel.toolDetail(readSessionCookie(req), request, {
+    correlationId: resolveCorrelationId(req),
+  });
+}
+
+/**
+ * GET /channel/tool-detail — the texts of one call whose row the feed shed, for a paired session.
+ * Fail closed: an unpaired caller, a malformed query and a call there is no detail of read the same
+ * detail-free response, so the reply never reveals whether a session or a call exists.
+ */
+export function handleCodingAppSessionToolDetail(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): RouteResult {
+  const response = toolDetailResponse(deps, ctx.req, toolDetailRequest(ctx.url));
+  writeToolDetailLine(deps, response.detail, ctx.correlationId);
+  return { status: 200, body: response };
+}
+
+const unavailableToolDetailReads = new WeakMap<UiHandlerDeps, { count: number }>();
+
+// The served texts' size in UTF-16 code units, the unit the projection's retention bound counts.
+function servedDetailChars(
+  detail: NonNullable<CodingAppSessionToolDetailResponse["detail"]>,
+): number {
+  const { command, input, output, errorText, taskPrompt } = detail;
+  return (
+    (command?.text.length ?? 0) +
+    (input?.text.length ?? 0) +
+    (output === undefined ? 0 : output.head.length + output.tail.length) +
+    (errorText?.text.length ?? 0) +
+    (taskPrompt?.text.length ?? 0)
+  );
+}
+
+function writeToolDetailLine(
+  deps: UiHandlerDeps,
+  detail: CodingAppSessionToolDetailResponse["detail"],
+  correlationId: string | undefined,
+): void {
+  if (detail === null) {
+    const counter = unavailableToolDetailReads.get(deps) ?? { count: 0 };
+    unavailableToolDetailReads.set(deps, counter);
+    counter.count += 1;
+    if ((counter.count & (counter.count - 1)) !== 0) return;
+    appSessionActivity(deps).write(
+      activityLogEvent(
+        CODING_APP_SESSION_TOOL_DETAIL_OPERATION,
+        { correlationId: correlationIdOrUnknown(correlationId) },
+        { outcome: "unavailable", detailChars: 0, occurrenceCount: counter.count },
+      ),
+    );
+    return;
+  }
+  const { command, input, output, errorText, taskPrompt } = detail;
+  appSessionActivity(deps).write(
+    activityLogEvent(
+      CODING_APP_SESSION_TOOL_DETAIL_OPERATION,
+      { correlationId: correlationIdOrUnknown(detail.runId) },
+      {
+        outcome: "served",
+        hasCommand: command !== undefined,
+        hasOutput: output !== undefined,
+        hasErrorText: errorText !== undefined,
+        hasTaskPrompt: taskPrompt !== undefined,
+        hasInput: input !== undefined,
+        detailChars: servedDetailChars(detail),
+        callIdSha256: createHash("sha256").update(detail.callId).digest("hex"),
+      },
+    ),
+  );
+}
+
 /** GET /channel/stream — authenticated fetch-streamed read. Never the content-free EventSource union. */
 export function handleCodingAppSessionChannelStream(
   ctx: RouteContext,
@@ -926,6 +1065,11 @@ export const CODING_APP_SESSION_ROUTE_GROUP: readonly RouteDefinition[] = [
     method: "GET",
     pattern: "/api/coding-workbench/app-session/channel/answer",
     handler: handleCodingAppSessionAnswerPage,
+  },
+  {
+    method: "GET",
+    pattern: "/api/coding-workbench/app-session/channel/tool-detail",
+    handler: handleCodingAppSessionToolDetail,
   },
   {
     method: "POST",

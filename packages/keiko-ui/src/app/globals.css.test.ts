@@ -1561,12 +1561,9 @@ describe("uiux-fix A11Y — pointer vs keyboard focus modality", () => {
     expect(block).toContain("font-weight: 650");
   });
 
-  it("keeps the bottom-right new-window affordance and palette above workspace windows", () => {
-    const fabSelector = ".ws-fab {\n  position: absolute;";
-    const fabIdx = css.indexOf(fabSelector);
-    expect(fabIdx, "base .ws-fab block not found").toBeGreaterThan(-1);
-    const fabBlock = css.slice(fabIdx, css.indexOf("}", fabIdx) + 1);
-    expect(fabBlock).toContain("z-index: 1");
+  // The workspace has no dock, zoom strip or window launcher of its own (owner, 2026-11-30): the
+  // canvas fills its frame, and none of their styles may come back on their own.
+  it("keeps workspace windows on their layers and leaves the canvas without a dock", () => {
     const workspaceCss = readFileSync(
       resolve(here, "components/desktop/WorkspaceControls.module.css"),
       "utf8",
@@ -1576,11 +1573,11 @@ describe("uiux-fix A11Y — pointer vs keyboard focus modality", () => {
       "utf8",
     );
     expect(cssBlockFrom(css, ".ws-scene")).toContain("z-index: 2");
-    expect(cssBlockFrom(workspaceCss, ".cmpWorkspaceControl.cmpWorkspaceControl")).toContain(
-      "z-index: 3",
-    );
-    expect(workspaceComponent.match(/controlStyles\.cmpWorkspaceControl/gu)).toHaveLength(2);
-    expect(css).toContain("z-index: 14000");
+    for (const selector of [".ws-fab", ".ws-zoom", ".palette {", ".pal-card"]) {
+      expect(css, selector).not.toContain(selector);
+    }
+    expect(workspaceCss).not.toMatch(/cmpWorkspaceDock|cmpWorkspaceControl/u);
+    expect(workspaceComponent).not.toMatch(/cmpWorkspaceDock|cmpWorkspaceControl|<fieldset/u);
     expect(css).toContain("z-index: 99999");
   });
 
@@ -1620,7 +1617,6 @@ describe("uiux-fix A11Y — reduced-motion transition gating (WCAG 2.3.3, MO-ALL
     ".attach-drop-zone",
     ".win-zoom",
     ".arun-prog i",
-    ".pal-card",
     ".mc-row",
     ".files-retry",
     ".scope-grounding-select",
@@ -1658,11 +1654,10 @@ describe("uiux-fix A11Y — reduced-motion transition gating (WCAG 2.3.3, MO-ALL
     });
   }
 
-  it("composer, send button and pal-card no longer carry an ungated base transition", () => {
+  it("composer and send button no longer carry an ungated base transition", () => {
     // Reverting any of these (re-adding the base transition) re-fails this guard.
     expect(cssBlock(".cmp-box {")).not.toContain("transition");
     expect(cssBlock(".cmp-send {")).not.toContain("transition");
-    expect(cssBlock(".pal-card {")).not.toContain("transition");
   });
 
   it("keeps Connector Picker retry motion gated in its lazy stylesheet", () => {
@@ -3099,7 +3094,6 @@ describe("Issue #1293 — global shell + workspace chrome token migration", () =
     expect(cssRule(".rail:has(")).toContain("z-index: var(--z-nav)");
     expect(cssBlock(".footer {")).toContain("z-index: var(--z-sticky)");
     expect(cssBlock(".stage {")).toContain("padding: var(--space-4)");
-    expect(cssBlock(".ws-zoom {")).toContain("backdrop-filter: blur(var(--blur-md))");
     expect(cssBlock(".ft-gov {")).toContain("border-radius: var(--radius-pill)");
   });
 
@@ -3650,13 +3644,7 @@ describe("Issue #1295 — high-traffic product-surface token migration", () => {
   });
 
   it("routes the Table-A required shadow inks through rgb(var(--shadow-ink-rgb) / α), no hardcoded black", () => {
-    for (const sel of [
-      "\n.ksel-menu {",
-      "\n.hd-tool-cta {",
-      "\n.ws-zoom {",
-      "\n.cmp-model-menu {",
-      "\n.ws-fab {",
-    ]) {
+    for (const sel of ["\n.ksel-menu {", "\n.hd-tool-cta {", "\n.cmp-model-menu {"]) {
       const block = cssBlock(sel);
       expect(block, `${sel} must use the mode-aware shadow ink`).toContain(
         "rgb(var(--shadow-ink-rgb)",

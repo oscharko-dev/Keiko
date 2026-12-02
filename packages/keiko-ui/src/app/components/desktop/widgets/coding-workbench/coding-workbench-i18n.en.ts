@@ -1,10 +1,6 @@
 import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 export const EN_CODING_WORKBENCH_MESSAGES = {
   ...EN_AUTONOMY_MODE_LABELS,
-  "codingWorkbench.progress.working": "Working",
-  "codingWorkbench.progress.approval": "Waiting for your approval",
-  "codingWorkbench.progress.question": "Your answer is needed",
-  "codingWorkbench.progress.paused": "Paused",
   "codingWorkbench.progress.review": "Review now",
   "codingWorkbench.progress.answer": "Answer question",
   "codingWorkbench.attach.preparing":
@@ -699,8 +695,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.group.other": "{count} other steps",
   "codingWorkbench.activity.group.other.one": "1 other step",
   "codingWorkbench.timeline.title": "Activity",
-  "codingWorkbench.timeline.instructions":
-    "Focus the timeline, then use Arrow or Page Up and Page Down keys to scroll.",
   "codingWorkbench.timeline.listLabel": "Coding run event timeline",
   "codingWorkbench.timeline.tool.git_status": "Git status",
   "codingWorkbench.timeline.tool.repository_search": "Repository search",
@@ -821,7 +815,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.retry": "Reconnect activity",
   "codingWorkbench.activity.truncated": "Activity truncated.",
   "codingWorkbench.activity.dropped": "{count} update(s) omitted.",
-  "codingWorkbench.activity.truncationMark": "Output truncated",
+  "codingWorkbench.activity.truncationMark": "Text shortened",
+  "codingWorkbench.activity.messageShed": "This message\u2019s text is no longer shown.",
   "codingWorkbench.activity.outputLimitReached":
     "This answer reached the model's output limit and was cut off.",
   "codingWorkbench.activity.answerLoading": "Loading the rest…",
@@ -1352,6 +1347,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The check is still failing, and this run did not change it after Keiko asked. It may have been failing before this run started.",
   "codingWorkbench.resourceStatus.unavailable": "Unavailable",
   "codingWorkbench.announcement.runChecking": "Checking the run status.",
+  "codingWorkbench.announcement.answerNeeded": "Your answer is needed",
   "codingWorkbench.announcement.noActiveRun": "No active coding run.",
   "codingWorkbench.announcement.recoveryComplete": "Recovery acknowledgement complete.",
   "codingWorkbench.announcement.setupReady": "Authentication setup plan ready.",
@@ -1586,8 +1582,21 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.firstStep.slow": "Still working — the model is slow to answer.",
   "codingWorkbench.activity.failedTimes": "Failed {count} times in this run",
   "codingWorkbench.activity.took": "Took {duration}",
-  "codingWorkbench.activity.command": "Command",
+  "codingWorkbench.activity.commandRow.exit": "exit {code}",
+  "codingWorkbench.activity.commandRow.lines": "{count} lines",
+  "codingWorkbench.activity.commandRow.lines.one": "1 line",
+  "codingWorkbench.activity.commandRow.loading": "Loading command …",
+  "codingWorkbench.activity.commandRow.unavailable":
+    "This call\u2019s command and output are no longer available.",
+  "codingWorkbench.activity.commandRow.readFailed":
+    "The command and its output could not be loaded.",
+  "codingWorkbench.activity.commandRow.retry": "Load again",
+  "codingWorkbench.activity.commandRow.noOutput": "No output",
+  "codingWorkbench.activity.commandRow.error": "Error message",
+  "codingWorkbench.activity.commandRow.modelSaw": "Model received {kept} of {total} lines",
+  "codingWorkbench.activity.commandRow.modelSawStart": "Model received only the start",
   "codingWorkbench.activity.prompt": "Prompt",
+  "codingWorkbench.activity.input": "Input",
   "codingWorkbench.activity.agentMessage": "Message to the agent",
   "codingWorkbench.activity.attachments": "Sent with this message",
   "codingWorkbench.activity.subagentReport": "Report",
@@ -1596,8 +1605,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.hiddenLines.one": "1 line hidden",
   "codingWorkbench.activity.linesShortened": "Long lines were shortened.",
   "codingWorkbench.activity.textShortened": "The text was shortened.",
-  "codingWorkbench.activity.detailOmitted": "The command and its output are no longer shown live.",
-  "codingWorkbench.activity.outputShortened": "Output shortened for the model",
+  "codingWorkbench.activity.detailOmitted": "This call\u2019s details are no longer available.",
   "codingWorkbench.activity.outputShortened.hint":
     "The model saw only the start of this result; the rest was kept out of its context.",
   "codingWorkbench.activity.outputShortened.hintLines":

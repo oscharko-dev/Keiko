@@ -4,6 +4,7 @@ import {
   CODING_SAFE_ACTIVITY_MAX_TOOL_COMMAND_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TOOL_AGENT_NAME_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TOOL_ERROR_CHARS,
+  CODING_SAFE_ACTIVITY_MAX_TOOL_INPUT_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TOOL_OUTPUT_PART_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TOOL_TASK_DESCRIPTION_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TOOL_TASK_PROMPT_CHARS,
@@ -29,6 +30,7 @@ type ToolDetail = Pick<
   | "failureOrigin"
   | "durationMs"
   | "command"
+  | "input"
   | "output"
   | "errorText"
   | "outputShortened"
@@ -45,28 +47,65 @@ export function openCodeToolDetail(
   state: Readonly<Record<string, unknown>>,
   displayState: CodingSafeActivityToolState,
 ): ToolDetail {
-  // Only a shell's output is the command's answer a person reads; another tool's content is a file,
-  // a search result or a program's value, which its own row facts already summarise.
-  const shell = name === "shell";
-  const command = shell ? shellCommand(state) : undefined;
-  const output = shell ? toolOutput(state) : undefined;
-  const errorText = state.status === "error" ? toolErrorText(state.error) : undefined;
-  const origin = failureOrigin(name, state, displayState);
-  const durationMs = partDuration(part);
-  const shortened = shortenedOutput(state);
   // A Code Mode `execute` row is named by the nested calls the runtime reports it made
   // (`metadata.toolCalls`), never by the program's source text, which names what it mentions, not
   // what ran (#4491).
   return {
     ...programDetail(name, state),
-    ...(shortened === undefined ? {} : { outputShortened: shortened }),
-    ...(origin === undefined ? {} : { failureOrigin: origin }),
-    ...(durationMs === undefined ? {} : { durationMs }),
-    ...(command === undefined ? {} : { command }),
-    ...(output === undefined ? {} : { output }),
-    ...(errorText === undefined ? {} : { errorText }),
+    ...present("outputShortened", shortenedOutput(state)),
+    ...present("failureOrigin", failureOrigin(name, state, displayState)),
+    ...present("durationMs", partDuration(part)),
+    ...toolTexts(name, state),
     ...subagentDetail(name, state),
   };
+}
+
+// Every call opens to what the model sent and what came back (#4586): a shell's command line, any
+// other tool's arguments, its result and the error it returned. A subagent's arguments are its own
+// agent, task and prompt facts.
+function toolTexts(
+  name: string,
+  state: Readonly<Record<string, unknown>>,
+): Pick<ToolDetail, "command" | "input" | "output" | "errorText"> {
+  // A question's arguments and answers are the person's own exchange, shown in its question card.
+  if (name === "question") return present("errorText", errorTextOf(state));
+  const shell = name === "shell";
+  return {
+    ...present("command", shell ? shellCommand(state) : undefined),
+    ...present("input", shell || name === "subagent" ? undefined : toolInput(state)),
+    ...present("output", shell ? toolOutput(state) : toolResult(state)),
+    ...present("errorText", errorTextOf(state)),
+  };
+}
+
+function errorTextOf(
+  state: Readonly<Record<string, unknown>>,
+): CodingSafeActivityToolText | undefined {
+  return state.status === "error" ? toolErrorText(state.error) : undefined;
+}
+
+function present<K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> {
+  return (value === undefined ? {} : { [key]: value }) as Partial<Record<K, V>>;
+}
+
+// The arguments as the model wrote them, as indented JSON. A call without arguments shows none.
+function toolInput(
+  state: Readonly<Record<string, unknown>>,
+): CodingSafeActivityToolText | undefined {
+  const input = record(state.input);
+  if (input === undefined || Object.keys(input).length === 0) return undefined;
+  return boundedToolText(JSON.stringify(input, null, 2), CODING_SAFE_ACTIVITY_MAX_TOOL_INPUT_CHARS);
+}
+
+// A file change reports the diff it made (`metadata.diff`); that is its result a reader checks, not
+// the runtime's one-line confirmation. Any other call shows the result it returned; only a shell
+// streams printed text while it runs.
+function toolResult(
+  state: Readonly<Record<string, unknown>>,
+): CodingSafeActivityToolOutput | undefined {
+  const diff = record(state.metadata)?.diff;
+  const shown = typeof diff === "string" && diff.trim() !== "" ? diff : contentText(state);
+  return shown === undefined ? undefined : toolOutputPreview(shown);
 }
 
 function programDetail(
@@ -400,12 +439,14 @@ export function redactToolTexts(
   secrets: readonly string[],
 ): CodingSafeActivityToolPresentation {
   if (secrets.length === 0) return presentation;
-  const { command, output, errorText, agentName, taskDescription, taskPrompt } = presentation;
-  const texts = [command, output, errorText, agentName, taskDescription, taskPrompt];
+  const { command, input, output, errorText, agentName, taskDescription, taskPrompt } =
+    presentation;
+  const texts = [command, input, output, errorText, agentName, taskDescription, taskPrompt];
   if (texts.every((text) => text === undefined)) return presentation;
   return {
     ...presentation,
     ...redacted("command", command, CODING_SAFE_ACTIVITY_MAX_TOOL_COMMAND_CHARS, secrets),
+    ...redacted("input", input, CODING_SAFE_ACTIVITY_MAX_TOOL_INPUT_CHARS, secrets),
     ...redacted("errorText", errorText, CODING_SAFE_ACTIVITY_MAX_TOOL_ERROR_CHARS, secrets),
     ...redacted("agentName", agentName, CODING_SAFE_ACTIVITY_MAX_TOOL_AGENT_NAME_CHARS, secrets),
     ...redacted(

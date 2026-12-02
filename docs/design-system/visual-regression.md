@@ -38,7 +38,7 @@ fidelity probes (product `globals.css` vs the governed DS reference CSS) **and**
 | Inputs                | `.c-check/.c-radio/.c-slider/.c-stepper/.c-combo/.c-tagfield/.c-datefield/.c-fileitem`  | `keiko-inputs.css`          | `inputs.html`         | #1298       | 7     |
 | Navigation            | `.c-crumbs/.c-back/.c-utabs/.c-pager/.c-ctx/.c-steps`                                   | `keiko-nav.css`             | `nav-components.html` | #1298       | 7     |
 | Component states      | 11-state applicability matrix (data-state)                                              | `keiko-semantic-tokens.css` | `states.html`         | #1299       | 7     |
-| App shell / chrome    | `.header/.hd/.workspace/.ws/.rail/.stage/.footer/.ws-fab/.ws-zoom`                      | shell tier                  | running app `/`       | #1293       | 6     |
+| App shell / chrome    | `.header/.hd/.workspace/.ws/.rail/.stage/.footer`                                       | shell tier                  | running app `/`       | #1293       | 6     |
 | High-traffic surfaces | chat / QI / grounded / Local Knowledge / memoria / relationships / files / editor / Git | semantic tier               | seeded app workspaces | #1294/#1295 | 6     |
 | Editor token tier     | `--ed-*` (chrome, gutter, 12-colour syntax, selection/find, diff, agent, focus)         | `keiko-editor-tokens.css`   | `editor-*.html` (7)   | editor tier | 4     |
 

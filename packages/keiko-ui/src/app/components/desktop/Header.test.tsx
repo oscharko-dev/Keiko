@@ -2,13 +2,31 @@
 // the window buttons are wired to the workspace API instead of being dead
 // controls, the tab strip no longer advertises a non-existent tab model,
 // and the project tab exposes its full name via title once truncated.
-import { fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
-import { Header } from "./Header";
+import { Header, type HeaderWorkspaceZoom } from "./Header";
 
-function renderHeader(overrides: Partial<Parameters<typeof Header>[0]> = {}) {
+type HeaderProps = Parameters<typeof Header>[0];
+type ZoomControls = HeaderWorkspaceZoom & {
+  onZoomTo: Mock<(zoom: number) => void>;
+  onFit: Mock<() => void>;
+  onReset: Mock<() => void>;
+};
+
+function zoomControls(zoom = 1, canFit = true): ZoomControls {
+  return {
+    zoom,
+    canFit,
+    onZoomTo: vi.fn<(zoom: number) => void>(),
+    onFit: vi.fn<() => void>(),
+    onReset: vi.fn<() => void>(),
+  };
+}
+
+function renderHeader(overrides: Partial<HeaderProps> = {}): HeaderProps {
   const props = {
+    workspaceZoom: zoomControls(),
     layoutLocked: false,
     onToggleLayoutLock: vi.fn(),
     onTileAll: vi.fn(),
@@ -41,6 +59,53 @@ describe("Header window controls (C023)", () => {
   });
 });
 
+describe("Header workspace zoom (owner decision 2026-11-30)", () => {
+  it("sits left of the layout tools and steps, fits and resets the workspace zoom", () => {
+    const workspaceZoom = zoomControls(1);
+    renderHeader({ workspaceZoom });
+    const names = screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
+    expect(names.slice(0, 5)).toEqual([
+      "Zoom out",
+      "Fit workspace to windows",
+      "100% - reset",
+      "Zoom in",
+      "Lock layout",
+    ]);
+    expect(screen.getByRole("group", { name: "Workspace zoom" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(workspaceZoom.onZoomTo).toHaveBeenLastCalledWith(1.2);
+    fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+    expect(workspaceZoom.onZoomTo).toHaveBeenLastCalledWith(0.8);
+    fireEvent.click(screen.getByRole("button", { name: "Fit workspace to windows" }));
+    expect(workspaceZoom.onFit).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "100% - reset" }));
+    expect(workspaceZoom.onReset).toHaveBeenCalledOnce();
+  });
+
+  it("snaps a step across 100% onto 100% and shows the rounded percentage", () => {
+    const workspaceZoom = zoomControls(0.9);
+    renderHeader({ workspaceZoom });
+    expect(screen.getByRole("button", { name: "90% - reset" })).toHaveTextContent("90%");
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(workspaceZoom.onZoomTo).toHaveBeenLastCalledWith(1);
+  });
+
+  it("disables each zoom action at its limit, fit without windows, and all of them while locked", () => {
+    renderHeader({ workspaceZoom: zoomControls(2.5, false) });
+    expect(screen.getByRole("button", { name: "Zoom in" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Zoom out" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Fit workspace to windows" })).toBeDisabled();
+    cleanup();
+    renderHeader({ workspaceZoom: zoomControls(0.3) });
+    expect(screen.getByRole("button", { name: "Zoom out" })).toBeDisabled();
+    cleanup();
+    renderHeader({ layoutLocked: true });
+    for (const name of ["Zoom out", "Fit workspace to windows", "100% - reset", "Zoom in"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+  });
+});
+
 describe("Header release controls", () => {
   it("exposes a reversible layout lock and disables arrangement commands while locked", () => {
     const props = renderHeader({ layoutLocked: true });
@@ -57,7 +122,7 @@ describe("Header release controls", () => {
     renderHeader();
     expect(screen.queryByRole("button", { name: "New window" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open quick access" })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button")).toHaveLength(4);
+    expect(screen.getAllByRole("button")).toHaveLength(8);
   });
 });
 
@@ -105,6 +170,7 @@ describe("Header split action wording (F039 C401)", () => {
     render(
       <I18nProvider>
         <Header
+          workspaceZoom={zoomControls()}
           layoutLocked={false}
           onToggleLayoutLock={vi.fn()}
           onTileAll={vi.fn()}
@@ -137,6 +203,7 @@ describe("Header brand (C399)", () => {
   it("keeps the logo decorative next to the visible wordmark (no 'Keiko Keiko')", () => {
     const { container } = render(
       <Header
+        workspaceZoom={zoomControls()}
         layoutLocked={false}
         onToggleLayoutLock={vi.fn()}
         onTileAll={vi.fn()}

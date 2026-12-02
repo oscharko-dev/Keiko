@@ -133,14 +133,14 @@ describe("Issue #1580 — workspace re-render performance", () => {
     readonly rerender: (next: UseWorkspaceResult) => void;
   }> {
     const wsRef = createRef<HTMLDivElement>();
-    const openPalette = (): void => undefined;
-    const result = render(<Workspace ws={ws} wsRef={wsRef} openPalette={openPalette} />);
+    const onNewChat = (): void => undefined;
+    const result = render(<Workspace ws={ws} wsRef={wsRef} onNewChat={onNewChat} />);
     await act(async () => {
       await vi.dynamicImportSettled();
     });
     // wsRef is a WindowFrame prop; reuse it across rerenders so it stays stable.
     const rerender = (next: UseWorkspaceResult): void => {
-      result.rerender(<Workspace ws={next} wsRef={wsRef} openPalette={openPalette} />);
+      result.rerender(<Workspace ws={next} wsRef={wsRef} onNewChat={onNewChat} />);
     };
     return { rerender };
   }
@@ -326,9 +326,9 @@ describe("Issue #1580 — scene zoom rendering mode", () => {
     const wins = [appWindow({ id: "agents-1", type: "agents" })];
     const ws = workspace(api, { wins, view });
     const wsRef = createRef<HTMLDivElement>();
-    const openPalette = (): void => undefined;
+    const onNewChat = (): void => undefined;
     const { container, rerender } = render(
-      <Workspace ws={ws} wsRef={wsRef} openPalette={openPalette} />,
+      <Workspace ws={ws} wsRef={wsRef} onNewChat={onNewChat} />,
     );
     const scene = (): HTMLElement => {
       const el = container.querySelector<HTMLElement>(".ws-scene");
@@ -337,7 +337,7 @@ describe("Issue #1580 — scene zoom rendering mode", () => {
     };
     const setView = (next: View): void => {
       act(() => {
-        rerender(<Workspace ws={{ ...ws, view: next }} wsRef={wsRef} openPalette={openPalette} />);
+        rerender(<Workspace ws={{ ...ws, view: next }} wsRef={wsRef} onNewChat={onNewChat} />);
       });
     };
     return { scene, setView };

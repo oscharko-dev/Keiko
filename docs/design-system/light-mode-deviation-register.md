@@ -18,8 +18,8 @@ pattern (dark lines 656–724, light 725–751). This is mature and correct — 
 The **defect** is the one-off override layer the epic forbids: **49 component-scoped `[data-theme="light"] .selector`
 rules** patch individual components that hardcoded dark-biased literals (raw `rgba(0,0,0,…)` shadows,
 `oklch(1 0 0/…)` white insets) instead of routing through tokens. Where a component has the same raw-shadow
-defect but was **never** given a patch, it leaks a dark shadow into Light Mode. The canonical example is `.ws-fab`:
-a code comment at `globals.css:22231` ("C415 — `.ws-fab` keeps a hardcoded 50%-black drop shadow in light theme")
+defect but was **never** given a patch, it leaks a dark shadow into Light Mode. The canonical example was `.ws-fab`
+(retired with the window launcher on 2026-11-30): a code comment in `globals.css` ("C415 — `.ws-fab` keeps a hardcoded 50%-black drop shadow in light theme")
 documents that the fix for a raw `rgba(0,0,0,0.55)` shadow was a per-component light override rather than tokenising
 the shadow. The correct fix is to route every shadow/overlay through a token (`--shadow-card`/`--shadow-pop` or a
 new `--overlay-scrim`/`--shadow-*`) so light values flow automatically. This work is owned by
@@ -144,3 +144,9 @@ component-scoped `[data-theme="light"]` overrides: 10 required, 39 approved devi
 `z-index` governance item. No `[data-theme="light"]` rule and no hardcoded-dark-shadow surface is left
 unclassified. Reproduction steps are provided for every row in Table A; Table B rows reproduce via the same
 theme-toggle harness and the cited selector.
+
+**2026-11-30:** the workspace zoom control (A3, `.ws-zoom`) moved into the header, where it uses
+the header tool buttons, and the workspace FAB (A7, `.ws-fab`, including its C415 light override)
+was removed together with the window-launcher palette (owner decision, see
+[`../owner-decisions.md`](../owner-decisions.md)). Their rows remain as history; no `.ws-zoom` or
+`.ws-fab` rule is left in `globals.css`.

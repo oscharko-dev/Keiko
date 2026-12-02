@@ -106,9 +106,10 @@ describe("CommandPalette", () => {
     topWindow.remove();
   });
 
-  it("uses the FAB fallback instead of document.body", () => {
-    const fab = document.createElement("button");
-    fab.className = "ws-fab";
+  it("uses the workspace surface fallback instead of document.body", () => {
+    const fab = document.createElement("main");
+    fab.className = "workspace";
+    fab.tabIndex = 0;
     document.body.appendChild(fab);
 
     const { unmount } = render(
