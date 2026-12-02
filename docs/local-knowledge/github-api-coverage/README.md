@@ -9,6 +9,11 @@ and the parameters of the connector's read routes. The normalized union indexes 
 method and templated path. The source keys on an operation identify the deployments that describe
 it. The provider registry controls executable operations and repository authority.
 
+Run `npm run check:github-api-inventory` to validate the tracked manifest offline. The provider's
+registry test checks the method, path and emitted parameters of each REST operation against all six
+snapshots. The account-wide repository list uses the managed registry and is callable only from
+Settings. Chat and Coding offer only Pod-scoped operations.
+
 Download each source from its recorded URL to a private cache directory, using the filename in the
 URL. Check the recorded digests and rebuild the normalized inventory with the same command.
 
@@ -17,7 +22,8 @@ node scripts/testing/github-chat-lab/openapi-inventory.mjs --check "$OPENAPI_CAC
 ```
 
 An update to the upstream commit or supported Enterprise Server releases requires refreshing the
-pinned sources, rebuilding with `--write` and reviewing the operation and parameter diff.
+pinned sources, rebuilding with `--write` and reviewing the operation and parameter diff before
+updating the offline manifest pin.
 
 [GitHub's OpenAPI documentation](https://docs.github.com/en/rest/about-the-rest-api/about-the-openapi-description-for-the-rest-api)
 

@@ -21,7 +21,6 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   GatewayResponseBodyValidationError,
-  gatewayFetch,
   OutboundHttpEgressError,
   readBytesCapped,
   type GatewayFetchOptions,
@@ -33,9 +32,11 @@ import {
   UnsupportedSecretSpellingError,
 } from "@oscharko-dev/keiko-security";
 import {
+  admitConnectorVerification,
   connectorEgressPolicy,
+  fetchGovernedConnector,
   isConnectorTlsFailure,
-  resolveConnectorAddressClass,
+  type ConnectorAddressClass,
 } from "./connectorEgress.js";
 import { readBodyBounded } from "./boundedResponseBody.js";
 
@@ -158,7 +159,7 @@ async function dispatch(
   signal: AbortSignal,
 ): Promise<{ response: Response; token: string | undefined }> {
   let token: string | undefined;
-  const response = await gatewayFetch(request.url, {
+  const response = await fetchGovernedConnector(request.url, {
     method: request.method,
     prepareHeaders: () => {
       const headers = preferredHeaders(request);
@@ -175,7 +176,7 @@ async function dispatch(
     egress: connectorEgressPolicy(options.egress, target.addressClass),
     maxResponseBytes: request.maxResponseBytes + 65_536,
     log: options.gatewayLog(),
-    logContext: { correlationId: options.correlationId },
+    correlationId: options.correlationId,
     fetchImpl: options.fetchImpl,
   });
   return { response, token };
@@ -262,7 +263,7 @@ function operationWire(
 function compatibleAddressClass(
   value: unknown,
   deployment: GitHubTargetAdmission["endpoints"]["deployment"],
-): boolean {
+): value is GitHubTargetAdmission["addressClass"] {
   return value === "public" || (value === "private" && deployment === "enterprise-server");
 }
 
@@ -389,21 +390,17 @@ function recordGitHubTransportFailure(
   );
 }
 
-async function verificationTarget(
+function verificationTarget(
   endpoints: GitHubTargetAdmission["endpoints"],
   expectedAddressClass: GitHubGatewayVerificationOptions["expectedAddressClass"],
   signal: AbortSignal,
 ): Promise<GitHubTargetAdmission | undefined> {
-  const addressClass =
-    endpoints.deployment === "enterprise-server"
-      ? await resolveConnectorAddressClass(endpoints.restUrl, signal)
-      : "public";
-  if (
-    (addressClass !== "public" && addressClass !== "private") ||
-    (expectedAddressClass !== undefined && expectedAddressClass !== addressClass)
-  )
-    return undefined;
-  return { endpoints, addressClass };
+  return admitConnectorVerification({ endpoints }, endpoints.restUrl, signal, {
+    fixed: endpoints.deployment === "enterprise-server" ? undefined : "public",
+    expected: expectedAddressClass,
+    accepts: (value: ConnectorAddressClass): value is GitHubTargetAdmission["addressClass"] =>
+      compatibleAddressClass(value, endpoints.deployment),
+  });
 }
 
 /** Verify one operator-provided connection. Its address class remains fixed across both probes. */

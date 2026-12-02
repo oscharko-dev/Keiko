@@ -1,5 +1,8 @@
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import type { GitHubReadTool } from "@oscharko-dev/keiko-connectors/github-provider";
+import type {
+  GitHubReadObservation,
+  GitHubReadTool,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import {
   defineActivityLogOperation,
   activityLogEvent,
@@ -18,6 +21,7 @@ const GITHUB_READ = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: true,
       values: [
+        "github.repositories",
         "github.pull-requests",
         "github.review-queue",
         "github.pull-request",
@@ -41,6 +45,35 @@ const GITHUB_READ = defineActivityLogOperation({
       required: true,
       values: ["completed", "refused"],
     },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "aborted",
+        "access-forbidden",
+        "connector-scope-missing",
+        "credential-reflected",
+        "github-diff-unavailable",
+        "github-response-unavailable",
+        "invalid-arguments",
+        "invalid-or-expired-token",
+        "missing-permission",
+        "not-github-api",
+        "primary-rate-limit",
+        "redirect-refused",
+        "repository-outside-scope",
+        "repository-unavailable",
+        "secondary-rate-limit",
+        "sso-authorization-required",
+        "target-refused",
+        "tls-untrusted",
+        "transport",
+        "unknown-operation",
+        "unreachable",
+        "unsupported-enterprise-server",
+      ],
+    },
     hiddenContentCount: { type: "integer", dataClass: "count", required: true },
     trimmed: { type: "boolean", dataClass: "closed-enum", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
@@ -59,15 +92,13 @@ export function recordGitHubRead(
   log: ServerLogSink | undefined,
   correlationId: string,
   operation: GitHubReadTool,
-  outcome: "completed" | "refused",
-  hiddenContentCount: number,
-  trimmed: boolean,
+  observation: GitHubReadObservation,
 ): void {
   log?.write(
     activityLogEvent(
       GITHUB_READ,
-      { correlationId, level: outcome === "completed" ? "info" : "warn" },
-      { operation, outcome, hiddenContentCount, trimmed, completeness: "complete", loss: "none" },
+      { correlationId, level: observation.outcome === "completed" ? "info" : "warn" },
+      { operation, ...observation, completeness: "complete", loss: "none" },
     ),
   );
 }

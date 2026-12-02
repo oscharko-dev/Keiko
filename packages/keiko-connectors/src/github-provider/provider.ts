@@ -16,7 +16,16 @@ import {
   type GitHubProbeResult,
 } from "../github-connection-verification.js";
 import { projectGitHubOperation } from "./projections.js";
-import { githubReadOperations, type GitHubReadOperation, type GitHubReadTool } from "./registry.js";
+import {
+  githubReadRefusal as refusal,
+  isGitHubReadRefusal,
+  type GitHubReadRefusal,
+} from "./refusals.js";
+import {
+  githubPodReadOperations,
+  type GitHubReadOperation,
+  type GitHubReadTool,
+} from "./registry.js";
 import { githubOperationRequest, type GitHubOperationRequest } from "./requests.js";
 import { resolveGitHubRepository, type GitHubRepositoryScope } from "./repositoryScope.js";
 
@@ -42,18 +51,31 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
     request: GitHubOperationRequest,
     context: Context,
   ) => Promise<GitHubHttpReadResult>;
-  readonly activity: {
-    readonly recordRead: (
-      correlationId: string,
-      operation: GitHubReadTool,
-      outcome: "completed" | "refused",
-      hiddenCount: number,
-      trimmed: boolean,
-    ) => void;
-  };
+  readonly activity: GitHubReadActivity;
 }
 
-function argumentsFor(
+export type GitHubReadFailure = GitHubReadRefusal | "aborted" | "transport";
+
+interface GitHubReadFacts {
+  readonly hiddenContentCount: number;
+  readonly trimmed: boolean;
+}
+
+export type GitHubReadObservation = GitHubReadFacts &
+  (
+    | { readonly outcome: "completed" }
+    | { readonly outcome: "refused"; readonly reason: GitHubReadFailure }
+  );
+
+export interface GitHubReadActivity {
+  readonly recordRead: (
+    correlationId: string,
+    operation: GitHubReadTool,
+    observation: GitHubReadObservation,
+  ) => void;
+}
+
+export function argumentsFor(
   value: CatalogJsonObject,
   operation: GitHubReadOperation,
 ): CatalogJsonObject | undefined {
@@ -66,10 +88,6 @@ function argumentsFor(
     if (error instanceof ToolCatalogError) return undefined;
     throw error;
   }
-}
-
-function refusal(reason: string, facts: CatalogJsonObject = {}): ManagedMcpToolResult {
-  return { isError: true, data: { outcome: "refused", reason, ...facts } };
 }
 
 function observedRemoteFailure(
@@ -198,24 +216,54 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   });
 }
 
+function observeResult(result: ManagedMcpToolResult): GitHubReadObservation {
+  const { hiddenContentCount, truncated, reason } = result.data;
+  const facts = {
+    hiddenContentCount: typeof hiddenContentCount === "number" ? hiddenContentCount : 0,
+    trimmed: truncated === true,
+  };
+  return result.isError === true
+    ? { ...facts, outcome: "refused", reason: isGitHubReadRefusal(reason) ? reason : "transport" }
+    : { ...facts, outcome: "completed" };
+}
+
+export async function observeRead<Result extends ManagedMcpToolResult>(
+  activity: GitHubReadActivity,
+  operation: GitHubReadTool,
+  context: ManagedMcpInvocationContext,
+  run: () => Promise<Result>,
+): Promise<Result> {
+  let observation: GitHubReadObservation | undefined;
+  try {
+    const result = await run();
+    observation = observeResult(result);
+    return { ...result, data: { ...result.data, operation } };
+  } finally {
+    activity.recordRead(
+      context.correlationId,
+      operation,
+      observation ?? {
+        outcome: "refused",
+        reason: context.signal.aborted ? "aborted" : "transport",
+        hiddenContentCount: 0,
+        trimmed: false,
+      },
+    );
+  }
+}
+
 /** Stable managed declarations without a server or a configured connection at startup. */
 export function createGitHubReadProvider<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
 ): ManagedMcpProvider<Context> {
   const tools = Object.freeze(
-    githubReadOperations().map((operation) =>
+    githubPodReadOperations().map((operation) =>
       Object.freeze({
         ...operation.declaration,
-        async execute(args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> {
-          const result = await execute(options, operation, args, context);
-          options.activity.recordRead(
-            context.correlationId,
-            operation.tool,
-            result.isError === true ? "refused" : "completed",
-            typeof result.data.hiddenContentCount === "number" ? result.data.hiddenContentCount : 0,
-            result.data.truncated === true,
+        execute(args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> {
+          return observeRead(options.activity, operation.tool, context, () =>
+            execute(options, operation, args, context),
           );
-          return { ...result, data: { ...result.data, operation: operation.tool } };
         },
       }),
     ),

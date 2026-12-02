@@ -38,3 +38,8 @@ Saving verifies the account and records any classic scopes and expiration GitHub
 Fine-grained permissions start as **Not yet verified**. A failed repository read may mean the
 repository was omitted from the token, approval is pending, or the account lacks access. When
 GitHub asks for single sign-on, authorize the token for that organization before retrying.
+
+Settings verifies the GitHub identity without selecting a repository. A 404 from an identity or
+server metadata probe means the configured URL did not answer as a supported GitHub API. The
+repository-unavailable result applies to GitHub Pod repository selection and scoped reads, where
+a specific repository has been requested.

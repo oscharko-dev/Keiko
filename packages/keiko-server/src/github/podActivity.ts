@@ -9,6 +9,7 @@ export type GitHubPodAction =
   | "list"
   | "list-repositories"
   | "create"
+  | "update"
   | "rename"
   | "change-scope"
   | "add-repository"
@@ -24,7 +25,11 @@ export type GitHubPodFailure =
   | "limit"
   | "storage-busy"
   | "authorization-changed"
-  | "storage-unavailable";
+  | "storage-unavailable"
+  | "internal"
+  | "unsupported-runtime"
+  | "pod-unavailable"
+  | "confirmation-unconfirmed";
 
 const GITHUB_POD_ACTIVITY = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -42,6 +47,7 @@ const GITHUB_POD_ACTIVITY = defineActivityLogOperation({
         "list",
         "list-repositories",
         "create",
+        "update",
         "rename",
         "change-scope",
         "add-repository",
@@ -83,6 +89,10 @@ const GITHUB_POD_ACTIVITY = defineActivityLogOperation({
         "storage-busy",
         "authorization-changed",
         "storage-unavailable",
+        "internal",
+        "unsupported-runtime",
+        "pod-unavailable",
+        "confirmation-unconfirmed",
       ],
     },
     completeness: { type: "string", dataClass: "completeness-state", required: true },

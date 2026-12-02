@@ -1,11 +1,20 @@
+import { Buffer } from "node:buffer";
 import { describe, expect, it, vi, type Mock } from "vitest";
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
   ManagedMcpInvocationContext,
   ManagedMcpProvider,
   ManagedMcpTool,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
-import { createGitHubReadProvider, type GitHubReadProviderOptions } from "./provider.js";
+import {
+  createGitHubReadProvider,
+  type GitHubHttpReadResult,
+  type GitHubReadProviderOptions,
+} from "./provider.js";
+import { githubReadRefusal, GITHUB_READ_REFUSAL_RULES } from "./refusals.js";
+import { createGitHubRepositoryListTool } from "./repositoryListing.js";
+import type { GitHubReadTool } from "./registry.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
 
 const context: ManagedMcpInvocationContext = {
@@ -17,7 +26,7 @@ const context: ManagedMcpInvocationContext = {
 
 type TestOptions = GitHubReadProviderOptions<ManagedMcpInvocationContext>;
 
-function fixture(): {
+function fixture(maxTextBytes = 2048): {
   readonly read: ManagedMcpProvider<ManagedMcpInvocationContext>;
   readonly detail: ManagedMcpTool<ManagedMcpInvocationContext>;
   readonly binding: Mock<TestOptions["binding"]>;
@@ -48,7 +57,12 @@ function fixture(): {
     }),
   );
   const activity = { recordRead: vi.fn<TestOptions["activity"]["recordRead"]>() };
-  const read = createGitHubReadProvider({ binding, request, activity, maxTextBytes: () => 2048 });
+  const read = createGitHubReadProvider({
+    binding,
+    request,
+    activity,
+    maxTextBytes: () => maxTextBytes,
+  });
   const detail = read.tools().find(({ name }) => name === "github.pull-request");
   if (detail === undefined) throw new TypeError("Missing pull request read");
   return { read, detail, binding, request, activity };
@@ -73,6 +87,7 @@ describe("GitHub managed provider", () => {
       data: {
         outcome: "refused",
         reason: "repository-outside-scope",
+        rule: GITHUB_READ_REFUSAL_RULES["repository-outside-scope"],
         operation: "github.pull-request",
       },
     });
@@ -85,7 +100,12 @@ describe("GitHub managed provider", () => {
       const f = fixture();
       await expect(f.detail.execute({ number: 42, [key]: "synthetic" }, context)).resolves.toEqual({
         isError: true,
-        data: { outcome: "refused", reason: "invalid-arguments", operation: "github.pull-request" },
+        data: {
+          outcome: "refused",
+          reason: "invalid-arguments",
+          operation: "github.pull-request",
+          rule: GITHUB_READ_REFUSAL_RULES["invalid-arguments"],
+        },
       });
       expect(f.binding).not.toHaveBeenCalled();
       expect(f.request).not.toHaveBeenCalled();
@@ -124,9 +144,353 @@ describe("GitHub managed provider", () => {
     expect(f.activity.recordRead).toHaveBeenCalledExactlyOnceWith(
       context.correlationId,
       "github.pull-request",
-      "completed",
-      2,
-      false,
+      { outcome: "completed", hiddenContentCount: 2, trimmed: false },
     );
   });
+});
+
+function response(body: unknown, status = 200, headers?: HeadersInit): GitHubHttpReadResult {
+  return { kind: "response", status, headers: new Headers(headers), body };
+}
+
+function tool(
+  f: ReturnType<typeof fixture>,
+  name: GitHubReadTool,
+): ManagedMcpTool<ManagedMcpInvocationContext> {
+  const entry = f.read.tools().find((candidate) => candidate.name === name);
+  if (entry === undefined) throw new TypeError("GitHub test operation is unavailable");
+  return entry;
+}
+
+const SHA = "a".repeat(40);
+const PULL = { number: 42, title: "Synthetic title", body: "Synthetic body", state: "open" };
+const FILE = { filename: "src/fixture.ts", patch: "+fixture" };
+const COMMENT = { id: 17, body: "Synthetic comment", author_association: "MEMBER" };
+const OWN_PENDING = { state: "PENDING", user: { id: 7 }, body: "Own pending review" };
+const OTHER_PENDING = { state: "PENDING", user: { id: 8 }, body: "Another pending review" };
+const GRAPH = {
+  data: {
+    repository: {
+      pullRequest: {
+        reviewThreads: {
+          pageInfo: { hasNextPage: true, endCursor: "fixture-cursor" },
+          nodes: [
+            { id: "thread", isResolved: true, comments: { totalCount: 1, nodes: [COMMENT] } },
+          ],
+        },
+      },
+    },
+  },
+};
+
+const OPERATION_CASES = [
+  [
+    "github.pull-requests",
+    { state: "open" },
+    [PULL],
+    [{ number: 42, text: "Synthetic body", untrusted: true }],
+  ],
+  ["github.review-queue", {}, { items: [PULL] }, [{ number: 42, state: "open", untrusted: true }]],
+  [
+    "github.pull-request",
+    { number: 42 },
+    PULL,
+    [{ number: 42, text: "Synthetic body", untrusted: true }],
+  ],
+  [
+    "github.pull-request-diff",
+    { number: 42 },
+    "+fixture",
+    [{ patch: "+fixture", untrusted: true }],
+  ],
+  [
+    "github.pull-request-commits",
+    { number: 42 },
+    [{ sha: SHA, commit: { message: "Synthetic commit" } }],
+    [{ commit: SHA, text: "Synthetic commit", untrusted: true }],
+  ],
+  [
+    "github.pull-request-files",
+    { number: 42, path: FILE.filename },
+    [FILE, { filename: "other.ts" }],
+    [{ path: FILE.filename, patch: "+fixture", untrusted: true }],
+  ],
+  [
+    "github.content",
+    { commit: SHA, path: FILE.filename },
+    { type: "file", path: FILE.filename, encoding: "base64", content: "Zml4dHVyZQ==" },
+    [{ path: FILE.filename, text: "fixture", untrusted: true }],
+  ],
+  [
+    "github.compare",
+    { base: SHA, head: "b".repeat(40) },
+    { files: [FILE] },
+    [{ path: FILE.filename, patch: "+fixture", untrusted: true }],
+  ],
+  [
+    "github.check-runs",
+    { commit: SHA, checkName: "checks" },
+    {
+      check_runs: [{ name: "checks", conclusion: "failure", output: { summary: "Check details" } }],
+    },
+    [{ name: "checks", conclusion: "failure", text: "Check details", untrusted: true }],
+  ],
+  [
+    "github.commit-status",
+    { commit: SHA },
+    { statuses: [{ id: 8, state: "success" }] },
+    [{ id: "8", state: "success" }],
+  ],
+  [
+    "github.reviews",
+    { number: 42 },
+    [{ ...COMMENT, state: "CHANGES_REQUESTED" }],
+    [{ text: COMMENT.body, state: "CHANGES_REQUESTED", untrusted: true }],
+  ],
+  [
+    "github.pending-review",
+    { number: 42 },
+    [OWN_PENDING, OTHER_PENDING],
+    [{ text: OWN_PENDING.body, untrusted: true }],
+  ],
+  [
+    "github.review-comments",
+    { number: 42 },
+    [COMMENT],
+    [{ text: COMMENT.body, authorAssociation: "MEMBER", untrusted: true }],
+  ],
+  ["github.issue-comments", { number: 42 }, [COMMENT], [{ text: COMMENT.body, untrusted: true }]],
+  [
+    "github.review-threads",
+    { number: 42, cursor: "previous" },
+    GRAPH,
+    [
+      { id: "thread", resolved: true },
+      { threadId: "thread", text: COMMENT.body, untrusted: true },
+    ],
+  ],
+] as const satisfies readonly (readonly [
+  GitHubReadTool,
+  CatalogJsonObject,
+  unknown,
+  readonly CatalogJsonObject[],
+])[];
+
+describe("GitHub managed read response shapes", () => {
+  it.each(OPERATION_CASES)(
+    "projects an upstream %s result",
+    async (name, args, upstream, items) => {
+      const f = fixture();
+      f.request.mockResolvedValueOnce(response(upstream));
+      const result = await tool(f, name).execute(args, context);
+      expect(result.data).toMatchObject({ outcome: "succeeded", operation: name, items });
+      expect(result.data.items).toHaveLength(items.length);
+      expect(f.request).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("only emits supported continuations and respects the last allowed REST page", async () => {
+    const f = fixture();
+    f.request.mockResolvedValue({ ...response([PULL]), more: true });
+    const list = tool(f, "github.pull-requests");
+    const first = await list.execute({ page: 99 }, context);
+    expect(first.data).toMatchObject({ nextPage: 100, truncated: true });
+    const last = await list.execute({ page: 100 }, context);
+    expect(last.data).not.toHaveProperty("nextPage");
+    f.request.mockResolvedValue(response(GRAPH));
+    const threads = await tool(f, "github.review-threads").execute({ number: 42 }, context);
+    expect(threads.data).toMatchObject({ nextCursor: "fixture-cursor", truncated: true });
+  });
+
+  it("enforces text bytes, item count, serialized result bytes and unavailable patches", async () => {
+    const f = fixture(100_000);
+    f.request.mockResolvedValueOnce(response("é".repeat(30_000)));
+    const diff = await tool(f, "github.pull-request-diff").execute({ number: 42 }, context);
+    expect(diff.data).toMatchObject({ truncated: true, items: [{ patch: "é".repeat(24_000) }] });
+    const changes = tool(f, "github.pull-request-files");
+    f.request.mockResolvedValueOnce(response([{ filename: "binary-fixture.dat" }]));
+    const missing = await changes.execute({ number: 42 }, context);
+    expect(missing.data).toMatchObject({ nativeRefused: true, items: [{ patchState: "omitted" }] });
+    f.request.mockResolvedValueOnce(
+      response([{ filename: "large-fixture.txt", patch: "a".repeat(10_000) }]),
+    );
+    const patch = await changes.execute({ number: 42 }, context);
+    expect(patch.data).toMatchObject({
+      truncated: true,
+      items: [{ patch: "a".repeat(8192), patchState: "trimmed" }],
+    });
+    f.request.mockResolvedValueOnce(response(Array.from({ length: 61 }, () => PULL)));
+    const count = await tool(f, "github.pull-requests").execute({}, context);
+    expect(count.data.items).toHaveLength(60);
+    expect(count.data.truncated).toBe(true);
+    f.request.mockResolvedValueOnce(
+      response(Array.from({ length: 12 }, () => ({ ...FILE, patch: '"'.repeat(8192) }))),
+    );
+    const bytes = await changes.execute({ number: 42 }, context);
+    expect(Buffer.byteLength(JSON.stringify(bytes.data))).toBeLessThanOrEqual(65_536);
+    expect(bytes.data.truncated).toBe(true);
+  });
+});
+
+describe("GitHub managed read refusals", () => {
+  it.each([
+    ["github.pull-request-diff", 406, {}, "github-diff-unavailable", { nativeRefused: true }],
+    ["github.pull-request-diff", 422, {}, "github-diff-unavailable", { nativeRefused: true }],
+    [
+      "github.pull-request",
+      302,
+      { location: "https://forge.example.test" },
+      "redirect-refused",
+      {},
+    ],
+    ["github.pull-request", 401, {}, "invalid-or-expired-token", {}],
+    ["github.pull-request", 403, {}, "access-forbidden", {}],
+    ["github.pull-request", 404, {}, "repository-unavailable", {}],
+    [
+      "github.pull-request",
+      403,
+      { "x-accepted-github-permissions": "pull_requests=read" },
+      "missing-permission",
+      {},
+    ],
+    [
+      "github.pull-request",
+      403,
+      { "x-github-sso": "required; url=https://forge.example.test" },
+      "sso-authorization-required",
+      {},
+    ],
+    [
+      "github.pull-request",
+      403,
+      { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "100" },
+      "primary-rate-limit",
+      { resetAt: 100 },
+    ],
+    [
+      "github.pull-request",
+      429,
+      { "retry-after": "5" },
+      "secondary-rate-limit",
+      { retryAfterSeconds: 5 },
+    ],
+    ["github.pull-request", 503, {}, "unreachable", {}],
+  ] as const)(
+    "projects %s HTTP %i with its closed reason and rule",
+    async (name, status, headers, reason, facts) => {
+      const f = fixture();
+      f.request.mockResolvedValueOnce(
+        response({ message: "Synthetic upstream detail" }, status, { ...headers }),
+      );
+      await expect(tool(f, name).execute({ number: 42 }, context)).resolves.toEqual({
+        isError: true,
+        data: {
+          outcome: "refused",
+          operation: name,
+          reason,
+          rule: GITHUB_READ_REFUSAL_RULES[reason],
+          ...facts,
+        },
+      });
+      expect(f.activity.recordRead).toHaveBeenCalledExactlyOnceWith(context.correlationId, name, {
+        outcome: "refused",
+        reason,
+        hiddenContentCount: 0,
+        trimmed: false,
+      });
+    },
+  );
+
+  it.each(Object.keys(GITHUB_READ_REFUSAL_RULES) as (keyof typeof GITHUB_READ_REFUSAL_RULES)[])(
+    "keeps %s in the fixed outcome contract",
+    (reason) => {
+      expect(githubReadRefusal(reason, { rule: "synthetic upstream text" })).toEqual({
+        isError: true,
+        data: { outcome: "refused", reason, rule: GITHUB_READ_REFUSAL_RULES[reason] },
+      });
+    },
+  );
+
+  it("distinguishes stale scope from an unusable response", async () => {
+    const f = fixture();
+    f.request.mockResolvedValueOnce({ kind: "stale-connection" });
+    f.request.mockResolvedValueOnce(response(null));
+    await expect(f.detail.execute({ number: 42 }, context)).resolves.toMatchObject({
+      data: { outcome: "refused", reason: "connector-scope-missing" },
+    });
+    await expect(f.detail.execute({ number: 42 }, context)).resolves.toMatchObject({
+      data: { outcome: "refused", reason: "github-response-unavailable" },
+    });
+  });
+
+  it.each(["aborted", "transport"] as const)(
+    "records exactly one %s failure when a read throws",
+    async (reason) => {
+      const f = fixture();
+      const controller = new AbortController();
+      const error = new Error("Synthetic private transport detail");
+      const invocation = { ...context, signal: controller.signal };
+      if (reason === "aborted") controller.abort(error);
+      else f.request.mockRejectedValueOnce(error);
+      await expect(f.detail.execute({ number: 42 }, invocation)).rejects.toThrow(error);
+      expect(f.activity.recordRead).toHaveBeenCalledExactlyOnceWith(
+        context.correlationId,
+        "github.pull-request",
+        {
+          outcome: "refused",
+          reason,
+          hiddenContentCount: 0,
+          trimmed: false,
+        },
+      );
+    },
+  );
+});
+
+it("routes repository listing through a Settings-only managed declaration", async () => {
+  const f = fixture();
+  const request = vi.fn().mockResolvedValue({
+    ...response([
+      {
+        id: 33,
+        owner: { login: "fixture" },
+        name: "allowed",
+        description: "Synthetic private text",
+      },
+      { id: 34, owner: { login: "fixture" }, name: "../outside" },
+    ]),
+    more: true,
+  });
+  const list = createGitHubRepositoryListTool({ request, activity: f.activity });
+  expect(f.read.tools().map(({ name }) => name)).not.toContain(list.name);
+  expect(list.descriptor.effects).toEqual(["connector-access"]);
+  const args = { page: 2 };
+  await expect(list.execute(args, context)).resolves.toEqual({
+    data: {
+      status: "listed",
+      operation: "github.repositories",
+      nextPage: 3,
+      repositories: [{ id: 33, owner: "fixture", name: "allowed" }],
+    },
+  });
+  expect(request).toHaveBeenCalledExactlyOnceWith(
+    {
+      kind: "rest",
+      accept: "json",
+      path: "/user/repos",
+      query: new URLSearchParams({
+        per_page: "30",
+        page: "2",
+        affiliation: "owner,collaborator,organization_member",
+        sort: "full_name",
+      }),
+    },
+    context,
+  );
+  await expect(
+    list.execute(args, { ...context, beforeEffect: () => false }),
+  ).resolves.toMatchObject({
+    data: { status: "failed", reason: "target-refused" },
+  });
+  expect(request).toHaveBeenCalledTimes(1);
 });

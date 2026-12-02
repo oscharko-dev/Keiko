@@ -3,6 +3,7 @@ import type { GitHubConnectionFailureReason } from "@oscharko-dev/keiko-contract
 import {
   activityLogEvent,
   defineActivityLogOperation,
+  type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 type GitHubConnectionAction = "list" | "create" | "verify" | "update" | "delete" | "cleanup";
@@ -79,13 +80,18 @@ export function recordGitHubConnectionActivity(
   action: GitHubConnectionAction,
   outcome: Outcome,
   reason?: Failure,
+  errorKind?: ActivityLogErrorKind,
 ): void {
   const closedReason: (typeof GITHUB_CONNECTION_ACTIVITY.fields.reason.values)[number] | undefined =
     reason;
   log.write(
     activityLogEvent(
       GITHUB_CONNECTION_ACTIVITY,
-      { correlationId, level: outcome === "completed" ? "info" : "warn" },
+      {
+        correlationId,
+        level: outcome === "completed" ? "info" : "warn",
+        ...(errorKind === undefined ? {} : { errorKind }),
+      },
       {
         action,
         outcome,

@@ -9,7 +9,10 @@ import type {
   GitHubConnectionFailureReason,
   GitHubConnectionView,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { NO_LOCAL_VAULT_KEYCHAIN } from "@oscharko-dev/keiko-security/secret-vault";
+import {
+  NO_LOCAL_VAULT_KEYCHAIN,
+  type LocalSecretVault,
+} from "@oscharko-dev/keiko-security/secret-vault";
 import {
   expectActivityLogProof,
   persistedActivityLogLines,
@@ -22,6 +25,7 @@ import {
 import { createCodingAppSessionChannel } from "../coding-app-session/sessionChannel.js";
 import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
 import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js";
+import * as connectorVault from "../connector-credential-vault.js";
 import { createFileServerLogSink } from "../observability/index.js";
 import type { RouteContext, RouteResult } from "../routes.js";
 import { githubConnectionRoutes } from "./connectionRoutes.js";
@@ -56,6 +60,14 @@ interface VerificationHttpFailure {
   readonly headers: Readonly<Record<string, string>>;
   readonly reason: GitHubConnectionFailureReason;
   readonly facts?: Readonly<Record<string, unknown>>;
+}
+
+interface ConnectionActivityCase {
+  readonly action: "list" | "create" | "verify" | "update" | "delete";
+  readonly method: string;
+  readonly suffix: string;
+  readonly status: number;
+  readonly reason?: "changed" | "target-refused" | "invalid-or-expired-token";
 }
 
 function fixture(): RouteFixture {
@@ -176,7 +188,143 @@ function expectClosedRefusal(
   return raw;
 }
 
+function expectConnectionActivity(f: RouteFixture, row: ConnectionActivityCase): void {
+  f.sink.flush?.();
+  const raw = readPersistedActivityLog(f.stateDir);
+  const line = persistedActivityLogLines(raw, "github.connection.activity").at(-1);
+  if (line === undefined) throw new Error("Missing connection activity");
+  const event = expectActivityLogProof("github.connection.activity.body-free", line);
+  expect(event).toMatchObject({
+    op: "github.connection.activity",
+    action: row.action,
+    outcome: row.reason === undefined ? "completed" : "refused",
+    correlationId: CORRELATION,
+  });
+  expect(event.reason).toBe(row.reason);
+  for (const secret of [TOKEN, REPLACEMENT, UPSTREAM_DETAIL, "secretRef", URL]) {
+    expect(raw).not.toContain(secret);
+  }
+}
+
+function connectionActivityInput(
+  row: ConnectionActivityCase,
+  identity: GitHubConnectionView | undefined,
+): Record<string, unknown> {
+  const input: Record<string, unknown> =
+    identity === undefined ? {} : { generation: identity.generation };
+  if (row.action === "create" || row.action === "update") {
+    input.baseUrl = row.reason === "target-refused" ? "https://127.0.0.1:1983" : URL;
+    input.token = REPLACEMENT;
+  }
+  if (row.reason === "changed" && identity !== undefined)
+    input.generation = identity.generation + 1;
+  return input;
+}
+
 describe("GitHub Settings connection custody on the BFF routes", () => {
+  it.each<ConnectionActivityCase>([
+    { action: "list", method: "GET", suffix: "", status: 200 },
+    { action: "create", method: "POST", suffix: "", status: 200 },
+    { action: "verify", method: "POST", suffix: "/:id/verify", status: 200 },
+    { action: "update", method: "PATCH", suffix: "/:id", status: 200 },
+    { action: "delete", method: "DELETE", suffix: "/:id", status: 200 },
+    { action: "create", method: "POST", suffix: "", status: 200, reason: "target-refused" },
+    {
+      action: "verify",
+      method: "POST",
+      suffix: "/:id/verify",
+      status: 200,
+      reason: "invalid-or-expired-token",
+    },
+    {
+      action: "update",
+      method: "PATCH",
+      suffix: "/:id",
+      status: 200,
+      reason: "invalid-or-expired-token",
+    },
+    { action: "delete", method: "DELETE", suffix: "/:id", status: 409, reason: "changed" },
+  ])("persists correlated body-free $action activity ($status, $reason)", async (row) => {
+    const f = fixture();
+    if (row.suffix !== "") await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
+    const identity = row.suffix === "" ? undefined : readConnection(f.runtime);
+    const input = connectionActivityInput(row, identity);
+    if (row.reason === "invalid-or-expired-token") {
+      f.fetchImpl.mockResolvedValueOnce(
+        Response.json({ message: UPSTREAM_DETAIL }, { status: 401 }),
+      );
+    }
+    await expect(invoke(f, row.method, row.suffix, input, identity)).resolves.toMatchObject({
+      status: row.status,
+    });
+    expectConnectionActivity(f, row);
+    if (row.reason === "target-refused") expect(f.fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("records failed secret cleanup and reclaims the retired reference on the next authorized open", async ({
+    onTestFinished,
+  }) => {
+    const f = fixture();
+    const originalOpen = connectorVault.openConnectorCredentialVault;
+    const opened: LocalSecretVault[] = [];
+    let refuseDelete = true;
+    const spy = vi
+      .spyOn(connectorVault, "openConnectorCredentialVault")
+      .mockImplementation((options, domain) => {
+        const vault = originalOpen(options, domain);
+        opened.push(vault);
+        return {
+          ...vault,
+          delete: (reference): void => {
+            if (refuseDelete) throw Object.assign(new Error(UPSTREAM_DETAIL), { code: "EACCES" });
+            vault.delete(reference);
+          },
+        };
+      });
+    onTestFinished(() => {
+      spy.mockRestore();
+    });
+    await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
+    const identity = readConnection(f.runtime);
+    await expect(
+      invoke(
+        f,
+        "PATCH",
+        "/:id",
+        {
+          baseUrl: URL,
+          token: REPLACEMENT,
+          generation: identity.generation,
+        },
+        identity,
+      ),
+    ).resolves.toMatchObject({ body: { status: "saved" } });
+    const first = opened[0];
+    if (first === undefined) throw new Error("Missing fixture vault");
+    expect(first.list()).toHaveLength(2);
+    refuseDelete = false;
+    await expect(invoke(f, "GET", "", {}, undefined, f.restart())).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(first.list()).toHaveLength(1);
+    f.sink.flush?.();
+    const raw = readPersistedActivityLog(f.stateDir);
+    const records = persistedActivityLogLines(raw, "github.connection.activity").map((line) =>
+      expectActivityLogProof("github.connection.activity.body-free", line),
+    );
+    expect(records).toContainEqual(
+      expect.objectContaining({
+        action: "cleanup",
+        outcome: "refused",
+        reason: "storage-unavailable",
+        errorKind: "permission-denied",
+        correlationId: CORRELATION,
+      }),
+    );
+    expect(raw).not.toContain(TOKEN);
+    expect(raw).not.toContain(UPSTREAM_DETAIL);
+  });
+
   it("reports a changed connection when rotation races a verification refusal", async () => {
     const f = fixture();
     await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });

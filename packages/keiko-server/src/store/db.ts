@@ -95,6 +95,7 @@ import {
   mutateGitChangeScopes as sqlMutateGitChangeScopes,
   updateChat as sqlUpdateChat,
   invalidateJiraPod as sqlInvalidateJiraPod,
+  invalidateGitHubPod as sqlInvalidateGitHubPod,
 } from "./chats.js";
 import { searchGatewayMessageUnits } from "./chatHistorySearch.js";
 import {
@@ -790,6 +791,8 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       sqlUpdateChat(db, id, patch, options.now(), updateOptions),
     invalidateJiraPod: (podId, generation, correlationId) =>
       sqlInvalidateJiraPod(db, podId, generation, options.now(), correlationId),
+    invalidateGitHubPod: (podId, correlationId) =>
+      sqlInvalidateGitHubPod(db, podId, options.now(), correlationId),
     mutateGitChangeScopes: (
       id: string,
       mutate: (current: readonly ChatGitChangeScope[]) => readonly ChatGitChangeScope[],

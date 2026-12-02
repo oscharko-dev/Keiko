@@ -1,5 +1,8 @@
 import { githubResponseFailure } from "@oscharko-dev/keiko-connectors";
-import { githubRepositorySlug } from "@oscharko-dev/keiko-connectors/github-provider";
+import {
+  createGitHubRepositoryListTool,
+  githubRepositorySlug,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import type {
   GitHubConnectionFailure,
   GitHubConnectionIdentity,
@@ -8,15 +11,15 @@ import type {
   GitHubRepositoryPageResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { gitHubRepositoryIdentity, podRecord, VERIFIED_GITHUB_POD_PERMISSIONS } from "./podData.js";
+import { recordGitHubRead } from "./readActivity.js";
 import type { GitHubConnectionRuntime } from "./wiring.js";
+
+export { MAX_GITHUB_REPOSITORY_PAGE } from "@oscharko-dev/keiko-connectors/github-provider";
 
 type ReadContext = Parameters<GitHubConnectionRuntime["request"]>[2];
 type ProbeResponse =
   | { readonly status: "read"; readonly body: unknown; readonly more: boolean }
   | GitHubConnectionFailure;
-
-const REPOSITORIES_PAGE_SIZE = 30;
-export const MAX_GITHUB_REPOSITORY_PAGE = 1_000;
 
 function invalidResponse(): GitHubConnectionFailure {
   return { status: "failed", reason: "not-github-api" };
@@ -52,31 +55,34 @@ function repositoryIdentity(value: unknown): GitHubRepositoryIdentity | undefine
   );
 }
 
-function isRepositoryIdentity(
-  value: GitHubRepositoryIdentity | undefined,
-): value is GitHubRepositoryIdentity {
-  return value !== undefined;
-}
-
 export async function listGitHubRepositoryCandidates(
-  probe: Probe,
+  runtime: GitHubConnectionRuntime,
+  connection: GitHubConnectionIdentity,
+  context: ReadContext,
   page: number,
 ): Promise<GitHubRepositoryPageResponse> {
-  const response = await probe("/user/repos", {
-    per_page: String(REPOSITORIES_PAGE_SIZE),
-    page: String(page),
-    affiliation: "owner,collaborator,organization_member",
-    sort: "full_name",
+  const tool = createGitHubRepositoryListTool({
+    request: (operation) => runtime.request(connection, operation, context),
+    activity: {
+      recordRead: (correlationId, operation, observation): void => {
+        recordGitHubRead(runtime.activityLog, correlationId, operation, observation);
+      },
+    },
   });
-  if (response.status === "failed") return response;
-  if (!Array.isArray(response.body) || response.body.length > REPOSITORIES_PAGE_SIZE)
-    return invalidResponse();
-  const repositories = response.body.map(repositoryIdentity).filter(isRepositoryIdentity);
-  return {
-    status: "listed",
-    repositories,
-    ...(response.more && page < MAX_GITHUB_REPOSITORY_PAGE ? { nextPage: page + 1 } : {}),
-  };
+  const { data } = await tool.execute(
+    { page },
+    {
+      ...context,
+      invocationId: context.correlationId,
+      beforeEffect: context.current,
+    },
+  );
+  if (data.status === "failed") {
+    const { operation: _operation, rule: _rule, ...failure } = data;
+    return failure;
+  }
+  const { operation: _operation, ...listed } = data;
+  return listed;
 }
 
 export async function proveGitHubRepository(

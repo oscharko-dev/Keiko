@@ -49,6 +49,12 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
 import {
+  connectorCredentialIsCurrent,
+  replaceConnectorCredential,
+  resolveConnectorSecret,
+  retireConnectorSecret,
+} from "./connectorCredentialCore.js";
+import {
   createJiraHumanInputCustody,
   type JiraHumanInputCustody,
   type JiraHumanInputExecutionResolver,
@@ -607,20 +613,19 @@ function createCredential(
   // Vault write FIRST (mirroring the provider-credential migration ordering): if the metadata
   // insert fails, the orphaned ciphertext is removed best-effort so no unreferenced secret
   // lingers on disk, and the failure propagates.
-  vaultOp(() => {
-    deps.vault.set(authRef, serializeSecret(validated));
+  return replaceConnectorCredential({
+    writeSecret: () => {
+      vaultOp(() => {
+        deps.vault.set(authRef, serializeSecret(validated));
+      });
+    },
+    commitMetadata: () => {
+      deps.metadataStore.insert(metadata);
+      return metadata;
+    },
+    // Preserve Jira's historical best-effort rollback: the metadata exception is authoritative.
+    rollbackSecret: () => retireConnectorSecret(deps.vault, authRef, () => undefined),
   });
-  try {
-    deps.metadataStore.insert(metadata);
-  } catch (error) {
-    try {
-      deps.vault.delete(authRef);
-    } catch {
-      // Best-effort rollback only: the primary failure below is the one that must surface.
-    }
-    throw error;
-  }
-  return metadata;
 }
 
 function newLivePodMetadata(
@@ -832,7 +837,10 @@ function assertCurrentCredential(
   metadata: AtlassianCredentialMetadata,
   expectedGeneration?: number,
 ): void {
-  if (expectedGeneration !== undefined && expectedGeneration !== (metadata.generation ?? 1))
+  if (
+    expectedGeneration !== undefined &&
+    !connectorCredentialIsCurrent(metadata.generation, expectedGeneration)
+  )
     throw new AtlassianCredentialCustodyError("credential-changed");
   if (metadata.deployment === "data-center" && metadata.livePod?.credentialOperation !== undefined)
     throw new AtlassianCredentialCustodyError("credential-changed");
@@ -856,7 +864,9 @@ function resolveForExecution(
     throw new AtlassianCredentialCustodyError("credential-not-found");
   }
   assertCurrentCredential(metadata, expectedGeneration);
-  const sealed = vaultOp(() => deps.vault.get(authRef));
+  const sealed = vaultOp(() =>
+    resolveConnectorSecret(deps.vault, metadata, (record) => record.authRef),
+  );
   if (sealed === undefined) {
     throw new AtlassianCredentialCustodyError("credential-not-found");
   }
@@ -943,20 +953,31 @@ function updateLivePod(
     return renamed;
   }
   const pending = pendingLivePodOperation(deps, metadata, "replace-token", correlationId);
-  vaultOp(() => {
-    deps.vault.set(
-      authRef,
-      JSON.stringify({
-        schemaVersion: ATLASSIAN_CONNECTOR_SCHEMA_VERSION,
-        scheme: "bearer-pat",
-        apiToken: patch.apiToken,
-      }),
-    );
+  return replaceConnectorCredential({
+    writeSecret: () => {
+      vaultOp(() => {
+        deps.vault.set(
+          authRef,
+          JSON.stringify({
+            schemaVersion: ATLASSIAN_CONNECTOR_SCHEMA_VERSION,
+            scheme: "bearer-pat",
+            apiToken: patch.apiToken,
+          }),
+        );
+      });
+    },
+    // In-place rotation retains the durable pending intent on a failed metadata commit.
+    commitMetadata: () => {
+      const { credentialOperation: _operation, ...livePod } = pending.livePod;
+      const settled = {
+        ...pending,
+        displayName: patch.displayName ?? metadata.displayName,
+        livePod,
+      };
+      deps.metadataStore.insert(settled);
+      return settled;
+    },
   });
-  const { credentialOperation: _operation, ...livePod } = pending.livePod;
-  const settled = { ...pending, displayName: patch.displayName ?? metadata.displayName, livePod };
-  deps.metadataStore.insert(settled);
-  return settled;
 }
 
 function deleteCredential(
@@ -975,9 +996,7 @@ function deleteCredential(
   }
   // A durable Live-Pod intent denies execution even if either subsequent cleanup fails.
   // Legacy Cloud deletion retains its original ciphertext-first ordering.
-  vaultOp(() => {
-    deps.vault.delete(authRef);
-  });
+  vaultOp(() => retireConnectorSecret(deps.vault, authRef));
   return deps.metadataStore.delete(authRef);
 }
 

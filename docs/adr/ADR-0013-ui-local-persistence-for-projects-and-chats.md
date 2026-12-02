@@ -534,6 +534,21 @@ nor a credential store. Attachments remain transient and are not represented as 
 ADR-0114 defines per-chat hydration, conflict resolution, acknowledged window closure, and the
 unload warning while a private write or attachment remains unsaved.
 
+#### Connector Pod bindings
+
+Migration 87 stores GitHub Pod bindings in `chats.github_pod_state_json`. The value carries only
+an opaque Pod identifier, a binding generation and a local connection timestamp. A GitHub binding
+update preserves the bytes of `jira_state_json`. The migration moves the nested binding written by
+preview builds out of that value and leaves existing Jira-only rows untouched. The released Jira
+state decoder continues to read the Jira value with its existing closed schema. Downgrades remain
+subject to the store's `user_version` compatibility guard.
+
+The shared Pod invalidation owner clears affected Chat bindings, revokes their prior authority,
+and interrupts generations whose source identity changed. Each connector retains its own verified
+scope and credential generation. Deleting a GitHub Pod increments the affected Chats' binding
+generations and records their unbinds at the delete correlation. Jira credential invalidation
+preserves the independent GitHub binding.
+
 ### D6 — Path validation policy (fail-closed)
 
 All path validation for project paths is centralized in `src/ui/store/validation.ts`. No path

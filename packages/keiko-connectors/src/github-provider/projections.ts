@@ -65,6 +65,7 @@ function projected(
   return {
     [name]: fact.text,
     authorAssociation: fact.authorAssociation,
+    untrusted: true,
   };
 }
 
@@ -73,7 +74,7 @@ function pathFact(value: unknown, budget: ProjectionBudget): CatalogJsonObject {
   const fact = projectGitHubAuthoredText(value, undefined, 512);
   budget.hidden += fact.hiddenContentCount;
   budget.trimmed ||= fact.trimmed;
-  return { path: fact.text };
+  return { path: fact.text, untrusted: true };
 }
 
 function patchFact(
@@ -91,6 +92,7 @@ function patchFact(
     ...(fact.text.length === 0 ? {} : { patch: fact.text }),
     authorAssociation: fact.authorAssociation,
     patchState: fact.trimmed ? "trimmed" : "provided",
+    untrusted: true,
   };
 }
 

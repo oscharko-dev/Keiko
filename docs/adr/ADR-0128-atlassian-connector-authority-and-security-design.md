@@ -139,6 +139,15 @@ connector execution imports no model-provider SDK.
 
 ### D2 — Credential custody: a dedicated secret vault, opaque `authRef`, write-only surface
 
+**GitHub connection custody (#4603).** GitHub uses the same connector custody transaction,
+lease and current-generation primitives as Jira. Its Settings route accepts a fine-grained or
+classic personal access token, stored in the dedicated `github-connector-credentials.vault`
+domain. A connection ID and a generation identify the public metadata. The token can only be
+resolved by the server-owned transport for the matching generation. Rotation advances the
+generation and unstored or retired credentials cannot authorize a request. Cleanup faults are
+classified in the Activity Log and reclaimed on a later authorized vault open. Existing Jira
+metadata, vault paths, authentication schemes and live-Pod intents keep their existing formats.
+
 **Auth scheme is a closed enum, not a fork:** `AtlassianConnectorAuthScheme = "basic-api-token" |
 "bearer-pat"`. Cloud connectors use `basic-api-token`
 (`Authorization: Basic base64(email:api_token)`). The additive Jira Data Center variant
@@ -213,6 +222,15 @@ carry a reflected `Authorization` value). This holds in every mode, including Fu
 autonomy mode can request or receive the raw credential.
 
 ### D3 — Governed egress: single-host allowlist, shared transport, fail-closed redirects
+
+**GitHub target admission (#4603).** The connection URL determines fixed REST and GraphQL roots.
+GitHub.com uses `api.github.com`, data-resident Enterprise Cloud uses `api.<tenant>.ghe.com`, and
+Enterprise Server uses `/api/v3` and `/api/graphql` under the saved HTTPS origin and context path.
+Hosted targets are pinned to public addresses. Enterprise Server may use a public or private
+target class bound by verification. Each request applies the same governed connector HTTP, DNS
+and proxy pinning, and custom CA trust as Jira. GitHub rejects loopback, metadata addresses and
+redirects. The Enterprise Server metadata probe carries no token. Only the authenticated
+identity probe and scoped API reads receive the token, subject to current connection authority.
 
 **Allowlist derivation:** at connector creation, the base URL is validated (HTTPS only; no
 userinfo; no query string; no fragment — mirroring the #2240 AC for `AtlassianConnectorDescriptor`)
@@ -2752,6 +2770,12 @@ The following capabilities remain deferred:
   reopening of this record.
 
 ### D8 — Honest permissions posture
+
+GitHub Settings reports only the classic scopes present in GitHub's authentication response.
+An absent fine-grained permissions declaration remains **not yet verified**. The GitHub Pod's
+repository selection proves bounded metadata and pull-request read access. Other observations
+remain unproven until an operation can verify them. Keiko never turns incomplete observations
+into permissions or widens the token's access.
 
 A synced pod, and every live read or write action, reflects the visibility and permissions of the
 **token identity at the moment of the call** — a point-in-time snapshot, not a live or continuously

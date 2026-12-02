@@ -504,11 +504,8 @@ export function codingRuntimeConnectorScopesForSelection(
   mode: CodingWorkbenchMode,
   jiraPodSelected: boolean,
   requested: readonly CodingWorkbenchConnectorScope[] | undefined,
-  githubPodSelected = false,
 ): readonly CodingWorkbenchConnectorScope[] {
   const scopes = [...codingRuntimeConnectorScopesForMode(mode)];
-  if (githubPodSelected && !scopes.includes("source-control.read"))
-    scopes.push("source-control.read");
   if (!jiraPodSelected) return scopes;
   scopes.push("issue-tracker.read", "issue-tracker.write");
   if (requested?.includes("issue-tracker.admin") === true) scopes.push("issue-tracker.admin");

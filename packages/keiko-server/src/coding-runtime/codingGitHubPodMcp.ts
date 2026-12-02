@@ -1,7 +1,8 @@
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { bindPodRelayLifetime } from "./connector-pod-relay.js";
 import {
   createGitHubReadProvider,
-  githubReadOperations,
+  githubPodReadOperations,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type {
   ExternalMcpConnection,
@@ -13,7 +14,7 @@ import {
   createMcpRelayEndpoint,
   ManagedMcpError,
 } from "@oscharko-dev/keiko-mcp";
-import { jiraChatActorDigest } from "../atlassian/jiraPodAccess.js";
+import { localConnectorPodOwnerDigest } from "../connector-pod-lifecycle.js";
 import { recordGitHubPodBinding } from "../github/podActivity.js";
 import type { GitHubPodRuntime, ResolvedGitHubPod } from "../github/podRuntime.js";
 import { recordGitHubRead } from "../github/readActivity.js";
@@ -46,10 +47,13 @@ interface Entry {
   readonly endpoint: Endpoint;
 }
 
+type CodingGitHubBindOutcome =
+  "completed" | "unsupported-runtime" | "pod-unavailable" | "confirmation-unconfirmed";
+
 export interface CodingGitHubPods {
   readonly attach: (deps: Deps) => void;
   readonly resolve: (podId: string) => CodingGitHubPodBinding | undefined;
-  readonly recordBind: (correlationId: string, completed: boolean) => void;
+  readonly recordBind: (runId: string, result: CodingGitHubBindOutcome) => void;
   readonly connections: (
     base: CodingJiraConnections | undefined,
     binding: CodingGitHubPodBinding,
@@ -61,7 +65,7 @@ export interface CodingGitHubPods {
 
 const MAX_LIVE_PODS = 32;
 const TOOLS = Object.freeze(
-  Object.fromEntries(githubReadOperations().map(({ tool }) => [tool, "read" as const])),
+  Object.fromEntries(githubPodReadOperations().map(({ tool }) => [tool, "read" as const])),
 );
 
 export function codingGitHubServerDefinition(binding: CodingGitHubPodBinding): McpServerDefinition {
@@ -112,6 +116,7 @@ function nativeTools(host: Host): ExternalMcpConnection["tools"] {
 class CodingGitHubPodService implements CodingGitHubPods {
   readonly #log: ServerLogSink | undefined;
   readonly #runs = new Map<string, Entry>();
+  readonly #bound = new Set<string>();
   #deps: Deps | undefined;
   #closed = false;
 
@@ -126,7 +131,7 @@ class CodingGitHubPodService implements CodingGitHubPods {
   resolve(podId: string): CodingGitHubPodBinding | undefined {
     const deps = this.#deps;
     if (this.#closed || deps?.githubConnections === undefined) return undefined;
-    const owner = jiraChatActorDigest(deps);
+    const owner = localConnectorPodOwnerDigest(deps);
     if (owner === undefined) return undefined;
     const pod = deps.githubPods?.get(owner, podId);
     if (pod?.connectionCurrent !== true) return undefined;
@@ -141,7 +146,7 @@ class CodingGitHubPodService implements CodingGitHubPods {
   #current(binding: CodingGitHubPodBinding): ResolvedGitHubPod | undefined {
     const deps = this.#deps;
     if (deps === undefined || this.#closed) return undefined;
-    const owner = jiraChatActorDigest(deps);
+    const owner = localConnectorPodOwnerDigest(deps);
     if (owner === undefined) return undefined;
     const resolved = deps.githubPods?.resolve(owner, binding.podId, binding.podGeneration);
     const connection = resolved?.pod.connection;
@@ -151,13 +156,18 @@ class CodingGitHubPodService implements CodingGitHubPods {
       : undefined;
   }
 
-  recordBind(correlationId: string, completed: boolean): void {
+  recordBind(runId: string, result: CodingGitHubBindOutcome): void {
+    const completed = result === "completed";
+    if (completed) {
+      if (this.#bound.has(runId)) return;
+      this.#bound.add(runId);
+    }
     recordGitHubPodBinding(
       this.#log,
-      correlationId,
+      runId,
       "bind",
       completed ? "completed" : "refused",
-      completed ? undefined : "target-refused",
+      completed ? undefined : result,
     );
   }
 
@@ -231,7 +241,7 @@ class CodingGitHubPodService implements CodingGitHubPods {
     authority: RunAuthority,
     dependencies: GitHubConnectionRuntime,
   ): Entry {
-    const lifetime = new AbortController();
+    const lifetime = bindPodRelayLifetime(authority.signal);
     const current = (context: ManagedMcpInvocationContext): ResolvedGitHubPod | undefined => {
       if (
         lifetime.signal.aborted ||
@@ -287,8 +297,8 @@ class CodingGitHubPodService implements CodingGitHubPods {
               },
             ),
           activity: {
-            recordRead: (correlationId, operation, outcome, hidden, trimmed): void => {
-              recordGitHubRead(log, correlationId, operation, outcome, hidden, trimmed);
+            recordRead: (correlationId, operation, observation): void => {
+              recordGitHubRead(log, correlationId, operation, observation);
             },
           },
         }),
@@ -298,21 +308,27 @@ class CodingGitHubPodService implements CodingGitHubPods {
   }
 
   async closeRun(runId: string): Promise<void> {
+    const wasBound = this.#bound.delete(runId);
     const entry = this.#runs.get(runId);
-    if (entry === undefined) return;
     this.#runs.delete(runId);
-    entry.lifetime.abort();
     try {
-      await entry.endpoint.close();
+      if (entry !== undefined) {
+        entry.lifetime.abort();
+        try {
+          await entry.endpoint.close();
+        } finally {
+          await entry.host.close();
+        }
+      }
     } finally {
-      await entry.host.close();
-      recordGitHubPodBinding(this.#log, runId, "unbind", "completed");
+      if (wasBound) recordGitHubPodBinding(this.#log, runId, "unbind", "completed");
     }
   }
 
   async close(): Promise<void> {
     this.#closed = true;
-    await Promise.all([...this.#runs.keys()].map((runId) => this.closeRun(runId)));
+    const runIds = new Set([...this.#bound, ...this.#runs.keys()]);
+    await Promise.all([...runIds].map((runId) => this.closeRun(runId)));
   }
 }
 

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -23,7 +23,10 @@ import { createCodingAppSessionChannel } from "../coding-app-session/sessionChan
 import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
 import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js";
 import { createFileServerLogSink } from "../observability/index.js";
+import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
+import * as privateJson from "../private-json.js";
 import type { RouteContext, RouteResult } from "../routes.js";
+import { createInMemoryUiStore, type UiStore } from "../store/index.js";
 import { githubPodRoutes } from "./podRoutes.js";
 import { createGitHubPodRuntime, type GitHubPodRuntime } from "./podRuntime.js";
 import { createGitHubConnectionRuntime, type GitHubConnectionRuntime } from "./wiring.js";
@@ -42,6 +45,8 @@ afterEach(() => {
 
 interface Fixture {
   readonly stateDir: string;
+  readonly store: UiStore;
+  readonly diagnostic: Mock<(record: ServerDiagnosticRecord) => void>;
   readonly sink: ReturnType<typeof createFileServerLogSink>;
   readonly fetchImpl: Mock<typeof fetch>;
   readonly serverPrincipal: () => string;
@@ -79,8 +84,11 @@ function mockResponse(path: string): Response {
 function fixture(): Fixture {
   const stateDir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-github-pods-"));
   const sink = createFileServerLogSink(stateDir, { level: "debug" });
+  const store = createInMemoryUiStore();
+  store.createProject(stateDir);
   cleanups.push(() => {
     sink.close?.();
+    store.close();
     rmSync(stateDir, { recursive: true, force: true });
   });
   const serverPrincipal = (): string => "private-local-pod-owner";
@@ -106,6 +114,8 @@ function fixture(): Fixture {
   });
   const restart = (): GitHubPodRuntime => createGitHubPodRuntime({ configPath, connections });
   return {
+    store,
+    diagnostic: vi.fn(),
     stateDir,
     sink,
     fetchImpl,
@@ -151,6 +161,8 @@ function invoke(f: Fixture, endpoint: Endpoint): Promise<RouteResult> {
     codingAppSessionChannel: f.channel,
     serverPrincipal: f.serverPrincipal,
     githubPods: f.pods,
+    store: f.store,
+    diagnostics: { record: f.diagnostic },
   });
 }
 
@@ -185,7 +197,292 @@ async function createPod(f: Fixture, connection: GitHubConnectionIdentity): Prom
   return pod;
 }
 
+function deferredSignal(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+  let settled: () => void = () => {
+    throw new Error("Missing fixture resolution");
+  };
+  const promise = new Promise<void>((resolve) => {
+    settled = resolve;
+  });
+  return { promise, resolve: settled };
+}
+
 describe("GitHub Pod human routes", () => {
+  it("diagnoses corrupt metadata separately from an injected storage write failure", async () => {
+    const f = fixture();
+    const pod = await createPod(f, await connection(f));
+    const writer = vi.spyOn(privateJson, "savePrivateJson").mockImplementation(() => {
+      throw Object.assign(new Error("Synthetic diagnostic write detail"), { code: "ENOSPC" });
+    });
+    try {
+      const failed = await invoke(f, {
+        method: "PATCH",
+        suffix: "/pods/:id",
+        id: pod.id,
+        body: { expectedRevision: pod.revision, displayName: "Synthetic changed name" },
+      });
+      expect(failed.status).toBe(503);
+    } finally {
+      writer.mockRestore();
+    }
+    writeFileSync(join(f.stateDir, "credentials", "github-pods.metadata.json"), "{broken-file");
+    expect((await invoke(f, { method: "GET", suffix: "/pods" })).status).toBe(503);
+    expect(
+      f.diagnostic.mock.calls.map(([record]) => [record.operation, record.correlationId]),
+    ).toEqual([
+      ["github.pod.store-write", CORRELATION],
+      ["github.pod.store-read", CORRELATION],
+    ]);
+    const lines = JSON.stringify(f.diagnostic.mock.calls);
+    expect(lines).not.toContain("Synthetic diagnostic write detail");
+    expect(lines).not.toContain("broken-file");
+  });
+
+  it("keeps PATCH failures without a parsed action neutral and identifies a stale rename", async () => {
+    const f = fixture();
+    const pod = await createPod(f, await connection(f));
+    const patch = { method: "PATCH", suffix: "/pods/:id", id: pod.id };
+    expect((await invoke(f, { ...patch, cookie: "" })).status).toBe(403);
+    expect(
+      (
+        await invoke(f, {
+          ...patch,
+          body: { expectedRevision: 2, displayName: "Synthetic rename" },
+        })
+      ).status,
+    ).toBe(409);
+    f.sink.flush?.();
+    const lines = persistedActivityLogLines(
+      readPersistedActivityLog(f.stateDir),
+      "github.pod.activity",
+    );
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('"action":"update"'),
+        expect.stringContaining('"action":"rename"'),
+      ]),
+    );
+  });
+
+  it("clears every bound Chat on delete and records body-free unbinds at the delete correlation", async () => {
+    const f = fixture();
+    const pod = await createPod(f, await connection(f));
+    const first = f.store.createChat(f.stateDir, "Synthetic first", "synthetic-model");
+    const second = f.store.createChat(f.stateDir, "Synthetic second", "synthetic-model");
+    const chats = [first, second];
+    for (const chat of chats)
+      f.store.updateChat(chat.id, { githubPodId: pod.id }, { verifiedGitHubPodId: pod.id });
+    const suffix = "/pods/:id";
+    const stale = await invoke(f, {
+      method: "DELETE",
+      suffix,
+      id: pod.id,
+      body: { expectedRevision: 2 },
+    });
+    expect(stale.status).toBe(409);
+    expect(f.store.findChatById(first.id)?.githubPodBinding?.podId).toBe(pod.id);
+    const removed = await invoke(f, {
+      method: "DELETE",
+      suffix,
+      id: pod.id,
+      body: { expectedRevision: 1 },
+    });
+    expect(removed.status).toBe(200);
+    for (const chat of chats) {
+      const existing = f.store.findChatById(chat.id);
+      expect(existing?.githubPodBinding).toBeUndefined();
+      expect(existing?.githubBindingGeneration).toBe(2);
+    }
+    f.sink.flush?.();
+    const rows = persistedActivityLogLines(
+      readPersistedActivityLog(f.stateDir),
+      "github.pod.activity",
+    );
+    const unbinds = rows.filter((entry) => entry.includes('"action":"unbind"'));
+    expect(unbinds).toHaveLength(2);
+    for (const entry of unbinds) {
+      expect(expectActivityLogProof("github.pod.activity.body-free", entry)).toMatchObject({
+        correlationId: CORRELATION,
+        outcome: "completed",
+      });
+      expect(entry).not.toContain(pod.displayName);
+      expect(entry).not.toContain(REPOSITORY.owner);
+    }
+  });
+
+  it("validates the default repository and template scope before fetching any candidate", async () => {
+    const f = fixture();
+    const verified = await connection(f);
+    f.fetchImpl.mockClear();
+    const selection = {
+      displayName: "Fixture scope rules",
+      connection: verified,
+      repositories: [REPOSITORY],
+      defaultRepositoryId: REPOSITORY.id,
+    };
+    for (const body of [
+      { ...selection, repositories: [] },
+      { ...selection, defaultRepositoryId: SECOND.id },
+      {
+        ...selection,
+        templateSource: { kind: "organization-repository", repositoryId: SECOND.id },
+      },
+      {
+        ...selection,
+        templateSource: { kind: "organization-repository", repositoryId: "hostile" },
+      },
+    ]) {
+      expect((await invoke(f, { method: "POST", suffix: "/pods", body })).status).toBe(400);
+    }
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+    expect(f.pods.list(f.ownerDigest)).toEqual([]);
+  });
+
+  it("changes the default and only saves a template source the token can read", async () => {
+    const f = fixture();
+    const verified = await connection(f);
+    const pod = await createPod(f, verified);
+    expect(pod.templateSource).toEqual({ kind: "repository" });
+    const endpoint = { method: "PATCH", suffix: "/pods/:id", id: pod.id };
+    const scope = {
+      expectedRevision: pod.revision,
+      connection: verified,
+      repositories: [REPOSITORY, SECOND],
+      defaultRepositoryId: SECOND.id,
+      templateSource: { kind: "organization-repository", repositoryId: REPOSITORY.id },
+    };
+    const unavailable = { id: 303, owner: REPOSITORY.owner, name: "unlisted-template" };
+    const rejected = await invoke(f, {
+      ...endpoint,
+      body: {
+        ...scope,
+        repositories: [REPOSITORY, SECOND, unavailable],
+        templateSource: { kind: "organization-repository", repositoryId: unavailable.id },
+      },
+    });
+    expect(rejected.body).toEqual({ status: "failed", reason: "repository-unavailable" });
+    expect(f.pods.get(f.ownerDigest, pod.id)).toEqual(pod);
+    const saved = await invoke(f, { ...endpoint, body: scope });
+    expect(saved.body).toMatchObject({
+      status: "saved",
+      pod: {
+        defaultRepositoryId: SECOND.id,
+        generation: 2,
+        revision: 2,
+        templateSource: scope.templateSource,
+      },
+    });
+  });
+
+  it("rejects a repository update that loses the revision race during its remote verification", async () => {
+    const f = fixture();
+    const verified = await connection(f);
+    const pod = await createPod(f, verified);
+    const probing = deferredSignal();
+    const resume = deferredSignal();
+    const route = { method: "PATCH", suffix: "/pods/:id", id: pod.id };
+    f.fetchImpl.mockImplementation(async (input) => {
+      const path = requestUrl(input).pathname;
+      if (path === "/repos/fixture-organization/second") {
+        probing.resolve();
+        await resume.promise;
+      }
+      return mockResponse(path);
+    });
+    const scope = invoke(f, {
+      ...route,
+      body: {
+        expectedRevision: pod.revision,
+        connection: verified,
+        repositories: [REPOSITORY, SECOND],
+        defaultRepositoryId: SECOND.id,
+      },
+    });
+    try {
+      await Promise.race([
+        probing.promise,
+        scope.then(() => {
+          throw new Error("Scope returned before second verifier");
+        }),
+      ]);
+      const renamed = await invoke(f, {
+        ...route,
+        body: {
+          expectedRevision: pod.revision,
+          displayName: "Fixture winning rename",
+        },
+      });
+      expect(renamed.body).toMatchObject({ status: "saved", pod: { revision: 2, generation: 1 } });
+    } finally {
+      resume.resolve();
+    }
+    expect((await scope).status).toBe(409);
+    expect(f.pods.get(f.ownerDigest, pod.id)).toMatchObject({
+      revision: 2,
+      generation: 1,
+      displayName: "Fixture winning rename",
+      defaultRepositoryId: REPOSITORY.id,
+    });
+  });
+
+  it("records completed and refused Pod settings actions with closed reasons", async () => {
+    const f = fixture();
+    const verified = await connection(f);
+    const deniedCreate = await invoke(f, { method: "POST", suffix: "/pods", body: {} });
+    expect(deniedCreate.status).toBe(400);
+    const pod = await createPod(f, verified);
+    const selected = { suffix: "/pods/:id", id: pod.id };
+    expect(
+      (
+        await invoke(f, {
+          ...selected,
+          method: "PATCH",
+          body: { expectedRevision: 1, displayName: "Synthetic renamed Pod" },
+        })
+      ).status,
+    ).toBe(200);
+    const scope = {
+      expectedRevision: 2,
+      connection: verified,
+      repositories: [REPOSITORY, SECOND],
+      defaultRepositoryId: SECOND.id,
+    };
+    expect((await invoke(f, { ...selected, method: "PATCH", body: scope })).status).toBe(200);
+    expect((await invoke(f, { ...selected, method: "PATCH", body: scope })).status).toBe(409);
+    expect(
+      (await invoke(f, { ...selected, method: "DELETE", body: { expectedRevision: 2 } })).status,
+    ).toBe(409);
+    expect(
+      (await invoke(f, { ...selected, method: "DELETE", body: { expectedRevision: 3 } })).status,
+    ).toBe(200);
+    f.sink.flush?.();
+    const lines = persistedActivityLogLines(
+      readPersistedActivityLog(f.stateDir),
+      "github.pod.activity",
+    );
+    const facts = lines.map((line) =>
+      expectActivityLogProof("github.pod.activity.body-free", line),
+    );
+    expect(
+      facts.map(({ correlationId, action, outcome, reason }) => [
+        correlationId,
+        action,
+        outcome,
+        reason,
+      ]),
+    ).toEqual([
+      [CORRELATION, "create", "refused", "invalid-request"],
+      [CORRELATION, "create", "completed", undefined],
+      [CORRELATION, "rename", "completed", undefined],
+      [CORRELATION, "change-scope", "completed", undefined],
+      [CORRELATION, "change-scope", "refused", "changed"],
+      [CORRELATION, "delete", "refused", "changed"],
+      [CORRELATION, "delete", "completed", undefined],
+    ]);
+    for (const name of [pod.displayName, REPOSITORY.owner, PRIVATE_FIXTURE])
+      expect(lines.join("\n")).not.toContain(name);
+  });
+
   it("lists only bounded repository identities, without following an upstream next URL", async () => {
     const f = fixture();
     const verified = await connection(f);
@@ -205,6 +502,21 @@ describe("GitHub Pod human routes", () => {
     expect(read.pathname).toBe("/user/repos");
     expect(read.searchParams.get("page")).toBe("1");
     expect(f.fetchImpl).toHaveBeenCalledTimes(2);
+    f.sink.flush?.();
+    const lines = persistedActivityLogLines(
+      readPersistedActivityLog(f.stateDir),
+      "github.operation.read",
+    );
+    expect(lines).toHaveLength(1);
+    const line = lines[0];
+    if (line === undefined) throw new Error("Missing GitHub repository read event");
+    expect(expectActivityLogProof("github.operation.read.body-free", line)).toMatchObject({
+      operation: "github.repositories",
+      correlationId: CORRELATION,
+      outcome: "completed",
+    });
+    expect(line).not.toContain(REPOSITORY.owner);
+    expect(line).not.toContain(PRIVATE_FIXTURE);
   });
 
   it("proves metadata and pull access, retains unknown permissions, and restores the server binding", async () => {

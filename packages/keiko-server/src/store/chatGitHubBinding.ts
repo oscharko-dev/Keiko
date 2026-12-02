@@ -38,6 +38,19 @@ export function validGitHubChatBindingState(value: unknown): value is GitHubChat
   );
 }
 
+export function decodeGitHubChatState(json: string | null): GitHubChatBindingState | undefined {
+  if (json === null) return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    throw new TypeError("Stored GitHub Chat binding is invalid.");
+  }
+  if (!validGitHubChatBindingState(value))
+    throw new TypeError("Stored GitHub Chat binding is invalid.");
+  return value;
+}
+
 export function githubChatFields(
   state: GitHubChatBindingState | undefined,
 ): Pick<Chat, "githubPodBinding" | "githubBindingGeneration"> {
@@ -89,4 +102,12 @@ export function nextGitHubChatState(
       ? {}
       : { binding: { podId: requested, bindingGeneration: generation, connectedAtMs: now } }),
   };
+}
+
+export function invalidatedGitHubChatState(
+  existing: Chat,
+  podId: string,
+): GitHubChatBindingState | undefined {
+  if (existing.githubPodBinding?.podId !== podId) return undefined;
+  return { generation: nextBindingGeneration(githubChatState(existing)) };
 }

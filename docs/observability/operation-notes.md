@@ -1571,8 +1571,10 @@ It carries no error message, upstream response, credential or endpoint.
 
 `github.pod.activity` records repository-selection and lifecycle outcomes, including binds and
 unbinds. `github.operation.read` records the closed operation name, outcome, hidden-content count
-and whether the result was trimmed. The correlation joins the request, provider and transport
-records without retaining the repository name, pull request number, author text or credential.
+and whether the result was trimmed, including repository listings from Settings. A refusal carries
+the closed cause, including cancellation or a thrown transport error. The correlation joins the
+request, provider and transport records without retaining the repository name, pull request number,
+author text or credential.
 
 ## Portable launch policy context
 

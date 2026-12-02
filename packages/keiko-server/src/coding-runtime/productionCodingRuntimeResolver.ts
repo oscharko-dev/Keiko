@@ -878,12 +878,14 @@ function withBoundGitHubPod(
 ): ProductionRuntimeBackendInput["request"] {
   if (request.githubPodId === undefined) return request;
   if (context.runtimeSource !== "keiko-sidecar" || toolProfile !== "native") {
-    input.githubPods?.recordBind(request.runId, false);
+    input.githubPods?.recordBind(request.runId, "unsupported-runtime");
     throw new CodingRuntimeGitHubPodRefusedError("unsupported-runtime");
   }
   const binding = input.githubPods?.resolve(request.githubPodId);
-  input.githubPods?.recordBind(request.runId, binding !== undefined);
-  if (binding === undefined) throw new CodingRuntimeGitHubPodRefusedError("unavailable");
+  if (binding === undefined) {
+    input.githubPods?.recordBind(request.runId, "pod-unavailable");
+    throw new CodingRuntimeGitHubPodRefusedError("unavailable");
+  }
   return { ...request, githubPod: binding };
 }
 
@@ -896,8 +898,11 @@ function consumeStartConfirmation(
   const confirmation = input.confirmationConsumer?.consume(
     codingRuntimeStartConfirmationClaim(confirmationFacts(request, context), Date.parse(nowIso)),
   );
-  if (!isConsumedRuntimeStartConfirmation(confirmation))
+  if (!isConsumedRuntimeStartConfirmation(confirmation)) {
+    if (request.githubPod !== undefined)
+      input.githubPods?.recordBind(request.runId, "confirmation-unconfirmed");
     throw new Error("runtime-start-unconfirmed");
+  }
   return confirmation.approvalDigest;
 }
 
@@ -1294,6 +1299,7 @@ function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRun
   const detachLease = attachedRuntimeMutationLease(input, surface, backend, request.runId);
   const finishJira = runPrivateFinalizer(input, request.runId);
   armRunExpiry(controller, deadlineMs, runtimeNow(input).getTime(), finishJira);
+  if (request.githubPod !== undefined) input.githubPods?.recordBind(request.runId, "completed");
   return {
     manager: backend.manager,
     ciRepairBudget: surface.ciRepairBudget,

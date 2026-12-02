@@ -60,12 +60,7 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
     const f = await createCodingGitHubPodFixture(RUN, onTestFinished);
     const binding = f.native.resolve(f.view.id);
     if (binding === undefined) throw new Error("Expected a current Coding Pod.");
-    const scope = codingRuntimeConnectorScopesForSelection(
-      "governed-assist",
-      false,
-      undefined,
-      true,
-    );
+    const scope = codingRuntimeConnectorScopesForSelection("governed-assist", false, undefined);
     const relay = f.native.connections(undefined, binding, {
       runId: RUN,
       currentScopes: () => scope,

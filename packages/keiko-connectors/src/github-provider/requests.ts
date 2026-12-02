@@ -1,5 +1,9 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import type { GitHubReadOperation, GitHubReadTool } from "./registry.js";
+import {
+  GITHUB_REPOSITORY_PAGE_SIZE,
+  type GitHubReadOperation,
+  type GitHubReadTool,
+} from "./registry.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 
 export type GitHubOperationRequest =
@@ -123,9 +127,23 @@ function restQuery(
 /** Call only with catalog-validated arguments and a repository from the live scope. */
 export function githubOperationRequest(
   operation: GitHubReadOperation,
-  repository: GitHubRepository,
+  repository: GitHubRepository | undefined,
   args: CatalogJsonObject,
 ): GitHubOperationRequest | undefined {
+  if (operation.tool === "github.repositories") {
+    return {
+      kind: "rest",
+      path: operation.nativePath,
+      accept: "json",
+      query: new URLSearchParams({
+        per_page: String(GITHUB_REPOSITORY_PAGE_SIZE),
+        page: String(typeof args.page === "number" ? args.page : 1),
+        affiliation: "owner,collaborator,organization_member",
+        sort: "full_name",
+      }),
+    };
+  }
+  if (repository === undefined) return undefined;
   if (operation.tool === "github.review-threads") {
     if (typeof args.number !== "number") return undefined;
     return {

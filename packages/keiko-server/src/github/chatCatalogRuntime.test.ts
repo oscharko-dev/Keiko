@@ -97,7 +97,7 @@ describe("GitHub Chat catalog composition", () => {
       expect(result.data).toMatchObject({
         operation: "github.pull-request",
         hiddenContentCount: 1,
-        items: [{ number: 12, text: "Visible" }],
+        items: [{ number: 12, text: "Visible", untrusted: true }],
       });
       expect(request).toHaveBeenCalledTimes(1);
       const event = events.find(({ op }) => op === "github.operation.read");

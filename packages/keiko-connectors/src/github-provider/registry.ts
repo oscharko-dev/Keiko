@@ -1,12 +1,17 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { GITHUB_REPOSITORY_PERMISSIONS } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { ManagedMcpToolDeclaration } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
+import { GITHUB_READ_REFUSAL_SCHEMA } from "./refusals.js";
 
 const REPO = "/repos/{owner}/{repo}";
 const PULL = `${REPO}/pulls/{pull_number}`;
 const SHA = { type: "string", pattern: "^[0-9a-fA-F]{40}$" } as const;
 const PAGE = { type: "integer", minimum: 1, maximum: 100 } as const;
+export const MAX_GITHUB_REPOSITORY_PAGE = 1000;
+export const GITHUB_REPOSITORY_PAGE_SIZE = 30;
+const REPOSITORY_PAGE = { type: "integer", minimum: 1, maximum: MAX_GITHUB_REPOSITORY_PAGE };
 const NUMBER = { type: "integer", minimum: 1, maximum: 2_147_483_647 } as const;
 const PATH = { type: "string", maxLength: 512 } as const;
 export const GITHUB_READ_REPOSITORY = {
@@ -29,7 +34,8 @@ export const GITHUB_READ_INPUT_FIELDS = {
 } as const satisfies Readonly<Record<string, CatalogJsonObject>>;
 type InputField = keyof typeof GITHUB_READ_INPUT_FIELDS;
 
-type Permission = "pull_requests:read" | "contents:read" | "checks:read" | "statuses:read";
+type Permission =
+  "metadata:read" | "pull_requests:read" | "contents:read" | "checks:read" | "statuses:read";
 type ReadDefinition = readonly [
   title: string,
   nativePath: string,
@@ -58,6 +64,13 @@ export const GITHUB_REVIEW_THREADS_QUERY = `query KeikoPullRequestReviewThreads(
 }`;
 
 const READS = {
+  "github.repositories": [
+    "List repositories visible to this connection",
+    "/user/repos",
+    "metadata:read",
+    [],
+    ["page"],
+  ],
   "github.pull-requests": [
     "List pull requests",
     `${REPO}/pulls`,
@@ -161,6 +174,7 @@ const READS = {
 export type GitHubReadTool = keyof typeof READS;
 export interface GitHubReadOperation {
   readonly tool: GitHubReadTool;
+  readonly audience: "pod" | "settings";
   readonly effect: "remote-read";
   readonly permission: Permission;
   readonly nativePath: string;
@@ -211,6 +225,7 @@ const ITEM = {
     ...Object.fromEntries(TEXT_FIELDS.map((name) => [name, { type: "string" }])),
     ...Object.fromEntries(COUNT_FIELDS.map((name) => [name, { type: "integer", minimum: 0 }])),
     ...Object.fromEntries(FLAG_FIELDS.map((name) => [name, { type: "boolean" }])),
+    untrusted: { type: "boolean", enum: [true] },
   },
   required: [],
   additionalProperties: false,
@@ -219,7 +234,10 @@ export const GITHUB_READ_RESULT = {
   type: "object",
   properties: {
     outcome: { type: "string", enum: ["succeeded", "refused"] },
-    operation: { type: "string", enum: Object.keys(READS) },
+    operation: {
+      type: "string",
+      enum: Object.keys(READS).filter((tool) => tool !== "github.repositories"),
+    },
     scopeAdd: {
       type: "object",
       properties: {
@@ -230,7 +248,7 @@ export const GITHUB_READ_RESULT = {
       required: ["podId", "expectedRevision", "repository"],
       additionalProperties: false,
     },
-    reason: { type: "string" },
+    ...GITHUB_READ_REFUSAL_SCHEMA,
     repository: { type: "string", maxLength: 164 },
     items: { type: "array", maxItems: 60, items: ITEM },
     nextPage: PAGE,
@@ -245,6 +263,39 @@ export const GITHUB_READ_RESULT = {
   additionalProperties: false,
 };
 
+const REPOSITORY_LIST_RESULT = {
+  type: "object",
+  properties: {
+    status: { type: "string", enum: ["listed", "failed"] },
+    operation: { type: "string", enum: ["github.repositories"] },
+    ...GITHUB_READ_REFUSAL_SCHEMA,
+    repositories: {
+      type: "array",
+      maxItems: GITHUB_REPOSITORY_PAGE_SIZE,
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "integer", minimum: 1 },
+          owner: { type: "string", maxLength: 63 },
+          name: { type: "string", maxLength: 100 },
+        },
+        required: ["id", "owner", "name"],
+        additionalProperties: false,
+      },
+    },
+    nextPage: REPOSITORY_PAGE,
+    permissions: {
+      type: "array",
+      maxItems: GITHUB_REPOSITORY_PERMISSIONS.length,
+      items: { type: "string", enum: GITHUB_REPOSITORY_PERMISSIONS },
+    },
+    retryAfterSeconds: { type: "integer", minimum: 0 },
+    resetAt: { type: "integer", minimum: 0 },
+  },
+  required: ["status"],
+  additionalProperties: false,
+} as const;
+
 function inputSchema(
   required: readonly InputField[],
   optional: readonly InputField[],
@@ -258,6 +309,7 @@ function inputSchema(
 function operation(tool: GitHubReadTool, definition: ReadDefinition): GitHubReadOperation {
   const [title, nativePath, permission, required, optional = []] = definition;
   const graph = tool === "github.review-threads";
+  const audience = tool === "github.repositories" ? "settings" : "pod";
   const method = graph ? "POST" : "GET";
   const identity = graph
     ? `${nativePath} ${sha256Hex(GITHUB_REVIEW_THREADS_QUERY)}`
@@ -265,8 +317,16 @@ function operation(tool: GitHubReadTool, definition: ReadDefinition): GitHubRead
   const descriptor = createToolDescriptor({
     toolRef: createToolRef(`keiko.${tool.replaceAll("-", ".")}`, 1),
     description: title,
-    inputSchema: inputSchema(required, optional),
-    resultSchema: GITHUB_READ_RESULT,
+    inputSchema:
+      audience === "settings"
+        ? {
+            type: "object",
+            properties: { page: REPOSITORY_PAGE },
+            required: [],
+            additionalProperties: false,
+          }
+        : inputSchema(required, optional),
+    resultSchema: audience === "settings" ? REPOSITORY_LIST_RESULT : GITHUB_READ_RESULT,
     effects: ["connector-access"],
     actionMapping: [{ action: tool, effects: ["connector-access"] }],
     policyReferences: ["adr-0128"],
@@ -281,11 +341,12 @@ function operation(tool: GitHubReadTool, definition: ReadDefinition): GitHubRead
     cancellation: "before-effect",
   });
   const contractDigest = sha256Hex(
-    canonicalise({ tool, identity, permission, descriptor: descriptor.descriptorDigest }),
+    canonicalise({ tool, identity, permission, audience, descriptor: descriptor.descriptorDigest }),
   );
   const declaration = Object.freeze({ name: tool, title, risk: "read" as const, descriptor });
   return Object.freeze({
     tool,
+    audience,
     effect: "remote-read",
     permission,
     method,
@@ -296,10 +357,21 @@ function operation(tool: GitHubReadTool, definition: ReadDefinition): GitHubRead
   });
 }
 
-const operations = Object.freeze(
-  (Object.keys(READS) as GitHubReadTool[]).map((tool) => operation(tool, READS[tool])),
+export const githubRepositoryListOperation = operation(
+  "github.repositories",
+  READS["github.repositories"],
 );
+const podOperations = Object.freeze(
+  (Object.keys(READS) as GitHubReadTool[])
+    .filter((tool) => tool !== "github.repositories")
+    .map((tool) => operation(tool, READS[tool])),
+);
+const operations = Object.freeze([githubRepositoryListOperation, ...podOperations]);
 
 export function githubReadOperations(): readonly GitHubReadOperation[] {
   return operations;
+}
+
+export function githubPodReadOperations(): readonly GitHubReadOperation[] {
+  return podOperations;
 }

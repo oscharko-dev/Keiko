@@ -25,6 +25,7 @@ const OUTSIDE = { id: 102, owner: "workbench-fixture", name: "outside" };
 
 interface CodingGitHubPodFixture {
   readonly pods: GitHubPodRuntime;
+  readonly activity: ReturnType<typeof createBufferedServerLogSink>;
   readonly native: CodingGitHubPods;
   readonly fetchImpl: Mock<typeof fetch>;
   readonly view: GitHubPodView;
@@ -125,6 +126,7 @@ export async function createCodingGitHubPodFixture(
   registerCleanup(() => native.close());
   fetchImpl.mockClear();
   return {
+    activity: sink,
     pods,
     native,
     fetchImpl,

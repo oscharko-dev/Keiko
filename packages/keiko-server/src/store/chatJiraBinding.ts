@@ -13,13 +13,6 @@ import { isMcpServerName, MCP_SERVER_MAX } from "@oscharko-dev/keiko-contracts/r
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import type { UpdateChatOptions } from "./types.js";
 import { invalidRequest } from "./errors.js";
-import {
-  githubChatFields,
-  githubChatState,
-  nextGitHubChatState,
-  validGitHubChatBindingState,
-  type GitHubChatBindingState,
-} from "./chatGitHubBinding.js";
 
 interface JiraChatState {
   readonly schemaVersion: 2;
@@ -27,7 +20,6 @@ interface JiraChatState {
   readonly mode: CodingWorkbenchMode;
   readonly binding?: ChatJiraPodBinding | undefined;
   readonly jiraAdministrationEnabled?: boolean;
-  readonly github?: GitHubChatBindingState | undefined;
   /** MCP servers the Chat offers its model; absent keeps every enabled server. */
   readonly mcpServers?: readonly string[] | undefined;
 }
@@ -38,7 +30,6 @@ const STATE_KEYS = new Set([
   "generation",
   "mode",
   "binding",
-  "github",
   "mcpServers",
   "jiraAdministrationEnabled",
 ]);
@@ -87,15 +78,7 @@ function validState(value: unknown): value is StoredJiraChatState {
   return (
     validMcpSelection(value.mcpServers) &&
     validAdministrationState(value) &&
-    validGitHubStateVersion(value) &&
     (value.binding === undefined || validBinding(value.binding, Number(value.generation)))
-  );
-}
-
-function validGitHubStateVersion(value: Record<string, unknown>): boolean {
-  return (
-    value.github === undefined ||
-    (value.schemaVersion === 2 && validGitHubChatBindingState(value.github))
   );
 }
 
@@ -153,11 +136,8 @@ export function jiraChatFields(
   | "jiraPodBinding"
   | "mcpServers"
   | "jiraAdministrationEnabled"
-  | "githubPodBinding"
-  | "githubBindingGeneration"
 > {
   return {
-    ...githubChatFields(state.github),
     toolMode: state.mode,
     jiraBindingGeneration: state.generation,
     jiraPodBinding: state.binding,
@@ -208,7 +188,6 @@ function nextMode(existing: Chat, patch: UpdateChatPatch): CodingWorkbenchMode {
 function patchesJiraChatState(patch: UpdateChatPatch): boolean {
   return (
     patch.jiraPodId !== undefined ||
-    patch.githubPodId !== undefined ||
     patch.toolMode !== undefined ||
     patch.mcpServers !== undefined ||
     patch.jiraAdministrationEnabled !== undefined
@@ -235,12 +214,6 @@ function nextAdministrationSelection(
   return requested ?? existing.jiraAdministrationEnabled === true;
 }
 
-function githubBindingField(
-  github: GitHubChatBindingState | undefined,
-): Pick<JiraChatState, "github"> {
-  return github === undefined ? {} : { github };
-}
-
 export function updatedJiraChatState(
   existing: Chat,
   patch: UpdateChatPatch,
@@ -252,7 +225,6 @@ export function updatedJiraChatState(
   const binding = selectedBinding(existing, patch, options, now);
   const jiraAdministrationEnabled = nextAdministrationSelection(existing, patch, binding, options);
   const mcpServers = nextMcpServers(existing, patch);
-  const github = nextGitHubChatState(existing, patch, options, now);
   const changed =
     binding !== existing.jiraPodBinding ||
     jiraAdministrationEnabled !== (existing.jiraAdministrationEnabled === true) ||
@@ -266,7 +238,6 @@ export function updatedJiraChatState(
     generation,
     mode,
     jiraAdministrationEnabled,
-    ...githubBindingField(github),
     ...(binding === undefined ? {} : { binding: { ...binding, bindingGeneration: generation } }),
     ...(mcpServers === undefined ? {} : { mcpServers }),
   };
@@ -302,7 +273,6 @@ export function invalidatedJiraChatState(
   )
     return undefined;
   const generation = (existing.jiraBindingGeneration ?? 0) + 1;
-  const github = githubChatState(existing);
   if (!Number.isSafeInteger(generation))
     throw invalidRequest("Chat binding generation is exhausted.");
   return {
@@ -310,7 +280,6 @@ export function invalidatedJiraChatState(
     generation,
     mode: existing.toolMode ?? CHAT_TOOL_DEFAULT_MODE,
     jiraAdministrationEnabled: false,
-    ...githubBindingField(github),
     ...(existing.mcpServers === undefined ? {} : { mcpServers: existing.mcpServers }),
     ...(authenticationGeneration === null
       ? {}

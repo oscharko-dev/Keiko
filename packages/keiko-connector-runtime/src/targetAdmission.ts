@@ -1,13 +1,13 @@
-import type { AtlassianCredentialMetadata } from "@oscharko-dev/keiko-connectors";
+import type {
+  AtlassianCredentialMetadata,
+  ConnectorTargetAdmission,
+} from "@oscharko-dev/keiko-connectors";
 import { canonicalAtlassianConnectorBaseUrl } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { classifyOutboundHost } from "@oscharko-dev/keiko-model-gateway/internal/http";
-import { resolveConnectorAddressClass, type ConnectorAddressClass } from "./connectorEgress.js";
+import { admitConnectorVerification } from "./connectorEgress.js";
 
 /** Private, server-owned binding for one explicitly saved Data Center connection. */
-export interface AtlassianTargetAdmission {
-  readonly baseUrl: string;
-  readonly addressClass: ConnectorAddressClass;
-}
+export type AtlassianTargetAdmission = ConnectorTargetAdmission<{ baseUrl: string }>;
 
 interface AtlassianTargetAdmissionStore {
   readonly get: (authRef: string) => AtlassianCredentialMetadata | undefined;
@@ -82,10 +82,11 @@ export async function resolveAtlassianTargetAdmission(
   if (existing !== undefined || !permitCreation) return existing;
   const baseUrl = canonicalAtlassianConnectorBaseUrl(metadata.baseUrl);
   if (baseUrl === undefined) return undefined;
-  const addressClass = await resolveConnectorAddressClass(baseUrl, signal);
-  signal?.throwIfAborted();
-  if (addressClass === undefined) return undefined;
+  const admission = await admitConnectorVerification({ baseUrl }, baseUrl, signal, {
+    accepts: isTargetAddressClass,
+  });
+  if (admission === undefined) return undefined;
   // The store rereads current metadata here: rotation, deletion and competing verifications
   // during DNS resolution cannot revive an old identity or change an established address class.
-  return store.bindTargetAdmission(metadata, { baseUrl, addressClass });
+  return store.bindTargetAdmission(metadata, admission);
 }

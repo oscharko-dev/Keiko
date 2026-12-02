@@ -5,6 +5,10 @@
 
 export { KEIKO_CONNECTORS_VERSION } from "./version.js";
 export { isSafeConnectorToken } from "./connectorToken.js";
+export type {
+  ConnectorAddressClass,
+  ConnectorTargetAdmission,
+} from "./connectorTargetAdmission.js";
 export {
   createGitHubConnectionCustody,
   GitHubConnectionCustodyError,

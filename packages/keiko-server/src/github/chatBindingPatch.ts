@@ -1,7 +1,7 @@
 import { isGitHubPodId } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { IncomingMessage } from "node:http";
 import type { Chat, UpdateChatPatch } from "@oscharko-dev/keiko-contracts/bff-wire";
-import { jiraChatActorDigest } from "../atlassian/jiraPodAccess.js";
+import { localConnectorPodOwnerDigest } from "../connector-pod-lifecycle.js";
 import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import {
@@ -11,7 +11,7 @@ import {
 } from "../diagnostics-log.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { invalidRequest, type UpdateChatOptions } from "../store/index.js";
-import { recordGitHubPodBinding } from "./podActivity.js";
+import { recordGitHubPodBinding, type GitHubPodFailure } from "./podActivity.js";
 
 type BindingDeps = Pick<
   UiHandlerDeps,
@@ -38,6 +38,7 @@ function logBinding(
   correlationId: string | undefined,
   podId: string | null,
   outcome: "completed" | "refused",
+  reason?: GitHubPodFailure,
 ): void {
   const sink = deps.githubConnections?.activityLog;
   if (sink !== undefined)
@@ -46,6 +47,7 @@ function logBinding(
       correlationIdOrUnknown(correlationId),
       podId === null ? "unbind" : "bind",
       outcome,
+      reason,
     );
 }
 
@@ -58,11 +60,11 @@ export function githubChatUpdateOptions(
   const { githubPodId } = patch;
   if (githubPodId === undefined) return {};
   if (resolveAppSessionReadAuthority(deps, req) === undefined) {
-    logBinding(deps, correlationId, githubPodId, "refused");
+    logBinding(deps, correlationId, githubPodId, "refused", "authorization-changed");
     throw invalidRequest("An active app session is required to change the GitHub Pod.");
   }
   if (githubPodId === null) return {};
-  const owner = jiraChatActorDigest(deps);
+  const owner = localConnectorPodOwnerDigest(deps);
   try {
     if (owner !== undefined && deps.githubPods?.get(owner, githubPodId)?.connectionCurrent === true)
       return { verifiedGitHubPodId: githubPodId };
@@ -78,7 +80,7 @@ export function githubChatUpdateOptions(
       }),
     );
   }
-  logBinding(deps, correlationId, githubPodId, "refused");
+  logBinding(deps, correlationId, githubPodId, "refused", "pod-unavailable");
   throw invalidRequest("The GitHub Pod or its verified connection is unavailable.");
 }
 

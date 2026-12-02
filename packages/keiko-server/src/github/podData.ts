@@ -1,18 +1,18 @@
 import { isGitHubConnectionId } from "@oscharko-dev/keiko-connectors";
 import {
   createGitHubRepositoryScope,
-  githubRepositorySlug,
+  parseGitHubRepositoryIdentity as gitHubRepositoryIdentity,
 } from "@oscharko-dev/keiko-connectors/github-provider";
-import type {
-  GitHubConnectionIdentity,
-  GitHubPodRepository,
-  GitHubPodSelection,
-  GitHubPodTemplateSource,
-  GitHubRepositoryIdentity,
+import {
+  MAX_GITHUB_POD_REPOSITORIES,
+  type GitHubConnectionIdentity,
+  type GitHubPodRepository,
+  type GitHubPodSelection,
+  type GitHubPodTemplateSource,
+  type GitHubRepositoryIdentity,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
 
-export const MAX_GITHUB_POD_REPOSITORIES = 50;
 export const DEFAULT_GITHUB_TEMPLATE_SOURCE = { kind: "repository" } as const;
 
 export const VERIFIED_GITHUB_POD_PERMISSIONS: GitHubPodRepository["permissions"] = {
@@ -55,18 +55,7 @@ export function isGitHubPodConnection(value: unknown): value is GitHubConnection
   );
 }
 
-export function gitHubRepositoryIdentity(
-  id: unknown,
-  owner: unknown,
-  name: unknown,
-): GitHubRepositoryIdentity | undefined {
-  if (!positivePodInteger(id) || typeof owner !== "string" || typeof name !== "string")
-    return undefined;
-  const slug = `${owner}/${name}`;
-  if (githubRepositorySlug(slug) === undefined || redactCredentialShapes(slug) !== slug)
-    return undefined;
-  return { id, owner, name };
-}
+export { gitHubRepositoryIdentity };
 
 function isGitHubRepositorySelection(value: unknown): value is GitHubRepositoryIdentity {
   const row = podRecord(value);

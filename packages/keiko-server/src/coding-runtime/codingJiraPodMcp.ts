@@ -1,4 +1,5 @@
 import type { CodingWorkbenchConnectorScope } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
+import { bindPodRelayLifetime } from "./connector-pod-relay.js";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import {
   prepareCodingJiraHumanInput,
@@ -249,23 +250,6 @@ interface NativeCall {
   readonly line: CallLine;
   readonly started: number;
   readonly authority: CodingJiraRunAuthority;
-}
-
-function boundRunLifetime(authority: CodingJiraRunAuthority): AbortController {
-  const lifetime = new AbortController();
-  const endRun = (): void => {
-    lifetime.abort();
-  };
-  authority.signal?.addEventListener("abort", endRun, { once: true });
-  lifetime.signal.addEventListener(
-    "abort",
-    (): void => {
-      authority.signal?.removeEventListener("abort", endRun);
-    },
-    { once: true },
-  );
-  if (authority.signal?.aborted === true) endRun();
-  return lifetime;
 }
 
 /** Link counts of a Jira write result, for its one body-free decision line (#4176). */
@@ -596,7 +580,7 @@ class CodingJiraPodService implements CodingJiraPods {
     authority: CodingJiraRunAuthority,
     tools: readonly CodingJiraTool[],
   ): PodEntry {
-    const lifetime = boundRunLifetime(authority);
+    const lifetime = bindPodRelayLifetime(authority.signal);
     const privateLifetime = createJiraPrivateLifetime(lifetime.signal, correlationId);
     const inputs = new Map<string, PendingCodingJiraInput>();
     const host = createCodingJiraCatalog<JiraInvocationContext>({
@@ -741,7 +725,7 @@ class CodingJiraPodService implements CodingJiraPods {
     const operation = JIRA_MUTATION_OPERATIONS.find((name) => name === call.tool);
     if (operation === undefined || this.#closed || authority.signal?.aborted === true)
       return undefined;
-    const lifetime = boundRunLifetime(authority);
+    const lifetime = bindPodRelayLifetime(authority.signal);
     const privateLifetime = createJiraPrivateLifetime(lifetime.signal, authority.runId);
     const context: JiraInvocationContext = {
       invocationId: `preflight-${authority.runId}`,

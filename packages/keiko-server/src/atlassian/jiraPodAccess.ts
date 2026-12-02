@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { localConnectorPodOwnerDigest } from "../connector-pod-lifecycle.js";
 import type {
   AtlassianCredentialMetadata,
   AtlassianCredentialCustody,
@@ -50,14 +50,7 @@ export function isReadyJiraPod(credential: JiraLivePodCredential): boolean {
   );
 }
 
-export function jiraChatActorDigest(
-  deps: Pick<UiHandlerDeps, "serverPrincipal">,
-): string | undefined {
-  const principal = deps.serverPrincipal?.();
-  if (typeof principal !== "string" || principal.length === 0 || principal.length > 256)
-    return undefined;
-  return createHash("sha256").update(principal).digest("hex");
-}
+export const jiraChatActorDigest = localConnectorPodOwnerDigest;
 
 export function ownsAtlassianCredential(
   deps: Pick<UiHandlerDeps, "serverPrincipal">,

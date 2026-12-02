@@ -2,17 +2,12 @@ import type { EditorAgentGovernedAuthorityReference } from "@oscharko-dev/keiko-
 import { parseGitHubPullLink } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ChatMessage } from "../store/index.js";
 import type { UiHandlerDeps } from "../deps.js";
-import { jiraChatActorDigest } from "../atlassian/jiraPodAccess.js";
+import { localConnectorPodOwnerDigest } from "../connector-pod-lifecycle.js";
 import type { AcceptedJiraChatTurn } from "../atlassian/jiraChatAuthority.js";
 import { chatApprovalContinuationIsLive } from "../chat-approval-continuation-state.js";
 import { admitChatToolModelCall } from "../chat-tool-approvals.js";
 import { bindChatToolCatalog, ChatToolTurn, chatModelSupportsTools } from "../chat-tool-turn.js";
 import { chatTurnDeadlineSignal } from "../chat-tool-turn-deadline.js";
-import {
-  defaultServerDiagnosticSink,
-  emitServerDiagnostic,
-  serverDiagnosticFromError,
-} from "../diagnostics-log.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import type { ManagedProviderCatalog } from "../tool-catalog/managedProviderCatalog.js";
 import type { GitHubCatalogConsumer, GitHubCatalogContext } from "./chatCatalogRuntime.js";
@@ -21,7 +16,11 @@ import {
   githubCatalogAdmission,
   githubCatalogConsumer,
 } from "./chatCatalogRuntime.js";
-import { githubChatAuthority, githubChatSubjectDigest } from "./chatAuthority.js";
+import {
+  createGitHubChatAuthority,
+  githubChatSubjectDigest,
+  recordGitHubChatSourceError,
+} from "./chatAuthority.js";
 import type { ResolvedGitHubPod } from "./podRuntime.js";
 
 type GitHubTurnDeps = Pick<
@@ -39,11 +38,13 @@ type GitHubTurnDeps = Pick<
   | "chatToolTurnBudget"
 >;
 
-type Minted = Extract<ReturnType<typeof githubChatAuthority.mint>, { ok: true }>;
-type Prepared = Extract<ReturnType<typeof githubChatAuthority.prepare>, { ok: true }>;
+type SourceAuthority = ReturnType<typeof createGitHubChatAuthority>;
+type Minted = Extract<ReturnType<SourceAuthority["mint"]>, { ok: true }>;
+type Prepared = Extract<ReturnType<SourceAuthority["prepare"]>, { ok: true }>;
 interface ActiveGitHubSource {
   readonly context: GitHubCatalogContext;
   readonly authority: Minted;
+  readonly sourceAuthority: SourceAuthority;
 }
 export interface GitHubChatSource {
   readonly managed: ManagedProviderCatalog<GitHubCatalogConsumer>;
@@ -74,7 +75,7 @@ function explicitPull(
 function currentPod(deps: GitHubTurnDeps, chatId: string): ResolvedGitHubPod | undefined {
   const chat = deps.store.findChatById(chatId);
   const podId = chat?.githubPodBinding?.podId;
-  const actor = jiraChatActorDigest(deps);
+  const actor = localConnectorPodOwnerDigest(deps);
   if (podId === undefined || actor === undefined) return undefined;
   const pod = deps.githubPods?.get(actor, podId);
   return pod === undefined ? undefined : deps.githubPods?.resolve(actor, pod.id, pod.generation);
@@ -86,6 +87,7 @@ function activeContext(
   authority: Minted,
   signal: AbortSignal,
   pod: ResolvedGitHubPod,
+  sourceAuthority: SourceAuthority,
 ): Pick<
   GitHubCatalogContext,
   | "current"
@@ -112,7 +114,7 @@ function activeContext(
     current: () =>
       !signal.aborted &&
       chatApprovalContinuationIsLive(deps.store, turn.userMessageId) &&
-      githubChatAuthority.resolve(
+      sourceAuthority.resolve(
         deps,
         turn.chatId,
         reference,
@@ -142,17 +144,17 @@ export async function prepareGitHubChatSource(
     if (pod === undefined) return undefined;
     const managed = await deps.githubChatCatalog.get();
     const reference = explicitPull(message.content, pod);
-    return scopedGitHubSource(deps, modelId, signal, pod, managed, reference);
+    const sourceAuthority = createGitHubChatAuthority(
+      deps.diagnostics,
+      correlationIdOrUnknown(correlationId),
+    );
+    return scopedGitHubSource(deps, modelId, signal, pod, managed, reference, sourceAuthority);
   } catch (error) {
-    emitServerDiagnostic(
-      deps.diagnostics ?? defaultServerDiagnosticSink,
-      serverDiagnosticFromError({
-        correlationId: correlationIdOrUnknown(correlationId),
-        operation: "github.chat.prepare",
-        source: "github-chat-turn",
-        error,
-        redact: () => "server-operation-failed",
-      }),
+    recordGitHubChatSourceError(
+      deps.diagnostics,
+      correlationIdOrUnknown(correlationId),
+      "prepare",
+      error,
     );
     return undefined;
   }
@@ -179,13 +181,14 @@ function scopedGitHubSource(
   pod: ResolvedGitHubPod,
   managed: GitHubChatSource["managed"],
   explicit: GitHubCatalogContext["explicitPull"],
+  sourceAuthority: SourceAuthority,
 ): GitHubChatSource {
   let read = false;
   let active: ActiveGitHubSource | undefined;
   const prepare = (turn: AcceptedJiraChatTurn): Prepared | undefined => {
     if (signal.aborted) return undefined;
     const digest = githubChatSubjectDigest(deps.store.findChatById(turn.chatId), pod.pod);
-    const prepared = githubChatAuthority.prepare(deps, turn);
+    const prepared = sourceAuthority.prepare(deps, turn);
     return prepared.ok && prepared.envelope.subject.configurationDigest === digest
       ? prepared
       : undefined;
@@ -197,28 +200,27 @@ function scopedGitHubSource(
   ): void {
     const authority: Minted = { ...prepared, reference };
     const context: GitHubCatalogContext = {
-      ...activeContext(deps, turn, authority, signal, pod),
+      ...activeContext(deps, turn, authority, signal, pod, sourceAuthority),
       maxTextBytes: textAllowance(deps, modelId),
       explicitPull: explicit,
       observeRead: (): void => {
         read = true;
       },
     };
-    active = { context, authority };
-  }
-  function activateStandalone(turn: AcceptedJiraChatTurn): ActiveGitHubSource | undefined {
-    const prepared = prepare(turn);
-    if (prepared === undefined) return undefined;
-    const reference = registerStandaloneGitHub(deps, turn, prepared);
-    if (reference !== undefined) accept(turn, prepared, reference);
-    return active;
+    active = { context, authority, sourceAuthority };
   }
   return {
     managed,
     prepare,
     accept,
     active: () => active,
-    activateStandalone,
+    activateStandalone: (turn): ActiveGitHubSource | undefined => {
+      const prepared = prepare(turn);
+      if (prepared === undefined) return undefined;
+      const reference = registerStandaloneGitHub(deps, turn, prepared);
+      if (reference !== undefined) accept(turn, prepared, reference);
+      return active;
+    },
     hasRead: () => read,
   };
 }
@@ -253,7 +255,7 @@ export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
   }
 
   protected override admitAuthorityModelCall(): boolean {
-    const { context, authority } = this.github;
+    const { context, authority, sourceAuthority } = this.github;
     return (
       context.current() &&
       admitChatToolModelCall(
@@ -263,7 +265,7 @@ export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
           correlationId: context.correlationId,
           message: { chatId: authority.envelope.subject.chatId },
         },
-        githubChatAuthority.reserve,
+        sourceAuthority.reserve,
       )
     );
   }

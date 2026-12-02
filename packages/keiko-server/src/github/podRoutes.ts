@@ -3,11 +3,21 @@ import {
   isGitHubPodId,
   type GitHubPodSaveResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { jiraChatActorDigest } from "../atlassian/jiraPodAccess.js";
+import {
+  finishPodChatInvalidations,
+  localConnectorPodOwnerDigest,
+  type PodChatAuthorityOwners,
+} from "../connector-pod-lifecycle.js";
 import { readJsonRequestBodyOutcome } from "../bounded-request-body.js";
 import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
+import {
+  defaultServerDiagnosticSink,
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+  type ServerDiagnosticSink,
+} from "../diagnostics-log.js";
 import { createRequestCancellation } from "../request-cancellation.js";
 import { errorBody } from "../route-error.js";
 import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
@@ -19,14 +29,19 @@ import {
 import { gitHubPodDisplayName, gitHubPodSelection, positivePodInteger } from "./podData.js";
 import { MAX_GITHUB_REPOSITORY_PAGE } from "./podRepositories.js";
 import { GitHubPodError, type GitHubPodRuntime } from "./podRuntime.js";
+import { GitHubPodStorageError } from "./podStore.js";
 
-type Deps = Pick<UiHandlerDeps, "codingAppSessionChannel" | "serverPrincipal"> & {
-  readonly githubPods?: GitHubPodRuntime | undefined;
-};
+type Deps = Pick<
+  UiHandlerDeps,
+  "codingAppSessionChannel" | "serverPrincipal" | "store" | "diagnostics"
+> &
+  PodChatAuthorityOwners & {
+    readonly githubPods?: GitHubPodRuntime | undefined;
+  };
 type OperationContext = Parameters<GitHubPodRuntime["create"]>[1];
 type Action = Extract<
   GitHubPodAction,
-  "create" | "rename" | "change-scope" | "add-repository" | "delete"
+  "create" | "update" | "rename" | "change-scope" | "add-repository" | "delete"
 >;
 
 const BASE = "/api/github-connectors";
@@ -75,31 +90,49 @@ function reportFailure(
   );
 }
 
+function podErrorResponse(ctx: RouteContext, error: GitHubPodError): RouteResult {
+  switch (error.code) {
+    case "authorization-changed":
+      return denied(ctx);
+    case "changed":
+      return refusal(ctx, 409, "GITHUB_POD_CHANGED", "The GitHub Pod changed. Reload and retry.");
+    case "limit":
+      return refusal(ctx, 409, "GITHUB_POD_LIMIT", "The GitHub Pod limit has been reached.");
+    case "invalid-scope":
+      return invalid(ctx);
+  }
+}
+
 function reportRouteError(
   ctx: RouteContext,
   pods: GitHubPodRuntime,
   action: GitHubPodAction,
   error: unknown,
+  diagnostics: ServerDiagnosticSink | undefined,
 ): RouteResult {
   if (error instanceof GitHubPodError) {
     reportFailure(ctx, pods, action, error.code);
-    switch (error.code) {
-      case "authorization-changed":
-        return denied(ctx);
-      case "changed":
-        return refusal(ctx, 409, "GITHUB_POD_CHANGED", "The GitHub Pod changed. Reload and retry.");
-      case "limit":
-        return refusal(ctx, 409, "GITHUB_POD_LIMIT", "The GitHub Pod limit has been reached.");
-      case "invalid-scope":
-        return invalid(ctx);
-    }
+    return podErrorResponse(ctx, error);
   }
   if (error instanceof GitHubConnectionCustodyError && error.code === "storage-busy") {
     reportFailure(ctx, pods, action, "storage-busy");
     return refusal(ctx, 503, "GITHUB_PODS_BUSY", "The GitHub Pod store is busy. Retry shortly.");
   }
-  reportFailure(ctx, pods, action, "storage-unavailable");
-  return unavailable(ctx);
+  const storage = error instanceof GitHubPodStorageError ? error : undefined;
+  reportFailure(ctx, pods, action, storage === undefined ? "internal" : "storage-unavailable");
+  emitServerDiagnostic(
+    diagnostics ?? defaultServerDiagnosticSink,
+    serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(ctx.correlationId),
+      operation: storage === undefined ? "github.pod.route" : `github.pod.store-${storage.phase}`,
+      source: "github-pod-routes",
+      error,
+      redact: () => "server-operation-failed",
+    }),
+  );
+  return storage === undefined
+    ? refusal(ctx, 500, "INTERNAL_ERROR", "The GitHub Pod request could not be completed.")
+    : unavailable(ctx);
 }
 
 function requestAuthority(
@@ -107,7 +140,7 @@ function requestAuthority(
   deps: Deps,
 ): (OperationContext & { dispose: () => void }) | undefined {
   const session = resolveAppSessionReadAuthority(deps, ctx.req);
-  const ownerDigest = jiraChatActorDigest(deps);
+  const ownerDigest = localConnectorPodOwnerDigest(deps);
   if (session === undefined || ownerDigest === undefined) return undefined;
   const cancellation = createRequestCancellation(ctx, "GitHub Pod request closed");
   return {
@@ -120,7 +153,7 @@ function requestAuthority(
         !cancellation.signal.aborted &&
         current?.sessionId === session.sessionId &&
         current.rotationCount === session.rotationCount &&
-        jiraChatActorDigest(deps) === ownerDigest
+        localConnectorPodOwnerDigest(deps) === ownerDigest
       );
     },
     dispose: cancellation.dispose,
@@ -143,7 +176,7 @@ async function withPodRequest(
     return pods === undefined ? unavailable(ctx) : await run(pods, authority);
   } catch (error) {
     if (pods === undefined) throw error;
-    return reportRouteError(ctx, pods, action, error);
+    return reportRouteError(ctx, pods, action, error, deps.diagnostics);
   } finally {
     authority.dispose();
   }
@@ -274,22 +307,27 @@ function patchName(body: Record<string, unknown>): string | undefined {
   return name;
 }
 
+function updateAction(body: Record<string, unknown>): "change-scope" | "rename" | "update" {
+  if (Object.keys(body).some((key) => SCOPE_FIELDS.has(key))) return "change-scope";
+  return Object.hasOwn(body, "displayName") ? "rename" : "update";
+}
+
 async function updatePod(
   ctx: RouteContext,
+  deps: Deps,
   pods: GitHubPodRuntime,
   authority: OperationContext,
   body: Record<string, unknown>,
   podId: string,
   expectedRevision: number,
 ): Promise<RouteResult> {
-  const touchesScope = Object.keys(body).some((key) => SCOPE_FIELDS.has(key));
-  const action = touchesScope ? "change-scope" : "rename";
+  const action = updateAction(body);
   if (Object.keys(body).some((key) => !UPDATE_FIELDS.has(key)))
     return invalidRequest(ctx, pods, action);
   try {
     const displayName = patchName(body);
     const common = { expectedRevision, ...(displayName === undefined ? {} : { displayName }) };
-    if (!touchesScope) {
+    if (action !== "change-scope") {
       if (displayName === undefined) return invalidRequest(ctx, pods, action);
       return saveResponse(ctx, pods, action, await pods.update(podId, common, authority));
     }
@@ -302,12 +340,32 @@ async function updatePod(
       await pods.update(podId, { ...common, ...selection }, authority),
     );
   } catch (error) {
-    return reportRouteError(ctx, pods, action, error);
+    return reportRouteError(ctx, pods, action, error, deps.diagnostics);
   }
+}
+
+function detachDeletedPod(
+  deps: Deps,
+  pods: GitHubPodRuntime,
+  podId: string,
+  correlationId: string,
+): void {
+  finishPodChatInvalidations(
+    deps.store,
+    deps.store.invalidateGitHubPod(podId, correlationId),
+    deps,
+    correlationId,
+    {
+      onChange: () => {
+        recordGitHubPodActivity(pods.activityLog, correlationId, "unbind", "completed");
+      },
+    },
+  );
 }
 
 async function updateExisting(
   ctx: RouteContext,
+  deps: Deps,
   pods: GitHubPodRuntime,
   authority: OperationContext,
   body: Record<string, unknown>,
@@ -316,10 +374,11 @@ async function updateExisting(
   const podId = ctx.params.id;
   const { expectedRevision } = body;
   if (!isGitHubPodId(podId) || !positivePodInteger(expectedRevision))
-    return invalidRequest(ctx, pods, action);
+    return invalidRequest(ctx, pods, action === "update" ? updateAction(body) : action);
   if (action === "delete") {
     if (Object.keys(body).length !== 1) return invalidRequest(ctx, pods, action);
     pods.remove(podId, expectedRevision, authority);
+    detachDeletedPod(deps, pods, podId, authority.correlationId);
     recordGitHubPodActivity(pods.activityLog, authority.correlationId, action, "completed");
     return result({ ok: true });
   }
@@ -333,7 +392,7 @@ async function updateExisting(
     );
     return saveResponse(ctx, pods, action, response);
   }
-  return updatePod(ctx, pods, authority, body, podId, expectedRevision);
+  return updatePod(ctx, deps, pods, authority, body, podId, expectedRevision);
 }
 
 function mutation(action: Action): (ctx: RouteContext, deps: Deps) => Promise<RouteResult> {
@@ -341,17 +400,20 @@ function mutation(action: Action): (ctx: RouteContext, deps: Deps) => Promise<Ro
     withPodRequest(ctx, deps, action, async (pods, authority) => {
       const body = await readJsonRequestBodyOutcome(ctx.req, 16_384, authority.correlationId);
       if (!authority.current()) throw new GitHubPodError("authorization-changed");
-      if (body.kind === "rejected") return body.response;
+      if (body.kind === "rejected") {
+        reportFailure(ctx, pods, action, "invalid-request");
+        return body.response;
+      }
       return action === "create"
         ? createPod(ctx, pods, authority, body.value)
-        : updateExisting(ctx, pods, authority, body.value, action);
+        : updateExisting(ctx, deps, pods, authority, body.value, action);
     });
 }
 
 export const githubPodRoutes = [
   { method: "GET", pattern: `${BASE}/pods`, handler: listPods },
   { method: "POST", pattern: `${BASE}/pods`, handler: mutation("create") },
-  { method: "PATCH", pattern: `${BASE}/pods/:id`, handler: mutation("change-scope") },
+  { method: "PATCH", pattern: `${BASE}/pods/:id`, handler: mutation("update") },
   { method: "DELETE", pattern: `${BASE}/pods/:id`, handler: mutation("delete") },
   { method: "POST", pattern: `${BASE}/pods/:id/repositories`, handler: mutation("add-repository") },
   {

@@ -54,7 +54,7 @@ function settingsList(context: RouteContext, deps: SettingsDeps): RouteResult {
   if (runtime === undefined) return unavailable(context);
   const correlation = correlationIdOrUnknown(context.correlationId);
   try {
-    const connections = runtime.custody.list();
+    const connections = runtime.custody.list(correlation);
     recordGitHubConnectionActivity(runtime.activityLog, correlation, "list", "completed");
     return { status: 200, headers: NO_STORE, body: { connections } };
   } catch {

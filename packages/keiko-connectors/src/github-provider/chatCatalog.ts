@@ -8,20 +8,22 @@ import type {
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import { operationNameKey, resolveNamedOperation } from "../catalogOperationNames.js";
+import { GITHUB_READ_REFUSAL_SCHEMA, githubReadRefusal } from "./refusals.js";
 import {
   GITHUB_READ_INPUT_FIELDS,
   GITHUB_READ_REPOSITORY,
   GITHUB_READ_RESULT,
-  githubReadOperations,
+  githubPodReadOperations,
   type GitHubReadTool,
 } from "./registry.js";
 
-const BASE = new Set<GitHubReadTool>([
-  "github.pull-request",
+const BASE: readonly GitHubReadTool[] = [
   "github.pull-requests",
   "github.review-queue",
-]);
-const OPERATIONS = githubReadOperations();
+  "github.pull-request",
+];
+const OPERATIONS = githubPodReadOperations();
+const BASE_OPERATIONS = BASE.flatMap((name) => OPERATIONS.filter(({ tool }) => tool === name));
 const OPERATION = { type: "string", maxLength: 100 } as const;
 
 function object(
@@ -34,7 +36,7 @@ function object(
 const DISCOVERY_RESULT = object(
   {
     outcome: { type: "string", enum: ["succeeded", "refused"] },
-    reason: { type: "string", maxLength: 100 },
+    ...GITHUB_READ_REFUSAL_SCHEMA,
     operations: {
       type: "array",
       maxItems: 20,
@@ -107,16 +109,7 @@ const READ = declaration(
 );
 
 export function githubChatDeclarations(): readonly ManagedMcpToolDeclaration[] {
-  return [
-    ...OPERATIONS.filter(({ tool }) => BASE.has(tool)).map(({ declaration }) => declaration),
-    DISCOVER,
-    DESCRIBE,
-    READ,
-  ];
-}
-
-function refuse(reason: string): ManagedMcpToolResult {
-  return { isError: true, data: { outcome: "refused", reason } };
+  return [...BASE_OPERATIONS.map(({ declaration }) => declaration), DISCOVER, DESCRIBE, READ];
 }
 
 function discover(): ManagedMcpToolResult {
@@ -133,7 +126,7 @@ function discover(): ManagedMcpToolResult {
 
 function describe(name: unknown): ManagedMcpToolResult {
   const operation = typeof name === "string" ? resolveNamedOperation(OPERATIONS, name) : undefined;
-  if (operation === undefined) return refuse("unknown-operation");
+  if (operation === undefined) return githubReadRefusal("unknown-operation");
   const { required, properties } = operation.declaration.descriptor.inputSchema;
   const requiredNames = Array.isArray(required) ? required : [];
   return {
@@ -160,7 +153,7 @@ function read<Context extends ManagedMcpInvocationContext>(
   const { operation: name, ...parameters } = args;
   const operation = typeof name === "string" ? resolveNamedOperation(OPERATIONS, name) : undefined;
   const tool = operation === undefined ? undefined : tools.get(operation.tool);
-  if (tool === undefined) return Promise.resolve(refuse("unknown-operation"));
+  if (tool === undefined) return Promise.resolve(githubReadRefusal("unknown-operation"));
   return tool.execute(parameters, context);
 }
 
@@ -169,7 +162,9 @@ function projectCatalog(
   project: () => ManagedMcpToolResult,
 ): Promise<ManagedMcpToolResult> {
   context.signal.throwIfAborted();
-  return Promise.resolve(context.beforeEffect() ? project() : refuse("connector-scope-missing"));
+  return Promise.resolve(
+    context.beforeEffect() ? project() : githubReadRefusal("connector-scope-missing"),
+  );
 }
 
 /** Discover/describe are local reads. The compact dispatcher always uses the exact registry schema. */
@@ -177,9 +172,9 @@ export function createGitHubChatProvider<Context extends ManagedMcpInvocationCon
   provider: ManagedMcpProvider<Context>,
 ): ManagedMcpProvider<Context> {
   const tools = locateTools(provider);
-  const base = OPERATIONS.flatMap(({ tool }) => {
+  const base = BASE_OPERATIONS.flatMap(({ tool }) => {
     const operation = tools.get(tool);
-    return operation !== undefined && BASE.has(tool) ? [operation] : [];
+    return operation === undefined ? [] : [operation];
   });
   const curated: readonly ManagedMcpTool<Context>[] = [
     ...base,

@@ -167,6 +167,42 @@ describe("GitHub connector connection over governed HTTP", () => {
     ]);
   });
 
+  it("pins data-resident Enterprise Cloud to its public API host and refuses a foreign redirect", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ id: 101, login: "fixture" }))
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://different-tenant.ghe.com/private" },
+        }),
+      );
+    const options = {
+      baseUrl: "https://enterprise-fixture.ghe.com",
+      gatewayLog,
+      resolveToken: (): string => TOKEN,
+      fetchImpl,
+    };
+    await expect(verifyGatewayGitHubConnection(options)).resolves.toMatchObject({
+      status: "verified",
+      target: {
+        addressClass: "public",
+        endpoints: {
+          deployment: "enterprise-cloud",
+          restUrl: "https://api.enterprise-fixture.ghe.com",
+        },
+      },
+    });
+    await expect(verifyGatewayGitHubConnection(options)).resolves.toEqual({
+      status: "failed",
+      reason: "redirect-refused",
+    });
+    expect(fetchImpl.mock.calls.map(([url, init]) => [url, init?.redirect])).toEqual([
+      ["https://api.enterprise-fixture.ghe.com/user", "manual"],
+      ["https://api.enterprise-fixture.ghe.com/user", "manual"],
+    ]);
+  });
+
   it("rejects a credential reflected as an otherwise plausible account name", async () => {
     const result = await verifyGatewayGitHubConnection({
       baseUrl: "https://github.com",

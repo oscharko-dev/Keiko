@@ -1,4 +1,5 @@
 import { MAX_GITHUB_POD_REPOSITORIES } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
 import type { GitHubConnectionEndpoints } from "../github-connection-url.js";
 
 export interface GitHubRepository {
@@ -39,6 +40,19 @@ export function githubRepositorySlug(value: unknown): string | undefined {
 
 function positiveIdentity(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
+}
+
+export function parseGitHubRepositoryIdentity(
+  id: unknown,
+  owner: unknown,
+  name: unknown,
+): GitHubRepository | undefined {
+  if (typeof id !== "number" || !positiveIdentity(id)) return undefined;
+  if (typeof owner !== "string" || typeof name !== "string") return undefined;
+  const slug = `${owner}/${name}`;
+  return validRepositoryName(owner, name) && redactCredentialShapes(slug) === slug
+    ? { id, owner, name }
+    : undefined;
 }
 
 export function createGitHubRepositoryScope(

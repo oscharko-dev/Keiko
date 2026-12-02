@@ -189,6 +189,10 @@ export interface UiStore {
     authenticationGeneration: number | null,
     correlationId?: string,
   ) => readonly { readonly previous: Chat; readonly current: Chat }[];
+  readonly invalidateGitHubPod: (
+    podId: string,
+    correlationId?: string,
+  ) => readonly { readonly previous: Chat; readonly current: Chat }[];
   /**
    * Atomic git-change scope mutation: the callback receives the CURRENT list, read inside the same
    * transaction as the write. The only safe way to append or replace an entry across an await

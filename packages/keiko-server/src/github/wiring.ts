@@ -1,4 +1,6 @@
-import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { errorKindOf, type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   requestGatewayGitHubRead,
   verifyGatewayGitHubConnection,
@@ -8,6 +10,7 @@ import {
   createGitHubConnectionCustody,
   githubConnectionEndpoints,
   type GitHubConnectionCustody,
+  type GitHubConnectionExecution,
   type GitHubStoredConnection,
 } from "@oscharko-dev/keiko-connectors";
 import type {
@@ -16,6 +19,11 @@ import type {
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
 import {
+  activityLogErrorKindOr,
+  type ActivityLogErrorKind,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import {
+  connectorCredentialDirectory,
   openConnectorCredentialVault,
   type OpenConnectorCredentialVaultOptions,
 } from "../connector-credential-vault.js";
@@ -56,12 +64,13 @@ const GITHUB_VAULT_DOMAIN = {
 
 function lazyVault(
   options: GitHubRuntimeOptions,
-): Pick<LocalSecretVault, "get" | "set" | "delete" | "acquireLease"> {
+): Pick<LocalSecretVault, "get" | "set" | "delete" | "list" | "acquireLease"> {
   let opened: LocalSecretVault | undefined;
   const vault = (): LocalSecretVault =>
     (opened ??= openConnectorCredentialVault(options, GITHUB_VAULT_DOMAIN));
   return {
     get: (reference) => vault().get(reference),
+    list: () => vault().list(),
     set: (reference, secret): void => {
       vault().set(reference, secret);
     },
@@ -89,25 +98,64 @@ function gatewayOptions(
   };
 }
 
+function cleanupErrorKind(error: unknown): ActivityLogErrorKind {
+  const kind = errorKindOf(error);
+  if (kind === "EACCES" || kind === "EPERM" || kind === "EROFS") return "permission-denied";
+  return activityLogErrorKindOr(kind, "write-failed");
+}
+
+function createConnectionRequest(
+  options: GitHubRuntimeOptions,
+  execution: GitHubConnectionExecution,
+): GitHubConnectionRuntime["request"] {
+  return async (identity, operation, context): Promise<GitHubHttpReadResult> => {
+    const current = execution.read(identity);
+    if (current === undefined || !context.current()) return { kind: "stale-connection" };
+    const endpoints = githubConnectionEndpoints(current.view.baseUrl);
+    if (endpoints === undefined) return { kind: "transport-failure", reason: "target-refused" };
+    const result = await requestGatewayGitHubRead(
+      gatewayOptions(
+        options,
+        () =>
+          context.current()
+            ? execution.resolveForExecution(identity, context.correlationId)
+            : undefined,
+        context.signal,
+        context.correlationId,
+      ),
+      { endpoints, addressClass: current.addressClass },
+      operation,
+    );
+    if (!context.current() || execution.read(identity) === undefined)
+      return { kind: "stale-connection" };
+    return result;
+  };
+}
+
 export function createGitHubConnectionRuntime(
   options: GitHubRuntimeOptions,
 ): GitHubConnectionRuntime {
   const { custody, execution } = createGitHubConnectionCustody({
     metadata: createGitHubConnectionMetadataStore(options.configPath),
     vault: lazyVault(options),
+    hasExistingVault: () =>
+      existsSync(
+        resolve(connectorCredentialDirectory(options.configPath), GITHUB_VAULT_DOMAIN.storeFile),
+      ),
     verify: (baseUrl, resolveToken, expectedAddressClass, signal, correlationId) =>
       verifyGatewayGitHubConnection({
         ...gatewayOptions(options, resolveToken, signal, correlationId),
         baseUrl,
         expectedAddressClass,
       }),
-    recordCleanupFailure: (correlationId) => {
+    recordCleanupFailure: (correlationId, error) => {
       recordGitHubConnectionActivity(
         options.activityLog,
         correlationId,
         "cleanup",
         "refused",
         "storage-unavailable",
+        cleanupErrorKind(error),
       );
     },
   });
@@ -116,24 +164,6 @@ export function createGitHubConnectionRuntime(
     activityLog: options.activityLog,
     read: execution.read,
     withPodWriteLease: execution.withCustodyLease,
-    request: async (identity, operation, context): Promise<GitHubHttpReadResult> => {
-      const current = execution.read(identity);
-      if (current === undefined || !context.current()) return { kind: "stale-connection" };
-      const endpoints = githubConnectionEndpoints(current.view.baseUrl);
-      if (endpoints === undefined) return { kind: "transport-failure", reason: "target-refused" };
-      const result = await requestGatewayGitHubRead(
-        gatewayOptions(
-          options,
-          () => (context.current() ? execution.resolveForExecution(identity) : undefined),
-          context.signal,
-          context.correlationId,
-        ),
-        { endpoints, addressClass: current.addressClass },
-        operation,
-      );
-      if (!context.current() || execution.read(identity) === undefined)
-        return { kind: "stale-connection" };
-      return result;
-    },
+    request: createConnectionRequest(options, execution),
   };
 }

@@ -69,7 +69,6 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import {
   outboundTargetBlockedReason,
-  gatewayFetch,
   type GatewayFetchOptions,
   type OutboundHttpEgressConfig,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
@@ -84,7 +83,11 @@ import {
   type JiraPrivateAuthentication,
 } from "./httpRequestLifecycle.js";
 import { isAtlassianTargetAdmission, type AtlassianTargetAdmission } from "./targetAdmission.js";
-import { connectorEgressPolicy, isConnectorTlsFailure } from "./connectorEgress.js";
+import {
+  connectorEgressPolicy,
+  fetchGovernedConnector,
+  isConnectorTlsFailure,
+} from "./connectorEgress.js";
 import { readBodyBounded, type BoundedBodyRead } from "./boundedResponseBody.js";
 
 // Hard per-request ceiling: the largest ADR-0128 D3 budget (bulk sync pagination). Requests ask
@@ -299,14 +302,14 @@ export function createGatewayAtlassianHttpPort(
     try {
       const egress = await connectorEgressConfig(options, base, signal);
       if (egress === undefined) return { kind: "network-error" };
-      const upstream = await gatewayFetch(target.toString(), {
+      const upstream = await fetchGovernedConnector(target.toString(), {
         method: request.method,
         prepareHeaders: lifecycle.prepareHeaders,
         ...(options.singleAttempt === true ? { singleAttempt: true } : {}),
         signal,
         egress,
         log: options.gatewayLog(),
-        logContext: { correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID },
+        correlationId: options.correlationId,
         ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
       });
       const response = await authenticatedReadResponse(request.method, upstream);
@@ -830,7 +833,7 @@ function bodyRequestPort(
     try {
       const egress = await connectorEgressConfig(options, base, signal);
       if (egress === undefined) return { kind: "network-error" };
-      const upstream = await gatewayFetch(target.toString(), {
+      const upstream = await fetchGovernedConnector(target.toString(), {
         method: request.method,
         prepareHeaders: lifecycle.prepareHeaders,
         singleAttempt: options.singleAttempt === true || request.method !== "GET",
@@ -838,7 +841,7 @@ function bodyRequestPort(
         signal,
         egress,
         log: options.gatewayLog(),
-        logContext: { correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID },
+        correlationId: options.correlationId,
         ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
       });
       const response = await authenticatedReadResponse(request.method, upstream);

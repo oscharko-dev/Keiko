@@ -5,21 +5,21 @@ import {
   githubRepositorySlug,
   type GitHubReadBinding,
 } from "@oscharko-dev/keiko-connectors/github-provider";
-import type {
-  GitHubConnectionIdentity,
-  GitHubPodAddRepositoryRequest,
-  GitHubPodCreateRequest,
-  GitHubPodSaveResponse,
-  GitHubPodSelection,
-  GitHubPodUpdateRequest,
-  GitHubPodView,
-  GitHubRepositoryPageResponse,
+import {
+  MAX_GITHUB_POD_REPOSITORIES,
+  type GitHubConnectionIdentity,
+  type GitHubPodAddRepositoryRequest,
+  type GitHubPodCreateRequest,
+  type GitHubPodSaveResponse,
+  type GitHubPodSelection,
+  type GitHubPodUpdateRequest,
+  type GitHubPodView,
+  type GitHubRepositoryPageResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   DEFAULT_GITHUB_TEMPLATE_SOURCE,
   hasValidGitHubScope,
   isGitHubPodOwner,
-  MAX_GITHUB_POD_REPOSITORIES,
 } from "./podData.js";
 import {
   createGitHubRepositoryProbe,
@@ -172,10 +172,18 @@ class PodRuntime implements GitHubPodRuntime {
     connection: GitHubConnectionIdentity,
     context: Context,
   ): ReturnType<typeof createGitHubRepositoryProbe> {
-    return createGitHubRepositoryProbe(this.#options.connections, connection, {
+    return createGitHubRepositoryProbe(
+      this.#options.connections,
+      connection,
+      this.#repositoryContext(connection, context),
+    );
+  }
+
+  #repositoryContext(connection: GitHubConnectionIdentity, context: Context): Context {
+    return {
       ...context,
       current: () => context.current() && this.#connection(connection) !== undefined,
-    });
+    };
   }
 
   async repositories(
@@ -183,7 +191,12 @@ class PodRuntime implements GitHubPodRuntime {
     page: number,
     context: Context,
   ): Promise<GitHubRepositoryPageResponse> {
-    const result = await listGitHubRepositoryCandidates(this.#probe(connection, context), page);
+    const result = await listGitHubRepositoryCandidates(
+      this.#options.connections,
+      connection,
+      this.#repositoryContext(connection, context),
+      page,
+    );
     return context.current() ? result : { status: "failed", reason: "target-refused" };
   }
 
