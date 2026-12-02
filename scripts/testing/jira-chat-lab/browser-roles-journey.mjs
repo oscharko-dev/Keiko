@@ -12,6 +12,7 @@ import {
 } from "./browser-roles-scorecard.mjs";
 
 const TERMINAL_TURN_STATES = new Set(["completed", "failed", "cancelled"]);
+const ROLE_TURN_TIMEOUT_MS = 480000;
 
 /** Dev works while sprint 1 is active; PL then closes it and moves its remaining membership. */
 export function rolesExecutionPlan(ids = ROLE_STEP_IDS) {
@@ -69,9 +70,12 @@ function runtimePorts(overrides) {
 
 function roleEnvironment(opened, shared, role, ports) {
   const environment = { ...opened, ...shared, role, completedTurns: 0, submissionPending: false };
-  environment.sendTurn = async (...args) => {
+  environment.sendTurn = async (page, region, context, chatId, prompt, options) => {
     environment.submissionPending = true;
-    const turn = await ports.sendTurn(...args);
+    const turn = await ports.sendTurn(page, region, context, chatId, prompt, {
+      ...options,
+      timeoutMs: ROLE_TURN_TIMEOUT_MS,
+    });
     environment.lastTurn = turn;
     environment.submissionPending = !TERMINAL_TURN_STATES.has(turn.user?.turnState);
     if (!environment.submissionPending) environment.completedTurns += 1;

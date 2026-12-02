@@ -266,6 +266,14 @@ describe("offline role browser orchestration", () => {
     expectAllClosed(f);
   });
 
+  it("gives a live role turn time to settle on a local model", async () => {
+    const f = runtimeFixture();
+    await f.run();
+    expect(f.ports.sendTurn.mock.calls.map((call) => call[5]?.timeoutMs)).toEqual(
+      new Array(30).fill(480000),
+    );
+  });
+
   it("runs the actual 11/10/9 plan and checks retained PL bindings before PL8 can write", async () => {
     const f = runtimeFixture();
     await f.run();
