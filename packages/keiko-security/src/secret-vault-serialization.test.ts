@@ -53,6 +53,31 @@ describe("existing sealed vault atomic ownership", () => {
     expect(next).toBeTypeOf("function");
     next?.();
   });
+  it("gives connector custody its own shared kernel lease", () => {
+    const storePath = join(location(), "secrets");
+    const key = Buffer.alloc(32, 19);
+    const first = createLocalSecretVault({ key, storePath });
+    const second = createLocalSecretVault({ key, storePath });
+    const reference = "atlassian-credential-custody";
+    const privateCollection = first.acquireLease?.(reference, "collection");
+    if (privateCollection === undefined) throw new TypeError("Expected a private collection lease");
+    try {
+      const custody = second.acquireLease?.(reference, "connector-custody");
+      if (custody === undefined) throw new TypeError("Expected a separate connector custody lease");
+      try {
+        const blocked = first.acquireLease?.("github-connection-custody", "connector-custody");
+        blocked?.();
+        expect(blocked).toBeUndefined();
+      } finally {
+        custody();
+      }
+      const next = first.acquireLease?.("github-connection-custody", "connector-custody");
+      next?.();
+      expect(next).toBeTypeOf("function");
+    } finally {
+      privateCollection();
+    }
+  });
   it("retains atomic ownership for a sharded vault with a long Windows guard path", () => {
     const storeDir = join(location(), "editor-local-history", "w".repeat(120), "checkpoints");
     const guardPath = secretVaultGuardPath(storeDir, "store-write");

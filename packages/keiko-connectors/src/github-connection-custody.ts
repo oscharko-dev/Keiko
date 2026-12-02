@@ -5,17 +5,16 @@ import type {
   GitHubConnectionView,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
+import type { ActivityLogErrorKind } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
-  ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
-  type ActivityLogErrorKind,
-} from "@oscharko-dev/keiko-contracts/runtime/observability";
-import {
+  ConnectorCredentialMetadataMissingError,
   connectorCredentialIsCurrent,
-  recoverUnreferencedConnectorSecrets,
+  createConnectorCredentialRecovery,
   replaceConnectorCredential,
   resolveConnectorSecret,
   retireConnectorSecret,
   withConnectorCredentialLease,
+  type ConnectorCredentialRecovery,
 } from "./connectorCredentialCore.js";
 import { isSafeConnectorToken } from "./connectorToken.js";
 import type { ConnectorTargetAdmission } from "./connectorTargetAdmission.js";
@@ -46,6 +45,8 @@ export interface GitHubStoredConnection {
 
 interface GitHubConnectionStore {
   readonly list: () => readonly GitHubStoredConnection[];
+  readonly snapshot: () => readonly GitHubStoredConnection[] | undefined;
+  readonly readSecretReferences: () => readonly string[] | undefined;
   readonly write: (connections: readonly GitHubStoredConnection[]) => void;
 }
 
@@ -105,20 +106,24 @@ function liveRecord(
   options: GitHubConnectionCustodyOptions,
   identity: EditIdentity,
 ): GitHubStoredConnection | undefined {
-  return options.metadata
-    .list()
-    .find(
-      ({ view }) =>
-        view.id === identity.id &&
-        connectorCredentialIsCurrent(view.generation, identity.generation),
-    );
+  return findRecord(options.metadata.list(), identity);
+}
+
+function findRecord(
+  rows: readonly GitHubStoredConnection[],
+  identity: EditIdentity,
+): GitHubStoredConnection | undefined {
+  return rows.find(
+    ({ view }) =>
+      view.id === identity.id && connectorCredentialIsCurrent(view.generation, identity.generation),
+  );
 }
 
 function withCustodyLease<T>(options: GitHubConnectionCustodyOptions, operation: () => T): T {
   return withConnectorCredentialLease(
     options.vault,
     CUSTODY_LEASE,
-    "collection",
+    "connector-custody",
     () => {
       throw new GitHubConnectionCustodyError("storage-busy");
     },
@@ -136,33 +141,21 @@ function cleanupSecret(
   });
 }
 
-type RecoverSecrets = (correlationId?: string) => void;
-
-function recoverRetiredSecrets(options: GitHubConnectionCustodyOptions): RecoverSecrets {
-  let reconciled = false;
-  const { metadata, vault, recordCleanupFailure } = options;
-  return (correlationId = ACTIVITY_LOG_UNKNOWN_CORRELATION_ID): void => {
-    if (reconciled) return;
-    try {
-      if (options.hasExistingVault?.() === false) return;
-      reconciled = withConnectorCredentialLease(
-        vault,
-        CUSTODY_LEASE,
-        "collection",
-        () => false,
-        () =>
-          recoverUnreferencedConnectorSecrets(
-            vault,
-            metadata.list().map(({ secretRef }) => secretRef),
-            isGitHubSecretRef,
-            MAX_STALE_SECRETS_PER_SWEEP,
-            (ref) => cleanupSecret(options, ref, correlationId),
-          ).complete,
-      );
-    } catch (error) {
-      recordCleanupFailure(correlationId, error);
-    }
-  };
+function recoverRetiredSecrets(
+  options: GitHubConnectionCustodyOptions,
+): ConnectorCredentialRecovery {
+  return createConnectorCredentialRecovery({
+    vault: options.vault,
+    leaseReference: CUSTODY_LEASE,
+    owns: isGitHubSecretRef,
+    readSecretReferences: options.metadata.readSecretReferences,
+    limit: MAX_STALE_SECRETS_PER_SWEEP,
+    remove: (reference, correlationId) => cleanupSecret(options, reference, correlationId),
+    refused: options.recordCleanupFailure,
+    ...(options.hasExistingVault === undefined
+      ? {}
+      : { hasExistingVault: options.hasExistingVault }),
+  });
 }
 
 function createView(
@@ -218,10 +211,7 @@ function priorRecord(
       throw new GitHubConnectionCustodyError("credential-limit");
     return undefined;
   }
-  const prior = records.find(
-    ({ view }) =>
-      view.id === edit.id && connectorCredentialIsCurrent(view.generation, edit.generation),
-  );
+  const prior = findRecord(records, edit);
   if (prior === undefined) throw new GitHubConnectionCustodyError("changed");
   return prior;
 }
@@ -232,9 +222,12 @@ function commitCandidate(
   token: string,
   edit: EditIdentity | undefined,
   correlationId: string,
+  recovery: ConnectorCredentialRecovery,
 ): GitHubConnectionView {
   return withCustodyLease(options, () => {
-    const records = options.metadata.list();
+    const snapshot = options.metadata.snapshot();
+    assertGitHubMetadataWritable(recovery, correlationId, snapshot === undefined);
+    const records = snapshot ?? [];
     const prior = priorRecord(records, edit);
     const id = prior?.view.id ?? `github:${randomUUID()}`;
     const view = createView(
@@ -252,6 +245,19 @@ function commitCandidate(
     replaceStoredSecret(options, token, stored, records, prior, correlationId);
     return view;
   });
+}
+
+function assertGitHubMetadataWritable(
+  recovery: ConnectorCredentialRecovery,
+  correlationId: string,
+  snapshotMissing: boolean,
+): void {
+  try {
+    recovery.assertWritable(correlationId, snapshotMissing);
+  } catch (error) {
+    if (!(error instanceof ConnectorCredentialMetadataMissingError)) throw error;
+    throw new GitHubConnectionStorageError("write", "read-failed", error);
+  }
 }
 
 function resolver(
@@ -311,7 +317,7 @@ async function save(
   token: unknown,
   edit: EditIdentity | undefined,
   context: GitHubConnectionWriteContext,
-  recover: RecoverSecrets,
+  recovery: ConnectorCredentialRecovery,
 ): Promise<GitHubConnectionSaveResponse> {
   const endpoints = githubConnectionEndpoints(baseUrl);
   assertWriteAuthority(context);
@@ -332,10 +338,10 @@ async function save(
   assertWriteAuthority(context);
   assertCurrentEdit(options, edit);
   if (verified.status === "failed") return verified;
-  recover(context.correlationId);
+  recovery.recover(context.correlationId);
   return {
     status: "saved",
-    connection: commitCandidate(options, verified, token, edit, context.correlationId),
+    connection: commitCandidate(options, verified, token, edit, context.correlationId, recovery),
   };
 }
 
@@ -343,7 +349,7 @@ async function verifySaved(
   options: GitHubConnectionCustodyOptions,
   identity: EditIdentity,
   context: GitHubConnectionWriteContext,
-  recover: RecoverSecrets,
+  recover: ConnectorCredentialRecovery["recover"],
 ): Promise<GitHubConnectionSaveResponse> {
   const live = liveRecord(options, identity);
   assertWriteAuthority(context);
@@ -363,14 +369,13 @@ async function verifySaved(
   assertCurrentEdit(options, identity);
   if (verified.status === "failed") return verified;
   return withCustodyLease(options, () => {
-    const current = liveRecord(options, identity);
+    const snapshot = options.metadata.snapshot() ?? [];
+    const current = findRecord(snapshot, identity);
     if (current?.accountId !== verified.account.id)
       throw new GitHubConnectionCustodyError("changed");
     const view = createView(verified, identity, (options.now ?? Date.now)());
     options.metadata.write(
-      options.metadata
-        .list()
-        .map((entry) => (entry.view.id === view.id ? { ...current, view } : entry)),
+      snapshot.map((entry) => (entry.view.id === view.id ? { ...current, view } : entry)),
     );
     return { status: "saved", connection: view };
   });
@@ -380,14 +385,15 @@ function remove(
   options: GitHubConnectionCustodyOptions,
   identity: EditIdentity,
   context: GitHubConnectionWriteContext,
-  recover: RecoverSecrets,
+  recover: ConnectorCredentialRecovery["recover"],
 ): void {
   assertWriteAuthority(context);
   recover(context.correlationId);
   withCustodyLease(options, () => {
-    const live = liveRecord(options, identity);
+    const snapshot = options.metadata.snapshot() ?? [];
+    const live = findRecord(snapshot, identity);
     if (live === undefined) throw new GitHubConnectionCustodyError("changed");
-    options.metadata.write(options.metadata.list().filter(({ view }) => view.id !== identity.id));
+    options.metadata.write(snapshot.filter(({ view }) => view.id !== identity.id));
     cleanupSecret(options, live.secretRef, context.correlationId);
   });
 }
@@ -396,14 +402,15 @@ export function createGitHubConnectionCustody(options: GitHubConnectionCustodyOp
   readonly custody: GitHubConnectionCustody;
   readonly execution: GitHubConnectionExecution;
 } {
-  const recover = recoverRetiredSecrets(options);
+  const recovery = recoverRetiredSecrets(options);
+  const { recover } = recovery;
   return {
     custody: {
       list: (correlationId): readonly GitHubConnectionView[] => {
         recover(correlationId);
         return options.metadata.list().map(({ view }) => view);
       },
-      save: (url, token, edit, context) => save(options, url, token, edit, context, recover),
+      save: (url, token, edit, context) => save(options, url, token, edit, context, recovery),
       verify: (identity, context) => verifySaved(options, identity, context, recover),
       remove: (identity, context): void => {
         remove(options, identity, context, recover);

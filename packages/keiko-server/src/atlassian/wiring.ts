@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import {
@@ -61,7 +62,7 @@ import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import type { OutboundHttpEgressConfig } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import { openAtlassianCredentialVault } from "./credentialVault.js";
+import { atlassianCredentialStorePath, openAtlassianCredentialVault } from "./credentialVault.js";
 import {
   createAtlassianCredentialMetadataStore,
   type AtlassianCredentialMetadataStore,
@@ -194,23 +195,22 @@ export function buildAtlassianConnectorCredentialDeps(
   const listenerPorts = new Set<number>();
   const metadataStore = createAtlassianCredentialMetadataStore({ configPath: options.configPath });
   let maintainVault = (): void => undefined;
-  const { custody, executionResolver, recoverOrphanedCredentials } =
-    createAtlassianCredentialCustody({
-      vault: lazyVaultPort(options, () => {
-        maintainVault();
-      }),
-      metadataStore,
-      onLivePodInvalidated: options.onLivePodInvalidated,
-      onHumanInputCleared: (correlationId, phase): void => {
-        recordJiraHumanInput(options, correlationIdOrUnknown(correlationId), phase);
-      },
-      onCredentialCleanup: (correlationId, cleanup): void => {
-        recordJiraCredentialCleanup(options, correlationIdOrUnknown(correlationId), cleanup);
-      },
-    });
+  const { custody, executionResolver } = createAtlassianCredentialCustody({
+    vault: lazyVaultPort(options, () => {
+      maintainVault();
+    }),
+    metadataStore,
+    hasExistingVault: () => existsSync(atlassianCredentialStorePath(options.configPath)),
+    onLivePodInvalidated: options.onLivePodInvalidated,
+    onHumanInputCleared: (correlationId, phase): void => {
+      recordJiraHumanInput(options, correlationIdOrUnknown(correlationId), phase);
+    },
+    onCredentialCleanup: (correlationId, cleanup): void => {
+      recordJiraCredentialCleanup(options, correlationIdOrUnknown(correlationId), cleanup);
+    },
+  });
   maintainVault = (): void => {
     custody.humanInputs?.sweepExpired();
-    recoverOrphanedCredentials();
   };
   const owner: CredentialTransportOwner = {
     options,
@@ -270,6 +270,7 @@ function createPrivatePorts(
 function generationBoundResolver(
   resolver: AtlassianCredentialExecutionResolver,
   generation: number,
+  correlationId: string | undefined,
 ): AtlassianCredentialExecutionResolver {
   const inputs = resolver.humanInputs;
   const sessions = resolver.sessions;
@@ -291,7 +292,8 @@ function generationBoundResolver(
         };
   const boundSessions = generationBoundSessions(sessions, generation);
   return {
-    resolveForExecution: (authRef) => resolver.resolveForExecution(authRef, generation),
+    resolveForExecution: (authRef) =>
+      resolver.resolveForExecution(authRef, generation, correlationId),
     ...(boundInputs === undefined ? {} : { humanInputs: boundInputs }),
     ...(boundSessions === undefined ? {} : { sessions: boundSessions }),
   };
@@ -733,7 +735,11 @@ function credentialTransportOptions(
     deniedLoopbackPorts: () => [...listenerPorts],
     baseUrl: metadata.baseUrl,
     authRef: metadata.authRef,
-    credentials: generationBoundResolver(executionResolver, metadata.generation ?? 1),
+    credentials: generationBoundResolver(
+      executionResolver,
+      metadata.generation ?? 1,
+      correlationId,
+    ),
     egress: options.egress,
     correlationId,
     ...(beforeDispatch === undefined ? {} : { beforeDispatch }),

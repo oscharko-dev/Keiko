@@ -228,28 +228,23 @@ async function applyMutation(
   action: Action,
   body: Record<string, unknown>,
   write: GitHubConnectionWriteContext,
-  diagnostics: ServerDiagnosticSink | undefined,
 ): Promise<RouteResult> {
   const correlation = write.correlationId;
   const fields = actionFields(action);
   if (Object.keys(body).some((key) => !fields.has(key))) return invalid(context);
   const edit = editId(context, body);
-  try {
-    if (action === "delete" || action === "verify") {
-      if (edit === undefined) return invalid(context);
-      if (action === "verify") {
-        return recordSave(runtime, correlation, action, await runtime.custody.verify(edit, write));
-      }
-      runtime.custody.remove(edit, write);
-      recordGitHubConnectionActivity(runtime.activityLog, correlation, action, "completed");
-      return { status: 200, headers: NO_STORE, body: { ok: true } };
+  if (action === "delete" || action === "verify") {
+    if (edit === undefined) return invalid(context);
+    if (action === "verify") {
+      return recordSave(runtime, correlation, action, await runtime.custody.verify(edit, write));
     }
-    if (action === "update" && edit === undefined) return invalid(context);
-    const result = await runtime.custody.save(body.baseUrl, body.token, edit, write);
-    return recordSave(runtime, correlation, action, result);
-  } catch (error) {
-    return recordMutationError(context, runtime, action, write, diagnostics, error);
+    runtime.custody.remove(edit, write);
+    recordGitHubConnectionActivity(runtime.activityLog, correlation, action, "completed");
+    return { status: 200, headers: NO_STORE, body: { ok: true } };
   }
+  if (action === "update" && edit === undefined) return invalid(context);
+  const result = await runtime.custody.save(body.baseUrl, body.token, edit, write);
+  return recordSave(runtime, correlation, action, result);
 }
 
 async function mutate(
@@ -284,11 +279,11 @@ async function mutate(
         write.signal.aborted ? "request-cancelled" : "authorization-changed",
       );
     if (body.kind === "rejected") return body.response;
-    return await applyMutation(context, runtime, action, body.value, write, deps.diagnostics);
+    return await applyMutation(context, runtime, action, body.value, write);
   } catch (error) {
-    if (write.signal.aborted || error instanceof RequestBodyCancelledError)
+    if (error instanceof RequestBodyCancelledError)
       return reportInterrupted(context, runtime, action, correlationId, "request-cancelled");
-    throw error;
+    return recordMutationError(context, runtime, action, write, deps.diagnostics, error);
   } finally {
     cancellation.dispose();
   }

@@ -24,7 +24,7 @@ import {
   fakePairingRequestBody,
 } from "../coding-app-session/_support.js";
 import { createCodingAppSessionChannel } from "../coding-app-session/sessionChannel.js";
-import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
+import { APP_SESSION_COOKIE_NAME, readSessionCookie } from "../coding-app-session/sessionCookie.js";
 import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js";
 import * as connectorVault from "../connector-credential-vault.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
@@ -264,7 +264,7 @@ function injectConnectionActivityCase(f: RouteFixture, row: ConnectionActivityCa
 
 function expectConnectionDiagnostic(
   f: RouteFixture,
-  action: "list" | "create",
+  action: ConnectionActivityCase["action"],
   reason: "storage-unavailable" | "internal",
   errorKind: "validation-failed" | "permission-denied" | "internal",
   operation: string,
@@ -274,7 +274,11 @@ function expectConnectionDiagnostic(
   );
   f.sink.flush?.();
   const raw = readPersistedActivityLog(f.stateDir);
-  const line = persistedActivityLogLines(raw, "github.connection.activity").at(-1);
+  const lines = persistedActivityLogLines(raw, "github.connection.activity").filter((line) =>
+    line.includes(`"action":"${action}"`),
+  );
+  expect(lines).toHaveLength(1);
+  const [line] = lines;
   if (line === undefined) throw new Error("Missing GitHub connection diagnostic activity");
   expect(expectActivityLogProof("github.connection.activity.body-free", line)).toMatchObject({
     action,
@@ -290,6 +294,103 @@ function expectConnectionDiagnostic(
 }
 
 describe("GitHub Settings connection custody on the BFF routes", () => {
+  it("reports an unexpected Settings body-read failure once with redacted correlation", async () => {
+    const f = fixture();
+    const result = await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN }, undefined, {
+      observe: ({ req }): void => {
+        process.nextTick(() => {
+          req.emit("error", new Error(UPSTREAM_DETAIL));
+        });
+      },
+    });
+    expect(result).toMatchObject({
+      status: 500,
+      headers: { "cache-control": "no-store" },
+      body: { error: { code: "INTERNAL_ERROR", correlationId: CORRELATION } },
+    });
+    expect(JSON.stringify(result)).not.toContain(UPSTREAM_DETAIL);
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+    expectConnectionDiagnostic(f, "create", "internal", "internal", "github.connection.route");
+  });
+
+  it("denies Settings when authority changes at body completion without cancelling the request", async ({
+    onTestFinished,
+  }) => {
+    const f = fixture();
+    const save = vi.spyOn(f.runtime.custody, "save");
+    onTestFinished(() => {
+      save.mockRestore();
+    });
+    let rotated = false;
+    const result = await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN }, undefined, {
+      observe: ({ req }): void => {
+        req.once("end", () => {
+          queueMicrotask(() => {
+            rotated = f.channel.rotate(readSessionCookie(req), CORRELATION).rotated;
+          });
+        });
+      },
+    });
+    expect(rotated).toBe(true);
+    expect(result).toMatchObject({
+      status: 403,
+      body: { error: { code: "DENIED", correlationId: CORRELATION } },
+    });
+    expect(save).not.toHaveBeenCalled();
+    expect(f.diagnostic).not.toHaveBeenCalled();
+    f.sink.flush?.();
+    const lines = persistedActivityLogLines(
+      readPersistedActivityLog(f.stateDir),
+      "github.connection.activity",
+    );
+    expect(lines).toHaveLength(1);
+    const [line] = lines;
+    if (line === undefined) throw new Error("Missing GitHub Settings authority refusal");
+    expect(expectActivityLogProof("github.connection.activity.body-free", line)).toMatchObject({
+      action: "create",
+      reason: "authorization-changed",
+      errorKind: "authority-denied",
+      outcome: "refused",
+      correlationId: CORRELATION,
+    });
+  });
+
+  it("reports an unexpected Settings edit identity error once with redacted correlation", async () => {
+    const f = fixture();
+    const result = await invoke(f, "PATCH", "/:id", { generation: 1 }, undefined, {
+      observe: ({ params }): void => {
+        Object.defineProperty(params, "id", {
+          get(): never {
+            throw new TypeError(UPSTREAM_DETAIL);
+          },
+        });
+      },
+    });
+    expect(result).toMatchObject({
+      status: 500,
+      body: { error: { code: "INTERNAL_ERROR", correlationId: CORRELATION } },
+    });
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+    expectConnectionDiagnostic(f, "update", "internal", "internal", "github.connection.route");
+  });
+
+  it("reports an unexpected Settings list failure once with redacted correlation", async ({
+    onTestFinished,
+  }) => {
+    const f = fixture();
+    const list = vi.spyOn(f.runtime.custody, "list").mockImplementationOnce(() => {
+      throw new TypeError(UPSTREAM_DETAIL);
+    });
+    onTestFinished(() => {
+      list.mockRestore();
+    });
+    expect(await invoke(f, "GET")).toMatchObject({
+      status: 500,
+      body: { error: { code: "INTERNAL_ERROR", correlationId: CORRELATION } },
+    });
+    expectConnectionDiagnostic(f, "list", "internal", "internal", "github.connection.route");
+  });
+
   it("reports cancellation when the request body disconnects before verification", async () => {
     const f = fixture();
     const observation: RouteControls = {
@@ -714,4 +815,42 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
       expect(line).not.toContain(URL);
     }
   });
+});
+
+it("preserves a stored GitHub token and logs one refused cleanup when metadata disappears", async () => {
+  const f = fixture();
+  await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
+  const identity = readConnection(f.runtime);
+  const metadataPath = join(f.stateDir, "credentials", "github-connections.metadata.json");
+  const metadata = readFileSync(metadataPath);
+  rmSync(metadataPath);
+  const runtime = f.restart();
+
+  await expect(invoke(f, "GET", "", {}, undefined, { runtime })).resolves.toMatchObject({
+    status: 200,
+  });
+  await expect(invoke(f, "GET", "", {}, undefined, { runtime })).resolves.toMatchObject({
+    status: 200,
+  });
+  f.sink.flush?.();
+  const raw = readPersistedActivityLog(f.stateDir);
+  const cleanupRecords = persistedActivityLogLines(raw, "github.connection.activity")
+    .map((line) => expectActivityLogProof("github.connection.activity.body-free", line))
+    .filter(({ action }) => action === "cleanup");
+  expect(cleanupRecords).toEqual([
+    expect.objectContaining({
+      action: "cleanup",
+      outcome: "refused",
+      reason: "metadata-missing",
+      errorKind: "read-failed",
+      correlationId: CORRELATION,
+    }),
+  ]);
+  expect(raw).not.toContain(TOKEN);
+  expect(raw).not.toContain(metadataPath);
+
+  writeFileSync(metadataPath, metadata, { mode: 0o600 });
+  await expect(
+    invoke(f, "POST", "/:id/verify", { generation: identity.generation }, identity, { runtime }),
+  ).resolves.toMatchObject({ body: { status: "saved", connection: { id: identity.id } } });
 });

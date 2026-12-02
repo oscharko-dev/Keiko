@@ -403,6 +403,8 @@ export interface ResolveLocalVaultKeyOptions {
     (WindowsVaultCustodyPorts & { readonly platform?: NodeJS.Platform | undefined }) | undefined;
 }
 
+export type LocalSecretVaultLeaseScope = "record" | "collection" | "connector-custody";
+
 export interface LocalSecretVault {
   /** Atomic across all writers of this vault, including other processes. No implicit retry. */
   readonly compareAndSet?: (
@@ -413,7 +415,7 @@ export interface LocalSecretVault {
   /** Private asynchronous-use lease. Kernel-owned until release/process exit, no stored payload. */
   readonly acquireLease?: (
     reference: string,
-    scope?: "record" | "collection",
+    scope?: LocalSecretVaultLeaseScope,
   ) => (() => void) | undefined;
   // Returns the decrypted secret for `reference`, or undefined when no entry exists. Throws a
   // SecretboxError when an entry exists but cannot be opened (wrong key or tampered store).

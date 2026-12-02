@@ -47,14 +47,19 @@ import {
   isSafeAtlassianConnectorBaseUrl,
   isSafeAtlassianDisplayName,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
-import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
+import type {
+  LocalSecretVault,
+  LocalSecretVaultLeaseScope,
+} from "@oscharko-dev/keiko-security/secret-vault";
 import {
+  ConnectorCredentialMetadataMissingError,
   connectorCredentialIsCurrent,
-  recoverUnreferencedConnectorSecrets,
+  createConnectorCredentialRecovery,
   replaceConnectorCredential,
   resolveConnectorSecret,
   retireConnectorSecret,
   withConnectorCredentialLease,
+  type ConnectorCredentialRecovery,
 } from "./connectorCredentialCore.js";
 import {
   createJiraHumanInputCustody,
@@ -274,9 +279,10 @@ export type AtlassianCredentialVaultPort = Pick<
 // deliberately NOT the UI SQLite store, whose ADR-0013 D8 forbidden-fields invariant excludes
 // provider names, base URLs, and credential references.
 export interface AtlassianCredentialMetadataStore {
-  readonly insert: (metadata: AtlassianCredentialMetadata) => void;
+  readonly insert: (metadata: AtlassianCredentialMetadata, requireExisting?: boolean) => void;
   readonly get: (authRef: string) => AtlassianCredentialMetadata | undefined;
   readonly list: () => readonly AtlassianCredentialMetadata[];
+  readonly readSecretReferences?: () => readonly string[] | undefined;
   readonly delete: (authRef: string) => boolean;
 }
 
@@ -295,6 +301,7 @@ export interface AtlassianCredentialExecutionResolver {
   readonly resolveForExecution: (
     authRef: string,
     expectedGeneration?: number,
+    correlationId?: string,
   ) => AtlassianResolvedCredential;
 }
 
@@ -383,6 +390,7 @@ export interface AtlassianCredentialCustodyDeps {
     correlationId: string | undefined,
     cleanup: AtlassianCredentialCleanup,
   ) => void;
+  readonly hasExistingVault?: () => boolean;
 }
 
 export type AtlassianCredentialCleanup =
@@ -594,43 +602,35 @@ function parseSecretEnvelope(raw: string): AtlassianResolvedCredential {
 
 const ATLASSIAN_CREDENTIAL_LEASE = "atlassian-credential-custody";
 
-function recoverCredentialOrphans(
+function credentialRecovery(
   deps: AtlassianCredentialCustodyDeps,
-  correlationId: string | undefined,
-): boolean {
+): ConnectorCredentialRecovery | undefined {
   const { vault, metadataStore, onCredentialCleanup: recordCleanup } = deps;
-  const list = vault.list;
-  if (recordCleanup === undefined || list === undefined) return true;
-  try {
-    return withConnectorCredentialLease(
-      vault,
-      ATLASSIAN_CREDENTIAL_LEASE,
-      "collection",
-      () => false,
-      () => {
-        const { complete, recoveredCount } = recoverUnreferencedConnectorSecrets(
-          { list },
-          metadataStore.list().map(({ authRef }) => authRef),
-          isAtlassianConnectorAuthRef,
-          ATLASSIAN_CREDENTIAL_CUSTODY_MAX_ENTRIES,
-          (reference) =>
-            retireConnectorSecret(vault, reference, (error) => {
-              recordCleanup(correlationId, { phase: "recovery", outcome: "refused", error });
-            }),
-        );
-        if (recoveredCount > 0)
-          recordCleanup(correlationId, {
-            phase: "recovery",
-            outcome: "completed",
-            recoveredCount,
-          });
-        return complete;
-      },
-    );
-  } catch (error) {
-    recordCleanup(correlationId, { phase: "recovery", outcome: "refused", error });
-    return false;
-  }
+  const { list } = vault;
+  const { readSecretReferences } = metadataStore;
+  if (list === undefined || readSecretReferences === undefined) return undefined;
+  const refused = (correlationId: string, error: unknown): void => {
+    recordCleanup?.(correlationId, { phase: "recovery", outcome: "refused", error });
+  };
+  return createConnectorCredentialRecovery({
+    vault: {
+      list: () => vaultOp(list),
+      ...(vault.acquireLease === undefined ? {} : { acquireLease: vault.acquireLease }),
+    },
+    leaseReference: ATLASSIAN_CREDENTIAL_LEASE,
+    owns: isAtlassianConnectorAuthRef,
+    readSecretReferences,
+    limit: ATLASSIAN_CREDENTIAL_CUSTODY_MAX_ENTRIES,
+    remove: (reference, correlationId) =>
+      retireConnectorSecret(vault, reference, (error) => {
+        refused(correlationId, error);
+      }),
+    refused,
+    completed: (correlationId, recoveredCount) => {
+      recordCleanup?.(correlationId, { phase: "recovery", outcome: "completed", recoveredCount });
+    },
+    hasExistingVault: () => recordCleanup !== undefined && deps.hasExistingVault?.() !== false,
+  });
 }
 
 function withNewCredentialLease<T>(deps: AtlassianCredentialCustodyDeps, operation: () => T): T {
@@ -641,7 +641,7 @@ function withNewCredentialLease<T>(deps: AtlassianCredentialCustodyDeps, operati
       acquireLease: (reference, scope) => vaultOp(() => acquireLease(reference, scope)),
     },
     ATLASSIAN_CREDENTIAL_LEASE,
-    "collection",
+    "connector-custody",
     () => {
       throw new AtlassianCredentialCustodyError("vault-unavailable");
     },
@@ -655,11 +655,26 @@ function createCredential(
   input: unknown,
   livePodOwnerDigest?: string,
   correlationId?: string,
+  recovery?: ConnectorCredentialRecovery,
 ): AtlassianCredentialMetadata {
   const validated = validateCreateInput(input);
-  return withNewCredentialLease(deps, () =>
-    commitNewCredential(deps, now, validated, livePodOwnerDigest, correlationId),
-  );
+  recovery?.recover(correlationId);
+  return withNewCredentialLease(deps, () => {
+    try {
+      const requireExisting = recovery?.assertWritable(correlationId) ?? false;
+      return commitNewCredential(
+        deps,
+        now,
+        validated,
+        livePodOwnerDigest,
+        correlationId,
+        requireExisting,
+      );
+    } catch (error) {
+      if (!(error instanceof ConnectorCredentialMetadataMissingError)) throw error;
+      throw new AtlassianCredentialCustodyError("vault-unavailable", [], error);
+    }
+  });
 }
 
 function commitNewCredential(
@@ -668,6 +683,7 @@ function commitNewCredential(
   validated: ValidatedCreateInput,
   livePodOwnerDigest: string | undefined,
   correlationId: string | undefined,
+  requireExisting: boolean,
 ): AtlassianCredentialMetadata {
   const livePod = newLivePodMetadata(deps, validated, livePodOwnerDigest);
   // Fail closed once the storage cap is reached (KEIKO-0826), before the vault write — a caller
@@ -709,7 +725,8 @@ function commitNewCredential(
       });
     },
     commitMetadata: () => {
-      deps.metadataStore.insert(metadata);
+      if (requireExisting) deps.metadataStore.insert(metadata, true);
+      else deps.metadataStore.insert(metadata);
       return metadata;
     },
     // Keep the metadata error authoritative and report a failed deletion for later recovery.
@@ -802,7 +819,7 @@ function beginVerification(
       verificationInProgress: true,
     },
   };
-  deps.metadataStore.insert(next);
+  deps.metadataStore.insert(next, true);
   return { metadata: next, revision, previous };
 }
 
@@ -820,17 +837,20 @@ function releaseVerification(
     !metadata.livePod.verificationInProgress
   )
     return false;
-  deps.metadataStore.insert({
-    ...metadata,
-    livePod: {
-      ...withoutCompatibility(metadata.livePod),
-      verificationInProgress: false,
-      verificationStatus: previous.status,
-      ...(previous.compatibility === undefined
-        ? {}
-        : { compatibility: structuredClone(previous.compatibility) }),
+  deps.metadataStore.insert(
+    {
+      ...metadata,
+      livePod: {
+        ...withoutCompatibility(metadata.livePod),
+        verificationInProgress: false,
+        verificationStatus: previous.status,
+        ...(previous.compatibility === undefined
+          ? {}
+          : { compatibility: structuredClone(previous.compatibility) }),
+      },
     },
-  });
+    true,
+  );
   return true;
 }
 
@@ -881,16 +901,19 @@ function commitVerificationStatus(
 ): void {
   const generation = metadata.generation;
   const nextGeneration = status === "ok" ? generation : advanceGeneration(generation);
-  deps.metadataStore.insert({
-    ...metadata,
-    generation: nextGeneration,
-    livePod: {
-      ...withoutCompatibility(metadata.livePod),
-      verificationInProgress: false,
-      verificationStatus: status,
-      ...(compatibility === undefined ? {} : { compatibility: structuredClone(compatibility) }),
+  deps.metadataStore.insert(
+    {
+      ...metadata,
+      generation: nextGeneration,
+      livePod: {
+        ...withoutCompatibility(metadata.livePod),
+        verificationInProgress: false,
+        verificationStatus: status,
+        ...(compatibility === undefined ? {} : { compatibility: structuredClone(compatibility) }),
+      },
     },
-  });
+    true,
+  );
   if (nextGeneration === generation) return;
   if (status === "auth-failed")
     deps.onLivePodInvalidated?.(
@@ -1014,7 +1037,7 @@ function pendingLivePodOperation(
       verificationInProgress: false,
     },
   };
-  deps.metadataStore.insert(pending);
+  deps.metadataStore.insert(pending, true);
   deps.onLivePodInvalidated?.(
     pending.livePod.podId,
     operation === "delete" ? null : pending.generation,
@@ -1041,7 +1064,7 @@ function updateLivePod(
     if (metadata.livePod.credentialOperation !== undefined)
       throw new AtlassianCredentialCustodyError("credential-changed");
     const renamed = { ...metadata, displayName: patch.displayName ?? metadata.displayName };
-    deps.metadataStore.insert(renamed);
+    deps.metadataStore.insert(renamed, true);
     return renamed;
   }
   const pending = pendingLivePodOperation(deps, metadata, "replace-token", correlationId);
@@ -1066,7 +1089,7 @@ function updateLivePod(
         displayName: patch.displayName ?? metadata.displayName,
         livePod,
       };
-      deps.metadataStore.insert(settled);
+      deps.metadataStore.insert(settled, true);
       return settled;
     },
   });
@@ -1117,7 +1140,7 @@ function privateCustodyVault(deps: AtlassianCredentialCustodyDeps): AtlassianCre
     ...(deps.vault.acquireLease === undefined
       ? {}
       : {
-          acquireLease: (reference: string, scope?: "record" | "collection") =>
+          acquireLease: (reference: string, scope?: LocalSecretVaultLeaseScope) =>
             vaultOp(() => deps.vault.acquireLease?.(reference, scope)),
         }),
     ...(deps.vault.list === undefined
@@ -1129,13 +1152,16 @@ function credentialCustodyPort(
   deps: AtlassianCredentialCustodyDeps,
   now: () => number,
   humanInputs: JiraHumanInputCustody,
+  recovery: ConnectorCredentialRecovery | undefined,
 ): AtlassianCredentialCustody {
   return {
     humanInputs,
     create: (input, ownerDigest, correlationId) =>
-      createCredential(deps, now, input, ownerDigest, correlationId),
-    updateLivePod: (authRef, input, correlationId) =>
-      updateLivePod(deps, authRef, input, correlationId),
+      createCredential(deps, now, input, ownerDigest, correlationId, recovery),
+    updateLivePod: (authRef, input, correlationId): AtlassianCredentialMetadata => {
+      recovery?.recover(correlationId);
+      return updateLivePod(deps, authRef, input, correlationId);
+    },
     beginVerification: (authRef, expectedGeneration) =>
       beginVerification(deps, authRef, expectedGeneration),
     finishVerification: (authRef, generation, revision, status, correlationId, compatibility) =>
@@ -1161,7 +1187,10 @@ function credentialCustodyPort(
       [...deps.metadataStore.list()]
         .filter(isAtlassianCredentialMetadata)
         .sort(compareAtlassianCredentialMetadata),
-    delete: (authRef, correlationId) => deleteCredential(deps, authRef, correlationId),
+    delete: (authRef, correlationId): boolean => {
+      recovery?.recover(correlationId);
+      return deleteCredential(deps, authRef, correlationId);
+    },
   };
 }
 export function createAtlassianCredentialCustody(
@@ -1182,21 +1211,22 @@ export function createAtlassianCredentialCustody(
     },
   });
   const sessions = createJiraPrivateSessionCustody({ vault: privateVault, now, metadata });
-  const custody = credentialCustodyPort(deps, now, humanInputs.custody);
-  let recovered = false;
-  const recoverOrphanedCredentials = (correlationId?: string): void => {
-    if (!recovered) recovered = recoverCredentialOrphans(deps, correlationId);
-  };
+  const recovery = credentialRecovery(deps);
+  const custody = credentialCustodyPort(deps, now, humanInputs.custody, recovery);
   return {
     custody,
-    recoverOrphanedCredentials,
+    recoverOrphanedCredentials: (correlationId): void => recovery?.recover(correlationId),
     executionResolver: {
       humanInputs: humanInputs.executionResolver,
       sessions,
       resolveForExecution: (
         authRef: string,
         expectedGeneration?: number,
-      ): AtlassianResolvedCredential => resolveForExecution(deps, authRef, expectedGeneration),
+        correlationId?: string,
+      ): AtlassianResolvedCredential => {
+        recovery?.recover(correlationId);
+        return resolveForExecution(deps, authRef, expectedGeneration);
+      },
     },
   };
 }

@@ -7,6 +7,7 @@ import {
   type GitHubGatewayHttpOptions,
 } from "@oscharko-dev/keiko-connector-runtime";
 import {
+  ConnectorCredentialMetadataMissingError,
   GitHubConnectionStorageError,
   createGitHubConnectionCustody,
   githubConnectionEndpoints,
@@ -148,13 +149,18 @@ export function createGitHubConnectionRuntime(
         expectedAddressClass,
       }),
     recordCleanupFailure: (correlationId, error) => {
+      const missing = error instanceof ConnectorCredentialMetadataMissingError;
       recordGitHubConnectionActivity(
         options.activityLog,
         correlationId,
         "cleanup",
         "refused",
-        "storage-unavailable",
-        error instanceof GitHubConnectionStorageError ? error.kind : "internal",
+        missing ? "metadata-missing" : "storage-unavailable",
+        missing
+          ? "read-failed"
+          : error instanceof GitHubConnectionStorageError
+            ? error.kind
+            : "internal",
       );
     },
   });

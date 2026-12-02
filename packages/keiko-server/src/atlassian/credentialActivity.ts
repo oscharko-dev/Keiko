@@ -2,11 +2,13 @@ import {
   activityLogEvent,
   activityLogErrorKindOr,
   defineActivityLogOperation,
+  type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import type {
-  AtlassianCredentialMetadata,
-  AtlassianCredentialCleanup,
-  JiraHumanInputBinding,
+import {
+  ConnectorCredentialMetadataMissingError,
+  type AtlassianCredentialMetadata,
+  type AtlassianCredentialCleanup,
+  type JiraHumanInputBinding,
 } from "@oscharko-dev/keiko-connectors";
 import type { AtlassianConnectionVerificationStatus } from "@oscharko-dev/keiko-contracts";
 import {
@@ -40,6 +42,12 @@ const ATLASSIAN_CREDENTIAL_CLEANUP_OPERATION = defineActivityLogOperation({
       values: ["completed", "refused"],
     },
     recoveredCount: { type: "integer", dataClass: "count", required: false },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["metadata-missing"],
+    },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -52,16 +60,22 @@ const ATLASSIAN_CREDENTIAL_CLEANUP_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+function jiraCleanupErrorKind(error: unknown): ActivityLogErrorKind {
+  if (error instanceof ConnectorCredentialMetadataMissingError) return "read-failed";
+  const kind = errorKindOf(error);
+  return kind === "EACCES" || kind === "EPERM" || kind === "EROFS"
+    ? "permission-denied"
+    : activityLogErrorKindOr(kind, "write-failed");
+}
+
 export function recordJiraCredentialCleanup(
   { activityLog }: Pick<AtlassianConnectorCredentialDeps, "activityLog">,
   correlationId: string,
   cleanup: AtlassianCredentialCleanup,
 ): void {
-  const kind = cleanup.outcome === "refused" ? errorKindOf(cleanup.error) : undefined;
-  const errorKind =
-    kind === "EACCES" || kind === "EPERM" || kind === "EROFS"
-      ? "permission-denied"
-      : activityLogErrorKindOr(kind, "write-failed");
+  const missing =
+    cleanup.outcome === "refused" &&
+    cleanup.error instanceof ConnectorCredentialMetadataMissingError;
   try {
     activityLog?.write(
       activityLogEvent(
@@ -69,11 +83,14 @@ export function recordJiraCredentialCleanup(
         {
           correlationId,
           level: cleanup.outcome === "refused" ? "warn" : "info",
-          ...(cleanup.outcome === "refused" ? { errorKind } : {}),
+          ...(cleanup.outcome === "refused"
+            ? { errorKind: jiraCleanupErrorKind(cleanup.error) }
+            : {}),
         },
         {
           phase: cleanup.phase,
           outcome: cleanup.outcome,
+          ...(missing ? { reason: "metadata-missing" as const } : {}),
           completeness: "complete",
           loss: "none",
           ...(cleanup.outcome === "completed" ? { recoveredCount: cleanup.recoveredCount } : {}),

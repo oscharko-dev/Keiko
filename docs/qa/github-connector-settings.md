@@ -46,26 +46,40 @@ a specific repository has been requested.
 
 ## Custody and verification ownership
 
-`connectorCredentialCore.ts` owns the shared synchronous lease, generation comparison, secret
-resolution, vault replacement, rollback, retirement and bounded orphan selection. Both adapters
-use that core. GitHub writes a generation-bound metadata snapshot through
-`github/connectionStore.ts`. Jira keeps its existing auth-reference-keyed envelope, including the
-Data Center target admissions in `atlassian/credentialMetadataStore.ts`. Its Cloud credentials
-share the established auth-reference namespace. Keeping these adapters preserves persisted stores
-and lets Jira manage Live Pod verification revisions independently of credential generations.
+`withConnectorCredentialLease`, `replaceConnectorCredential`, and `createConnectorCredentialRecovery`
+in `connectorCredentialCore.ts` own the synchronous custody lease, ciphertext replacement and
+rollback, retirement, and bounded reconciliation for both connectors. `createKeyedConnectorMetadataFile`
+in `connector-credential-metadata.ts` owns file reload, validation and atomic write in the BFF. This
+placement reuses `savePrivateJson`, including its Windows owner-only attestation. The connectors
+package uses metadata and vault ports, so the custody core remains host-agnostic.
 
-`github-connection-custody.ts` checks the current Settings session and generation before and
-after a GitHub probe. `atlassian-credential-custody.ts` retains Jira's field-level validation
-details and its durable Live Pod verification and revocation phases. The deployment probes
-likewise keep their protocol rules. GitHub checks the release and authenticated account through
-`/meta` and `/user`. Jira checks Data Center identity through `verifyJiraDataCenterIdentity`.
-Both use the admission and governed transport in `connectorEgress.ts`.
+`validateFile` in `github/connectionStore.ts` preserves the generation-bound array envelope with
+unique connection ids and secret references. `validateFile` and `bindTargetAdmission` in
+`atlassian/credentialMetadataStore.ts` preserve the auth-reference-keyed envelope and its Data Center
+target admissions. `withGitHubConnectionStorage` and `GitHubConnectionStorageError` preserve the phase
+and closed error kind for GitHub Settings. `AtlassianCredentialMetadataStoreError` distinguishes
+Jira's invalid JSON and invalid schema, and `createCredential` maps a missing snapshot with retained
+ciphertext to Jira's existing `vault-unavailable` error.
 
-The two private-session leases in `jira-private-session-custody.ts` are held across asynchronous
-session access or logout. The synchronous credential helper covers the metadata and ciphertext
-transaction. The `privateCustodyVault` and `lazyVaultPort` adapters forward the same underlying
-lease primitive and preserve their vault error and lazy opening rules.
+In `github-connection-custody.ts`, `save` checks the current Settings session and generation on both
+sides of a positive GitHub probe before `commitCandidate` writes a new reference. `verifySaved` checks
+the retained address class and account id before refreshing metadata at the same generation. `remove`
+withdraws metadata before retiring its ciphertext. In `atlassian-credential-custody.ts`,
+`createCredential` validates the Jira auth scheme and fields, `updateLivePod` rotates its authentication
+generation, and `beginVerification` and `finishVerification` preserve Jira's verification revision.
+`deleteCredential` preserves the Cloud ciphertext-first deletion order and the Live Pod durable
+revocation intent. GitHub checks the release and authenticated account through `/meta` and `/user`.
+Jira checks Data Center identity through `verifyJiraDataCenterIdentity`. Both use the admission and
+governed transport in `connectorEgress.ts`.
 
-Jira credential rollback records a correlated cleanup failure while preserving the original
-metadata error. The next authorized vault open reclaims only unreferenced credential records,
-under the same collection lease that protects new credential commits.
+`acquirePrivateLease` in `secret-vault-serialization.ts` reserves a SQLite guard inode per vault for
+synchronous connector custody. It waits up to 125 ms for that guard across processes. Jira private
+sessions continue to use separate record and collection stripes for asynchronous access and logout.
+`privateCustodyVault` and `lazyVaultPort` forward the lease while preserving Jira's lazy opening and
+error mapping.
+
+Reconciliation re-reads validated metadata before deleting any unreferenced ciphertext. If the file
+is missing while the vault still holds owned references, it preserves every secret and records a
+correlated `metadata-missing` refusal. Creation also refuses to recreate that missing file over the
+retained credentials. A later custody access retries a busy or incomplete sweep. Jira rollback still
+reports cleanup failure while preserving the original metadata error.

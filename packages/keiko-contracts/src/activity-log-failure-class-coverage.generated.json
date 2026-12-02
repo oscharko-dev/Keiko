@@ -3545,6 +3545,12 @@
               "required": true
             },
             {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "recoveredCount",
               "type": "integer",
               "dataClass": "count",

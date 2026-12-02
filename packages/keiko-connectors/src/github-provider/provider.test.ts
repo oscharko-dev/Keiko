@@ -6,6 +6,7 @@ import type {
   ManagedMcpProvider,
   ManagedMcpTool,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { GitHubConnectionStorageError } from "../github-connection-custody.js";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
 import {
   createGitHubReadProvider,
@@ -482,12 +483,16 @@ describe("GitHub managed read refusals", () => {
     expect(f.request).not.toHaveBeenCalled();
   });
 
-  it.each(["aborted", "transport"] as const)(
+  it.each(["aborted", "storage-unavailable", "transport"] as const)(
     "records exactly one %s failure when a read throws",
     async (reason) => {
       const f = fixture();
       const controller = new AbortController();
-      const error = new Error("Synthetic private transport detail");
+      const detail = new Error("Synthetic private read detail");
+      const error =
+        reason === "storage-unavailable"
+          ? new GitHubConnectionStorageError("read", "permission-denied", detail)
+          : detail;
       const invocation = { ...context, signal: controller.signal };
       if (reason === "aborted") controller.abort(error);
       else f.request.mockRejectedValueOnce(error);

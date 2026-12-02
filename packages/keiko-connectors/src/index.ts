@@ -5,6 +5,7 @@
 
 export { KEIKO_CONNECTORS_VERSION } from "./version.js";
 export { isSafeConnectorToken } from "./connectorToken.js";
+export { ConnectorCredentialMetadataMissingError } from "./connectorCredentialCore.js";
 export type {
   ConnectorAddressClass,
   ConnectorTargetAdmission,

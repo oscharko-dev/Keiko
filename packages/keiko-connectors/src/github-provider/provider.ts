@@ -9,6 +9,7 @@ import {
   ToolCatalogError,
   validateToolArguments,
 } from "@oscharko-dev/keiko-tool-catalog";
+import { GitHubConnectionStorageError } from "../github-connection-custody.js";
 import type { GitHubConnectionEndpoints } from "../github-connection-url.js";
 import {
   githubResponseFailure,
@@ -54,7 +55,8 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   readonly activity: GitHubReadActivity;
 }
 
-type GitHubReadFailure = GitHubReadRefusal | "aborted" | "internal" | "transport";
+type GitHubReadFailure =
+  GitHubReadRefusal | "aborted" | "internal" | "storage-unavailable" | "transport";
 
 type GitHubRequestEffect = (
   send: () => Promise<GitHubHttpReadResult>,
@@ -252,6 +254,9 @@ export async function observeRead<Result extends ManagedMcpToolResult>(
     const result = await run(requestEffect);
     observation = observeResult(result);
     return { ...result, data: { ...result.data, operation } };
+  } catch (error) {
+    if (error instanceof GitHubConnectionStorageError) thrownReason = "storage-unavailable";
+    throw error;
   } finally {
     activity.recordRead(
       context.correlationId,

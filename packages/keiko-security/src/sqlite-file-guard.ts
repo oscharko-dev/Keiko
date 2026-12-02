@@ -5,11 +5,16 @@ import { sqliteErrorLike } from "./sqlite-corruption.js";
 export function acquireSqliteFileGuard(
   path: string,
   afterOpen?: () => void,
+  waitForBusy = false,
 ): DatabaseSync | undefined {
   const guard = new DatabaseSync(path);
   try {
     afterOpen?.();
-    guard.exec("PRAGMA busy_timeout=0; BEGIN IMMEDIATE");
+    guard.exec(
+      waitForBusy
+        ? "PRAGMA busy_timeout=125; BEGIN IMMEDIATE"
+        : "PRAGMA busy_timeout=0; BEGIN IMMEDIATE",
+    );
     return guard;
   } catch (error) {
     guard.close();

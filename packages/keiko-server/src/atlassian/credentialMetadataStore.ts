@@ -14,16 +14,19 @@
 // (savePrivateJson), and the file holds a versioned envelope so a future shape change is a
 // migration, not a silent re-interpretation.
 
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { errorKindOf } from "@oscharko-dev/keiko-activity-log";
 import {
+  ConnectorCredentialMetadataMissingError,
   isAtlassianCredentialMetadata,
   type AtlassianCredentialMetadata,
   type AtlassianCredentialMetadataStore as AtlassianCredentialMetadataStorePort,
 } from "@oscharko-dev/keiko-connectors";
 import { canonicalAtlassianConnectorBaseUrl } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
-import { savePrivateJson } from "../private-json.js";
+import {
+  createKeyedConnectorMetadataFile,
+  type KeyedConnectorMetadataFile,
+} from "../connector-credential-metadata.js";
+import { assertNoSymlinkedPathSegments } from "../private-json.js";
 import { atlassianCredentialVaultDir } from "./credentialVault.js";
 import {
   isAtlassianTargetAdmission,
@@ -112,27 +115,14 @@ function isMetadataStoreFile(value: unknown): value is MetadataStoreFile {
   );
 }
 
-function readStore(storePath: string): MetadataStoreFile {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(storePath, "utf8"));
-  } catch (error) {
-    if (errorKindOf(error) === "ENOENT") return { version: STORE_VERSION, credentials: {} };
-    throw new AtlassianCredentialMetadataStoreError("METADATA_STORE_INVALID_JSON", error);
-  }
-  if (!isMetadataStoreFile(parsed)) {
+function validateFile(value: unknown): MetadataStoreFile {
+  if (!isMetadataStoreFile(value))
     throw new AtlassianCredentialMetadataStoreError("METADATA_STORE_INVALID_SCHEMA");
-  }
-  return parsed;
-}
-
-function writeStore(storePath: string, payload: MetadataStoreFile): void {
-  if (!isMetadataStoreFile(payload))
-    throw new AtlassianCredentialMetadataStoreError("METADATA_STORE_INVALID_SCHEMA");
-  savePrivateJson(storePath, payload as unknown as Record<string, unknown>);
+  return value;
 }
 
 export interface AtlassianCredentialMetadataStore extends AtlassianCredentialMetadataStorePort {
+  readonly readSecretReferences: () => readonly string[] | undefined;
   readonly getTargetAdmission: (
     metadata: AtlassianCredentialMetadata,
   ) => AtlassianTargetAdmission | undefined;
@@ -147,11 +137,11 @@ export interface CreateAtlassianCredentialMetadataStoreOptions {
 }
 
 function bindTargetAdmission(
-  storePath: string,
+  file: KeyedConnectorMetadataFile<MetadataStoreFile, AtlassianCredentialMetadata>,
   metadata: AtlassianCredentialMetadata,
   admission: AtlassianTargetAdmission,
 ): AtlassianTargetAdmission | undefined {
-  const store = readStore(storePath);
+  const store = file.read();
   if (
     !isCurrentAtlassianDataCenterMetadata(store.credentials[metadata.authRef], metadata) ||
     !isAtlassianTargetAdmission(admission) ||
@@ -164,50 +154,70 @@ function bindTargetAdmission(
       existing.addressClass === admission.addressClass
       ? existing
       : undefined;
-  writeStore(storePath, {
+  file.write({
     ...store,
     targetAdmissions: { ...store.targetAdmissions, [metadata.authRef]: admission },
   });
   return { ...admission };
 }
 
+function deleteCredentialMetadata(
+  file: KeyedConnectorMetadataFile<MetadataStoreFile, AtlassianCredentialMetadata>,
+  authRef: string,
+): boolean {
+  const store = file.read();
+  const entries = store.credentials;
+  if (!(authRef in entries)) return false;
+  const credentials = Object.fromEntries(
+    Object.entries(entries).filter(([storedRef]) => storedRef !== authRef),
+  );
+  const targetAdmissions = Object.fromEntries(
+    Object.entries(store.targetAdmissions ?? {}).filter(([storedRef]) => storedRef !== authRef),
+  );
+  file.write({ version: STORE_VERSION, credentials, targetAdmissions });
+  return true;
+}
+
 export function createAtlassianCredentialMetadataStore(
   options: CreateAtlassianCredentialMetadataStoreOptions,
 ): AtlassianCredentialMetadataStore {
-  const storePath = atlassianCredentialMetadataPath(options.configPath);
+  const path = atlassianCredentialMetadataPath(options.configPath);
+  const file = createKeyedConnectorMetadataFile<MetadataStoreFile, AtlassianCredentialMetadata>({
+    path,
+    empty: () => ({ version: STORE_VERSION, credentials: {} }),
+    validate: validateFile,
+    entries: ({ credentials }) => Object.entries(credentials),
+    secretReference: ({ authRef }) => authRef,
+    onReadFailure: (error) => {
+      throw new AtlassianCredentialMetadataStoreError("METADATA_STORE_INVALID_JSON", error);
+    },
+    storage: (_phase, operation) => operation(),
+  });
   return {
-    insert: (metadata: AtlassianCredentialMetadata): void => {
-      const store = readStore(storePath);
-      writeStore(storePath, {
+    insert: (metadata, requireExisting): void => {
+      const current = file.snapshot();
+      if (current === undefined && requireExisting === true)
+        throw new ConnectorCredentialMetadataMissingError();
+      const store = current ?? { version: STORE_VERSION, credentials: {} };
+      file.write({
         ...store,
         credentials: { ...store.credentials, [metadata.authRef]: metadata },
       });
     },
-    get: (authRef: string): AtlassianCredentialMetadata | undefined =>
-      readStore(storePath).credentials[authRef],
-    list: (): readonly AtlassianCredentialMetadata[] =>
-      Object.values(readStore(storePath).credentials),
-    delete: (authRef: string): boolean => {
-      const store = readStore(storePath);
-      const entries = store.credentials;
-      if (!(authRef in entries)) return false;
-      const next: Record<string, AtlassianCredentialMetadata> = {};
-      for (const [storedRef, entry] of Object.entries(entries)) {
-        if (storedRef !== authRef) next[storedRef] = entry;
-      }
-      const targetAdmissions = Object.fromEntries(
-        Object.entries(store.targetAdmissions ?? {}).filter(([storedRef]) => storedRef !== authRef),
-      );
-      writeStore(storePath, { version: STORE_VERSION, credentials: next, targetAdmissions });
-      return true;
+    get: file.get,
+    list: (): readonly AtlassianCredentialMetadata[] => Object.values(file.read().credentials),
+    readSecretReferences: (): readonly string[] | undefined => {
+      assertNoSymlinkedPathSegments(path);
+      return file.readSecretReferences();
     },
+    delete: (authRef) => deleteCredentialMetadata(file, authRef),
     getTargetAdmission: (metadata): AtlassianTargetAdmission | undefined => {
-      const store = readStore(storePath);
+      const store = file.read();
       if (!isCurrentAtlassianDataCenterMetadata(store.credentials[metadata.authRef], metadata))
         return undefined;
       return store.targetAdmissions?.[metadata.authRef];
     },
     bindTargetAdmission: (metadata, admission): AtlassianTargetAdmission | undefined =>
-      bindTargetAdmission(storePath, metadata, admission),
+      bindTargetAdmission(file, metadata, admission),
   };
 }

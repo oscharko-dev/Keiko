@@ -15,6 +15,7 @@ type Failure =
   | "storage-busy"
   | "authorization-changed"
   | "storage-unavailable"
+  | "metadata-missing"
   | "request-cancelled"
   | "internal";
 
@@ -63,6 +64,7 @@ const GITHUB_CONNECTION_ACTIVITY = defineActivityLogOperation({
         "storage-busy",
         "authorization-changed",
         "storage-unavailable",
+        "metadata-missing",
         "request-cancelled",
         "internal",
       ],

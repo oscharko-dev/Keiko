@@ -549,20 +549,56 @@ scope and credential generation. Deleting a GitHub Pod increments the affected C
 generations and records their unbinds at the delete correlation. Jira credential invalidation
 preserves the independent GitHub binding.
 
-The two Pod adapters retain their persisted authority models. Jira's single project scope and
-authentication generation are part of its credential record, which the Jira custody owner updates
-under its lease. GitHub allows multiple repository sets for one connection. Its own Pod records
-use a revision for edit conflicts and a separate scope generation for authority. A GitHub delete
-validates the owner and revision under the Pod write lease and detaches the Chats before removing
-the Pod record. A Chat-store failure leaves a valid retry against the same revision.
+Both Pod families use `localConnectorPodOwnerDigest`, `revokeChatPodAccess` and
+`finishPodChatInvalidations` in
+[`connector-pod-lifecycle.ts`](../../packages/keiko-server/src/connector-pod-lifecycle.ts) for the
+owner identity, Chat grant revocation and affected-run interruption. `invalidateJiraPod` and
+`invalidateGitHubPod` in [`chats.ts`](../../packages/keiko-server/src/store/chats.ts) call the same
+`invalidatePodBindings` transaction for their respective persisted binding. The adapters find the
+owner in the records that carry the corresponding authority:
 
-Coding uses the central one-use start-confirmation claim for both Pod kinds. Each adapter supplies
-the identity facts that can invalidate its binding. The two relay services share abort and
-transport lifetime binding. The Jira service also carries the approval and recovery journal for
-remote writes. The GitHub service holds a read-only repository scope and rechecks the Pod and
-connection generations at each effect boundary. Both route families reuse local owner identity,
-Chat invalidation and authority revocation. Jira routes resolve credential-owned project scope.
-GitHub routes resolve app-session ownership, edit revisions, and the token-proven repository set.
+- Jira's `listOwnedJiraPods`, `findOwnedJiraPod` and `isReadyJiraPod` in
+  [`jiraPodAccess.ts`](../../packages/keiko-server/src/atlassian/jiraPodAccess.ts) use the credential's
+  owner digest, single project scope and verification state. The owned Data Center credential is the
+  authority for that scope. `jiraChatUpdateOptions` in
+  [`jiraChatBindingPatch.ts`](../../packages/keiko-server/src/atlassian/jiraChatBindingPatch.ts)
+  records that credential's authentication generation and verification revision in the Chat binding.
+  `pendingLivePodOperation` and `updateLivePod` in
+  [`atlassian-credential-custody.ts`](../../packages/keiko-connectors/src/atlassian-credential-custody.ts)
+  advance the generations and persist the pending intent before rotating the same credential.
+- GitHub's `requestAuthority` in
+  [`podRoutes.ts`](../../packages/keiko-server/src/github/podRoutes.ts) captures the app-session
+  rotation and owner for repository discovery and editing, then rechecks both across awaits. A
+  token can prove access to multiple repositories, and a Pod selects a particular set. `#find` and
+  `#original` in [`podRuntime.ts`](../../packages/keiko-server/src/github/podRuntime.ts) check the
+  owner and edit revision on that Pod record. `#selection` proves the selected repositories through
+  the bound connection. `resolve` rechecks its connection and scope generations. The write lease
+  in `#commit` and `remove` protects the record, and `remove` detaches the Chats before removing it
+  so a Chat-store failure leaves a valid retry against the same revision.
+
+`withBoundJiraPod` and `withBoundGitHubPod` in
+[`productionCodingRuntimeResolver.ts`](../../packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts)
+select the verified binding for the shared `consumeStartConfirmation` claim. `runPrivateFinalizer`
+closes both services when that run ends. Both relay adapters use `bindPodRelayLifetime` in
+[`connector-pod-relay.ts`](../../packages/keiko-server/src/coding-runtime/connector-pod-relay.ts) to
+bind the relay signal to the run's signal and remove its listener when the relay ends.
+
+The relay entries have different admission and retirement rules:
+
+- `CodingJiraPodService.entry` in
+  [`codingJiraPodMcp.ts`](../../packages/keiko-server/src/coding-runtime/codingJiraPodMcp.ts) keys
+  each entry by the Pod's authentication and verification generations, run and selected scopes.
+  The scopes change which tools can appear in the catalog, including tools with durable approval
+  and recovery records. `closeRun` finds every entry for the run. `forget` keeps the entry in the
+  capacity limit until its idempotent disposal settles. `disposeEntry` releases pending human
+  input and finishes registered private Jira sessions as well as closing the MCP endpoint and host.
+- `CodingGitHubPodService.#entry` in
+  [`codingGitHubPodMcp.ts`](../../packages/keiko-server/src/coding-runtime/codingGitHubPodMcp.ts) uses
+  one entry per run because the catalog has one read scope. `#current` checks the chosen Pod and
+  connection generations, and the invocation checks read scope again at effect time. `connections`
+  retains the observed relay so a closed generation stays revoked. `closeRun` removes the run's
+  entry, aborts its relay, closes its endpoint and host, and emits the correlated unbind once for
+  each confirmed binding. It also emits the unbind when the run ended before opening an endpoint.
 
 ### D6 — Path validation policy (fail-closed)
 

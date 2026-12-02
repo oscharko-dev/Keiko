@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { errorKindOf } from "@oscharko-dev/keiko-activity-log";
 import {
@@ -14,7 +13,8 @@ import {
 } from "@oscharko-dev/keiko-connectors";
 import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
 import { connectorCredentialDirectory } from "../connector-credential-vault.js";
-import { assertNoSymlinkedPathSegments, savePrivateJson } from "../private-json.js";
+import { createKeyedConnectorMetadataFile } from "../connector-credential-metadata.js";
+import { assertNoSymlinkedPathSegments } from "../private-json.js";
 
 const VIEW_KEYS = new Set([
   "id",
@@ -130,37 +130,47 @@ function checkRecords(value: unknown): readonly GitHubStoredConnection[] {
   return value;
 }
 
-function readStore(path: string): readonly GitHubStoredConnection[] {
-  assertNoSymlinkedPathSegments(path);
-  let value: unknown;
-  try {
-    value = JSON.parse(readFileSync(path, "utf8")) as unknown;
-  } catch (error) {
-    if (errorKindOf(error) === "ENOENT") return [];
-    throw error;
-  }
+interface GitHubConnectionFile {
+  readonly version: 1;
+  readonly connections: readonly GitHubStoredConnection[];
+}
+
+function validateFile(value: unknown): GitHubConnectionFile {
   const store = record(value);
   if (store?.version !== 1 || Object.keys(store).length !== 2)
     throw new InvalidGitHubConnectionMetadata(
       "GitHub connection metadata has an unsupported version",
     );
-  return checkRecords(store.connections);
+  return { version: 1, connections: checkRecords(store.connections) };
 }
 
 export function createGitHubConnectionMetadataStore(configPath: string): {
   readonly list: () => readonly GitHubStoredConnection[];
+  readonly snapshot: () => readonly GitHubStoredConnection[] | undefined;
+  readonly readSecretReferences: () => readonly string[] | undefined;
   readonly write: (records: readonly GitHubStoredConnection[]) => void;
 } {
   const path = resolve(
     connectorCredentialDirectory(configPath),
     "github-connections.metadata.json",
   );
+  const file = createKeyedConnectorMetadataFile<GitHubConnectionFile, GitHubStoredConnection>({
+    path,
+    empty: () => ({ version: 1, connections: [] }),
+    validate: validateFile,
+    entries: ({ connections }) => connections.map((row) => [row.view.id, row]),
+    secretReference: ({ secretRef }) => secretRef,
+    beforeRead: () => {
+      assertNoSymlinkedPathSegments(path);
+    },
+    storage: withGitHubConnectionStorage,
+  });
   return {
-    list: () => withGitHubConnectionStorage("read", () => readStore(path)),
-    write: (records): void => {
-      withGitHubConnectionStorage("write", () => {
-        savePrivateJson(path, { version: 1, connections: checkRecords(records) });
-      });
+    list: () => file.read().connections,
+    snapshot: () => file.snapshot()?.connections,
+    readSecretReferences: file.readSecretReferences,
+    write: (connections): void => {
+      file.write({ version: 1, connections });
     },
   };
 }

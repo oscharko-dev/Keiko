@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   connectorCredentialIsCurrent,
+  createConnectorCredentialRecovery,
   recoverUnreferencedConnectorSecrets,
   replaceConnectorCredential,
   resolveConnectorSecret,
@@ -99,6 +100,43 @@ describe("connector credential core", () => {
     remove.mockClear();
     expect(reconcile(2)).toEqual({ complete: true, recoveredCount: 2 });
     expect(remove.mock.calls).toEqual([["connector:orphan"], ["connector:next"]]);
+  });
+
+  it("retries a skipped busy sweep and continues an incomplete batch on the next access", () => {
+    const stored = new Set(["live", "orphan-one", "orphan-two", "foreign"]);
+    const readSecretReferences = vi.fn(() => ["live"]);
+    const release = vi.fn();
+    const acquireLease = vi
+      .fn<() => (() => void) | undefined>()
+      .mockReturnValueOnce(undefined)
+      .mockReturnValue(release);
+    const completed = vi.fn();
+    const refused = vi.fn();
+    const recovery = createConnectorCredentialRecovery({
+      vault: { list: () => [...stored], acquireLease },
+      leaseReference: "fixture",
+      owns: (reference) => reference !== "foreign",
+      readSecretReferences,
+      limit: 1,
+      remove: (reference) => stored.delete(reference),
+      refused,
+      completed,
+    });
+    recovery.recover("busy-recovery-fixture");
+    expect(readSecretReferences).not.toHaveBeenCalled();
+    expect(stored.size).toBe(4);
+    recovery.recover("first-recovery-fixture");
+    expect(stored).toEqual(new Set(["live", "orphan-two", "foreign"]));
+    recovery.recover("next-recovery-fixture");
+    expect(stored).toEqual(new Set(["live", "foreign"]));
+    recovery.recover("complete-recovery-fixture");
+    expect(completed.mock.calls).toEqual([
+      ["first-recovery-fixture", 1],
+      ["next-recovery-fixture", 1],
+    ]);
+    expect(readSecretReferences).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledTimes(2);
+    expect(refused).not.toHaveBeenCalled();
   });
 
   it("retires the prior secret only after the new secret and metadata are committed", () => {
