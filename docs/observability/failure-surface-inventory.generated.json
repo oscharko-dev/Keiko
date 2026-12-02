@@ -1872,7 +1872,8 @@
       "packages/keiko-server/src/coding-runtime/codingRuntimeContextUsageObservation.test.ts"
     ],
     "coding-runtime.descendants.swept.emitted-line": [
-      "packages/keiko-server/src/coding-runtime/darwinRuntimeDescendants.test.ts"
+      "packages/keiko-server/src/coding-runtime/darwinRuntimeDescendants.test.ts",
+      "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts"
     ],
     "coding-runtime.description.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"

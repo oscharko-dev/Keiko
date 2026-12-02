@@ -150,17 +150,14 @@ export function createGitHubConnectionRuntime(
       }),
     recordCleanupFailure: (correlationId, error) => {
       const missing = error instanceof ConnectorCredentialMetadataMissingError;
+      const storageKind = error instanceof GitHubConnectionStorageError ? error.kind : "internal";
       recordGitHubConnectionActivity(
         options.activityLog,
         correlationId,
         "cleanup",
         "refused",
         missing ? "metadata-missing" : "storage-unavailable",
-        missing
-          ? "read-failed"
-          : error instanceof GitHubConnectionStorageError
-            ? error.kind
-            : "internal",
+        missing ? "read-failed" : storageKind,
       );
     },
   });
