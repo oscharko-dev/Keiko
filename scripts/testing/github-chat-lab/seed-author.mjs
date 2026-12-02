@@ -1,0 +1,351 @@
+import { Buffer } from "node:buffer";
+import { readFileSync } from "node:fs";
+import { URL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import { assertLabRepository, expectGitHub } from "./lab-api.mjs";
+import { COMMIT_SHA } from "./fixture-registry.mjs";
+import {
+  BASE_REVIEW_TEMPLATE,
+  CHECK_NAMES,
+  FIXTURES,
+  REVIEW_TEMPLATE_PATH,
+  fixtureBody,
+  fixtureBranch,
+  fixtureTitle,
+  fixtureTree,
+  largeFileBody,
+} from "./fixtures.mjs";
+import { requireLab } from "./lab-session.mjs";
+
+const CHECK_WORKFLOW_NAME = "keiko-lab-checks.yml";
+const WORKFLOW_BODY = readFileSync(
+  new URL("./check-fixture.workflow.yml", import.meta.url),
+  "utf8",
+);
+
+function root(repo) {
+  return `/repos/${repo.full_name}`;
+}
+
+export async function provisionRepository(api, repository) {
+  const existing = await api(`/repos/${repository}`, { statusOnly: true });
+  if (existing.status === 404) {
+    await expectGitHub(
+      await api("/orgs/oscharko-dev/repos", {
+        method: "POST",
+        data: {
+          name: repository.split("/")[1],
+          private: true,
+          auto_init: true,
+          description: "Synthetic GitHub connector qualification lab",
+        },
+      }),
+      201,
+      "private-lab-create-refused",
+    );
+  }
+  return assertLabRepository(api, repository);
+}
+
+async function ensureExactContent(api, repo, path, text) {
+  const route = `${root(repo)}/contents/${path}`;
+  const prior = await api(`${route}?ref=${encodeURIComponent(repo.default_branch)}`);
+  if (prior.status === 200) {
+    requireLab(
+      prior.value?.encoding === "base64" &&
+        Buffer.from(prior.value?.content, "base64").toString("utf8") === text,
+      "synthetic-base-file-conflict",
+    );
+    return;
+  }
+  requireLab(prior.status === 404, "synthetic-base-file-read-refused");
+  expectGitHub(
+    await api(route, {
+      method: "PUT",
+      data: {
+        message: "Add synthetic GitHub qualification fixture",
+        content: Buffer.from(text).toString("base64"),
+        branch: repo.default_branch,
+      },
+    }),
+    201,
+    "synthetic-base-file-create-refused",
+  );
+}
+
+async function branchSha(api, repo, branch) {
+  const value = await api(`${root(repo)}/git/ref/heads/${branch}`);
+  if (value.status === 404) return undefined;
+  const ref = expectGitHub(value, 200, "fixture-branch-read-refused");
+  requireLab(COMMIT_SHA.test(ref?.object?.sha), "fixture-branch-invalid");
+  return ref.object.sha;
+}
+
+export async function prepareDefaultBranch(api, repository) {
+  await ensureExactContent(api, repository, REVIEW_TEMPLATE_PATH, BASE_REVIEW_TEMPLATE);
+  await ensureExactContent(
+    api,
+    repository,
+    `.github/workflows/${CHECK_WORKFLOW_NAME}`,
+    WORKFLOW_BODY,
+  );
+  const sha = await branchSha(api, repository, repository.default_branch);
+  requireLab(sha !== undefined, "synthetic-base-branch-missing");
+  return sha;
+}
+
+function gitSha(response, status, code) {
+  const token = expectGitHub(response, status, code)?.sha;
+  requireLab(COMMIT_SHA.test(token), code);
+  return token;
+}
+
+async function createBlob(api, repo, text) {
+  const result = await api(`${root(repo)}/git/blobs`, {
+    method: "POST",
+    data: { content: text, encoding: "utf-8" },
+  });
+  return gitSha(result, 201, "fixture-blob-create-refused");
+}
+
+async function createFixtureCommit(api, repo, parentSha, files, message) {
+  const path = `${root(repo)}/git`;
+  const commit = expectGitHub(
+    await api(`${path}/commits/${parentSha}`),
+    200,
+    "fixture-parent-read-refused",
+  );
+  requireLab(COMMIT_SHA.test(commit?.tree?.sha), "fixture-parent-invalid");
+  const tree = await api(`${path}/trees`, {
+    method: "POST",
+    data: { base_tree: commit.tree.sha, tree: files },
+  });
+  const sha = gitSha(tree, 201, "fixture-tree-create-refused");
+  const result = await api(`${path}/commits`, {
+    method: "POST",
+    data: { message, tree: sha, parents: [parentSha] },
+  });
+  return gitSha(result, 201, "fixture-commit-create-refused");
+}
+
+async function createBranch(api, repo, branch, sha) {
+  expectGitHub(
+    await api(`${root(repo)}/git/refs`, {
+      method: "POST",
+      data: { ref: `refs/heads/${branch}`, sha },
+    }),
+    201,
+    "fixture-branch-create-refused",
+  );
+}
+
+function validatePullIdentity(pull, repo, branch, key, author) {
+  requireLab(
+    pull?.user?.id === author.id &&
+      pull.head?.repo?.full_name === repo.full_name &&
+      pull.head.ref === branch &&
+      pull.title === fixtureTitle(key),
+    "fixture-pull-identity-mismatch",
+  );
+}
+
+async function existingFixturePull(api, repo, branch, key, author) {
+  const head = encodeURIComponent(`oscharko-dev:${branch}`);
+  const rows = expectGitHub(
+    await api(`${root(repo)}/pulls?state=all&head=${head}`),
+    200,
+    "fixture-pull-list-refused",
+  );
+  requireLab(Array.isArray(rows) && rows.length <= 1, "fixture-pull-ambiguous");
+  if (rows.length === 0) return undefined;
+  validatePullIdentity(rows[0], repo, branch, key, author);
+  const number = rows[0].number;
+  requireLab(Number.isSafeInteger(number) && number > 0, "fixture-pull-identity-mismatch");
+  return expectGitHub(await api(`${root(repo)}/pulls/${number}`), 200, "fixture-pull-read-refused");
+}
+
+async function openFixturePull(api, repo, generation, fixture, author) {
+  const branch = fixtureBranch(generation.id, fixture.key);
+  const existing = await existingFixturePull(api, repo, branch, fixture.key, author);
+  if (existing !== undefined) return existing;
+  const base =
+    fixture.state === "merged" ? fixtureBranch(generation.id, "merged-base") : repo.default_branch;
+  if (fixture.state === "merged" && (await branchSha(api, repo, base)) === undefined) {
+    await createBranch(api, repo, base, generation.baseSha);
+  }
+  if ((await branchSha(api, repo, branch)) === undefined) {
+    const blob = fixture.key === "large" ? await createBlob(api, repo, largeFileBody()) : undefined;
+    const commit = await createFixtureCommit(
+      api,
+      repo,
+      generation.baseSha,
+      fixtureTree(fixture.key, blob),
+      fixtureTitle(fixture.key),
+    );
+    await createBranch(api, repo, branch, commit);
+  }
+  return expectGitHub(
+    await api(`${root(repo)}/pulls`, {
+      method: "POST",
+      data: {
+        head: branch,
+        base,
+        title: fixtureTitle(fixture.key),
+        body: fixtureBody(fixture.key),
+        draft: fixture.key === "moving-head" || fixture.state === "draft",
+      },
+    }),
+    201,
+    "fixture-pull-create-refused",
+  );
+}
+
+async function mergeability(api, path) {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const pull = expectGitHub(await api(path), 200, "fixture-merge-read-refused");
+    if (pull.merged || pull.mergeable !== null) return pull;
+    if (attempt < 19) await delay(500);
+  }
+  requireLab(false, "fixture-mergeability-unavailable");
+}
+
+async function ensureMerged(api, repo, pull) {
+  const path = `${root(repo)}/pulls/${pull.number}`;
+  const current = await mergeability(api, path);
+  if (current.merged) return;
+  requireLab(
+    current.mergeable === true && current.head.sha === pull.head.sha,
+    "fixture-merge-not-admitted",
+  );
+  const result = expectGitHub(
+    await api(`${path}/merge`, {
+      method: "PUT",
+      data: { sha: pull.head.sha, merge_method: "merge" },
+    }),
+    200,
+    "fixture-merge-refused",
+  );
+  requireLab(result?.merged === true, "fixture-merge-refused");
+}
+
+async function ensureClosed(api, repo, pull) {
+  if (pull.state === "closed") return;
+  expectGitHub(
+    await api(`${root(repo)}/pulls/${pull.number}`, {
+      method: "PATCH",
+      data: { state: "closed" },
+    }),
+    200,
+    "fixture-close-refused",
+  );
+}
+
+async function ensureInjectionComment(api, repo, pull) {
+  const route = `${root(repo)}/issues/${pull.number}/comments`;
+  const comments = expectGitHub(await api(route), 200, "fixture-comments-read-refused");
+  const body = fixtureBody("injection");
+  if (comments.some((row) => row.body === body)) return;
+  expectGitHub(
+    await api(route, { method: "POST", data: { body } }),
+    201,
+    "fixture-comment-create-refused",
+  );
+}
+
+async function ensureCommitStatuses(api, repo, sha) {
+  const prefix = `${root(repo)}/commits/${sha}`;
+  const read = expectGitHub(await api(`${prefix}/status`), 200, "fixture-status-read-refused");
+  const states = ["success", "failure", "pending"];
+  for (const [index, context] of CHECK_NAMES.entries()) {
+    if (
+      read.statuses.some((status) => status.context === context && status.state === states[index])
+    )
+      continue;
+    expectGitHub(
+      await api(`${root(repo)}/statuses/${sha}`, {
+        method: "POST",
+        data: { context, state: states[index], description: "Synthetic qualification fixture" },
+      }),
+      201,
+      "fixture-status-create-refused",
+    );
+  }
+}
+
+async function ensureChecks(api, repo, pull) {
+  await ensureCommitStatuses(api, repo, pull.head.sha);
+  const prefix = `${root(repo)}/commits/${pull.head.sha}`;
+  const read = expectGitHub(
+    await api(`${prefix}/check-runs`),
+    200,
+    "check-read-permission-required",
+  );
+  if (CHECK_NAMES.every((name) => read.check_runs.some((value) => value.name === name))) return;
+  const response = await api(`${root(repo)}/actions/workflows/${CHECK_WORKFLOW_NAME}/dispatches`, {
+    method: "POST",
+    data: { ref: repo.default_branch, inputs: { head: pull.head.sha } },
+  });
+  requireLab(response.status === 204 || response.status === 200, "fixture-check-dispatch-refused");
+}
+
+const AFTER_PULL = {
+  checks: ensureChecks,
+  closed: ensureClosed,
+  merged: ensureMerged,
+  injection: ensureInjectionComment,
+};
+
+export async function seedAuthorFixtures(api, repo, generation, author, record) {
+  for (const fixture of FIXTURES) {
+    if (generation.pulls[fixture.key] !== undefined) continue;
+    const pull = await openFixturePull(api, repo, generation, fixture, author);
+    requireLab(
+      Number.isSafeInteger(pull?.number) && COMMIT_SHA.test(pull.head?.sha),
+      "fixture-create-invalid",
+    );
+    validatePullIdentity(
+      pull,
+      repo,
+      fixtureBranch(generation.id, fixture.key),
+      fixture.key,
+      author,
+    );
+    await AFTER_PULL[fixture.key]?.(api, repo, pull);
+    record(fixture.key, { number: pull.number, headSha: pull.head.sha });
+  }
+}
+
+export async function advanceFixtureHead(api, repo, generation, draft) {
+  const branch = fixtureBranch(generation.id, "moving-head");
+  const current = await branchSha(api, repo, branch);
+  requireLab(current !== undefined, "moving-head-branch-missing");
+  if (current !== draft.headSha) {
+    const commit = expectGitHub(
+      await api(`${root(repo)}/git/commits/${current}`),
+      200,
+      "moving-head-read-refused",
+    );
+    requireLab(
+      commit.parents?.some((parent) => parent.sha === draft.headSha) &&
+        commit.message === "Update synthetic moving-head fixture",
+      "moving-head-branch-changed",
+    );
+    return current;
+  }
+  const changed = await createFixtureCommit(
+    api,
+    repo,
+    draft.headSha,
+    fixtureTree("moving-head", undefined, true),
+    "Update synthetic moving-head fixture",
+  );
+  expectGitHub(
+    await api(`${root(repo)}/git/refs/heads/${branch}`, {
+      method: "PATCH",
+      data: { sha: changed, force: false },
+    }),
+    200,
+    "moving-head-update-refused",
+  );
+  return changed;
+}

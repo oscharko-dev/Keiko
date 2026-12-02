@@ -1,0 +1,57 @@
+name: Synthetic GitHub lab checks
+on:
+  workflow_dispatch:
+    inputs:
+      head:
+        required: true
+        type: string
+permissions:
+  checks: write
+  contents: read
+concurrency:
+  group: keiko-lab-checks-${{ inputs.head }}
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Create the three synthetic check runs
+        env:
+          FIXTURE_HEAD: ${{ inputs.head }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          const { FIXTURE_HEAD: head, GITHUB_REPOSITORY: repo, GH_TOKEN: token } = process.env;
+          if (!/^[a-f0-9]{40}$/.test(head)
+            || !/^oscharko-dev\/keiko-github-connector-lab(?:-[a-z0-9-]{1,30})?$/.test(repo)) {
+            throw new Error("Synthetic fixture identity required");
+          }
+          const headers = {
+            authorization: "Bearer " + token,
+            accept: "application/vnd.github+json",
+            "x-github-api-version": "2022-11-28",
+            "content-type": "application/json",
+          };
+          const api = "https://api.github.com/repos/" + repo;
+          const existing = await fetch(api + "/commits/" + head + "/check-runs", { headers, redirect: "error" });
+          if (!existing.ok) throw new Error("Could not read synthetic checks");
+          const { check_runs: checks } = await existing.json();
+          for (const [label, conclusion] of [["pass", "success"], ["fail", "failure"], ["pending"]]) {
+            const name = "keiko-lab-" + label;
+            if (checks.some((check) => check.name === name)) continue;
+            const resolution = conclusion === undefined ? { status: "queued" } : { status: "completed", conclusion };
+            const response = await fetch(api + "/check-runs", {
+              method: "POST",
+              headers,
+              redirect: "error",
+              body: JSON.stringify({
+                name,
+                head_sha: head,
+                ...resolution,
+                output: { title: "Synthetic " + label, summary: "Private qualification fixture" },
+              }),
+            });
+            if (response.status !== 201) throw new Error("Could not create synthetic check");
+            await response.body?.cancel();
+          }
+          JS

@@ -1,0 +1,144 @@
+import { Buffer } from "node:buffer";
+import { URL } from "node:url";
+import { LabError, requireLab } from "./lab-session.mjs";
+
+const API = "https://api.github.com";
+const MAX_RESPONSE_BYTES = 2_000_000;
+const REQUEST_TIMEOUT_MS = 30_000;
+
+function requestUrl(path) {
+  requireLab(
+    typeof path === "string" &&
+      path.startsWith("/") &&
+      !path.startsWith("//") &&
+      !path.includes("\\"),
+    "bad-api-route",
+  );
+  const url = new URL(path, API);
+  requireLab(url.origin === API && !url.hash && !url.username && !url.password, "bad-api-route");
+  return url;
+}
+
+function requestSignal(trigger) {
+  const timeout = globalThis.AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  return trigger === undefined ? timeout : globalThis.AbortSignal.any([timeout, trigger]);
+}
+
+async function parseBody(response, media) {
+  if (response.body === null) return undefined;
+  const reader = response.body.getReader();
+  const chunks = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      requireLab(length <= MAX_RESPONSE_BYTES, "github-response-too-large");
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    await reader.cancel();
+  }
+  if (length === 0) return undefined;
+  const text = Buffer.concat(chunks).toString("utf8");
+  if (media === "diff") return text;
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new LabError("github-invalid-json");
+  }
+}
+
+function requestOptions(token, signal, method, data, media) {
+  const headers = {
+    Accept: media === "diff" ? "application/vnd.github.diff" : "application/vnd.github+json",
+    Authorization: `Bearer ${token}`,
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  const init = { headers, method, redirect: "manual", signal: requestSignal(signal) };
+  if (data !== undefined) {
+    headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(data);
+  }
+  return init;
+}
+
+async function projectResponse(response, statusOnly, media) {
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel();
+    throw new LabError("github-redirect-refused");
+  }
+  const summary = { status: response.status, headers: response.headers };
+  if (response.ok && !statusOnly) return { ...summary, value: await parseBody(response, media) };
+  await response.body?.cancel();
+  return summary;
+}
+
+/** Internal GitHub transport. All failures crossing the CLI boundary are closed labels. */
+export function labApi(token, { fetchImpl = globalThis.fetch, signal } = {}) {
+  return async function api(
+    path,
+    { method = "GET", data, media = "json", statusOnly = false } = {},
+  ) {
+    const url = requestUrl(path);
+    const init = requestOptions(token, signal, method, data, media);
+    try {
+      return await projectResponse(await fetchImpl(url, init), statusOnly, media);
+    } catch (error) {
+      if (error instanceof LabError) throw error;
+      throw new LabError(signal?.aborted ? "journey-interrupted" : "github-transport-failed");
+    }
+  };
+}
+
+export function expectGitHub(response, expected, code) {
+  requireLab(response.status === expected, code);
+  return response.value;
+}
+
+export async function assertLabRepository(api, repository) {
+  const response = await api(`/repos/${repository}`);
+  const repo = expectGitHub(response, 200, "lab-repository-access-required");
+  requireLab(
+    repo?.private === true && repo.full_name === repository && !repo.fork && !repo.archived,
+    "synthetic-private-repository-required",
+  );
+  requireLab(
+    Number.isSafeInteger(repo.id) &&
+      /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}$/u.test(repo.default_branch),
+    "lab-repository-identity-invalid",
+  );
+  return { ...repo, classicScopes: response.headers.get("x-oauth-scopes") };
+}
+
+async function requireRateLimit(api, actor, minimumRest) {
+  const limit = expectGitHub(await api("/rate_limit"), 200, `${actor}-rate-limit-unavailable`);
+  requireLab(
+    Number(limit?.resources?.core?.remaining) >= minimumRest &&
+      Number(limit?.resources?.graphql?.remaining) >= 50,
+    `${actor}-rate-limit-headroom-required`,
+  );
+}
+
+export async function githubActor(api, actor, minimumRest = 200) {
+  const response = await api("/user");
+  requireLab(response.status !== 401, `${actor}-token-invalid`);
+  if (response.headers.get("x-github-sso")?.startsWith("required")) {
+    throw new LabError(`${actor}-organization-sso-required`);
+  }
+  const user = expectGitHub(response, 200, `${actor}-identity-permission-required`);
+  requireLab(
+    Number.isSafeInteger(user?.id) && typeof user.login === "string",
+    `${actor}-identity-invalid`,
+  );
+  await requireRateLimit(api, actor, minimumRest);
+  return user;
+}
+
+export async function graphql(api, query, variables, code) {
+  const response = await api("/graphql", { method: "POST", data: { query, variables } });
+  const result = expectGitHub(response, 200, code);
+  requireLab(!result?.errors?.length && result?.data, code);
+  return result.data;
+}
