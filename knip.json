@@ -22,7 +22,7 @@
   "workspaces": {
     ".": {
       "playwright": false,
-      "ignoreDependencies": ["@oscharko-dev/keiko-connector-runtime", "java-parser"],
+      "ignoreDependencies": ["java-parser"],
       "entry": [
         "src/**/*.ts!",
         "scripts/*.mjs!",
@@ -64,7 +64,6 @@
         "scripts/testing/jira-chat-lab/tls-front.mjs",
         "scripts/testing/github-chat-lab/journey.mjs",
         "scripts/testing/github-chat-lab/mcp-client.mjs",
-        "scripts/testing/github-chat-lab/openapi-inventory.mjs",
         "scripts/testing/github-chat-lab/pods-browser.mjs",
         "scripts/testing/github-chat-lab/preflight.mjs",
         "scripts/testing/github-chat-lab/qualify-reads.mjs",

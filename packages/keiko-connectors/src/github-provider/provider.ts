@@ -54,7 +54,7 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   readonly activity: GitHubReadActivity;
 }
 
-export type GitHubReadFailure = GitHubReadRefusal | "aborted" | "internal" | "transport";
+type GitHubReadFailure = GitHubReadRefusal | "aborted" | "internal" | "transport";
 
 type GitHubRequestEffect = (
   send: () => Promise<GitHubHttpReadResult>,
