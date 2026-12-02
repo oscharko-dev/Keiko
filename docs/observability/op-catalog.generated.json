@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "70f5365a9f82774f2472dd6ad2b987c221399024d4cd5df2480ce8cf59286542",
+    "catalogDigest": "a99188dacae66db57debd0d36b10bc38aa5cbdc523b9e56fe1b539670abc9c1f",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -1086,8 +1086,8 @@
           "atlassian.connection.checked.compatibility"
         ],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:169",
-        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:315"]
+        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:173",
+        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:319"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -1137,8 +1137,8 @@
         "failureClasses": ["atlassian-credential-custody"],
         "proofIds": ["atlassian.credential.cleanup.body-free"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:18",
-        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:63"]
+        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:22",
+        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:67"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -1177,8 +1177,8 @@
         "failureClasses": ["atlassian-credential-custody"],
         "proofIds": ["atlassian.credential.created.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:138",
-        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:349"]
+        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:142",
+        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:353"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -1210,8 +1210,8 @@
         "failureClasses": ["atlassian-credential-custody"],
         "proofIds": ["atlassian.credential.listed.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:93",
-        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:120"]
+        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:97",
+        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:124"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -1292,8 +1292,8 @@
         "failureClasses": ["atlassian-credential-custody"],
         "proofIds": ["atlassian.credential.updated.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:373",
-        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:407"]
+        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:377",
+        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:411"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -2087,8 +2087,8 @@
         "failureClasses": ["atlassian-credential-custody"],
         "proofIds": ["atlassian.jira.human-input.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:425",
-        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:461"]
+        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:429",
+        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:465"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -129589,13 +129589,13 @@
     {
       "op": "atlassian.connection.checked",
       "category": "setup",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:172",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:176",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.connection.checked",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:334",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:338",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -129609,40 +129609,40 @@
     {
       "op": "atlassian.credential.cleanup",
       "category": "setup",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:21",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:25",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.credential.cleanup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:84",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:88",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.credential.created",
       "category": "setup",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:141",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:145",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.credential.created",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:365",
-      "sourceKind": "diagnostic-operation",
-      "package": "keiko-server"
-    },
-    {
-      "op": "atlassian.credential.listed",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:130",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:369",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.credential.listed",
       "category": "setup",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:96",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:100",
+      "package": "keiko-server"
+    },
+    {
+      "op": "atlassian.credential.listed",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:134",
+      "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
@@ -129661,13 +129661,13 @@
     {
       "op": "atlassian.credential.updated",
       "category": "setup",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:376",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:380",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.credential.updated",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:417",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:421",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -129719,20 +129719,20 @@
     {
       "op": "atlassian.jira.human-input",
       "category": "security",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:428",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:432",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.jira.human-input",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:471",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:475",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.jira.human-input",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:499",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:503",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
