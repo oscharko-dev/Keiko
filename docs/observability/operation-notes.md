@@ -1564,6 +1564,16 @@ rejection or concurrent credential change. Its correlation joins the request and
 records. It carries no GitHub account, target URL, repository, credential reference, token or
 upstream response body.
 
+`github.transport.failed` records the closed `read` or `verify` phase and reason when the governed
+GitHub transport converts an exception into a connector outcome. Its correlation joins any
+gateway attempt, including when DNS admission or response projection fails outside the request.
+It carries no error message, upstream response, credential or endpoint.
+
+`github.pod.activity` records repository-selection and lifecycle outcomes, including binds and
+unbinds. `github.operation.read` records the closed operation name, outcome, hidden-content count
+and whether the result was trimmed. The correlation joins the request, provider and transport
+records without retaining the repository name, pull request number, author text or credential.
+
 ## Portable launch policy context
 
 `portable.launch.failed` retains the first closed launch `reason`, the `launcherBox` note outcome,

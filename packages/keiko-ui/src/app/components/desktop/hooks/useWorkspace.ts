@@ -2625,7 +2625,7 @@ export function useWorkspace(
       scope: ChatConnectorSelection,
       target?: ChatBindingTarget,
     ): boolean | Promise<boolean> =>
-      onConnectorBindRef.current?.(chatWindowId, scope, target) ?? scope.kind !== "jira-live",
+      onConnectorBindRef.current?.(chatWindowId, scope, target) ?? !("podId" in scope),
     [],
   );
   const stableConnectorUnbind = useCallback(
@@ -2634,7 +2634,7 @@ export function useWorkspace(
       scope: ChatConnectorSelection,
       target?: ChatUnbindTarget,
     ): boolean | Promise<boolean> =>
-      onConnectorUnbindRef.current?.(chatWindowId, scope, target) ?? scope.kind !== "jira-live",
+      onConnectorUnbindRef.current?.(chatWindowId, scope, target) ?? !("podId" in scope),
     [],
   );
   const stableGitChangeBind = useCallback(

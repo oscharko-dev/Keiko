@@ -46,7 +46,7 @@ interface GitHubConnectionCustodyOptions {
     signal: AbortSignal | undefined,
     correlationId: string,
   ) => Promise<GitHubVerifiedCandidate>;
-  readonly onCleanupFailure: (correlationId: string) => void;
+  readonly recordCleanupFailure: (correlationId: string) => void;
   readonly now?: () => number;
 }
 
@@ -95,14 +95,14 @@ function withCustodyLease<T>(options: GitHubConnectionCustodyOptions, operation:
 }
 
 function retireSecret(
-  options: GitHubConnectionCustodyOptions,
+  { vault, recordCleanupFailure }: GitHubConnectionCustodyOptions,
   ref: string,
   correlationId: string,
 ): void {
   try {
-    options.vault.delete(ref);
+    vault.delete(ref);
   } catch {
-    options.onCleanupFailure(correlationId);
+    recordCleanupFailure(correlationId);
   }
 }
 
@@ -223,6 +223,7 @@ function assertWriteAuthority(context: GitHubConnectionWriteContext): void {
 }
 
 export interface GitHubConnectionExecution {
+  readonly withCustodyLease: <T>(operation: () => T) => T;
   readonly read: (identity: EditIdentity) => GitHubStoredConnection | undefined;
   readonly resolveForExecution: (identity: EditIdentity) => string | undefined;
 }
@@ -320,6 +321,7 @@ export function createGitHubConnectionCustody(options: GitHubConnectionCustodyOp
       },
     },
     execution: {
+      withCustodyLease: (operation) => withCustodyLease(options, operation),
       read: (identity) => liveRecord(options, identity),
       resolveForExecution: (identity) => resolver(options, identity),
     },

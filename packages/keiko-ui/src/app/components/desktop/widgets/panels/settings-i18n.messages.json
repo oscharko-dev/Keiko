@@ -1791,6 +1791,10 @@
     "en": "Connections",
     "de": "Verbindungen"
   },
+  "settings.github.title": {
+    "en": "GitHub",
+    "de": "GitHub"
+  },
   "settings.github.save": {
     "en": "Verify and save",
     "de": "Prüfen und speichern"

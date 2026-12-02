@@ -47,7 +47,7 @@ export function assertHeadroom({ cpuFraction, memoryFraction }) {
   requireLab(memoryFraction <= MAX_FRACTION, "host-memory-limit-exceeded");
 }
 
-export function hostSampler() {
+function hostSampler() {
   let previous = cpuTotals();
   return () => {
     const current = cpuTotals();

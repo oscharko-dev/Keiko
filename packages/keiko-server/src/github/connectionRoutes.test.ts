@@ -188,6 +188,67 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
     expect(f.fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    { status: 401, headers: {}, reason: "invalid-or-expired-token" },
+    {
+      status: 403,
+      headers: { "x-github-sso": "required; url=https://synthetic.invalid/secret" },
+      reason: "sso-authorization-required",
+    },
+    {
+      status: 403,
+      headers: { "x-accepted-github-permissions": "pull_requests=read" },
+      reason: "missing-permission",
+      facts: { permissions: ["pull_requests"] },
+    },
+    { status: 404, headers: {}, reason: "not-github-api" },
+    {
+      status: 403,
+      headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1900000000" },
+      reason: "primary-rate-limit",
+      facts: { resetAt: 1900000000 },
+    },
+    {
+      status: 429,
+      headers: { "retry-after": "120" },
+      reason: "secondary-rate-limit",
+      facts: { retryAfterSeconds: 120 },
+    },
+    { status: 403, headers: {}, reason: "access-forbidden" },
+    {
+      status: 302,
+      headers: { location: "https://synthetic.invalid/secret" },
+      reason: "redirect-refused",
+    },
+    { status: 503, headers: {}, reason: "unreachable" },
+    { status: 200, headers: {}, reason: "not-github-api" },
+  ])(
+    "returns the closed $reason result without returning upstream data or a credential",
+    async ({ status, headers, reason, facts }) => {
+      const f = fixture();
+      f.fetchImpl.mockResolvedValueOnce(
+        Response.json(
+          { message: "Synthetic native message" },
+          { status, headers: new Headers(Object.entries(headers)) },
+        ),
+      );
+      const result = await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
+      expect(result.body).toEqual({ status: "failed", reason, ...facts });
+      expect(JSON.stringify(result.body)).not.toContain(TOKEN);
+      expect(JSON.stringify(result.body)).not.toContain("Synthetic native message");
+      expect(f.runtime.custody.list()).toEqual([]);
+      f.sink.flush?.();
+      const lines = persistedActivityLogLines(
+        readPersistedActivityLog(f.stateDir),
+        "github.connection.activity",
+      );
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(`"reason":"${reason}"`);
+      expect(lines[0]).not.toContain(TOKEN);
+      expect(lines[0]).not.toContain("synthetic.invalid");
+    },
+  );
+
   it("refuses an unpaired request and persists only classified GitHub refusal facts", async () => {
     const f = fixture();
     await expect(

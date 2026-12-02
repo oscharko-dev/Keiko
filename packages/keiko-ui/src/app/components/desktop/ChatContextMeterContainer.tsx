@@ -79,7 +79,13 @@ function legacyScopeGeometry(session: ContextSession): readonly unknown[] {
 // selection or Pod binding changes what the meter reports.
 function connectorGeometry(session: ContextSession): readonly unknown[] {
   const chat = session.activeChat;
-  return [chat?.mcpServers, chat?.jiraPodBinding?.podId, chat?.jiraBindingGeneration];
+  return [
+    chat?.mcpServers,
+    chat?.jiraPodBinding?.podId,
+    chat?.jiraBindingGeneration,
+    chat?.githubPodBinding?.podId,
+    chat?.githubBindingGeneration,
+  ];
 }
 
 function contextAuthorityKey(session: ContextSession): string {

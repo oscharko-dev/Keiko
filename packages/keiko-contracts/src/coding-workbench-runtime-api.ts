@@ -957,6 +957,8 @@ export interface CodingWorkbenchRuntimeStartRequest {
    * the run exactly as before. An id, never a name, URL or credential.
    */
   readonly jiraPodId?: string | undefined;
+  /** Human selection of a repository-scoped GitHub Pod for this native run. */
+  readonly githubPodId?: string | undefined;
   /**
    * Additional human-selected connector grants for this start. Currently only
    * issue-tracker.admin is accepted, and only with jiraPodId. Absent or [] adds nothing;
@@ -1695,6 +1697,8 @@ export function parseCodingWorkbenchRuntimeStartRequest(
   validateProjectMemoryRequest(value.projectMemory, errors);
   validateStartAgent(value.agent, errors);
   validateJiraPodId(value.jiraPodId, errors);
+  if (value.githubPodId !== undefined && !isChatJiraPodId(value.githubPodId))
+    errors.push("githubPodId is invalid");
   validateStartConnectorScopes(value.connectorScopes, value.jiraPodId, errors);
   validateMcpServerSelection(value.mcpServers, errors);
   validateStartPromptInputs(value, errors);
@@ -1728,6 +1732,7 @@ const START_REQUEST_KEYS: readonly string[] = [
   "mentions",
   "fork",
   "jiraPodId",
+  "githubPodId",
   "connectorScopes",
   "mcpServers",
 ];

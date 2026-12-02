@@ -27,7 +27,7 @@ async function repositoryFor(api, selected, actor) {
   return repository;
 }
 
-export async function inspectLabAccess(session, { fetchImpl, signal } = {}) {
+async function inspectLabAccess(session, { fetchImpl, signal } = {}) {
   const authorApi = labApi(session.authorToken, { fetchImpl, signal });
   const reviewerApi = labApi(session.reviewerToken, { fetchImpl, signal });
   const author = await githubActor(authorApi, "author");

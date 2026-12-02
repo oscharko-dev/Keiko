@@ -28,7 +28,7 @@ function check(condition, reason) {
   if (!condition) throw new SettingsProofError(reason);
 }
 
-async function selectPort() {
+export async function selectPort() {
   const listener = createServer();
   await new Promise((ready, fail) => listener.once("error", fail).listen(0, "127.0.0.1", ready));
   const port = listener.address()?.port;
@@ -37,7 +37,7 @@ async function selectPort() {
   return port;
 }
 
-async function startProduct(directory, port, secret) {
+export async function startProduct(directory, port, secret) {
   const activityLog = createFileServerLogSink(directory, { level: "debug" });
   const deps = buildUiHandlerDeps({
     configPath: join(directory, "keiko.config.json"),
@@ -75,7 +75,7 @@ async function startProduct(directory, port, secret) {
   };
 }
 
-async function openSettings(page) {
+export async function openSettings(page) {
   const settings = page.getByRole("region", { name: /^(?:Settings|Einstellungen)/u });
   if (!(await settings.isVisible())) {
     await page.getByRole("button", { name: /^(?:Settings|Einstellungen)$/u }).click();
@@ -86,7 +86,7 @@ async function openSettings(page) {
   return github;
 }
 
-async function saveFromSettings(page, github, token) {
+export async function saveFromSettings(page, github, token) {
   const password = github.getByLabel(/^(?:API token|API-Token)$/u);
   const url = github.getByLabel(/^(?:Base URL|Basis-URL)$/u);
   const save = github.getByRole("button", { name: /^(?:Verify and save|Prüfen und speichern)$/u });
@@ -139,7 +139,7 @@ function checkPrivateState(directory, token) {
   check(!readFileSync(vault, "utf8").includes(token), "vault-unencrypted");
 }
 
-function writeAppConfiguration(directory, origin) {
+export function writeAppConfiguration(directory, origin) {
   const modelId = "settings-fixture";
   writeFileSync(
     join(directory, "keiko.config.json"),
@@ -186,19 +186,21 @@ async function main([statePath, tokenPath]) {
   }
 }
 
-await main(process.argv.slice(2)).catch((error) => {
-  // Browser or filesystem errors may include a URL, a local path, or a request argument.
-  const sourceLine =
-    error instanceof Error
-      ? Number(error.stack?.match(/settings-browser\.mjs:(\d+)/u)?.[1] ?? 0)
-      : 0;
-  console.log(
-    JSON.stringify({
-      operation: "github-settings-browser",
-      passed: false,
-      sourceLine,
-      ...(error instanceof SettingsProofError ? { reason: error.message } : {}),
-    }),
-  );
-  process.exitCode = 1;
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await main(process.argv.slice(2)).catch((error) => {
+    // Browser or filesystem errors may include a URL, a local path, or a request argument.
+    const sourceLine =
+      error instanceof Error
+        ? Number(error.stack?.match(/settings-browser\.mjs:(\d+)/u)?.[1] ?? 0)
+        : 0;
+    console.log(
+      JSON.stringify({
+        operation: "github-settings-browser",
+        passed: false,
+        sourceLine,
+        ...(error instanceof SettingsProofError ? { reason: error.message } : {}),
+      }),
+    );
+    process.exitCode = 1;
+  });
+}

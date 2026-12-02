@@ -1016,3 +1016,10 @@ the zoom buttons and the reset always stays. The three
 producer records were refreshed with
 `KEIKO_WRITE_TRACKED_EVIDENCE=1 npm run test:e2e:update-ui-1696` (9 passed); the PNG captures were
 kept as committed, and `npm run check:update-ui-evidence` passes.
+
+## GitHub Pod and pull request Chat — 2026-12-02
+
+GitHub Chat binding changed the shared client API, and the Pod and result cards changed both
+optional locale catalogs. All nine updater Chromium cases passed on macOS arm64 with Node 26.13.1,
+including real BFF outage recovery. The three producer records were refreshed and pass
+`npm run check:update-ui-evidence`. The committed updater screenshots retain their existing renderer.

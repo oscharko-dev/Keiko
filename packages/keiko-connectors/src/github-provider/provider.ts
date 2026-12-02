@@ -33,6 +33,9 @@ export interface GitHubReadBinding {
 export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationContext> {
   readonly binding: (context: Context) => GitHubReadBinding | undefined;
   readonly maxTextBytes: (context: Context) => number;
+  readonly selectArguments?: (requested: CatalogJsonObject, context: Context) => CatalogJsonObject;
+  /** A composing Chat may project an add button only for a link the person supplied. */
+  readonly scopeAdd?: (repository: unknown, context: Context) => CatalogJsonObject | undefined;
   readonly request: (
     binding: GitHubReadBinding,
     request: GitHubOperationRequest,
@@ -145,26 +148,46 @@ function succeeded(
   };
 }
 
+function operationResult(
+  operation: GitHubReadOperation,
+  response: GitHubHttpReadResult,
+  options: Parameters<typeof projectGitHubOperation>[2],
+): ManagedMcpToolResult {
+  const failure = observedRemoteFailure(operation.tool, response);
+  if (failure !== undefined) return failure;
+  return response.kind === "response"
+    ? succeeded(operation, response, options)
+    : refusal("github-response-unavailable");
+}
+
+function outsideScope<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  requested: unknown,
+  context: Context,
+): ManagedMcpToolResult {
+  const scopeAdd = options.scopeAdd?.(requested, context);
+  return refusal("repository-outside-scope", scopeAdd === undefined ? {} : { scopeAdd });
+}
+
 async function execute<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
   operation: GitHubReadOperation,
   input: CatalogJsonObject,
   context: Context,
 ): Promise<ManagedMcpToolResult> {
-  const args = argumentsFor(input, operation);
-  if (args === undefined) return refusal("invalid-arguments");
+  const verified = argumentsFor(input, operation);
+  if (verified === undefined) return refusal("invalid-arguments");
+  const args = options.selectArguments?.(verified, context) ?? verified;
   const binding = options.binding(context);
   if (binding === undefined) return refusal("connector-scope-missing");
   const repository = resolveGitHubRepository(binding.scope, args.repository);
-  if (repository === undefined) return refusal("repository-outside-scope");
+  if (repository === undefined) return outsideScope(options, args.repository, context);
   const request = githubOperationRequest(operation, repository, args);
   if (request === undefined) return refusal("invalid-arguments");
   context.signal.throwIfAborted();
+  if (!context.beforeEffect()) return refusal("connector-scope-missing");
   const response = await options.request(binding, request, context);
-  const failure = observedRemoteFailure(operation.tool, response);
-  if (failure !== undefined) return failure;
-  if (response.kind !== "response") return refusal("github-response-unavailable");
-  return succeeded(operation, response, {
+  return operationResult(operation, response, {
     repository,
     accountId: binding.accountId,
     baseURL: binding.endpoints.webUrl,
@@ -190,7 +213,7 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
             typeof result.data.hiddenContentCount === "number" ? result.data.hiddenContentCount : 0,
             result.data.truncated === true,
           );
-          return result;
+          return { ...result, data: { ...result.data, operation: operation.tool } };
         },
       }),
     ),

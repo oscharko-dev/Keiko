@@ -64,7 +64,33 @@ function projected(
   budget.trimmed ||= fact.trimmed;
   return {
     [name]: fact.text,
-    ...(name === "path" ? {} : { authorAssociation: fact.authorAssociation }),
+    authorAssociation: fact.authorAssociation,
+  };
+}
+
+function pathFact(value: unknown, budget: ProjectionBudget): CatalogJsonObject {
+  if (typeof value !== "string") return {};
+  const fact = projectGitHubAuthoredText(value, undefined, 512);
+  budget.hidden += fact.hiddenContentCount;
+  budget.trimmed ||= fact.trimmed;
+  return { path: fact.text };
+}
+
+function patchFact(
+  value: unknown,
+  authorAssociation: unknown,
+  budget: ProjectionBudget,
+): CatalogJsonObject {
+  if (typeof value !== "string") return { patchState: "omitted" };
+  const maxBytes = Math.min(budget.remaining, 8192);
+  const fact = projectGitHubAuthoredText(value, authorAssociation, maxBytes);
+  budget.remaining -= Buffer.byteLength(fact.text);
+  budget.hidden += fact.hiddenContentCount;
+  budget.trimmed ||= fact.trimmed;
+  return {
+    ...(fact.text.length === 0 ? {} : { patch: fact.text }),
+    authorAssociation: fact.authorAssociation,
+    patchState: fact.trimmed ? "trimmed" : "provided",
   };
 }
 
@@ -106,9 +132,8 @@ function fileItem(input: UpstreamObject, context: ProjectionContext): CatalogJso
   const { budget } = context;
   const path = input.filename ?? input.path ?? input.name;
   return {
-    ...projected("path", path, undefined, budget, 512),
-    ...projected("patch", input.patch, input.author_association, budget),
-    patchState: typeof input.patch === "string" ? "provided" : "omitted",
+    ...pathFact(path, budget),
+    ...patchFact(input.patch, input.author_association, budget),
     ...field("status", identity(input.status)),
     ...field("additions", integer(input.additions)),
     ...field("deletions", integer(input.deletions)),
@@ -124,7 +149,7 @@ function displayItem(input: UpstreamObject, context: ProjectionContext): Catalog
     ...projected("title", input.title, input.author_association, context.budget, 512),
     ...projected("name", input.name, input.author_association, context.budget, 512),
     ...projected("text", body, input.author_association ?? input.authorAssociation, context.budget),
-    ...projected("path", input.path, undefined, context.budget, 512),
+    ...pathFact(input.path, context.budget),
     ...field("id", identity(input.id)),
     ...field("commit", identity(input.sha)),
     ...field("state", identity(input.state)),
@@ -152,7 +177,7 @@ function contentsText(input: UpstreamObject): string | undefined {
 function contentItem(input: UpstreamObject, context: ProjectionContext): CatalogJsonObject {
   const text = contentsText(input);
   return {
-    ...projected("path", input.path, undefined, context.budget, 512),
+    ...pathFact(input.path, context.budget),
     ...projected("text", text, undefined, context.budget),
     ...field("type", identity(input.type)),
     ...field("commit", identity(context.arguments.commit)),
@@ -182,7 +207,7 @@ function threadItems(
   if (totalCount !== undefined && totalCount > comments.length) context.budget.trimmed = true;
   const id = identity(input.id);
   const row: CatalogJsonObject = {
-    ...projected("path", input.path, undefined, context.budget, 512),
+    ...pathFact(input.path, context.budget),
     ...field("id", id),
     ...field("line", integer(input.line)),
     ...field("resolved", typeof input.isResolved === "boolean" ? input.isResolved : undefined),

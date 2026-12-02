@@ -219,6 +219,7 @@ function contextFromActive(
     effectiveMode,
     request.jiraPodId !== undefined || request.jiraPod !== undefined,
     request.connectorScopes,
+    request.githubPodId !== undefined || request.githubPod !== undefined,
   );
   return {
     runId: request.runId,

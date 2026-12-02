@@ -1,5 +1,7 @@
 "use client";
 import { useState, type ReactNode } from "react";
+import { GitHubResultCard } from "./GitHubResultCard";
+import { gitHubResultTitle, gitHubResultView, isGitHubToolExchange } from "./github-result-view";
 import { JiraHumanInput } from "./JiraHumanInput";
 import { JiraWriteApproval } from "./JiraWriteApproval";
 import type {
@@ -655,6 +657,7 @@ function toolCardHasContent(
   exchange: ChatToolExchange,
   turnState: ChatTurnState | undefined,
 ): boolean {
+  if (isGitHubToolExchange(exchange)) return gitHubResultTitle(exchange) !== undefined;
   if (batchProgressOf(exchange) !== undefined) return true;
   if (requirementsReadGroups([exchange]).cards.has(exchange.call.id)) return true;
   if (!PROGRESS_ONLY_STATES.has(jiraToolState(exchange, turnState))) return true;
@@ -694,6 +697,7 @@ export function JiraChatTools({
   turnState,
   chatId,
   messageId,
+  currentGitHubPodId,
   showPending = false,
   waitingForDecision = false,
 }: {
@@ -701,6 +705,7 @@ export function JiraChatTools({
   readonly turnState?: ChatTurnState | undefined;
   readonly chatId?: string | undefined;
   readonly messageId?: string | undefined;
+  readonly currentGitHubPodId?: string | undefined;
   readonly showPending?: boolean | undefined;
   readonly waitingForDecision?: boolean | undefined;
 }): ReactNode {
@@ -723,6 +728,7 @@ export function JiraChatTools({
                 reads={reads}
                 turnState={turnState}
                 chatId={chatId}
+                currentGitHubPodId={currentGitHubPodId}
               />
             ))}
           </div>
@@ -737,13 +743,18 @@ function ToolExchangeCards({
   reads,
   turnState,
   chatId,
+  currentGitHubPodId,
 }: {
   readonly exchange: ChatToolExchange;
   readonly reads: RequirementsReadGroups;
   readonly turnState: ChatTurnState | undefined;
   readonly chatId: string | undefined;
+  readonly currentGitHubPodId: string | undefined;
 }): ReactNode {
   const t = useTranslate();
+  const github = gitHubResultView(exchange);
+  if (github !== undefined)
+    return <GitHubResultCard view={github} currentGitHubPodId={currentGitHubPodId} />;
   const read = reads.cards.get(exchange.call.id);
   // A single page keeps its readable Knowledge card; several pages read as one counted card.
   const singleReadable = read?.pageCount === 1 && knowledgeToolOutcomeView(exchange) !== undefined;

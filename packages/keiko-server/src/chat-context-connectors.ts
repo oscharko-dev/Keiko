@@ -12,7 +12,7 @@ import type { ExternalMcpTool } from "@oscharko-dev/keiko-contracts/runtime/mana
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { countGatewayPromptTokens } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import { canonicalise } from "@oscharko-dev/keiko-security";
-import { findOwnedJiraPod } from "./atlassian/jiraPodAccess.js";
+import { findOwnedJiraPod, jiraChatActorDigest } from "./atlassian/jiraPodAccess.js";
 import { correlationIdOrUnknown } from "./correlation.js";
 import type { UiHandlerDeps } from "./deps.js";
 import {
@@ -24,6 +24,8 @@ import { mcpChatServerDeclarations, MCP_CHAT_PROFILE } from "./mcp/mcpChatCatalo
 import { mcpChatCatalogRoutes } from "./mcp/mcpChatCatalogConsumer.js";
 import { selectedMcpServers } from "./mcp/mcpChatSelection.js";
 import { managedCatalogToolDefinitions } from "./tool-catalog/managedProviderCatalog.js";
+import { mixedJiraDefinitions } from "./github/mixedJiraCatalog.js";
+import { chatModelSupportsTools } from "./chat-tool-turn.js";
 
 export interface ChatConnectorTools {
   /** Tokens of every known connector's definitions together, as one request carries them. */
@@ -33,8 +35,10 @@ export interface ChatConnectorTools {
 }
 
 interface ConnectorChat {
+  readonly selectedModel?: string | undefined;
   readonly mcpServers?: Chat["mcpServers"] | undefined;
   readonly jiraPodBinding?: Chat["jiraPodBinding"] | undefined;
+  readonly githubPodBinding?: Chat["githubPodBinding"] | undefined;
   readonly localKnowledgeScope?: Chat["localKnowledgeScope"] | undefined;
   readonly localKnowledgeScopes?: Chat["localKnowledgeScopes"] | undefined;
 }
@@ -42,6 +46,9 @@ type ConnectorDepsKey =
   | "mcpSettings"
   | "mcpConnections"
   | "jiraChatCatalog"
+  | "githubChatCatalog"
+  | "githubPods"
+  | "gatewayConfig"
   | "knowledgeChatCatalog"
   | "atlassianConnectorCredentials"
   | "serverPrincipal"
@@ -132,15 +139,17 @@ function jiraReading(
   deps: ConnectorDeps,
   chat: ConnectorChat,
   correlationId: string,
+  hasGitHubTools: boolean,
 ): Reading | undefined {
   const binding = chat.jiraPodBinding;
   if (binding === undefined || deps.jiraChatCatalog === undefined) return undefined;
   try {
     const pod = findOwnedJiraPod(deps, binding.podId);
     if (pod === undefined) return { connector: { kind: "jira" }, definitions: [] };
-    const definitions = deps.jiraChatCatalog.toolDefinitions({
+    const available = deps.jiraChatCatalog.toolDefinitions({
       knowledgeScoped: chatKnowledgeScopes(chat).length > 0,
     });
+    const definitions = hasGitHubTools ? mixedJiraDefinitions(available) : available;
     return {
       connector: { kind: "jira", name: pod.displayName, toolCount: definitions.length },
       definitions,
@@ -148,6 +157,33 @@ function jiraReading(
   } catch (error) {
     reportUnavailable(deps, correlationId, error);
     return { connector: { kind: "jira" }, definitions: [] };
+  }
+}
+
+function githubReading(
+  deps: ConnectorDeps,
+  chat: ConnectorChat,
+  correlationId: string,
+): Reading | undefined {
+  const binding = chat.githubPodBinding;
+  if (binding === undefined || deps.githubChatCatalog === undefined) return undefined;
+  const noTools: Reading = { connector: { kind: "github" }, definitions: [] };
+  try {
+    const actor = jiraChatActorDigest(deps);
+    if (actor === undefined) return noTools;
+    const pod = deps.githubPods?.get(actor, binding.podId);
+    if (pod?.connectionCurrent !== true) return noTools;
+    const definitions =
+      chat.selectedModel !== undefined && !chatModelSupportsTools(deps, chat.selectedModel)
+        ? []
+        : deps.githubChatCatalog.toolDefinitions();
+    return {
+      connector: { kind: "github", name: pod.displayName, toolCount: definitions.length },
+      definitions,
+    };
+  } catch (error) {
+    reportUnavailable(deps, correlationId, error);
+    return noTools;
   }
 }
 
@@ -193,10 +229,14 @@ export function chatConnectorTools(
 ): ChatConnectorTools {
   if (chat === undefined) return { tokens: 0, connectors: [] };
   const correlation = correlationIdOrUnknown(correlationId);
-  const primary = jiraReading(deps, chat, correlation) ?? knowledgeReading(deps, chat, correlation);
+  const github = githubReading(deps, chat, correlation);
+  const primary =
+    jiraReading(deps, chat, correlation, (github?.definitions.length ?? 0) > 0) ??
+    knowledgeReading(deps, chat, correlation);
   const readings = [
     ...mcpReadings(deps, chat, correlation),
     ...(primary === undefined ? [] : [primary]),
+    ...(github === undefined ? [] : [github]),
   ];
   return {
     tokens: definitionTokens(

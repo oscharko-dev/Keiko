@@ -114,6 +114,13 @@ export class CodingRuntimeJiraPodRefusedError extends Error {
   }
 }
 
+export class CodingRuntimeGitHubPodRefusedError extends Error {
+  public constructor(readonly reason: "unavailable" | "unsupported-runtime") {
+    super(`github-pod:${reason}`);
+    this.name = "CodingRuntimeGitHubPodRefusedError";
+  }
+}
+
 /**
  * The closed diagnostic reason of a launch rejection: the structured code, suffixed with its closed
  * sub-reason when the rejection carries one, or the model-selection reason. Never free text.
@@ -126,6 +133,7 @@ export function launchRejectionDiagnosticReason(error: unknown): string | undefi
   if (error instanceof CodingRuntimeAgentUnsupportedError) return "agent-unsupported";
   if (error instanceof CodingRuntimeInputsUnsupportedError) return "inputs-unsupported";
   if (error instanceof CodingRuntimeJiraPodRefusedError) return `jira-pod:${error.reason}`;
+  if (error instanceof CodingRuntimeGitHubPodRefusedError) return `github-pod:${error.reason}`;
   return undefined;
 }
 
@@ -177,6 +185,7 @@ export function classifyLaunchRejection(error: unknown): CodingWorkbenchRuntimeS
   if (error instanceof CodingRuntimeAgentUnsupportedError) return "invalid-intent";
   if (error instanceof CodingRuntimeInputsUnsupportedError) return "invalid-intent";
   if (error instanceof CodingRuntimeJiraPodRefusedError) return "invalid-intent";
+  if (error instanceof CodingRuntimeGitHubPodRefusedError) return "invalid-intent";
   if (!(error instanceof CodingRuntimeLaunchRejectedError)) return "authority-resolution-failed";
   return LAUNCH_FAILURE_CODES.get(error.failureCode) ?? "authority-resolution-failed";
 }

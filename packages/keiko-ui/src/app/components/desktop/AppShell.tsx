@@ -1,5 +1,6 @@
 "use client";
 
+import { isLiveConnectorKind, type LiveConnectorKind } from "@/app/local-knowledge/connector-drag";
 import { decideGitReopen, startingProjectRoot } from "./windows/startingProjectRoot";
 import { useRememberedGitRoot } from "./windows/useRememberedGitRoot";
 import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -135,6 +136,20 @@ import styles from "./AppShell.module.css";
 
 const APP_BOOT_RECOVERY_RELOAD_KEY = "keiko.app-boot-recovery-reload-count";
 const EMPTY_SHELL_SHORTCUT_STATE: ShellShortcutState = { labels: new Map(), bindings: [] };
+
+function livePodPatch(
+  kind: LiveConnectorKind,
+  podId: string | null,
+): {
+  readonly jiraPodId?: string | null;
+  readonly githubPodId?: string | null;
+} {
+  return kind === "jira-live" ? { jiraPodId: podId } : { githubPodId: podId };
+}
+
+function boundLivePodId(chat: Chat, kind: LiveConnectorKind): string | undefined {
+  return kind === "jira-live" ? chat.jiraPodBinding?.podId : chat.githubPodBinding?.podId;
+}
 
 function validProjectPath(value: Cfg[string]): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -2533,15 +2548,20 @@ function AppShellInner(): ReactNode {
   const replaceJiraChat = session.replaceChat;
   // A lasso from a Jira Pod binds it to the Chat at once (owner decision 2026-11-02): the person's
   // gesture is the selection, the server re-checks pod ownership and readiness on the PATCH.
-  const bindJiraChat = useCallback(
-    async (chat: Chat, podId: string, target: ChatBindingTarget | undefined): Promise<boolean> => {
-      if (chat.jiraPodBinding?.podId === podId) return true;
-      const updated = await updateGroundingScopes(chat, { jiraPodId: podId }, replaceJiraChat);
+  const bindLivePodChat = useCallback(
+    async (
+      chat: Chat,
+      kind: LiveConnectorKind,
+      podId: string,
+      target: ChatBindingTarget | undefined,
+    ): Promise<boolean> => {
+      if (boundLivePodId(chat, kind) === podId) return true;
+      const updated = await updateGroundingScopes(chat, livePodPatch(kind, podId), replaceJiraChat);
       rememberGroundingChat(updated);
       if (target !== undefined && !target.isCurrent()) return false;
       replaceJiraChat(updated);
       setSourceConnectionNotice(null);
-      return updated.jiraPodBinding?.podId === podId;
+      return boundLivePodId(updated, kind) === podId;
     },
     [rememberGroundingChat, replaceJiraChat],
   );
@@ -2551,10 +2571,10 @@ function AppShellInner(): ReactNode {
       scope: ChatConnectorSelection,
       target?: ChatBindingTarget,
     ): Promise<boolean> => {
-      if (scope.kind === "jira-live") {
+      if ("podId" in scope) {
         const chat = await resolveChatForWindow(chatWindowId, target);
         if (chat === undefined || (target !== undefined && !target.isCurrent())) return false;
-        return bindJiraChat(chat, scope.podId, target).catch((error: unknown) =>
+        return bindLivePodChat(chat, scope.kind, scope.podId, target).catch((error: unknown) =>
           rejectForConnectionFailure(
             t(groundingMutationFailureKey(error, "chat.grounding.connectKnowledgeFailed")),
           ),
@@ -2578,7 +2598,7 @@ function AppShellInner(): ReactNode {
       }
     },
     [
-      bindJiraChat,
+      bindLivePodChat,
       groundingMutationKey,
       handleConnectorBindNow,
       rejectForConnectionFailure,
@@ -2586,21 +2606,22 @@ function AppShellInner(): ReactNode {
       t,
     ],
   );
-  const unbindJiraChat = useCallback(
+  const unbindLivePodChat = useCallback(
     async (
       chat: Chat,
+      kind: LiveConnectorKind,
       podId: string,
       attempt: ChatMutationAttempt,
       target: ChatUnbindTarget | undefined,
     ): Promise<boolean> => {
-      if (chat.jiraPodBinding?.podId !== podId) return true;
+      if (boundLivePodId(chat, kind) !== podId) return true;
       if (!attempt.isCurrent() || !chatLookupTargetIsCurrent(target)) return false;
-      const updated = await updateGroundingScopes(chat, { jiraPodId: null }, replaceJiraChat);
+      const updated = await updateGroundingScopes(chat, livePodPatch(kind, null), replaceJiraChat);
       rememberGroundingChat(updated);
       if (!attempt.isCurrent() || !chatLookupTargetIsCurrent(target)) return false;
       replaceJiraChat(updated);
       setSourceConnectionNotice(null);
-      return updated.jiraPodBinding === undefined;
+      return boundLivePodId(updated, kind) === undefined;
     },
     [rememberGroundingChat, replaceJiraChat],
   );
@@ -2655,8 +2676,8 @@ function AppShellInner(): ReactNode {
               if (chat === undefined) {
                 return rejectForConnectionFailure(t("scope.disconnect.error"));
               }
-              if (scope.kind === "jira-live")
-                return unbindJiraChat(chat, scope.podId, attempt, target);
+              if ("podId" in scope)
+                return unbindLivePodChat(chat, scope.kind, scope.podId, attempt, target);
               const key =
                 scope.kind === "capsule"
                   ? `capsule:${scope.capsuleId}`
@@ -2682,7 +2703,7 @@ function AppShellInner(): ReactNode {
     },
     [
       groundingMutationKey,
-      unbindJiraChat,
+      unbindLivePodChat,
       removeChatScopes,
       rejectForConnectionFailure,
       resolveChatForWindow,
@@ -2851,10 +2872,14 @@ function AppShellInner(): ReactNode {
     const chats = new Map(session.chats.map((chat) => [chat.id, chat]));
     if (session.activeChat !== undefined) chats.set(session.activeChat.id, session.activeChat);
     for (const edge of wsConnectionsForBindingRef.current) {
-      if (edge.boundConnectorKind !== "jira-live" || edge.boundChatWindowId === undefined) continue;
+      if (!isLiveConnectorKind(edge.boundConnectorKind) || edge.boundChatWindowId === undefined)
+        continue;
       const chatId = mountedChatConversationId(wsWinsForBindingRef.current, edge.boundChatWindowId);
       const chat = chatId === undefined ? undefined : chats.get(chatId);
-      if (chat !== undefined && chat.jiraPodBinding?.podId !== edge.boundConnectorId)
+      if (
+        chat !== undefined &&
+        boundLivePodId(chat, edge.boundConnectorKind) !== edge.boundConnectorId
+      )
         ws.api.removeConn(edge.id, { unbind: false });
     }
   }, [workspaceLinkRevision, session.chats, session.activeChat, ws.api]);

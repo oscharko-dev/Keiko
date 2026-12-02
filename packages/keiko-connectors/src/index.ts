@@ -23,6 +23,7 @@ export {
 } from "./github-connection-url.js";
 export {
   GITHUB_REST_API_VERSION,
+  githubResponseFailure,
   verifyGitHubConnection,
   type GitHubConnectionFailure,
   type GitHubConnectionProbe,

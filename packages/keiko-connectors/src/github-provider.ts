@@ -18,3 +18,5 @@ export {
   type GitHubRepository,
   type GitHubRepositoryScope,
 } from "./github-provider/repositoryScope.js";
+
+export { createGitHubChatProvider, githubChatDeclarations } from "./github-provider/chatCatalog.js";

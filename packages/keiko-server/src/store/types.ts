@@ -388,6 +388,7 @@ export interface UpdateChatOptions {
     readonly podId: string;
     readonly authenticationGeneration: number;
   };
+  readonly verifiedGitHubPodId?: string;
   readonly maxConnectedSources?: number;
   readonly maxLocalKnowledgeSources?: number;
 }

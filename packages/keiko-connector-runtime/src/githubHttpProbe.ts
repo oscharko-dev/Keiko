@@ -3,7 +3,6 @@ import {
   githubConnectionEndpoints,
   isSafeConnectorToken,
   verifyGitHubConnection,
-  type GitHubConnectionFailure,
   type GitHubConnectionProbe,
   type GitHubProbeResult,
   type GitHubTargetAdmission,
@@ -14,6 +13,11 @@ import {
   type GitHubHttpReadResult,
   type GitHubOperationRequest,
 } from "@oscharko-dev/keiko-connectors/github-provider";
+import {
+  ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   GatewayResponseBodyValidationError,
   gatewayFetch,
@@ -44,6 +48,33 @@ const RESPONSE_HEADERS = [
   "x-ratelimit-remaining",
   "x-ratelimit-reset",
 ] as const;
+
+const GITHUB_TRANSPORT_FAILURE = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "github.transport.failed",
+  category: "http",
+  owner: "keiko-connector-runtime",
+  emitter: "githubHttpProbe.recordGitHubTransportFailure",
+  fields: {
+    phase: { type: "string", dataClass: "closed-enum", required: true, values: ["read", "verify"] },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["invalid-or-expired-token", "target-refused", "tls-untrusted", "unreachable"],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "failure",
+  analyzerProjection: "failure-cluster",
+  failureClasses: ["github-transport"],
+  proofIds: ["github.transport.failed.body-free"],
+  releaseImpact: "minor",
+});
+
+type TransportPhase = (typeof GITHUB_TRANSPORT_FAILURE.fields.phase.values)[number];
+type TransportFailure = (typeof GITHUB_TRANSPORT_FAILURE.fields.reason.values)[number];
 
 export interface GitHubGatewayHttpOptions {
   readonly resolveToken: () => string | undefined;
@@ -309,24 +340,36 @@ export async function requestGatewayGitHubRead(
     const { response, token } = await dispatch(options, target, request, signal);
     return await readOperationResponse(response, token, request);
   } catch (error) {
-    const failure = gatewayFailure(error);
-    if (failure.reason === "invalid-or-expired-token")
+    const reason = gatewayFailureReason(error);
+    recordGitHubTransportFailure(options, "read", reason);
+    if (reason === "invalid-or-expired-token")
       return { kind: "response", status: 401, headers: new Headers(), body: undefined };
-    if (failure.reason === "target-refused" || failure.reason === "tls-untrusted")
-      return { kind: "transport-failure", reason: failure.reason };
-    return { kind: "transport-failure", reason: "unreachable" };
+    return { kind: "transport-failure", reason };
   }
 }
 
-function gatewayFailure(error: unknown): GitHubConnectionFailure {
-  if (error instanceof InvalidGitHubToken)
-    return { status: "failed", reason: "invalid-or-expired-token" };
+function gatewayFailureReason(error: unknown): TransportFailure {
+  if (error instanceof InvalidGitHubToken) return "invalid-or-expired-token";
   if (error instanceof OutboundHttpEgressError && error.code === "PROXY_BLOCKED_BY_POLICY")
-    return { status: "failed", reason: "target-refused" };
-  return {
-    status: "failed",
-    reason: isConnectorTlsFailure(error) ? "tls-untrusted" : "unreachable",
-  };
+    return "target-refused";
+  return isConnectorTlsFailure(error) ? "tls-untrusted" : "unreachable";
+}
+
+function recordGitHubTransportFailure(
+  options: GitHubGatewayHttpOptions,
+  phase: TransportPhase,
+  reason: TransportFailure,
+): void {
+  options.gatewayLog().write(
+    activityLogEvent(
+      GITHUB_TRANSPORT_FAILURE,
+      {
+        level: "warn",
+        correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
+      },
+      { phase, reason },
+    ),
+  );
 }
 
 /** Verify one operator-provided connection. Its address class remains fixed across both probes. */
@@ -355,6 +398,8 @@ export async function verifyGatewayGitHubConnection(
     );
     return verification.status === "verified" ? { ...verification, target } : verification;
   } catch (error) {
-    return gatewayFailure(error);
+    const reason = gatewayFailureReason(error);
+    recordGitHubTransportFailure(options, "verify", reason);
+    return { status: "failed", reason };
   }
 }

@@ -9,14 +9,14 @@ const SHA = { type: "string", pattern: "^[0-9a-fA-F]{40}$" } as const;
 const PAGE = { type: "integer", minimum: 1, maximum: 100 } as const;
 const NUMBER = { type: "integer", minimum: 1, maximum: 2_147_483_647 } as const;
 const PATH = { type: "string", maxLength: 512 } as const;
-const REPOSITORY = {
+export const GITHUB_READ_REPOSITORY = {
   type: "string",
   minLength: 3,
   maxLength: 164,
   pattern: "^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$",
 } as const;
 
-const INPUT_FIELDS = {
+export const GITHUB_READ_INPUT_FIELDS = {
   number: NUMBER,
   page: PAGE,
   state: { type: "string", enum: ["open", "closed", "all"] },
@@ -27,7 +27,7 @@ const INPUT_FIELDS = {
   checkName: { type: "string", minLength: 1, maxLength: 128 },
   cursor: { type: "string", pattern: "^[A-Za-z0-9_+/=-]{1,512}$" },
 } as const satisfies Readonly<Record<string, CatalogJsonObject>>;
-type InputField = keyof typeof INPUT_FIELDS;
+type InputField = keyof typeof GITHUB_READ_INPUT_FIELDS;
 
 type Permission = "pull_requests:read" | "contents:read" | "checks:read" | "statuses:read";
 type ReadDefinition = readonly [
@@ -215,15 +215,26 @@ const ITEM = {
   required: [],
   additionalProperties: false,
 };
-const RESULT = {
+export const GITHUB_READ_RESULT = {
   type: "object",
   properties: {
     outcome: { type: "string", enum: ["succeeded", "refused"] },
+    operation: { type: "string", enum: Object.keys(READS) },
+    scopeAdd: {
+      type: "object",
+      properties: {
+        podId: { type: "string", maxLength: 36 },
+        expectedRevision: { type: "integer", minimum: 1 },
+        repository: GITHUB_READ_REPOSITORY,
+      },
+      required: ["podId", "expectedRevision", "repository"],
+      additionalProperties: false,
+    },
     reason: { type: "string" },
     repository: { type: "string", maxLength: 164 },
     items: { type: "array", maxItems: 60, items: ITEM },
     nextPage: PAGE,
-    nextCursor: INPUT_FIELDS.cursor,
+    nextCursor: GITHUB_READ_INPUT_FIELDS.cursor,
     truncated: { type: "boolean" },
     nativeRefused: { type: "boolean" },
     hiddenContentCount: { type: "integer", minimum: 0 },
@@ -238,8 +249,9 @@ function inputSchema(
   required: readonly InputField[],
   optional: readonly InputField[],
 ): CatalogJsonObject {
-  const properties: Record<string, CatalogJsonObject> = { repository: REPOSITORY };
-  for (const field of [...required, ...optional]) properties[field] = INPUT_FIELDS[field];
+  const properties: Record<string, CatalogJsonObject> = { repository: GITHUB_READ_REPOSITORY };
+  for (const field of [...required, ...optional])
+    properties[field] = GITHUB_READ_INPUT_FIELDS[field];
   return { type: "object", properties, required, additionalProperties: false };
 }
 
@@ -254,9 +266,9 @@ function operation(tool: GitHubReadTool, definition: ReadDefinition): GitHubRead
     toolRef: createToolRef(`keiko.${tool.replaceAll("-", ".")}`, 1),
     description: title,
     inputSchema: inputSchema(required, optional),
-    resultSchema: RESULT,
-    effects: ["workspace-read"],
-    actionMapping: [{ action: tool, effects: ["workspace-read"] }],
+    resultSchema: GITHUB_READ_RESULT,
+    effects: ["connector-access"],
+    actionMapping: [{ action: tool, effects: ["connector-access"] }],
     policyReferences: ["adr-0128"],
     handlerRequirement: { id: "github-read", contractVersion: 1 },
     bounds: {
@@ -265,7 +277,7 @@ function operation(tool: GitHubReadTool, definition: ReadDefinition): GitHubRead
       maxResultCount: 60,
       maxDurationMs: 30000,
     },
-    idempotency: "read-only",
+    idempotency: "server-key-required",
     cancellation: "before-effect",
   });
   const contractDigest = sha256Hex(

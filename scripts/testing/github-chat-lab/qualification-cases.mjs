@@ -15,7 +15,7 @@ function exact(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-export function itemsMatch(projected, expected, actualFields, expectedFields = actualFields) {
+function itemsMatch(projected, expected, actualFields, expectedFields = actualFields) {
   requireLab(Array.isArray(expected), "qualification-native-rows-missing");
   const actual = projected.items.map((row) => actualFields.map((name) => row[name]));
   const native = expected.map((row) => expectedFields.map((name) => row[name]));

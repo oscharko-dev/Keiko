@@ -301,9 +301,10 @@ function GitHubConnectionActions({
 export function GitHubConnectionsSettings(): ReactNode {
   const t = useSettingsTranslate();
   const controller = useConnectionSettings(t);
+  const title = t("settings.github.title");
   return (
-    <section className={`${styles.scope} ${styles.cmpEmbedded} acx-panel`} aria-label="GitHub">
-      <h2>GitHub</h2>
+    <section className={`${styles.scope} ${styles.cmpEmbedded} acx-panel`} aria-label={title}>
+      <h2>{title}</h2>
       {controller.notice?.type === "error" ? (
         <p role="alert">{controller.notice.message}</p>
       ) : (

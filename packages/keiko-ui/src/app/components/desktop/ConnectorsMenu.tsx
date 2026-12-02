@@ -15,12 +15,21 @@ interface ConnectorsMenuMode {
   readonly onChange: (mode: CodingWorkbenchMode) => void;
 }
 
+export interface GitHubPodSelectionMenu {
+  readonly pods: readonly PodChoice[];
+  readonly boundPodId: string | undefined;
+  readonly loading: boolean;
+  readonly failed: boolean;
+  readonly onChange: (podId: string | null) => void;
+}
+
 export interface ConnectorsMenuProps {
   readonly servers: readonly McpServerChoice[];
   /** Absent: every enabled server is offered. */
   readonly selectedServers: readonly string[] | undefined;
   readonly pods: readonly PodChoice[];
   readonly boundPodId: string | undefined;
+  readonly github?: GitHubPodSelectionMenu | undefined;
   /** Explicit selection for the currently bound Jira Pod; absent never grants administration. */
   readonly jiraAdministrationEnabled?: boolean | undefined;
   readonly onJiraAdministrationChange?: ((enabled: boolean) => void) | undefined;
@@ -57,10 +66,11 @@ export function activeConnectorCount(
   servers: readonly McpServerChoice[],
   selected: readonly string[] | undefined,
   boundPodId: string | undefined,
+  githubPodId?: string,
 ): number {
   const chosen = selected === undefined ? undefined : new Set(selected);
   const mcp = servers.filter((server) => chosen?.has(server.name) ?? true).length;
-  return mcp + (boundPodId === undefined ? 0 : 1);
+  return mcp + Number(boundPodId !== undefined) + Number(githubPodId !== undefined);
 }
 
 function ConnectorsIcon(): ReactNode {
@@ -193,27 +203,32 @@ function ServerSection(props: ServerSectionProps): ReactNode {
   );
 }
 
-function PodSection(props: PodSectionProps): ReactNode {
-  const t = useTranslate();
+interface PodSwitchesProps {
+  readonly pods: readonly PodChoice[];
+  readonly boundPodId: string | undefined;
+  readonly loading: boolean;
+  readonly busy: boolean;
+  readonly unavailableLabel: string;
+  readonly emptyLabel: string;
+  readonly repairHint: string;
+  readonly onChange: (id: string | null) => void;
+}
+
+function PodSwitches(props: PodSwitchesProps): ReactNode {
   const unknownBound =
     props.boundPodId !== undefined && !props.pods.some((pod) => pod.id === props.boundPodId);
   return (
-    <section className={styles.cmpSection} aria-label={t("chat.connectors.jira")}>
-      <SectionHeader
-        title={t("chat.connectors.jira")}
-        manageLabel={t("chat.connectors.manage")}
-        onManage={props.onManagePods}
-      />
+    <>
       {props.pods.length === 0 && !props.loading && !unknownBound ? (
-        <p className={styles.cmpEmpty}>{t("chat.connectors.noPods")}</p>
+        <p className={styles.cmpEmpty}>{props.emptyLabel}</p>
       ) : null}
       {unknownBound && !props.loading ? (
         <SwitchRow
-          label={t("chat.jira.podUnavailable")}
+          label={props.unavailableLabel}
           checked
           disabled={props.busy}
           tone="attention"
-          onToggle={() => props.onPodChange(null)}
+          onToggle={() => props.onChange(null)}
         />
       ) : null}
       {props.pods.map((pod) => {
@@ -225,12 +240,63 @@ function PodSection(props: PodSectionProps): ReactNode {
             checked={bound}
             disabled={props.busy || (!pod.ready && !bound)}
             tone={pod.ready ? "connected" : "attention"}
-            hint={pod.ready ? undefined : t("chat.jira.verifyRequired")}
-            onToggle={(on) => props.onPodChange(on ? pod.id : null)}
+            hint={pod.ready ? undefined : props.repairHint}
+            onToggle={(on) => props.onChange(on ? pod.id : null)}
           />
         );
       })}
+    </>
+  );
+}
+
+function PodSection(props: PodSectionProps): ReactNode {
+  const t = useTranslate();
+  return (
+    <section className={styles.cmpSection} aria-label={t("chat.connectors.jira")}>
+      <SectionHeader
+        title={t("chat.connectors.jira")}
+        manageLabel={t("chat.connectors.manage")}
+        onManage={props.onManagePods}
+      />
+      <PodSwitches
+        pods={props.pods}
+        boundPodId={props.boundPodId}
+        loading={props.loading}
+        busy={props.busy}
+        unavailableLabel={t("chat.jira.podUnavailable")}
+        emptyLabel={t("chat.connectors.noPods")}
+        repairHint={t("chat.jira.verifyRequired")}
+        onChange={props.onPodChange}
+      />
       <JiraAdministrationControl {...props} />
+    </section>
+  );
+}
+
+function GitHubPodSection({
+  menu,
+  busy,
+  onManage,
+}: {
+  readonly menu: GitHubPodSelectionMenu;
+  readonly busy: boolean;
+  readonly onManage: (() => void) | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <section className={styles.cmpSection} aria-label={t("chat.connectors.github")}>
+      <SectionHeader
+        title={t("chat.connectors.github")}
+        manageLabel={t("chat.connectors.manage")}
+        onManage={onManage}
+      />
+      <PodSwitches
+        {...menu}
+        busy={busy || menu.failed}
+        unavailableLabel={t("chat.connectors.githubUnavailable")}
+        emptyLabel={t(menu.failed ? "githubPods.loadFailed" : "githubPods.empty")}
+        repairHint={t("chat.connectors.githubVerify")}
+      />
     </section>
   );
 }
@@ -288,46 +354,17 @@ function ModeSection({
   );
 }
 
-function ConnectorsPanelBody({
-  servers,
-  selectedServers,
-  pods,
-  boundPodId,
-  jiraAdministrationEnabled,
-  onJiraAdministrationChange,
-  loading,
-  busy,
-  failed,
-  mode,
-  onServersChange,
-  onPodChange,
-  onManageServers,
-  onManagePods,
-}: ConnectorsPanelBodyProps): ReactNode {
+function ConnectorsPanelBody(props: ConnectorsPanelBodyProps): ReactNode {
   const t = useTranslate();
   return (
     <>
-      <ServerSection
-        servers={servers}
-        selectedServers={selectedServers}
-        loading={loading}
-        busy={busy}
-        onServersChange={onServersChange}
-        onManageServers={onManageServers}
-      />
-      <PodSection
-        pods={pods}
-        boundPodId={boundPodId}
-        jiraAdministrationEnabled={jiraAdministrationEnabled}
-        onJiraAdministrationChange={onJiraAdministrationChange}
-        loading={loading}
-        busy={busy}
-        failed={failed}
-        onPodChange={onPodChange}
-        onManagePods={onManagePods}
-      />
-      {mode === undefined ? null : <ModeSection mode={mode} busy={busy} />}
-      {failed ? (
+      <ServerSection {...props} />
+      <PodSection {...props} />
+      {props.github === undefined ? null : (
+        <GitHubPodSection menu={props.github} busy={props.busy} onManage={props.onManagePods} />
+      )}
+      {props.mode === undefined ? null : <ModeSection mode={props.mode} busy={props.busy} />}
+      {props.failed ? (
         <p role="alert" className={styles.cmpError}>
           {t("chat.connectors.failed")}
         </p>
@@ -345,7 +382,12 @@ export function ConnectorsMenu({ onOpen, ...body }: ConnectorsMenuProps): ReactN
   const t = useTranslate();
   const id = useId();
   const disclosure = useContextDisclosure();
-  const count = activeConnectorCount(body.servers, body.selectedServers, body.boundPodId);
+  const count = activeConnectorCount(
+    body.servers,
+    body.selectedServers,
+    body.boundPodId,
+    body.github?.boundPodId,
+  );
   const label = t("chat.connectors.title");
   return (
     <div className={styles.cmpRoot}>

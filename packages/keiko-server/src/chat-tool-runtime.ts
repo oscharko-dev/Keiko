@@ -15,6 +15,7 @@ import { correlationIdOrUnknown } from "./correlation.js";
 import { chatTurnDeadlineSignal } from "./chat-tool-turn-deadline.js";
 import { openTraceSession } from "./requirement-trace.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
+import { prepareGitHubChatSource, GitHubChatToolTurn } from "./github/chatTurn.js";
 export type { ChatToolTurnPort } from "./chat-tool-turn.js";
 
 /** Sources only the calling route can admit; a route that names none keeps its behaviour. */
@@ -33,21 +34,42 @@ export async function createChatToolTurn(
   sources?: ChatToolTurnSources,
 ): Promise<ChatToolTurnPort | undefined> {
   const chat = deps.store.findChatById(message.chatId);
-  if (chat?.jiraPodBinding === undefined)
-    return createUnboundChatToolTurn(deps, modelId, message, signal, correlationId, sources);
+  const github = await prepareGitHubChatSource(deps, modelId, message, signal);
+  const turnDeps = github === undefined ? deps : { ...deps, chatGitHubSupplement: github };
+  if (chat?.jiraPodBinding === undefined) {
+    const turn = await createUnboundChatToolTurn(
+      turnDeps,
+      modelId,
+      message,
+      signal,
+      correlationId,
+      sources,
+    );
+    if (turn !== undefined || github === undefined) return turn;
+    const active = github.activateStandalone({
+      chatId: message.chatId,
+      userMessageId: message.id,
+      startedAtMs: message.timestamp,
+      nowMs: Date.now(),
+      correlationId: correlationIdOrUnknown(correlationId),
+    });
+    return active === undefined
+      ? undefined
+      : new GitHubChatToolTurn(active, deps, message, github.managed);
+  }
   const mcp = await deps.mcpChatCatalog?.get(
     correlationIdOrUnknown(correlationId),
     chat.mcpServers,
   );
   return mcp === undefined
-    ? createJiraChatToolTurn(deps, modelId, message, signal, correlationId, (context) =>
+    ? createJiraChatToolTurn(turnDeps, modelId, message, signal, correlationId, (context) =>
         openTraceSession(deps, {
           chatId: context.chatId,
           userMessageId: context.userMessageId,
           correlationId: context.correlationId,
         }),
       )
-    : createChatSourcesToolTurn(deps, modelId, message, signal, correlationId, mcp);
+    : createChatSourcesToolTurn(turnDeps, modelId, message, signal, correlationId, mcp);
 }
 async function createUnboundChatToolTurn(
   deps: UiHandlerDeps,

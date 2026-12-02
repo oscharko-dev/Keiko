@@ -27,6 +27,7 @@ export interface TaskActionsInput {
   readonly projectMemoryEnabled: boolean;
   /** The Jira Pod picked in the composer for the next start; absent starts without Jira. */
   readonly jiraPodId?: string | undefined;
+  readonly githubPodId?: string | undefined;
   readonly connectorScopes?: readonly CodingWorkbenchConnectorScope[] | undefined;
   /** The MCP servers selected in the composer for the next start; absent offers every one. */
   readonly mcpServers?: readonly string[] | undefined;
@@ -82,19 +83,24 @@ function beginStart(
   if (expectedRoot === null) return;
   const submitted = draft.trim();
   const intakeText = inputs?.command === undefined ? submitted : "";
-  void issueIntake.submit(intakeText, async (issue): Promise<void> => {
-    runWorkspace.captureSubmission();
-    await actions.start(submitted, {
-      projectMemoryEnabled: input.projectMemoryEnabled,
-      expectedWorkspaceRoot: expectedRoot,
-      ...startedFrom(input),
-      issue,
-      ...startPromptInputs(inputs),
-      ...(input.jiraPodId === undefined ? {} : { jiraPodId: input.jiraPodId }),
-      ...(input.connectorScopes === undefined ? {} : { connectorScopes: input.connectorScopes }),
-      ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
-    });
-  });
+  void issueIntake.submit(
+    intakeText,
+    async (issue): Promise<void> => {
+      runWorkspace.captureSubmission();
+      await actions.start(submitted, {
+        projectMemoryEnabled: input.projectMemoryEnabled,
+        expectedWorkspaceRoot: expectedRoot,
+        ...startedFrom(input),
+        issue,
+        ...startPromptInputs(inputs),
+        ...(input.jiraPodId === undefined ? {} : { jiraPodId: input.jiraPodId }),
+        ...(input.githubPodId === undefined ? {} : { githubPodId: input.githubPodId }),
+        ...(input.connectorScopes === undefined ? {} : { connectorScopes: input.connectorScopes }),
+        ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+      });
+    },
+    input.githubPodId !== undefined,
+  );
 }
 
 /** The historical single-argument call when the follow-up carries neither files nor a command. */

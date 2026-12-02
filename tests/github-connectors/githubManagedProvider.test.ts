@@ -3,6 +3,7 @@ import { createManagedMcpHost } from "@oscharko-dev/keiko-mcp";
 import {
   requestGatewayGitHubRead,
   verifyGatewayGitHubConnection,
+  type GitHubGatewayHttpOptions,
 } from "@oscharko-dev/keiko-connector-runtime";
 import {
   createGitHubReadProvider,
@@ -33,8 +34,8 @@ it("admits a host-independent provider and executes only scoped, bound GitHub re
   );
   const gateway = {
     baseUrl: "https://github.com",
-    gatewayLog: () => ({ write }),
-    resolveToken: () => TOKEN,
+    gatewayLog: (): ReturnType<GitHubGatewayHttpOptions["gatewayLog"]> => ({ write }),
+    resolveToken: (): string => TOKEN,
     fetchImpl,
   };
   const verification = await verifyGatewayGitHubConnection(gateway);

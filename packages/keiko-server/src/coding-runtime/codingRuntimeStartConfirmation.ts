@@ -1,5 +1,6 @@
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
+import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import type { CodingJiraPodBinding } from "./codingJiraPodBinding.js";
 import type {
   CodingWorkbenchMode,
@@ -35,6 +36,7 @@ export interface CodingRuntimeStartConfirmationFacts {
   readonly issueBindingDigest?: string | undefined;
   /** The Jira Pod identity the run was bound to; a different Pod or credential is another claim. */
   readonly jiraPod?: CodingJiraPodBinding | undefined;
+  readonly githubPod?: CodingGitHubPodBinding | undefined;
   readonly connectorScopes?: readonly CodingWorkbenchConnectorScope[] | undefined;
   readonly repositoryIdentity?: {
     readonly kind: "github-origin" | "foreign-origin" | "local";
@@ -86,6 +88,7 @@ export function codingRuntimeStartConfirmationClaim(
           ? {}
           : { issueBindingDigest: facts.issueBindingDigest }),
         ...(facts.jiraPod === undefined ? {} : { jiraPod: facts.jiraPod }),
+        ...(facts.githubPod === undefined ? {} : { githubPod: facts.githubPod }),
         ...(facts.connectorScopes === undefined
           ? {}
           : { connectorScopes: [...new Set(facts.connectorScopes)].sort(compareStrings) }),

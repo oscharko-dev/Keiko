@@ -1,5 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
-import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { describe, expect, it, vi, type Mock } from "vitest";
+import type {
+  ManagedMcpInvocationContext,
+  ManagedMcpProvider,
+  ManagedMcpTool,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
 import { createGitHubReadProvider, type GitHubReadProviderOptions } from "./provider.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
@@ -11,10 +15,18 @@ const context: ManagedMcpInvocationContext = {
   beforeEffect: () => true,
 };
 
-function fixture() {
+type TestOptions = GitHubReadProviderOptions<ManagedMcpInvocationContext>;
+
+function fixture(): {
+  readonly read: ManagedMcpProvider<ManagedMcpInvocationContext>;
+  readonly detail: ManagedMcpTool<ManagedMcpInvocationContext>;
+  readonly binding: Mock<TestOptions["binding"]>;
+  readonly request: Mock<TestOptions["request"]>;
+  readonly activity: { readonly recordRead: Mock<TestOptions["activity"]["recordRead"]> };
+} {
   const endpoints = githubConnectionEndpoints("https://github.com");
   if (endpoints === undefined) throw new TypeError("Invalid fixture URL");
-  const binding = vi.fn(() => ({
+  const binding = vi.fn<TestOptions["binding"]>(() => ({
     endpoints,
     scope: createGitHubRepositoryScope([{ id: 33, owner: "fixture", name: "allowed" }], 33, 2),
     accountId: 7,
@@ -35,7 +47,7 @@ function fixture() {
       },
     }),
   );
-  const activity = { recordRead: vi.fn() };
+  const activity = { recordRead: vi.fn<TestOptions["activity"]["recordRead"]>() };
   const read = createGitHubReadProvider({ binding, request, activity, maxTextBytes: () => 2048 });
   const detail = read.tools().find(({ name }) => name === "github.pull-request");
   if (detail === undefined) throw new TypeError("Missing pull request read");
@@ -58,7 +70,11 @@ describe("GitHub managed provider", () => {
       f.detail.execute({ number: 42, repository: "fixture/other" }, context),
     ).resolves.toEqual({
       isError: true,
-      data: { outcome: "refused", reason: "repository-outside-scope" },
+      data: {
+        outcome: "refused",
+        reason: "repository-outside-scope",
+        operation: "github.pull-request",
+      },
     });
     expect(f.request).not.toHaveBeenCalled();
   });
@@ -69,7 +85,7 @@ describe("GitHub managed provider", () => {
       const f = fixture();
       await expect(f.detail.execute({ number: 42, [key]: "synthetic" }, context)).resolves.toEqual({
         isError: true,
-        data: { outcome: "refused", reason: "invalid-arguments" },
+        data: { outcome: "refused", reason: "invalid-arguments", operation: "github.pull-request" },
       });
       expect(f.binding).not.toHaveBeenCalled();
       expect(f.request).not.toHaveBeenCalled();

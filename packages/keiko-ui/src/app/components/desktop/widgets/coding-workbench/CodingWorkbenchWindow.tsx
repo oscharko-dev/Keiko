@@ -2268,6 +2268,7 @@ function WorkbenchColumns(
     promptDelivery,
     projectMemoryEnabled,
     jiraPodId: connectors.jiraPodId,
+    githubPodId: connectors.githubPodId,
     connectorScopes: connectors.connectorScopes,
     mcpServers: connectors.mcpServers,
     conversationId: history.conversationId,

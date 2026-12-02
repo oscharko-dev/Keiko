@@ -76,8 +76,9 @@ function editId(
   let id: string;
   try {
     id = decodeURIComponent(context.params.id ?? "");
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof URIError) return undefined;
+    throw error;
   }
   const { generation } = body;
   return isGitHubConnectionId(id) &&
@@ -133,7 +134,7 @@ function actionFields(action: Action): ReadonlySet<string> {
   return action === "update" ? UPDATE_FIELDS : IDENTITY_FIELDS;
 }
 
-function mutationError(
+function recordMutationError(
   context: RouteContext,
   runtime: GitHubConnectionRuntime,
   action: Action,
@@ -179,7 +180,7 @@ async function applyMutation(
     const result = await runtime.custody.save(body.baseUrl, body.token, edit, write);
     return recordSave(runtime, correlation, action, result);
   } catch (error) {
-    return mutationError(context, runtime, action, correlation, error);
+    return recordMutationError(context, runtime, action, correlation, error);
   }
 }
 

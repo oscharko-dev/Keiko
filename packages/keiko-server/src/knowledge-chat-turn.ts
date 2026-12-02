@@ -1,5 +1,9 @@
+import { mintChatSourceWithGitHub } from "./github/chatSourceRegistration.js";
 import { mintAndBoundChatTurn } from "./chat-tool-turn.js";
-import { mintAcceptedKnowledgeChatAuthority } from "./knowledge-chat-authority.js";
+import {
+  mintAcceptedKnowledgeChatAuthority,
+  prepareAcceptedKnowledgeChatAuthority,
+} from "./knowledge-chat-authority.js";
 import {
   KNOWLEDGE_CHAT_SOURCE_OWNER,
   knowledgeChatConsumerPort,
@@ -49,7 +53,10 @@ export async function createKnowledgeChatToolTurn(
     modelId,
     message,
     correlation,
-    (turn) => mintAcceptedKnowledgeChatAuthority(deps, turn),
+    (turn) =>
+      deps.chatGitHubSupplement === undefined
+        ? mintAcceptedKnowledgeChatAuthority(deps, turn)
+        : mintChatSourceWithGitHub(deps, turn, prepareAcceptedKnowledgeChatAuthority(deps, turn)),
     [signal],
   );
   return new KnowledgeChatToolTurn({

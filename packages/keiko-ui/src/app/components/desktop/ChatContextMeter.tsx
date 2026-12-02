@@ -184,6 +184,7 @@ function ConnectorRow({ connector }: { readonly connector: ChatContextConnectorW
     (
       {
         jira: "chat.context.connector.jira",
+        github: "chat.context.connector.github",
         mcp: "chat.context.connector.mcp",
         knowledge: "chat.context.connector.knowledge",
       } as const

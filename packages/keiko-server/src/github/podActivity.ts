@@ -1,0 +1,132 @@
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import type { GitHubConnectionFailureReason } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+
+export type GitHubPodAction =
+  | "list"
+  | "list-repositories"
+  | "create"
+  | "rename"
+  | "change-scope"
+  | "add-repository"
+  | "delete"
+  | "bind"
+  | "unbind";
+type Outcome = "completed" | "refused";
+export type GitHubPodFailure =
+  | GitHubConnectionFailureReason
+  | "invalid-scope"
+  | "invalid-request"
+  | "changed"
+  | "limit"
+  | "storage-busy"
+  | "authorization-changed"
+  | "storage-unavailable";
+
+const GITHUB_POD_ACTIVITY = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "github.pod.activity",
+  category: "setup",
+  owner: "keiko-server",
+  emitter: "github.podActivity.recordGitHubPodActivity",
+  fields: {
+    action: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: [
+        "list",
+        "list-repositories",
+        "create",
+        "rename",
+        "change-scope",
+        "add-repository",
+        "delete",
+        "bind",
+        "unbind",
+      ],
+    },
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["completed", "refused"],
+    },
+    count: { type: "integer", dataClass: "count", required: false },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "access-forbidden",
+        "credential-reflected",
+        "invalid-or-expired-token",
+        "missing-permission",
+        "not-github-api",
+        "primary-rate-limit",
+        "redirect-refused",
+        "repository-unavailable",
+        "secondary-rate-limit",
+        "sso-authorization-required",
+        "target-refused",
+        "tls-untrusted",
+        "unreachable",
+        "unsupported-enterprise-server",
+        "invalid-scope",
+        "invalid-request",
+        "changed",
+        "limit",
+        "storage-busy",
+        "authorization-changed",
+        "storage-unavailable",
+      ],
+    },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "end",
+  diagnosticWhen: [{ field: "outcome", values: ["refused"] }],
+  analyzerProjection: "timeline",
+  failureClasses: ["github-pod-lifecycle"],
+  proofIds: ["github.pod.activity.body-free"],
+  releaseImpact: "minor",
+});
+
+export function recordGitHubPodActivity(
+  log: ServerLogSink,
+  correlationId: string,
+  action: GitHubPodAction,
+  outcome: Outcome,
+  reason?: GitHubPodFailure,
+  count?: number,
+): void {
+  log.write(
+    activityLogEvent(
+      GITHUB_POD_ACTIVITY,
+      { correlationId, level: outcome === "completed" ? "info" : "warn" },
+      {
+        action,
+        outcome,
+        completeness: "complete",
+        loss: "none",
+        ...(reason === undefined ? {} : { reason }),
+        ...(count === undefined ? {} : { count }),
+      },
+    ),
+  );
+}
+
+export function recordGitHubPodBinding(
+  log: ServerLogSink | undefined,
+  correlationId: string,
+  action: "bind" | "unbind",
+  outcome: Outcome,
+  reason?: GitHubPodFailure,
+): void {
+  if (log !== undefined) recordGitHubPodActivity(log, correlationId, action, outcome, reason);
+}

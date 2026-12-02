@@ -68,3 +68,86 @@ export interface GitHubConnectionListResponse {
 
 export type GitHubConnectionSaveResponse =
   GitHubConnectionFailure | { readonly status: "saved"; readonly connection: GitHubConnectionView };
+
+export function isGitHubPodId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(value)
+  );
+}
+
+export interface GitHubConnectionIdentity {
+  readonly id: string;
+  readonly generation: number;
+}
+
+export interface GitHubRepositoryIdentity {
+  readonly id: number;
+  readonly owner: string;
+  readonly name: string;
+}
+
+export interface GitHubPodRepository extends GitHubRepositoryIdentity {
+  readonly permissions: {
+    readonly metadata: "verified-read";
+    readonly pull_requests: "verified-read";
+    readonly contents: "not-yet-verified";
+    readonly checks: "not-yet-verified";
+    readonly statuses: "not-yet-verified";
+    readonly pullRequestWrite: "not-yet-verified";
+  };
+}
+
+export type GitHubPodTemplateSource =
+  | { readonly kind: "repository" }
+  | { readonly kind: "organization-repository"; readonly repositoryId: number };
+
+export interface GitHubPodSelection {
+  readonly connection: GitHubConnectionIdentity;
+  readonly repositories: readonly GitHubRepositoryIdentity[];
+  readonly defaultRepositoryId: number;
+  readonly templateSource?: GitHubPodTemplateSource;
+}
+
+export interface GitHubPodCreateRequest extends GitHubPodSelection {
+  readonly displayName: string;
+}
+
+export type GitHubPodUpdateRequest = {
+  readonly expectedRevision: number;
+  readonly displayName?: string;
+} & (GitHubPodSelection | { readonly connection?: never });
+
+export interface GitHubPodView {
+  readonly id: string;
+  readonly displayName: string;
+  /** Advances for every saved change, including a rename. */
+  readonly revision: number;
+  /** Advances when the selected connection, repositories, default or template source changes. */
+  readonly generation: number;
+  readonly connection: GitHubConnectionIdentity;
+  readonly connectionCurrent: boolean;
+  readonly repositories: readonly GitHubPodRepository[];
+  readonly defaultRepositoryId: number;
+  readonly templateSource: GitHubPodTemplateSource;
+}
+
+export interface GitHubPodListResponse {
+  readonly pods: readonly GitHubPodView[];
+}
+
+export type GitHubPodSaveResponse =
+  GitHubConnectionFailure | { readonly status: "saved"; readonly pod: GitHubPodView };
+
+export interface GitHubPodAddRepositoryRequest {
+  readonly expectedRevision: number;
+  readonly repository: string;
+}
+
+export type GitHubRepositoryPageResponse =
+  | GitHubConnectionFailure
+  | {
+      readonly status: "listed";
+      readonly repositories: readonly GitHubRepositoryIdentity[];
+      readonly nextPage?: number;
+    };

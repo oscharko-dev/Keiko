@@ -56,6 +56,79 @@ The scripts accept `--author-seed` for direct connector diagnostics on that pend
 Those receipts carry `preflightComplete: false`. Complete the reset with both accounts before
 starting a model journey.
 
+## Observed qualification
+
+On 2026-12-02, the live GitHub.com author phase created all eleven pull requests. The native
+checks included a success, a failure and a queued run. A submitted comment review supplied one
+open and one resolved inline thread. The production provider read the small pull request and
+agreed with independent GitHub API calls on its state, two changed files and head before and
+after the read.
+
+The live read matrix returned matching, populated results for thirteen operations. The
+review queue and pending review matched the account's empty GitHub results. GitHub returned
+HTTP 406 for the combined diff of the 900-file fixture. The connector reported the refusal
+and matched the file identities returned by GitHub on three 20-file pages. The injection
+fixture returned two hidden elements each for the description, comment and file, and the
+out-of-scope control dispatched zero requests. The filtered failing check, single-file patch
+and both review thread states also matched the independent readback.
+
+GitHub rejected the live invalid-token control. Hermetic preflight tests also exercise
+missing permissions, exhausted headroom, repeated account identities and an incomplete fixture
+registry. A second authorized reviewer account is required to complete the reset and preflight,
+exercise the populated review queue and pending review, and qualify a real model journey.
+
+## Browser qualification
+
+Build the product and install Playwright Chromium before starting the browser probes. Use a
+separate, new private state directory for each probe and the same credential custody rules as the
+seed. Pass a mode-`0600` token file by path. The Pod and read probes hold the lab session lock.
+
+```sh
+npm run build:packages
+npm run build:ui
+npx playwright install chromium
+node scripts/testing/github-chat-lab/settings-browser.mjs "$SETTINGS_STATE" "$TOKEN_FILE"
+node scripts/testing/github-chat-lab/pods-browser.mjs "$PODS_STATE" "$TOKEN_FILE" "$LAB_DIRECTORY"
+node scripts/testing/github-chat-lab/reads-browser.mjs "$READS_STATE" "$TOKEN_FILE" "$LAB_DIRECTORY" --fixture-matrix
+```
+
+The read probe requires a second, private synthetic repository accessible to the same token.
+Record its repository name and an open pull request number in `outside.json` in the private
+session directory. Use the shape `{"repository":"OWNER/REPOSITORY","number":1}` and file mode
+`0600`. Add one unresolved inline comment with the fixed text
+`Synthetic follow-up reading thread.` to that pull request. The companion repository starts
+outside the Pod's scope and the browser verifies the explicit human scope-add action.
+
+The read probe uses a deterministic loopback model transport and invokes the production Chat
+route, catalog and provider against GitHub.com. The optional matrix verifies descriptions, file
+pages, diffs, checks, reviews and comments against independent GitHub API calls. The transport
+checks that the credential does not appear in model requests. The scripts emit body-free JSON
+with pass/fail states, counts and closed failure codes.
+
+The Settings probe verified the connection across a product restart. The Pod probe verified
+three browser binding paths and persistence, plus the missing tool-calling verification notice.
+The read probe verified thirteen successful reads, all four follow-up drill-downs, and both pull
+request lists. GitHub returned an empty review queue for the account used. The probe also verified
+native large-diff refusal, bounded file results, injection handling, the out-of-scope refusal,
+human scope addition, and result cards after reload. Independent GitHub readback showed no
+change to the relevant pull requests. A second authorized reviewer account is required to verify
+a populated review queue and pending review. Real model inference requires a separate run.
+
+The browser matrix matched all six read categories on eleven pull requests in the author-seeded
+generation. The receipt recorded `fixturePullRequests: 11`, `fixtureReadChecks: 66` and
+`labGenerationComplete: false`. In that generation the moving-head fixture was still a draft,
+and GitHub returned no pending review for the author. Full fixture qualification requires the
+reviewer phase and a passing preflight on the completed generation.
+
+## Chat catalog budget
+
+The ordinary Chat route's verified mixed Jira and GitHub offer contains 26 tool definitions.
+The production gateway bridge measured 16,263 serialized bytes and estimated 4,879 catalog
+tokens. The six GitHub definitions account for 2,447 bytes and about 755 estimated catalog
+tokens. The full first prompt, 1,024 answer tokens and 256 safety-margin tokens total 7,096
+against the existing 8,192-token overflow pin. Larger Jira schemas reach mixed turns through
+the same Jira discovery tools. The Jira-only catalog retains its existing default selection.
+
 ## Standalone MCP client
 
 The scripted client starts one local server over stdio. It discovers the server in the selected

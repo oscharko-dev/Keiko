@@ -1,3 +1,5 @@
+import { mintChatSourceWithGitHub } from "../github/chatSourceRegistration.js";
+import { mixedJiraCatalog } from "../github/mixedJiraCatalog.js";
 import { createJiraChatHumanInput } from "./jiraChatHumanInput.js";
 import { createJiraPrivateLifetime } from "./httpPrivateIdentity.js";
 import { chatKnowledgeScopes } from "../requirement-inventory.js";
@@ -52,6 +54,7 @@ import { correlationIdOrUnknown } from "../correlation.js";
 import { requireDispatch } from "../tool-catalog/catalogToolErrors.js";
 import {
   mintAcceptedJiraChatAuthority,
+  prepareAcceptedJiraChatAuthority,
   reserveCurrentJiraChatAuthority,
   resolveCurrentJiraChatAuthority,
   type JiraChatAuthorityDeps,
@@ -100,6 +103,7 @@ type TurnDeps = JiraChatAuthorityDeps &
   Pick<
     UiHandlerDeps,
     | "jiraChatCatalog"
+    | "chatGitHubSupplement"
     | "gatewayConfig"
     | "atlassianActionApprovalRegistry"
     | "diagnostics"
@@ -625,7 +629,12 @@ function jiraSelectionPorts(
       const selected = await deps.jiraChatCatalog.select(identities, {
         knowledgeScoped: chatKnowledgeScopes(deps.store.findChatById(message.chatId)).length > 0,
       });
-      return { managed: selected, bind: bind(selected), close: selected.close };
+      const managed = mixedJiraCatalog(
+        selected,
+        deps.chatGitHubSupplement !== undefined,
+        identities,
+      );
+      return { managed, bind: bind(managed), close: selected.close };
     },
   };
 }
@@ -770,14 +779,17 @@ export async function createJiraChatToolTurn(
     modelId,
     message,
     correlation,
-    (turn) => mintAcceptedJiraChatAuthority(deps, turn),
+    (turn) =>
+      deps.chatGitHubSupplement === undefined
+        ? mintAcceptedJiraChatAuthority(deps, turn)
+        : mintChatSourceWithGitHub(deps, turn, prepareAcceptedJiraChatAuthority(deps, turn)),
     [signal],
   );
   return new JiraChatToolTurn({
     deps,
     message,
     ...bound,
-    managed,
+    managed: mixedJiraCatalog(managed, deps.chatGitHubSupplement !== undefined),
     correlationId: correlation,
     openTrace,
   });

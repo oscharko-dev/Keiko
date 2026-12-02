@@ -61,6 +61,8 @@ import {
   type ChatSourcesContext,
 } from "./chat-tool-sources.js";
 
+import { mixedJiraCatalog } from "./github/mixedJiraCatalog.js";
+import { registerChatSources } from "./github/chatSourceRegistration.js";
 type Primary =
   | { readonly kind: "jira"; readonly options: JiraChatTurnOptions }
   | { readonly kind: "knowledge"; readonly options: KnowledgeChatTurnOptions };
@@ -120,7 +122,12 @@ function selectedSourceCatalog(
       knowledgeScoped: chatKnowledgeScopes(deps.store.findChatById(chatId)).length > 0,
     });
     try {
-      const combined = combineChatCatalogs(selected, mcp);
+      const primary = mixedJiraCatalog(
+        selected,
+        deps.chatGitHubSupplement !== undefined,
+        identities,
+      );
+      const combined = combineChatCatalogs(primary, mcp);
       return { managed: combined, bind: bind(combined), close: selected.close };
     } catch (error) {
       await selected.close();
@@ -346,13 +353,8 @@ function acceptedSources(
   // A Jira Pod that cannot serve this Chat says so; every other refusal stays the generic one.
   requireNoJiraPodRefusal(jira);
   requireDispatch(jira.ok && mcp.ok, "denied", "authority-invalid");
-  const registered = deps.agentAuthorityRegistry?.registerChatSources(
-    [jira.envelope, mcp.envelope],
-    jira.envelope.deploymentCeiling,
-    new Date(turn.nowMs).toISOString(),
-    correlationId,
-  );
-  requireDispatch(registered?.ok === true, "denied", "authority-invalid");
+  const registered = registerChatSources(deps, turn, [jira.envelope, mcp.envelope]);
+  requireDispatch(registered.ok, "denied", "authority-invalid");
   const [jiraReference, mcpReference] = registered.authorityRefs;
   requireDispatch(
     jiraReference !== undefined && mcpReference !== undefined,
@@ -363,6 +365,18 @@ function acceptedSources(
     primary: { authority: { ok: true, envelope: jira.envelope, reference: jiraReference } },
     mcpAuthority: { ok: true, envelope: mcp.envelope, reference: mcpReference },
   };
+}
+
+function primaryCatalog(
+  deps: UiHandlerDeps,
+  chatId: string,
+  primaryKind: "jira" | "knowledge",
+): Promise<KnowledgeChatTurnOptions["managed"]> | undefined {
+  return primaryKind === "knowledge"
+    ? deps.knowledgeChatCatalog?.get()
+    : deps.jiraChatCatalog?.get({
+        knowledgeScoped: chatKnowledgeScopes(deps.store.findChatById(chatId)).length > 0,
+      });
 }
 
 export async function createChatSourcesToolTurn(
@@ -387,11 +401,7 @@ export async function createChatSourcesToolTurn(
     );
     throw new ConversationModelNotReadyError("tool-calling", readinessFailure);
   }
-  const jira = await (primaryKind === "knowledge"
-    ? deps.knowledgeChatCatalog?.get()
-    : deps.jiraChatCatalog?.get({
-        knowledgeScoped: chatKnowledgeScopes(deps.store.findChatById(message.chatId)).length > 0,
-      }));
+  const jira = await primaryCatalog(deps, message.chatId, primaryKind);
   requireDispatch(jira !== undefined, "denied", "authority-invalid");
   const {
     primary: { authority },
@@ -408,7 +418,11 @@ export async function createChatSourcesToolTurn(
   const common = { deps, message, signal: sharedSignal, correlationId: correlation };
   return new ChatSourcesToolTurn({
     ...common,
-    primary: acceptedPrimary(common, jira, authority),
+    primary: acceptedPrimary(
+      common,
+      mixedJiraCatalog(jira, primaryKind === "jira" && deps.chatGitHubSupplement !== undefined),
+      authority,
+    ),
     mcp: { ...common, authority: mcpAuthority, managed: mcp },
   });
 }

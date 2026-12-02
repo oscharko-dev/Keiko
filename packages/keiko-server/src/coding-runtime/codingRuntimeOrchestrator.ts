@@ -1339,9 +1339,18 @@ function agentField(agent: CodingWorkbenchAgent | undefined): {
   return agent === undefined ? {} : { agent };
 }
 
-/** The human's Jira Pod choice as an optional key, so a start without one adds none. */
-function jiraPodField(jiraPodId: string | undefined): { readonly jiraPodId?: string } {
-  return jiraPodId === undefined ? {} : { jiraPodId };
+/** The human's selected Pods, with absent selections omitted from the launch request. */
+function connectorPodFields({
+  jiraPodId,
+  githubPodId,
+}: Pick<CodingWorkbenchRuntimeStartRequest, "jiraPodId" | "githubPodId">): {
+  readonly jiraPodId?: string;
+  readonly githubPodId?: string;
+} {
+  return {
+    ...(jiraPodId === undefined ? {} : { jiraPodId }),
+    ...(githubPodId === undefined ? {} : { githubPodId }),
+  };
 }
 
 /** The human's MCP server selection as an optional key, so a start without one adds none. */
@@ -5327,7 +5336,7 @@ export class CodingRuntimeOrchestrator {
       projectMemoryEnabled: request.projectMemory?.enabled ?? true,
       ...agentField(request.agent),
       ...promptInputFields(request),
-      ...jiraPodField(request.jiraPodId),
+      ...connectorPodFields(request),
       ...(request.connectorScopes === undefined
         ? {}
         : { connectorScopes: [...request.connectorScopes] }),

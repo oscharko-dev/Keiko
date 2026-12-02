@@ -244,6 +244,11 @@ export type ChatConnectorSelection =
       readonly kind: "jira-live";
       readonly podId: string;
       readonly connectedAtMs: number;
+    }
+  | {
+      readonly kind: "github-live";
+      readonly podId: string;
+      readonly connectedAtMs: number;
     };
 
 // Issue #3400 (epic #3384) — the FROZEN description-status vocabulary (contract correction 3).
@@ -328,6 +333,13 @@ export function isChatJiraPodId(value: unknown): value is string {
   );
 }
 
+/** Chat selection and generation; repository scope and credentials are owned by the Pod. */
+export interface ChatGitHubPodBinding {
+  readonly podId: string;
+  readonly bindingGeneration: number;
+  readonly connectedAtMs: number;
+}
+
 export interface Chat {
   readonly id: string;
   readonly projectPath: string;
@@ -356,6 +368,8 @@ export interface Chat {
   // single-source legacy field: this scope kind was never overloaded onto an earlier shape.
   readonly gitChangeScopes?: readonly ChatGitChangeScope[];
   readonly jiraPodBinding?: ChatJiraPodBinding | undefined;
+  readonly githubPodBinding?: ChatGitHubPodBinding | undefined;
+  readonly githubBindingGeneration?: number | undefined;
   /** Explicit administration selection for this Pod binding; absent means false. */
   readonly jiraAdministrationEnabled?: boolean;
   /** Retained after disconnect so a later connection cannot reuse an earlier generation. */
@@ -858,6 +872,7 @@ export interface UpdateProjectPatch {
 export interface UpdateChatPatch {
   /** Selection intent only; the server resolves and validates the current Pod generation. */
   readonly jiraPodId?: string | null;
+  readonly githubPodId?: string | null;
   /** Explicit opt-in; requires the current ready Pod and scope identity. */
   readonly jiraAdministrationEnabled?: boolean;
   readonly toolMode?: CodingWorkbenchMode;
@@ -1007,7 +1022,7 @@ export interface ChatContextSegmentWire {
  * server can resolve it.
  */
 export interface ChatContextConnectorWire {
-  readonly kind: "mcp" | "jira" | "knowledge";
+  readonly kind: "mcp" | "jira" | "github" | "knowledge";
   readonly name?: string | undefined;
   readonly toolCount?: number | undefined;
   readonly tokens?: number | undefined;

@@ -1,6 +1,10 @@
 "use client";
 
 import {
+  isLiveConnectorKind,
+  isLocalKnowledgeConnectorKind,
+} from "@/app/local-knowledge/connector-drag";
+import {
   GITHUB_ISSUE_NUMBER_MAX,
   isGitHubOwnerAndRepo,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
@@ -814,9 +818,9 @@ function blockInvalidChatCreationModel(
 function sanitizeConnectorSelection(cfg: Record<string, unknown>): AppWindow["cfg"] {
   const kind = cfg["selectedKind"];
   const id = cfg["selectedId"];
-  if (kind !== "capsule" && kind !== "capsule-set" && kind !== "jira-live") return {};
+  if (!isLocalKnowledgeConnectorKind(kind)) return {};
   if (typeof id !== "string" || !isSafeOpaqueReference(id)) return {};
-  if (kind === "jira-live" && !isChatJiraPodId(id)) return {};
+  if (isLiveConnectorKind(kind) && !isChatJiraPodId(id)) return {};
   // Selection is a display reference only. Labels, readiness, credentials and authority are
   // fetched from the current owned catalog after reload, never trusted from the layout.
   return {
@@ -1114,7 +1118,7 @@ function sanitizedBoundConnector(
   conn: Readonly<Record<string, unknown>>,
 ): Pick<Connection, "boundConnectorKind" | "boundConnectorId"> | undefined {
   const kind = conn.boundConnectorKind;
-  if (kind !== "capsule" && kind !== "capsule-set" && kind !== "jira-live") return undefined;
+  if (!isLocalKnowledgeConnectorKind(kind)) return undefined;
   if (typeof conn.boundConnectorId !== "string" || conn.boundConnectorId.length === 0) {
     return undefined;
   }

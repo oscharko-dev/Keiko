@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "8a418b6452708c31821f3afcc39e27c4d0fb757b82c50dd4860a3da76620264b"
+    "catalogDigest": "1418bad99d3b0844601b9869a0758ea8e7007c1fa0cc3670066f86247dda6630"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 748,
-    "proofCount": 774,
-    "resolvedProofCount": 774,
-    "failureClassCount": 422,
+    "operationCount": 751,
+    "proofCount": 777,
+    "resolvedProofCount": 777,
+    "failureClassCount": 425,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -106,8 +106,8 @@
     },
     {
       "surface": "bff",
-      "owners": ["keiko-server"],
-      "ports": ["ServerLogSink"],
+      "owners": ["keiko-connector-runtime", "keiko-server"],
+      "ports": ["ModelGatewayLogSink", "ServerLogSink"],
       "operations": [
         "atlassian.action.outcome",
         "atlassian.connection.checked",
@@ -158,6 +158,9 @@
         "git-change.chat.apply",
         "git-change.chat.description-target.denied",
         "github.connection.activity",
+        "github.operation.read",
+        "github.pod.activity",
+        "github.transport.failed",
         "http.request.body.cancelled",
         "http.request.body.failed",
         "http.request.body.received",
@@ -974,7 +977,10 @@
     "activity-log-segment": ["lifecycle-crash.loss"],
     "activity-log-sink": ["memory-knowledge.loss", "runtime-packages.loss"],
     "activity-log-sink-failure": ["model-gateway.loss"],
+    "github-operation-read": ["bff.dependency-failure"],
+    "github-pod-lifecycle": ["bff.dependency-failure"],
     "github-connection-custody": ["bff.dependency-failure"],
+    "github-transport": ["bff.dependency-failure"],
     "atlassian-credential-custody": ["bff.rejection"],
     "chat-admission": ["bff.rejection"],
     "chat-turn": ["bff.dependency-failure"],
@@ -2814,6 +2820,13 @@
     ],
     "github.connection.activity.body-free": [
       "packages/keiko-server/src/github/connectionRoutes.test.ts"
+    ],
+    "github.operation.read.body-free": [
+      "packages/keiko-server/src/github/chatCatalogRuntime.test.ts"
+    ],
+    "github.pod.activity.body-free": ["packages/keiko-server/src/github/podRoutes.test.ts"],
+    "github.transport.failed.body-free": [
+      "packages/keiko-connector-runtime/src/githubHttpProbe.test.ts"
     ],
     "harness.context.compacted.line": [
       "packages/keiko-server/src/harness-context-compactor.test.ts"

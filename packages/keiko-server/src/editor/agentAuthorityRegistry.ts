@@ -794,26 +794,29 @@ function sharedChatFacts(envelope: ChatToolAuthorityEnvelope): string {
   });
 }
 
+function validChatSourceCombination(kinds: ReadonlySet<string>): boolean {
+  return kinds.size < 3 || kinds.has("github-pod");
+}
+
 function chatSourceRecords(
   values: readonly unknown[],
   deploymentCeiling: CodingWorkbenchMode,
   nowIso: string,
 ): readonly ChatAuthorityRecord[] | undefined {
-  if (values.length < 1 || values.length > 2) return undefined;
+  if (values.length < 1 || values.length > 3) return undefined;
   const records: ChatAuthorityRecord[] = [];
   const kinds = new Set<string>();
-  let facts: string | undefined;
+  const facts = new Set<string>();
   for (const value of values) {
     const parsed = validateChatToolAuthorityEnvelope(value);
     if (!parsed.ok || parsed.value.deploymentCeiling !== deploymentCeiling) return undefined;
     const kind = parsed.value.subject.kind ?? "jira";
-    const currentFacts = sharedChatFacts(parsed.value);
-    if (kinds.has(kind) || (facts !== undefined && facts !== currentFacts)) return undefined;
-    facts = currentFacts;
+    facts.add(sharedChatFacts(parsed.value));
+    if (kinds.has(kind) || facts.size > 1) return undefined;
     kinds.add(kind);
     records.push({ kind: "chat", ...initialRecord(chatSnapshot(parsed.value), nowIso) });
   }
-  return records;
+  return validChatSourceCombination(kinds) ? records : undefined;
 }
 
 function nonEmptyIdentity(value: string): boolean {

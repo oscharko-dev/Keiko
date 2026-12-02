@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { Chat } from "@/lib/types";
 import { ApiError } from "@/lib/api";
 import {
@@ -23,6 +24,10 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("./useMcpServerChoices", () => ({
   useMcpServerChoices: (): typeof mocks.servers => mocks.servers,
+}));
+vi.mock("@/lib/github-pods-api", async (original) => ({
+  ...(await original<typeof import("@/lib/github-pods-api")>()),
+  listGitHubPods: async (): Promise<readonly GitHubPodView[]> => [],
 }));
 vi.mock("@/lib/client-diagnostics", () => ({ reportClientDiagnostic: mocks.report }));
 vi.mock("@/lib/chat-grounding-mutation", async (original) => ({
@@ -122,6 +127,61 @@ describe("ChatConnectorsControl", () => {
     expect(within(panel).getByRole("switch", { name: /wiki/ })).toBeChecked();
     expect(within(panel).getByRole("switch", { name: /build/ })).not.toBeChecked();
     expect(within(panel).getByRole("switch", { name: /Lab Jira/ })).toBeChecked();
+  });
+
+  it("binds a GitHub Pod separately from the already connected Jira Pod", async () => {
+    const user = userEvent.setup();
+    const pod: GitHubPodView = {
+      id: "ce709380-30d3-4f4a-9c44-507157a34269",
+      displayName: "Review repository",
+      revision: 1,
+      generation: 1,
+      connection: { id: "synthetic-connection", generation: 1 },
+      connectionCurrent: true,
+      repositories: [],
+      defaultRepositoryId: 1,
+      templateSource: { kind: "repository" },
+    };
+    const previous = { ...CHAT, jiraPodBinding: binding("pod-one") };
+    const updated: Chat = {
+      ...previous,
+      githubBindingGeneration: 1,
+      githubPodBinding: {
+        podId: pod.id,
+        bindingGeneration: 1,
+        connectedAtMs: 1,
+      },
+    };
+    const persist = vi.fn<typeof updateGroundingScopes>().mockResolvedValue(updated);
+    const changed = vi.fn();
+    const { rerender } = render(
+      <ChatConnectorsControl
+        chat={previous}
+        onChatChanged={changed}
+        list={list}
+        listGitHub={async () => [pod]}
+        persist={persist}
+      />,
+    );
+    const menu = await open(user);
+    await user.click(await within(menu).findByRole("switch", { name: "Review repository" }));
+    expect(persist).toHaveBeenCalledExactlyOnceWith(
+      previous,
+      { githubPodId: pod.id },
+      expect.any(Function),
+    );
+    await waitFor(() => expect(changed).toHaveBeenCalledWith(updated));
+    rerender(
+      <ChatConnectorsControl
+        chat={updated}
+        onChatChanged={changed}
+        list={list}
+        listGitHub={async () => [pod]}
+        persist={persist}
+      />,
+    );
+    expect(within(menu).getByRole("switch", { name: /Lab Jira/ })).toBeChecked();
+    expect(within(menu).getByRole("switch", { name: "Review repository" })).toBeChecked();
   });
 
   it("PATCHes the narrowed server selection and publishes the confirmed Chat", async () => {

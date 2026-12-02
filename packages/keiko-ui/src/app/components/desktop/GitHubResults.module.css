@@ -1,0 +1,23 @@
+.cmpHeading {
+  margin: 0;
+  font-size: var(--text-body);
+}
+
+.cmpEntry {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.cmpEntry + .cmpEntry {
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.cmpPatch {
+  max-block-size: 20rem;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

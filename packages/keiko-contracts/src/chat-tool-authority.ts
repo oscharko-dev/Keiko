@@ -59,11 +59,14 @@ export type KnowledgeChatToolAuthoritySubject =
  */
 export type ConnectedFolderChatToolAuthoritySubject =
   DigestBoundChatToolAuthoritySubject<"connected-folder">;
+/** A server-owned GitHub Pod generation and Chat selection bound as one digest. */
+export type GitHubChatToolAuthoritySubject = DigestBoundChatToolAuthoritySubject<"github-pod">;
 export type ChatToolAuthoritySubject =
   | JiraChatToolAuthoritySubject
   | McpChatToolAuthoritySubject
   | KnowledgeChatToolAuthoritySubject
-  | ConnectedFolderChatToolAuthoritySubject;
+  | ConnectedFolderChatToolAuthoritySubject
+  | GitHubChatToolAuthoritySubject;
 
 /** Ordinary Chat authority has no repository, branch, Editor session or Coding runtime. */
 export interface ChatToolAuthorityEnvelope {
@@ -83,6 +86,7 @@ export interface ChatToolAuthorityEnvelope {
     | "mcp.tools"
     | "knowledge.read"
     | "folder.read"
+    | "source-control.read"
   )[];
   readonly budget: CodingWorkbenchBudget & { readonly maxPatchBytes: 0 };
   readonly expiresAt: string;
@@ -104,7 +108,11 @@ function localSubjectScope(subject: unknown): string | undefined {
 }
 /** Subjects identified by one server-derived configuration digest instead of Jira generations. */
 function isDigestSubject(value: Record<string, unknown>): boolean {
-  return value.kind === "configured-mcp" || LOCAL_SUBJECT_SCOPES.has(value.kind);
+  return (
+    value.kind === "configured-mcp" ||
+    value.kind === "github-pod" ||
+    LOCAL_SUBJECT_SCOPES.has(value.kind)
+  );
 }
 const SUBJECT_KEYS = [
   "actorDigest",
@@ -193,6 +201,7 @@ function validateModes(value: Record<string, unknown>, errors: string[]): void {
 function scopesFor(subject: unknown): ReadonlySet<string> {
   const local = localSubjectScope(subject);
   if (local !== undefined) return new Set([local]);
+  if (isRecord(subject) && subject.kind === "github-pod") return new Set(["source-control.read"]);
   return isRecord(subject) && subject.kind === "configured-mcp"
     ? new Set(["mcp.tools"])
     : CONNECTOR_SCOPES;
@@ -362,7 +371,8 @@ function readGrantFamily(subject: unknown): { kind: string; disclosure: ReadDisc
     : { kind: "jira-chat-read-grant", disclosure: CHAT_TOOL_READ_DISCLOSURE_VERSION };
 }
 function validateReadGrantSubject(value: unknown, errors: string[]): void {
-  if (localSubjectScope(value) !== undefined) errors.push("chatReadGrant.subject is invalid");
+  if (localSubjectScope(value) !== undefined || (isRecord(value) && value.kind === "github-pod"))
+    errors.push("chatReadGrant.subject is invalid");
   const subject = validateChatToolAuthoritySubject(value);
   if (!subject.ok) errors.push(...subject.errors);
 }

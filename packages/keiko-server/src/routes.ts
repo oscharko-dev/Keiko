@@ -429,6 +429,7 @@ import {
   handleVerifyAtlassianConnectorCredential,
 } from "./atlassian/credentialRoutes.js";
 import { githubConnectionRoutes } from "./github/connectionRoutes.js";
+import { githubPodRoutes } from "./github/podRoutes.js";
 import {
   handleCancelAtlassianConnectorSyncJob,
   handleGetAtlassianConnectorSyncJob,
@@ -1557,6 +1558,7 @@ export const API_ROUTES: readonly RouteDefinition[] = [
     handler: handleCancelJiraHumanInput,
   },
   ...githubConnectionRoutes,
+  ...githubPodRoutes,
   // Issue #2241 (Epic #2238, ADR-0128) — Atlassian connector credential custody. Write-only
   // after creation: create answers authRef + metadata (never the secret), list is metadata-only,
   // delete removes ciphertext + metadata and invalidates the authRef, and verify runs one bounded

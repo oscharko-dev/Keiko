@@ -30,6 +30,7 @@ interface ReadContext {
 }
 
 export interface GitHubConnectionRuntime {
+  readonly withPodWriteLease: <T>(operation: () => T) => T;
   readonly custody: GitHubConnectionCustody;
   readonly activityLog: ServerLogSink;
   readonly read: (identity: Identity) => GitHubStoredConnection | undefined;
@@ -100,7 +101,7 @@ export function createGitHubConnectionRuntime(
         baseUrl,
         expectedAddressClass,
       }),
-    onCleanupFailure: (correlationId) => {
+    recordCleanupFailure: (correlationId) => {
       recordGitHubConnectionActivity(
         options.activityLog,
         correlationId,
@@ -114,6 +115,7 @@ export function createGitHubConnectionRuntime(
     custody,
     activityLog: options.activityLog,
     read: execution.read,
+    withPodWriteLease: execution.withCustodyLease,
     request: (identity, operation, context): Promise<GitHubHttpReadResult> => {
       const current = execution.read(identity);
       const endpoints = githubConnectionEndpoints(current?.view.baseUrl);

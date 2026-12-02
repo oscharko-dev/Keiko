@@ -9,6 +9,7 @@ import type {
   ChatToolAuthorityEnvelope,
   ConnectedFolderChatToolAuthoritySubject,
   KnowledgeChatToolAuthoritySubject,
+  GitHubChatToolAuthoritySubject,
   CodingWorkbenchRuntimeDelegationUsage,
   EditorAgentGovernedAuthorityReference,
 } from "@oscharko-dev/keiko-contracts";
@@ -19,13 +20,14 @@ import { jiraChatActorDigest } from "./atlassian/jiraPodAccess.js";
 import { recordChatAuthorityResult } from "./editor/chatAuthorityActivity.js";
 import { chatToolTurnBudget } from "./chat-tool-turn-budget.js";
 
-// A local Chat source is read on this device: Knowledge Pods and a connected folder. Both carry one
-// server-derived configuration digest, one read scope, no consent grant and no write approval, so
-// their authority lifecycle is one implementation parameterized by the source.
+// Read-only sources carry a server-derived digest, one read scope and no write approval.
+// The subject contract distinguishes local reads from network connector access.
 
 export type LocalChatSourceSubject =
-  KnowledgeChatToolAuthoritySubject | ConnectedFolderChatToolAuthoritySubject;
-export type LocalChatSourceScope = "knowledge.read" | "folder.read";
+  | KnowledgeChatToolAuthoritySubject
+  | ConnectedFolderChatToolAuthoritySubject
+  | GitHubChatToolAuthoritySubject;
+export type LocalChatSourceScope = "knowledge.read" | "folder.read" | "source-control.read";
 
 export type LocalChatSourceAuthorityDeps = Pick<
   UiHandlerDeps,
@@ -34,6 +36,7 @@ export type LocalChatSourceAuthorityDeps = Pick<
   | "agentAuthorityRegistry"
   | "autonomousDeliveryDeploymentCeiling"
   | "chatToolTurnBudget"
+  | "githubPods"
 >;
 
 export type LocalChatSourceEnvelope<
@@ -77,7 +80,11 @@ export interface LocalChatSource<
    * Digest of the Chat's current server-owned selection of this source, or undefined when the Chat
    * has none. A changed selection changes the digest, so it can never reuse a retained authority.
    */
-  readonly configurationDigest: (chat: Chat) => string | undefined;
+  readonly configurationDigest: (
+    chat: Chat,
+    deps: LocalChatSourceAuthorityDeps,
+    actorDigest: string,
+  ) => string | undefined;
   readonly subject: (facts: {
     readonly actorDigest: string;
     readonly chatId: string;
@@ -134,7 +141,7 @@ function currentSubject<Subject extends LocalChatSourceSubject, Scope extends Lo
   const chat = deps.store.findChatById(chatId);
   const actorDigest = jiraChatActorDigest(deps);
   if (chat === undefined || chat.status === "closed" || actorDigest === undefined) return undefined;
-  const configurationDigest = source.configurationDigest(chat);
+  const configurationDigest = source.configurationDigest(chat, deps, actorDigest);
   return configurationDigest === undefined
     ? undefined
     : source.subject({ actorDigest, chatId, configurationDigest });
@@ -248,7 +255,7 @@ function resolve<Subject extends LocalChatSourceSubject, Scope extends LocalChat
   );
 }
 
-/** One authority lifecycle for a local Chat source; the source names its kind, scope and digest. */
+/** One lifecycle for a read-only Chat source. */
 export function createLocalChatSourceAuthority<
   Subject extends LocalChatSourceSubject,
   Scope extends LocalChatSourceScope,
