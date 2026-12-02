@@ -78,7 +78,7 @@ import {
   jiraOperationForTool,
   jiraOperationBindingForTool,
 } from "./jiraProviderComposition.js";
-import type { JiraOperationBinding } from "@oscharko-dev/keiko-connectors/jira-provider";
+import type { JiraOperationBinding } from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import { jiraCatalogResult } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { chatApprovalContinuationIsLive } from "../chat-approval-continuation-state.js";
 

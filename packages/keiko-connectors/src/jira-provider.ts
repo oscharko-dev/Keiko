@@ -29,6 +29,7 @@ export * from "./jira-provider/jiraProjectCategoryMutationDescriptors.js";
 export * from "./jira-provider/jiraProjectLifecycleMutationDescriptors.js";
 export * from "./jira-provider/jiraProjectLifecycleSchemas.js";
 export * from "./jira-provider/jiraProjectStructureDescriptors.js";
+export { JIRA_READ_DURATION_MS } from "./jira-provider/jiraReadDuration.js";
 export * from "./jira-provider/jiraReadFailureGuidance.js";
 export * from "./jira-provider/jiraReciprocalLinkDescriptors.js";
 export * from "./jira-provider/jiraReleaseLifecycleDescriptors.js";

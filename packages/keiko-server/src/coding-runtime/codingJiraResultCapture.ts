@@ -23,7 +23,7 @@ import { jiraOperationForTool } from "../atlassian/jiraProviderComposition.js";
 import type {
   JiraOperationBinding,
   JiraOperationContract,
-} from "@oscharko-dev/keiko-connectors/jira-provider";
+} from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import {
   isManagedMcpFailure,
   managedCatalogProjection,

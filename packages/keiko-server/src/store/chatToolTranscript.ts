@@ -2,7 +2,7 @@ import {
   isJiraOperationBinding,
   jiraOperationActionDigest,
   type JiraOperationBinding,
-} from "@oscharko-dev/keiko-connectors/jira-provider";
+} from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
 import type { DatabaseSync } from "node:sqlite";
 import type {

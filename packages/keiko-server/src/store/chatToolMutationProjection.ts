@@ -14,7 +14,7 @@ import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import {
   jiraOperationActionDigest,
   type JiraOperationBinding,
-} from "@oscharko-dev/keiko-connectors/jira-provider";
+} from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { ChatMessage } from "./types.js";
 import type { ChatToolMutationRecord } from "./chatToolMutationTypes.js";

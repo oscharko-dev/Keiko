@@ -16,7 +16,7 @@ import {
 } from "@oscharko-dev/keiko-mcp";
 import { ToolCatalogError } from "@oscharko-dev/keiko-tool-catalog";
 import { mcpToolKey } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
-import { jiraOperationDefinitions } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { jiraOperationDefinitions } from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import {
   createJiraCatalogDiscoveryProvider,
   JIRA_CATALOG_DISCOVERY_TOOLS,

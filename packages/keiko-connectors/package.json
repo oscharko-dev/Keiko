@@ -26,6 +26,10 @@
     "./jira-mutation-tool-id": {
       "types": "./dist/jira-provider/jiraMutationToolId.d.ts",
       "import": "./dist/jira-provider/jiraMutationToolId.js"
+    },
+    "./jira-operation-registry": {
+      "types": "./dist/jira-provider/jiraOperationRegistry.d.ts",
+      "import": "./dist/jira-provider/jiraOperationRegistry.js"
     }
   },
   "scripts": {

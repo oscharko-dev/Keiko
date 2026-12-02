@@ -18,7 +18,7 @@ import type {
 import { sameWriteAction } from "./chatWriteApprovalState.js";
 import { decideAtlassianEnvelopeAction } from "./actionPolicy.js";
 import { isCurrentJiraOperationBinding } from "./jiraProviderComposition.js";
-import { jiraOperationActionDigest } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { jiraOperationActionDigest } from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import { resolveCurrentJiraChatAuthority } from "./jiraChatAuthority.js";
 import { chatApprovalContinuationIsLive } from "../chat-approval-continuation-state.js";
 import {
