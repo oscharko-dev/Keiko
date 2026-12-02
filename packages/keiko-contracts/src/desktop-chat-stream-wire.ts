@@ -6,6 +6,7 @@
  * demand (`check:editor-bundle-size`).
  */
 import { exactKeys, isRecord as isWireRecord } from "./contract-validation-primitives.js";
+import { foldToolOperationName } from "./governed-tool-catalog.js";
 import { parseSafely } from "./managed-lsp-parse-safely.js";
 import {
   CHAT_TOOL_READ_DISCLOSURE_VERSION,
@@ -73,7 +74,10 @@ function isDesktopChatWriteApprovalData(data: unknown): boolean {
     /^[\w-]{1,128}$/u.test(data.messageId) &&
     isChatToolCallView(data.call) &&
     isChatToolWriteApprovalView(data.approval) &&
-    data.call.name === data.approval.operation.replaceAll(".", "_")
+    data.call.name ===
+      (data.approval.kind === "jira-chat-write"
+        ? foldToolOperationName(data.approval.operation)
+        : data.approval.operation.replaceAll(".", "_"))
   );
 }
 
