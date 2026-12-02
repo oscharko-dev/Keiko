@@ -1,6 +1,7 @@
 import type { ChatToolBatchProgress } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { isDesktopChatStreamEvent } from "@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire";
 import { describe, expect, it } from "vitest";
+import { jiraOperationNameKey } from "./atlassian/jiraCatalogDiscovery.js";
 import { toolEventIdentity, toolTranscriptEvents } from "./chat-stream-handlers.js";
 import type { ChatMessage } from "./store/index.js";
 
@@ -73,3 +74,53 @@ describe("tool-exchange frames of a running draft batch", () => {
     expect(toolEventIdentity(event)).toBe("exchange:batch-1:started:");
   });
 });
+
+it.each(["jira.sprint-create", "jira.sprint-move-issues"] as const)(
+  "delivers the exact %s review through the browser wire",
+  (operation) => {
+    const call = { id: "call-1", name: jiraOperationNameKey(operation), arguments: {} };
+    const chatMessage: ChatMessage = {
+      id: "message-1",
+      chatId: "chat-1",
+      role: "user",
+      content: "Review this action",
+      timestamp: 1000,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+      toolTranscript: {
+        schemaVersion: 1,
+        exchanges: [
+          {
+            call,
+            approval: {
+              kind: "jira-chat-write",
+              approvalId: "approval-1",
+              chatId: "chat-1",
+              podId: "d5f5681e-ce98-4c3c-b27e-51d707c9d018",
+              bindingGeneration: 1,
+              authenticationGeneration: 1,
+              invocationId: "invocation-1",
+              operation,
+              actionDigest: "a".repeat(64),
+              requestedAt: 1000,
+              expiresAt: 2000,
+              state: "pending",
+            },
+          },
+        ],
+      },
+    };
+    const [, frame] = toolTranscriptEvents(chatMessage);
+    if (frame?.event !== "tool-write-approval") throw new TypeError("Missing approval frame");
+    expect(isDesktopChatStreamEvent(frame)).toBe(true);
+    expect(
+      isDesktopChatStreamEvent({
+        ...frame,
+        data: { ...frame.data, call: { ...call, name: "jira_comment" } },
+      }),
+    ).toBe(false);
+  },
+);
