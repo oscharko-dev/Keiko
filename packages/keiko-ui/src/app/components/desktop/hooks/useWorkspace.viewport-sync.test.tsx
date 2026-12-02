@@ -144,6 +144,71 @@ describe("workspace maximized viewport adaptation", () => {
   });
 });
 
+// #4587: moving the browser to a monitor with another resolution or scaling resized the workspace,
+// and every floating window beyond the new edge was clamped into the stored layout. The windows
+// collapsed onto the same edge strip, overlapped, and stayed there after moving back.
+describe("placed floating layout across a workspace resize", () => {
+  function prepareResize(): (width: number, height: number) => void {
+    let resize = (): void => undefined;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
+    return (width, height): void => {
+      vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue(
+        new DOMRect(0, 0, width, height),
+      );
+      act(resize);
+    };
+  }
+
+  function placed(id: string, x: number, y: number): AppWindow {
+    return {
+      id,
+      type: "agents",
+      x,
+      y,
+      w: 300,
+      h: 240,
+      z: 1,
+      max: false,
+      zoom: 1,
+      cfg: { runId: "run-existing", workflow: "verify" },
+    };
+  }
+
+  it("keeps every stored position through a smaller workspace and back", () => {
+    const resize = prepareResize();
+    const layout = [placed("left", 40, 40), placed("middle", 700, 300), placed("right", 980, 420)];
+    window.localStorage.setItem(WS_LS, JSON.stringify(layout));
+    render(<Harness />);
+    resize(1280, 720);
+    resize(640, 360);
+    expect(latest?.wins?.map(({ id, x, y }) => ({ id, x, y }))).toEqual(
+      layout.map(({ id, x, y }) => ({ id, x, y })),
+    );
+    resize(1280, 720);
+    expect(latest?.wins?.map(({ id, x, y }) => ({ id, x, y }))).toEqual(
+      layout.map(({ id, x, y }) => ({ id, x, y })),
+    );
+  });
+
+  it("still fits a maximized window to the new workspace", () => {
+    const resize = prepareResize();
+    window.localStorage.setItem(WS_LS, JSON.stringify(remoteWindows()));
+    render(<Harness />);
+    resize(640, 360);
+    expect(latest?.wins?.[0]).toMatchObject({ w: 640, h: 360, max: true });
+    expect(latest?.wins?.[1]).toMatchObject({ x: 40, y: 50 });
+  });
+});
+
 describe("fresh local window viewport adaptation", () => {
   function prepareResize(): () => void {
     let resize = (): void => undefined;

@@ -5,6 +5,7 @@ import { WIN_TYPES } from "../windows/WindowsRegistry";
 import type { AppWindow, SnapPrev } from "../windows/types";
 import { fitInitialWindowSize } from "./workspaceActions";
 import type { ViewportWorld } from "./useWorkspace.types";
+import { clampWorkspaceWindowOrigin } from "../windowRecovery";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 
 export interface AutomaticWindowSizing {
@@ -114,24 +115,59 @@ function fitWindowVertically(window: AppWindow, vp: ViewportWorld): SnapPrev | u
   return { x: window.x, y, w: window.w, h };
 }
 
+export interface DisplayFitOptions {
+  /**
+   * Shows a window whose title bar a smaller workspace left out of reach at the nearest grabbable
+   * position (audit C132). Like every display fit it never rewrites the stored frame (#4587).
+   */
+  readonly recoverStranded?: boolean;
+}
+
+function recoverStrandedWindow(window: AppWindow, vp: ViewportWorld): AppWindow {
+  const { x, y } = clampWorkspaceWindowOrigin(window, vp);
+  return x === window.x && y === window.y ? window : { ...window, x, y };
+}
+
+function displayFitFor(
+  window: AppWindow,
+  vp: ViewportWorld,
+  zoom: number,
+  recover: boolean,
+): SnapPrev | undefined {
+  const shown = recover ? recoverStrandedWindow(window, vp) : window;
+  const vertical =
+    zoom <= 1 && overlapsViewport(shown, vp) ? fitWindowVertically(shown, vp) : undefined;
+  if (vertical !== undefined) return vertical;
+  return shown === window ? undefined : geometryOf(shown);
+}
+
 /**
- * Computes display-only frames for restored windows that overflow the visible workspace. Stored
- * frames are never rewritten, so a later, larger screen shows the original geometry again.
- * Maximized and minimized windows, windows off screen, and zoomed-in views are left alone.
+ * Computes display-only frames for windows that overflow the visible workspace. Stored frames are
+ * never rewritten, so a later, larger screen shows the original geometry again. Maximized and
+ * minimized windows are left alone; off-screen windows only with `recoverStranded`, and zoomed-in
+ * views keep their height.
  */
 export function computeDisplayFits(
   windows: readonly AppWindow[],
   vp: ViewportWorld,
   zoom: number,
+  options: DisplayFitOptions = {},
 ): ReadonlyMap<string, DisplayFit> {
   const fits = new Map<string, DisplayFit>();
-  if (zoom > 1 || vp.w <= 0 || vp.h <= 0) return fits;
+  if (vp.w <= 0 || vp.h <= 0) return fits;
+  const recover = options.recoverStranded === true;
   for (const window of windows) {
-    if (window.max || window.minimized === true || !overlapsViewport(window, vp)) continue;
-    const to = fitWindowVertically(window, vp);
+    if (window.max || window.minimized === true) continue;
+    const to = displayFitFor(window, vp, zoom, recover);
     if (to !== undefined) fits.set(window.id, { from: geometryOf(window), to });
   }
   return fits;
+}
+
+function countStrandedWindows(windows: readonly AppWindow[], vp: ViewportWorld): number {
+  return windows.filter(
+    (window) => !isHiddenWindow(window) && recoverStrandedWindow(window, vp) !== window,
+  ).length;
 }
 
 /**
@@ -208,10 +244,27 @@ function useObservedSize(wsRef: RefObject<HTMLElement | null>): {
   return size;
 }
 
+const RECOVER_STRANDED: DisplayFitOptions = { recoverStranded: true };
+
+/** Reports a change in how many windows are shown within reach instead of at their stored frame. */
+function useStrandedWindowReport(): (count: number) => void {
+  const reported = useRef(0);
+  return useCallback((count: number): void => {
+    if (count === reported.current) return;
+    reported.current = count;
+    if (count === 0) return;
+    reportClientDiagnostic("Workspace window shown within reach of the visible area.", {
+      composerActivity: "workspace-viewport-fitted",
+    });
+  }, []);
+}
+
 /**
  * Display fits are computed only at three moments: layout restore, workspace resize (every
  * window), and when a window reappears (un-minimized or un-maximized, that window only). Pan and
  * zoom never recompute them, so a window the person deliberately panned below the fold stays put.
+ * A resize, such as moving the browser to another monitor, never changes the stored layout: a
+ * window it strands is only shown within reach until the workspace is large enough again (#4587).
  */
 export function useDisplayFittedWindows(
   wsRef: RefObject<HTMLElement | null>,
@@ -223,12 +276,15 @@ export function useDisplayFittedWindows(
   const latest = useRef({ windows, view, size });
   latest.current = { windows, view, size };
   const hidden = useRef(new Map<string, boolean>());
+  const reportStranded = useStrandedWindowReport();
   const restored = windows !== null;
   useEffect(() => {
     const { windows: current, view: v } = latest.current;
     if (current === null || size.w <= 0 || size.h <= 0) return;
-    setFits(computeDisplayFits(current, worldViewport(size, v), v.zoom));
-  }, [size, restored]);
+    const vp = worldViewport(size, v);
+    reportStranded(countStrandedWindows(current, vp));
+    setFits(computeDisplayFits(current, vp, v.zoom, RECOVER_STRANDED));
+  }, [size, restored, reportStranded]);
   useEffect(() => {
     if (windows === null) return;
     const previous = hidden.current;
@@ -236,7 +292,7 @@ export function useDisplayFittedWindows(
     const reappeared = windows.filter((w) => previous.get(w.id) === true && !isHiddenWindow(w));
     const { size: s, view: v } = latest.current;
     if (reappeared.length === 0 || s.w <= 0 || s.h <= 0) return;
-    const next = computeDisplayFits(reappeared, worldViewport(s, v), v.zoom);
+    const next = computeDisplayFits(reappeared, worldViewport(s, v), v.zoom, RECOVER_STRANDED);
     setFits((current) =>
       mergeFits(
         current,

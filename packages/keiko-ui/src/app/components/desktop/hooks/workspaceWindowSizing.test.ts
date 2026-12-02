@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import type { AppWindow } from "../windows/types";
 import { WIN_TYPES } from "../windows/WindowsRegistry";
 import {
@@ -7,6 +8,10 @@ import {
   computeDisplayFits,
   useDisplayFittedWindows,
 } from "./workspaceWindowSizing";
+import {
+  WINDOW_RECOVERY_TITLEBAR_HEIGHT_PX,
+  WINDOW_RECOVERY_VISIBLE_WIDTH_PX,
+} from "../windowRecovery";
 
 // A 1400x824 visible workspace (the viewport already ends above the 76px dock).
 const vp = { x: 0, y: 0, w: 1400, h: 824 };
@@ -78,9 +83,43 @@ describe("display fits for restored window frames", () => {
   });
 });
 
+// #4587: title-bar recovery (audit C132) after a workspace resize is display-only.
+describe("display recovery for windows stranded by a smaller workspace", () => {
+  const small = { x: 0, y: 0, w: 640, h: 360 };
+  const recover = { recoverStranded: true } as const;
+
+  it("shows a window beyond the right or bottom edge within reach, without rewriting it", () => {
+    const stored = chat({ x: 980, y: 420, w: 300, h: 240 });
+    const [shown] = applyDisplayFits([stored], computeDisplayFits([stored], small, 1, recover));
+    expect(shown?.x).toBe(small.w - WINDOW_RECOVERY_VISIBLE_WIDTH_PX);
+    expect(shown?.y).toBeLessThanOrEqual(small.h - WINDOW_RECOVERY_TITLEBAR_HEIGHT_PX);
+    expect(stored).toMatchObject({ x: 980, y: 420 });
+  });
+
+  it("recovers stranded windows at any zoom, but fits heights only up to zoom 1", () => {
+    const stored = chat({ x: 2000, y: 40, w: 300, h: 240 });
+    expect(computeDisplayFits([stored], small, 2, recover).get("chat-1")?.to).toMatchObject({
+      x: small.w - WINDOW_RECOVERY_VISIBLE_WIDTH_PX,
+      y: 40,
+      h: 240,
+    });
+  });
+
+  it("leaves reachable, maximized and minimized windows alone and recovers nothing by default", () => {
+    const wins = [
+      chat({ id: "reachable", x: 400, y: 40, w: 300, h: 240 }),
+      chat({ id: "max", x: 2000, max: true }),
+      chat({ id: "min", x: 2000, minimized: true }),
+    ];
+    expect(computeDisplayFits(wins, small, 1, recover).size).toBe(0);
+    expect(computeDisplayFits([chat({ x: 2000, h: 240 })], small, 1).size).toBe(0);
+  });
+});
+
 describe("useDisplayFittedWindows", () => {
   let fireResize: () => void = () => undefined;
   let height = 824;
+  let width = 1400;
 
   beforeEach(() => {
     vi.stubGlobal(
@@ -96,7 +135,9 @@ describe("useDisplayFittedWindows", () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+    resetClientDiagnosticWriter();
     height = 824;
+    width = 1400;
   });
 
   function render(initial: readonly AppWindow[] | null): {
@@ -104,7 +145,7 @@ describe("useDisplayFittedWindows", () => {
     readonly rerender: (wins: readonly AppWindow[] | null) => void;
   } {
     const el = document.createElement("div");
-    el.getBoundingClientRect = (): DOMRect => ({ width: 1400, height }) as DOMRect;
+    el.getBoundingClientRect = (): DOMRect => ({ width, height }) as DOMRect;
     const wsRef = { current: el };
     const view = { x: 0, y: 0, zoom: 1 };
     const hook = renderHook(
@@ -126,6 +167,34 @@ describe("useDisplayFittedWindows", () => {
     expect(stored.y).toBe(24);
 
     height = 1100;
+    act(() => {
+      fireResize();
+    });
+    expect(result.current?.[0]).toBe(stored);
+  });
+
+  it("shows a stranded window within reach on a narrower workspace and restores it later", () => {
+    const diagnostic = vi.fn();
+    setClientDiagnosticWriter(diagnostic);
+    const stored = chat({ x: 980, y: 40, w: 300, h: 240 });
+    const { result } = render([stored]);
+    act(() => {
+      fireResize();
+    });
+    expect(result.current?.[0]).toBe(stored);
+
+    width = 640;
+    act(() => {
+      fireResize();
+    });
+    expect(result.current?.[0]).toMatchObject({ x: 640 - WINDOW_RECOVERY_VISIBLE_WIDTH_PX, y: 40 });
+    expect(stored.x).toBe(980);
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Workspace window shown within reach of the visible area.",
+      { composerActivity: "workspace-viewport-fitted" },
+    );
+
+    width = 1400;
     act(() => {
       fireResize();
     });
