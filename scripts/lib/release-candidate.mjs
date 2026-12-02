@@ -337,6 +337,29 @@ function writtenCommitSha(body) {
 }
 
 /**
+ * A refused tag write is a failure unless the tag already holds the plan's goal. The candidate run
+ * and the release button decide from the same missing tag and can both write it: on 2026-12-02 the
+ * button ran 19 s after the merge push, won the create, and the candidate's identical create got
+ * HTTP 422 and turned dev red. The refusal is read back with the tag token; only a tag that points
+ * at exactly this candidate is accepted, and a missing, unreadable or different tag still fails.
+ */
+function refusedWriteOutcome({ candidateSha, plan, repository, runGhWithTagToken }) {
+  let current;
+  try {
+    current = remoteTagCommit(runGhWithTagToken, repository, plan.tag);
+  } catch {
+    fail(
+      `the ${plan.tag} tag could not be written (${plan.action}), and it could not be read back.`,
+    );
+  }
+  if (current === candidateSha) return "already-current";
+  fail(
+    `the ${plan.tag} tag could not be written (${plan.action}); it points at ` +
+      `${current ?? "nothing"}, not ${candidateSha}.`,
+  );
+}
+
+/**
  * Writes the tag for a create or move plan with the tag token and proves the result from the
  * write's own response body. Any other plan writes nothing.
  *
@@ -346,14 +369,17 @@ function writtenCommitSha(body) {
  * failed job. The write's own response body carries the ref just written — `object.sha` is the
  * commit the ref now points at, atomic with the write and immune to that race — so verify from
  * the body instead. This is not a retry; it is the correct authority for the write's result.
+ * A refused write is read back once (refusedWriteOutcome): the refusal carries no ref, and only
+ * the tag's current commit can say whether a concurrent writer already reached the same goal.
  *
  * @param runGhWithTagToken  (args) => {status, stdout, stderr, error}; the GitHub App token
+ * @returns {false | "written" | "already-current"}  false when the plan writes nothing
  */
 export function applyReleaseCandidatePlan({ candidateSha, plan, repository, runGhWithTagToken }) {
   if (!WRITING_ACTIONS.has(plan.action)) return false;
   const result = runGhWithTagToken(writeArgs(repository, plan, candidateSha));
   if (result?.error !== undefined || result?.status !== 0) {
-    fail(`the ${plan.tag} tag could not be written (${plan.action}).`);
+    return refusedWriteOutcome({ candidateSha, plan, repository, runGhWithTagToken });
   }
   let body;
   try {
@@ -367,7 +393,7 @@ export function applyReleaseCandidatePlan({ candidateSha, plan, repository, runG
       `${plan.tag} points at ${writtenSha ?? "?"} after the write (${plan.action}), not ${candidateSha}.`,
     );
   }
-  return true;
+  return "written";
 }
 
 const RUN_MODES = new Set(["--plan", "--apply", "--request"]);
@@ -421,26 +447,33 @@ export function runReleaseCandidate({
     fail(`${plan.tag} cannot be released from ${candidateSha}: ${plan.reason}.`);
   }
   const writes = mode !== "--plan" && WRITING_ACTIONS.has(plan.action);
+  let outcome = false;
   if (writes) {
     requireTagToken(env);
-    applyReleaseCandidatePlan({ candidateSha, plan, repository, runGhWithTagToken });
+    outcome = applyReleaseCandidatePlan({ candidateSha, plan, repository, runGhWithTagToken });
   }
-  const line = reportLine({ candidateSha, plan, request, writes });
+  const line = reportLine({ candidateSha, outcome, plan, request });
   reportRun({ appendFile, env, line, mode, plan });
   return { line, plan };
 }
 
-function reportLine({ candidateSha, plan, request, writes }) {
+function writtenState(outcome, plan) {
+  return outcome === "already-current"
+    ? `${plan.tag} already written by a concurrent run (${plan.action} refused)`
+    : `${plan.tag} written (${plan.action})`;
+}
+
+function reportLine({ candidateSha, outcome, plan, request }) {
   if (request) {
-    const tagState = writes ? `${plan.tag} written (${plan.action})` : plan.reason;
+    const tagState = outcome === false ? plan.reason : writtenState(outcome, plan);
     return (
       `Release ${plan.tag} requested for ${candidateSha}: ${tagState}. The publish starts by ` +
       "itself once the tag build and every release-required check are green."
     );
   }
-  return writes
-    ? `Release candidate ${candidateSha}: ${plan.tag} written (${plan.action}), ${plan.reason}.`
-    : `Release candidate ${candidateSha}: ${plan.action}, ${plan.reason}.`;
+  return outcome === false
+    ? `Release candidate ${candidateSha}: ${plan.action}, ${plan.reason}.`
+    : `Release candidate ${candidateSha}: ${writtenState(outcome, plan)}, ${plan.reason}.`;
 }
 
 // A job that writes the tag passes the allowlist, and an empty or malformed value fails it closed; the
