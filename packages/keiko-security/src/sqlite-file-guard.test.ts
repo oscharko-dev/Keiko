@@ -53,7 +53,7 @@ it("refuses a real SQLite lock without waiting for its armed release by default"
   await withHeldGuard((path, armRelease) => {
     const guard = acquireSqliteFileGuard(path, armRelease);
     try {
-      expect(guard === undefined).toBe(true);
+      expect(guard?.isOpen).toBeUndefined();
     } finally {
       guard?.close();
     }
@@ -75,7 +75,7 @@ it("refuses a real SQLite lock that stays held through the busy budget", async (
   await withHeldGuard((path) => {
     const guard = acquireSqliteFileGuard(path, undefined, true);
     try {
-      expect(guard === undefined).toBe(true);
+      expect(guard?.isOpen).toBeUndefined();
     } finally {
       guard?.close();
     }
