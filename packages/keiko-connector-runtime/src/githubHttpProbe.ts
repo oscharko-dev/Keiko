@@ -1,5 +1,6 @@
 import {
   GITHUB_REST_API_VERSION,
+  GitHubConnectionCustodyError,
   githubConnectionEndpoints,
   isSafeConnectorToken,
   verifyGitHubConnection,
@@ -163,6 +164,7 @@ async function dispatch(
       const headers = preferredHeaders(request);
       if (request.sendCredential) {
         token = options.resolveToken();
+        if (token === undefined) throw new GitHubConnectionCustodyError("changed");
         if (!isSafeConnectorToken(token)) throw new InvalidGitHubToken();
         headers.set("Authorization", `Bearer ${token}`);
       }
@@ -338,14 +340,29 @@ export async function requestGatewayGitHubRead(
     options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]);
   try {
     const { response, token } = await dispatch(options, target, request, signal);
-    return await readOperationResponse(response, token, request);
+    const result = await readOperationResponse(response, token, request);
+    options.signal?.throwIfAborted();
+    return result;
   } catch (error) {
-    const reason = gatewayFailureReason(error);
-    recordGitHubTransportFailure(options, "read", reason);
-    if (reason === "invalid-or-expired-token")
-      return { kind: "response", status: 401, headers: new Headers(), body: undefined };
-    return { kind: "transport-failure", reason };
+    return recordGitHubReadFailure(options, error);
   }
+}
+
+function recordGitHubReadFailure(
+  options: GitHubGatewayHttpOptions,
+  error: unknown,
+): GitHubHttpReadResult {
+  options.signal?.throwIfAborted();
+  if (error instanceof GitHubConnectionCustodyError) {
+    if (error.code === "changed" || error.code === "authorization-changed")
+      return { kind: "stale-connection" };
+    throw error;
+  }
+  const reason = gatewayFailureReason(error);
+  recordGitHubTransportFailure(options, "read", reason);
+  if (reason === "invalid-or-expired-token")
+    return { kind: "response", status: 401, headers: new Headers(), body: undefined };
+  return { kind: "transport-failure", reason };
 }
 
 function gatewayFailureReason(error: unknown): TransportFailure {
@@ -372,6 +389,23 @@ function recordGitHubTransportFailure(
   );
 }
 
+async function verificationTarget(
+  endpoints: GitHubTargetAdmission["endpoints"],
+  expectedAddressClass: GitHubGatewayVerificationOptions["expectedAddressClass"],
+  signal: AbortSignal,
+): Promise<GitHubTargetAdmission | undefined> {
+  const addressClass =
+    endpoints.deployment === "enterprise-server"
+      ? await resolveConnectorAddressClass(endpoints.restUrl, signal)
+      : "public";
+  if (
+    (addressClass !== "public" && addressClass !== "private") ||
+    (expectedAddressClass !== undefined && expectedAddressClass !== addressClass)
+  )
+    return undefined;
+  return { endpoints, addressClass };
+}
+
 /** Verify one operator-provided connection. Its address class remains fixed across both probes. */
 export async function verifyGatewayGitHubConnection(
   options: GitHubGatewayVerificationOptions,
@@ -382,22 +416,17 @@ export async function verifyGatewayGitHubConnection(
   const signal =
     options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]);
   try {
-    const addressClass =
-      endpoints.deployment === "enterprise-server"
-        ? await resolveConnectorAddressClass(endpoints.restUrl, signal)
-        : "public";
-    if (
-      (addressClass !== "public" && addressClass !== "private") ||
-      (options.expectedAddressClass !== undefined && options.expectedAddressClass !== addressClass)
-    )
-      return { status: "failed", reason: "target-refused" };
-    const target = { endpoints, addressClass };
+    const target = await verificationTarget(endpoints, options.expectedAddressClass, signal);
+    if (target === undefined) return { status: "failed", reason: "target-refused" };
     const verification = await verifyGitHubConnection(
       endpoints,
       gatewayProbe(options, target, signal),
     );
+    options.signal?.throwIfAborted();
     return verification.status === "verified" ? { ...verification, target } : verification;
   } catch (error) {
+    options.signal?.throwIfAborted();
+    if (error instanceof GitHubConnectionCustodyError) throw error;
     const reason = gatewayFailureReason(error);
     recordGitHubTransportFailure(options, "verify", reason);
     return { status: "failed", reason };

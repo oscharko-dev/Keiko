@@ -138,16 +138,32 @@ function recordMutationError(
   context: RouteContext,
   runtime: GitHubConnectionRuntime,
   action: Action,
-  correlation: string,
+  { signal, correlationId }: GitHubConnectionWriteContext,
   error: unknown,
 ): RouteResult {
+  if (signal?.aborted === true) {
+    recordGitHubConnectionActivity(
+      runtime.activityLog,
+      correlationId,
+      action,
+      "refused",
+      "authorization-changed",
+    );
+    return denied(context);
+  }
   if (error instanceof GitHubConnectionCustodyError) {
-    recordGitHubConnectionActivity(runtime.activityLog, correlation, action, "refused", error.code);
+    recordGitHubConnectionActivity(
+      runtime.activityLog,
+      correlationId,
+      action,
+      "refused",
+      error.code,
+    );
     return documentedError(context, error);
   }
   recordGitHubConnectionActivity(
     runtime.activityLog,
-    correlation,
+    correlationId,
     action,
     "refused",
     "storage-unavailable",
@@ -180,7 +196,7 @@ async function applyMutation(
     const result = await runtime.custody.save(body.baseUrl, body.token, edit, write);
     return recordSave(runtime, correlation, action, result);
   } catch (error) {
-    return recordMutationError(context, runtime, action, correlation, error);
+    return recordMutationError(context, runtime, action, write, error);
   }
 }
 

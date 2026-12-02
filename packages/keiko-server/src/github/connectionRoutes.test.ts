@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { EventEmitter, once } from "node:events";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -176,6 +177,45 @@ function expectClosedRefusal(
 }
 
 describe("GitHub Settings connection custody on the BFF routes", () => {
+  it("reports a changed connection when rotation races a verification refusal", async () => {
+    const f = fixture();
+    await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
+    const initial = readConnection(f.runtime);
+    const lifecycle = new EventEmitter();
+    const entered = once(lifecycle, "verifying");
+    let complete: ((response: Response) => void) | undefined;
+    const upstream = new Promise<Response>((resolve) => {
+      complete = resolve;
+    });
+    f.fetchImpl.mockImplementationOnce(() => {
+      lifecycle.emit("verifying");
+      return upstream;
+    });
+    const verifying = invoke(f, "POST", "/:id/verify", { generation: initial.generation }, initial);
+    await entered;
+    try {
+      const replacement = await invoke(
+        f,
+        "PATCH",
+        "/:id",
+        {
+          baseUrl: URL,
+          token: REPLACEMENT,
+          generation: initial.generation,
+        },
+        initial,
+      );
+      expect(replacement.body).toMatchObject({ status: "saved" });
+    } finally {
+      complete?.(new Response(null, { status: 401 }));
+    }
+    await expect(verifying).resolves.toMatchObject({
+      status: 409,
+      body: { error: { code: "GITHUB_CONNECTION_CHANGED" } },
+    });
+    expect(readConnection(f.runtime).generation).toBe(initial.generation + 1);
+  });
+
   it("verifies before committing, exposes only public metadata and restores the credential after restart", async () => {
     const f = fixture();
     await expect(invoke(f, "POST", "", { baseUrl: URL, token: TOKEN })).resolves.toMatchObject({
@@ -214,17 +254,12 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
     });
     const replacement = readConnection(f.restart());
     expect(replacement).toMatchObject({ id: original.id, generation: original.generation + 1 });
-    await expect(request(f.runtime, original)).resolves.toEqual({
-      kind: "transport-failure",
-      reason: "target-refused",
-    });
+    await expect(request(f.runtime, original)).resolves.toEqual({ kind: "stale-connection" });
     await expect(
       invoke(f, "DELETE", "/:id", { generation: replacement.generation }, replacement),
     ).resolves.toMatchObject({ body: { ok: true } });
     expect(f.restart().custody.list()).toEqual([]);
-    await expect(request(f.runtime, replacement)).resolves.toMatchObject({
-      kind: "transport-failure",
-    });
+    await expect(request(f.runtime, replacement)).resolves.toEqual({ kind: "stale-connection" });
     expect(f.fetchImpl).toHaveBeenCalledTimes(2);
   });
 

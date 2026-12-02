@@ -116,12 +116,12 @@ export function createGitHubConnectionRuntime(
     activityLog: options.activityLog,
     read: execution.read,
     withPodWriteLease: execution.withCustodyLease,
-    request: (identity, operation, context): Promise<GitHubHttpReadResult> => {
+    request: async (identity, operation, context): Promise<GitHubHttpReadResult> => {
       const current = execution.read(identity);
-      const endpoints = githubConnectionEndpoints(current?.view.baseUrl);
-      if (current === undefined || endpoints === undefined || !context.current())
-        return Promise.resolve({ kind: "transport-failure", reason: "target-refused" });
-      return requestGatewayGitHubRead(
+      if (current === undefined || !context.current()) return { kind: "stale-connection" };
+      const endpoints = githubConnectionEndpoints(current.view.baseUrl);
+      if (endpoints === undefined) return { kind: "transport-failure", reason: "target-refused" };
+      const result = await requestGatewayGitHubRead(
         gatewayOptions(
           options,
           () => (context.current() ? execution.resolveForExecution(identity) : undefined),
@@ -131,6 +131,9 @@ export function createGitHubConnectionRuntime(
         { endpoints, addressClass: current.addressClass },
         operation,
       );
+      if (!context.current() || execution.read(identity) === undefined)
+        return { kind: "stale-connection" };
+      return result;
     },
   };
 }

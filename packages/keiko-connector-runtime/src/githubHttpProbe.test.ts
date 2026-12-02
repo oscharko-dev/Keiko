@@ -3,27 +3,72 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
-import { verifyGatewayGitHubConnection, type GitHubGatewayHttpOptions } from "./githubHttpProbe.js";
+import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
+import {
+  requestGatewayGitHubRead,
+  verifyGatewayGitHubConnection,
+  type GitHubGatewayHttpOptions,
+} from "./githubHttpProbe.js";
 
 const TOKEN = "synthetic-connection-token-only";
 const gatewayLog = (): { write: () => void } => ({ write: () => undefined });
 
 describe("GitHub connector connection over governed HTTP", () => {
+  it("refuses a stale read before dispatch without inventing a GitHub 401", async () => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing fixture target");
+    const fetchImpl = vi.fn<typeof fetch>();
+    const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
+    await expect(
+      requestGatewayGitHubRead(
+        { fetchImpl, gatewayLog: () => ({ write }), resolveToken: () => undefined },
+        { endpoints, addressClass: "public" },
+        {
+          kind: "rest",
+          path: "/repos/fixture/source/pulls",
+          accept: "json",
+          query: new URLSearchParams(),
+        },
+      ),
+    ).resolves.toEqual({ kind: "stale-connection" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(write.mock.calls.some(([line]) => line.op === "github.transport.failed")).toBe(false);
+  });
+
+  it("propagates a mid-probe client abort without logging an unreachable host", async () => {
+    const request = new AbortController();
+    const cancellation = new DOMException("The operation was aborted.", "AbortError");
+    const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
+    const fetchImpl = vi.fn<typeof fetch>(() => {
+      request.abort(cancellation);
+      return Promise.reject(cancellation);
+    });
+    await expect(
+      verifyGatewayGitHubConnection({
+        baseUrl: "https://github.com",
+        gatewayLog: () => ({ write }),
+        resolveToken: () => TOKEN,
+        fetchImpl,
+        signal: request.signal,
+      }),
+    ).rejects.toBe(cancellation);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(write.mock.calls.some(([line]) => line.op === "github.transport.failed")).toBe(false);
+  });
+
   it("correlates a transport exception using only a closed failure reason", async () => {
     const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
-    const fetchImpl = vi.fn<typeof fetch>();
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.reject(new Error(TOKEN)));
     const result = await verifyGatewayGitHubConnection({
-      baseUrl: "https://enterprise.fixture.invalid",
+      baseUrl: "https://github.com",
       correlationId: "github-transport-fixture",
       gatewayLog: () => ({ write }),
       resolveToken: () => TOKEN,
-      signal: AbortSignal.abort(new Error(TOKEN)),
       fetchImpl,
     });
     expect(result).toEqual({ status: "failed", reason: "unreachable" });
-    expect(fetchImpl).not.toHaveBeenCalled();
-    expect(write).toHaveBeenCalledTimes(1);
-    const failure = write.mock.calls[0]?.[0];
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const failure = write.mock.calls.find(([event]) => event.op === "github.transport.failed")?.[0];
     if (failure === undefined) throw new Error("GitHub transport failure was not recorded");
     expect(failure.correlationId).toBe("github-transport-fixture");
     const line = formatActivityLogProofLine(failure);
@@ -32,7 +77,7 @@ describe("GitHub connector connection over governed HTTP", () => {
       reason: "unreachable",
     });
     expect(line).not.toContain(TOKEN);
-    expect(line).not.toContain("enterprise.fixture.invalid");
+    expect(line).not.toContain("api.github.com");
   });
 
   it("uses the mapped hosted API, Bearer custody, and the pinned API version", async () => {

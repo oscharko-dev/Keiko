@@ -222,6 +222,14 @@ function assertWriteAuthority(context: GitHubConnectionWriteContext): void {
   if (!context.current()) throw new GitHubConnectionCustodyError("authorization-changed");
 }
 
+function assertCurrentEdit(
+  options: GitHubConnectionCustodyOptions,
+  edit: EditIdentity | undefined,
+): void {
+  if (edit !== undefined && liveRecord(options, edit) === undefined)
+    throw new GitHubConnectionCustodyError("changed");
+}
+
 export interface GitHubConnectionExecution {
   readonly withCustodyLease: <T>(operation: () => T) => T;
   readonly read: (identity: EditIdentity) => GitHubStoredConnection | undefined;
@@ -239,12 +247,12 @@ async function save(
   assertWriteAuthority(context);
   if (endpoints === undefined) return { status: "failed", reason: "target-refused" };
   if (!isSafeConnectorToken(token)) return { status: "failed", reason: "invalid-or-expired-token" };
-  if (edit !== undefined && liveRecord(options, edit) === undefined)
-    throw new GitHubConnectionCustodyError("changed");
+  assertCurrentEdit(options, edit);
   const verified = await options.verify(
     endpoints.webUrl,
     () => {
       assertWriteAuthority(context);
+      assertCurrentEdit(options, edit);
       return token;
     },
     undefined,
@@ -252,6 +260,7 @@ async function save(
     context.correlationId,
   );
   assertWriteAuthority(context);
+  assertCurrentEdit(options, edit);
   if (verified.status === "failed") return verified;
   return {
     status: "saved",
@@ -278,6 +287,7 @@ async function verifySaved(
     context.correlationId,
   );
   assertWriteAuthority(context);
+  assertCurrentEdit(options, identity);
   if (verified.status === "failed") return verified;
   return withCustodyLease(options, () => {
     const current = liveRecord(options, identity);
