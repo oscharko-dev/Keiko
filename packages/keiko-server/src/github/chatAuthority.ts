@@ -29,9 +29,13 @@ export const githubChatAuthority = createLocalChatSourceAuthority<
   scope: "source-control.read",
   configurationDigest: (chat, deps, actor) => {
     const id = chat.githubPodBinding?.podId;
-    return id === undefined
-      ? undefined
-      : githubChatSubjectDigest(chat, deps.githubPods?.get(actor, id));
+    if (id === undefined) return undefined;
+    try {
+      return githubChatSubjectDigest(chat, deps.githubPods?.get(actor, id));
+    } catch {
+      // A damaged Pod store cannot redeem the previously granted authority.
+      return undefined;
+    }
   },
   subject: (facts) => ({ kind: "github-pod", ...facts }),
 });

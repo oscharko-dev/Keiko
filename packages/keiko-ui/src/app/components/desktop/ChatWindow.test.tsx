@@ -121,6 +121,11 @@ vi.mock("@/lib/local-knowledge-api", async (importOriginal) => {
   };
 });
 
+vi.mock("@/lib/github-pods-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/github-pods-api")>()),
+  listGitHubPods: vi.fn(async () => []),
+}));
+
 function makeChat(overrides: Partial<Chat> = {}): Chat {
   return {
     id: "chat-1",
@@ -3333,6 +3338,30 @@ function chatModelCapability(id: string): ModelCapability {
 }
 
 describe("ChatWindow conversation model dropdown (Issue #144)", () => {
+  it.each([undefined, chatModelCapability("example-chat-model")])(
+    "shows GitHub tool limitations only after the selected model loads (%s)",
+    async (model) => {
+      await loadOptionalWidgetMessages("en");
+      await act(() =>
+        renderWindow(
+          makeSession({
+            activeChat: makeChat({
+              githubPodBinding: {
+                podId: "fa9fcaa1-04e6-41ac-9748-423991f02f1d",
+                bindingGeneration: 1,
+                connectedAtMs: 1,
+              },
+            }),
+            models: model === undefined ? [] : [model],
+          }),
+        ),
+      );
+      const notice = OPTIONAL_WIDGET_EN_MESSAGES["chat.connectors.githubModelUnavailable"];
+      if (model === undefined) expect(screen.queryByText(notice)).toBeNull();
+      else expect(screen.getByText(notice)).toBeVisible();
+    },
+  );
+
   it.each([
     {
       locale: "en",

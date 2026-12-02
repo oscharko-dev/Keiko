@@ -8,6 +8,12 @@ import { chatApprovalContinuationIsLive } from "../chat-approval-continuation-st
 import { admitChatToolModelCall } from "../chat-tool-approvals.js";
 import { bindChatToolCatalog, ChatToolTurn, chatModelSupportsTools } from "../chat-tool-turn.js";
 import { chatTurnDeadlineSignal } from "../chat-tool-turn-deadline.js";
+import {
+  defaultServerDiagnosticSink,
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+} from "../diagnostics-log.js";
+import { correlationIdOrUnknown } from "../correlation.js";
 import type { ManagedProviderCatalog } from "../tool-catalog/managedProviderCatalog.js";
 import type { GitHubCatalogConsumer, GitHubCatalogContext } from "./chatCatalogRuntime.js";
 import {
@@ -20,6 +26,7 @@ import type { ResolvedGitHubPod } from "./podRuntime.js";
 
 type GitHubTurnDeps = Pick<
   UiHandlerDeps,
+  | "diagnostics"
   | "githubPods"
   | "githubChatCatalog"
   | "gatewayConfig"
@@ -126,18 +133,29 @@ export async function prepareGitHubChatSource(
   modelId: string,
   message: ChatMessage,
   signal: AbortSignal,
+  correlationId: string | undefined,
 ): Promise<GitHubChatSource | undefined> {
-  const selected = currentPod(deps, message.chatId);
-  if (
-    selected === undefined ||
-    deps.githubChatCatalog === undefined ||
-    !chatModelSupportsTools(deps, modelId)
-  )
+  if (deps.githubChatCatalog === undefined || !chatModelSupportsTools(deps, modelId))
     return undefined;
-  const pod = selected;
-  const managed = await deps.githubChatCatalog.get();
-  const reference = explicitPull(message.content, pod);
-  return scopedGitHubSource(deps, modelId, signal, pod, managed, reference);
+  try {
+    const pod = currentPod(deps, message.chatId);
+    if (pod === undefined) return undefined;
+    const managed = await deps.githubChatCatalog.get();
+    const reference = explicitPull(message.content, pod);
+    return scopedGitHubSource(deps, modelId, signal, pod, managed, reference);
+  } catch (error) {
+    emitServerDiagnostic(
+      deps.diagnostics ?? defaultServerDiagnosticSink,
+      serverDiagnosticFromError({
+        correlationId: correlationIdOrUnknown(correlationId),
+        operation: "github.chat.prepare",
+        source: "github-chat-turn",
+        error,
+        redact: () => "server-operation-failed",
+      }),
+    );
+    return undefined;
+  }
 }
 
 function registerStandaloneGitHub(

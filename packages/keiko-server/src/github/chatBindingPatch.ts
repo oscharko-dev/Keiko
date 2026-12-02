@@ -4,13 +4,18 @@ import type { Chat, UpdateChatPatch } from "@oscharko-dev/keiko-contracts/bff-wi
 import { jiraChatActorDigest } from "../atlassian/jiraPodAccess.js";
 import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
 import { correlationIdOrUnknown } from "../correlation.js";
+import {
+  defaultServerDiagnosticSink,
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+} from "../diagnostics-log.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { invalidRequest, type UpdateChatOptions } from "../store/index.js";
 import { recordGitHubPodBinding } from "./podActivity.js";
 
 type BindingDeps = Pick<
   UiHandlerDeps,
-  "codingAppSessionChannel" | "serverPrincipal" | "githubPods" | "githubConnections"
+  "codingAppSessionChannel" | "serverPrincipal" | "githubPods" | "githubConnections" | "diagnostics"
 >;
 
 export function githubChatPatchFields(
@@ -58,8 +63,21 @@ export function githubChatUpdateOptions(
   }
   if (githubPodId === null) return {};
   const owner = jiraChatActorDigest(deps);
-  if (owner !== undefined && deps.githubPods?.get(owner, githubPodId)?.connectionCurrent === true)
-    return { verifiedGitHubPodId: githubPodId };
+  try {
+    if (owner !== undefined && deps.githubPods?.get(owner, githubPodId)?.connectionCurrent === true)
+      return { verifiedGitHubPodId: githubPodId };
+  } catch (error) {
+    emitServerDiagnostic(
+      deps.diagnostics ?? defaultServerDiagnosticSink,
+      serverDiagnosticFromError({
+        correlationId: correlationIdOrUnknown(correlationId),
+        operation: "github.chat.binding",
+        source: "github-chat-binding",
+        error,
+        redact: () => "server-operation-failed",
+      }),
+    );
+  }
   logBinding(deps, correlationId, githubPodId, "refused");
   throw invalidRequest("The GitHub Pod or its verified connection is unavailable.");
 }

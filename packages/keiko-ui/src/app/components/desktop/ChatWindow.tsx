@@ -2434,7 +2434,8 @@ function ComposerConnectorsControl({ session }: { readonly session: ChatSessionA
   const model = session.models.find(({ id }) => id === session.selectedModel);
   const githubUnavailable =
     chat.githubPodBinding !== undefined &&
-    (model?.toolCalling !== true || !isToolCallingVerificationFresh(model.toolCallingVerification));
+    model !== undefined &&
+    (model.toolCalling !== true || !isToolCallingVerificationFresh(model.toolCallingVerification));
   return (
     <>
       <ChatConnectorsControl

@@ -22,6 +22,7 @@ import { createBufferedServerLogSink } from "../../../../tests/support/buffered-
 import { mockRequest, mockResponse } from "../_support.js";
 import { jiraChatActorDigest } from "../atlassian/jiraPodAccess.js";
 import { handleSendDesktopChat } from "../chat-handlers.js";
+import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import { buildUiHandlerDeps, currentContextProfileForModel, type UiHandlerDeps } from "../deps.js";
 import { createGitHubChatCatalogRuntime } from "./chatCatalogRuntime.js";
 import { createGitHubPodRuntime } from "./podRuntime.js";
@@ -543,6 +544,41 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     expect(exchanges).toHaveLength(1);
     expect(exchanges?.[0]?.result?.status).toBe("denied");
   });
+
+  it.each(["pod", "catalog"] as const)(
+    "preserves the Jira turn when GitHub %s preparation throws",
+    async (source) => {
+      const f = await fixture({ jira: true, actions: [{ name: "jira_projects", arguments: {} }] });
+      const diagnostic = vi.fn<(record: ServerDiagnosticRecord) => void>();
+      Object.assign(f.deps, { diagnostics: { record: diagnostic } });
+      const fail = (): never => {
+        throw new TypeError("Synthetic private Pod storage detail");
+      };
+      if (source === "pod") {
+        if (f.deps.githubPods === undefined) throw new Error("Missing Pod runtime");
+        vi.spyOn(f.deps.githubPods, "get").mockImplementation(fail);
+      } else {
+        if (f.deps.githubChatCatalog === undefined) throw new Error("Missing GitHub catalog");
+        vi.spyOn(f.deps.githubChatCatalog, "get").mockImplementation(fail);
+      }
+      const response = await send(f, "List the Jira projects");
+      expect(response.status).toBe(200);
+      const projection = createGatewayToolCatalogBridge(
+        { ...firstCall(f), stream: false },
+        Date.now,
+      );
+      expect(projection.tools.map(({ name }) => name)).toContain("jira_projects");
+      expect(projection.tools.map(({ name }) => name)).not.toContain("github_pull_request");
+      expect(f.jira).toHaveBeenCalledOnce();
+      expect(f.github).not.toHaveBeenCalled();
+      expect(diagnostic).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ correlationId: CORRELATION, operation: "github.chat.prepare" }),
+      );
+      expect(JSON.stringify(diagnostic.mock.calls)).not.toContain(
+        "Synthetic private Pod storage detail",
+      );
+    },
+  );
 
   it("advertises and executes both base catalogs in one bound model request", async () => {
     const f = await fixture({

@@ -202,13 +202,13 @@ function GitHubFormActions({
 }): ReactNode {
   return (
     <div className="acx-actions">
-      <button type="submit" className="lk-btn" disabled={disabled}>
+      <button type="submit" className="lk-btn lk-btn-primary" disabled={disabled}>
         {t("settings.github.save")}
       </button>
       {controller.edited === undefined ? null : (
         <button
           type="button"
-          className="lk-btn lk-btn--ghost"
+          className="lk-btn lk-btn-ghost"
           disabled={controller.busy}
           onClick={() => controller.edit(undefined)}
         >
@@ -286,7 +286,7 @@ function GitHubConnectionActions({
       </button>
       <button
         type="button"
-        className="lk-btn lk-btn--ghost"
+        className="lk-btn lk-btn-danger"
         disabled={controller.busy}
         onClick={() => {
           void controller.remove(connection);

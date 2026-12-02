@@ -34,7 +34,7 @@ export async function createChatToolTurn(
   sources?: ChatToolTurnSources,
 ): Promise<ChatToolTurnPort | undefined> {
   const chat = deps.store.findChatById(message.chatId);
-  const github = await prepareGitHubChatSource(deps, modelId, message, signal);
+  const github = await prepareGitHubChatSource(deps, modelId, message, signal, correlationId);
   const turnDeps = github === undefined ? deps : { ...deps, chatGitHubSupplement: github };
   if (chat?.jiraPodBinding === undefined) {
     const turn = await createUnboundChatToolTurn(
