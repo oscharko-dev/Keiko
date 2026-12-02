@@ -70,7 +70,6 @@ import {
 import {
   outboundTargetBlockedReason,
   gatewayFetch,
-  isRecoverableTlsTrustError,
   type GatewayFetchOptions,
   type OutboundHttpEgressConfig,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
@@ -85,6 +84,7 @@ import {
   type JiraPrivateAuthentication,
 } from "./httpRequestLifecycle.js";
 import { isAtlassianTargetAdmission, type AtlassianTargetAdmission } from "./targetAdmission.js";
+import { connectorEgressPolicy, isConnectorTlsFailure } from "./connectorEgress.js";
 
 // Hard per-request ceiling: the largest ADR-0128 D3 budget (bulk sync pagination). Requests ask
 // for less (the verify probe asks for 30 000 ms); a hostile or buggy caller can never widen it.
@@ -146,42 +146,6 @@ function boundedTimeoutMs(requested: number): number {
   return Math.min(Math.trunc(requested), MAX_TIMEOUT_MS);
 }
 
-// Inherit transport settings only. Model-provider private/metadata opt-ins never authorize
-// a connector. The saved connector's exact target admission is applied below.
-function forwardedConnectorEgressConfig(
-  base: OutboundHttpEgressConfig | undefined,
-): OutboundHttpEgressConfig {
-  if (base === undefined) {
-    return {};
-  }
-
-  const { httpProxy, httpsProxy, noProxy, caBundlePath, acknowledgeProxiedHostnamePolicy } = base;
-
-  return {
-    ...(httpProxy !== undefined ? { httpProxy } : {}),
-    ...(httpsProxy !== undefined ? { httpsProxy } : {}),
-    ...(noProxy !== undefined ? { noProxy } : {}),
-    ...(caBundlePath !== undefined ? { caBundlePath } : {}),
-    ...(acknowledgeProxiedHostnamePolicy === true
-      ? { acknowledgeProxiedHostnamePolicy: true }
-      : {}),
-  };
-}
-
-function admissionEgressConfig(
-  options: CreateAtlassianHttpPortOptions,
-  addressClass: AtlassianTargetAdmission["addressClass"],
-): OutboundHttpEgressConfig {
-  return {
-    ...forwardedConnectorEgressConfig(options.egress?.()),
-    denyLoopback: addressClass !== "loopback",
-    allowPrivateNetwork: addressClass === "private",
-    requiredTargetClass: addressClass,
-    pinProxiedConnectTarget: true,
-    deniedLoopbackPorts: options.deniedLoopbackPorts?.() ?? [],
-  };
-}
-
 function recordAdmission(
   options: CreateAtlassianHttpPortOptions,
   outcome: "admitted" | "blocked" | "failed",
@@ -193,6 +157,13 @@ function recordAdmission(
     outcome,
     addressClass,
   );
+}
+
+function atlassianEgressPolicy(
+  options: CreateAtlassianHttpPortOptions,
+  addressClass: AtlassianTargetAdmission["addressClass"],
+): OutboundHttpEgressConfig {
+  return connectorEgressPolicy(options.egress?.(), addressClass, options.deniedLoopbackPorts?.());
 }
 
 async function connectorEgressConfig(
@@ -211,7 +182,7 @@ async function connectorEgressConfig(
       return undefined;
     }
     const addressClass = admission?.addressClass ?? "public";
-    const egress = admissionEgressConfig(options, addressClass);
+    const egress = atlassianEgressPolicy(options, addressClass);
     const blocked = outboundTargetBlockedReason(base, egress) !== undefined;
     recordAdmission(options, blocked ? "blocked" : "admitted", addressClass);
     return blocked ? undefined : egress;
@@ -268,28 +239,10 @@ function classifyTransportError(
   if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
     return { kind: "timeout" };
   }
-  if (isRecoverableTlsTrustError(error) || isTerminalTlsError(error)) {
+  if (isConnectorTlsFailure(error)) {
     return { kind: "network-error", reason: "tls" };
   }
   return { kind: "network-error" };
-}
-
-const TERMINAL_TLS_CODES: ReadonlySet<string> = new Set([
-  "TLS_CA_FAILURE",
-  "CERT_HAS_EXPIRED",
-  "CERT_NOT_YET_VALID",
-  "ERR_TLS_CERT_ALTNAME_INVALID",
-]);
-
-function isTerminalTlsError(error: unknown): boolean {
-  let current = error;
-  for (let depth = 0; depth < 4; depth += 1) {
-    if (typeof current !== "object" || current === null) return false;
-    const record = current as Record<string, unknown>;
-    if (typeof record.code === "string" && TERMINAL_TLS_CODES.has(record.code)) return true;
-    current = record.cause;
-  }
-  return false;
 }
 
 // Best-effort body drain: the custody lane never reads response content, but the stream must be

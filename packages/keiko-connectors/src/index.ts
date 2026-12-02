@@ -4,6 +4,18 @@
 // instance, the metadata store, and the gatewayFetch-backed AtlassianHttpPort adapter.
 
 export { KEIKO_CONNECTORS_VERSION } from "./version.js";
+export {
+  githubConnectionEndpoints,
+  type GitHubConnectionEndpoints,
+} from "./github-connection-url.js";
+export {
+  GITHUB_REST_API_VERSION,
+  verifyGitHubConnection,
+  type GitHubConnectionFailure,
+  type GitHubConnectionProbe,
+  type GitHubConnectionVerification,
+  type GitHubProbeResult,
+} from "./github-connection-verification.js";
 export { JIRA_PROJECT_LEAD_MAX_CHARS, JIRA_PROJECT_URL_MAX_CHARS } from "./jira-native-values.js";
 
 export {

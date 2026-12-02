@@ -1,14 +1,12 @@
 import type { AtlassianCredentialMetadata } from "@oscharko-dev/keiko-connectors";
 import { canonicalAtlassianConnectorBaseUrl } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
-import {
-  boundedDnsLookup,
-  classifyOutboundHost,
-} from "@oscharko-dev/keiko-model-gateway/internal/http";
+import { classifyOutboundHost } from "@oscharko-dev/keiko-model-gateway/internal/http";
+import { resolveConnectorAddressClass, type ConnectorAddressClass } from "./connectorEgress.js";
 
 /** Private, server-owned binding for one explicitly saved Data Center connection. */
 export interface AtlassianTargetAdmission {
   readonly baseUrl: string;
-  readonly addressClass: "public" | "private" | "loopback";
+  readonly addressClass: ConnectorAddressClass;
 }
 
 interface AtlassianTargetAdmissionStore {
@@ -66,26 +64,6 @@ export function isAtlassianTargetAdmission(value: unknown): value is AtlassianTa
   return literalClass === undefined ? addressClass !== "loopback" : addressClass === literalClass;
 }
 
-async function targetAddressClass(
-  baseUrl: string,
-  signal: AbortSignal | undefined,
-): Promise<AtlassianTargetAdmission["addressClass"] | undefined> {
-  const hostname = new URL(baseUrl).hostname;
-  const literalClass = classifyOutboundHost(hostname);
-  if (literalClass !== undefined)
-    return literalClass === "public" || literalClass === "private" || literalClass === "loopback"
-      ? literalClass
-      : undefined;
-  const addresses = await boundedDnsLookup(hostname, signal);
-  const first = addresses[0];
-  if (first === undefined) return undefined;
-  const addressClass = classifyOutboundHost(first.address);
-  if (addressClass !== "public" && addressClass !== "private") return undefined;
-  return addresses.every((address) => classifyOutboundHost(address.address) === addressClass)
-    ? addressClass
-    : undefined;
-}
-
 /**
  * Only an explicit verification may establish a binding. Transport still rechecks every DNS
  * answer against this stable class and pins its connect; this lookup grants no credential access.
@@ -104,7 +82,7 @@ export async function resolveAtlassianTargetAdmission(
   if (existing !== undefined || !permitCreation) return existing;
   const baseUrl = canonicalAtlassianConnectorBaseUrl(metadata.baseUrl);
   if (baseUrl === undefined) return undefined;
-  const addressClass = await targetAddressClass(baseUrl, signal);
+  const addressClass = await resolveConnectorAddressClass(baseUrl, signal);
   signal?.throwIfAborted();
   if (addressClass === undefined) return undefined;
   // The store rereads current metadata here: rotation, deletion and competing verifications
