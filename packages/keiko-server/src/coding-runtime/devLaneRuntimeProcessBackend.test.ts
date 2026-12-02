@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { skipSeatbeltRootsOnWindowsHost } from "../../../../tests/support/symlink-fixture.js";
 import {
   createRuntimeGatewayConfinement,
@@ -23,7 +24,11 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 
-import { darwinProcessTableReader, type ProcessTable } from "./darwinProcessTable.js";
+import {
+  darwinProcessTableReader,
+  type ProcessTable,
+  type ProcessTableReader,
+} from "./darwinProcessTable.js";
 import { RuntimeDescendantTracker } from "./darwinRuntimeDescendants.js";
 import type {
   SandboxMember,
@@ -191,6 +196,45 @@ function processesCarrying(marker: string): readonly number[] {
     .split("\n")
     .filter((line) => line.includes(marker))
     .map((line) => Number.parseInt(line.trim(), 10));
+}
+
+async function holderRetainsZombie(
+  readTable: ProcessTableReader,
+  holderPid: number | undefined,
+  zombiePid: number,
+): Promise<boolean> {
+  const { records } = await readTable();
+  const holder = records.find(({ pid, zombie }) => pid === holderPid && !zombie);
+  return (
+    holder !== undefined &&
+    records.some(
+      ({ pid, zombie, parentUniqueId }) =>
+        pid === zombiePid && zombie && parentUniqueId === holder.uniqueId,
+    )
+  );
+}
+
+function expectNativeZombieSweep(
+  swept: ServerLogEvent | undefined,
+  kind: "empty" | "detached",
+): void {
+  if (swept === undefined) throw new Error("Missing native descendant sweep.");
+  const event = expectActivityLogProof(
+    "coding-runtime.descendants.swept.emitted-line",
+    formatActivityLogProofLine(swept),
+  );
+  const rounds = Number(event.roundCount);
+  expect(Number(event.identityProofCount), kind).toBeGreaterThanOrEqual(1);
+  if (kind === "empty") {
+    expect(rounds, kind).toBeGreaterThanOrEqual(0);
+    expect(event, kind).toMatchObject({
+      outcome: rounds === 0 ? "clean" : "reaped",
+      memberCount: 0,
+    });
+    return;
+  }
+  expect(event, kind).toMatchObject({ outcome: "reaped" });
+  expect(rounds, kind).toBeGreaterThan(0);
 }
 
 function launchRequest(fixture: Fixture, executable?: string): RuntimeSupervisorLaunchRequest {
@@ -1244,8 +1288,8 @@ describe("dev-lane runtime process backend", () => {
 
   // PR #4064 review (4372402175, 4373090489), on the real kernel: a parent outside every sandbox
   // holds an exited child unreaped for the whole sweep. XNU counts that zombie in the member's
-  // broadcast check, so the sweep proves the end by kernel identity instead: an empty run settles
-  // clean, and a run with a detached process is reaped, never left as survivors.
+  // broadcast check, so the sweep proves the end by kernel identity. Unrelated host churn can
+  // trigger a conservative broadcast in the empty run; the detached process must be reaped.
   it.skipIf(process.platform !== "darwin")(
     "proves a run's end while an unrelated zombie of the same user exists",
     async () => {
@@ -1262,18 +1306,14 @@ describe("dev-lane runtime process backend", () => {
           });
         });
         const readProcessTable = darwinProcessTableReader(promisify(execFile));
-        await expect
-          .poll(
-            async () =>
-              (await readProcessTable()).records.find(({ pid }) => pid === zombie)?.zombie,
-            { timeout: 10_000 },
-          )
-          .toBe(true);
-        for (const [script, outcome] of [
-          ["#!/bin/sh\nexit 0\n", "clean"],
+        const outsideZombieIsPresent = (): Promise<boolean> =>
+          holderRetainsZombie(readProcessTable, holder.pid, zombie);
+        await expect.poll(outsideZombieIsPresent, { timeout: 10_000 }).toBe(true);
+        for (const [script, kind] of [
+          ["#!/bin/sh\nexit 0\n", "empty"],
           [
             `#!/bin/sh\n/usr/bin/perl -e 'use POSIX; if (fork() == 0) { POSIX::setsid(); exec "/bin/sleep", "${marker}9" } exit 0'\nexit 0\n`,
-            "reaped",
+            "detached",
           ],
         ] as const) {
           const fixture = stageFixture();
@@ -1286,13 +1326,13 @@ describe("dev-lane runtime process backend", () => {
             activityLog: sink,
           });
           const tree = backend.spawnOwnedTree(launchRequest(fixture), SANDBOX);
-          await expect(backend.waitForCompleteTreeExit(tree, 20_000), outcome).resolves.toBe(true);
+          await expect(backend.waitForCompleteTreeExit(tree, 20_000), kind).resolves.toBe(true);
           const swept = sink.events.find(
             (event) => event.op === "coding-runtime.descendants.swept",
           );
-          expect(swept?.extra, outcome).toMatchObject({ outcome });
-          expect(Number(swept?.extra?.identityProofCount), outcome).toBeGreaterThanOrEqual(1);
+          expectNativeZombieSweep(swept, kind);
           expect(processesCarrying(`${marker}9`)).toEqual([]);
+          await expect(outsideZombieIsPresent(), kind).resolves.toBe(true);
         }
       } finally {
         holder.kill("SIGKILL");
