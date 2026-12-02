@@ -74,6 +74,11 @@ const requiredValueExports: readonly string[] = [
   // KEIKO-0891: producer-side ceilings on the run-start request the browser must never widen.
   "QUALITY_INTELLIGENCE_MAX_RUN_SOURCES",
   "isQualityIntelligenceSeed",
+  // #4610: the Jira provider and server share the existing requirement document scope contract.
+  "REQUIREMENT_DOCUMENT_SCOPE_LENGTH",
+  "REQUIREMENT_DOCUMENT_SCOPE_MAX_LENGTH",
+  "REQUIREMENT_DOCUMENT_SCOPE_PATTERN",
+  "REQUIREMENT_DOCUMENT_SCOPE_SCHEMA",
 ];
 
 const QI_SOURCE_FILES: readonly string[] = [
@@ -94,6 +99,7 @@ const QI_SOURCE_FILES: readonly string[] = [
   "handoffEnvelope.ts",
   "bffWire.ts",
   "testQualityRubric.ts",
+  "requirementDocumentScope.ts",
   "index.ts",
 ];
 

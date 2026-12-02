@@ -3,11 +3,39 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import DurationSequencer from "./scripts/lib/vitest-duration-sequencer.mjs";
 import { vitestMaxWorkers } from "./scripts/lib/vitest-workers.mjs";
+import connectorRuntime from "./packages/keiko-connector-runtime/package.json" with { type: "json" };
+import connectors from "./packages/keiko-connectors/package.json" with { type: "json" };
 
 import { PACKAGE_COVERAGE_GATE_SCRIPTS } from "./scripts/lib/package-coverage-gate-scripts.mjs";
 
+function sourceAliases(
+  directory: string,
+  manifest: {
+    readonly name: string;
+    readonly exports: Readonly<Record<string, { import: string }>>;
+  },
+): { find: RegExp; replacement: string }[] {
+  const packageRoot = new URL(`./packages/${directory}/`, import.meta.url);
+  return Object.entries(manifest.exports).map(([entry, target]) => {
+    const specifier = entry === "." ? manifest.name : `${manifest.name}${entry.slice(1)}`;
+    const path = target.import.replace("./dist/", "./src/").replace(/\.js$/u, ".ts");
+    return {
+      find: new RegExp(`^${RegExp.escape(specifier)}$`, "u"),
+      replacement: fileURLToPath(new URL(path, packageRoot)),
+    };
+  });
+}
+
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    // Measure the relocated implementations when Server tests reach them through their package
+    // exports. Distribution and native loader tests still exercise the built JavaScript.
+    alias: [
+      ...sourceAliases("keiko-connectors", connectors),
+      ...sourceAliases("keiko-connector-runtime", connectorRuntime),
+    ],
+  },
   test: {
     environment: "node",
     include: [

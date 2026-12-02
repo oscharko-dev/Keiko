@@ -292,4 +292,9 @@ export {
   isQualityIntelligenceSeed,
 } from "./bffWire.js";
 
-export * from "./requirementDocumentScope.js";
+export {
+  REQUIREMENT_DOCUMENT_SCOPE_LENGTH,
+  REQUIREMENT_DOCUMENT_SCOPE_MAX_LENGTH,
+  REQUIREMENT_DOCUMENT_SCOPE_PATTERN,
+  REQUIREMENT_DOCUMENT_SCOPE_SCHEMA,
+} from "./requirementDocumentScope.js";
