@@ -422,6 +422,53 @@ describe("the product-start hook and its opt-out", () => {
     expect(other.calls).toEqual([]);
   });
 
+  it("loads every issue type of the selected project without allocating slots to older lab fixtures", async () => {
+    const library = skillLibrary();
+    const projects = [
+      { key: "ROLES" },
+      ...Array.from({ length: 97 }, (_, index) => ({ key: `Z${String(index)}` })),
+    ];
+    const read = vi.fn(async (_session, path) => {
+      if (path === "/rest/api/2/project") return projects;
+      return path.endsWith("/ROLES/statuses")
+        ? [{ name: "Story" }, { name: "Task" }]
+        : [{ name: "Task" }];
+    });
+    await expect(
+      seedLabBaseline({
+        session: { directory: sessionDir },
+        root,
+        projectKey: "ROLES",
+        request: library.request,
+        env,
+        read,
+      }),
+    ).resolves.toEqual({ templates: 2, imported: 2 });
+    expect(library.entries().map(({ project, issueType }) => [project, issueType])).toEqual([
+      ["ROLES", "Story"],
+      ["ROLES", "Task"],
+    ]);
+    expect(read.mock.calls.map(([, path]) => path)).toEqual([
+      "/rest/api/2/project",
+      "/rest/api/2/project/ROLES/statuses",
+    ]);
+  });
+
+  it("rejects a selected project the laboratory does not contain", async () => {
+    const library = skillLibrary();
+    await expect(
+      seedLabBaseline({
+        session: { directory: sessionDir },
+        root,
+        projectKey: "MISSING",
+        request: library.request,
+        env,
+        read,
+      }),
+    ).rejects.toMatchObject({ code: "project-listing" });
+    expect(library.calls).toEqual([]);
+  });
+
   it("proves the instance is a lab one before it writes anything", async () => {
     const library = skillLibrary();
     await expect(
