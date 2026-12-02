@@ -106,6 +106,57 @@ describe("connector credential core", () => {
     expect(refused).not.toHaveBeenCalled();
   });
 
+  it("keeps a journaled secret and its intent when metadata is missing", () => {
+    const deleteSecret = vi.fn();
+    const remove = vi.fn();
+    const refused = vi.fn();
+    const retirement = createConnectorCredentialRetirement({
+      vault: { delete: deleteSecret, acquireLease: () => (): undefined => undefined },
+      leaseReference: "fixture",
+      journal: { list: () => ["retired-ref"], add: () => false, remove },
+      readSecretReferences: () => undefined,
+      refused,
+    });
+    retirement.recover("missing-metadata-fixture");
+    retirement.recover("ordinary-read-fixture");
+    expect(deleteSecret).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(refused).toHaveBeenCalledExactlyOnceWith(
+      "missing-metadata-fixture",
+      expect.objectContaining({ code: "metadata-missing" }),
+    );
+  });
+
+  it("retires a later entry after one failed deletion and keeps only the failed entry pending", () => {
+    const pending = new Set(["refused-ref", "completed-ref"]);
+    const fault = new Error("Synthetic cannot delete");
+    const deleteSecret = vi.fn<(reference: string) => void>().mockImplementationOnce(() => {
+      throw fault;
+    });
+    const refused = vi.fn();
+    const completed = vi.fn();
+    const retirement = createConnectorCredentialRetirement({
+      vault: { delete: deleteSecret, acquireLease: () => (): undefined => undefined },
+      leaseReference: "fixture",
+      journal: {
+        list: () => [...pending],
+        add: () => false,
+        remove: (reference): void => {
+          pending.delete(reference);
+        },
+      },
+      readSecretReferences: () => [],
+      refused,
+      completed,
+    });
+    retirement.recover("retirement-fixture");
+    retirement.recover("ordinary-read-fixture");
+    expect(pending).toEqual(new Set(["refused-ref"]));
+    expect(deleteSecret.mock.calls).toEqual([["refused-ref"], ["completed-ref"]]);
+    expect(refused).toHaveBeenCalledExactlyOnceWith("retirement-fixture", fault);
+    expect(completed).toHaveBeenCalledExactlyOnceWith("retirement-fixture", 1);
+  });
+
   it("retries only after a new pending entry and leaves a failed deletion recorded", () => {
     const pending = new Set(["old-ref"]);
     const fault = new Error("Synthetic cannot delete");
@@ -125,7 +176,7 @@ describe("connector credential core", () => {
           pending.delete(reference);
         },
       },
-      readSecretReferences: () => undefined,
+      readSecretReferences: () => [],
       refused,
       completed,
     });
@@ -143,7 +194,7 @@ describe("connector credential core", () => {
   });
 
   it("leaves a busy journal entry pending and reports only once for ordinary reads", () => {
-    const list = vi.fn(() => ["retired-ref"]);
+    const list = vi.fn(() => ["retired-ref", "later-retired-ref"]);
     const deleteSecret = vi.fn();
     const acquireLease = vi.fn(() => undefined);
     const refused = vi.fn();

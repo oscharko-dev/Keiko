@@ -624,6 +624,16 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
     if (first === undefined) throw new Error("Missing fixture vault");
     expect(first.list()).toHaveLength(2);
     refuseDelete = false;
+    const metadataPath = join(f.stateDir, "credentials", "github-connections.metadata.json");
+    const metadata = readFileSync(metadataPath);
+    rmSync(metadataPath);
+    await expect(
+      invoke(f, "GET", "", {}, undefined, { runtime: f.restart() }),
+    ).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(first.list()).toHaveLength(2);
+    writeFileSync(metadataPath, metadata, { mode: 0o600 });
     await expect(
       invoke(f, "GET", "", {}, undefined, { runtime: f.restart() }),
     ).resolves.toMatchObject({
@@ -644,6 +654,15 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
         correlationId: CORRELATION,
       }),
     );
+    expect(
+      records.filter(({ action, reason }) => action === "cleanup" && reason === "metadata-missing"),
+    ).toEqual([
+      expect.objectContaining({
+        outcome: "refused",
+        errorKind: "read-failed",
+        correlationId: CORRELATION,
+      }),
+    ]);
     expect(
       records.filter(({ action, outcome }) => action === "cleanup" && outcome === "completed"),
     ).toEqual([

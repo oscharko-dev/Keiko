@@ -46,7 +46,7 @@ a specific repository has been requested.
 
 ## Custody and verification ownership
 
-`withConnectorCredentialLease`, `replaceConnectorCredential`, and `createConnectorCredentialRecovery`
+`withConnectorCredentialLease`, `replaceConnectorCredential`, and `createConnectorCredentialRetirement`
 in `connectorCredentialCore.ts` own the synchronous custody lease, ciphertext replacement and
 rollback, retirement, and bounded reconciliation for both connectors. `createKeyedConnectorMetadataFile`
 in `connector-credential-metadata.ts` owns file reload, validation and atomic write in the BFF. This
@@ -72,11 +72,12 @@ becomes usable or stops being usable. GitHub's `save` and `verifySaved` recheck 
 generation on both sides of their GitHub probe. `remove` withdraws the selected generation from metadata
 before retiring its ciphertext. Jira stores the selected auth scheme in `createCredential`, rotates
 the authentication generation in `updateLivePod`, and uses a separate verification revision in
-`beginVerification` and `finishVerification` to discard late probe results. Jira's `deleteCredential`
-preserves the Cloud ciphertext-first order and the Live Pod's durable revocation intent. GitHub
-checks the release and authenticated account through `/meta` and `/user`. Jira checks Data Center
-identity through `verifyJiraDataCenterIdentity`. Both use the admission and governed transport in
-`connectorEgress.ts`.
+`beginVerification` and `finishVerification` to discard late probe results. For a Jira Live Pod,
+`deleteCredential` first persists the revocation intent. It then removes ciphertext before removing
+metadata. Cloud credentials and other Data Center credentials use the same ciphertext-first removal
+order. GitHub checks the release and authenticated account through `/meta` and `/user`. Jira checks
+Data Center identity through `verifyJiraDataCenterIdentity`. Both use the admission and governed
+transport in `connectorEgress.ts`.
 
 `acquirePrivateLease` in `secret-vault-serialization.ts` reserves a SQLite guard inode per vault for
 synchronous connector custody. It waits up to 125 ms for that guard across processes. The direct
@@ -90,6 +91,7 @@ Recovery visits only the references Keiko added to its retirement journal after 
 rollback. It checks pending entries on the first authorized custody access, including the Settings
 list, and after a new local journal entry. Reading an empty journal leaves the vault unopened. Each
 entry has its own custody lease. Recovery preserves secrets referenced by active validated metadata.
+If the metadata file is missing, the pending entry remains in the journal for a later replay.
 For a journaled Jira Live Pod deletion, it removes the matching pending metadata only after the
 vault confirms deletion, then removes the journal entry. A missing, empty or older metadata file
 therefore cannot trigger a vault sweep. Creating a connection can recreate a missing metadata file

@@ -152,12 +152,15 @@ export function createGitHubConnectionRuntime(
         expectedAddressClass,
       }),
     recordCleanupFailure: (correlationId, error) => {
+      const kind = errorKindOf(error);
+      const reason =
+        kind === "metadata-missing" || kind === "storage-busy" ? kind : "storage-unavailable";
       recordGitHubConnectionActivity(
         options.activityLog,
         correlationId,
         "cleanup",
         "refused",
-        errorKindOf(error) === "storage-busy" ? "storage-busy" : "storage-unavailable",
+        reason,
         cleanupErrorKind(error),
       );
     },
@@ -185,6 +188,7 @@ export function createGitHubConnectionRuntime(
 function cleanupErrorKind(error: unknown): ActivityLogErrorKind {
   if (error instanceof GitHubConnectionStorageError) return error.kind;
   const kind = errorKindOf(error);
+  if (kind === "metadata-missing") return "read-failed";
   if (kind === "EACCES" || kind === "EPERM" || kind === "EROFS") return "permission-denied";
   return activityLogErrorKindOr(kind, "write-failed");
 }

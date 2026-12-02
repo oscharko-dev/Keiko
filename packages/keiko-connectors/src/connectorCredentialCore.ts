@@ -60,7 +60,7 @@ export class ConnectorCredentialMetadataMissingError extends Error {
   readonly code = "metadata-missing";
 
   constructor() {
-    super("Connector credential metadata is missing while the vault contains credentials.");
+    super("Connector credential metadata is missing.");
     this.name = "ConnectorCredentialMetadataMissingError";
   }
 }
@@ -103,7 +103,9 @@ function recoverRetirement(
     () => "busy",
     () => {
       if (!journal.list().includes(reference)) return false;
-      const active = readSecretReferences()?.includes(reference) === true;
+      const currentReferences = readSecretReferences();
+      if (currentReferences === undefined) throw new ConnectorCredentialMetadataMissingError();
+      const active = currentReferences.includes(reference);
       if (!active) vault.delete(reference);
       journal.remove(reference);
       return !active;
@@ -125,12 +127,12 @@ function recoverJournal(
           correlationId,
           new ConnectorCredentialRetirementBusyError("Retirement custody lease is busy."),
         );
+        // All entries share this custody guard. Wait for it at most once in a busy pass.
         break;
       }
       if (recovered) recoveredCount += 1;
     } catch (error) {
       recordRetirementRefusal(correlationId, error);
-      break;
     }
   }
   if (recoveredCount > 0) options.completed?.(correlationId, recoveredCount);

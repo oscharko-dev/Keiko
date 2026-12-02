@@ -11,6 +11,10 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it, vi, type TestContext } from "vitest";
+import {
+  ConnectorCredentialMetadataMissingError,
+  createAtlassianCredentialCustody,
+} from "@oscharko-dev/keiko-connectors";
 import { isAtlassianConnectorAuthRef } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { NO_LOCAL_VAULT_KEYCHAIN } from "@oscharko-dev/keiko-security/secret-vault";
 import {
@@ -21,7 +25,10 @@ import {
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { createConnectorCredentialRetirementJournal } from "../connector-credential-retirement.js";
 import { createFileServerLogSink } from "../observability/index.js";
-import { atlassianCredentialMetadataPath } from "./credentialMetadataStore.js";
+import {
+  atlassianCredentialMetadataPath,
+  createAtlassianCredentialMetadataStore,
+} from "./credentialMetadataStore.js";
 import * as credentialVault from "./credentialVault.js";
 import { buildAtlassianConnectorCredentialDeps } from "./wiring.js";
 
@@ -198,6 +205,37 @@ it("creates Jira metadata again without retiring unjournaled refs from the missi
   expect(custody.getMetadata(stored.authRef)).toEqual(stored);
   expect([...vault.list()].sort()).toEqual([ORPHAN, stored.authRef, next.authRef].sort());
   expect(log.events.filter(({ op }) => op === "atlassian.credential.cleanup")).toEqual([]);
+});
+
+it("refuses a Jira Live Pod token update if its validated metadata disappears before writing", (context) => {
+  const { configPath, path, vault } = fixture(context);
+  const metadataStore = createAtlassianCredentialMetadataStore({ configPath });
+  const { custody } = createAtlassianCredentialCustody({ metadataStore, vault });
+  const stored = custody.create(
+    { ...livePodInput, livePodCreationRequestId: "fbfcbbf1-06fb-44e1-94da-ba3bb8c5325a" },
+    "a".repeat(64),
+  );
+  if (stored.deployment !== "data-center")
+    throw new Error("Missing fixture Data Center credential");
+  const vaultPath = credentialVault.atlassianCredentialStorePath(configPath);
+  const ciphertext = readFileSync(vaultPath);
+  const get = metadataStore.get;
+  const lookup = vi.spyOn(metadataStore, "get").mockImplementationOnce((reference) => {
+    const metadata = get(reference);
+    expect(metadata).toEqual(stored);
+    unlinkSync(path);
+    return metadata;
+  });
+
+  expect(() =>
+    custody.updateLivePod(stored.authRef, {
+      expectedGeneration: stored.generation,
+      apiToken: "synthetic-replacement-credential",
+    }),
+  ).toThrow(ConnectorCredentialMetadataMissingError);
+  expect(lookup).toHaveBeenCalledExactlyOnceWith(stored.authRef);
+  expect(existsSync(path)).toBe(false);
+  expect(readFileSync(vaultPath)).toEqual(ciphertext);
 });
 
 it("creates a Jira credential while the same reference holds an unrelated collection lease", (context) => {

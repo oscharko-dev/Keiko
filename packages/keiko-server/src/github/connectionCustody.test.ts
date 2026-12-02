@@ -143,3 +143,52 @@ it("rotates and removes a GitHub credential through the direct custody and execu
   expect(custody.list(CORRELATION)).toEqual([]);
   expect(vault.list()).toEqual([]);
 });
+
+it("keeps a journaled GitHub token until a metadata snapshot can protect the restored connection", async (context) => {
+  const { configPath, metadataPath, open, vault, cleanup } = fixture(context);
+  const { custody } = open();
+  const saved = await custody.save("https://github.com", TOKEN, undefined, CONTEXT);
+  if (saved.status !== "saved") throw new Error("Missing saved fixture credential");
+  const metadata = readFileSync(metadataPath);
+  const [reference] = vault.list();
+  if (reference === undefined) throw new Error("Missing fixture ciphertext");
+  const denied = new Error("Synthetic cannot retire credential");
+  const remove = vi.spyOn(vault, "delete").mockImplementationOnce(() => {
+    throw denied;
+  });
+  const rotated = await custody.save(
+    "https://github.com",
+    `${TOKEN}-other`,
+    saved.connection,
+    CONTEXT,
+  );
+  expect(rotated.status).toBe("saved");
+  expect(cleanup).toHaveBeenCalledExactlyOnceWith(CORRELATION, denied);
+  cleanup.mockClear();
+  remove.mockClear();
+  const journal = createConnectorCredentialRetirementJournal(
+    configPath,
+    "github-connection-retirements.json",
+    isGitHubSecretRef,
+  );
+  expect(journal.list()).toEqual([reference]);
+
+  unlinkSync(metadataPath);
+  const pending = open().custody;
+  expect(pending.list(CORRELATION)).toEqual([]);
+  expect(pending.list(CORRELATION)).toEqual([]);
+  expect(remove).not.toHaveBeenCalled();
+  expect(vault.list()).toContain(reference);
+  expect(journal.list()).toEqual([reference]);
+  expect(cleanup).toHaveBeenCalledExactlyOnceWith(
+    CORRELATION,
+    expect.objectContaining({ code: "metadata-missing" }),
+  );
+
+  writeFileSync(metadataPath, metadata, { mode: 0o600 });
+  const restored = open();
+  expect(restored.custody.list(CORRELATION)).toEqual([saved.connection]);
+  expect(restored.execution.resolveForExecution(saved.connection, CORRELATION)).toBe(TOKEN);
+  expect(remove).not.toHaveBeenCalled();
+  expect(journal.list()).toEqual([]);
+});

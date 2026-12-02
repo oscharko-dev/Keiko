@@ -211,6 +211,11 @@ function retirementMetadata(
     assertNoSymlinkedPathSegments(path);
     return file.snapshot();
   };
+  const requiredSnapshot = (): MetadataStoreFile => {
+    const store = snapshot();
+    if (store === undefined) throw new ConnectorCredentialMetadataMissingError();
+    return store;
+  };
   return {
     readSecretReferences: (): readonly string[] | undefined => {
       const store = snapshot();
@@ -222,12 +227,12 @@ function retirementMetadata(
       );
     },
     settleRetirement: (authRef, deleteSecret): void => {
-      const pending = snapshot()?.credentials[authRef];
+      const pending = requiredSnapshot().credentials[authRef];
       if (pending !== undefined && !isPendingLivePodDeletion(pending))
         throw new AtlassianCredentialCustodyError("credential-changed");
       deleteSecret();
-      const current = snapshot();
-      if (current === undefined || !Object.hasOwn(current.credentials, authRef)) return;
+      const current = requiredSnapshot();
+      if (!Object.hasOwn(current.credentials, authRef)) return;
       if (!isDeepStrictEqual(current.credentials[authRef], pending))
         throw new AtlassianCredentialCustodyError("credential-changed");
       removeCredentialMetadata(file, current, authRef);
