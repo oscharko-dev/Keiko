@@ -96,33 +96,39 @@ export async function workflowChatRegion(page, context, chatId) {
 }
 
 async function workflowHistoryPanel(page) {
-  const history = page.locator(".chat-history");
+  const history = page.locator('.window[data-top="true"] .chat-history');
   const trigger = page.getByRole("button", { name: /^(?:Chat History|Chatverlauf)$/u });
-  // The rail toggles an open tool off; reopen it once to raise the actual history window.
-  if (await history.isVisible()) await trigger.click();
-  await trigger.click();
+  // The rail raises a window behind another window and minimizes only the frontmost one.
+  if (!(await history.isVisible())) await trigger.click();
   await history.waitFor();
   return { history, trigger };
+}
+
+async function closeWorkflowHistory(page) {
+  const { trigger } = await workflowHistoryPanel(page);
+  await trigger.click();
+  await page.locator(".chat-history").waitFor({ state: "hidden" });
 }
 
 /** The history row opens or raises only the existing Chat, including after reload/recovery. */
 export async function focusWorkflowChat(page, context, chatId) {
   const chat = await currentWorkflowChat(page, context, chatId);
-  const { history, trigger } = await workflowHistoryPanel(page);
+  const { history } = await workflowHistoryPanel(page);
   const row = history.locator(`article[data-chat-id="${workflowIdentity(chatId)}"]`);
   await row.locator(".chat-history-open").click();
-  await trigger.click();
-  return { ...(await workflowChatRegion(page, context, chatId)), chat };
+  const focused = await workflowChatRegion(page, context, chatId);
+  await closeWorkflowHistory(page);
+  return { ...focused, chat };
 }
 
 async function renameWorkflowChat(page, chatId, title) {
-  const { history, trigger } = await workflowHistoryPanel(page);
+  const { history } = await workflowHistoryPanel(page);
   const row = history.locator(`article[data-chat-id="${workflowIdentity(chatId)}"]`);
   await row.getByRole("button", { name: /^Rename /u }).click();
   await row.getByRole("textbox").fill(title);
   await row.getByRole("textbox").press("Enter");
   await row.getByRole("textbox").waitFor({ state: "hidden" });
-  await trigger.click();
+  await closeWorkflowHistory(page);
 }
 
 // Chat History's New button creates through the desktop canvas route (`createDesktopChat`).
