@@ -27,7 +27,7 @@ import {
   jiraLinkCounts,
   jiraMutationToolResult as result,
   validJiraMutationAttempt,
-} from "@oscharko-dev/keiko-connectors/jira-provider";
+} from "@oscharko-dev/keiko-connectors/jira-mutation-result";
 
 export interface JiraChatMutationExecution {
   readonly journal: ChatToolMutationStore | undefined;

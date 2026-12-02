@@ -30,6 +30,30 @@
     "./jira-operation-registry": {
       "types": "./dist/jira-provider/jiraOperationRegistry.d.ts",
       "import": "./dist/jira-provider/jiraOperationRegistry.js"
+    },
+    "./jira-catalog-result": {
+      "types": "./dist/jira-provider/jiraCatalogResult.d.ts",
+      "import": "./dist/jira-provider/jiraCatalogResult.js"
+    },
+    "./jira-draft-batch-descriptor": {
+      "types": "./dist/jira-provider/jiraDraftBatchDescriptor.d.ts",
+      "import": "./dist/jira-provider/jiraDraftBatchDescriptor.js"
+    },
+    "./jira-draft-key-ranges": {
+      "types": "./dist/jira-provider/jiraDraftKeyRanges.d.ts",
+      "import": "./dist/jira-provider/jiraDraftKeyRanges.js"
+    },
+    "./jira-mutation-descriptors": {
+      "types": "./dist/jira-provider/jiraManagedMutationDescriptors.d.ts",
+      "import": "./dist/jira-provider/jiraManagedMutationDescriptors.js"
+    },
+    "./jira-mutation-result": {
+      "types": "./dist/jira-provider/jiraMutationResult.d.ts",
+      "import": "./dist/jira-provider/jiraMutationResult.js"
+    },
+    "./jira-tool-guidance": {
+      "types": "./dist/jira-provider/jiraToolGuidance.d.ts",
+      "import": "./dist/jira-provider/jiraToolGuidance.js"
     }
   },
   "scripts": {

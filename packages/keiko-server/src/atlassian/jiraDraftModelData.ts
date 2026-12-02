@@ -3,7 +3,7 @@ import type { CatalogJsonValue } from "@oscharko-dev/keiko-contracts/runtime/gov
 import {
   JIRA_DRAFT_UNLISTED_GUIDANCE,
   listIssueKeys,
-} from "@oscharko-dev/keiko-connectors/jira-provider";
+} from "@oscharko-dev/keiko-connectors/jira-draft-key-ranges";
 import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
 
 // What the model reads of a `jira.draft` result (#4292). The stored result keeps a row per item for

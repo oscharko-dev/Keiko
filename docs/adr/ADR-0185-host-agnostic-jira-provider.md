@@ -19,7 +19,8 @@ guidance, result projections, and connector adapters. It may import `keiko-contr
 `keiko-security`, and the pure `keiko-tool-catalog` through their package exports. Connection
 resolution, mutation execution, store access, dispatch faults, and activity reporting use
 composition ports. The provider compiles declarations on demand. Descriptor bounds remain fixed
-by the shared contract values that the Keiko composition enforces.
+by the shared contract values that the Keiko composition enforces. Host modules that use individual
+Jira helpers import the corresponding package subpaths, preserving their existing load boundaries.
 
 ### D2 — Governed HTTP
 

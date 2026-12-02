@@ -32,7 +32,7 @@ import { journalConflict } from "../store/chatToolMutationState.js";
 import type { ChatToolMutationRecord } from "../store/chatToolMutationTypes.js";
 import type { CodingNativeToolTranscript } from "../store/codingHistory.js";
 import { CODING_JIRA_SERVER_NAME } from "./codingJiraPodBinding.js";
-import { jiraCatalogResult } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { jiraCatalogResult } from "@oscharko-dev/keiko-connectors/jira-catalog-result";
 
 function object(value: unknown): value is CatalogJsonObject {
   return value !== null && typeof value === "object" && !Array.isArray(value);

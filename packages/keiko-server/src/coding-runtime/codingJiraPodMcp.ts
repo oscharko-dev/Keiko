@@ -24,13 +24,13 @@ import {
 } from "./codingJiraCatalog.js";
 import type { CodingJiraRunNames } from "./codingJiraWriteReview.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { JIRA_TOOL_GUIDANCE } from "@oscharko-dev/keiko-connectors/jira-tool-guidance";
 import {
-  JIRA_TOOL_GUIDANCE,
   jiraAttemptToolResult,
   jiraLinkCountsOfResult,
   jiraMutationToolResult,
   validJiraMutationAttempt,
-} from "@oscharko-dev/keiko-connectors/jira-provider";
+} from "@oscharko-dev/keiko-connectors/jira-mutation-result";
 import {
   checkJiraManagedMutation,
   createJiraReportStore,

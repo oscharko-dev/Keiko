@@ -5,7 +5,7 @@
 // connectors packages), never from a hand-written copy, so a producer that moves cannot leave the
 // lab asserting an old value. The model's prose is graded softly and apart: a failure there is a
 // MODEL OBSERVATION (status `unverified`, never red) that the scorecard shows as such.
-import { JIRA_ALREADY_REFUSED_GUIDANCE } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { JIRA_ALREADY_REFUSED_GUIDANCE } from "@oscharko-dev/keiko-connectors/jira-mutation-result";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {

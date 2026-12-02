@@ -43,7 +43,7 @@ import {
   jiraOperationBindingForTool,
   jiraOperationForTool,
 } from "./jiraProviderComposition.js";
-import { isCoreMutationTool } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { isCoreMutationTool } from "@oscharko-dev/keiko-connectors/jira-mutation-descriptors";
 import {
   createJiraCatalogDiscoveryProvider,
   JIRA_CATALOG_DISCOVERY_TOOLS,
