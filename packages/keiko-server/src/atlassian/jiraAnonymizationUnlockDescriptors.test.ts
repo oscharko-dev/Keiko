@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog";
 import { isBoundedExternalJsonSchema } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { ANONYMIZATION_UNLOCK_CASE as CASE } from "../../../../tests/support/jira-anonymization-unlock-fixture.js";
-import { jiraAnonymizationUnlockDeclarationForTool as declaration } from "./jiraAnonymizationUnlockDescriptors.js";
+import { jiraAnonymizationUnlockDeclarationForTool as declaration } from "@oscharko-dev/keiko-connectors/jira-provider";
 const tool = declaration(CASE.name);
 if (tool === undefined) throw new TypeError("Missing unlock declaration");
 describe("fixed human-attested anonymization unlock contract", () => {

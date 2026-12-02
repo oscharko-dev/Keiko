@@ -46,11 +46,7 @@ import {
   SecretSpellingOverflowError,
   UnsupportedSecretSpellingError,
 } from "@oscharko-dev/keiko-security";
-import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import {
-  activityLogEvent,
-  defineActivityLogOperation,
-} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { ACTIVITY_LOG_UNKNOWN_CORRELATION_ID } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   applicationRoleResponseVersion,
   assertDirectoryAccessTarget,
@@ -75,18 +71,20 @@ import {
   outboundTargetBlockedReason,
   gatewayFetch,
   isRecoverableTlsTrustError,
+  type GatewayFetchOptions,
   type OutboundHttpEgressConfig,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
-import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
-import { processServerLogSink } from "../process-log-sink.js";
-import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
+import type {
+  AtlassianCredentialReflectionReason,
+  AtlassianHttpActivity,
+  AtlassianHttpDiagnosticReporter,
+} from "./httpObservability.js";
 import {
   atlassianHttpRequestLifecycle,
   type AtlassianHttpLifecycleOptions,
   type JiraPrivateAuthentication,
 } from "./httpRequestLifecycle.js";
 import { isAtlassianTargetAdmission, type AtlassianTargetAdmission } from "./targetAdmission.js";
-import { recordTargetAdmission } from "./targetAdmissionActivity.js";
 
 // Hard per-request ceiling: the largest ADR-0128 D3 budget (bulk sync pagination). Requests ask
 // for less (the verify probe asks for 30 000 ms); a hostile or buggy caller can never widen it.
@@ -130,7 +128,9 @@ export interface CreateAtlassianHttpPortOptions extends AtlassianHttpLifecycleOp
   /** Derived from current saved Data Center metadata; never a request-body authority flag. */
   readonly targetAdmission?:
     ((signal: AbortSignal) => Promise<AtlassianTargetAdmission | undefined>) | undefined;
-  readonly activityLog?: ServerLogSink | undefined;
+  readonly activity?: AtlassianHttpActivity | undefined;
+  readonly reportCredentialScanFailure?: AtlassianHttpDiagnosticReporter | undefined;
+  readonly gatewayLog?: (() => GatewayFetchOptions["log"]) | undefined;
   readonly deniedLoopbackPorts?: () => readonly number[];
   readonly baseUrl: string;
   readonly authRef: string;
@@ -187,9 +187,8 @@ function recordAdmission(
   outcome: "admitted" | "blocked" | "failed",
   addressClass?: AtlassianTargetAdmission["addressClass"],
 ): void {
-  recordTargetAdmission(
-    options.activityLog ?? processServerLogSink(),
-    options.correlationId ?? UNKNOWN_CORRELATION_ID,
+  options.activity?.recordTargetAdmission(
+    options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
     options.targetAdmission === undefined ? "default-public" : "saved-data-center",
     outcome,
     addressClass,
@@ -340,7 +339,7 @@ export function createGatewayAtlassianHttpPort(
     const target = assertAllowlistedTarget(base, request.url);
     const signal = AbortSignal.timeout(boundedTimeoutMs(request.timeoutMs));
     const lifecycle = atlassianHttpRequestLifecycle(
-      { ...options, correlationId: options.correlationId ?? UNKNOWN_CORRELATION_ID },
+      { ...options, correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID },
       request,
     );
     try {
@@ -352,8 +351,8 @@ export function createGatewayAtlassianHttpPort(
         ...(options.singleAttempt === true ? { singleAttempt: true } : {}),
         signal,
         egress,
-        log: processServerLogSink(),
-        logContext: { correlationId: options.correlationId ?? UNKNOWN_CORRELATION_ID },
+        log: options.gatewayLog?.(),
+        logContext: { correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID },
         ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
       });
       const response = await authenticatedReadResponse(request.method, upstream);
@@ -663,66 +662,6 @@ function privateCookieBody(
   }
 }
 
-const CREDENTIAL_REFLECTION_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
-  op: "atlassian.http.credential-reflection",
-  category: "security",
-  owner: "keiko-server",
-  emitter: "atlassian.httpPort.recordCredentialReflection",
-  fields: {
-    reason: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: true,
-      values: [
-        "reflected-secret",
-        "spelling-overflow",
-        "unsupported-secret",
-        "scan-budget-exhausted",
-      ],
-    },
-    reflectionCount: { type: "integer", dataClass: "count", required: true },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
-  },
-  causal: "correlation",
-  lifecycle: "state",
-  analyzerProjection: "timeline",
-  failureClasses: ["atlassian-credential-custody"],
-  proofIds: ["atlassian.http.credential-reflection.line"],
-  releaseImpact: "patch",
-});
-type ReflectionReason =
-  "reflected-secret" | "spelling-overflow" | "unsupported-secret" | "scan-budget-exhausted";
-function recordCredentialReflection(
-  options: CreateAtlassianHttpPortOptions,
-  status: number,
-  reason: ReflectionReason,
-  reflectionCount: number,
-): void {
-  const correlationId = options.correlationId ?? UNKNOWN_CORRELATION_ID;
-  try {
-    (options.activityLog ?? processServerLogSink()).write(
-      activityLogEvent(
-        CREDENTIAL_REFLECTION_OPERATION,
-        { level: "warn", correlationId, status },
-        { reason, reflectionCount, completeness: "complete", loss: "none" },
-      ),
-    );
-  } catch (error) {
-    emitServerDiagnostic(
-      undefined,
-      serverDiagnosticFromError({
-        correlationId,
-        operation: "atlassian.http.credential-reflection",
-        source: "atlassian-http-credential-floor",
-        error,
-        redact: () => "credential-floor-activity-log-failed",
-      }),
-    );
-  }
-}
 /** Keep only credentials actually materialized for this request, including Basic's encoding. */
 function requestCredentialObservation(credentials: AtlassianCredentialExecutionResolver): {
   readonly credentials: AtlassianCredentialExecutionResolver;
@@ -798,6 +737,30 @@ function credentialReflectionCount(
     next();
   });
 }
+function reportCredentialScanFailure(
+  options: CreateAtlassianHttpPortOptions,
+  error: unknown,
+): void {
+  options.reportCredentialScanFailure?.(
+    options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
+    error,
+  );
+}
+
+function recordCredentialReflection(
+  options: CreateAtlassianHttpPortOptions,
+  status: number,
+  reason: AtlassianCredentialReflectionReason,
+  count: number,
+): void {
+  options.activity?.recordCredentialReflection(
+    options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
+    status,
+    reason,
+    count,
+  );
+}
+
 /** Withhold complete text or archive bytes, never rewrite potentially structured native receipts. */
 async function credentialSafeBody(
   body: BoundedBodyRead,
@@ -812,7 +775,7 @@ async function credentialSafeBody(
       ? body.bodyText
       : new TextDecoder("utf-8").decode(body.archiveBytes);
   if (content === "") return body;
-  let reason: ReflectionReason = "reflected-secret";
+  let reason: AtlassianCredentialReflectionReason = "reflected-secret";
   let reflectionCount = 0;
   try {
     const count = await credentialReflectionCount(content, values, signal);
@@ -825,16 +788,7 @@ async function credentialSafeBody(
     if (error instanceof SecretSpellingOverflowError) reason = "spelling-overflow";
     else if (error instanceof UnsupportedSecretSpellingError) reason = "unsupported-secret";
     else {
-      emitServerDiagnostic(
-        undefined,
-        serverDiagnosticFromError({
-          correlationId: options.correlationId ?? UNKNOWN_CORRELATION_ID,
-          operation: "atlassian.http.credential-reflection",
-          source: "atlassian-http-credential-floor",
-          error,
-          redact: () => "server-operation-failed",
-        }),
-      );
+      reportCredentialScanFailure(options, error);
       throw error;
     }
   }
@@ -888,7 +842,7 @@ function bodyRequestLifecycle(
       ...(privateCookie.authentication === undefined
         ? {}
         : { privateAuthentication: privateCookie.authentication }),
-      correlationId: options.correlationId ?? UNKNOWN_CORRELATION_ID,
+      correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
     },
     request,
   );
@@ -991,8 +945,8 @@ function bodyRequestPort(
         ...requestBody(request, options),
         signal,
         egress,
-        log: processServerLogSink(),
-        logContext: { correlationId: options.correlationId ?? UNKNOWN_CORRELATION_ID },
+        log: options.gatewayLog?.(),
+        logContext: { correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID },
         ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
       });
       const response = await authenticatedReadResponse(request.method, upstream);

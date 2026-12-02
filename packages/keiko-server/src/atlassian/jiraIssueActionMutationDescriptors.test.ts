@@ -5,7 +5,7 @@ import { ISSUE_ACTION_FIXTURE_CASES as CASES } from "../../../../tests/support/j
 import {
   JIRA_ISSUE_ACTION_WRITE_DEFINITIONS as DEFINITIONS,
   jiraIssueActionMutationDeclarationForTool as declaration,
-} from "./jiraIssueActionMutationDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("closed pin and explicit notification declarations", () => {
   it.each(CASES)(

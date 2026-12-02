@@ -20,7 +20,7 @@ import { podFixture, specification } from "../_requirementSupport.js";
 import { openTraceSession, type TraceSession } from "../requirement-trace.js";
 import { executeJiraChatMutation, type JiraChatMutationExecution } from "./jiraChatMutation.js";
 import { executeJiraChatDraft, type JiraChatDraftExecution } from "./jiraChatDraft.js";
-import { createGatewayAtlassianHttpBodyPort } from "./httpPort.js";
+import { createGatewayAtlassianHttpBodyPort } from "./httpComposition.js";
 import {
   permissiveJiraTemplates,
   SYNTHETIC_ISSUE_TYPES,

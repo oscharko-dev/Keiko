@@ -32,8 +32,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { OPENCODE_NATIVE_EXTENSION_DEFINITIONS } from "@oscharko-dev/keiko-tool-catalog";
 import type { ToolDefinition } from "@oscharko-dev/keiko-contracts";
-import { createJiraCatalogDiscoveryProvider } from "./atlassian/jiraCatalogDiscovery.js";
-import { jiraOperationContracts } from "./atlassian/jiraManagedProvider.js";
+import { createJiraCatalogDiscoveryProvider } from "./atlassian/jiraDiscoveryComposition.js";
+import { jiraOperationContracts } from "./atlassian/jiraProviderComposition.js";
 import { OPENCODE_MODEL_VISIBLE_TOOLS } from "./coding-runtime/opencodeToolSchemas.js";
 import { buildUiHandlerDeps } from "./deps.js";
 import { createKnowledgeRequirementsProvider } from "./requirementsTool.js";

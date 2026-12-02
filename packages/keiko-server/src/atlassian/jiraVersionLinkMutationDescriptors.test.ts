@@ -5,7 +5,7 @@ import { VERSION_LINK_MUTATION_CASES as CASES } from "../../../../tests/support/
 import {
   JIRA_VERSION_LINK_WRITE_DEFINITIONS,
   jiraVersionLinkMutationDeclarationForTool as declaration,
-} from "./jiraVersionLinkMutationDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 it("declares exactly four bounded native version-link mutation identities", () => {
   expect(Object.keys(JIRA_VERSION_LINK_WRITE_DEFINITIONS)).toEqual(CASES.map(({ tool }) => tool));

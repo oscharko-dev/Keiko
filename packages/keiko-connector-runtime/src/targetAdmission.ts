@@ -4,12 +4,22 @@ import {
   boundedDnsLookup,
   classifyOutboundHost,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
-import type { AtlassianCredentialMetadataStore } from "./credentialMetadataStore.js";
 
 /** Private, server-owned binding for one explicitly saved Data Center connection. */
 export interface AtlassianTargetAdmission {
   readonly baseUrl: string;
   readonly addressClass: "public" | "private" | "loopback";
+}
+
+interface AtlassianTargetAdmissionStore {
+  readonly get: (authRef: string) => AtlassianCredentialMetadata | undefined;
+  readonly getTargetAdmission: (
+    metadata: AtlassianCredentialMetadata,
+  ) => AtlassianTargetAdmission | undefined;
+  readonly bindTargetAdmission: (
+    metadata: AtlassianCredentialMetadata,
+    admission: AtlassianTargetAdmission,
+  ) => AtlassianTargetAdmission | undefined;
 }
 
 function sameLivePodIdentity(
@@ -81,7 +91,7 @@ async function targetAddressClass(
  * answer against this stable class and pins its connect; this lookup grants no credential access.
  */
 export async function resolveAtlassianTargetAdmission(
-  store: AtlassianCredentialMetadataStore,
+  store: AtlassianTargetAdmissionStore,
   metadata: AtlassianCredentialMetadata,
   signal: AbortSignal | undefined,
   permitCreation: boolean,

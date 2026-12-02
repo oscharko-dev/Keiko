@@ -27,9 +27,9 @@ import type { JiraChatAttachmentDeps } from "../../packages/keiko-server/src/atl
 import {
   createGatewayAtlassianHttpBodyPort,
   type CreateAtlassianHttpPortOptions,
-} from "../../packages/keiko-server/src/atlassian/httpPort.js";
+} from "../../packages/keiko-server/src/atlassian/httpComposition.js";
 import { createJiraPrivatePorts } from "../../packages/keiko-server/src/atlassian/httpPrivateIdentity.js";
-import type { AtlassianHttpLifecycleOptions } from "../../packages/keiko-server/src/atlassian/httpRequestLifecycle.js";
+import type { AtlassianHttpLifecycleOptions } from "../../packages/keiko-server/src/atlassian/httpComposition.js";
 import { privateJiraCustodyFixture } from "./jira-private-custody-fixture.js";
 import { AVATAR_MUTATION_FIXTURE_CASES } from "./jira-avatar-mutation-fixture.js";
 import {

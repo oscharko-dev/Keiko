@@ -6,12 +6,15 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { ROLE_MUTATION_FIXTURE_CASES } from "../../../../tests/support/jira-role-mutation-fixture.js";
 import { PERMISSION_SCHEME_MUTATION_CASES } from "../../../../tests/support/jira-permission-scheme-mutation-fixture.js";
-import { validJiraMutationAttempt, jiraAttemptToolResult } from "./jiraMutationResult.js";
+import {
+  validJiraMutationAttempt,
+  jiraAttemptToolResult,
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import {
   validJiraAccessConfigurationReceipt as valid,
   canConfirmJiraAccessConfiguration,
   type JiraAccessConfigurationOperation,
-} from "./jiraAccessConfigurationReceipts.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 const CASES: readonly {
   operation: JiraAccessConfigurationOperation;

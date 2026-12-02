@@ -37,7 +37,7 @@ import {
   response,
   type SyntheticJira,
 } from "../../../../tests/support/jira-managed-remote.js";
-import { createJiraProviderForCatalog, jiraOperationContracts } from "./jiraManagedProvider.js";
+import { createJiraProviderForCatalog, jiraOperationContracts } from "./jiraProviderComposition.js";
 import {
   observeNativeJiraOperation,
   assertNativeJiraPrimary,

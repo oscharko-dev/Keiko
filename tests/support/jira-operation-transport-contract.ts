@@ -14,11 +14,11 @@ import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog"
 import {
   createJiraProviderForCatalog,
   jiraOperationForTool,
-} from "../../packages/keiko-server/src/atlassian/jiraManagedProvider.js";
+} from "../../packages/keiko-server/src/atlassian/jiraProviderComposition.js";
 import type {
   JiraOperationDefinition,
   JiraOperationTool,
-} from "../../packages/keiko-server/src/atlassian/jiraOperationRegistry.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import { FINAL_EXPECTED_OUTCOMES } from "./jira-managed-final-scenarios.js";
 
 export interface Scenario {

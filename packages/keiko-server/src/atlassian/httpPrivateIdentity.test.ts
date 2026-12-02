@@ -8,7 +8,7 @@ import {
 } from "@oscharko-dev/keiko-connectors";
 import { privateJiraCustodyFixture } from "../../../../tests/support/jira-private-custody-fixture.js";
 import { createJiraPrivatePorts, createJiraPrivateLifetime } from "./httpPrivateIdentity.js";
-import type { CreateAtlassianHttpPortOptions } from "./httpPort.js";
+import type { CreateAtlassianHttpPortOptions } from "./httpComposition.js";
 
 const BASE = "https://jira.example.invalid/context";
 const PASSWORD = ["synthetic", "human", "password"].join(" ");

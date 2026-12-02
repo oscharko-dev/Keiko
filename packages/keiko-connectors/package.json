@@ -3,13 +3,29 @@
   "version": "1.5.14",
   "type": "module",
   "license": "Apache-2.0",
-  "description": "Internal connectors package: governed Atlassian (Confluence/Jira) connector domain logic — encrypted credential custody over the shared secret vault, opaque authRef resolution, the injectable AtlassianHttpPort transport seam, and the bounded connection-verification probe (ADR-0128, ADR-0019). No direct network or filesystem capability; keiko-server is the sole composition root. Not published independently.",
+  "description": "Internal host-agnostic Atlassian connector adapters and Jira provider. Concrete egress and persistence are injected through ports. Bundled with Keiko.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./jira-provider": {
+      "types": "./dist/jira-provider.d.ts",
+      "import": "./dist/jira-provider.js"
+    },
+    "./jira-discovery": {
+      "types": "./dist/jira-provider/jiraCatalogDiscovery.d.ts",
+      "import": "./dist/jira-provider/jiraCatalogDiscovery.js"
+    },
+    "./jira-tool-schemas": {
+      "types": "./dist/jira-provider/jiraManagedSchemas.d.ts",
+      "import": "./dist/jira-provider/jiraManagedSchemas.js"
+    },
+    "./jira-mutation-tool-id": {
+      "types": "./dist/jira-provider/jiraMutationToolId.d.ts",
+      "import": "./dist/jira-provider/jiraMutationToolId.js"
     }
   },
   "scripts": {
@@ -26,7 +42,8 @@
   },
   "dependencies": {
     "@oscharko-dev/keiko-contracts": "1.5.14",
-    "@oscharko-dev/keiko-security": "1.5.14"
+    "@oscharko-dev/keiko-security": "1.5.14",
+    "@oscharko-dev/keiko-tool-catalog": "1.5.14"
   },
   "private": true
 }

@@ -3,7 +3,7 @@ import {
   AtlassianCredentialCustodyError,
   type AtlassianHttpBodyRequest,
 } from "@oscharko-dev/keiko-connectors";
-import { atlassianHttpRequestLifecycle } from "./httpRequestLifecycle.js";
+import { atlassianHttpRequestLifecycle } from "./httpComposition.js";
 
 const REQUEST: AtlassianHttpBodyRequest = {
   method: "PUT",

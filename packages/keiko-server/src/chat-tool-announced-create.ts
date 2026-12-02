@@ -1,5 +1,5 @@
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
-import { jiraMutationToolId } from "./atlassian/jiraMutationToolId.js";
+import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
 import { chatToolDraftReceipts, chatToolIssueKey } from "./chat-tool-receipts.js";
 
 /**

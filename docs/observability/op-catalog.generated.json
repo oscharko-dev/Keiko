@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "022a81fcee9aa23404c834facca25f44fed0c24fc668fade056205ced86d0dfd",
+    "catalogDigest": "0bb364c381caa4a2bc789fe718e4824bce3a2b4d75b7977fa47b549af3206bd2",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -1285,8 +1285,8 @@
         "failureClasses": ["atlassian-credential-custody"],
         "proofIds": ["atlassian.http.credential-reflection.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/atlassian/httpPort.ts:666",
-        "emitterSites": ["packages/keiko-server/src/atlassian/httpPort.ts:707"]
+        "registrationSite": "packages/keiko-server/src/atlassian/httpCredentialActivity.ts:9",
+        "emitterSites": ["packages/keiko-server/src/atlassian/httpCredentialActivity.ts:48"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -128879,27 +128879,27 @@
     {
       "op": "atlassian.http-observation-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/httpRequestLifecycle.ts:60",
+      "site": "packages/keiko-server/src/atlassian/httpComposition.ts:26",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "atlassian.http.credential-reflection",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/atlassian/httpComposition.ts:39",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.http.credential-reflection",
       "category": "security",
-      "site": "packages/keiko-server/src/atlassian/httpPort.ts:669",
+      "site": "packages/keiko-server/src/atlassian/httpCredentialActivity.ts:12",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.http.credential-reflection",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/httpPort.ts:718",
-      "sourceKind": "diagnostic-operation",
-      "package": "keiko-server"
-    },
-    {
-      "op": "atlassian.http.credential-reflection",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/httpPort.ts:832",
+      "site": "packages/keiko-server/src/atlassian/httpCredentialActivity.ts:59",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -132273,7 +132273,7 @@
     {
       "op": "jira.mutation-execution-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/jiraChatDraft.ts:351",
+      "site": "packages/keiko-server/src/atlassian/jiraChatDraft.ts:354",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -132365,7 +132365,7 @@
     {
       "op": "jira.template-preflight-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/jiraChatTemplatePreflight.ts:239",
+      "site": "packages/keiko-server/src/atlassian/jiraChatTemplatePreflight.ts:242",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

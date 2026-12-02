@@ -13,7 +13,7 @@ import {
   createToolDescriptor,
   createToolRef,
 } from "@oscharko-dev/keiko-tool-catalog";
-import { object, text } from "./atlassian/jiraManagedSchemas.js";
+import { object, text } from "@oscharko-dev/keiko-connectors/jira-tool-schemas";
 import type { UiHandlerDeps } from "./deps.js";
 import { encodeCursor } from "./requirement-inventory.js";
 import type { RequirementsToolContext } from "./requirementsTool.js";

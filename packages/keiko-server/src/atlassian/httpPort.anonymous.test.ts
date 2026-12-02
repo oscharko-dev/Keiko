@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AtlassianResolvedCredential } from "@oscharko-dev/keiko-connectors";
-import { createGatewayAtlassianHttpBodyPort, createGatewayAtlassianHttpPort } from "./httpPort.js";
+import {
+  createGatewayAtlassianHttpBodyPort,
+  createGatewayAtlassianHttpPort,
+} from "./httpComposition.js";
 
 describe("authenticated Atlassian reads", () => {
   it.each([

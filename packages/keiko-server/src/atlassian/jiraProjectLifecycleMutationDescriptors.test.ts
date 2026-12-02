@@ -8,8 +8,8 @@ import {
 import {
   JIRA_PROJECT_LIFECYCLE_WRITE_DEFINITIONS as DEFINITIONS,
   jiraProjectLifecycleMutationDeclarationForTool as declaration,
-} from "./jiraProjectLifecycleMutationDescriptors.js";
-import { JIRA_PROJECT_REVIEW_SCHEMA } from "./jiraProjectLifecycleSchemas.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
+import { JIRA_PROJECT_REVIEW_SCHEMA } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("closed project lifecycle declarations", () => {
   it.each(CASES)("describes $name as one unconfirmed native effect", ({ name, args, receipt }) => {

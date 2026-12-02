@@ -51,6 +51,7 @@
   },
   "dependencies": {
     "@oscharko-dev/keiko-activity-log": "1.5.14",
+    "@oscharko-dev/keiko-connector-runtime": "1.5.14",
     "@oscharko-dev/keiko-connectors": "1.5.14",
     "@oscharko-dev/keiko-contracts": "1.5.14",
     "@oscharko-dev/keiko-evidence": "1.5.14",

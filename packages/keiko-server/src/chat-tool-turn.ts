@@ -1,7 +1,7 @@
 import { KNOWLEDGE_DOCUMENTS_TOOL_ID } from "@oscharko-dev/keiko-contracts/runtime/knowledge-turn-coverage";
 import { chatToolSelectionFits, offeredDefinitions } from "./chat-tool-schema-selection.js";
 import { JIRA_MUTATION_OPERATIONS } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
-import { jiraOperationForTool } from "./atlassian/jiraManagedProvider.js";
+import { jiraOperationForTool } from "./atlassian/jiraProviderComposition.js";
 import {
   captureCatalogBinding,
   gatewayToolDefinitions,
@@ -163,7 +163,7 @@ import {
 } from "./conversation-readiness-error.js";
 import { logConversationAdmission } from "./conversation-readiness-log.js";
 import type { AcceptedJiraChatTurn } from "./atlassian/jiraChatAuthority.js";
-import { jiraMutationToolId } from "./atlassian/jiraMutationToolId.js";
+import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
 import {
   isJiraTextWrite,
   latestCitationLabels,

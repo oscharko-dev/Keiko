@@ -5,8 +5,8 @@ import {
   chatToolTurnBudget,
   chatToolTurnLimits,
 } from "./chat-tool-turn-budget.js";
-import { JIRA_DRAFT_BATCH_DURATION_MS_MAX } from "./atlassian/jiraDraftBatchDescriptor.js";
-import { jiraMutationDeclarations } from "./atlassian/jiraManagedMutationDescriptors.js";
+import { JIRA_DRAFT_BATCH_DURATION_MS_MAX } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { jiraMutationDeclarations } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("chat tool turn budget (#4175)", () => {
   // Owner decision 2026-11-24: self-hosted models cost nothing per call, so healthy long work

@@ -9,7 +9,7 @@ const { lookup } = vi.hoisted(() => ({ lookup: vi.fn() }));
 vi.mock("node:dns/promises", () => ({ lookup }));
 
 import { createAtlassianCredentialMetadataStore } from "./credentialMetadataStore.js";
-import { resolveAtlassianTargetAdmission } from "./targetAdmission.js";
+import { resolveAtlassianTargetAdmission } from "@oscharko-dev/keiko-connector-runtime";
 
 const AUTH_REF = "atlassian-cred:AAAAAAAAAAAAAAAAAAAAAA";
 function metadata(baseUrl = "https://jira.example:8443/context"): AtlassianCredentialMetadata {

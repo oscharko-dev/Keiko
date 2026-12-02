@@ -14,7 +14,7 @@ import {
   prepareJiraTurn,
   observeJiraChatMutation,
 } from "../../../packages/keiko-server/dist/atlassian/jiraChatToolTurn.js";
-import { jiraOperationForTool } from "../../../packages/keiko-server/dist/atlassian/jiraManagedProvider.js";
+import { jiraOperationForTool } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { createCatalogToolBinder } from "../../../packages/keiko-server/dist/tool-catalog/catalogToolDispatch.js";
 import { createCodingToolInvocationRegistry } from "../../../packages/keiko-server/dist/coding-runtime/codingToolInvocationRegistry.js";
 import { defaultServerDiagnosticSink } from "../../../packages/keiko-server/dist/diagnostics-log.js";

@@ -5,7 +5,7 @@ import { DIRECTORY_ACCESS_FIXTURE_CASES as CASES } from "../../../../tests/suppo
 import {
   JIRA_DIRECTORY_ACCESS_WRITE_DEFINITIONS,
   jiraDirectoryAccessMutationDeclarationForTool as declaration,
-} from "./jiraDirectoryAccessMutationDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 it("declares exactly six closed directory-administration operations", () => {
   expect(Object.keys(JIRA_DIRECTORY_ACCESS_WRITE_DEFINITIONS)).toEqual(

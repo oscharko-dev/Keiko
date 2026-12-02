@@ -5,7 +5,7 @@ import { RECIPROCAL_ARGUMENTS } from "../../../../tests/support/jira-reciprocal-
 import {
   JIRA_RECIPROCAL_LINK_DEFINITION,
   jiraReciprocalLinkDeclarationForTool,
-} from "./jiraReciprocalLinkDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("closed native reciprocal delegation", () => {
   it("bounds both sides and forbids completion claims", () => {

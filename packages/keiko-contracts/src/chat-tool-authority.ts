@@ -90,6 +90,9 @@ export interface ChatToolAuthorityEnvelope {
   readonly approvalProofDigest: string;
 }
 
+/** Shared ceiling for a Chat tool turn and the descriptors admitted within it. */
+export const CHAT_TOOL_TURN_RUNTIME_MS_MAX = 480 * 60_000;
+
 const MCP_SUBJECT_KEYS = ["kind", "actorDigest", "chatId", "configurationDigest"] as const;
 /** Local sources: read on this device, no network egress, no consent grant and no write approval. */
 const LOCAL_SUBJECT_SCOPES: ReadonlyMap<unknown, string> = new Map([

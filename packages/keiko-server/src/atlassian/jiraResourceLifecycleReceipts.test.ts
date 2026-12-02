@@ -7,8 +7,8 @@ import {
   JIRA_RESOURCE_LIFECYCLE_RECEIPTS,
   validJiraResourceLifecycleReceipt,
   type JiraResourceLifecycleOperation,
-} from "./jiraResourceLifecycleReceipts.js";
-import { validJiraMutationAttempt } from "./jiraMutationResult.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
+import { validJiraMutationAttempt } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 const RECIPROCAL = {
   userKey: "actor",

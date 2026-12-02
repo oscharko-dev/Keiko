@@ -1,4 +1,4 @@
-import type { AtlassianHttpLifecycleOptions } from "./httpRequestLifecycle.js";
+import type { AtlassianHttpLifecycleOptions } from "./httpComposition.js";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { ChatJiraPodBinding } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { JiraHumanInputView } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";

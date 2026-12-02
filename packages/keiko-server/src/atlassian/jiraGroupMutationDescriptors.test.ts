@@ -5,7 +5,7 @@ import { GROUP_MUTATION_FIXTURE_CASES as CASES } from "../../../../tests/support
 import {
   JIRA_GROUP_WRITE_DEFINITIONS as DEFINITIONS,
   jiraGroupMutationDeclarationForTool as declaration,
-} from "./jiraGroupMutationDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("closed administration group declarations", () => {
   it.each(CASES)(

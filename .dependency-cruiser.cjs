@@ -73,7 +73,7 @@ module.exports = {
         "injected log ports and may not import its implementation.",
       severity: "error",
       from: {
-        path: "^(packages/keiko-(contracts|git|security|mcp|model-gateway|workspace|tools|harness|workflows|verification|evaluations|evidence|quality-intelligence|connectors|local-knowledge|memory-vault|memory-capture|memory-consolidation|memory-governance|memory-retrieval|sandbox|sdk|tool-catalog|editor)/src/|tests/architecture/fixtures/(activity-log-domain|editor-browser)/)",
+        path: "^(packages/keiko-(contracts|git|security|mcp|model-gateway|workspace|tools|harness|workflows|verification|evaluations|evidence|quality-intelligence|connectors|connector-runtime|local-knowledge|memory-vault|memory-capture|memory-consolidation|memory-governance|memory-retrieval|sandbox|sdk|tool-catalog|editor)/src/|tests/architecture/fixtures/(activity-log-domain|editor-browser)/)",
         pathNot: PRODUCTION_SOURCE_PATH_NOT,
       },
       to: {
@@ -183,37 +183,53 @@ module.exports = {
       },
     },
     {
-      name: "adr-0128-connectors-only-contracts-security",
+      name: "adr-0128-connectors-only-contracts-security-tool-catalog",
       comment:
-        "ADR-0128 D1 (Atlassian connector boundary, Epic #2238): keiko-connectors is a domain " +
-        "leaf that may depend only on keiko-contracts and keiko-security. It must NEVER import " +
-        "keiko-model-gateway (its egress is an injected AtlassianHttpPort that keiko-server — " +
-        "the sole composition root — implements with gatewayFetch), keiko-local-knowledge (both " +
-        "stay independent leaves; only keiko-server composes them), or any other sibling. The " +
-        "dependency on keiko-security carries the secret-vault types/hashing primitives the " +
-        "credential custody builds on (ADR-0128 D2). The to.path forbids both non-allow-listed " +
-        "packages AND every sibling src/ shim domain so a future deep-import is caught " +
-        "(boundary-weakening gap pattern from issues #160 and #165). Also fires on the negative-" +
-        "test fixture under tests/architecture/fixtures/connectors/ so the gate can be proven " +
-        "live by scripts/arch-check-negative.mjs. The no-direct-egress companion rule " +
-        "(adr-0128-connectors-no-direct-egress) lives in scripts/check-import-policy.mjs because " +
-        "bare fetch()/node:https specifiers are not source-graph edges dependency-cruiser " +
-        "reports in this configuration.",
+        "ADR-0128 D1 and ADR-0185: adapters and Jira provider may use contracts, security, and " +
+        "pure tool metadata through package exports. They receive egress and state through ports.",
       severity: "error",
       from: {
-        path: "^(packages/keiko-connectors/src/|" + "tests/architecture/fixtures/connectors/)",
+        path: "^(packages/keiko-connectors/src/|tests/architecture/fixtures/connectors/)",
         pathNot: PRODUCTION_SOURCE_PATH_NOT,
       },
       to: {
         path:
-          "^((\\.\\./)*packages/keiko-(?!contracts|security|connectors)|" +
-          "node_modules/@oscharko-dev/keiko-(?!contracts|security|connectors)|" +
-          "@oscharko-dev/keiko-(?!contracts|security|connectors)|" +
+          "^((\\.\\./)*packages/keiko-(?!(contracts|security|connectors|tool-catalog)(/|$))|" +
+          "(node_modules/)?@oscharko-dev/keiko-(?!(contracts|security|connectors|tool-catalog)(/|$))|" +
           "src/(gateway|workspace|tools|harness|workflows|audit|ui|verification|evaluations|cli)|" +
-          siblingPackageSourcePattern(["contracts", "security"]) +
+          siblingPackageSourcePattern(["contracts", "security", "tool-catalog"]) +
           ")",
         pathNot: "^packages/keiko-connectors/src/",
       },
+    },
+    {
+      name: "adr-0185-connector-runtime-dependencies",
+      comment:
+        "The connector runtime owns governed HTTP and receives host ports. Only gateway HTTP is usable.",
+      severity: "error",
+      from: {
+        path: "^(packages/keiko-connector-runtime/src/|tests/architecture/fixtures/connector-runtime/)",
+        pathNot: PRODUCTION_SOURCE_PATH_NOT,
+      },
+      to: {
+        path:
+          "^((\\.\\./)*packages/keiko-(?!(connector-runtime|connectors|contracts|security|model-gateway)(/|$))|" +
+          "(node_modules/)?@oscharko-dev/keiko-(?!(connector-runtime|connectors|contracts|security|model-gateway)(/|$))|" +
+          "(\\.\\./)*packages/keiko-model-gateway/(?!dist/http\\.(js|d\\.ts)$)|" +
+          "(node_modules/)?@oscharko-dev/keiko-model-gateway(?!/internal/http$)|" +
+          siblingPackageSourcePattern(["contracts", "security", "connectors"]) +
+          ")",
+      },
+    },
+    {
+      name: "adr-0185-server-connector-runtime-through-exports",
+      comment: "Server composition reaches the connector runtime through its package exports.",
+      severity: "error",
+      from: {
+        path: "^(packages/keiko-server/src/|tests/architecture/fixtures/server-connector-runtime/)",
+        pathNot: PRODUCTION_SOURCE_PATH_NOT,
+      },
+      to: { path: "^(\\.\\./)*packages/keiko-connector-runtime/src/" },
     },
     {
       name: "adr-0019-direction-3d-evidence-only-contracts-security-workspace",
@@ -708,7 +724,7 @@ module.exports = {
         "keiko-contracts, keiko-security, " +
         "keiko-model-gateway, keiko-workspace, keiko-tools, keiko-harness, keiko-verification, " +
         "keiko-quality-intelligence, and " +
-        "keiko-evidence only, and must reach those allowed dependencies through their " +
+        "keiko-evidence and keiko-connector-runtime only, and must reach those allowed dependencies through their " +
         "public package surfaces (`@oscharko-dev/keiko-<name>`). The to.path therefore forbids " +
         "both non-allow-listed siblings (`cli|ui|evaluations`) AND retired root `src/*` shims, " +
         "including allow-listed domains such as `src/workspace/` and `src/tools/`, so production " +
@@ -749,7 +765,7 @@ module.exports = {
         "keiko-memory-retrieval, keiko-memory-capture, keiko-memory-consolidation, " +
         "keiko-quality-intelligence, " +
         "keiko-tool-catalog (pure catalog compiled by the server, #3413), and keiko-connectors " +
-        "only, and must reach those allowed dependencies through their public package " +
+        "and keiko-connector-runtime only, and must reach those allowed dependencies through their public package " +
         "surfaces (`@oscharko-dev/keiko-<name>`). The to.path therefore forbids both the " +
         "non-allow-listed siblings (`cli|evaluations`) AND retired root `src/*` shims, " +
         "including allow-listed domains such as `src/gateway/`, `src/workspace/`, and " +
@@ -776,9 +792,9 @@ module.exports = {
       },
       to: {
         path:
-          "^((\\.\\./)*packages/keiko-(?!activity-log|contracts|security|mcp|model-gateway|workspace|sandbox|tools|harness|workflows|verification|evidence|sdk|local-knowledge|memory-vault|memory-governance|memory-retrieval|memory-capture|memory-consolidation|quality-intelligence|server|git|connectors|tool-catalog)|" +
-          "node_modules/@oscharko-dev/keiko-(?!activity-log|contracts|security|mcp|model-gateway|workspace|sandbox|tools|harness|workflows|verification|evidence|sdk|local-knowledge|memory-vault|memory-governance|memory-retrieval|memory-capture|memory-consolidation|quality-intelligence|server|git|connectors|tool-catalog)|" +
-          "@oscharko-dev/keiko-(?!activity-log|contracts|security|mcp|model-gateway|workspace|sandbox|tools|harness|workflows|verification|evidence|sdk|local-knowledge|memory-vault|memory-governance|memory-retrieval|memory-capture|memory-consolidation|quality-intelligence|server|git|connectors|tool-catalog)|" +
+          "^((\\.\\./)*packages/keiko-(?!activity-log|contracts|security|mcp|model-gateway|workspace|sandbox|tools|harness|workflows|verification|evidence|sdk|local-knowledge|memory-vault|memory-governance|memory-retrieval|memory-capture|memory-consolidation|quality-intelligence|server|git|connectors|connector-runtime|tool-catalog)|" +
+          "node_modules/@oscharko-dev/keiko-(?!activity-log|contracts|security|mcp|model-gateway|workspace|sandbox|tools|harness|workflows|verification|evidence|sdk|local-knowledge|memory-vault|memory-governance|memory-retrieval|memory-capture|memory-consolidation|quality-intelligence|server|git|connectors|connector-runtime|tool-catalog)|" +
+          "@oscharko-dev/keiko-(?!activity-log|contracts|security|mcp|model-gateway|workspace|sandbox|tools|harness|workflows|verification|evidence|sdk|local-knowledge|memory-vault|memory-governance|memory-retrieval|memory-capture|memory-consolidation|quality-intelligence|server|git|connectors|connector-runtime|tool-catalog)|" +
           "src/(ui|cli|evaluations|gateway|workspace|tools|harness|workflows|audit|verification))",
       },
     },

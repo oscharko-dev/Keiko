@@ -1,4 +1,4 @@
-import { jiraOperationBindingForTool } from "./atlassian/jiraManagedProvider.js";
+import { jiraOperationBindingForTool } from "./atlassian/jiraProviderComposition.js";
 import type {
   CatalogConsumer,
   CatalogBoundAuthorityPort,

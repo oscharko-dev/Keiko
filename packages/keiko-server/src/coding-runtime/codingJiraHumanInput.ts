@@ -32,7 +32,7 @@ import type { CodingNativeToolTranscript } from "../store/codingHistory.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { AtlassianConnectorCredentialDeps } from "../atlassian/credentialRoutes.js";
 import type { JiraLivePodCredential } from "../atlassian/jiraPodAccess.js";
-import { jiraOperationForTool } from "../atlassian/jiraManagedProvider.js";
+import { jiraOperationForTool } from "../atlassian/jiraProviderComposition.js";
 import {
   cancelUnclaimedJiraHumanInput,
   recordJiraHumanInput,

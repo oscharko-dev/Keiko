@@ -5,12 +5,15 @@ import {
   JIRA_PROJECT_CATEGORY_MUTATIONS,
   type JiraMutationReceipt,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
-import { validJiraMutationAttempt, jiraAttemptToolResult } from "./jiraMutationResult.js";
+import {
+  validJiraMutationAttempt,
+  jiraAttemptToolResult,
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import {
   validJiraPlanningLifecycleReceipt,
   canConfirmJiraPlanningLifecycle,
   type JiraPlanningLifecycleOperation,
-} from "./jiraPlanningLifecycleReceipts.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import { AGILE_PLANNING_FIXTURE_CASES } from "../../../../tests/support/jira-agile-planning-fixture.js";
 import { VERSION_LINK_MUTATION_CASES } from "../../../../tests/support/jira-version-link-mutation-fixture.js";
 

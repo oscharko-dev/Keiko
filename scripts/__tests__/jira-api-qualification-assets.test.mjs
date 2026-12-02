@@ -6,7 +6,7 @@ import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog"
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { jiraSessionBindingForInput } from "@oscharko-dev/keiko-connectors";
 import { privateJiraCustodyFixture } from "../../tests/support/jira-private-custody-fixture.ts";
-import { jiraOperationForTool } from "../../packages/keiko-server/dist/atlassian/jiraManagedProvider.js";
+import { jiraOperationForTool } from "@oscharko-dev/keiko-connectors/jira-provider";
 import {
   createJiraPrivateLifetime,
   createJiraPrivatePorts,

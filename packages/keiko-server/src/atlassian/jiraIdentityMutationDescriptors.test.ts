@@ -5,7 +5,7 @@ import { IDENTITY_MUTATION_FIXTURE_CASES as CASES } from "../../../../tests/supp
 import {
   jiraIdentityMutationDeclarationForTool as declaration,
   JIRA_IDENTITY_WRITE_DEFINITIONS as DEFINITIONS,
-} from "./jiraIdentityMutationDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("closed secret-free identity declarations", () => {
   it.each(CASES)(

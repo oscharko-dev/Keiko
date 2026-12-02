@@ -15,8 +15,8 @@ import {
   canConfirmJiraSystemAction,
   validJiraSystemActionReceipt,
   type JiraSystemActionOperation,
-} from "./jiraSystemActionReceipts.js";
-import { validJiraMutationAttempt } from "./jiraMutationResult.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
+import { validJiraMutationAttempt } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 const ID = "9223372036854775807";
 const USER = { actorUserKey: "operator-key", userKey: "target-key", username: "Target User" };

@@ -3,7 +3,7 @@ import type {
   CodingWorkbenchNativeJiraWriteReview,
 } from "@oscharko-dev/keiko-contracts";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import { jiraOperationNameKey } from "../atlassian/jiraCatalogDiscovery.js";
+import { jiraOperationNameKey } from "../atlassian/jiraDiscoveryComposition.js";
 
 const MAX_NAMES = 64;
 const MAX_NAME_CHARS = 256;

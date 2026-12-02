@@ -6,7 +6,7 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { jiraOpenDraftGuidance, jiraTurnGuidance } from "./jiraOpenDraft.js";
-import { JIRA_TOOL_GUIDANCE } from "./jiraToolGuidance.js";
+import { JIRA_TOOL_GUIDANCE } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { recordJiraDraftActivity } from "./jiraDraftActivity.js";
 
 const DRAFT_ID = "0b5c1f9e-2d4a-4b7e-9a51-6f3e2c1d0a99";

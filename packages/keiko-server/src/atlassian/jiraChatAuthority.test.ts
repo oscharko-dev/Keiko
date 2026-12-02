@@ -14,7 +14,7 @@ import { createManagedProviderCatalog } from "../tool-catalog/managedProviderCat
 import { createCatalogToolBinder } from "../tool-catalog/catalogToolDispatch.js";
 import { createCodingToolInvocationRegistry } from "../coding-runtime/codingToolInvocationRegistry.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
-import { createJiraProviderForCatalog } from "./jiraManagedProvider.js";
+import { createJiraProviderForCatalog } from "./jiraProviderComposition.js";
 import { JIRA_READ_TOOL_FAMILIES } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { UiHandlerDeps } from "../deps.js";
 import { KNOWLEDGE_CHAT_TOOLS } from "../requirementsToolName.js";
@@ -27,7 +27,7 @@ import {
   type JiraChatCatalogConsumer,
   type JiraChatCatalogContext,
 } from "./jiraChatCatalogConsumer.js";
-import { jiraOperationBindingForTool } from "./jiraManagedProvider.js";
+import { jiraOperationBindingForTool } from "./jiraProviderComposition.js";
 import type {
   JiraChatSourcePreparation,
   PreparedJiraSource,

@@ -5,7 +5,7 @@ import { MAINTENANCE_MUTATION_FIXTURE_CASES as CASES } from "../../../../tests/s
 import {
   JIRA_MAINTENANCE_WRITE_DEFINITIONS as DEFINITIONS,
   jiraMaintenanceMutationDeclarationForTool as declaration,
-} from "./jiraMaintenanceMutationDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("closed administrative maintenance declarations", () => {
   it.each(CASES)(

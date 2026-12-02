@@ -3,8 +3,8 @@ import {
   AtlassianCredentialCustodyError,
   type AtlassianHttpBodyRequest,
 } from "@oscharko-dev/keiko-connectors";
-import { createGatewayAtlassianHttpBodyPort } from "./httpPort.js";
-import { atlassianHttpRequestLifecycle } from "./httpRequestLifecycle.js";
+import { createGatewayAtlassianHttpBodyPort } from "./httpComposition.js";
+import { atlassianHttpRequestLifecycle } from "./httpComposition.js";
 
 const BASE = "https://jira.example.invalid/context";
 const VERSION = '"native-role-version"';

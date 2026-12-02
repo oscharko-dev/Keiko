@@ -1,4 +1,4 @@
-import type { AtlassianHttpLifecycleOptions } from "./httpRequestLifecycle.js";
+import type { AtlassianHttpLifecycleOptions } from "./httpComposition.js";
 // Issue #2241 — Atlassian connector credential custody BFF routes (ADR-0128 D2/D3, ADR-0129 D3).
 //
 //   POST   /api/atlassian-connectors/credentials                  create (write-only: responds

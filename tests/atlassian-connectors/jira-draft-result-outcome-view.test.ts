@@ -5,7 +5,7 @@ import {
   draftResult,
   type DraftItemResult,
 } from "../../packages/keiko-server/src/atlassian/jiraChatDraft.js";
-import { jiraMutationDeclaration } from "../../packages/keiko-server/src/atlassian/jiraManagedMutationDescriptors.js";
+import { jiraMutationDeclaration } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 // The Chat card reads the result the production draft builder returns. Fixtures here are produced
 // by that builder and checked against the declared result schema, so a schema change that the

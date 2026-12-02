@@ -111,50 +111,31 @@ Existing reuse anchors verified in this repository (read before writing this rec
 
 ## Decision
 
-### D1 — Package home: a new `keiko-connectors` leaf, egress supplied by `keiko-server`
+### D1 — Package home and host composition
 
-A new package `@oscharko-dev/keiko-connectors` is the home for the Atlassian connector lane's
-domain logic. It depends on `@oscharko-dev/keiko-contracts` and `@oscharko-dev/keiko-security`
-only — the same dependency shape as `keiko-memory-vault`, `keiko-memory-capture`,
-`keiko-memory-consolidation`, `keiko-memory-governance`, `keiko-memory-retrieval`, and
-`keiko-quality-intelligence` today. It holds:
+[ADR-0185](ADR-0185-host-agnostic-jira-provider.md) records the provider and governed HTTP
+package boundaries. `keiko-connectors` owns the host-agnostic Jira provider and Atlassian adapters.
+It depends on `keiko-contracts`, `keiko-security`, and the pure `keiko-tool-catalog`. It owns:
 
-- connector descriptor and sync-scope validation (base-URL, space-key/project-key/JQL bounds);
-- the deterministic plain-text→ADF (Jira) and →storage-format (Confluence) composers (#2244);
-- response normalization into the shared document/metadata mapping (#2243);
-- bounded pagination orchestration as a pure state machine over an injected transport port;
-- the credential-custody helpers built on `keiko-security/secret-vault` (D2);
-- typed, content-free error classification for transport, auth, and scope failures; and
-- an injectable `AtlassianHttpPort` transport-port interface. **`keiko-connectors` never imports
-  `undici`/`fetch` directly and never imports `@oscharko-dev/keiko-model-gateway`** — it has no
-  concrete network capability, exactly mirroring `keiko-local-knowledge`'s trust-9 no-egress
-  posture. A future `check-import-policy.mjs` rule
-  (`adr-0128-connectors-no-direct-egress`, mirroring `adr-0019-trust-9-local-knowledge-no-egress`)
-  is the intended enforcement mechanism for the implementing child issue.
+- The operation registry, descriptors and schemas, discovery, tool guidance and result projections.
+- Connector descriptor and scope validation, document and metadata mapping, and deterministic
+  Jira ADF and Confluence storage formatting.
+- Bounded pagination, credential custody logic over injected stores, and typed transport, auth and
+  scope errors.
+- The injectable `AtlassianHttpPort`. The import policy denies direct network and filesystem
+  capability in this package, including every Model Gateway import.
 
-`keiko-server` is the sole composition root:
+`keiko-connector-runtime` supplies the concrete `AtlassianHttpPort`, body port, target admission,
+and request lifecycle using `gatewayFetch` from `@oscharko-dev/keiko-model-gateway/internal/http`.
+Credential custody, saved-target storage, logging, and before-dispatch and response observation
+are injected through ports.
 
-- it implements the concrete `AtlassianHttpPort` using `gatewayFetch` from
-  `@oscharko-dev/keiko-model-gateway/internal/http` (the same subpath already consumed by
-  `figmaHttpPort.ts`), closing over the resolved credential and the connector's egress
-  configuration (D3);
-- it owns the credential vault instance (D2), the connector descriptor store, the sync-job
-  orchestration and BFF routes, and the projection of synced content into Local Knowledge pods
-  (`keiko-local-knowledge`'s `KnowledgePodSummary`, per #2240 Scope 6);
-- it resolves the Authority Envelope and composes the D4 decision helper with the central matrix
-  before any action executes, mirroring the existing editor-agent route composition
-  (`composeEditorAgentActionPolicyDecision`).
-
-`keiko-connectors` does **not** depend on `keiko-local-knowledge`, and `keiko-local-knowledge` does
-not depend on `keiko-connectors`. Both stay independent leaves; `keiko-server` is the only package
-permitted to depend on both, matching the existing rule that the composition of a
-`keiko-memory-*` package with `keiko-model-gateway` is `keiko-server`-only
-(`.dependency-cruiser.cjs:639-641`, cited by ADR-0120).
-
-No provider model SDK (`openai`, `@anthropic-ai/*`) is imported anywhere in this lane, and no
-Model Gateway routing, prompt, or model call is involved in connector execution. `gatewayFetch` is
-a shared HTTP transport primitive, not a provider SDK; reusing it does not create a Model Gateway
-dependency for the connector's own domain logic, which never imports it.
+`keiko-server` supplies the Keiko composition. It owns the credential vault instance, descriptor
+and target stores, sync orchestration, routes, Chat and Coding bindings, approval and journal
+state, and the Local Knowledge projection of synced content. It resolves the Authority Envelope
+and composes D4 with the central matrix before an action executes. The connector and Local
+Knowledge packages remain independent. The transport uses the governed HTTP entry point and
+connector execution imports no model-provider SDK.
 
 ### D2 — Credential custody: a dedicated secret vault, opaque `authRef`, write-only surface
 
@@ -195,7 +176,7 @@ never carries the secret itself, matching the existing `apiKeySecretRef` pattern
 **Write-only-after-creation is an API-surface rule, not a new vault primitive.** The existing
 `LocalSecretVault.get()` must remain available — the outbound HTTP adapter needs the live secret to
 build the `Authorization` header — but exactly one caller in the whole system may invoke it: the
-concrete `AtlassianHttpPort` adapter in `keiko-server`, immediately before issuing the outbound
+concrete `AtlassianHttpPort` adapter in `keiko-connector-runtime`, immediately before issuing the outbound
 request, mirroring the existing comment in `figmaHttpPort.ts` ("materialised into that header ONLY
 by the default adapter, immediately before the platform `fetch` call — it is never logged here and
 never re-emitted by the port"). Every other server route that creates, lists, updates, or reads a
@@ -224,7 +205,7 @@ binding, mode, approval, budget and durable mutation checks before exposing a wr
 the same server-side operation; `LocalSecretVault.delete` is already atomic and crash-safe.
 
 **Exfiltration is a mode-independent hard denial (ADR-0129 D3).** By construction, the resolved
-secret exists only inside the `AtlassianHttpPort` adapter's closure in `keiko-server` — it is never
+secret exists only inside the `AtlassianHttpPort` adapter's closure in `keiko-connector-runtime` — it is never
 passed into `keiko-connectors`' pure domain logic, never enters a model prompt or context pack,
 never enters an evidence or audit record (D6), and never appears in an error message (transport
 errors carry status codes and typed reasons, never response headers or request bodies that could

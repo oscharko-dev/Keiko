@@ -11,7 +11,7 @@ import {
 import type { ManagedMcpToolDeclaration } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import { object, text } from "./jiraManagedSchemas.js";
-import { JIRA_READ_DURATION_MS } from "./actionApprovalLimits.js";
+import { JIRA_READ_DURATION_MS } from "./jiraReadDuration.js";
 
 const OPEN_OBJECT = { type: "object", required: [], properties: {}, additionalProperties: true };
 const FIELD_ID = { ...text(64), pattern: JIRA_FIELD_ID_PATTERN };

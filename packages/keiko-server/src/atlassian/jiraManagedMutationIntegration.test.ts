@@ -31,7 +31,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
-import { TEMPLATE_NOTICE_GUIDANCE } from "./jiraMutationResult.js";
+import { TEMPLATE_NOTICE_GUIDANCE } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { createGatewayToolCatalogBridge } from "@oscharko-dev/keiko-model-gateway";
@@ -73,7 +73,7 @@ import {
   type MutationRemoteState,
   type SingleMutation,
 } from "../../../../tests/support/jira-managed-mutation-scenarios.js";
-import { jiraMutationToolId } from "./jiraMutationToolId.js";
+import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
 import { nativeAdministrationWrite } from "../../../../tests/support/jira-managed-administration-scenarios.js";
 import {
   expectedSavedConfigurationOutcome,
@@ -113,10 +113,10 @@ import {
   type ConversationConsumer,
   type ConversationAction,
 } from "../tool-catalog/__fixtures__/conversationConsumer.js";
-import { createJiraProviderForCatalog } from "./jiraManagedProvider.js";
+import { createJiraProviderForCatalog } from "./jiraProviderComposition.js";
 import { executeJiraChatMutation } from "./jiraChatMutation.js";
 import { executeJiraChatDraft, jiraDraftChildIntent } from "./jiraChatDraft.js";
-import type { AtlassianHttpLifecycleOptions } from "./httpRequestLifecycle.js";
+import type { AtlassianHttpLifecycleOptions } from "./httpComposition.js";
 import { buildAtlassianConnectorCredentialDeps } from "./wiring.js";
 import { verifyStoredCredential } from "./credentialVerification.js";
 import type { AtlassianConnectorCredentialDeps } from "./credentialRoutes.js";

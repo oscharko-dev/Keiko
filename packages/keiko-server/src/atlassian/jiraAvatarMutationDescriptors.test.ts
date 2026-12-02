@@ -6,7 +6,7 @@ import { AVATAR_MUTATION_FIXTURE_CASES } from "../../../../tests/support/jira-av
 import {
   JIRA_AVATAR_WRITE_DEFINITIONS,
   jiraAvatarMutationDeclarationForTool as declaration,
-} from "./jiraAvatarMutationDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("closed native avatar declarations", () => {
   it("declares exactly the canonical fixed family", () => {

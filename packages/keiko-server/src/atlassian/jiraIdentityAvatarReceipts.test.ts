@@ -8,8 +8,8 @@ import {
   JIRA_IDENTITY_AVATAR_RECEIPTS,
   validJiraIdentityAvatarReceipt,
   type JiraIdentityAvatarOperation,
-} from "./jiraIdentityAvatarReceipts.js";
-import { validJiraMutationAttempt } from "./jiraMutationResult.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
+import { validJiraMutationAttempt } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 const ACTOR = { actorUserKey: "actor" };
 const FILE = { uploadSha256: "3".repeat(64), uploadBytes: 8 };

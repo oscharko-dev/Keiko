@@ -17,7 +17,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 import type { AtlassianConnectorCredentialDeps } from "./credentialRoutes.js";
-import { createGatewayAtlassianHttpBodyPort } from "./httpPort.js";
+import { createGatewayAtlassianHttpBodyPort } from "./httpComposition.js";
 import { publicAtlassianCredential } from "./jiraPodAccess.js";
 import { verifyStoredCredential } from "./credentialVerification.js";
 import {

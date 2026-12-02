@@ -1,5 +1,5 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import { jiraMutationToolResult } from "./jiraMutationResult.js";
+import { jiraMutationToolResult } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 // #4354 AC4. A write approval nobody decided runs out after ATLASSIAN_ACTION_APPROVAL_TTL_MS. That is
 // not a decision: the model must not read it as "declined", and the person must be able to ask

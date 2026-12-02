@@ -24,7 +24,7 @@ import {
 } from "./codingJiraCatalog.js";
 import type { CodingJiraRunNames } from "./codingJiraWriteReview.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import { JIRA_TOOL_GUIDANCE } from "../atlassian/jiraToolGuidance.js";
+import { JIRA_TOOL_GUIDANCE } from "@oscharko-dev/keiko-connectors/jira-provider";
 import {
   checkJiraManagedMutation,
   createJiraReportStore,
@@ -52,7 +52,7 @@ import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/
 import { createMcpRelayEndpoint, ManagedMcpError } from "@oscharko-dev/keiko-mcp";
 
 import type { AtlassianConnectorCredentialDeps } from "../atlassian/credentialRoutes.js";
-import { createJiraProviderForCatalog } from "../atlassian/jiraManagedProvider.js";
+import { createJiraProviderForCatalog } from "../atlassian/jiraProviderComposition.js";
 import { recordJiraReleaseScopeRefusal } from "../atlassian/jiraOperationActivity.js";
 import { recordJiraReportActivity } from "../atlassian/jiraReportActivity.js";
 import {
@@ -60,7 +60,7 @@ import {
   jiraLinkCountsOfResult,
   jiraMutationToolResult,
   validJiraMutationAttempt,
-} from "../atlassian/jiraMutationResult.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import {
   jiraIssueTemplateSource,
   recordJiraTemplateAttempt,

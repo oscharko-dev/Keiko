@@ -21,7 +21,7 @@ import {
   jiraChatWritePermission,
   claimJiraChatWrite,
 } from "./atlassian/jiraChatCatalogWrite.js";
-import { jiraOperationBindingForTool } from "./atlassian/jiraManagedProvider.js";
+import { jiraOperationBindingForTool } from "./atlassian/jiraProviderComposition.js";
 import {
   createJiraChatCatalogAdmission,
   type JiraChatAdmissionOptions,

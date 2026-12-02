@@ -8,8 +8,8 @@ import {
   JIRA_MANAGED_ACTION_TYPES,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog";
-import { jiraProjectStructureDeclarationForTool } from "./jiraProjectStructureDescriptors.js";
-import { createJiraProviderForCatalog } from "./jiraManagedProvider.js";
+import { jiraProjectStructureDeclarationForTool } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { createJiraProviderForCatalog } from "./jiraProviderComposition.js";
 import { recordJiraFieldRefusal, recordJiraTemplateRefusal } from "./jiraTemplateLog.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";

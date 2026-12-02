@@ -3,7 +3,7 @@ import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { JiraMutationAttempt } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { checkJiraManagedMutation } from "../../packages/keiko-connectors/src/jira-managed-mutations.js";
 import { jiraApprovalExpiredResult } from "../../packages/keiko-server/src/atlassian/jiraApprovalExpiry.js";
-import { jiraAttemptToolResult } from "../../packages/keiko-server/src/atlassian/jiraMutationResult.js";
+import { jiraAttemptToolResult } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 // #4355 AC5/AC6: the card's texts for the refusals the #4354 write path produces. The results here are
 // built by the production builders (the expiry result, the attempt-to-result mapper, the executor's

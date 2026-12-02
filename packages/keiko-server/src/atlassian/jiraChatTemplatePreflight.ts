@@ -58,7 +58,10 @@ import type {
   JiraChatCatalogAction,
   JiraChatCatalogContext,
 } from "./jiraChatCatalogConsumer.js";
-import { jiraFailureDetailData, jiraMutationToolResult } from "./jiraMutationResult.js";
+import {
+  jiraFailureDetailData,
+  jiraMutationToolResult,
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import { recordJiraDraftActivity } from "./jiraDraftActivity.js";
 import { draftRefusalData, readableChatDraft } from "./jiraChatDraftArguments.js";
 import { resolveCurrentJiraChatAuthority } from "./jiraChatAuthority.js";

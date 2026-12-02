@@ -1,13 +1,13 @@
 import { createOpenCodeV2HistoryProjection } from "./opencodeV2History.js";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
-import * as jiraProvider from "../atlassian/jiraManagedProvider.js";
+import * as jiraProvider from "../atlassian/jiraProviderComposition.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { buildUiStoreOverDatabase } from "../store/db.js";
 import { runMigrations } from "../store/schema.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
-import { jiraOperationBindingForTool } from "../atlassian/jiraManagedProvider.js";
-import { jiraMutationToolResult } from "../atlassian/jiraMutationResult.js";
+import { jiraOperationBindingForTool } from "../atlassian/jiraProviderComposition.js";
+import { jiraMutationToolResult } from "@oscharko-dev/keiko-connectors/jira-provider";
 import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { CHAT_TOOL_TRANSCRIPT_MAX_BYTES } from "../store/chatToolTranscript.js";
 import { CHAT_TOOL_TURN_BUDGET } from "../chat-tool-turn-budget.js";

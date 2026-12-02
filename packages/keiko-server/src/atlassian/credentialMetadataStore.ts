@@ -28,7 +28,7 @@ import {
   isAtlassianTargetAdmission,
   isCurrentAtlassianDataCenterMetadata,
   type AtlassianTargetAdmission,
-} from "./targetAdmission.js";
+} from "@oscharko-dev/keiko-connector-runtime";
 
 const METADATA_STORE_FILE = "atlassian-connector-credentials.metadata.json";
 const STORE_VERSION = 1;

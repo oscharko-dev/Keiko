@@ -71,14 +71,14 @@ import {
   type JiraChatTemplatePreflightPorts,
 } from "./jiraChatTemplatePreflight.js";
 import { jiraChatMutationOutcome } from "./jiraChatMutationOutcome.js";
-import { jiraOperationForTool, isCurrentJiraOperationBinding } from "./jiraManagedProvider.js";
+import { jiraOperationForTool, isCurrentJiraOperationBinding } from "./jiraProviderComposition.js";
 import {
   jiraDraftUntracedAdvice,
   observedJiraDraftOutcome,
   jiraDraftRequirementRefusal,
 } from "./jiraChatDraft.js";
 import { untracedAdvisory } from "./jiraChatCatalogRuntime.js";
-import { jiraMutationToolId } from "./jiraMutationToolId.js";
+import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
 import type { TraceSession } from "../requirement-trace.js";
 import {
   createJiraChatSourcePreparation,

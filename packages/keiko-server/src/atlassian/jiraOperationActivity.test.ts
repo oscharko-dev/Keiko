@@ -19,7 +19,7 @@ import { resetServerLogger } from "../../../../tests/support/activity-log-test-s
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { recordAtlassianActionOutcome } from "./actionOutcomeActivity.js";
 import { recordJiraOperationActivity } from "./jiraOperationActivity.js";
-import { jiraOperationDefinitions } from "./jiraOperationRegistry.js";
+import { jiraOperationDefinitions } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { recordJiraFieldRefusal } from "./jiraTemplateLog.js";
 import { recordCodingJiraPod } from "../coding-runtime/codingJiraPodBinding.js";
 

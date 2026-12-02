@@ -291,3 +291,5 @@ export {
   QUALITY_INTELLIGENCE_MAX_RUN_SOURCES,
   isQualityIntelligenceSeed,
 } from "./bffWire.js";
+
+export * from "./requirementDocumentScope.js";

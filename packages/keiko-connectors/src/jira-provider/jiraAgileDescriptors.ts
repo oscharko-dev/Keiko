@@ -17,7 +17,8 @@ import {
   createToolDescriptor,
   createToolRef,
 } from "@oscharko-dev/keiko-tool-catalog";
-import { ATLASSIAN_ACTION_APPROVAL_TTL_MS, JIRA_READ_DURATION_MS } from "./actionApprovalLimits.js";
+import { ATLASSIAN_ACTION_APPROVAL_TTL_MS } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import { JIRA_READ_DURATION_MS } from "./jiraReadDuration.js";
 import { object, text } from "./jiraManagedSchemas.js";
 import { jiraSprintLifecycleSnapshotSchema } from "./jiraSprintLifecycleDescriptors.js";
 

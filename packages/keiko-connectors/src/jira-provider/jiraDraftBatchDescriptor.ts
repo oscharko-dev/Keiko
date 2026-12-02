@@ -1,13 +1,13 @@
 import { JIRA_PROJECT_REFERENCE_PATTERN } from "@oscharko-dev/keiko-connectors";
 import { JIRA_RESULT_GUIDANCE_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { ManagedMcpToolDeclaration } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
-import { REQUIREMENT_DOCUMENT_SCOPE_SCHEMA } from "@oscharko-dev/keiko-quality-intelligence";
+import { REQUIREMENT_DOCUMENT_SCOPE_SCHEMA } from "@oscharko-dev/keiko-contracts/runtime/qualityIntelligence/index";
 import {
   compileExternalCatalogSchema,
   createToolDescriptor,
   createToolRef,
 } from "@oscharko-dev/keiko-tool-catalog";
-import { CHAT_TOOL_TURN_BUDGET } from "../chat-tool-turn-budget.js";
+import { CHAT_TOOL_TURN_RUNTIME_MS_MAX } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import { object, text } from "./jiraManagedSchemas.js";
 import {
   JIRA_DRAFT_ID_SCHEMA,
@@ -25,7 +25,7 @@ export const JIRA_DRAFT_BATCH_FAILED_REFS_MAX = 32;
  * A batch of a few hundred requirements takes tens of model calls; this is its whole deadline. It
  * ends fifteen minutes before the Chat turn that dispatches it, so the turn can still answer.
  */
-export const JIRA_DRAFT_BATCH_DURATION_MS_MAX = CHAT_TOOL_TURN_BUDGET.maxRuntimeMs - 15 * 60_000;
+export const JIRA_DRAFT_BATCH_DURATION_MS_MAX = CHAT_TOOL_TURN_RUNTIME_MS_MAX - 15 * 60_000;
 
 const DESCRIPTION =
   "Draft Jira issues from this Chat's Knowledge requirements in ONE call; Keiko pages them itself. " +

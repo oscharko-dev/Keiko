@@ -126,14 +126,10 @@ import {
 import type {
   ManagedMcpInvocationContext,
   ManagedMcpProvider,
+  ManagedMcpTool,
   ManagedMcpToolDeclaration,
   ManagedMcpToolResult,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
-import {
-  isJiraProviderRefusalReason,
-  recordJiraProviderCall,
-  recordJiraReleaseScopeRefusal,
-} from "./jiraOperationActivity.js";
 import { withJiraReadFailureGuidance } from "./jiraReadFailureGuidance.js";
 import {
   compileExternalCatalogSchema,
@@ -178,7 +174,7 @@ import {
   type JiraOperationBinding,
   type JiraOperationContract,
 } from "./jiraOperationRegistry.js";
-import { JIRA_READ_DURATION_MS } from "./actionApprovalLimits.js";
+import { JIRA_READ_DURATION_MS } from "./jiraReadDuration.js";
 
 const PAGE_NUMBER = { type: "integer", minimum: 0, maximum: 1000000 };
 const REFERENCE = object({
@@ -642,6 +638,7 @@ export function isCurrentJiraOperationBinding(
  * operation it withholds stays an ordinary failed call.
  */
 function recordProviderResult(
+  activity: JiraProviderActivity,
   correlationId: string,
   operation: JiraManagedReadToolName | JiraMutationOperation,
   result: ManagedMcpToolResult,
@@ -649,16 +646,14 @@ function recordProviderResult(
 ): void {
   const outcome = result.isError === true ? "failed" : "completed";
   if (outcome === "failed" && isJiraReleaseScopeRefusal(operation, result.data.messages))
-    recordJiraReleaseScopeRefusal(correlationId, operation);
-  else {
-    const { reason } = result.data;
-    recordJiraProviderCall(
+    activity.recordReleaseScopeRefusal(correlationId, operation);
+  else
+    activity.recordCall(
       correlationId,
       operation,
       outcome,
-      explained && isJiraProviderRefusalReason(reason) ? reason : undefined,
+      explained ? result.data.reason : undefined,
     );
-  }
 }
 
 /**
@@ -667,6 +662,7 @@ function recordProviderResult(
  * Provider response content never chooses the operation or its contract authority.
  */
 function receivedProviderResult(
+  activity: JiraProviderActivity | undefined,
   operation: JiraManagedReadToolName | JiraMutationOperation,
   args: CatalogJsonObject,
   correlationId: string,
@@ -674,11 +670,62 @@ function receivedProviderResult(
   binding: JiraOperationBinding,
 ): ManagedMcpToolResult {
   const explained = withJiraReadFailureGuidance(jiraOperationForTool(operation), args, result);
-  recordProviderResult(correlationId, operation, explained.result, explained.class !== undefined);
+  if (activity !== undefined)
+    recordProviderResult(
+      activity,
+      correlationId,
+      operation,
+      explained.result,
+      explained.class !== undefined,
+    );
   return { ...explained.result, data: { ...explained.result.data, operationBinding: binding } };
 }
 
-/** Canonical descriptors are built by the server; the connector owns only Jira behavior. */
+export interface JiraProviderActivity {
+  readonly recordCall: (
+    correlationId: string,
+    operation: JiraManagedReadToolName | JiraMutationOperation,
+    outcome: "completed" | "failed",
+    refusal?: unknown,
+  ) => void;
+  readonly recordReleaseScopeRefusal: (
+    correlationId: string,
+    operation: JiraManagedReadToolName | JiraMutationOperation,
+  ) => void;
+}
+
+function bindProviderTool<Context extends ManagedMcpInvocationContext>(
+  tool: ManagedMcpTool<Context>,
+  tools: readonly (JiraManagedReadToolName | JiraMutationOperation)[],
+  activity: JiraProviderActivity | undefined,
+): ManagedMcpTool<Context> {
+  const operation = tools.find((name) => name === tool.name);
+  if (operation === undefined) throw new TypeError("Unselected Jira operation");
+  const binding = jiraOperationBindingForTool(tool.name);
+  if (binding === undefined) throw new TypeError("Unknown Jira operation");
+  return Object.freeze({
+    ...tool,
+    execute: async (...args: Parameters<typeof tool.execute>) => {
+      let result: ManagedMcpToolResult;
+      try {
+        result = await tool.execute(...args);
+      } catch (error) {
+        activity?.recordCall(args[1].correlationId, operation, "failed");
+        throw error;
+      }
+      return receivedProviderResult(
+        activity,
+        operation,
+        args[0],
+        args[1].correlationId,
+        result,
+        binding,
+      );
+    },
+  });
+}
+
+/** Binds the canonical declarations to the host's connection and execution ports. */
 export function createJiraProviderForCatalog<Context extends ManagedMcpInvocationContext>(
   connection: (context: Context) => JiraManagedConnection | Promise<JiraManagedConnection>,
   tools: readonly (JiraManagedReadToolName | JiraMutationOperation)[] = JIRA_MANAGED_READ_TOOLS,
@@ -686,6 +733,7 @@ export function createJiraProviderForCatalog<Context extends ManagedMcpInvocatio
   report?: JiraReportToolDeps<Context>,
   draft?: JiraDraftToolDeps<Context>,
   batch?: JiraDraftBatchExecutor<Context>,
+  activity?: JiraProviderActivity,
 ): ManagedMcpProvider<Context> {
   const selected = tools.map((name) => {
     const declaration = jiraDeclarationForTool(name);
@@ -701,25 +749,7 @@ export function createJiraProviderForCatalog<Context extends ManagedMcpInvocatio
     ...(batch === undefined ? {} : { batch }),
   });
   const boundTools = Object.freeze(
-    provider.tools().map((tool) => {
-      const operation = tools.find((name) => name === tool.name);
-      if (operation === undefined) throw new TypeError("Unselected Jira operation");
-      const binding = jiraOperationBindingForTool(tool.name);
-      if (binding === undefined) throw new TypeError("Unknown Jira operation");
-      return Object.freeze({
-        ...tool,
-        execute: async (...args: Parameters<typeof tool.execute>) => {
-          let result: ManagedMcpToolResult;
-          try {
-            result = await tool.execute(...args);
-          } catch (error) {
-            recordJiraProviderCall(args[1].correlationId, operation, "failed");
-            throw error;
-          }
-          return receivedProviderResult(operation, args[0], args[1].correlationId, result, binding);
-        },
-      });
-    }),
+    provider.tools().map((tool) => bindProviderTool(tool, tools, activity)),
   );
   return Object.freeze({ ...provider, tools: () => boundTools });
 }

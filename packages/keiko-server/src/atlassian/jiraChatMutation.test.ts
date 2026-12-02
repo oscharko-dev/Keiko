@@ -28,10 +28,10 @@ import { createChatToolMutationStore } from "../store/chatToolMutations.js";
 import type { JiraChatToolMutationIntent as ChatToolMutationIntent } from "../store/chatToolMutationTypes.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { executeJiraChatMutation, type JiraChatMutationExecution } from "./jiraChatMutation.js";
-import { createGatewayAtlassianHttpBodyPort } from "./httpPort.js";
-import { createJiraProviderForCatalog, jiraOperationForTool } from "./jiraManagedProvider.js";
+import { createGatewayAtlassianHttpBodyPort } from "./httpComposition.js";
+import { createJiraProviderForCatalog, jiraOperationForTool } from "./jiraProviderComposition.js";
 import { jiraChatWriteAction } from "./jiraChatCatalogWrite.js";
-import { jiraMutationToolResult } from "./jiraMutationResult.js";
+import { jiraMutationToolResult } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { managedCatalogProjection } from "../tool-catalog/managedProviderCatalog.js";
 
 const cleanup: (() => void)[] = [];

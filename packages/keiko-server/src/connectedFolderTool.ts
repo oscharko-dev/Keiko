@@ -27,7 +27,7 @@ import {
   type WorkspaceFs,
   type WorkspaceIndex,
 } from "@oscharko-dev/keiko-workspace";
-import { object, text } from "./atlassian/jiraManagedSchemas.js";
+import { object, text } from "@oscharko-dev/keiko-connectors/jira-tool-schemas";
 import { CONNECTED_FOLDER_FILES_TOOL } from "./connectedFolderToolName.js";
 import {
   isConnectedFolderToolFault,

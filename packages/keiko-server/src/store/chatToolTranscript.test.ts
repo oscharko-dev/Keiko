@@ -1,9 +1,9 @@
 import {
   jiraOperationBindingForTool,
   jiraOperationForTool,
-} from "../atlassian/jiraManagedProvider.js";
+} from "../atlassian/jiraProviderComposition.js";
 import { jiraChatWriteAction } from "../atlassian/jiraChatCatalogWrite.js";
-import { jiraOperationActionDigest } from "../atlassian/jiraOperationRegistry.js";
+import { jiraOperationActionDigest } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { mcpChatWriteAction } from "../mcp/mcpChatCatalogAdmission.js";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ChatToolMutationIntent } from "./chatToolMutationTypes.js";
@@ -24,7 +24,7 @@ import {
   chatToolTranscriptOccupancy,
 } from "./chatToolTranscript.js";
 import { processServerLogSink } from "../process-log-sink.js";
-import { jiraMutationDeclarations } from "../atlassian/jiraManagedMutationDescriptors.js";
+import { jiraMutationDeclarations } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { CHAT_TOOL_TURN_BUDGET } from "../chat-tool-turn-budget.js";
 import { runMigrations } from "./schema.js";
 import { managedCatalogProjection } from "../tool-catalog/managedProviderCatalog.js";

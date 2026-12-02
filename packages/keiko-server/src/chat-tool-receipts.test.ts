@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
-import { jiraMutationToolId } from "./atlassian/jiraMutationToolId.js";
+import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
 import { chatToolDraftReceipts, chatToolRequirementReceipts } from "./chat-tool-receipts.js";
 
 describe("requirement receipts (#4179)", () => {

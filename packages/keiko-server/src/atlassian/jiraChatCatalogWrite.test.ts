@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import type { CatalogBoundHandler } from "../tool-catalog/catalogToolPorts.js";
-import { jiraOperationForTool } from "./jiraManagedProvider.js";
+import { jiraOperationForTool } from "./jiraProviderComposition.js";
 import { jiraChatWriteAction, withApprovalNames } from "./jiraChatCatalogWrite.js";
 import {
   jiraChatCatalogConsumerPort,
@@ -9,7 +9,7 @@ import {
   type JiraChatCatalogConsumer,
   type JiraChatCatalogAction,
 } from "./jiraChatCatalogConsumer.js";
-import type { JiraOperationContract } from "./jiraOperationRegistry.js";
+import type { JiraOperationContract } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 function fixture(): {
   readonly action: JiraChatCatalogAction;

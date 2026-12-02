@@ -6,7 +6,7 @@ import {
   jiraDraftProblemGuidance,
   readableChatDraft,
 } from "./jiraChatDraftArguments.js";
-import { jiraMutationDeclarations } from "./jiraManagedMutationDescriptors.js";
+import { jiraMutationDeclarations } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 const ITEM = { ref: "a", projectId: "10000", issueTypeId: "10001", fields: { summary: "S" } };
 

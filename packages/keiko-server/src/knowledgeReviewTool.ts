@@ -19,7 +19,7 @@ import {
   createToolDescriptor,
   createToolRef,
 } from "@oscharko-dev/keiko-tool-catalog";
-import { object, text } from "./atlassian/jiraManagedSchemas.js";
+import { object, text } from "@oscharko-dev/keiko-connectors/jira-tool-schemas";
 import { raceAbort } from "./abort-race.js";
 import { GATEWAY_BUFFERED_BUDGET_FLOOR_MS } from "@oscharko-dev/keiko-model-gateway/internal/resilience";
 import { fitToolRoundOutput } from "./chat-tool-continuation-fit.js";

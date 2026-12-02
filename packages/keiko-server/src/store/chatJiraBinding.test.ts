@@ -21,7 +21,7 @@ import { buildRedactor } from "../deps.js";
 import {
   createJiraProviderForCatalog,
   jiraOperationBindingForTool,
-} from "../atlassian/jiraManagedProvider.js";
+} from "../atlassian/jiraProviderComposition.js";
 import {
   createKeikoToolCatalog,
   compileToolProjection,

@@ -12,7 +12,7 @@ import type {
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 
 import { podFixture, specification, type PodFixture, type PodSpec } from "./_requirementSupport.js";
-import { createJiraProviderForCatalog } from "./atlassian/jiraManagedProvider.js";
+import { createJiraProviderForCatalog } from "./atlassian/jiraProviderComposition.js";
 import { openTraceSession } from "./requirement-trace.js";
 import { resetRequirementTurnCache } from "./requirement-inventory.js";
 import {

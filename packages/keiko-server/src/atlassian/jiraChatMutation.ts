@@ -20,14 +20,14 @@ import type {
 } from "../store/chatToolMutationTypes.js";
 import { definitiveRejectionStatus } from "../store/chatToolMutationState.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
-import type { AtlassianHttpLifecycleOptions } from "./httpRequestLifecycle.js";
+import type { AtlassianHttpLifecycleOptions } from "./httpComposition.js";
 import { recordJiraTemplateAttempt } from "./jiraTemplateLog.js";
 import {
   jiraAttemptToolResult,
   jiraLinkCounts,
   jiraMutationToolResult as result,
   validJiraMutationAttempt,
-} from "./jiraMutationResult.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 export interface JiraChatMutationExecution {
   readonly journal: ChatToolMutationStore | undefined;

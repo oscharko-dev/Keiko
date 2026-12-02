@@ -34,7 +34,7 @@ import { currentCodingJiraInput, type PendingCodingJiraInput } from "./codingJir
 import type { JiraHumanInputBinding } from "@oscharko-dev/keiko-connectors";
 import type { CodingHistoryDetail } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
-import { jiraOperationForTool } from "../atlassian/jiraManagedProvider.js";
+import { jiraOperationForTool } from "../atlassian/jiraProviderComposition.js";
 import {
   exportCodingHistory,
   importCodingHistory,

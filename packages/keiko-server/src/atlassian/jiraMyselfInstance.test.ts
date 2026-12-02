@@ -6,8 +6,8 @@ import type {
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { createManagedMcpHost } from "@oscharko-dev/keiko-mcp";
 import { catalogJsonBytes, validateToolResultEnvelope } from "@oscharko-dev/keiko-tool-catalog";
-import { createGatewayAtlassianHttpBodyPort } from "./httpPort.js";
-import { createJiraProviderForCatalog, jiraOperationForTool } from "./jiraManagedProvider.js";
+import { createGatewayAtlassianHttpBodyPort } from "./httpComposition.js";
+import { createJiraProviderForCatalog, jiraOperationForTool } from "./jiraProviderComposition.js";
 
 // #4357: a person can confirm both the account and the Jira they are connected to. The instance is
 // the host of the base URL the connection holds, in the result the model RECEIVES: the real provider,
