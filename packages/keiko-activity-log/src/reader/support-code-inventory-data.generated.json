@@ -342,6 +342,7 @@
     "keiko-connectors/jira-project-review",
     "keiko-connectors/jira-property-test/_support",
     "keiko-connectors/jira-provider",
+    "keiko-connectors/jira-provider/_support",
     "keiko-connectors/jira-provider/jiraAccessConfigurationReceipts",
     "keiko-connectors/jira-provider/jiraAccessDescriptors",
     "keiko-connectors/jira-provider/jiraAccountDiagnosticDescriptors",
