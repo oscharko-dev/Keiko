@@ -77,7 +77,7 @@ import { openTraceSession, type TraceResolution } from "../requirement-trace.js"
 import {
   createJiraProviderForCatalog,
   jiraOperationBindingForTool,
-} from "./jiraManagedProvider.js";
+} from "./jiraProviderComposition.js";
 import {
   JIRA_ALREADY_REFUSED_GUIDANCE,
   JIRA_LOCAL_REFUSAL_GUIDANCE,
@@ -85,7 +85,7 @@ import {
   jiraAttemptToolResult,
   jiraMutationToolResult,
   validJiraMutationAttempt,
-} from "./jiraMutationResult.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import {
   createJiraChatTemplatePreflight,
   type JiraChatTemplatePreflightPorts,

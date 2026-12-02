@@ -1,5 +1,6 @@
 // The Composer lane (#4369): graders and journeys in both directions, through the real entry points,
 // over an in-memory Jira and a stub model. No live Jira, no model, no Knowledge Pod.
+import { JIRA_ALREADY_REFUSED_GUIDANCE } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { Buffer } from "node:buffer";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -62,11 +63,6 @@ import { turnIssues } from "../testing/jira-chat-lab/requirements/oracles.mjs";
 const { jiraTemplateViolationGuidance } = await import(
   pathToFileURL(
     join(import.meta.dirname, "../../packages/keiko-connectors/dist/jira-issue-template-check.js"),
-  ).href
-);
-const { JIRA_ALREADY_REFUSED_GUIDANCE } = await import(
-  pathToFileURL(
-    join(import.meta.dirname, "../../packages/keiko-server/dist/atlassian/jiraMutationResult.js"),
   ).href
 );
 

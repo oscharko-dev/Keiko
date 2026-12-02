@@ -5,7 +5,7 @@ import { emailTemplateFixture } from "../../../../tests/support/jira-email-templ
 import {
   JIRA_EMAIL_TEMPLATE_DEFINITIONS,
   jiraEmailTemplateDeclarationForTool,
-} from "./jiraEmailTemplateDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 it("keeps four closed bounded native email-template contracts", () => {
   expect(Object.keys(JIRA_EMAIL_TEMPLATE_DEFINITIONS)).toHaveLength(4);

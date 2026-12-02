@@ -19,11 +19,11 @@ import {
   validateToolResultEnvelope,
   type ToolResultValidationBinding,
 } from "@oscharko-dev/keiko-tool-catalog";
-import { jiraOperationForTool } from "../atlassian/jiraManagedProvider.js";
+import { jiraOperationForTool } from "../atlassian/jiraProviderComposition.js";
 import type {
   JiraOperationBinding,
   JiraOperationContract,
-} from "../atlassian/jiraOperationRegistry.js";
+} from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import {
   isManagedMcpFailure,
   managedCatalogProjection,
@@ -32,7 +32,7 @@ import { journalConflict } from "../store/chatToolMutationState.js";
 import type { ChatToolMutationRecord } from "../store/chatToolMutationTypes.js";
 import type { CodingNativeToolTranscript } from "../store/codingHistory.js";
 import { CODING_JIRA_SERVER_NAME } from "./codingJiraPodBinding.js";
-import { jiraCatalogResult } from "../atlassian/jiraCatalogResult.js";
+import { jiraCatalogResult } from "@oscharko-dev/keiko-connectors/jira-catalog-result";
 
 function object(value: unknown): value is CatalogJsonObject {
   return value !== null && typeof value === "object" && !Array.isArray(value);

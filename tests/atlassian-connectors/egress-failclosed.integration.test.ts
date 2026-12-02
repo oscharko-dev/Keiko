@@ -25,7 +25,7 @@ import type { OutboundHttpEgressConfig } from "@oscharko-dev/keiko-model-gateway
 import {
   createGatewayAtlassianHttpBodyPort,
   createGatewayAtlassianHttpPort,
-} from "../../packages/keiko-server/src/atlassian/httpPort.js";
+} from "../../packages/keiko-server/src/atlassian/httpComposition.js";
 import { buildRedactionMarker, noopSleep } from "./harness.js";
 
 const BASE_URL = "https://tenant.example";

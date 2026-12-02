@@ -6,7 +6,8 @@ import ts from "typescript";
 import { sha256 } from "./digest.mjs";
 import { requireJiraInventory as requireValid } from "./jira-api-sources.mjs";
 
-export const JIRA_REGISTRY_SOURCE = "packages/keiko-server/src/atlassian/jiraOperationRegistry.ts";
+export const JIRA_REGISTRY_SOURCE =
+  "packages/keiko-connectors/src/jira-provider/jiraOperationRegistry.ts";
 export const JIRA_REGISTRY_FILE = new URL(`../../${JIRA_REGISTRY_SOURCE}`, import.meta.url);
 
 const BUILDER_FORMS = {

@@ -9,7 +9,7 @@ import {
 import {
   JIRA_RELEASE_LIFECYCLE_WRITE_DEFINITIONS,
   jiraReleaseLifecycleDeclarationForTool,
-} from "./jiraReleaseLifecycleDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 it("defines exactly four closed native release mutation schemas inside the existing compiler bounds", () => {
   expect(Object.keys(JIRA_RELEASE_LIFECYCLE_WRITE_DEFINITIONS)).toHaveLength(4);

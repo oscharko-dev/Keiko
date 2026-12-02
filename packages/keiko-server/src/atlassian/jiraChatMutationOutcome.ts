@@ -1,4 +1,4 @@
-import { jiraMutationToolId } from "./jiraMutationToolId.js";
+import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
 import type { JiraMutationOutcome } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { ToolResultEnvelope } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {

@@ -21,17 +21,17 @@ import {
   type SyntheticJira,
 } from "../../../../tests/support/jira-synthetic-draft-remote.js";
 import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog";
-import { createGatewayAtlassianHttpBodyPort } from "./httpPort.js";
-import { jiraMutationDeclarations } from "./jiraManagedMutationDescriptors.js";
+import { createGatewayAtlassianHttpBodyPort } from "./httpComposition.js";
+import { jiraMutationDeclarations } from "@oscharko-dev/keiko-connectors/jira-provider";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { chatToolTurnPartialAnswer } from "../chat-tool-turn-ending.js";
-import { jiraMutationToolId } from "./jiraMutationToolId.js";
+import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
 import {
   JIRA_ALREADY_REFUSED_GUIDANCE,
   JIRA_LOCAL_REFUSAL_GUIDANCE,
   JIRA_REJECTED_GUIDANCE,
   JIRA_UNCERTAIN_GUIDANCE,
-} from "./jiraMutationResult.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import { jiraChatDraftConnection, untracedAdvisory } from "./jiraChatCatalogRuntime.js";
 import { openTraceSession, type TraceSession } from "../requirement-trace.js";
 import { podFixture, specification } from "../_requirementSupport.js";

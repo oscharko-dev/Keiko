@@ -9,11 +9,11 @@ import {
   type JiraDraftItemState,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
-import { jiraMutationToolId } from "./atlassian/jiraMutationToolId.js";
+import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
 import {
   jiraOperationForTool,
   isCurrentJiraOperationBinding,
-} from "./atlassian/jiraManagedProvider.js";
+} from "./atlassian/jiraProviderComposition.js";
 
 /**
  * The Jira receipts a stored tool result carries, read from its validated structure (#4175): the

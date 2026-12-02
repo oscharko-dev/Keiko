@@ -5,7 +5,7 @@ import type { RequirementFilter } from "../requirement-inventory.js";
 import {
   JIRA_DRAFT_BATCH_GROUPING_CHARS_MAX,
   JIRA_DRAFT_BATCH_GUIDANCE_CHARS_MAX,
-} from "./jiraDraftBatchDescriptor.js";
+} from "@oscharko-dev/keiko-connectors/jira-draft-batch-descriptor";
 
 export interface JiraDraftBatchArguments {
   /** A numeric project id or a project key; Keiko resolves it before any model work. */

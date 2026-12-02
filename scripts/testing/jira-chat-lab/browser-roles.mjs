@@ -147,6 +147,7 @@ async function liveRoles(session, group, selected, persist) {
     browser: true,
     retainState: true,
     modelRetries: 0,
+    baselineProjectKey: fixture.project.key,
     decorateAtlassianHttp: witness.decorate,
     stateReady: (directory) => {
       group.stateDirectory = directory;

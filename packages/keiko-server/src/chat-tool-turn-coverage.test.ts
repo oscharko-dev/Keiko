@@ -19,7 +19,7 @@ import { ChatToolTurn, type ChatToolTurnOptions } from "./chat-tool-turn.js";
 import { podFixture, type PodFixture } from "./_requirementSupport.js";
 import { probeVerifiedGatewayConfig } from "./_support.js";
 import { createKnowledgeDocumentsTool } from "./knowledgeDocumentsTool.js";
-import { jiraOperationForTool } from "./atlassian/jiraManagedProvider.js";
+import { jiraOperationForTool } from "./atlassian/jiraProviderComposition.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import {
   jiraChatCatalogConsumerPort,

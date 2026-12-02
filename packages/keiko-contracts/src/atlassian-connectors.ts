@@ -87,6 +87,9 @@ import {
   type JiraMutationOperation,
 } from "./jira-tool-execution.js";
 
+// Owner decision 2026-11-24: a person may take up to an hour to decide a Jira write approval.
+export const ATLASSIAN_ACTION_APPROVAL_TTL_MS = 3_600_000;
+
 const JIRA_RESOURCE_ACCOUNT_ADMIN_ACTIONS = Object.freeze([
   "unlock-user-anonymization",
   "upload-temporary-avatar",

@@ -15,7 +15,7 @@ import {
   type CreateAtlassianHttpPortOptions,
   createGatewayAtlassianHttpBodyPort,
   createGatewayAtlassianHttpPort,
-} from "./httpPort.js";
+} from "./httpComposition.js";
 import {
   type AtlassianCredentialMetadata,
   type AtlassianCredentialCustody,
@@ -68,7 +68,7 @@ import {
 import {
   resolveAtlassianTargetAdmission,
   type AtlassianTargetAdmission,
-} from "./targetAdmission.js";
+} from "@oscharko-dev/keiko-connector-runtime";
 
 export interface BuildAtlassianConnectorCredentialDepsOptions {
   readonly onLivePodInvalidated?: AtlassianCredentialCustodyDeps["onLivePodInvalidated"];

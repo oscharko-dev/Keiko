@@ -7,7 +7,7 @@ import {
   captureCatalogJson,
   describeCatalogSchemaMismatch,
 } from "@oscharko-dev/keiko-tool-catalog";
-import { jiraOperationForTool } from "./jiraManagedProvider.js";
+import { jiraOperationForTool } from "./jiraProviderComposition.js";
 import {
   createJiraReadRequest,
   checkJiraManagedMutation,

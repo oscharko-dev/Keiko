@@ -5,7 +5,7 @@ import type { ChatMessage as GatewayMessage } from "@oscharko-dev/keiko-contract
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ToolResultEnvelope } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { gatewayMessagesForToolExchange } from "./conversation-gateway.js";
-import { jiraOperationForTool } from "./atlassian/jiraManagedProvider.js";
+import { jiraOperationForTool } from "./atlassian/jiraProviderComposition.js";
 import {
   estimateGatewayMessageTokens,
   fitToolContinuation,

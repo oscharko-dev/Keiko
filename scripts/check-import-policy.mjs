@@ -1,5 +1,6 @@
-import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, join, posix, relative, resolve, sep } from "node:path";
+import { readFileSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
+import { extname, join, posix, relative, resolve, sep } from "node:path";
 
 import ts from "typescript";
 
@@ -84,7 +85,7 @@ const LOCAL_KNOWLEDGE_ANN_WORKER_FILES = new Set([
 const CONTROLLED_TOOLS_FS_ADAPTER_PATTERN =
   /^packages\/keiko-tools\/src\/(_support|exec|writer)\.[cm]?tsx?$/;
 // ADR-0128 D1 (Epic #2238): keiko-connectors has no concrete network OR filesystem capability —
-// egress arrives through the injected AtlassianHttpPort that keiko-server implements with
+// egress arrives through the injected AtlassianHttpPort that keiko-connector-runtime implements with
 // gatewayFetch, and persistence (vault + metadata) through injected ports keiko-server builds.
 // Forbidden here: bare fetch, every Node network module, node:fs (incl. fs/promises), the usual
 // HTTP client packages, and @oscharko-dev/keiko-model-gateway in EVERY import form (a type-only
@@ -123,6 +124,29 @@ function isLocalKnowledgeForbiddenCapability(specifier) {
 function isConnectorsForbiddenCapability(specifier) {
   if (CONNECTORS_FORBIDDEN_EXACT.has(specifier)) return true;
   return CONNECTORS_FORBIDDEN_PREFIXES.some((prefix) => matchesSpecifierPrefix(specifier, prefix));
+}
+
+const CONNECTOR_GATEWAY_HTTP = "@oscharko-dev/keiko-model-gateway/internal/http";
+const CONNECTOR_GATEWAY_PATH =
+  /^(?:packages\/keiko-model-gateway\/|(?:node_modules\/)?@oscharko-dev\/keiko-model-gateway(?:\/|$))/u;
+const CONNECTOR_HOST_PATH =
+  /^(?:packages\/keiko-(?:server|ui|cli)\/|(?:node_modules\/)?@oscharko-dev\/keiko-(?:server|ui|cli)(?:\/|$)|src\/(?:ui|cli)(?:\/|$))/u;
+
+function isConnectorRuntimeForbiddenCapability(specifier, path) {
+  if (specifier === CONNECTOR_GATEWAY_HTTP) return false;
+  return (
+    isConnectorsForbiddenCapability(specifier) ||
+    candidateImportPaths(specifier, path).some((candidate) =>
+      CONNECTOR_GATEWAY_PATH.test(candidate),
+    )
+  );
+}
+
+function isConnectorProviderHostImport(specifier, path) {
+  return (
+    PROVIDER_SDK_PATTERN.test(specifier) ||
+    candidateImportPaths(specifier, path).some((candidate) => CONNECTOR_HOST_PATH.test(candidate))
+  );
 }
 
 // GEN-ARCH-CODING-RUNTIME-001 — the coding runtime is the server's largest single trust surface
@@ -399,6 +423,35 @@ const IMPORT_POLICY_RULES = [
     matchesSpecifier: (specifier) => isConnectorsForbiddenCapability(specifier),
   },
   {
+    name: "adr-0185-provider-no-host",
+    matchesFile: (path, mode) =>
+      mode === "fixtures"
+        ? path.startsWith(`${FIXTURE_ROOT}/connectors/`)
+        : path.startsWith("packages/keiko-connectors/src/"),
+    matchesSpecifier: isConnectorProviderHostImport,
+  },
+  {
+    name: "adr-0185-connector-runtime-http-only",
+    matchesFile: (path, mode) =>
+      mode === "fixtures"
+        ? path.startsWith(`${FIXTURE_ROOT}/connector-runtime/`)
+        : path.startsWith("packages/keiko-connector-runtime/src/"),
+    matchesSpecifier: isConnectorRuntimeForbiddenCapability,
+  },
+  {
+    name: "adr-0185-server-connector-runtime-package-export",
+    matchesFile: (path, mode) =>
+      mode === "fixtures"
+        ? path.startsWith(`${FIXTURE_ROOT}/server-connector-runtime/`)
+        : path.startsWith("packages/keiko-server/src/"),
+    matchesSpecifier: (specifier, path) =>
+      candidateImportPaths(specifier, path).some((candidate) =>
+        /^(?:packages\/keiko-connector-runtime\/(?:src|dist)\/|(?:node_modules\/)?@oscharko-dev\/keiko-connector-runtime\/)/u.test(
+          candidate,
+        ),
+      ),
+  },
+  {
     name: "gen-arch-coding-runtime-restricted-egress",
     matchesFile: (path, mode) =>
       mode === "fixtures"
@@ -427,14 +480,8 @@ function normalizePath(path) {
   return path.split(sep).join("/");
 }
 
-function extensionOf(path) {
-  const name = basename(path);
-  const firstDot = name.indexOf(".");
-  return firstDot === -1 ? "" : name.slice(firstDot);
-}
-
 function isSourceFile(path) {
-  return SOURCE_EXTENSIONS.has(extensionOf(path));
+  return SOURCE_EXTENSIONS.has(extname(path));
 }
 
 function isProductionTestFile(path) {
@@ -453,34 +500,29 @@ async function pathExists(path) {
 async function collectFiles(dir) {
   if (!(await pathExists(dir))) return [];
   const entries = await readdir(dir, { withFileTypes: true });
-  const files = [];
-  for (const entry of entries) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...(await collectFiles(path)));
-      continue;
-    }
-    if (entry.isFile() && isSourceFile(path)) {
-      files.push(path);
-    }
-  }
-  return files;
+  const files = await Promise.all(
+    entries.map((entry) => {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) return collectFiles(path);
+      return entry.isFile() && isSourceFile(path) ? [path] : [];
+    }),
+  );
+  return files.flat();
 }
 
 async function collectProductionFiles(root) {
-  const files = [];
-  files.push(...(await collectFiles(join(root, "src"))));
-
   const packagesDir = join(root, "packages");
-  if (await pathExists(packagesDir)) {
-    for (const entry of await readdir(packagesDir, { withFileTypes: true })) {
-      if (entry.isDirectory() && entry.name.startsWith("keiko-")) {
-        files.push(...(await collectFiles(join(packagesDir, entry.name, "src"))));
-      }
-    }
-  }
-
+  const entries = (await pathExists(packagesDir))
+    ? await readdir(packagesDir, { withFileTypes: true })
+    : [];
+  const packageRoots = entries
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith("keiko-"))
+    .map((entry) => join(packagesDir, entry.name, "src"));
+  const files = await Promise.all(
+    [join(root, "src"), ...packageRoots].map((dir) => collectFiles(dir)),
+  );
   return files
+    .flat()
     .map((file) => ({ file, relativePath: normalizePath(relative(root, file)) }))
     .filter(({ relativePath }) => !isProductionTestFile(relativePath));
 }
@@ -526,9 +568,23 @@ function importTypeEntry(node) {
     : undefined;
 }
 
+function isFetchExpression(expression) {
+  if (ts.isIdentifier(expression)) return expression.text === "fetch";
+  if (!ts.isPropertyAccessExpression(expression) && !ts.isElementAccessExpression(expression))
+    return false;
+  const receiver = expression.expression;
+  if (!ts.isIdentifier(receiver) || (receiver.text !== "globalThis" && receiver.text !== "global"))
+    return false;
+  if (ts.isPropertyAccessExpression(expression)) return expression.name.text === "fetch";
+  return (
+    isStringLiteralLike(expression.argumentExpression) &&
+    expression.argumentExpression.text === "fetch"
+  );
+}
+
 function callExpressionEntry(node) {
   if (!ts.isCallExpression(node)) return undefined;
-  if (ts.isIdentifier(node.expression) && node.expression.text === "fetch") {
+  if (isFetchExpression(node.expression)) {
     return { node: node.expression, specifier: "fetch", kind: "call" };
   }
   const [firstArg] = node.arguments;
@@ -615,8 +671,8 @@ function matchingRules(relativePath, mode, specifierEntry) {
   );
 }
 
-async function violationsForFile(file, relativePath, mode) {
-  const text = await readFile(file, "utf8");
+function violationsForFile(file, relativePath, mode) {
+  const text = readFileSync(file, "utf8");
   const sourceFile = parseSourceFile(file, text);
   const violations = [];
   for (const specifierEntry of collectImportSpecifiers(sourceFile)) {
@@ -638,7 +694,7 @@ export async function checkArchitectureImportPolicy(root, options = {}) {
   const violations = [];
 
   for (const { file, relativePath } of files) {
-    violations.push(...(await violationsForFile(file, relativePath, mode)));
+    violations.push(...violationsForFile(file, relativePath, mode));
   }
 
   return violations.sort((a, b) => {

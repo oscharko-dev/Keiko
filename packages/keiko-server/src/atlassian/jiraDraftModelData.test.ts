@@ -3,7 +3,7 @@ import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { gatewayMessagesForToolExchange } from "../conversation-gateway.js";
 import { draftResult } from "./jiraChatDraft.js";
-import { JIRA_DRAFT_UNLISTED_GUIDANCE } from "./jiraDraftKeyRanges.js";
+import { JIRA_DRAFT_UNLISTED_GUIDANCE } from "@oscharko-dev/keiko-connectors/jira-provider";
 import {
   JIRA_DRAFT_MODEL_GROUP_REFS_MAX,
   JIRA_DRAFT_MODEL_ROWS_MAX,

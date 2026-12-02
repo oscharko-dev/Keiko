@@ -8,8 +8,11 @@ import {
   type AtlassianHttpBodyRequest,
   type AtlassianResolvedCredential,
 } from "@oscharko-dev/keiko-connectors";
-import { createGatewayAtlassianHttpBodyPort, createGatewayAtlassianHttpPort } from "./httpPort.js";
-import type { AtlassianTargetAdmission } from "./targetAdmission.js";
+import {
+  createGatewayAtlassianHttpBodyPort,
+  createGatewayAtlassianHttpPort,
+} from "./httpComposition.js";
+import type { AtlassianTargetAdmission } from "@oscharko-dev/keiko-connector-runtime";
 
 const AUTH_REF = `atlassian-cred:${"Cc3-_".repeat(4)}Xx`;
 const CREDENTIAL: AtlassianResolvedCredential = {
@@ -323,7 +326,7 @@ describe.each(["status", "body"] as const)("%s port admission DNS binding", (nam
     try {
       vi.resetModules();
       vi.doMock("node:dns/promises", () => ({ lookup }));
-      const fresh = await import("./httpPort.js");
+      const fresh = await import("./httpComposition.js");
       const factory =
         name === "status"
           ? fresh.createGatewayAtlassianHttpPort

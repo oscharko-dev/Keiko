@@ -10,12 +10,15 @@ import {
 import { OPTION_SCHEME_MUTATION_CASES } from "../../../../tests/support/jira-option-scheme-fixture.js";
 import { WORKFLOW_SCHEME_MUTATION_FIXTURE_CASES } from "../../../../tests/support/jira-workflow-scheme-mutation-fixture.js";
 import { INSTANCE_SETTING_FIXTURE_CASES } from "../../../../tests/support/jira-instance-setting-mutation-fixture.js";
-import { validJiraMutationAttempt, jiraAttemptToolResult } from "./jiraMutationResult.js";
+import {
+  validJiraMutationAttempt,
+  jiraAttemptToolResult,
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import {
   validJiraSchemeInstanceReceipt as valid,
   canConfirmJiraSchemeInstance,
   type JiraSchemeInstanceOperation,
-} from "./jiraSchemeInstanceReceipts.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 const EMAIL_CASES = [
   {

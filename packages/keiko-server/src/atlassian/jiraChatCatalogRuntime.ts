@@ -42,13 +42,13 @@ import {
   isCurrentJiraOperationBinding,
   jiraOperationBindingForTool,
   jiraOperationForTool,
-} from "./jiraManagedProvider.js";
-import { isCoreMutationTool } from "./jiraManagedMutationDescriptors.js";
+} from "./jiraProviderComposition.js";
+import { isCoreMutationTool } from "@oscharko-dev/keiko-connectors/jira-mutation-descriptors";
 import {
   createJiraCatalogDiscoveryProvider,
   JIRA_CATALOG_DISCOVERY_TOOLS,
   jiraToolsForIdentities,
-} from "./jiraCatalogDiscovery.js";
+} from "./jiraDiscoveryComposition.js";
 import { KNOWLEDGE_CHAT_TOOLS } from "../requirementsToolName.js";
 import {
   JIRA_MANAGED_ACTION_TYPES,
@@ -87,7 +87,7 @@ import {
   type TraceTurn,
   type ItemTrace,
 } from "../requirement-trace.js";
-import type { AtlassianHttpLifecycleOptions } from "./httpRequestLifecycle.js";
+import type { AtlassianHttpLifecycleOptions } from "./httpComposition.js";
 import { recordJiraCitationMarkers, resolveJiraCitationMarkers } from "./jiraCitationMarkers.js";
 import { createJiraChatMutationIntent } from "./jiraChatMutationIntent.js";
 import { jiraIssueTemplateSource, recordJiraTemplateMetadata } from "./jiraTemplateLog.js";

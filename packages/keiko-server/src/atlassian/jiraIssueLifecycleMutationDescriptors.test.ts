@@ -5,7 +5,7 @@ import { ISSUE_LIFECYCLE_FIXTURE_CASES as CASES } from "../../../../tests/suppor
 import {
   JIRA_ISSUE_LIFECYCLE_WRITE_DEFINITIONS as DEFINITIONS,
   jiraIssueLifecycleMutationDeclarationForTool as declaration,
-} from "./jiraIssueLifecycleMutationDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("closed issue lifecycle declarations", () => {
   // An issue deletion is the one lifecycle effect that may be declared succeeded (#4354, ADR-0128);

@@ -5,7 +5,7 @@ import { PERMISSION_SCHEME_MUTATION_CASES as CASES } from "../../../../tests/sup
 import {
   JIRA_PERMISSION_SCHEME_WRITE_DEFINITIONS,
   jiraPermissionSchemeMutationDeclarationForTool as declaration,
-} from "./jiraPermissionSchemeMutationDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 it("declares exactly six bounded permission-scheme mutations without a generic admin proxy", () => {
   expect(Object.keys(JIRA_PERMISSION_SCHEME_WRITE_DEFINITIONS)).toEqual(

@@ -6,7 +6,7 @@ import { SCHEMA_MUTATION_FIXTURE_CASES } from "../../../../tests/support/jira-sc
 import {
   JIRA_SCHEMA_WRITE_DEFINITIONS,
   jiraSchemaMutationDeclarationForTool as declaration,
-} from "./jiraSchemaMutationDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("closed schema mutation declarations", () => {
   it("is exhaustive against the canonical operation family", () => {

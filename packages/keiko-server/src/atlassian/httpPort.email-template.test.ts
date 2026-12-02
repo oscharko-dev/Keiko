@@ -6,8 +6,8 @@ import {
   type AtlassianHttpBodyRequest,
 } from "@oscharko-dev/keiko-connectors";
 import { JIRA_ATTACHMENT_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
-import { createGatewayAtlassianHttpBodyPort } from "./httpPort.js";
-import { atlassianHttpRequestLifecycle } from "./httpRequestLifecycle.js";
+import { createGatewayAtlassianHttpBodyPort } from "./httpComposition.js";
+import { atlassianHttpRequestLifecycle } from "./httpComposition.js";
 
 const BASE = "https://acme.example/context";
 const BYTES = new Uint8Array([0x50, 0x4b, 0, 0xff, 0xc0, 0x80]);

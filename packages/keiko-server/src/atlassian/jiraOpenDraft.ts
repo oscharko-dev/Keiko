@@ -1,7 +1,7 @@
 import type { JiraDraftStore, StagedJiraDraft } from "@oscharko-dev/keiko-connectors";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { recordJiraDraftActivity } from "./jiraDraftActivity.js";
-import { JIRA_TOOL_GUIDANCE } from "./jiraToolGuidance.js";
+import { JIRA_TOOL_GUIDANCE } from "@oscharko-dev/keiko-connectors/jira-tool-guidance";
 
 // The Chat's open Jira draft, named in the tool turn's instruction (#4292). A long conversation
 // folds earlier turns into a summary that does not keep a draftId, so "please try creating the

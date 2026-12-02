@@ -9,7 +9,7 @@
  * on real violations for the connectors boundary.
  *
  * Gate wiring:
- *   - rule `adr-0128-connectors-only-contracts-security` in
+ *   - rule `adr-0128-connectors-only-contracts-security-tool-catalog` in
  *     `.dependency-cruiser.cjs` extends its `from.path` regex to include
  *     `tests/architecture/fixtures/connectors/` so this file is treated
  *     as if it were under the `keiko-connectors` boundary, and its

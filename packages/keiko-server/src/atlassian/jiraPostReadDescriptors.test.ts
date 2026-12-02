@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog";
-import { createJiraProviderForCatalog, jiraOperationForTool } from "./jiraManagedProvider.js";
+import { createJiraProviderForCatalog, jiraOperationForTool } from "./jiraProviderComposition.js";
 import { postAndIdentityReadTransport } from "../../../../tests/support/jira-post-and-identity-read-fixture.js";
 
 it.each([

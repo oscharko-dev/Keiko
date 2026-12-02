@@ -1,4 +1,4 @@
-import { decodeCanonicalUriSegment } from "./canonicalUriSegment.js";
+import { decodeCanonicalUriSegment } from "@oscharko-dev/keiko-connector-runtime";
 import type {
   AtlassianCredentialMetadata,
   AtlassianHttpBodyRequest,

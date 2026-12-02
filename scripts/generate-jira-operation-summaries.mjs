@@ -8,19 +8,19 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { format, resolveConfig } from "prettier";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const atlassian = join(repoRoot, "packages", "keiko-server", "dist", "atlassian");
+const provider = join(repoRoot, "packages", "keiko-connectors", "dist", "jira-provider");
 const { jiraOperationContracts } = await import(
-  pathToFileURL(join(atlassian, "jiraManagedProvider.js")).href
+  pathToFileURL(join(provider, "jiraManagedProvider.js")).href
 );
 const { plainOperationSummary } = await import(
-  pathToFileURL(join(atlassian, "jiraOperationSummary.js")).href
+  pathToFileURL(join(provider, "jiraOperationSummary.js")).href
 );
 const target = join(
   repoRoot,
   "packages",
-  "keiko-server",
+  "keiko-connectors",
   "src",
-  "atlassian",
+  "jira-provider",
   "jiraOperationSummaries.generated.ts",
 );
 

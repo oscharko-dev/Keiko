@@ -1,7 +1,10 @@
 import { JIRA_DRAFT_RESULT_ROWS_MAX } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { CatalogJsonValue } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import { JIRA_DRAFT_UNLISTED_GUIDANCE, listIssueKeys } from "./jiraDraftKeyRanges.js";
-import { jiraMutationToolId } from "./jiraMutationToolId.js";
+import {
+  JIRA_DRAFT_UNLISTED_GUIDANCE,
+  listIssueKeys,
+} from "@oscharko-dev/keiko-connectors/jira-draft-key-ranges";
+import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
 
 // What the model reads of a `jira.draft` result (#4292). The stored result keeps a row per item for
 // the person's view; the model only reports the outcome, so a long draft reaches it as the counts,

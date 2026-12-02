@@ -51,8 +51,8 @@ import {
   type CodingRuntimeConversation,
 } from "./codingRuntimeContextUsage.js";
 import { observeGatewayPromptTokens } from "./codingRuntimeContextUsageObservation.js";
-import { JIRA_TOOL_GUIDANCE } from "../atlassian/jiraToolGuidance.js";
-import { jiraOperationDefinitions } from "../atlassian/jiraOperationRegistry.js";
+import { JIRA_TOOL_GUIDANCE } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { jiraOperationDefinitions } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { postAndIdentityReadTransport } from "../../../../tests/support/jira-post-and-identity-read-fixture.js";
 
 const POD = "d5f5681e-ce98-4c3c-b27e-51d707c9d018";

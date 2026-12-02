@@ -6,7 +6,7 @@ import type {
 import type * as Security from "@oscharko-dev/keiko-security";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { defaultServerDiagnosticSink } from "../diagnostics-log.js";
-import { createGatewayAtlassianHttpBodyPort } from "./httpPort.js";
+import { createGatewayAtlassianHttpBodyPort } from "./httpComposition.js";
 
 const injected = vi.hoisted(() => ({ error: undefined as Error | undefined }));
 vi.mock("@oscharko-dev/keiko-security", async (original) => {

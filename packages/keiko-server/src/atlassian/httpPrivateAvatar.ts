@@ -13,8 +13,8 @@ import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/
 import {
   createGatewayAtlassianHttpBodyPort,
   type CreateAtlassianHttpPortOptions,
-} from "./httpPort.js";
-import { privateAvatarMediaType } from "./httpAvatarSession.js";
+} from "./httpComposition.js";
+import { privateAvatarMediaType } from "@oscharko-dev/keiko-connector-runtime";
 
 function ownedAvatarPath(target: JiraAvatarTarget): string | undefined {
   return target.kind === "project" || target.kind === "issuetype"

@@ -124,15 +124,22 @@ async function nativeRead(session, path) {
   return result.value;
 }
 
-/**
- * Every project the lab administrator sees and every issue type name that project has, read
- * natively and bounded. A listing that cannot be read, is not an array, or exceeds the bounds is a
- * lab error: a partial baseline would silently leave a project ungoverned.
- */
-export async function readLabProjects(session, read = nativeRead) {
-  const projects = await read(session, "/rest/api/2/project");
+function selectedLabProjects(projects, projectKey) {
   if (!Array.isArray(projects) || projects.length > PROJECTS_MAX)
     throw new BaselineTemplateError("project-listing");
+  if (projectKey === undefined) return projects;
+  const key = validProject(projectKey);
+  const selected = projects.filter((project) => project?.key === key);
+  if (selected.length !== 1) throw new BaselineTemplateError("project-listing");
+  return selected;
+}
+
+/**
+ * Read the issue types for the selected project, or every lab project for an unscoped lane.
+ * Require the explicit project to exist before importing any template.
+ */
+export async function readLabProjects(session, read = nativeRead, projectKey) {
+  const projects = selectedLabProjects(await read(session, "/rest/api/2/project"), projectKey);
   const found = [];
   for (const project of projects) {
     const key = validProject(project?.key);
@@ -211,6 +218,7 @@ export async function seedLabBaseline({
   root,
   request,
   enabled = true,
+  projectKey,
   env = process.env,
   read = nativeRead,
 }) {
@@ -219,7 +227,7 @@ export async function seedLabBaseline({
     return undefined;
   }
   assertLabInstance({ root, session, env });
-  return seedBaselineTemplates(request, await readLabProjects(session, read));
+  return seedBaselineTemplates(request, await readLabProjects(session, read, projectKey));
 }
 
 /**
@@ -232,12 +240,14 @@ export function seedProductBaseline({
   root,
   session,
   baselineTemplates,
+  baselineProjectKey,
   jsonRequest,
 }) {
   return seedLabBaseline({
     session,
     root,
     enabled: baselineTemplates,
+    projectKey: baselineProjectKey,
     request: (name, path, body, method) => jsonRequest(origin, cookie, name, path, body, method),
   });
 }

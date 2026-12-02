@@ -5,7 +5,7 @@ import { ROLE_MUTATION_FIXTURE_CASES } from "../../../../tests/support/jira-role
 import {
   JIRA_ROLE_WRITE_DEFINITIONS,
   jiraRoleMutationDeclarationForTool as declaration,
-} from "./jiraRoleMutationDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("closed native role administration descriptors", () => {
   it.each(ROLE_MUTATION_FIXTURE_CASES)(

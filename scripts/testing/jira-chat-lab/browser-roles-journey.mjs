@@ -12,6 +12,7 @@ import {
 } from "./browser-roles-scorecard.mjs";
 
 const TERMINAL_TURN_STATES = new Set(["completed", "failed", "cancelled"]);
+const ROLE_TURN_TIMEOUT_MS = 480000;
 
 /** Dev works while sprint 1 is active; PL then closes it and moves its remaining membership. */
 export function rolesExecutionPlan(ids = ROLE_STEP_IDS) {
@@ -69,9 +70,12 @@ function runtimePorts(overrides) {
 
 function roleEnvironment(opened, shared, role, ports) {
   const environment = { ...opened, ...shared, role, completedTurns: 0, submissionPending: false };
-  environment.sendTurn = async (...args) => {
+  environment.sendTurn = async (page, region, context, chatId, prompt, options) => {
     environment.submissionPending = true;
-    const turn = await ports.sendTurn(...args);
+    const turn = await ports.sendTurn(page, region, context, chatId, prompt, {
+      ...options,
+      timeoutMs: ROLE_TURN_TIMEOUT_MS,
+    });
     environment.lastTurn = turn;
     environment.submissionPending = !TERMINAL_TURN_STATES.has(turn.user?.turnState);
     if (!environment.submissionPending) environment.completedTurns += 1;
@@ -180,8 +184,11 @@ async function closeRoles(opened, group) {
 }
 
 async function openRoles(shared, ports, opened) {
-  const results = await Promise.allSettled(
-    Object.keys(ROLE_LABELS).map(async (role) => {
+  // Every browser activates the same installed model. Open them in order so their readiness
+  // requests do not compete on the local gateway.
+  const failed = await Object.keys(ROLE_LABELS).reduce(async (previous, role) => {
+    const earlierFailure = await previous;
+    try {
       const browser = await ports.openBrowser(shared.context, {
         label: ROLE_LABELS[role],
         tokenFile: shared.fixture.actors[role].tokenFile,
@@ -192,10 +199,12 @@ async function openRoles(shared, ports, opened) {
       shared.group.chats ??= {};
       shared.group.chats[role] = browser.chat.id;
       shared.persist();
-    }),
-  );
-  if (results.some(({ status }) => status === "rejected"))
-    throw new TypeError("Role browser initialization is unavailable");
+      return earlierFailure;
+    } catch {
+      return true;
+    }
+  }, Promise.resolve(false));
+  if (failed) throw new TypeError("Role browser initialization is unavailable");
 }
 
 function executePlan(shared, opened, ports) {

@@ -28,8 +28,8 @@ import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/go
 import {
   createGatewayAtlassianHttpBodyPort,
   type CreateAtlassianHttpPortOptions,
-} from "./httpPort.js";
-import { humanInputRoute, ownedHumanInput } from "./httpHumanInput.js";
+} from "./httpComposition.js";
+import { humanInputRoute, ownedHumanInput } from "@oscharko-dev/keiko-connector-runtime";
 import { privateAvatarSession } from "./httpPrivateAvatar.js";
 import { reportJiraHumanInputCleanupFailure } from "./credentialActivity.js";
 

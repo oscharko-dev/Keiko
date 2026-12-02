@@ -4,7 +4,7 @@ import { describeCatalogSchemaMismatch } from "@oscharko-dev/keiko-tool-catalog"
 import {
   JIRA_SPRINT_LIFECYCLE_WRITE_DEFINITIONS,
   jiraSprintLifecycleDeclarationForTool,
-} from "./jiraSprintLifecycleDescriptors.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import { SPRINT_LIFECYCLE_FIXTURE_CASES } from "../../../../tests/support/jira-sprint-lifecycle-fixture.js";
 
 it("compiles all five closed native sprint schemas without accepting headers or transport choices", () => {

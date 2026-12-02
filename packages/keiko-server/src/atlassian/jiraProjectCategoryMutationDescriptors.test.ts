@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PROJECT_CATEGORY_FIXTURE_CASES } from "../../../../tests/support/jira-project-category-fixture.js";
-import { jiraProjectCategoryMutationDeclarationForTool as declaration } from "./jiraProjectCategoryMutationDescriptors.js";
+import { jiraProjectCategoryMutationDeclarationForTool as declaration } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 describe("closed project category mutation declarations", () => {
   it.each(PROJECT_CATEGORY_FIXTURE_CASES)(

@@ -47,7 +47,7 @@ import {
   parseJiraDraftBatchArguments,
   type JiraDraftBatchArguments,
 } from "./jiraDraftBatchArguments.js";
-import { JIRA_DRAFT_BATCH_FAILED_REFS_MAX } from "./jiraDraftBatchDescriptor.js";
+import { JIRA_DRAFT_BATCH_FAILED_REFS_MAX } from "@oscharko-dev/keiko-connectors/jira-draft-batch-descriptor";
 import { createBatchModel, type BatchModel } from "./jiraDraftBatchModel.js";
 import type { DraftBatchRequirement, PageParseFaults } from "./jiraDraftBatchPrompt.js";
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ATLASSIAN_ACTION_APPROVAL_TTL_MS } from "./actionApprovalLimits.js";
 import { JIRA_DRAFT_RUN_BUDGET } from "./jiraChatDraft.js";
-import { jiraDraftStageDeclaration } from "./jiraDraftDescriptor.js";
-import { jiraMutationDeclarations } from "./jiraManagedMutationDescriptors.js";
+import { jiraDraftStageDeclaration } from "@oscharko-dev/keiko-connectors/jira-provider";
+import { jiraMutationDeclarations } from "@oscharko-dev/keiko-connectors/jira-provider";
 
 // Owner decision 2026-11-24: a backlog of a few hundred requirements is created in one approved
 // run instead of stopping after ten minutes of creating, and saving a large draft may take thirty

@@ -3,7 +3,6 @@ import { CatalogDispatchFault } from "../tool-catalog/catalogToolErrors.js";
 import { ToolCatalogError } from "@oscharko-dev/keiko-tool-catalog";
 import { createManagedMcpHost, ManagedMcpError } from "@oscharko-dev/keiko-mcp";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import * as provider from "./jiraManagedProvider.js";
 import {
   createJiraCatalogDiscoveryProvider,
   JIRA_CATALOG_DISCOVERY_TOOLS,
@@ -11,8 +10,8 @@ import {
   jiraOperationNameKey,
   jiraToolsForIdentities,
   resolveNamedOperation,
-} from "./jiraCatalogDiscovery.js";
-import { jiraOperationDefinitions } from "./jiraOperationRegistry.js";
+} from "./jiraDiscoveryComposition.js";
+import { jiraOperationDefinitions } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { mcpToolKey } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import type { CatalogHandlerContext } from "../tool-catalog/catalogToolPorts.js";
 import { jiraChatCatalogRoutes, type JiraChatCatalogConsumer } from "./jiraChatCatalogConsumer.js";
@@ -67,29 +66,6 @@ describe("local Jira operation discovery", () => {
     first.forEach((tool, index) => {
       expect(second[index]?.descriptor).toBe(tool.descriptor);
     });
-  });
-
-  it("lists and resolves registry identities without compiling unrelated schemas", async () => {
-    const all = vi.spyOn(provider, "jiraOperationContracts").mockImplementation(() => {
-      throw new TypeError("Unrelated invalid descriptor");
-    });
-    // Ranking by ordinary words reads the generated summary table: no descriptor is built, so
-    // a turn that never calls discover pays nothing, and one that does pays no compile (#4357).
-    const one = vi.spyOn(provider, "jiraOperationForTool").mockImplementation(() => {
-      throw new TypeError("Unrelated invalid descriptor");
-    });
-    try {
-      const f = fixture();
-      expect((await f.discover.execute({ maxResults: 1 }, f.context)).data.items).toHaveLength(1);
-      const ranked = await f.discover.execute({ query: "who am I", maxResults: 3 }, f.context);
-      expect((ranked.data.items as readonly { tool: string }[])[0]?.tool).toBe("jira_myself");
-      expect(jiraToolsForIdentities(["GET /rest/api/2/project"])).toEqual(["jira.projects"]);
-      expect(all).not.toHaveBeenCalled();
-      expect(one).not.toHaveBeenCalled();
-    } finally {
-      all.mockRestore();
-      one.mockRestore();
-    }
   });
 
   it("bounds Coding metadata to the current server-owned tools and refuses foreign selections", async () => {

@@ -36,7 +36,7 @@ import { podFixture, specification, type PodFixture } from "../_requirementSuppo
 import type { UiHandlerDeps } from "../deps.js";
 import { resetRequirementTurnCache } from "../requirement-inventory.js";
 import { draftTool } from "./jiraChatCatalogRuntime.js";
-import { JIRA_DRAFT_BATCH_DECLARATION } from "./jiraDraftBatchDescriptor.js";
+import { JIRA_DRAFT_BATCH_DECLARATION } from "@oscharko-dev/keiko-connectors/jira-provider";
 import {
   createJiraDraftBatchExecutor,
   rulesText,

@@ -6,8 +6,8 @@ import { response } from "../../../../tests/support/jira-managed-remote.js";
 import {
   JIRA_ISSUE_CONTEXT_READ_DEFINITIONS,
   jiraIssueContextDeclarationForTool,
-} from "./jiraIssueContextDescriptors.js";
-import { createJiraProviderForCatalog, jiraOperationForTool } from "./jiraManagedProvider.js";
+} from "@oscharko-dev/keiko-connectors/jira-provider";
+import { createJiraProviderForCatalog, jiraOperationForTool } from "./jiraProviderComposition.js";
 
 const ISSUE = { issueId: "10001", issueKey: "SYN-1" };
 const REVIEW_SNAPSHOT = {

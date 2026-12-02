@@ -839,6 +839,7 @@ async function withOwnedLiveChat(options) {
         root,
         session: options.session,
         baselineTemplates: options.baselineTemplates,
+        baselineProjectKey: options.baselineProjectKey,
         jsonRequest,
       });
       await options.run(context.live);
@@ -865,6 +866,7 @@ export async function withLiveChat({
   embeddingModelId,
   ownedChild = false,
   baselineTemplates = true,
+  baselineProjectKey,
 }) {
   if (!modelId) throw new TypeError("A locally installed model is required");
   return withLabProduct({
@@ -881,6 +883,7 @@ export async function withLiveChat({
     modelRetries,
     embeddingModelId,
     baselineTemplates,
+    baselineProjectKey,
     prepareModel: (root) =>
       prepareLiveModel(root, session, modelId, { modelRetries, embeddingModelId }),
   });
@@ -934,6 +937,7 @@ async function runLabProduct({
   configureServer,
   prepareModel,
   baselineTemplates,
+  baselineProjectKey,
 }) {
   await requireLicense(session);
   const root = liveStateDirectory(session, retainState, restoreState);
@@ -957,7 +961,8 @@ async function runLabProduct({
     });
     const origin = `http://127.0.0.1:${product.port}`;
     const cookie = await pairedCookie(origin, secret);
-    await seedProductBaseline({ origin, cookie, root, session, baselineTemplates, jsonRequest });
+    const baseline = { baselineTemplates, baselineProjectKey, jsonRequest };
+    await seedProductBaseline({ origin, cookie, root, session, ...baseline });
     await run({ origin, cookie, session, projectPath, modelId, secret, root, deps: product.deps });
     await requireLicense(session);
     assert.notEqual(process.exitCode, 1);

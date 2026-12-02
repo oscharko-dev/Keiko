@@ -26,10 +26,61 @@ function mutationResponse(
     ? response(undefined, 204)
     : response({ ...epic, ...JSON.parse(bodyJson ?? "{}") });
 }
+interface NativeSprintHistory {
+  readonly agile: unknown;
+  readonly coreIssueId?: string;
+  readonly core: unknown;
+}
+function fixtureIssueResponse(
+  url: URL,
+  input: {
+    readonly summary: string;
+    readonly inBacklog: boolean;
+    readonly sprint: object;
+    readonly sprintHistory: NativeSprintHistory | undefined;
+  },
+): AtlassianHttpBodyResult {
+  const { summary, inBacklog, sprint, sprintHistory } = input;
+  const key = url.pathname.split("/").at(-1);
+  const fields = url.searchParams.get("fields");
+  if (sprintHistory !== undefined && fields === "customfield_10000")
+    return response({
+      id: sprintHistory.coreIssueId ?? "12",
+      key,
+      fields: { customfield_10000: sprintHistory.core },
+    });
+  if (url.pathname.includes("/rest/api/2/issue/"))
+    return response({
+      id: "12",
+      key,
+      fields: {
+        project: { key: "APP" },
+        issuetype: { id: "1", name: "Story" },
+        summary,
+        description: "",
+        labels: [],
+        issuelinks: [],
+        customfield_10000: inBacklog ? [] : ["existing"],
+      },
+    });
+  if (sprintHistory !== undefined && fields?.includes("closedSprints") === true)
+    return response({ id: "12", key, fields: sprintHistory.agile });
+  return response({
+    id: "12",
+    key,
+    fields: {
+      sprint: inBacklog ? null : sprint,
+      closedSprints: [],
+      epic: { id: 11, key: "APP-11" },
+    },
+  });
+}
+
 function fixture(
   summary: string,
   sprintRequired = false,
   unreadable = 0,
+  sprintHistory?: NativeSprintHistory,
 ): {
   readonly http: ReturnType<typeof vi.fn<AtlassianHttpBodyPort>>;
   readonly run: (
@@ -60,7 +111,8 @@ function fixture(
   const epic = { id: 11, key: "APP-11", name: "Delivery", summary, done: false };
   let inBacklog = false;
   const http = vi.fn<AtlassianHttpBodyPort>((request) => {
-    const path = new URL(request.url).pathname;
+    const url = new URL(request.url);
+    const path = url.pathname;
     if (request.method === "POST") {
       if (path.endsWith("/backlog/issue")) inBacklog = true;
       return Promise.resolve(mutationResponse(path, request.bodyJson, epic));
@@ -80,35 +132,11 @@ function fixture(
           },
         ]),
       );
-    if (path.includes("/rest/api/2/issue/"))
-      return Promise.resolve(
-        response({
-          id: "12",
-          key: path.split("/").at(-1),
-          fields: {
-            project: { key: "APP" },
-            issuetype: { id: "1", name: "Story" },
-            summary,
-            description: "",
-            labels: [],
-            issuelinks: [],
-            customfield_10000: inBacklog ? [] : ["existing"],
-          },
-        }),
-      );
     if (path.endsWith("/sprint/9")) return Promise.resolve(response(sprint));
     if (path.endsWith("/epic/APP-11")) return Promise.resolve(response(epic));
-    if (path.includes("/rest/agile/1.0/issue/"))
+    if (path.includes("/rest/api/2/issue/") || path.includes("/rest/agile/1.0/issue/"))
       return Promise.resolve(
-        response({
-          id: "12",
-          key: path.split("/").at(-1),
-          fields: {
-            sprint: inBacklog ? null : sprint,
-            closedSprints: [],
-            epic: { id: 11, key: "APP-11" },
-          },
-        }),
+        fixtureIssueResponse(url, { summary, inBacklog, sprint, sprintHistory }),
       );
     return Promise.resolve(response({}, 404));
   });
@@ -249,4 +277,71 @@ it("bounds parallel issue-template reads and finishes every admission before the
   expect(await f.run("jira.backlog-move-issues", { issues })).toMatchObject({ ok: true });
   expect(peakBeforeEffect).toBe(4);
   expect(f.http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
+});
+
+const ACTIVE_SPRINT = { id: 8, name: "Current", state: "active" };
+const ACTIVE_LEGACY_ENTRY =
+  "com.atlassian.greenhopper.service.sprint.Sprint@aa[id=8,name=Current,state=ACTIVE]";
+const MOVE_TO_NEXT = { sprintId: "9", issues: ["APP-12"] };
+
+it.each([
+  { agile: null, core: null },
+  { agile: {}, core: [] },
+  { agile: { sprint: ACTIVE_SPRINT }, core: [ACTIVE_LEGACY_ENTRY] },
+  { agile: { sprint: ACTIVE_SPRINT }, core: [ACTIVE_SPRINT] },
+])(
+  "admits a native sprint move when the core fields prove absent history: %#",
+  async (sprintHistory) => {
+    const f = fixture("Approved existing", true, 0, sprintHistory);
+    await expect(f.run("jira.sprint-move-issues", MOVE_TO_NEXT)).resolves.toMatchObject({
+      ok: true,
+    });
+    expect(f.http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
+  },
+);
+
+it.each([
+  { agile: null, core: undefined },
+  { agile: null, core: null, coreIssueId: "13" },
+  { agile: "malformed", core: null },
+  { agile: [], core: null },
+  { agile: { sprint: ACTIVE_SPRINT }, core: null },
+  { agile: { sprint: ACTIVE_SPRINT }, core: [ACTIVE_LEGACY_ENTRY, "unknown"] },
+  { agile: { sprint: ACTIVE_SPRINT }, core: [ACTIVE_LEGACY_ENTRY.replace("id=8", "id=7")] },
+  {
+    agile: { sprint: ACTIVE_SPRINT },
+    core: [ACTIVE_LEGACY_ENTRY.replace("state=ACTIVE", "state=CLOSED")],
+  },
+  {
+    agile: { sprint: ACTIVE_SPRINT },
+    core: [ACTIVE_LEGACY_ENTRY.replace("id=8", "id=wrong,id=8")],
+  },
+  {
+    agile: { sprint: ACTIVE_SPRINT },
+    core: [ACTIVE_LEGACY_ENTRY.replace("state=ACTIVE", "state=,state=ACTIVE")],
+  },
+  { agile: { closedSprints: "malformed" }, core: null },
+])("refuses an ambiguous or contradictory history without dispatch: %#", async (sprintHistory) => {
+  const f = fixture("Approved existing", true, 0, sprintHistory);
+  await expect(f.run("jira.sprint-move-issues", MOVE_TO_NEXT)).resolves.toMatchObject({
+    ok: false,
+    reason: "field-validation",
+    violations: [{ ruleId: "template-unreadable" }],
+  });
+  expect(f.http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(0);
+});
+
+it("still refuses backlog removal when the active template requires sprint membership", async () => {
+  const f = fixture("Approved existing", true, 0, {
+    agile: { sprint: ACTIVE_SPRINT },
+    core: [ACTIVE_LEGACY_ENTRY],
+  });
+  await expect(
+    f.run("jira.backlog-move-issues", { issues: MOVE_TO_NEXT.issues }),
+  ).resolves.toMatchObject({
+    ok: false,
+    reason: "field-validation",
+    violations: [{ ruleId: "field-missing", subject: "Sprint" }],
+  });
+  expect(f.http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(0);
 });

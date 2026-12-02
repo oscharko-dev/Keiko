@@ -16,13 +16,13 @@ import {
 } from "@oscharko-dev/keiko-mcp";
 import { ToolCatalogError } from "@oscharko-dev/keiko-tool-catalog";
 import { mcpToolKey } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
-import { jiraOperationDefinitions } from "../atlassian/jiraOperationRegistry.js";
+import { jiraOperationDefinitions } from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import {
   createJiraCatalogDiscoveryProvider,
   JIRA_CATALOG_DISCOVERY_TOOLS,
   jiraToolsForIdentities,
   type JiraCatalogDiscoveryContext,
-} from "../atlassian/jiraCatalogDiscovery.js";
+} from "../atlassian/jiraDiscoveryComposition.js";
 import { CatalogDispatchFault, requireDispatch } from "../tool-catalog/catalogToolErrors.js";
 import { recordJiraCatalogSelection } from "../atlassian/jiraCatalogSelectionActivity.js";
 import { processServerLogSink } from "../process-log-sink.js";
