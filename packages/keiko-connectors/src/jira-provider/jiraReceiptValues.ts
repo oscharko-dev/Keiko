@@ -3,7 +3,7 @@ export function receiptOwnData(value: object, key: PropertyKey): unknown {
   const descriptor = Object.getOwnPropertyDescriptor(value, key);
   return descriptor?.enumerable === true && "value" in descriptor ? descriptor.value : undefined;
 }
-export function receiptPlainObject(value: unknown): value is object {
+function receiptPlainObject(value: unknown): value is object {
   if (value === null || typeof value !== "object") return false;
   const prototype: unknown = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;

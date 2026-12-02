@@ -22,7 +22,7 @@
   "workspaces": {
     ".": {
       "playwright": false,
-      "ignoreDependencies": ["java-parser"],
+      "ignoreDependencies": ["@oscharko-dev/keiko-connector-runtime", "java-parser"],
       "entry": [
         "src/**/*.ts!",
         "scripts/*.mjs!",
