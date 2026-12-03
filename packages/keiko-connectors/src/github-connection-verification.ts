@@ -147,6 +147,10 @@ function githubForbidden(response: GitHubProbeResponse): GitHubConnectionFailure
       };
 }
 
+// GitHub answered, and what was asked for is not there for this token: not found, removed for
+// good, or withheld for legal reasons. None of them is a connection problem a retry could cure.
+const GONE_STATUSES: ReadonlySet<number> = new Set([404, 410, 451]);
+
 /** Project only closed failures and bounded header facts. Upstream messages and URLs stay private. */
 export function githubResponseFailure(
   result: GitHubProbeResult,
@@ -156,7 +160,7 @@ export function githubResponseFailure(
   if (result.status >= 300 && result.status < 400) return failure("redirect-refused");
   if (result.status === 401) return failure("invalid-or-expired-token");
   if (result.status === 403 || result.status === 429) return githubForbidden(result);
-  if (result.status === 404) return failure("repository-unavailable");
+  if (GONE_STATUSES.has(result.status)) return failure("repository-unavailable");
   return failure("unreachable");
 }
 

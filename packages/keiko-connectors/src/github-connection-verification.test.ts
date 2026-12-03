@@ -119,6 +119,9 @@ describe("GitHub failure interpretation", () => {
       },
     ],
     [404, {}, {}, { status: "failed", reason: "repository-unavailable" }],
+    [410, { message: "private" }, {}, { status: "failed", reason: "repository-unavailable" }],
+    [451, { message: "private" }, {}, { status: "failed", reason: "repository-unavailable" }],
+    [409, { message: "private" }, {}, { status: "failed", reason: "unreachable" }],
     [
       403,
       {},

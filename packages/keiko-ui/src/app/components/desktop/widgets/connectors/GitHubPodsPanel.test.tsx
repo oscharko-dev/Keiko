@@ -499,7 +499,8 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     await user.click(card.getByRole("button", { name: labels.keep }));
     expect(card.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(removeGitHubPod).not.toHaveBeenCalled();
-    expect(card.getByRole("button", { name: labels.more })).toBeEnabled();
+    // The keyboard focus the closed question held goes back to the card's actions.
+    expect(card.getByRole("button", { name: labels.more })).toHaveFocus();
   });
 
   it("leaves the stored token to the server when the last Pod is removed", async () => {
@@ -621,6 +622,10 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
       vi.mocked(removeGitHubConnection).mock.invocationCallOrder[0] ?? 0,
     );
     expect(card.queryByLabelText(labels.newToken)).not.toBeInTheDocument();
+    // The form is gone once the work has ended; the focus it held is back on the card's actions.
+    await vi.waitFor(() => {
+      expect(card.getByRole("button", { name: labels.more })).toHaveFocus();
+    });
   });
 
   it("keeps the token form open when GitHub refuses the new token", async () => {
@@ -780,6 +785,23 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     await user.click(card.getByRole("button", { name: labels.replace }));
     expect(card.getByLabelText(labels.newToken)).toHaveFocus();
     expect(updateGitHubPod).not.toHaveBeenCalled();
+  });
+
+  it("names the day a token ends in the language Keiko is shown in", async () => {
+    // Noon UTC is the same calendar day in every time zone a test may run in.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-03T12:00:00.000Z") });
+    try {
+      const soon = { ...CONNECTION, expiresAt: "2026-12-06T12:00:00.000Z" };
+      await showPods(locale, { connections: [soon] });
+      const [card] = await screen.findAllByTestId("github-pod");
+      const line =
+        locale === "de" ? "Token läuft am 06.12.2026 ab" : "Token expires on Dec 6, 2026";
+      await vi.waitFor(() => {
+        expect(card).toHaveTextContent(line);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("turns to Replace token when the shown token ends while the card stays open", async () => {

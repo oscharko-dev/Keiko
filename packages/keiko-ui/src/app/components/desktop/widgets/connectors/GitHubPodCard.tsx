@@ -2,12 +2,21 @@
 // One GitHub Pod, built like a Jira Pod card: its name, a status chip only while something needs
 // attention, one visible action and the remaining actions behind a single "…" menu. The connection
 // behind the Pod is managed from here too, because it has no page of its own.
-import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+  type SubmitEvent,
+} from "react";
 import type {
   GitHubConnectionView,
   GitHubPodView,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { PodDragHandle } from "@/app/local-knowledge/pod-drag-handle";
+import { useLocale, type Locale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
 import { LivePodWorkspaceAction } from "../cards/JiraPodWorkspaceAction";
 import { githubFailureMessage } from "../panels/githubFailureMessage";
@@ -88,15 +97,21 @@ function StatusChip({ state }: { readonly state: GitHubPodState }): ReactNode {
   );
 }
 
+/** A token's end date in the language Keiko is shown in, not in the browser's own. */
+function expiryDate(expiry: number, locale: Locale): string {
+  return new Date(expiry).toLocaleDateString(locale, { dateStyle: "medium" });
+}
+
 function expiryLine(
   connection: GitHubConnectionView | undefined,
   now: number,
   t: ReturnType<typeof useOptionalWidgetTranslate>,
+  locale: Locale,
 ): string | undefined {
   const expiry = expiryTime(connection);
   if (expiry === undefined || expiry <= now) return undefined;
   if (expiry - now > EXPIRY_NOTICE_DAYS * DAY_MS) return undefined;
-  return t("githubPods.tokenExpires", { time: new Date(expiry).toLocaleDateString() });
+  return t("githubPods.tokenExpires", { time: expiryDate(expiry, locale) });
 }
 
 function StatusHint({
@@ -109,8 +124,9 @@ function StatusHint({
   readonly now: number;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
+  const locale = useLocale();
   const key = HINT[state];
-  const text = key === undefined ? expiryLine(connection, now, t) : t(key);
+  const text = key === undefined ? expiryLine(connection, now, t, locale) : t(key);
   return text === undefined ? null : <p className="acx-hint">{text}</p>;
 }
 
@@ -265,6 +281,7 @@ function permissionsLine(
 /** What Keiko knows about the token in use: the account, its end date and its observed scopes. */
 function ConnectionFacts({ connection }: { readonly connection: GitHubConnectionView }): ReactNode {
   const t = useOptionalWidgetTranslate();
+  const locale = useLocale();
   const expiry = expiryTime(connection);
   return (
     <p className="acx-meta" data-testid="github-pod-connection">
@@ -272,7 +289,7 @@ function ConnectionFacts({ connection }: { readonly connection: GitHubConnection
       {expiry === undefined ? null : (
         <>
           <br />
-          {t("githubPods.tokenExpires", { time: new Date(expiry).toLocaleDateString() })}
+          {t("githubPods.tokenExpires", { time: expiryDate(expiry, locale) })}
         </>
       )}
       <br />
@@ -433,14 +450,37 @@ function useClockUntil(expiry: number | undefined): number {
   return now;
 }
 
+// A panel replaces the card's actions while it is open. When it closes, the keyboard focus it
+// held would fall to the page; it goes back to the card's actions button instead, as soon as that
+// button can take it. A focus the person has moved elsewhere in the meantime is left alone.
+function useFocusBackToActions(
+  card: RefObject<HTMLLIElement | null>,
+  panel: GitHubPodCardController["panel"],
+  busy: boolean,
+): void {
+  const previous = useRef(panel);
+  const owed = useRef(false);
+  useEffect(() => {
+    if (previous.current !== undefined && panel === undefined) owed.current = true;
+    previous.current = panel;
+    if (!owed.current || busy) return;
+    owed.current = false;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    card.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.focus();
+  }, [card, panel, busy]);
+}
+
 export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
   const { pod, connection, onEdit } = props;
   const t = useOptionalWidgetTranslate();
   const ctrl = useGitHubPodCard(pod, connection);
   const now = useClockUntil(expiryTime(connection));
   const state = gitHubPodState(props, ctrl.busy && ctrl.operation !== "remove", now);
+  const card = useRef<HTMLLIElement | null>(null);
+  useFocusBackToActions(card, ctrl.panel, ctrl.busy);
   return (
-    <li className={`acx-card ${styles.cmpPodCard}`} data-testid="github-pod">
+    <li ref={card} className={`acx-card ${styles.cmpPodCard}`} data-testid="github-pod">
       <div className={styles.cmpPodHead}>
         <PodDragHandle
           payload={{ kind: "github-live", id: pod.id, label: pod.displayName }}

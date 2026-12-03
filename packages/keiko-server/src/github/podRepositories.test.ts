@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { gitHubPodVerificationBudgetMs, proveGitHubRepositories } from "./podRepositories.js";
+import {
+  GITHUB_POD_VERIFICATION_CONCURRENCY,
+  gitHubPodVerificationBudgetMs,
+  proveGitHubRepositories,
+} from "./podRepositories.js";
 
 type Body = Record<string, unknown> | unknown[];
 type ProbeResult =
@@ -33,16 +37,20 @@ interface Harness {
   readonly release: (path: string) => void;
   readonly releaseAll: () => void;
   readonly pending: () => string[];
+  /** Requests for a repository's pulls that started while its own metadata read was still open. */
+  readonly overlaps: string[];
 }
 
 /** A probe whose every request stays open until the test releases it. */
 function gatedProbe(onStart?: (path: string) => ProbeResult | undefined): Harness {
   const started: string[] = [];
   const gates = new Map<string, () => void>();
+  const overlaps: string[] = [];
   let inFlight = 0;
   let peak = 0;
   const probe = async (path: string): Promise<ProbeResult> => {
     started.push(path);
+    if (path.endsWith("/pulls") && gates.has(path.slice(0, -"/pulls".length))) overlaps.push(path);
     const early = onStart?.(path);
     if (early !== undefined) return early;
     inFlight += 1;
@@ -64,14 +72,29 @@ function gatedProbe(onStart?: (path: string) => ProbeResult | undefined): Harnes
       for (const path of [...gates.keys()]) release(path);
     },
     pending: () => [...gates.keys()],
+    overlaps,
   };
 }
 
-async function drain(harness: Harness, settled: () => boolean): Promise<void> {
-  for (let turn = 0; turn < 2000 && !settled(); turn += 1) {
-    harness.releaseAll();
-    await Promise.resolve();
-  }
+/**
+ * Resolves once every promise continuation that is ready has run. The microtask queue is emptied
+ * before the next macrotask starts, so this does not depend on how many awaits the code under
+ * test happens to chain.
+ */
+const quiet = (): Promise<void> =>
+  new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+
+const metadataPaths = (ids: readonly number[]): string[] =>
+  ids.map((id) => `/repos/${OWNER}/repo-${String(id)}`);
+
+async function drain(harness: Harness, settled: () => boolean, turn = 0): Promise<void> {
+  if (settled()) return;
+  if (turn > MAX_REPOSITORIES * 4) throw new Error("the verification did not settle");
+  harness.releaseAll();
+  await quiet();
+  return drain(harness, settled, turn + 1);
 }
 
 afterEach(() => {
@@ -90,8 +113,7 @@ describe("proveGitHubRepositories", () => {
     );
     await drain(harness, () => done);
     const result = await outcome;
-    expect(harness.peak()).toBeGreaterThan(1);
-    expect(harness.peak()).toBeLessThanOrEqual(4);
+    expect(harness.peak()).toBe(GITHUB_POD_VERIFICATION_CONCURRENCY);
     expect(Array.isArray(result)).toBe(true);
     expect((result as readonly { id: number }[]).map(({ id }) => id)).toEqual(
       repositories(MAX_REPOSITORIES).map(({ id }) => id),
@@ -105,10 +127,41 @@ describe("proveGitHubRepositories", () => {
     const outcome = proveGitHubRepositories(harness.probe, repositories(8)).then(() => {
       done = true;
     });
-    await Promise.resolve();
-    expect(harness.started.every((path) => !path.endsWith("/pulls"))).toBe(true);
+    // The first requests are the metadata reads of the first repositories, one per worker.
+    expect(harness.pending()).toEqual(metadataPaths([1, 2, 3, 4]));
+    // Releasing one metadata read starts that repository's second request and no other.
+    harness.release(`/repos/${OWNER}/repo-2`);
+    await quiet();
+    expect(harness.pending()).toEqual([
+      ...metadataPaths([1, 3, 4]),
+      `/repos/${OWNER}/repo-2/pulls`,
+    ]);
     await drain(harness, () => done);
     await outcome;
+    expect(harness.overlaps).toEqual([]);
+    expect(harness.started).toHaveLength(8 * 2);
+  });
+
+  it("verifies one repository at a time when asked to", async () => {
+    const harness = gatedProbe();
+    let done = false;
+    const outcome = proveGitHubRepositories(harness.probe, repositories(5), {
+      concurrency: 1,
+    }).then((result) => {
+      done = true;
+      return result;
+    });
+    await drain(harness, () => done);
+    expect(harness.peak()).toBe(1);
+    expect((await outcome) as readonly { id: number }[]).toHaveLength(5);
+  });
+
+  it("returns an empty list for no repository without a request or a pending timer", async () => {
+    vi.useFakeTimers();
+    const harness = gatedProbe();
+    expect(await proveGitHubRepositories(harness.probe, [])).toEqual([]);
+    expect(harness.started).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("starts no further request once the caller aborts and returns a failure, not a partial list", async () => {
@@ -117,18 +170,15 @@ describe("proveGitHubRepositories", () => {
     const outcome = proveGitHubRepositories(harness.probe, repositories(MAX_REPOSITORIES), {
       signal: controller.signal,
     });
-    await Promise.resolve();
     for (const path of harness.pending().slice(0, 2)) harness.release(path);
-    await Promise.resolve();
+    await quiet();
+    // Four metadata reads and the second request of the two released repositories.
+    expect(harness.started).toHaveLength(6);
     controller.abort();
-    const startedAtAbort = harness.started.length;
-    harness.releaseAll();
-    await Promise.resolve();
     harness.releaseAll();
     const result = await outcome;
     expect(result).toEqual({ status: "failed", reason: "unreachable" });
-    expect(harness.started.length).toBeLessThan(MAX_REPOSITORIES * 2);
-    expect(harness.started.length - startedAtAbort).toBeLessThanOrEqual(4);
+    expect(harness.started).toHaveLength(6);
   });
 
   it("fails the whole verification when the overall deadline passes", async () => {
@@ -141,12 +191,10 @@ describe("proveGitHubRepositories", () => {
     const startedBefore = harness.started.length;
     await vi.advanceTimersByTimeAsync(1);
     harness.releaseAll();
-    await Promise.resolve();
-    harness.releaseAll();
     const result = await outcome;
     expect(result).toEqual({ status: "failed", reason: "unreachable" });
-    expect(harness.started.length).toBeLessThanOrEqual(startedBefore + 4);
-    expect(harness.started.length).toBeLessThan(MAX_REPOSITORIES * 2);
+    expect(startedBefore).toBe(GITHUB_POD_VERIFICATION_CONCURRENCY);
+    expect(harness.started).toHaveLength(startedBefore);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -171,7 +219,7 @@ describe("proveGitHubRepositories", () => {
     expect(await outcome).toEqual({ status: "failed", reason: "unreachable" });
   });
 
-  it("returns the closed reason of the first failing repository in input order", async () => {
+  it("returns the closed reason of the first refusal and asks no repository after it", async () => {
     const harness = gatedProbe((path) =>
       path === `/repos/${OWNER}/repo-3`
         ? { status: "failed", reason: "repository-unavailable" }
@@ -186,9 +234,12 @@ describe("proveGitHubRepositories", () => {
         return result;
       },
     );
+    // The refusal has settled while the sibling reads are still open.
+    await quiet();
     await drain(harness, () => done);
     expect(await outcome).toEqual({ status: "failed", reason: "repository-unavailable" });
-    expect(harness.started.length).toBeLessThan(MAX_REPOSITORIES * 2);
+    // The refusal of the third repository ends it: the fifth is never asked.
+    expect(harness.started).toEqual(metadataPaths([1, 2, 3, 4]));
   });
 
   it("lets a healthy maximum-size Pod finish when every request takes half its own timeout", async () => {
@@ -210,12 +261,14 @@ describe("proveGitHubRepositories", () => {
 
   it("derives the budget from the requests a verification of that size can make", () => {
     // 50 repositories, four at a time: 13 rounds of two requests, each within its 30 s timeout.
-    expect(gitHubPodVerificationBudgetMs(MAX_REPOSITORIES, 4)).toBeGreaterThanOrEqual(
-      13 * 2 * 30_000,
-    );
-    expect(gitHubPodVerificationBudgetMs(1, 4)).toBeLessThan(
-      gitHubPodVerificationBudgetMs(MAX_REPOSITORIES, 4),
-    );
+    const worstHealthy = 13 * 2 * 30_000;
+    const budget = gitHubPodVerificationBudgetMs(MAX_REPOSITORIES, 4);
+    expect(budget).toBeGreaterThanOrEqual(worstHealthy);
+    // No more than one further request of slack: a hung verification is not kept much longer.
+    expect(budget).toBeLessThanOrEqual(worstHealthy + 30_000);
+    expect(gitHubPodVerificationBudgetMs(1, 4)).toBeLessThan(budget);
+    // A width of zero or less counts as one, never as a division by zero.
+    expect(gitHubPodVerificationBudgetMs(4, 0)).toBe(gitHubPodVerificationBudgetMs(4, 1));
   });
 
   it("ends a verification whose request outlives every transport timeout", async () => {
@@ -247,11 +300,8 @@ describe("proveGitHubRepositories", () => {
     );
     const outcome = proveGitHubRepositories(harness.probe, repositories(4));
     // The refusal settles first; the three metadata reads of the siblings are still open.
-    await Promise.resolve();
-    await Promise.resolve();
-    expect([...harness.pending()].sort((left, right) => left.localeCompare(right))).toEqual(
-      [2, 3, 4].map((id) => `/repos/${OWNER}/repo-${String(id)}`),
-    );
+    await quiet();
+    expect(harness.pending()).toEqual(metadataPaths([2, 3, 4]));
     harness.releaseAll();
     expect(await outcome).toEqual({ status: "failed", reason: "repository-unavailable" });
     expect(harness.started.filter((path) => path.endsWith("/pulls"))).toEqual([]);
@@ -272,12 +322,55 @@ describe("proveGitHubRepositories", () => {
     const harness = gatedProbe();
     const probe = Object.assign(harness.probe, { scope: { current: () => current } });
     const outcome = proveGitHubRepositories(probe, repositories(MAX_REPOSITORIES));
-    await Promise.resolve();
     current = false;
     harness.releaseAll();
-    await Promise.resolve();
-    harness.releaseAll();
     expect(await outcome).toEqual({ status: "failed", reason: "unreachable" });
-    expect(harness.started.length).toBeLessThan(MAX_REPOSITORIES * 2);
+    expect(harness.started).toEqual(metadataPaths([1, 2, 3, 4]));
+  });
+
+  it("refuses a repository whose stored id is not the one GitHub returns", async () => {
+    const harness = gatedProbe();
+    const outcome = proveGitHubRepositories(harness.probe, [
+      { id: 99, owner: OWNER, name: "repo-1" },
+    ]);
+    harness.releaseAll();
+    expect(await outcome).toEqual({ status: "failed", reason: "repository-unavailable" });
+    // The pull requests of a repository that is not the stored one are never read.
+    expect(harness.started).toEqual(metadataPaths([1]));
+  });
+
+  it("refuses an answer that is no pull request list", async () => {
+    const probe = (path: string): Promise<ProbeResult> =>
+      Promise.resolve(read(path.endsWith("/pulls") ? { message: "ok" } : repositoryBody(path)));
+    expect(await proveGitHubRepositories(probe, repositories(1))).toEqual({
+      status: "failed",
+      reason: "not-github-api",
+    });
+  });
+
+  it("starts nothing further and cancels open requests when a request throws", async () => {
+    const failure = new Error("storage unavailable");
+    const signals: AbortSignal[] = [];
+    const started: string[] = [];
+    const probe = (
+      path: string,
+      _params?: Record<string, string>,
+      signal?: AbortSignal,
+    ): Promise<ProbeResult> => {
+      started.push(path);
+      if (signal !== undefined) signals.push(signal);
+      if (path === `/repos/${OWNER}/repo-2`) return Promise.reject(failure);
+      return new Promise<ProbeResult>((resolve) => {
+        signal?.addEventListener("abort", () => {
+          resolve(read(repositoryBody(path)));
+        });
+      });
+    };
+    await expect(proveGitHubRepositories(probe, repositories(MAX_REPOSITORIES))).rejects.toBe(
+      failure,
+    );
+    await quiet();
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    expect(started).toEqual(metadataPaths([1, 2, 3, 4]));
   });
 });

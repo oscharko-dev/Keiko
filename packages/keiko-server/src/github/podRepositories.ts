@@ -231,6 +231,9 @@ export async function proveGitHubRepositories(
     await Promise.all(Array.from({ length: width }, work));
   } finally {
     clearTimeout(timer);
+    // A verification that ended, also by a request that threw, starts nothing further and lets
+    // go of what is still in flight.
+    stop.abort();
   }
   return verificationResult(state);
 }
