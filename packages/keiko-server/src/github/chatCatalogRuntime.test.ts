@@ -119,7 +119,14 @@ describe("GitHub Chat catalog composition", () => {
 
   describe("single explicit pull-request link", () => {
     async function readWith(
-      explicitPull: { repository: string; number: number; others?: readonly string[] } | undefined,
+      explicitPull:
+        | {
+            repository: string;
+            number: number;
+            others?: readonly string[];
+            numbers?: readonly number[];
+          }
+        | undefined,
       args: Record<string, string | number>,
     ): Promise<{ data: unknown; calls: number }> {
       const request = vi.fn<GitHubConnectionRuntime["request"]>().mockResolvedValue({
@@ -182,6 +189,30 @@ describe("GitHub Chat catalog composition", () => {
       );
       expect(unpaired.calls).toBe(0);
       expect(unpaired.data).toMatchObject({ reason: "repository-outside-scope" });
+    });
+
+    it("refuses a pull number the message never named instead of reading it in scope", async () => {
+      // The person linked one out-of-scope pull request; the model guessed a different number.
+      const guessed = await readWith(
+        { repository: "synthetic/other", number: 7, others: [], numbers: [] },
+        { number: 8 },
+      );
+      expect(guessed.calls).toBe(0);
+      expect(guessed.data).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
+      const withRepository = await readWith(
+        { repository: "synthetic/other", number: 7, others: [], numbers: [] },
+        { repository: "synthetic/sample", number: 8 },
+      );
+      expect(withRepository.calls).toBe(0);
+    });
+
+    it("reads a second pull number the message itself named", async () => {
+      const named = await readWith(
+        { repository: "synthetic/other", number: 7, others: [], numbers: [12] },
+        { number: 12 },
+      );
+      expect(named.calls).toBe(1);
+      expect(named.data).toMatchObject({ operation: "github.pull-request" });
     });
   });
 });

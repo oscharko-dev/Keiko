@@ -47,6 +47,7 @@ import { handleSendDesktopChat } from "../chat-handlers.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import { buildUiHandlerDeps, currentContextProfileForModel, type UiHandlerDeps } from "../deps.js";
 import { createGitHubChatCatalogRuntime } from "./chatCatalogRuntime.js";
+import { chatRetainsGitHubObservations } from "./chatTurn.js";
 import { mixedJiraDefinitions } from "./mixedJiraCatalog.js";
 import { createGitHubPodRuntime } from "./podRuntime.js";
 import { createGitHubConnectionRuntime } from "./wiring.js";
@@ -906,6 +907,40 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     ]);
   });
 
+  it("reads no other pull request in scope when the model guesses a number beside the one link", async () => {
+    const f = await fixture({
+      actions: [{ name: "github_pull_request", arguments: { number: 8 } }],
+    });
+    const response = await send(f, "Read https://github.com/fixture-organization/secondary/pull/7");
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(f.github).not.toHaveBeenCalled();
+    expect(
+      f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user")?.toolTranscript
+        ?.exchanges[0]?.result?.data,
+    ).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
+  });
+
+  it.each([
+    "PR-8",
+    "pull request number 8",
+    "Pull Request Nr. 8",
+    "PR Nummer 8",
+    "pull requests 9 and 8",
+    "PRs 9, 10 und 8",
+  ])("reads a second pull request the message names as %s", async (named) => {
+    const f = await fixture({
+      actions: [{ name: "github_pull_request", arguments: { number: 8 } }],
+    });
+    const response = await send(
+      f,
+      `Compare https://github.com/fixture-organization/primary/pull/7 with ${named}.`,
+    );
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
+      "/repositories/101/pulls/8",
+    ]);
+  });
+
   it("resolves a pasted link without replacing distinct pull requests or repository reads", async () => {
     const f = await fixture({
       actions: [
@@ -1373,6 +1408,68 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     expect(first.searchParams.get("check_name")).toBe("first-check");
     const second = await continueFrom(1, 2, "github-chat-second-card");
     expect(second.searchParams.get("check_name")).toBe("second-check");
+  });
+
+  it("dispatches no other read for a card click whose model picks a different operation", async () => {
+    const options: { -readonly [Key in keyof FixtureOptions]: FixtureOptions[Key] } = {
+      githubReply: (request) =>
+        request.pathname === CHECKS
+          ? Response.json(
+              { check_runs: [{ id: 501, name: "fixture-check", conclusion: "failure" }] },
+              { headers: { link: `<https://api.github.com${CHECKS}?page=9>; rel="next"` } },
+            )
+          : undefined,
+      actions: [
+        {
+          name: COMPACT_READ,
+          arguments: { operation: "github.check-runs", commit: REVIEWED_COMMIT },
+        },
+      ],
+    };
+    const f = await fixture(options);
+    expect((await send(f, "Read the checks")).status).toBe(200);
+    const invocation = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user")
+      ?.toolTranscript?.exchanges[0]?.result?.invocationId;
+    if (invocation === undefined) throw new Error("Missing stored GitHub read");
+    f.calls.length = 0;
+    f.github.mockClear();
+    // The card continues the checks; the model asks for the pull request instead.
+    options.actions = [{ name: "github_pull_request", arguments: { number: 7 } }];
+    const reply = await send(
+      f,
+      `Read the next GitHub results. [github-continue:${invocation}:page=2]`,
+      "github-chat-other-operation",
+    );
+    expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+    expect(f.github).not.toHaveBeenCalled();
+    const continued = f.deps.store
+      .listMessages(f.chatId)
+      .filter(({ role }) => role === "user")
+      .at(-1);
+    expect(continued?.toolTranscript?.exchanges[0]?.result?.data).toMatchObject({
+      outcome: "refused",
+      reason: "invalid-arguments",
+    });
+  });
+
+  it("reads the stored history once however often a prompt asks whether it holds GitHub content", () => {
+    const listMessages = vi.fn(() => [
+      {
+        id: "earlier",
+        chatId: "chat",
+        toolTranscript: {
+          exchanges: [{ result: { toolRef: { canonicalId: "keiko.github.pull-request" } } }],
+        },
+      },
+    ]);
+    const retained = chatRetainsGitHubObservations(
+      { listMessages } as unknown as Parameters<typeof chatRetainsGitHubObservations>[0],
+      { id: "current", chatId: "chat" },
+    );
+    expect(listMessages).not.toHaveBeenCalled();
+    // One answer per write tool previewed for the prompt.
+    expect(Array.from({ length: 8 }, retained)).toEqual(new Array(8).fill(true));
+    expect(listMessages).toHaveBeenCalledTimes(1);
   });
 
   it("refuses every read of a turn whose continuation reference cannot be resolved", async () => {

@@ -46,13 +46,16 @@ export interface GitHubCatalogContext extends ToolConsumerContext {
   /**
    * The pull request the person linked. A read of its number is about the linked repository
    * whatever repository the model supplies, unless the model names one of `others`: the
-   * repositories the message itself pairs with that number, as lowercase slugs.
+   * repositories the message itself pairs with that number, as lowercase slugs. A read of any
+   * other pull number is refused unless the message itself names that number (`numbers`): the
+   * link is the only target the person gave.
    */
   readonly explicitPull?:
     | {
         readonly repository: string;
         readonly number: number;
         readonly others?: readonly string[];
+        readonly numbers?: readonly number[];
       }
     | undefined;
   /**
@@ -178,12 +181,16 @@ function scopeAdd(
 }
 
 // A read of the linked number is about the linked repository, unless the model names a repository
-// the message itself paired with that number.
+// the message itself paired with that number. A pull number the message never named is not a
+// target the person gave, so that read is refused instead of dispatched.
 function linkedArguments(
   args: CatalogJsonObject,
   reference: NonNullable<GitHubCatalogContext["explicitPull"]>,
-): CatalogJsonObject {
-  if (args.number !== reference.number) return args;
+): CatalogJsonObject | null {
+  if (args.number !== reference.number) {
+    const named = reference.numbers ?? [];
+    return typeof args.number === "number" && !named.includes(args.number) ? null : args;
+  }
   const supplied = typeof args.repository === "string" ? args.repository.toLowerCase() : undefined;
   if (supplied !== undefined && reference.others?.includes(supplied) === true) return args;
   return { ...args, repository: reference.repository };
@@ -196,7 +203,9 @@ function explicitArguments(
 ): CatalogJsonObject | null {
   const continued = context.continuation;
   if (continued !== undefined && "unresolved" in continued) return null;
-  if (continued?.operation === operation) return continued.arguments;
+  // A card click continues exactly the read the card shows; no other read is dispatched for it.
+  if (continued !== undefined)
+    return continued.operation === operation ? continued.arguments : null;
   const reference = context.explicitPull;
   return reference === undefined ? args : linkedArguments(args, reference);
 }

@@ -37,8 +37,8 @@ function gitHubTurnDeps(
 ): UiHandlerDeps {
   const guarded = {
     ...deps,
-    chatRetainsGitHubObservations: (): boolean =>
-      chatRetainsGitHubObservations(deps.store, message),
+    chatRetainsGitHubObservations:
+      github?.retainsObservations ?? chatRetainsGitHubObservations(deps.store, message),
   };
   return github === undefined ? guarded : { ...guarded, chatGitHubSupplement: github };
 }

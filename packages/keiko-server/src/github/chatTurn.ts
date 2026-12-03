@@ -75,14 +75,22 @@ function holdsGitHubObservation(message: ChatMessage): boolean {
   );
 }
 
-/** True while an earlier message of the Chat holds a GitHub result; the current one is excluded. */
+/**
+ * True while an earlier message of the Chat holds a GitHub result; the current one is excluded.
+ * The stored history of earlier messages does not change during a turn, so the decision is read
+ * once and reused: previewing every write tool of a prompt costs one history read, not one each.
+ */
 export function chatRetainsGitHubObservations(
   store: Pick<GitHubTurnDeps["store"], "listMessages">,
   message: Pick<ChatMessage, "id" | "chatId">,
-): boolean {
-  return store
-    .listMessages(message.chatId)
-    .some((entry) => entry.id !== message.id && holdsGitHubObservation(entry));
+): () => boolean {
+  let decided: boolean | undefined;
+  return (): boolean => {
+    decided ??= store
+      .listMessages(message.chatId)
+      .some((entry) => entry.id !== message.id && holdsGitHubObservation(entry));
+    return decided;
+  };
 }
 
 const URL_TEXT = /https:\/\/[^\s<>()[\]"`]+/giu;
@@ -90,7 +98,8 @@ const URL_TEXT = /https:\/\/[^\s<>()[\]"`]+/giu;
 // Bounded and without nested brackets, so the match cannot backtrack over a long message.
 const MARKDOWN_LINK = /\[[^\][]{0,512}\]\(https:\/\/[^\s)]{1,2048}\)/giu;
 const SLUG_TEXT = /\b[a-z0-9][a-z0-9-]*\/[a-z0-9._-]+\b/giu;
-const NUMBER_WORD = String.raw`(?:#|pr\s*#?|pull(?:[\s-]+request)?\s*#?)\s*`;
+// "#8", "PR 8", "PR-8", "pull request no. 8", "Pull Request Nr. 8", "pull requests 8".
+const NUMBER_WORD = String.raw`(?:#|prs?[\s-]{0,2}#?|pull(?:[\s-]+requests?)?\s{0,2}#?)\s{0,2}(?:(?:nr\.?|no\.?|number|nummer)\s{0,2})?`;
 
 function escaped(text: string): string {
   return text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
@@ -131,6 +140,22 @@ function pairedRepositories(
   return [...paired];
 }
 
+// A named number and what a person lists after it: "PRs 8, 9 and 10". Every quantifier is bounded.
+const NUMBER_LIST = String.raw`\d{1,10}(?:\s{0,2}(?:,|and|und|&)\s{0,2}#?\d{1,10}){0,8}`;
+const NAMED_NUMBER = new RegExp(String.raw`(?<![a-z0-9])${NUMBER_WORD}(${NUMBER_LIST})\b`, "giu");
+
+/** The other pull numbers the message itself names next to the link. */
+function namedNumbers(content: string, linked: number): readonly number[] {
+  const prose = content.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ");
+  const named = new Set<number>();
+  for (const [, list = ""] of prose.matchAll(NAMED_NUMBER)) {
+    for (const digits of list.match(/\d{1,10}/gu) ?? []) {
+      if (Number(digits) !== linked) named.add(Number(digits));
+    }
+  }
+  return [...named];
+}
+
 function explicitPull(
   content: string,
   pod: ResolvedGitHubPod,
@@ -145,7 +170,11 @@ function explicitPull(
   if (found.size !== 1 || only === undefined) return undefined;
   // A read of the linked number is about the linked repository whatever repository the model fills
   // in, except for a repository the message itself pairs with that number.
-  return { ...only, others: pairedRepositories(content, only, pod) };
+  return {
+    ...only,
+    others: pairedRepositories(content, only, pod),
+    numbers: namedNumbers(content, only.number),
+  };
 }
 
 // What a result card puts into its follow-up message: the server-minted invocation of the stored
@@ -368,7 +397,7 @@ export async function prepareGitHubChatSource(
       deps.diagnostics,
       correlationIdOrUnknown(correlationId),
     );
-    const retained = (): boolean => chatRetainsGitHubObservations(deps.store, message);
+    const retained = chatRetainsGitHubObservations(deps.store, message);
     const targets = {
       explicit: reference,
       continuation: continuationOf(deps, message),

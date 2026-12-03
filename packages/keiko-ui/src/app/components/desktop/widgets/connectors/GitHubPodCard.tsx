@@ -393,11 +393,14 @@ function useClockUntil(expiry: number | undefined): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (expiry === undefined || expiry <= now) return;
+    // The delay is measured from the real time, not from the cached one: an expiry that arrives
+    // with a refreshed connection may already lie in the past.
+    const remaining = Math.max(0, expiry - Date.now() + 1);
     const timer = setTimeout(
       () => {
         setNow(Date.now());
       },
-      Math.min(expiry - now + 1, MAX_TIMER_MS),
+      Math.min(remaining, MAX_TIMER_MS),
     );
     return (): void => {
       clearTimeout(timer);

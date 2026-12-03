@@ -661,6 +661,36 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     }
   });
 
+  it("shows an expiry that arrives already passed with a refreshed connection", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      // The card mounts while the token's end is unknown, and its clock stays at that moment.
+      await showPods(locale);
+      const card = within((await screen.findAllByTestId("github-pod"))[0] as HTMLElement);
+      expect(card.queryByTestId("github-pod-state")).not.toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+      // The refreshed connection names an end after the mount and before the present.
+      const ended = { ...CONNECTION, expiresAt: new Date(Date.now() - 30_000).toISOString() };
+      vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [ended] });
+      vi.mocked(listGitHubPods).mockResolvedValue([
+        { ...POD, connectionCurrent: false },
+        { ...OTHER, connectionCurrent: false },
+      ]);
+      await act(async () => {
+        window.dispatchEvent(new Event("keiko:github-connectors-changed"));
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      await vi.waitFor(() => {
+        expect(card.getByTestId("github-pod-state")).toHaveTextContent(labels.expired);
+      });
+      expect(card.queryByRole("button", { name: labels.update })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stores no candidate token when the Pods cannot be read for a replacement", async () => {
     const user = userEvent.setup();
     await showPods(locale);
