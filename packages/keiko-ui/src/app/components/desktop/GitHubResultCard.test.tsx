@@ -782,6 +782,65 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(surface).toHaveTextContent("+echo new");
   });
 
+  it("names the mode change of a file whose path holds a space, without calling it a rename", async () => {
+    const user = userEvent.setup();
+    // `git diff` ends such a path with a tab on its `---` and `+++` lines.
+    const patch = [
+      "diff --git a/build tools/test.sh b/build tools/test.sh",
+      "old mode 100644",
+      "new mode 100755",
+      "--- a/build tools/test.sh\t",
+      "+++ b/build tools/test.sh\t",
+      "@@ -1 +1 @@",
+      "-echo old",
+      "+echo new",
+    ].join("\n");
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const window = screen.getByRole("dialog");
+    const dialog = within(window);
+    expect(
+      dialog.getByText("The file mode of build tools/test.sh changed from 100644 to 100755."),
+    ).toBeVisible();
+    expect(window).toHaveTextContent("echo new");
+    expect(window).not.toHaveTextContent("(was ");
+    expect(dialog.queryByTestId("github-diff-raw")).toBeNull();
+  });
+
+  it("keeps a diff as text when a mode change belongs to no file the window shows", async () => {
+    const user = userEvent.setup();
+    // The header names one file and the lines that follow belong to another.
+    const patch = [
+      "diff --git a/run.sh b/run.sh",
+      "old mode 100644",
+      "new mode 100755",
+      "--- a/other.txt",
+      "+++ b/other.txt",
+      "@@ -1 +1 @@",
+      "-a",
+      "+b",
+    ].join("\n");
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const surface = within(screen.getByRole("dialog")).getByRole("region", { name: "Diff text" });
+    expect(surface).toHaveTextContent("old mode 100644");
+    expect(surface).toHaveTextContent("new mode 100755");
+  });
+
   it("shows a raw diff in one scroll surface that takes the keyboard focus", async () => {
     const user = userEvent.setup();
     renderTranscript(

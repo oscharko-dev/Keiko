@@ -61,6 +61,8 @@ export interface GitHubCatalogContext extends ToolConsumerContext {
         readonly numbers?: readonly number[];
         /** The repositories the message itself names, as lowercase slugs. */
         readonly repositories?: readonly string[];
+        /** The repositories the message pairs with each further number, by that number. */
+        readonly paired?: Readonly<Record<string, readonly string[]>>;
       }
     | undefined;
   /**
@@ -228,8 +230,33 @@ function linkedArguments(args: CatalogJsonObject, reference: LinkedPull): Catalo
   const asked = supplied === undefined || repositoryAsked(supplied, reference);
   if (typeof args.number !== "number")
     return asked && supplied !== undefined ? args : { ...args, repository: reference.repository };
-  const named = reference.numbers ?? [];
-  return named.includes(args.number) && asked ? args : null;
+  return namedNumberArguments(args, args.number, reference, asked);
+}
+
+// Another pull number is read only when the message names it. A repository the message wrote
+// beside that number is its target: one such repository is bound, a read that names a different
+// one is refused, and so is a number the message pairs with two repositories when the read does
+// not say which. A number written alone reads the Pod's default or a repository the message names.
+function namedNumberArguments(
+  args: CatalogJsonObject,
+  number: number,
+  reference: LinkedPull,
+  asked: boolean,
+): CatalogJsonObject | null {
+  if (reference.numbers?.includes(number) !== true) return null;
+  const paired = reference.paired?.[String(number)] ?? [];
+  if (paired.length > 0) return pairedArguments(args, paired);
+  return asked ? args : null;
+}
+
+function pairedArguments(
+  args: CatalogJsonObject,
+  paired: readonly string[],
+): CatalogJsonObject | null {
+  const supplied = suppliedRepository(args);
+  if (supplied !== undefined) return paired.includes(supplied) ? args : null;
+  const [only] = paired;
+  return paired.length === 1 && only !== undefined ? { ...args, repository: only } : null;
 }
 
 function explicitArguments(

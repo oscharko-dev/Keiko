@@ -114,22 +114,12 @@ function pairs(prose: string, repository: string, number: number): boolean {
   const name = escaped(repository);
   const digits = String(number);
   const before = String.raw`(?<![a-z0-9._/-])${name}(?:['’]s)?[\s:,-]{0,3}${NUMBER_WORD}${digits}\b`;
-  const after = String.raw`${NUMBER_WORD}${digits}\s+(?:in|of|from|on|im|aus|von)\s+(?:the\s+|dem\s+)?${name}(?![a-z0-9._/-])`;
+  const after = String.raw`${NUMBER_WORD}${digits}\s+(?:in|of|from|on|im|aus|von)\s+(?:the\s+|dem\s+)?${name}(?![a-z0-9_/-]|\.[a-z0-9_-])`;
   return new RegExp(`${before}|${after}`, "iu").test(prose);
 }
 
-/**
- * The other repositories the message itself pairs with the linked number, as lowercase slugs. A
- * second target exists only where a repository and that number stand together; a caption, a link
- * label or an unrelated slash-separated phrase such as "CI/CD" names none.
- */
-function pairedRepositories(
-  content: string,
-  linked: { readonly repository: string; readonly number: number },
-  pod: ResolvedGitHubPod,
-): readonly string[] {
-  const prose = content.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ");
-  const linkedSlug = linked.repository.toLowerCase();
+/** How a message's prose may name a repository: its written text, and the slug it stands for. */
+function repositoryCandidates(prose: string, pod: ResolvedGitHubPod): ReadonlyMap<string, string> {
   const candidates = new Map<string, string>();
   for (const slug of prose.match(SLUG_TEXT) ?? []) {
     if (candidates.size >= NAMED_REPOSITORIES_MAX) break;
@@ -140,12 +130,28 @@ function pairedRepositories(
     candidates.set(slug, slug);
     candidates.set(name, slug);
   }
+  return candidates;
+}
+
+/**
+ * The repositories the message itself pairs with a pull number, as lowercase slugs. A target
+ * exists only where a repository and that number stand together; a caption, a link label or an
+ * unrelated slash-separated phrase such as "CI/CD" names none.
+ */
+function repositoriesPairedWith(
+  prose: string,
+  candidates: ReadonlyMap<string, string>,
+  number: number,
+): readonly string[] {
   const paired = new Set<string>();
   for (const [text, slug] of candidates) {
-    if (slug !== linkedSlug && pairs(prose, text, linked.number)) paired.add(slug);
+    if (pairs(prose, text, number)) paired.add(slug);
   }
   return [...paired];
 }
+
+/** A message names at most this many further pull numbers whose repositories are looked up. */
+const NAMED_NUMBERS_MAX = 16;
 
 // A named number and what a person lists after it: "PRs 8, 9 and 10". Every quantifier is bounded.
 const NUMBER_LIST = String.raw`\d{1,10}(?:\s{0,2}(?:,|and|und|&)\s{0,2}#?\d{1,10}){0,8}`;
@@ -211,10 +217,24 @@ export function explicitPull(
   if (found.size !== 1 || only === undefined) return undefined;
   // A read of the linked number is about the linked repository whatever repository the model fills
   // in, except for a repository the message itself pairs with that number.
+  const prose = content.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ");
+  const candidates = repositoryCandidates(prose, pod);
+  const linked = only.repository.toLowerCase();
+  const numbers = namedNumbers(content, only.number).slice(0, NAMED_NUMBERS_MAX);
+  // "PR #9 in owner/other": the repository a person wrote beside a further number is that
+  // number's target, not the Pod's default.
+  const paired: Record<string, readonly string[]> = {};
+  for (const number of numbers) {
+    const repositories = repositoriesPairedWith(prose, candidates, number);
+    if (repositories.length > 0) paired[String(number)] = repositories;
+  }
   return {
     ...only,
-    others: pairedRepositories(content, only, pod),
-    numbers: namedNumbers(content, only.number),
+    others: repositoriesPairedWith(prose, candidates, only.number).filter(
+      (slug) => slug !== linked,
+    ),
+    numbers,
+    paired,
     repositories: namedRepositories(content, pod),
   };
 }

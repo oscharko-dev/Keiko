@@ -29,17 +29,20 @@ function fitItems(
 ): Fitted {
   // The identities of every row are reserved first; long text takes what is left, in order.
   const lean = items.map(withoutLongText);
+  const leanBytes = lean.map((item) => catalogJsonBytes(item));
+  // What the rows after the current one need at least: each its lean form and the comma before
+  // it. The first row of the list has no comma before it.
+  let reserved = leanBytes.reduce((sum, size) => sum + size + 1, 0);
   let bytes = catalogJsonBytes({ ...base, items: [] });
-  const leanBytes = lean.map((item) => catalogJsonBytes(item) + 1);
-  let reserved = leanBytes.reduce((sum, size) => sum + size, 0);
   const fitted: CatalogJsonObject[] = [];
   let cut = false;
   for (const [index, item] of items.entries()) {
     const own = leanBytes[index] ?? 0;
-    reserved -= own;
-    const full = catalogJsonBytes(item) + 1;
-    const choice = bytes + full + reserved <= maxBytes ? item : (lean[index] ?? item);
-    const size = choice === item ? full : own;
+    reserved -= own + 1;
+    const comma = index === 0 ? 0 : 1;
+    const full = catalogJsonBytes(item);
+    const choice = bytes + comma + full + reserved <= maxBytes ? item : (lean[index] ?? item);
+    const size = comma + (choice === item ? full : own);
     if (bytes + size > maxBytes) return { items: fitted, cut: true, dropped: true };
     cut ||= choice !== item;
     bytes += size;

@@ -134,8 +134,11 @@ function parsedDiff(subject: GitHubDiffSubject): ParsedDiff {
   const hidden = files.some(
     (file) => file.hunks.length === 0 && !file.binary && !modes.has(file.path),
   );
-  // A mode change the window cannot place beside its file would be lost in the structured view.
-  return { files, truncated, raw: files.length === 0 || hidden || unattached > 0, modes };
+  // A mode change the window cannot place beside a file it shows would be lost in the
+  // structured view: one whose header names no plain path, or one whose path is no shown file.
+  const shown = new Set(files.map((file) => file.path));
+  const unplaced = unattached > 0 || [...modes.keys()].some((path) => !shown.has(path));
+  return { files, truncated, raw: files.length === 0 || hidden || unplaced, modes };
 }
 
 type DiffFile = ParsedDiff["files"][number];

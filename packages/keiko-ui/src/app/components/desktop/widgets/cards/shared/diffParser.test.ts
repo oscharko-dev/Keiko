@@ -192,6 +192,36 @@ describe("parseUnifiedDiff", () => {
     expect(file.oldPath).toBeUndefined();
   });
 
+  it("ends a file name at the tab Git appends to a name with a space", () => {
+    // `git diff` writes "--- a/build tools/test.sh<TAB>" for such a path.
+    const raw = [
+      "diff --git a/build tools/test.sh b/build tools/test.sh",
+      "--- a/build tools/test.sh\t",
+      "+++ b/build tools/test.sh\t",
+      "@@ -1 +1 @@",
+      "-echo old",
+      "+echo new",
+    ].join("\n");
+    const [file] = parseUnifiedDiff(raw).files;
+    expect(file?.path).toBe("build tools/test.sh");
+    // The unchanged path is not a rename.
+    expect(file?.oldPath).toBeUndefined();
+    expect(file?.status).toBe("modified");
+  });
+
+  it("leaves a classic diff's timestamp out of the path", () => {
+    const raw = [
+      "--- a/notes.txt\t2026-12-03 10:00:00.000000000 +0100",
+      "+++ b/notes.txt\t2026-12-03 10:05:00.000000000 +0100",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+    ].join("\n");
+    const [file] = parseUnifiedDiff(raw).files;
+    expect(file?.path).toBe("notes.txt");
+    expect(file?.oldPath).toBeUndefined();
+  });
+
   it("captures \\ No newline at end of file as a meta line with null line numbers", () => {
     const raw = [
       "diff --git a/noeol.ts b/noeol.ts",

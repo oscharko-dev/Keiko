@@ -56,6 +56,13 @@ function stripGitPrefix(p: string): string {
   return p;
 }
 
+// A `---` or `+++` line ends its file name with a tab when the name holds a space, and a classic
+// diff puts a timestamp after that tab. Neither belongs to the path.
+function headerPath(rest: string): string {
+  const tab = rest.indexOf("\t");
+  return tab === -1 ? rest : rest.slice(0, tab);
+}
+
 /** Parse @@ -oldStart[,oldCount] +newStart[,newCount] @@ … */
 function parseHunkHeader(
   line: string,
@@ -268,7 +275,7 @@ function recordHunkLine(state: ParserState, hunk: MutableHunk, dl: DiffLine): vo
 // --- a/path line (may start a file when no diff --git header)
 function handleFileHeaderMinusLine(line: string, state: ParserState): boolean {
   if (!line.startsWith("--- ")) return false;
-  const rest = line.slice(4);
+  const rest = headerPath(line.slice(4));
   const addsFile = rest === "/dev/null";
   // No open file, or a file whose hunks are COMPLETE: this header opens the next file — and that
   // holds for `--- /dev/null` exactly as it does for `--- a/<path>`. Two added files in a
@@ -299,7 +306,7 @@ function handleFileHeaderMinusLine(line: string, state: ParserState): boolean {
 // +++ b/path line
 function handleFileHeaderPlusLine(line: string, state: ParserState): boolean {
   if (!line.startsWith("+++ ")) return false;
-  const rest = line.slice(4);
+  const rest = headerPath(line.slice(4));
   if (rest !== "/dev/null" && state.current !== null) {
     state.current.path = stripGitPrefix(rest);
   } else if (rest !== "/dev/null") {

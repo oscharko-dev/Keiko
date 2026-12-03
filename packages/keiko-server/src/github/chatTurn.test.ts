@@ -1023,6 +1023,24 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     });
   });
 
+  it("reads a further pull number in the repository the message names beside it", async () => {
+    const f = await fixture({
+      // The model gives the number the person named and no repository.
+      actions: [{ name: "github_pull_request", arguments: { number: 9 } }],
+    });
+    await f.expandScope();
+    f.github.mockClear();
+    const response = await send(
+      f,
+      "Compare https://github.com/fixture-organization/primary/pull/7 with PR #9 in fixture-organization/secondary.",
+    );
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    // Not the Pod's default repository: the one written beside the number.
+    expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
+      "/repositories/102/pulls/9",
+    ]);
+  });
+
   it("resolves a pasted link without replacing distinct pull requests or repository reads", async () => {
     const f = await fixture({
       actions: [

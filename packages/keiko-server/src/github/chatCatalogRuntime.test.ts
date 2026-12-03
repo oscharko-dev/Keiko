@@ -126,6 +126,7 @@ describe("GitHub Chat catalog composition", () => {
             others?: readonly string[];
             numbers?: readonly number[];
             repositories?: readonly string[];
+            paired?: Readonly<Record<string, readonly string[]>>;
           }
         | undefined,
       args: Record<string, string | number>,
@@ -259,6 +260,32 @@ describe("GitHub Chat catalog composition", () => {
         { repository: "synthetic/sample", number: 12 },
       );
       expect(named.calls).toBe(1);
+    });
+
+    it("reads a further number in the repository the message wrote beside it", async () => {
+      const reference = {
+        repository: "synthetic/other",
+        number: 7,
+        others: [],
+        numbers: [12],
+        repositories: ["synthetic/sample"],
+        paired: { "12": ["synthetic/sample"] },
+      };
+      // The model names no repository: the one paired with the number is bound.
+      const bound = await readWith(reference, { number: 12 });
+      expect(bound.calls).toBe(1);
+      expect(bound.data).toMatchObject({ repository: "synthetic/sample" });
+      // A read that names another repository than the paired one is a conflicting target.
+      const conflicting = await readWith(reference, { repository: "synthetic/third", number: 12 });
+      expect(conflicting.calls).toBe(0);
+      expect(conflicting.data).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
+      // Paired with two repositories, the number has no single target unless the read names one.
+      const two = { ...reference, paired: { "12": ["synthetic/sample", "synthetic/third"] } };
+      const ambiguous = await readWith(two, { number: 12 });
+      expect(ambiguous.calls).toBe(0);
+      expect(ambiguous.data).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
+      const chosen = await readWith(two, { repository: "synthetic/sample", number: 12 });
+      expect(chosen.calls).toBe(1);
     });
 
     it("reads a second pull number the message itself named", async () => {
