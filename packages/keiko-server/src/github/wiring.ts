@@ -134,17 +134,30 @@ function createConnectionRequest(
   };
 }
 
+// A retirement intent is written before the metadata it protects, so a journal that cannot be
+// written fails the request as connection storage, like the metadata write it precedes.
+function retirementJournal(
+  configPath: string,
+): ReturnType<typeof createConnectorCredentialRetirementJournal> {
+  const journal = createConnectorCredentialRetirementJournal(
+    configPath,
+    "github-connection-retirements.json",
+    isGitHubSecretRef,
+  );
+  return {
+    list: journal.list,
+    remove: journal.remove,
+    add: (reference) => withGitHubConnectionStorage("write", () => journal.add(reference)),
+  };
+}
+
 export function createGitHubConnectionRuntime(
   options: GitHubRuntimeOptions,
 ): GitHubConnectionRuntime {
   const { custody, execution } = createGitHubConnectionCustody({
     metadata: createGitHubConnectionMetadataStore(options.configPath),
     vault: lazyVault(options),
-    retirementJournal: createConnectorCredentialRetirementJournal(
-      options.configPath,
-      "github-connection-retirements.json",
-      isGitHubSecretRef,
-    ),
+    retirementJournal: retirementJournal(options.configPath),
     verify: (baseUrl, resolveToken, expectedAddressClass, signal, correlationId) =>
       verifyGatewayGitHubConnection({
         ...gatewayOptions(options, resolveToken, signal, correlationId),

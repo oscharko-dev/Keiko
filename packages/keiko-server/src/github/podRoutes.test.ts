@@ -328,7 +328,9 @@ describe("GitHub Pod human routes", () => {
     };
     try {
       expect((await invoke(f, deletion)).status).toBe(500);
-      expect(f.pods.get(f.ownerDigest, pod.id)?.revision).toBe(pod.revision);
+      // The intent to remove is durable: the Pod is no longer offered, and the same request
+      // finishes the removal. The Chat stays bound until its detach has actually happened.
+      expect(f.pods.get(f.ownerDigest, pod.id)).toBeUndefined();
       expect(f.store.findChatById(chat.id)?.githubPodBinding?.podId).toBe(pod.id);
       expect((await invoke(f, deletion)).status).toBe(200);
       expect(f.pods.get(f.ownerDigest, pod.id)).toBeUndefined();
@@ -348,6 +350,108 @@ describe("GitHub Pod human routes", () => {
     } finally {
       invalidate.mockRestore();
     }
+  });
+
+  /** Fails the Pod metadata write that completes a removal, as an EIO at the rename would. */
+  function failFinishingPodWrite(): { readonly restore: () => void } {
+    const write = privateJson.savePrivateJson;
+    const spy = vi.spyOn(privateJson, "savePrivateJson").mockImplementation((path, value) => {
+      const finishing = path.endsWith("github-pods.metadata.json") && !("removing" in value);
+      if (finishing) throw Object.assign(new Error("Synthetic Pod metadata EIO"), { code: "EIO" });
+      write(path, value);
+    });
+    return {
+      restore: (): void => {
+        spy.mockRestore();
+      },
+    };
+  }
+
+  async function interruptedRemoval(): Promise<{
+    readonly f: Fixture;
+    readonly pod: GitHubPodView;
+    readonly chatId: string;
+    readonly deletion: Endpoint;
+  }> {
+    const f = fixture();
+    const pod = await createPod(f, await connection(f));
+    const chat = f.store.createChat(f.stateDir, "Synthetic bound Chat", "synthetic-model");
+    f.store.updateChat(chat.id, { githubPodId: pod.id }, { verifiedGitHubPodId: pod.id });
+    const deletion = {
+      method: "DELETE",
+      suffix: "/pods/:id",
+      id: pod.id,
+      body: { expectedRevision: pod.revision },
+    };
+    const failure = failFinishingPodWrite();
+    try {
+      expect((await invoke(f, deletion)).status).toBe(503);
+    } finally {
+      failure.restore();
+    }
+    return { f, pod, chatId: chat.id, deletion };
+  }
+
+  function removalActivities(f: Fixture): readonly Record<string, unknown>[] {
+    f.sink.flush?.();
+    return persistedActivityLogLines(readPersistedActivityLog(f.stateDir), "github.pod.activity")
+      .filter((line) => line.includes('"action":"unbind"') || line.includes('"action":"delete"'))
+      .map((line) => expectActivityLogProof("github.pod.activity.body-free", line));
+  }
+
+  it("never leaves a Pod without its Chats when the Pod metadata write fails after the detach", async () => {
+    const { f, pod, chatId, deletion } = await interruptedRemoval();
+    expect(f.store.findChatById(chatId)?.githubPodBinding).toBeUndefined();
+    expect(f.pods.get(f.ownerDigest, pod.id)).toBeUndefined();
+    expect(f.pods.list(f.ownerDigest)).toEqual([]);
+    expect(f.pods.resolve(f.ownerDigest, pod.id, pod.generation)).toBeUndefined();
+    expect(f.restart().list(f.ownerDigest)).toEqual([]);
+
+    expect((await invoke(f, deletion)).status).toBe(200);
+    expect(f.pods.finishRemovals(f.ownerDigest, () => undefined)).toBe(0);
+    expect(removalActivities(f)).toEqual([
+      expect.objectContaining({ action: "unbind", outcome: "completed" }),
+      expect.objectContaining({
+        action: "delete",
+        outcome: "refused",
+        reason: "storage-unavailable",
+      }),
+      expect.objectContaining({ action: "delete", outcome: "completed" }),
+    ]);
+  });
+
+  it("finishes an interrupted removal on the next listing after a restart", async () => {
+    const { f, pod, chatId } = await interruptedRemoval();
+    const restarted = { ...f, pods: f.restart() };
+    const listed = await invoke(restarted, { method: "GET", suffix: "/pods" });
+    expect(listed).toMatchObject({ status: 200, body: { pods: [] } });
+    expect(restarted.pods.finishRemovals(f.ownerDigest, () => undefined)).toBe(0);
+    expect(f.store.findChatById(chatId)?.githubPodBinding).toBeUndefined();
+    expect(restarted.pods.get(f.ownerDigest, pod.id)).toBeUndefined();
+    expect(removalActivities(f).at(-1)).toMatchObject({ action: "delete", outcome: "completed" });
+    const stored = JSON.parse(
+      readFileSync(join(f.stateDir, "credentials", "github-pods.metadata.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(stored).toEqual({ version: 1, pods: [] });
+  });
+
+  it("refuses to finish a started removal for a different revision", async () => {
+    const { f, deletion, pod } = await interruptedRemoval();
+    const stale = { ...deletion, body: { expectedRevision: pod.revision + 1 } };
+    expect((await invoke(f, stale)).status).toBe(409);
+    expect((await invoke(f, deletion)).status).toBe(200);
+  });
+
+  it("refuses Pod metadata whose removal list names an unknown Pod", async () => {
+    const f = fixture();
+    await createPod(f, await connection(f));
+    const path = join(f.stateDir, "credentials", "github-pods.metadata.json");
+    const stored = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    writeFileSync(
+      path,
+      JSON.stringify({ ...stored, removing: ["ce709380-30d3-4f4a-9c44-507157a34269"] }),
+    );
+    expect((await invoke(f, { method: "GET", suffix: "/pods" })).status).toBe(503);
   });
 
   it("validates the default repository and template scope before fetching any candidate", async () => {

@@ -76,8 +76,10 @@ export interface GitHubPodRuntime {
     podId: string,
     revision: number,
     context: OperationContext,
-    beforeRemove: () => void,
+    detach: () => void,
   ) => void;
+  /** Finishes removals an earlier request started; returns how many it completed. */
+  readonly finishRemovals: (ownerDigest: string, detach: (podId: string) => void) => number;
   readonly activityLog: GitHubConnectionRuntime["activityLog"];
 }
 
@@ -336,17 +338,33 @@ class PodRuntime implements GitHubPodRuntime {
     );
   }
 
-  remove(
-    podId: string,
-    revision: number,
-    context: OperationContext,
-    beforeRemove: () => void,
-  ): void {
+  // The intent to remove is durable before the Chats are detached. A Pod whose removal was started
+  // is no longer offered or resolved, and a removal that stopped half-way is finished by a retry
+  // with the same revision or by `finishRemovals`, so a Pod never survives without its bindings.
+  remove(podId: string, revision: number, context: OperationContext, detach: () => void): void {
     this.#options.connections.withPodWriteLease(() => {
-      this.#original(podId, revision, context);
-      const retained = this.#store.read().filter(({ id }) => id !== podId);
-      beforeRemove();
-      this.#store.write(retained);
+      assertCurrent(context);
+      const started = this.#store
+        .removals()
+        .find((pod) => pod.id === podId && pod.ownerDigest === context.ownerDigest);
+      if (started === undefined) {
+        this.#original(podId, revision, context);
+        this.#store.startRemoval(podId);
+      } else if (started.revision !== revision) throw new GitHubPodError("changed");
+      detach();
+      this.#store.finishRemoval(podId);
+    });
+  }
+
+  finishRemovals(ownerDigest: string, detach: (podId: string) => void): number {
+    if (!isGitHubPodOwner(ownerDigest)) return 0;
+    return this.#options.connections.withPodWriteLease(() => {
+      const started = this.#store.removals().filter((pod) => pod.ownerDigest === ownerDigest);
+      for (const { id } of started) {
+        detach(id);
+        this.#store.finishRemoval(id);
+      }
+      return started.length;
     });
   }
 }

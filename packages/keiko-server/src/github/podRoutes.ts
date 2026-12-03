@@ -189,8 +189,31 @@ async function withPodRequest(
   }
 }
 
+// A removal that stopped after its intent became durable is finished by the next listing, so a
+// person who does not retry the failed request still ends with the Pod gone and its Chats detached.
+function finishStartedRemovals(
+  ctx: RouteContext,
+  deps: Deps,
+  pods: GitHubPodRuntime,
+  authority: OperationContext,
+): void {
+  const { correlationId, ownerDigest, signal } = authority;
+  try {
+    const finished = pods.finishRemovals(ownerDigest, (podId) => {
+      detachDeletedPod(deps, pods, podId, correlationId);
+    });
+    for (let index = 0; index < finished; index += 1)
+      recordGitHubPodActivity(pods.activityLog, correlationId, "delete", "completed");
+  } catch (error) {
+    // An unreadable store fails the listing itself, which reports it once.
+    if (error instanceof GitHubPodStorageError && error.phase === "read") throw error;
+    reportRouteError(ctx, pods, "delete", error, deps.diagnostics, signal);
+  }
+}
+
 function listPods(ctx: RouteContext, deps: Deps): Promise<RouteResult> {
   return withPodRequest(ctx, deps, "list", (pods, authority) => {
+    finishStartedRemovals(ctx, deps, pods, authority);
     const listed = pods.list(authority.ownerDigest);
     recordGitHubPodActivity(
       pods.activityLog,

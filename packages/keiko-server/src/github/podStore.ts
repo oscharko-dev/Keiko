@@ -75,14 +75,45 @@ function validatePods(value: unknown): readonly GitHubStoredPod[] {
   return value;
 }
 
-function decodePods(path: string): readonly GitHubStoredPod[] {
+/** Every stored row, and the ids of those whose removal was started but has not finished. */
+interface StoredPods {
+  readonly pods: readonly GitHubStoredPod[];
+  readonly removing: readonly string[];
+}
+
+/** One parse of the file: the Pods a person has, and those whose removal must still be finished. */
+interface LoadedPods {
+  readonly active: readonly GitHubStoredPod[];
+  readonly removals: readonly GitHubStoredPod[];
+}
+
+function validateRemoving(value: unknown, pods: readonly GitHubStoredPod[]): readonly string[] {
+  if (value === undefined) return [];
+  const ids = new Set(pods.map(({ id }) => id));
+  if (
+    !Array.isArray(value) ||
+    !value.every((id): id is string => typeof id === "string" && ids.has(id)) ||
+    new Set(value).size !== value.length
+  )
+    throw new TypeError("GitHub Pod removal metadata is invalid.");
+  return value;
+}
+
+function decodePods(path: string): LoadedPods {
   const content = readFileSync(path);
   if (content.byteLength > MAX_POD_STORE_BYTES)
     throw new TypeError("GitHub Pod metadata file is invalid.");
   const value = podRecord(JSON.parse(content.toString("utf8")) as unknown);
-  if (value?.version !== 1 || Object.keys(value).length !== 2)
+  const fields = value === undefined ? 0 : Object.keys(value).length;
+  if (value?.version !== 1 || fields !== (value.removing === undefined ? 2 : 3))
     throw new TypeError("GitHub Pod metadata has an unsupported version.");
-  return validatePods(value.pods);
+  const pods = validatePods(value.pods);
+  const removing = validateRemoving(value.removing, pods);
+  if (removing.length === 0) return { active: pods, removals: [] };
+  return {
+    active: pods.filter(({ id }) => !removing.includes(id)),
+    removals: pods.filter(({ id }) => removing.includes(id)),
+  };
 }
 
 export class GitHubPodStorageError extends Error {
@@ -108,38 +139,87 @@ function validateFile(path: string): BigIntStats | undefined {
 }
 
 export interface GitHubPodStore {
+  /** The Pods a person has. A Pod whose removal was started is no longer one of them. */
   readonly read: () => readonly GitHubStoredPod[];
   readonly write: (pods: readonly GitHubStoredPod[]) => void;
+  /** The Pods whose removal was started and must still be finished. */
+  readonly removals: () => readonly GitHubStoredPod[];
+  /** Makes the intent to remove a Pod durable before anything outside this file changes. */
+  readonly startRemoval: (podId: string) => void;
+  readonly finishRemoval: (podId: string) => void;
 }
 
-export function createGitHubPodStore(configPath: string): GitHubPodStore {
-  const path = resolve(connectorCredentialDirectory(configPath), "github-pods.metadata.json");
-  let cached: { readonly revision: string; readonly pods: readonly GitHubStoredPod[] } | undefined;
+const EMPTY: LoadedPods = { active: [], removals: [] };
+
+function createPodFile(path: string): {
+  readonly load: () => LoadedPods;
+  readonly save: (stored: LoadedPods) => void;
+} {
+  let cached: ({ readonly revision: string } & LoadedPods) | undefined;
   return {
-    read: (): readonly GitHubStoredPod[] => {
+    load: (): LoadedPods => {
       try {
         const stat = validateFile(path);
         if (stat === undefined) {
           cached = undefined;
-          return [];
+          return EMPTY;
         }
         const revision = fileRevision(stat);
-        if (cached?.revision === revision) return cached.pods;
-        const pods = decodePods(path);
-        cached = { revision, pods };
-        return pods;
+        if (cached?.revision === revision) return cached;
+        cached = { revision, ...decodePods(path) };
+        return cached;
       } catch (error) {
         cached = undefined;
         throw new GitHubPodStorageError("read", error);
       }
     },
-    write: (pods): void => {
+    save: ({ active, removals }): void => {
       cached = undefined;
       try {
-        savePrivateJson(path, { version: 1, pods: validatePods(pods) });
+        const stored: StoredPods = {
+          pods: validatePods([...active, ...removals]),
+          removing: removals.map(({ id }) => id),
+        };
+        savePrivateJson(path, {
+          version: 1,
+          pods: stored.pods,
+          ...(stored.removing.length === 0 ? {} : { removing: stored.removing }),
+        });
       } catch (error) {
         throw new GitHubPodStorageError("write", error);
       }
+    },
+  };
+}
+
+export function createGitHubPodStore(configPath: string): GitHubPodStore {
+  const path = resolve(connectorCredentialDirectory(configPath), "github-pods.metadata.json");
+  const file = createPodFile(path);
+  // A write replaces the Pods a person has. Started removals are carried over; a file that cannot
+  // be read has none to carry, and the write replaces it as before.
+  const startedRemovals = (): readonly GitHubStoredPod[] => {
+    try {
+      return file.load().removals;
+    } catch (error) {
+      if (error instanceof GitHubPodStorageError && error.phase === "read") return [];
+      throw error;
+    }
+  };
+  return {
+    read: (): readonly GitHubStoredPod[] => file.load().active,
+    removals: (): readonly GitHubStoredPod[] => file.load().removals,
+    write: (active): void => {
+      file.save({ active, removals: startedRemovals() });
+    },
+    startRemoval: (podId): void => {
+      const { active, removals } = file.load();
+      const pod = active.find(({ id }) => id === podId);
+      if (pod === undefined) return;
+      file.save({ active: active.filter(({ id }) => id !== podId), removals: [...removals, pod] });
+    },
+    finishRemoval: (podId): void => {
+      const { active, removals } = file.load();
+      file.save({ active, removals: removals.filter(({ id }) => id !== podId) });
     },
   };
 }
