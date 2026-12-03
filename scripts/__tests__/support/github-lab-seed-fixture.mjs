@@ -47,6 +47,7 @@ function createData() {
     checks: new Map(),
     authorDispatches: [],
     authorRuns: [],
+    lateAuthorRuns: new Map(),
     // Tests replace these to script a foreign pull-request owner or a malformed bot account.
     actionsBot: ACTIONS_BOT,
     workflowIdentity: ACTIONS_BOT,
@@ -163,6 +164,7 @@ function pullList(data, request) {
   if (head === null) return ok([...data.pulls.values()]);
   const [owner, branch] = head.split(":");
   if (owner !== SYNTHETIC_LAB.full_name.split("/")[0]) throw new Error("Unscripted pull selector");
+  finishLateAuthorRun(data, branch);
   return ok([...data.pulls.values()].filter((pull) => pull.head.ref === branch));
 }
 
@@ -257,12 +259,41 @@ const ACCEPTED = () => new globalThis.Response(null, { status: 204 });
 const STALLED_RUNS = { "author-run": "in_progress", "author-run-failed": "completed" };
 
 function recordAuthorRun(data, head, status, conclusion) {
-  data.authorRuns.push({
+  const run = {
+    id: data.authorRuns.length + 1,
     display_title: `keiko-lab-author ${head}`,
     status,
     conclusion,
     created_at: new Date().toISOString(),
-  });
+  };
+  data.authorRuns.push(run);
+  return run;
+}
+
+/** A run that is still in progress when first observed and opens its pull request afterwards. */
+function finishLateAuthorRun(data, head) {
+  const late = data.lateAuthorRuns.get(head);
+  if (late === undefined) return;
+  if (late.polls > 0) {
+    late.polls -= 1;
+    return;
+  }
+  data.lateAuthorRuns.delete(head);
+  Object.assign(late.run, { status: "completed", conclusion: "success" });
+  createPull(data, { actor: data.workflowIdentity, body: late.pull });
+}
+
+/** Scripts a run that opens no pull request at dispatch: late, still running, or failed. */
+function unfinishedAuthorRun(data, pull) {
+  if (data.interruption === "author-run-late") {
+    const run = recordAuthorRun(data, pull.head, "in_progress", null);
+    data.lateAuthorRuns.set(pull.head, { run, pull, polls: 1 });
+    return true;
+  }
+  const stalled = STALLED_RUNS[data.interruption];
+  if (stalled === undefined) return false;
+  recordAuthorRun(data, pull.head, stalled, stalled === "completed" ? "failure" : null);
+  return true;
 }
 
 /** The author workflow runs with the repository's own identity and opens one pull request. */
@@ -274,18 +305,11 @@ function authorFixture(data, body) {
     throw new Error("Unscripted author workflow input");
   if (draft !== "true" && draft !== "false") throw new Error("Unscripted author workflow draft");
   data.authorDispatches.push(body.inputs);
-  const stalled = STALLED_RUNS[data.interruption];
-  if (stalled !== undefined) {
-    recordAuthorRun(data, head, stalled, stalled === "completed" ? "failure" : null);
-    return ACCEPTED();
-  }
+  const pull = { head, base, title, body: text, draft: draft === "true" };
+  if (unfinishedAuthorRun(data, pull)) return ACCEPTED();
   recordAuthorRun(data, head, "completed", "success");
-  if (![...data.pulls.values()].some((pull) => pull.head.ref === head)) {
-    createPull(data, {
-      actor: data.workflowIdentity,
-      body: { head, base, title, body: text, draft: draft === "true" },
-    });
-  }
+  if (![...data.pulls.values()].some((entry) => entry.head.ref === head))
+    createPull(data, { actor: data.workflowIdentity, body: pull });
   return ACCEPTED();
 }
 

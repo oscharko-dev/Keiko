@@ -66,8 +66,8 @@ async function authoredPull(api, repo, head, author) {
   );
 }
 
-/** A run that ended without success will never open the pull request: stop instead of waiting. */
-async function authorRunFailed(api, repo, head, since) {
+/** The lab workflow's runs for one fixture branch, as far back as this attempt can have started. */
+async function authorRuns(api, repo, head, since) {
   const created = encodeURIComponent(`>=${new Date(since - CLOCK_SKEW_MS).toISOString()}`);
   const route = `/repos/${repo.full_name}/actions/workflows/${AUTHOR_WORKFLOW_NAME}/runs`;
   const listed = expectGitHub(
@@ -76,11 +76,20 @@ async function authorRunFailed(api, repo, head, since) {
     "fixture-author-run-read-refused",
   );
   requireLab(Array.isArray(listed?.workflow_runs), "fixture-author-run-read-refused");
-  return listed.workflow_runs.some(
-    (run) =>
-      run.display_title === `${AUTHOR_RUN_PREFIX}${head}` &&
-      run.status === "completed" &&
-      run.conclusion !== "success",
+  return listed.workflow_runs.filter(
+    (run) => run.display_title === `${AUTHOR_RUN_PREFIX}${head}` && Number.isSafeInteger(run.id),
+  );
+}
+
+/**
+ * A run that ended without success will never open the pull request: stop instead of waiting.
+ * Only a run that did not exist before this dispatch counts. A retry reuses the branch and the
+ * title, so an earlier attempt's failure is still listed while the new run is in progress.
+ */
+async function authorRunFailed(api, repo, head, since, earlier) {
+  const runs = await authorRuns(api, repo, head, since);
+  return runs.some(
+    (run) => !earlier.has(run.id) && run.status === "completed" && run.conclusion !== "success",
   );
 }
 
@@ -93,12 +102,13 @@ function actionsPullAuthor(api, author, { attempts = 60, intervalMs = 5000 } = {
   const pause = () => delay(intervalMs);
   return async (repo, data) => {
     const since = Date.now();
+    const earlier = new Set((await authorRuns(api, repo, data.head, since)).map(({ id }) => id));
     await dispatchAuthor(api, repo, data, pause);
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const pull = await authoredPull(api, repo, data.head, author);
       if (pull !== undefined) return pull;
       requireLab(
-        !(await authorRunFailed(api, repo, data.head, since)),
+        !(await authorRunFailed(api, repo, data.head, since, earlier)),
         "fixture-author-workflow-failed",
       );
       if (attempt < attempts - 1) await pause();

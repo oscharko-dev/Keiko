@@ -26,11 +26,17 @@ function validFixture(record) {
   );
 }
 
+/** The GitHub account that opened a generation's pull requests; absent in older registries. */
+function validAccountId(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
 function validGeneration(generation) {
   if (generation === undefined) return true;
   return (
     GENERATION.test(generation?.id) &&
     COMMIT_SHA.test(generation.baseSha) &&
+    (generation.authorId === undefined || validAccountId(generation.authorId)) &&
     knownFixtureKeys(generation.pulls) &&
     Object.values(generation.pulls).every(validFixture)
   );

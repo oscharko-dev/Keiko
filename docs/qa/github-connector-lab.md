@@ -49,9 +49,13 @@ first. Switch it on for the lab repository only. The reviewer's classic token ne
 `workflow`. An account that is only a collaborator on the lab repositories keeps that token away
 from every other repository.
 
-A fixture generation belongs to the identity that opened it. When the author identity changes,
-close the pending generation's pull requests and remove `pending` from the private registry before
-the next reset. The seeder otherwise stops with `fixture-pull-identity-mismatch`.
+A fixture generation belongs to the identity that opened it, and the private registry records
+that account with the generation. A completed generation is retired with its own author, so a lab
+may move from two credentials to the Actions author between resets; a registry written before the
+author was recorded is accepted when all its pull requests have one author. A generation that was
+interrupted cannot change hands: when the author identity changes, close the pending generation's
+pull requests and remove `pending` from the private registry before the next reset. The seeder
+otherwise stops with `pending-generation-author-changed`, before it creates anything.
 
 ## Seed, preflight and read back
 

@@ -189,6 +189,30 @@ async function archiveFixture(api, repo, generation, fixture, author) {
   );
 }
 
+/**
+ * The identity that opened the previous generation. A registry written before the author was
+ * recorded names it through its own pull requests: all of them must have one author, and each is
+ * still bound to the generation by its branch and title when it is closed.
+ */
+export async function previousGenerationAuthor(api, repo, previous) {
+  if (previous === undefined) return undefined;
+  if (previous.authorId !== undefined) return { id: previous.authorId };
+  const authors = new Set();
+  for (const fixture of FIXTURES) {
+    const entry = previous.pulls[fixture.key];
+    requireLab(entry !== undefined, "previous-fixture-registry-incomplete");
+    const pull = expectGitHub(
+      await api(pullPath(repo, entry)),
+      200,
+      "previous-fixture-read-refused",
+    );
+    authors.add(pull?.user?.id);
+  }
+  const [id] = authors;
+  requireLab(authors.size === 1 && Number.isSafeInteger(id), "previous-fixture-identity-mismatch");
+  return { id };
+}
+
 export async function archivePreviousGeneration(authorApi, repo, previous, author) {
   if (previous === undefined) return;
   for (const fixture of FIXTURES) await archiveFixture(authorApi, repo, previous, fixture, author);

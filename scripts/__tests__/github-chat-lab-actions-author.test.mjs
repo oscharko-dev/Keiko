@@ -6,6 +6,7 @@ import { URL, fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ACTIONS_BOT,
+  AUTHOR_TOKEN,
   REVIEWER_TOKEN,
   SYNTHETIC_LAB,
   scriptedGitHubSeed,
@@ -52,6 +53,79 @@ function fixture() {
     registry: () => readFixtureRegistry(directory, SYNTHETIC_LAB.id),
   };
 }
+
+/** A lab that completed one reset with two human credentials and then moves to the Actions author. */
+async function switchedLab(prepare = () => undefined) {
+  const directory = privateSession({ author: undefined });
+  const gitHub = scriptedGitHubSeed();
+  const options = { fetchImpl: gitHub.fetchImpl, authorPoll: NO_WAIT };
+  writeFileSync(join(directory, "author.token"), AUTHOR_TOKEN, { mode: 0o600 });
+  writeFileSync(join(directory, "reviewer.token"), REVIEWER_TOKEN, { mode: 0o600 });
+  await seedGitHubLab(directory, "reset", options);
+  const first = readFixtureRegistry(directory, SYNTHETIC_LAB.id).active;
+  prepare({ directory, gitHub, first });
+  rmSync(join(directory, "author.token"));
+  const session = JSON.parse(readFileSync(join(directory, "session.json"), "utf8"));
+  writeFileSync(
+    join(directory, "session.json"),
+    JSON.stringify({ ...session, author: "github-actions" }),
+    { mode: 0o600 },
+  );
+  return {
+    gitHub,
+    first,
+    reset: () => seedGitHubLab(directory, "reset", options),
+    registry: () => readFixtureRegistry(directory, SYNTHETIC_LAB.id, { allowMissing: true }),
+  };
+}
+
+function withoutRecordedAuthor({ directory, first }) {
+  const { authorId: _authorId, ...legacy } = first;
+  writeFileSync(
+    join(directory, "fixture-registry.json"),
+    JSON.stringify({ version: 1, repositoryId: SYNTHETIC_LAB.id, active: legacy }),
+    { mode: 0o600 },
+  );
+}
+
+describe("moving a completed lab from two credentials to the Actions author", () => {
+  it.each([
+    ["the recorded author", () => undefined],
+    ["an older registry that names no author", withoutRecordedAuthor],
+  ])("retires the previous generation with %s", async (_name, prepare) => {
+    const lab = await switchedLab(prepare);
+    await expect(lab.reset()).resolves.toMatchObject({ fixtureCount: 11, complete: true });
+    const { active, pending } = lab.registry();
+    expect(pending).toBeUndefined();
+    expect(active.id).not.toBe(lab.first.id);
+    expect(active.authorId).toBe(lab.gitHub.data.workflowIdentity.id);
+    for (const { number } of Object.values(lab.first.pulls))
+      expect(lab.gitHub.data.pulls.get(number)?.state).toBe("closed");
+  });
+
+  it("refuses before creating anything when the older generation has more than one author", async () => {
+    const lab = await switchedLab((state) => {
+      withoutRecordedAuthor(state);
+      const foreign = state.gitHub.data.pulls.get(state.first.pulls.small.number);
+      foreign.user = { id: 999, login: "someone-else" };
+    });
+    await expect(lab.reset()).rejects.toThrow("previous-fixture-identity-mismatch");
+    expect(lab.gitHub.data.authorDispatches).toHaveLength(0);
+    expect(lab.registry().pending).toBeUndefined();
+  });
+
+  it("refuses to resume a pending generation that another identity started", async () => {
+    const lab = await switchedLab(({ directory, first }) => {
+      writeFileSync(
+        join(directory, "fixture-registry.json"),
+        JSON.stringify({ version: 1, repositoryId: SYNTHETIC_LAB.id, pending: first }),
+        { mode: 0o600 },
+      );
+    });
+    await expect(lab.reset()).rejects.toThrow("pending-generation-author-changed");
+    expect(lab.gitHub.data.authorDispatches).toHaveLength(0);
+  });
+});
 
 describe("lab session with the GitHub Actions author", () => {
   it("operates with the reviewer credential alone", () => {
@@ -171,6 +245,21 @@ describe("reset with the GitHub Actions identity as fixture author", () => {
     await expect(f.reset()).rejects.toThrow("fixture-author-workflow-failed");
     expect(f.gitHub.data.authorDispatches).toHaveLength(1);
     expect(f.gitHub.data.pulls.size).toBe(0);
+  });
+
+  it("follows the run of a retry while an earlier attempt's failed run is still listed", async () => {
+    const f = fixture();
+    f.gitHub.interrupt("author-run-failed");
+    await expect(f.reset()).rejects.toThrow("fixture-author-workflow-failed");
+    f.gitHub.interrupt("author-run-late");
+    await expect(f.reset()).resolves.toMatchObject({ fixtureCount: 11, complete: true });
+    const runs = f.gitHub.data.authorRuns;
+    expect(runs[0]).toMatchObject({ status: "completed", conclusion: "failure" });
+    expect(runs[1]).toMatchObject({
+      display_title: runs[0].display_title,
+      status: "completed",
+      conclusion: "success",
+    });
   });
 
   it("stops with a closed reason when the running workflow opens no pull request in time", async () => {

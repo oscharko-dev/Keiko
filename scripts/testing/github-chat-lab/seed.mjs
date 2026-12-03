@@ -20,20 +20,28 @@ import {
 import {
   archivePreviousGeneration,
   completeReviewFixtures,
+  previousGenerationAuthor,
   seedAuthorReview,
 } from "./seed-reviewer.mjs";
 import { verifyFixtureSet } from "./readback.mjs";
 
 const OPERATION = "github-lab-seed";
 
-async function pendingGeneration(api, session, repository) {
-  const ledger = readFixtureRegistry(session.directory, repository.id, { allowMissing: true });
+// A generation belongs to the identity that opened it. Resuming it under another one would mix two
+// authors in one fixture set, so the pending generation is finished or removed first.
+async function pendingGeneration(api, session, repository, ledger, author) {
   if (ledger.pending === undefined) {
     const baseSha = await prepareDefaultBranch(api, repository);
-    ledger.pending = { id: randomBytes(12).toString("hex"), baseSha, pulls: {} };
+    ledger.pending = {
+      id: randomBytes(12).toString("hex"),
+      baseSha,
+      authorId: author.id,
+      pulls: {},
+    };
     saveFixtureRegistry(session.directory, ledger);
   }
-  return ledger;
+  const { authorId } = ledger.pending;
+  requireLab(authorId === undefined || authorId === author.id, "pending-generation-author-changed");
 }
 
 function recordFixture(directory, ledger) {
@@ -58,16 +66,20 @@ async function seedAuthor(session, roles) {
   requireLab(repository.permissions?.push === true, "author-repository-write-required");
   await assertReviewerAccess(roles, repository);
   if (roles.actionsAuthor) await ensureAuthorWorkflow(api, repository);
-  const ledger = await pendingGeneration(api, session, repository);
+  const ledger = readFixtureRegistry(session.directory, repository.id, { allowMissing: true });
+  // Read before anything is created: a previous generation that cannot be retired must not leave
+  // a new pending one behind.
+  const previousAuthor = await previousGenerationAuthor(api, repository, ledger.active);
+  await pendingGeneration(api, session, repository, ledger, author);
   const record = recordFixture(session.directory, ledger);
   await seedAuthorFixtures(api, repository, ledger.pending, author, record, roles.openPull);
   // The thread comments belong to whoever holds the operating credential.
   await seedAuthorReview(api, repository, ledger.pending, roles.operator);
-  return { api, author, repository, ledger, record };
+  return { api, author, previousAuthor, repository, ledger, record };
 }
 
 async function completeSeed(session, prepared, { reviewerApi, reviewer }, headPoll) {
-  const { api, author, repository, ledger, record } = prepared;
+  const { api, author, previousAuthor, repository, ledger, record } = prepared;
   await completeReviewFixtures(
     api,
     reviewerApi,
@@ -84,7 +96,7 @@ async function completeSeed(session, prepared, { reviewerApi, reviewer }, headPo
     author,
     reviewer,
   );
-  await archivePreviousGeneration(api, repository, ledger.active, author);
+  await archivePreviousGeneration(api, repository, ledger.active, previousAuthor);
   saveFixtureRegistry(session.directory, {
     version: 1,
     repositoryId: repository.id,
