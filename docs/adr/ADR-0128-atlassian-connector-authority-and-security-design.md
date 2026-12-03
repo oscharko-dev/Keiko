@@ -158,7 +158,11 @@ cannot delete a token a saved Pod uses. A token is replaced without overwriting 
 the new token becomes a connection of its own, each Pod moves onto it only after its repositories
 were proven with it, and the previous connection goes once no Pod is left on it. The server owns
 that replacement as one request (`POST /api/github-connectors/connections/:id/rotate`): a record
-that names both connections is durable before the new token is stored, and the repositories of
+that names both connections with the generation it owns is durable before the new token is
+stored. The new token must belong to the same GitHub account as the one it replaces: a Pod keeps
+the account it reads as, and a token of another account is refused before a Pod moves. A
+connection stored under the same id at another generation holds a token saved since; the rotation
+neither moves Pods away from it nor removes it. The repositories of
 the affected Pods are proven once each under one concurrency bound. The work goes in steps of at
 most 250 distinct repositories: the Pods a step completes move in a single write, and a refusal
 about the token or a rate limit ends the rotation there and moves no Pod of the step it

@@ -28,6 +28,7 @@ import { TextField } from "./TextField";
 import {
   useGitHubPodCard,
   type GitHubPodCardController,
+  type GitHubTokenAttempts,
   type GitHubTokenReplacementNotice,
 } from "./useGitHubPodCard";
 import styles from "./connectors.module.css";
@@ -44,6 +45,8 @@ export interface GitHubPodCardProps {
   readonly connection: GitHubConnectionView | undefined;
   readonly connectionsKnown: boolean;
   readonly onEdit: () => void;
+  /** The token replacement attempts the cards of one list share. */
+  readonly attempts: GitHubTokenAttempts;
 }
 
 function expiryTime(connection: GitHubConnectionView | undefined): number | undefined {
@@ -368,7 +371,10 @@ function RotateForm({
 // person can do about it.
 function replacementNotice(
   t: ReturnType<typeof useOptionalWidgetTranslate>,
-  notice: Exclude<GitHubTokenReplacementNotice, { readonly kind: "candidate-kept" }>,
+  notice: Exclude<
+    GitHubTokenReplacementNotice,
+    { readonly kind: "candidate-kept" | "different-account" }
+  >,
 ): string {
   if (notice.kind === "partly-replaced") {
     const counts = { moved: notice.moved, total: notice.total };
@@ -386,7 +392,14 @@ function replacementNotice(
   );
 }
 
-function CardProblem({ ctrl }: { readonly ctrl: GitHubPodCardController }): ReactNode {
+function CardProblem({
+  ctrl,
+  account,
+}: {
+  readonly ctrl: GitHubPodCardController;
+  /** The GitHub account the Pod reads as, when its connection is known. */
+  readonly account: string | undefined;
+}): ReactNode {
   const t = useOptionalWidgetTranslate();
   const settings = useSettingsTranslate();
   const { problem } = ctrl;
@@ -397,6 +410,8 @@ function CardProblem({ ctrl }: { readonly ctrl: GitHubPodCardController }): Reac
     // Both outcomes are said: why no Pod took the new token, and that it is still stored.
     if (shown.kind === "candidate-kept")
       return `${text(shown.cause)} ${t("githubPods.candidateTokenKept")}`;
+    if (shown.kind === "different-account")
+      return t("githubPods.tokenOtherAccount", { account: account ?? "" });
     // GitHub's own words about its limit, with the time it reported, follow the count.
     if (shown.kind === "partly-replaced" && shown.paused !== undefined)
       return `${replacementNotice(t, shown)} ${text(shown.paused)}`;
@@ -486,7 +501,7 @@ function useFocusBackToActions(
 export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
   const { pod, connection, onEdit } = props;
   const t = useOptionalWidgetTranslate();
-  const ctrl = useGitHubPodCard(pod, connection);
+  const ctrl = useGitHubPodCard(pod, connection, props.attempts);
   const now = useClockUntil(expiryTime(connection));
   const state = gitHubPodState(props, ctrl.busy && ctrl.operation !== "remove", now);
   const card = useRef<HTMLLIElement | null>(null);
@@ -513,7 +528,7 @@ export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
       <p className="acx-meta">{pod.repositories.map(repositoryLabel).join(", ")}</p>
       <StatusHint state={state} connection={connection} now={now} />
       <VerifiedNotice shown={ctrl.verified} />
-      <CardProblem ctrl={ctrl} />
+      <CardProblem ctrl={ctrl} account={connection?.accountLogin} />
       <CardPanel ctrl={ctrl} connection={connection} />
     </li>
   );

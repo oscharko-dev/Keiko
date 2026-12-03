@@ -5,6 +5,7 @@ import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { useGitHubConnections } from "../../useGitHubConnections";
 import { useGitHubPodsCatalog } from "../../useGitHubPodChoices";
 import { GitHubPodCard } from "./GitHubPodCard";
+import type { GitHubTokenAttempts } from "./useGitHubPodCard";
 import { GitHubPodEditor } from "./GitHubPodEditor";
 import styles from "./connectors.module.css";
 
@@ -144,6 +145,8 @@ function GitHubPodList({
   readonly fallback: RefObject<HTMLButtonElement | null>;
 }): ReactNode {
   const list = useRef<HTMLUListElement | null>(null);
+  // One store of replacement attempts for the list, so every card of a group can go on with one.
+  const [attempts] = useState<GitHubTokenAttempts>(() => new Map());
   useFocusAfterRemoval(list, catalog.pods, fallback);
   return (
     <ul ref={list} className={`acx-list ${styles.cmpPodList}`}>
@@ -154,6 +157,7 @@ function GitHubPodList({
           connection={connections.entries.find(({ id }) => id === pod.connection.id)}
           connectionsKnown={!connections.loading && !connections.failed}
           onEdit={() => onEdit(pod)}
+          attempts={attempts}
         />
       ))}
     </ul>

@@ -34936,6 +34936,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "pod-unavailable",
           "confirmation-unconfirmed",
           "request-cancelled",
+          "different-account",
         ],
       },
     },

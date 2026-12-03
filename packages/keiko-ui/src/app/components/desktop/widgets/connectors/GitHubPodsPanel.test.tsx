@@ -22,6 +22,7 @@ import {
   removeGitHubPod,
   updateGitHubPod,
 } from "@/lib/github-pods-api";
+import { ApiError } from "@/lib/api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages, type Locale } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import { GitHubPodsPanel } from "./GitHubPodsPanel";
@@ -107,6 +108,8 @@ const LABELS = {
     retry: "Retry",
     partly:
       "The new token now serves 1 of 2 Pods. The others still use the previous token; check them one by one.",
+    otherAccount:
+      "This token belongs to another GitHub account. The Pod reads as synthetic-github, and a new token must be one of that account. Nothing was changed.",
     paused:
       "The new token now serves 1 of 2 Pods. GitHub's request limit stopped the rest; enter the same token again later and Keiko goes on where it stopped.",
     notReplaced:
@@ -141,6 +144,8 @@ const LABELS = {
     retry: "Erneut versuchen",
     partly:
       "Der neue Token gilt jetzt für 1 von 2 Pods. Die übrigen nutzen weiter den bisherigen Token; prüfe sie einzeln.",
+    otherAccount:
+      "Dieser Token gehört zu einem anderen GitHub-Konto. Der Pod liest als synthetic-github, und ein neuer Token muss von diesem Konto sein. Es wurde nichts geändert.",
     paused:
       "Der neue Token gilt jetzt für 1 von 2 Pods. Das Anfragelimit von GitHub hat den Rest angehalten; gib denselben Token später noch einmal ein, dann macht Keiko dort weiter.",
     notReplaced:
@@ -822,6 +827,58 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     const [one, two] = vi.mocked(rotateGitHubToken).mock.calls.map(([, , key]) => key);
     // The first attempt is finished; its key is not spent on the connection that replaced it.
     expect(two).toMatch(UUID);
+    expect(two).not.toBe(one);
+  });
+
+  it("refuses a token of another GitHub account and keeps the form open", async () => {
+    vi.mocked(rotateGitHubToken).mockResolvedValue({
+      status: "refused",
+      reason: "different-account",
+    });
+    const user = userEvent.setup();
+    await showPods(locale);
+    const card = await replaceTokenOnCard(user);
+    expect(await card.findByRole("alert")).toHaveTextContent(labels.otherAccount);
+    // Nothing was changed, and another token can be entered at once.
+    expect(card.getByLabelText(labels.newToken)).toHaveValue("");
+    expect(card.queryByText(labels.verified)).not.toBeInTheDocument();
+  });
+
+  it("lets another card of the group go on with an attempt that moved the first card", async () => {
+    vi.mocked(rotateGitHubToken)
+      .mockResolvedValueOnce(finished(1, 2))
+      .mockResolvedValueOnce(finished(2, 2));
+    const user = userEvent.setup();
+    await showPods(locale);
+    const first = await replaceTokenOnCard(user);
+    expect(await first.findByRole("alert")).toHaveTextContent(labels.partly);
+    // The other card of the group is used to enter the same token again.
+    const [, other] = screen.getAllByTestId("github-pod");
+    const card = within(other as HTMLElement);
+    const actions = labels.more.replace(POD.displayName, OTHER.displayName);
+    await user.click(card.getByRole("button", { name: actions }));
+    await user.click(screen.getByRole("menuitem", { name: labels.replace }));
+    await user.type(card.getByLabelText(labels.newToken), "synthetic-new-token");
+    await user.click(card.getByRole("button", { name: labels.saveToken }));
+    await vi.waitFor(() => expect(rotateGitHubToken).toHaveBeenCalledTimes(2));
+    const [one, two] = vi.mocked(rotateGitHubToken).mock.calls.map(([, , key]) => key);
+    // The list shares the attempt: no card of the group starts a second one for this token.
+    expect(two).toBe(one);
+  });
+
+  it("names a new attempt once the server refused the one a key named", async () => {
+    vi.mocked(rotateGitHubToken)
+      .mockRejectedValueOnce(new ApiError("GITHUB_POD_CHANGED", "The GitHub Pod changed.", 409))
+      .mockResolvedValueOnce(finished(2, 2));
+    const user = userEvent.setup();
+    await showPods(locale);
+    const card = await replaceTokenOnCard(user);
+    expect(await card.findByRole("alert")).toHaveTextContent(labels.failed);
+    await user.type(card.getByLabelText(labels.newToken), "synthetic-new-token");
+    await user.click(card.getByRole("button", { name: labels.saveToken }));
+    expect(await card.findByText(labels.verified)).toBeVisible();
+    const [one, two] = vi.mocked(rotateGitHubToken).mock.calls.map(([, , key]) => key);
+    // A refused key would be refused again; the same token gets a fresh attempt.
     expect(two).not.toBe(one);
   });
 

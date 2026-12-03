@@ -163,6 +163,11 @@ export interface GitHubTokenRotationRequest {
 export type GitHubTokenRotationResponse =
   /** Nothing was stored: the new token itself was refused. */
   | GitHubConnectionFailure
+  /**
+   * Nothing is kept: the new token belongs to another GitHub account than the one it would
+   * replace. A Pod keeps the account it reads as.
+   */
+  | { readonly status: "refused"; readonly reason: "different-account" }
   | {
       readonly status: "finished";
       /** The Pods that now use the new token. */

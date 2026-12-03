@@ -2638,6 +2638,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Token wurde nicht ersetzt, weil kein Pod diese Verbindung mehr nutzt. Lade die Liste neu.",
   "githubPods.tokenPartlyReplaced":
     "Der neue Token gilt jetzt für {moved} von {total} Pods. Die übrigen nutzen weiter den bisherigen Token; prüfe sie einzeln.",
+  "githubPods.tokenOtherAccount":
+    "Dieser Token gehört zu einem anderen GitHub-Konto. Der Pod liest als {account}, und ein neuer Token muss von diesem Konto sein. Es wurde nichts geändert.",
   "githubPods.tokenReplacementPaused":
     "Der neue Token gilt jetzt für {moved} von {total} Pods. Das Anfragelimit von GitHub hat den Rest angehalten; gib denselben Token später noch einmal ein, dann macht Keiko dort weiter.",
   "githubPods.unusedConnectionKept":

@@ -353,9 +353,14 @@ function recordRotation(
   pods: GitHubPodRuntime,
   response: GitHubTokenRotationResponse,
 ): void {
-  const refused = response.status === "failed" ? response : response.refusal;
-  if (refused !== undefined && (response.status === "failed" || response.moved === 0)) {
-    reportFailure(ctx, pods, "rotate-token", refused.reason);
+  // Nothing was kept: GitHub refused the token, or it belongs to another account.
+  if (response.status !== "finished") {
+    reportFailure(ctx, pods, "rotate-token", response.reason);
+    return;
+  }
+  const { refusal, moved } = response;
+  if (refusal !== undefined && moved === 0) {
+    reportFailure(ctx, pods, "rotate-token", refusal.reason);
     return;
   }
   recordGitHubPodActivity(
@@ -363,8 +368,8 @@ function recordRotation(
     correlationIdOrUnknown(ctx.correlationId),
     "rotate-token",
     "completed",
-    refused?.reason,
-    response.status === "finished" ? response.moved : 0,
+    refusal?.reason,
+    moved,
   );
 }
 

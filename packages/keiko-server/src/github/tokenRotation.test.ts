@@ -58,18 +58,24 @@ describe("rotation keys and records", () => {
     ["a random UUID", UUID, true],
     ["an upper-case UUID", UUID.toUpperCase(), false],
     ["a UUID with text after it", `${UUID}x`, false],
-    ["a record", `${UUID}|${UUID}|${UUID}`, false],
+    ["a record", `${UUID}|${UUID}|1|${UUID}|1`, false],
     ["a number", 5, false],
   ])("reads %s as a key: %s", (_label, value, expected) => {
     expect(isGitHubTokenRotationKey(value)).toBe(expected);
   });
 
   it.each([
-    ["key, replaced and new connection", `${UUID}|${UUID}|${UUID}`, true],
-    ["two parts", `${UUID}|${UUID}`, false],
-    ["four parts", `${UUID}|${UUID}|${UUID}|${UUID}`, false],
-    ["a connection id with its prefix", `${UUID}|github:${UUID}|${UUID}`, false],
-    ["a line break inside", `${UUID}|${UUID}|${UUID}\n`, false],
+    [
+      "key, replaced and new connection with their generations",
+      `${UUID}|${UUID}|3|${UUID}|1`,
+      true,
+    ],
+    ["a record without generations", `${UUID}|${UUID}|${UUID}`, false],
+    ["a generation of zero", `${UUID}|${UUID}|0|${UUID}|1`, false],
+    ["a generation that is no number", `${UUID}|${UUID}|x|${UUID}|1`, false],
+    ["a generation of seven digits", `${UUID}|${UUID}|1234567|${UUID}|1`, false],
+    ["a connection id with its prefix", `${UUID}|github:${UUID}|1|${UUID}|1`, false],
+    ["a line break inside", `${UUID}|${UUID}|1|${UUID}|1\n`, false],
   ])("reads %s as a record: %s", (_label, value, expected) => {
     expect(isGitHubTokenRotationIntent(value)).toBe(expected);
   });

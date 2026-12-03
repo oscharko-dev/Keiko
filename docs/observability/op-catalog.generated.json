@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f2f1bf968a09b359d2dab59b061470b82e93bdb52caed5596124f658d11a5e88",
+    "catalogDigest": "676aa065fb06456b8ddc732aff054d64e62c6753670a6578fd5a27818323d144",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36326,7 +36326,8 @@
               "unsupported-runtime",
               "pod-unavailable",
               "confirmation-unconfirmed",
-              "request-cancelled"
+              "request-cancelled",
+              "different-account"
             ]
           }
         },
@@ -36342,8 +36343,8 @@
         "failureClasses": ["github-pod-lifecycle"],
         "proofIds": ["github.pod.activity.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/podActivity.ts:39",
-        "emitterSites": ["packages/keiko-server/src/github/podActivity.ts:128"]
+        "registrationSite": "packages/keiko-server/src/github/podActivity.ts:40",
+        "emitterSites": ["packages/keiko-server/src/github/podActivity.ts:130"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -132949,7 +132950,7 @@
     {
       "op": "github.pod.activity",
       "category": "setup",
-      "site": "packages/keiko-server/src/github/podActivity.ts:42",
+      "site": "packages/keiko-server/src/github/podActivity.ts:43",
       "package": "keiko-server"
     },
     {

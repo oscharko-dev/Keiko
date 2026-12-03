@@ -9,6 +9,7 @@ import type {
   GitHubConnectionView,
   GitHubPodSaveResponse,
   GitHubPodView,
+  GitHubTokenRotationResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { ApiError } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -32,6 +33,8 @@ export type GitHubTokenReplacementNotice =
       readonly paused?: GitHubConnectionFailure;
     }
   | { readonly kind: "unused-connection-kept" }
+  /** The new token belongs to another GitHub account than the one the Pods read as. */
+  | { readonly kind: "different-account" }
   /** No Pod took the new token, and that stored token could not be deleted again. */
   | { readonly kind: "candidate-kept"; readonly cause: GitHubConnectionFailure | "request" };
 
@@ -143,44 +146,47 @@ function tokenMark(token: string): number {
   return mark >>> 0;
 }
 
-interface Attempt {
-  readonly mark: number;
-  readonly key: string;
+/**
+ * The attempt keys of one Pod list, by the mark of the token they were sent with. The list shares
+ * them between its cards: after a replacement that moved some Pods, the card that started it is
+ * already on the new token, and any card of that group must be able to go on with the attempt.
+ */
+export type GitHubTokenAttempts = Map<number, string>;
+
+/** Whether the server answered and refused: the attempt this key names cannot go on. */
+function refusedByServer(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
 }
 
-// One key per token a card sends, kept while the attempt can still go on: after a lost reply and
-// while some Pods are still on the previous token. Sending the same token again then resumes the
-// attempt on the server and stores no second token; another token is another attempt. The token
-// itself is not kept: a short mark of it is enough to tell the two apart.
-function useTokenAttempt(): {
-  readonly keyFor: (token: string) => string;
-  readonly settle: (outcome: Outcome) => Outcome;
-} {
-  const attempt = useRef<Attempt | undefined>(undefined);
-  return {
-    keyFor: (token): string => {
-      const mark = tokenMark(token);
-      if (attempt.current?.mark !== mark) attempt.current = { mark, key: crypto.randomUUID() };
-      return attempt.current.key;
-    },
-    settle: (outcome): Outcome => {
-      const { problem } = outcome;
-      const open =
-        typeof problem === "object" && "kind" in problem && problem.kind === "partly-replaced";
-      if (!open) attempt.current = undefined;
-      return outcome;
-    },
-  };
-}
-
-async function replaceToken(
-  connection: GitHubConnectionView,
+// One key per token, kept while the attempt can still go on: after a lost reply, while the
+// store is busy, and while some Pods are still on the previous token. Sending the same token
+// again then resumes the attempt on the server and stores no second token; another token is
+// another attempt. The token itself is not kept: a short mark of it tells the two apart.
+async function withAttemptKey(
+  attempts: GitHubTokenAttempts,
   token: string,
-  key: string,
+  work: (key: string) => Promise<Outcome>,
 ): Promise<Outcome> {
-  const result = await rotateGitHubToken(connection, token, key);
-  // The new token itself was refused and nothing was stored: the form stays open.
-  if (result.status === "failed") return { problem: result };
+  const mark = tokenMark(token);
+  const key = attempts.get(mark) ?? crypto.randomUUID();
+  attempts.set(mark, key);
+  try {
+    const outcome = await work(key);
+    const { problem } = outcome;
+    const open =
+      typeof problem === "object" && "kind" in problem && problem.kind === "partly-replaced";
+    if (!open) attempts.delete(mark);
+    return outcome;
+  } catch (error) {
+    if (refusedByServer(error)) attempts.delete(mark);
+    throw error;
+  }
+}
+
+type FinishedRotation = Extract<GitHubTokenRotationResponse, { readonly status: "finished" }>;
+
+// What a finished replacement means for the card. The panel closes; the numbers are the server's.
+function finishedOutcome(result: FinishedRotation): Outcome {
   const { moved, total, refusal, unusedConnectionKept } = result;
   // No Pod uses this connection any more: there was nothing to move a new token to.
   if (total === 0) return { panel: undefined, problem: { kind: "not-replaced" } };
@@ -201,12 +207,25 @@ async function replaceToken(
     : { panel: undefined, verified: true };
 }
 
+async function replaceToken(
+  connection: GitHubConnectionView,
+  token: string,
+  key: string,
+): Promise<Outcome> {
+  const result = await rotateGitHubToken(connection, token, key);
+  // The new token itself was refused and nothing was stored: the form stays open.
+  if (result.status === "failed") return { problem: result };
+  // So does it for a token of another account: nothing is kept, another token can be entered.
+  if (result.status === "refused") return { problem: { kind: "different-account" } };
+  return finishedOutcome(result);
+}
+
 export function useGitHubPodCard(
   pod: GitHubPodView,
   connection: GitHubConnectionView | undefined,
+  attempts: GitHubTokenAttempts,
 ): GitHubPodCardController {
   const { state, run, setPanel } = useCardRunner();
-  const attempt = useTokenAttempt();
   const withConnection = (
     operation: GitHubPodOperation,
     work: (current: GitHubConnectionView) => Promise<Outcome>,
@@ -224,10 +243,9 @@ export function useGitHubPodCard(
         const result = await rebindPod(pod, current);
         return result.status === "failed" ? { problem: result } : {};
       }),
-    // A reply that never arrives leaves the attempt open: `settle` runs only on an answer.
     rotate: (token): void =>
-      withConnection("rotate", async (current) =>
-        attempt.settle(await replaceToken(current, token, attempt.keyFor(token))),
+      withConnection("rotate", (current) =>
+        withAttemptKey(attempts, token, (key) => replaceToken(current, token, key)),
       ),
     // The server retires the stored token with the last Pod that used it.
     remove: (): void =>
