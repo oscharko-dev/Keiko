@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  CONNECTOR_RETIREMENT_RETRY_FIRST_MS,
+  CONNECTOR_RETIREMENT_RETRY_LONGEST_MS,
   connectorCredentialIsCurrent,
   createConnectorCredentialRetirement,
   replaceConnectorCredential,
@@ -216,6 +218,77 @@ describe("connector credential core", () => {
     );
     expect(deleteSecret).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("tries a replay a fault interrupted again after a wait that doubles up to a bound", () => {
+    const pending = new Set(["retired-ref"]);
+    let clock = 1_000;
+    let leaseFree = false;
+    const acquireLease = vi.fn(() => (leaseFree ? (): undefined => undefined : undefined));
+    const deleteSecret = vi.fn();
+    const refused = vi.fn();
+    const completed = vi.fn();
+    const retirement = createConnectorCredentialRetirement({
+      vault: { delete: deleteSecret, acquireLease },
+      leaseReference: "fixture",
+      journal: {
+        list: () => [...pending],
+        add: () => false,
+        remove: (reference): void => {
+          pending.delete(reference);
+        },
+      },
+      readSecretReferences: () => [],
+      refused,
+      completed,
+      now: () => clock,
+    });
+    // Busy at the start: ordinary reads within the wait leave the journal alone.
+    retirement.recover("busy-fixture");
+    retirement.recover("read-within-wait-fixture");
+    clock += CONNECTOR_RETIREMENT_RETRY_FIRST_MS - 1;
+    retirement.recover("read-just-before-wait-fixture");
+    expect(acquireLease).toHaveBeenCalledOnce();
+    // Busy again once the wait passed: the next wait is twice as long.
+    clock += 1;
+    retirement.recover("first-retry-fixture");
+    expect(acquireLease).toHaveBeenCalledTimes(2);
+    clock += CONNECTOR_RETIREMENT_RETRY_FIRST_MS;
+    retirement.recover("read-within-longer-wait-fixture");
+    expect(acquireLease).toHaveBeenCalledTimes(2);
+    // The lease is free when the longer wait passed: the secret goes, and nothing is retried.
+    leaseFree = true;
+    clock += CONNECTOR_RETIREMENT_RETRY_FIRST_MS;
+    retirement.recover("second-retry-fixture");
+    expect(deleteSecret).toHaveBeenCalledExactlyOnceWith("retired-ref");
+    expect(pending.size).toBe(0);
+    expect(completed).toHaveBeenCalledExactlyOnceWith("second-retry-fixture", 1);
+    clock += CONNECTOR_RETIREMENT_RETRY_LONGEST_MS;
+    retirement.recover("read-after-success-fixture");
+    expect(acquireLease).toHaveBeenCalledTimes(3);
+    expect(refused.mock.calls.map((call): unknown => call[0])).toEqual([
+      "busy-fixture",
+      "first-retry-fixture",
+    ]);
+  });
+
+  it("never waits longer than the bound between replays that keep failing", () => {
+    let clock = 0;
+    const acquireLease = vi.fn(() => undefined);
+    const retirement = createConnectorCredentialRetirement({
+      vault: { delete: vi.fn(), acquireLease },
+      leaseReference: "fixture",
+      journal: { list: () => ["retired-ref"], add: () => false, remove: vi.fn() },
+      readSecretReferences: () => [],
+      refused: vi.fn(),
+      now: () => clock,
+    });
+    retirement.recover("start-fixture");
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      clock += CONNECTOR_RETIREMENT_RETRY_LONGEST_MS;
+      retirement.recover(`retry-${String(attempt)}-fixture`);
+    }
+    expect(acquireLease).toHaveBeenCalledTimes(13);
   });
 
   it("retires the prior secret only after the new secret and metadata are committed", () => {

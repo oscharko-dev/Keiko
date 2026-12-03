@@ -57,6 +57,14 @@ describe("GitHub token rotation records", () => {
     expect(store.list()).toEqual([record()]);
   });
 
+  it("keeps the process of a running record, and reads one without it as one to settle", () => {
+    const store = createGitHubRotationStore(configPath());
+    const running = record({ state: "running", owner: { pid: 4242 } }) as GitHubRotationRecord;
+    const ownerless = record({ key: CANDIDATE.slice(7), state: "running" });
+    store.write([running, ownerless as GitHubRotationRecord]);
+    expect(store.list()).toEqual([running, ownerless]);
+  });
+
   it.each([
     ["an unknown field", { note: "private" }],
     ["a key that is no UUID", { key: "attempt-1" }],
@@ -64,6 +72,12 @@ describe("GitHub token rotation records", () => {
     ["a connection without its generation", { source: { id: "github:x" } }],
     ["a generation of zero", { candidate: { id: CANDIDATE, generation: 0 } }],
     ["an unknown state", { state: "stopped" }],
+    ["a running record with a process of id zero", { state: "running", owner: { pid: 0 } }],
+    [
+      "a running record with a field more on its process",
+      { state: "running", owner: { pid: 7, host: "h" } },
+    ],
+    ["a paused record that names a process", { owner: { pid: 7 } }],
     ["an atomic flag that is no boolean", { atomic: "yes" }],
     ["an unknown Pod outcome", { pods: [{ id: KEY, revision: 1, outcome: "lost" }] }],
     ["a Pod with a field more", { pods: [{ id: KEY, revision: 1, outcome: "kept", x: 1 }] }],

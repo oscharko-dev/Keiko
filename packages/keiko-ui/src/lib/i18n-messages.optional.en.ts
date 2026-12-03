@@ -2457,6 +2457,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.repositoryLimit":
     "This Pod has reached the repository limit of {limit}. Deselect a repository to add another.",
   "githubPods.loadMore": "Load more repositories",
+  "githubPods.repositoryByName": "Add a repository by name",
+  "githubPods.repositoryByNameHint": "Enter it as owner/name, for example octo-org/service.",
+  "githubPods.repositoryByNameAdd": "Add",
+  "githubPods.repositoryByNameChecking": "Checking the repository…",
+  "githubPods.repositoryByNameInvalid": "Enter the repository as owner/name.",
+  "githubPods.repositoryByNameFailed": "The repository could not be checked. Try again.",
   "githubPods.defaultRepository": "Default repository",
   "githubPods.templateSource": "Review template source",
   "githubPods.defaultTemplate": "Default repository's template folder",

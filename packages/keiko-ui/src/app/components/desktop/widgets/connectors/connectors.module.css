@@ -485,6 +485,17 @@
   margin-bottom: 4px;
 }
 
+.cmpRepositoryByName {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.cmpRepositoryByName input {
+  flex: 1;
+  min-width: 0;
+}
+
 .cmpRepositoryRows {
   display: flex;
   flex-direction: column;

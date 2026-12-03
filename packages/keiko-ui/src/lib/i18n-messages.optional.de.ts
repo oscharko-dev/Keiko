@@ -2600,6 +2600,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.repositoryLimit":
     "Dieser Pod hat die maximale Anzahl an Repositorys erreicht ({limit}). Hebe eine Auswahl auf, um ein anderes Repository hinzuzufügen.",
   "githubPods.loadMore": "Weitere Repositorys laden",
+  "githubPods.repositoryByName": "Repository per Name hinzufügen",
+  "githubPods.repositoryByNameHint": "Gib es als owner/name ein, zum Beispiel octo-org/service.",
+  "githubPods.repositoryByNameAdd": "Hinzufügen",
+  "githubPods.repositoryByNameChecking": "Repository wird geprüft …",
+  "githubPods.repositoryByNameInvalid": "Gib das Repository als owner/name ein.",
+  "githubPods.repositoryByNameFailed":
+    "Das Repository konnte nicht geprüft werden. Versuche es erneut.",
   "githubPods.defaultRepository": "Standard-Repository",
   "githubPods.templateSource": "Quelle für Review-Vorlagen",
   "githubPods.defaultTemplate": "Vorlagenordner des Standard-Repositorys",

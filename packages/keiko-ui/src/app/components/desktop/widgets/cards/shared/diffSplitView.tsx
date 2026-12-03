@@ -115,12 +115,18 @@ interface CellProps {
 }
 
 // The global names stay on the elements as stable hooks; the look comes from the module.
-const ROW_CLASS = `rv-split-row ${styles["cmp-diff-split-row"] ?? ""}`.trim();
-const CELL_CLASS = `rv-split-cell ${styles["cmp-diff-split-cell"] ?? ""}`.trim();
-const EMPTY_CLASS = `${CELL_CLASS} rv-split-empty ${styles["cmp-diff-split-empty"] ?? ""}`.trim();
+const local = (name: string): string => styles[name] ?? "";
+const ROW_CLASS = `rv-split-row ${local("cmp-diff-split-row")}`.trim();
+const CELL_CLASS = `rv-split-cell ${local("cmp-diff-split-cell")}`.trim();
+const EMPTY_CLASS = `${CELL_CLASS} rv-split-empty ${local("cmp-diff-split-empty")}`.trim();
+const NUM_CLASS = `rv-num ${CHROME_CLASS} ${local("cmp-diff-split-num")}`.trim();
+const GUTTER_CLASS = `rv-gutter ${CHROME_CLASS} ${local("cmp-diff-split-gutter")}`.trim();
+const SRC_CLASS = `rv-src ${local("cmp-diff-split-src")}`.trim();
 
 function cellClass(kind: DiffLine["kind"]): string {
-  return kind === "ctx" ? CELL_CLASS : `${CELL_CLASS} rv-${kind}`;
+  return kind === "ctx"
+    ? CELL_CLASS
+    : `${CELL_CLASS} rv-${kind} ${local(`cmp-diff-split-${kind}`)}`.trim();
 }
 
 function SplitCell({ cell, column, lang, spans, labels, repeated }: CellProps): ReactNode {
@@ -129,14 +135,12 @@ function SplitCell({ cell, column, lang, spans, labels, repeated }: CellProps): 
   return (
     <div className={cellClass(line.kind)} aria-hidden={repeated === true ? "true" : undefined}>
       <span className={`rv-sr-only ${CHROME_CLASS}`}>{lineKindLabel(line.kind, labels)}</span>
-      <span className={`rv-num ${CHROME_CLASS}`}>
-        {(column === "old" ? line.oldLine : line.newLine) ?? ""}
-      </span>
-      <span className={`rv-gutter ${CHROME_CLASS}`} aria-hidden="true">
+      <span className={NUM_CLASS}>{(column === "old" ? line.oldLine : line.newLine) ?? ""}</span>
+      <span className={GUTTER_CLASS} aria-hidden="true">
         {gutterSign(line.kind)}
       </span>
-      <code className="rv-src">
-        <DiffLineContent line={line} lang={lang} spans={spans.get(index)} />
+      <code className={SRC_CLASS}>
+        <DiffLineContent line={line} lang={lang} spans={spans.get(index)} wrapping />
       </code>
     </div>
   );

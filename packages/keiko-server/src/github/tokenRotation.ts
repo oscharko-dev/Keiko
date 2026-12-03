@@ -1,3 +1,4 @@
+import { currentProcessId, isProcessAlive } from "@oscharko-dev/keiko-security/process-scope";
 import {
   GitHubConnectionCustodyError,
   newGitHubConnectionId,
@@ -70,6 +71,25 @@ const PAUSING: ReadonlySet<string> = new Set([
 const FIRST_GENERATION = 1;
 /** Finished records whose token is gone are dropped from this number of records on. */
 const RECORDS_BEFORE_PRUNING = MAX_GITHUB_ROTATION_RECORDS / 2;
+
+/**
+ * The replaced connections whose rotation runs in this process, in any runtime it holds. A
+ * running record whose owner is this process and whose connection is not here was left by a
+ * runtime that stopped.
+ */
+const WORKING = new Set<string>();
+
+/** Whether the process a running rotation names is still at work on it. */
+function live(record: GitHubRotationRecord): boolean {
+  if (record.state !== "running" || record.owner === undefined) return false;
+  const { pid } = record.owner;
+  return pid === currentProcessId() ? WORKING.has(record.source.id) : isProcessAlive(pid);
+}
+
+/** Whether another process is at work on the rotation; this process guards its own runtimes. */
+function runningElsewhere(record: GitHubRotationRecord): boolean {
+  return record.owner !== undefined && record.owner.pid !== currentProcessId() && live(record);
+}
 
 function same(left: GitHubConnectionIdentity, right: GitHubConnectionIdentity): boolean {
   return left.id === right.id && left.generation === right.generation;
@@ -169,8 +189,6 @@ interface StepEnd {
  */
 export class GitHubTokenRotation {
   readonly #options: RotationOptions;
-  /** The replaced connections whose rotation is running in this process. */
-  readonly #running = new Set<string>();
 
   constructor(options: RotationOptions) {
     this.#options = options;
@@ -215,6 +233,18 @@ export class GitHubTokenRotation {
     return this.#continue(record, context, steps);
   }
 
+  /**
+   * Whether a rotation that is not finished names the connection: it still owns that token, and
+   * whatever no Pod uses of it is settled by the rotation, not removed under it.
+   */
+  holds(connectionId: string): boolean {
+    return this.#records().some(
+      (record) =>
+        record.state !== "finished" &&
+        (record.source.id === connectionId || record.candidate.id === connectionId),
+    );
+  }
+
   /** The rotations of an owner that can go on, by each connection they are about. */
   paused(ownerDigest: string): ReadonlyMap<string, GitHubPausedRotation> {
     const open = new Map<string, GitHubPausedRotation>();
@@ -228,18 +258,20 @@ export class GitHubTokenRotation {
   }
 
   /**
-   * Settles what earlier rotations left, except one running right now: a rotation whose process
-   * stopped becomes a paused one or is undone, and a finished one loses the token no Pod uses.
-   * Each is decided from the Pods as they are stored. A listing with nothing to settle takes no
-   * write lease.
+   * Settles what earlier rotations left, except one a live process is running, in this runtime,
+   * another one or another process on the same state: a rotation whose process stopped becomes a
+   * paused one or is undone, and a finished one loses the token no Pod uses. Each is decided from
+   * the Pods as they are stored. A listing with nothing to settle takes no write lease.
    */
   finishStarted(correlationId: string, steps: GitHubTokenRotationSteps): void {
-    const open = this.#records().filter(
-      (record) => !this.#running.has(record.source.id) && this.#unsettled(record),
-    );
+    const open = this.#records().filter((record) => !live(record) && this.#unsettled(record));
     if (open.length === 0) return;
     this.#options.connections.withPodWriteLease(() => {
-      for (const { key } of open) this.#recover(key, correlationId, steps);
+      for (const { key } of open) {
+        // Read again under the lease: another process may have taken it up or settled it since.
+        const current = this.#records().find((entry) => entry.key === key);
+        if (current !== undefined && !live(current)) this.#recover(key, correlationId, steps);
+      }
     });
   }
 
@@ -254,10 +286,18 @@ export class GitHubTokenRotation {
     return record;
   }
 
-  /** Under the write lease: stores the record in place of the one with its key. */
+  /**
+   * Under the write lease: stores the record in place of the one with its key. A running one names
+   * this process as its owner; any other state names none.
+   */
   #save(record: GitHubRotationRecord): void {
+    // Only `#work` saves a running record, after it refused one another live process runs: the
+    // rotation is this process's from then on. A recovery saves it paused or finished.
+    const { owner: _owner, ...rest } = record;
+    const stored: GitHubRotationRecord =
+      record.state === "running" ? { ...rest, owner: { pid: currentProcessId() } } : rest;
     const others = this.#records().filter((entry) => entry.key !== record.key);
-    this.#options.records.write([...others, record]);
+    this.#options.records.write([...others, stored]);
   }
 
   /** Under the write lease. */
@@ -265,14 +305,15 @@ export class GitHubTokenRotation {
     this.#options.records.write(this.#records().filter((entry) => entry.key !== key));
   }
 
-  // Two rotations of one connection would each move some of its Pods to a token of their own.
+  // Two rotations of one connection would each move some of its Pods to a token of their own. The
+  // claim holds for every runtime of this process; the record's owner holds it across processes.
   async #leased<T>(sourceId: string, work: () => Promise<T>): Promise<T> {
-    if (this.#running.has(sourceId)) throw new GitHubConnectionCustodyError("storage-busy");
-    this.#running.add(sourceId);
+    if (WORKING.has(sourceId)) throw new GitHubConnectionCustodyError("storage-busy");
+    WORKING.add(sourceId);
     try {
       return await work();
     } finally {
-      this.#running.delete(sourceId);
+      WORKING.delete(sourceId);
     }
   }
 
@@ -473,6 +514,7 @@ export class GitHubTokenRotation {
       state: "running",
       atomic: connections.custody.list(correlationId).length >= connectionLimit,
       pods: admitted.map(({ id, revision }) => ({ id, revision, outcome: "pending" })),
+      owner: { pid: currentProcessId() },
     };
     // Durable before the token is: a stop after this line leaves a record that names the token.
     connections.withPodWriteLease(() => {
@@ -481,15 +523,20 @@ export class GitHubTokenRotation {
       this.#admit(record);
     });
     try {
-      const { baseUrl } = replaced.view;
-      const { id } = record.candidate;
-      const saved = await connections.custody.save(baseUrl, token, undefined, context, id);
-      if (saved.status === "failed") return this.#refused(record, saved, context, steps);
-      steps.connectionStored();
       // A Pod keeps the GitHub account it reads as. A token of another account with the same
-      // repository access would silently change whose reviews and review queue a Chat sees.
-      if (connections.read(record.candidate)?.accountId !== replaced.accountId)
-        return this.#refused(record, undefined, context, steps);
+      // repository access would silently change whose reviews and review queue a Chat sees, so
+      // custody compares the account before it stores anything.
+      const saved = await connections.custody.saveReplacement(
+        replaced.view.baseUrl,
+        token,
+        context,
+        {
+          id: record.candidate.id,
+          accountId: replaced.accountId,
+        },
+      );
+      if (saved.status !== "saved") return this.#refused(record, saved, context, steps);
+      steps.connectionStored();
       return await this.#work(key, context, steps);
     } catch (error) {
       this.#interrupted(key, correlationId, steps);
@@ -497,17 +544,17 @@ export class GitHubTokenRotation {
     }
   }
 
-  // The new token was refused before a Pod was asked about: nothing of the attempt is kept.
+  // The new token was refused before anything was stored: only the record goes.
   #refused(
     record: GitHubRotationRecord,
-    failure: GitHubConnectionFailure | undefined,
+    refusal: Exclude<GitHubTokenRotationResponse, Settled>,
     context: OperationContext,
     steps: GitHubTokenRotationSteps,
   ): GitHubTokenRotationResponse {
     this.#options.connections.withPodWriteLease(() => {
       this.#discard(record, context.correlationId, steps);
     });
-    return failure ?? { status: "refused", reason: "different-account" };
+    return refusal;
   }
 
   // Whatever stopped the rotation: with Pods on its token it stays as a paused one, without it
@@ -532,7 +579,11 @@ export class GitHubTokenRotation {
     const { connections, store } = this.#options;
     const record = connections.withPodWriteLease(() => {
       this.#options.assertCurrent(context);
-      const current = this.#reconciled({ ...this.#record(key), state: "running" });
+      const stored = this.#record(key);
+      // Another process on the same state is waiting on GitHub for it: going on here would move
+      // the same Pods twice and settle it under that process.
+      if (runningElsewhere(stored)) throw new GitHubConnectionCustodyError("storage-busy");
+      const current = this.#reconciled({ ...stored, state: "running" });
       this.#save(current);
       return current;
     });

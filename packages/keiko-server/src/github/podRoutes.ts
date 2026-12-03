@@ -285,12 +285,14 @@ function finishStartedRemovals(
 }
 
 // A stored token is one line in the connection operation when it comes and one when it goes, so a
-// timeline shows what a rotation left stored. A token that could not be removed is diagnosed.
-function rotationSteps(
+// timeline shows what a rotation or a Pod moved to another connection left stored. A token that
+// could not be removed is diagnosed.
+function connectionSteps(
   ctx: RouteContext,
   deps: Deps,
   pods: GitHubPodRuntime,
   correlationId: string,
+  routeOperation: string,
 ): GitHubTokenRotationSteps {
   const connection = (
     action: "create" | "delete",
@@ -309,10 +311,19 @@ function rotationSteps(
     cleanupFailed: (error): void => {
       const busy = error instanceof GitHubConnectionCustodyError && error.code === "storage-busy";
       connection("delete", "refused", busy ? "storage-busy" : "storage-unavailable");
-      const operation = gitHubStorageFailure(error)?.operation ?? "github.pod.rotate-token";
+      const operation = gitHubStorageFailure(error)?.operation ?? routeOperation;
       diagnose(ctx, deps.diagnostics, operation, error);
     },
   };
+}
+
+function rotationSteps(
+  ctx: RouteContext,
+  deps: Deps,
+  pods: GitHubPodRuntime,
+  correlationId: string,
+): GitHubTokenRotationSteps {
+  return connectionSteps(ctx, deps, pods, correlationId, "github.pod.rotate-token");
 }
 
 // A rotation that stopped after its intent became durable is settled by the next listing, so a
@@ -486,6 +497,42 @@ function repositoryPageInput(
   return { id, generation, page };
 }
 
+function repositoryLookupInput(
+  ctx: RouteContext,
+): { readonly connection: GitHubConnectionIdentity; readonly repository: string } | undefined {
+  const id = decodedId(ctx.params.id);
+  if (!isGitHubConnectionId(id)) return undefined;
+  const params = ctx.url.searchParams;
+  const keys = [...params.keys()];
+  if (keys.length !== 2 || !keys.includes("generation") || !keys.includes("repository"))
+    return undefined;
+  const generation = positiveParameter(params.get("generation"));
+  const repository = params.get("repository");
+  if (generation === undefined || repository === null) return undefined;
+  return { connection: { id, generation }, repository };
+}
+
+// A person names a repository they know: it is proven like one added to a saved Pod, and nothing
+// is stored. The answer is what the form selects; the save proves it once more.
+function findRepository(ctx: RouteContext, deps: Deps): Promise<RouteResult> {
+  return withPodRequest(ctx, deps, "find-repository", async (pods, authority) => {
+    const input = repositoryLookupInput(ctx);
+    if (input === undefined) return invalidRequest(ctx, pods, "find-repository");
+    const found = await pods.findRepository(input.connection, input.repository, authority);
+    if (found.status === "failed") reportFailure(ctx, pods, "find-repository", found.reason);
+    else
+      recordGitHubPodActivity(
+        pods.activityLog,
+        authority.correlationId,
+        "find-repository",
+        "completed",
+        undefined,
+        1,
+      );
+    return result(found);
+  });
+}
+
 function listRepositories(ctx: RouteContext, deps: Deps): Promise<RouteResult> {
   return withPodRequest(ctx, deps, "list-repositories", async (pods, authority) => {
     const input = repositoryPageInput(ctx);
@@ -591,11 +638,12 @@ async function updatePod(
     }
     const selection = gitHubPodSelection(body);
     if (selection === undefined) return invalidRequest(ctx, pods, action);
+    const steps = connectionSteps(ctx, deps, pods, authority.correlationId, "github.pod.update");
     return saveResponse(
       ctx,
       pods,
       action,
-      await pods.update(podId, { ...common, ...selection }, authority),
+      await pods.update(podId, { ...common, ...selection }, authority, steps),
     );
   } catch (error) {
     return reportRouteError(ctx, pods, action, error, deps.diagnostics, authority.signal);
@@ -677,6 +725,11 @@ export const githubPodRoutes = [
     method: "GET",
     pattern: `${BASE}/connections/:id/repositories`,
     handler: listRepositories,
+  },
+  {
+    method: "GET",
+    pattern: `${BASE}/connections/:id/repository`,
+    handler: findRepository,
   },
   { method: "POST", pattern: `${BASE}/connections/:id/rotate`, handler: rotateToken },
   {

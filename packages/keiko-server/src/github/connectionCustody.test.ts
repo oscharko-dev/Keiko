@@ -143,9 +143,25 @@ it("stores a new connection under the id its caller reserved", async (context) =
   const { open } = fixture(context);
   const reserved = "github:99999999-aaaa-4bbb-8ccc-dddddddddddd";
   const { custody } = open();
-  const stored = await custody.save("https://github.com", TOKEN, undefined, CONTEXT, reserved);
+  const stored = await custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
+    id: reserved,
+    accountId: 21,
+  });
   expect(stored).toMatchObject({ status: "saved", connection: { id: reserved, generation: 1 } });
   expect(custody.list(CORRELATION).map(({ id }) => id)).toEqual([reserved]);
+});
+
+it("stores nothing for a replacement token of another account", async (context) => {
+  const { open, vault } = fixture(context);
+  const { custody } = open();
+  const refused = await custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
+    id: "github:99999999-aaaa-4bbb-8ccc-dddddddddddd",
+    accountId: 22,
+  });
+  // The account is compared before anything is written: no connection, no secret, no metadata.
+  expect(refused).toEqual({ status: "refused", reason: "different-account" });
+  expect(custody.list(CORRELATION)).toEqual([]);
+  expect(vault.list()).toEqual([]);
 });
 
 it.for([
@@ -156,16 +172,16 @@ it.for([
   async ([, reserved], context) => {
     const { open, vault } = fixture(context);
     const { custody } = open();
-    await custody.save(
-      "https://github.com",
-      TOKEN,
-      undefined,
-      CONTEXT,
-      "github:99999999-aaaa-4bbb-8ccc-dddddddddddd",
-    );
+    await custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
+      id: "github:99999999-aaaa-4bbb-8ccc-dddddddddddd",
+      accountId: 21,
+    });
     const stored = vault.list().length;
     await expect(
-      custody.save("https://github.com", TOKEN, undefined, CONTEXT, reserved),
+      custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
+        id: reserved,
+        accountId: 21,
+      }),
     ).rejects.toMatchObject({ code: "changed" });
     expect(custody.list(CORRELATION)).toHaveLength(1);
     expect(vault.list()).toHaveLength(stored);

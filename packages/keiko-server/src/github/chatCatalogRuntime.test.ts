@@ -75,7 +75,13 @@ describe("GitHub Chat catalog composition", () => {
     });
     const runtime = createGitHubChatCatalogRuntime(
       {
-        custody: { list: () => [], save: vi.fn(), verify: vi.fn(), remove: vi.fn() },
+        custody: {
+          list: () => [],
+          save: vi.fn(),
+          saveReplacement: vi.fn(),
+          verify: vi.fn(),
+          remove: vi.fn(),
+        },
         activityLog: {
           write: (event): void => {
             events.push(event);
@@ -141,7 +147,13 @@ describe("GitHub Chat catalog composition", () => {
       });
       const runtime = createGitHubChatCatalogRuntime(
         {
-          custody: { list: () => [], save: vi.fn(), verify: vi.fn(), remove: vi.fn() },
+          custody: {
+            list: () => [],
+            save: vi.fn(),
+            saveReplacement: vi.fn(),
+            verify: vi.fn(),
+            remove: vi.fn(),
+          },
           activityLog: { write: (): void => undefined },
           withPodWriteLease: (operation) => operation(),
           retireWithinPodWriteLease: () => false,

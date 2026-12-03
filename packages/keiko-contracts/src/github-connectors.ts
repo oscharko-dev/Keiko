@@ -209,3 +209,11 @@ export type GitHubRepositoryPageResponse =
       readonly repositories: readonly GitHubRepositoryIdentity[];
       readonly nextPage?: number;
     };
+
+/**
+ * One repository a person named by `owner/name`, proven with the connection's token: it exists,
+ * the token reads it and its pull requests. A Pod form selects it without paging the account.
+ */
+export type GitHubRepositoryLookupResponse =
+  | GitHubRepositoryPageFailure
+  | { readonly status: "found"; readonly repository: GitHubRepositoryIdentity };

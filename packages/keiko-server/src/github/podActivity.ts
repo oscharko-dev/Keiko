@@ -11,6 +11,7 @@ import {
 export type GitHubPodAction =
   | "list"
   | "list-repositories"
+  | "find-repository"
   | "create"
   | "update"
   | "rename"
@@ -53,6 +54,7 @@ const GITHUB_POD_ACTIVITY = defineActivityLogOperation({
       values: [
         "list",
         "list-repositories",
+        "find-repository",
         "create",
         "update",
         "rename",

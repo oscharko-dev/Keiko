@@ -227,8 +227,8 @@ function FileEntry({
           <span className={styles.cmpDiffFileName}>{name}</span>
           {folder === "" ? null : <span className={styles.cmpDiffFileFolder}>{folder}</span>}
         </span>
-        <span className="rv-stat add">+{file.addedLines}</span>
-        <span className="rv-stat del">−{file.removedLines}</span>
+        <span className={`rv-stat add ${styles.cmpDiffFileStat ?? ""}`}>+{file.addedLines}</span>
+        <span className={`rv-stat del ${styles.cmpDiffFileStat ?? ""}`}>−{file.removedLines}</span>
       </button>
     </li>
   );

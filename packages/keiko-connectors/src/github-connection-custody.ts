@@ -286,17 +286,23 @@ function resolver(
 
 export interface GitHubConnectionCustody {
   readonly list: (correlationId?: string) => readonly GitHubConnectionView[];
-  /**
-   * Stores a verified token. Without `edit` it becomes a new connection, under `reservedId` when
-   * the caller reserved one with `newGitHubConnectionId`.
-   */
+  /** Stores a verified token. Without `edit` it becomes a new connection. */
   readonly save: (
     baseUrl: unknown,
     token: unknown,
     edit: EditIdentity | undefined,
     context: GitHubConnectionWriteContext,
-    reservedId?: string,
   ) => Promise<GitHubConnectionSaveResponse>;
+  /**
+   * Stores the new token of a replacement as a connection of its own, under the id the caller
+   * reserved with `newGitHubConnectionId`, and only when it is the given account's token.
+   */
+  readonly saveReplacement: (
+    baseUrl: unknown,
+    token: unknown,
+    context: GitHubConnectionWriteContext,
+    candidate: GitHubReplacementCandidate,
+  ) => Promise<GitHubConnectionSaveResponse | GitHubReplacementRefusal>;
   readonly verify: (
     identity: EditIdentity,
     context: GitHubConnectionWriteContext,
@@ -337,6 +343,35 @@ export interface GitHubConnectionExecution {
   ) => string | undefined;
 }
 
+/** The new connection a token replacement stores: its reserved id and the account it must be. */
+export interface GitHubReplacementCandidate {
+  readonly id: string;
+  readonly accountId: number;
+}
+
+/** The new token belongs to another GitHub account: nothing was stored. */
+export interface GitHubReplacementRefusal {
+  readonly status: "refused";
+  readonly reason: "different-account";
+}
+
+function save(
+  options: GitHubConnectionCustodyOptions,
+  baseUrl: unknown,
+  token: unknown,
+  edit: EditIdentity | undefined,
+  context: GitHubConnectionWriteContext,
+  retirement: ConnectorCredentialRetirement | undefined,
+): Promise<GitHubConnectionSaveResponse>;
+function save(
+  options: GitHubConnectionCustodyOptions,
+  baseUrl: unknown,
+  token: unknown,
+  edit: EditIdentity | undefined,
+  context: GitHubConnectionWriteContext,
+  retirement: ConnectorCredentialRetirement | undefined,
+  candidate: GitHubReplacementCandidate,
+): Promise<GitHubConnectionSaveResponse | GitHubReplacementRefusal>;
 async function save(
   options: GitHubConnectionCustodyOptions,
   baseUrl: unknown,
@@ -344,8 +379,8 @@ async function save(
   edit: EditIdentity | undefined,
   context: GitHubConnectionWriteContext,
   retirement: ConnectorCredentialRetirement | undefined,
-  reservedId?: string,
-): Promise<GitHubConnectionSaveResponse> {
+  candidate?: GitHubReplacementCandidate,
+): Promise<GitHubConnectionSaveResponse | GitHubReplacementRefusal> {
   const endpoints = githubConnectionEndpoints(githubConnectionInputUrl(baseUrl));
   assertWriteAuthority(context);
   if (endpoints === undefined) return { status: "failed", reason: "target-refused" };
@@ -365,6 +400,23 @@ async function save(
   assertWriteAuthority(context);
   assertCurrentEdit(options, edit);
   if (verified.status === "failed") return verified;
+  // A replacement keeps the account its Pods read as. The account is decided before anything is
+  // stored, so a refused token never becomes a connection, not even for a moment.
+  if (candidate !== undefined && verified.account.id !== candidate.accountId)
+    return { status: "refused", reason: "different-account" };
+  const target = { edit, reservedId: candidate?.id };
+  const connection = storeVerified(options, verified, token, target, context, retirement);
+  return { status: "saved", connection };
+}
+
+function storeVerified(
+  options: GitHubConnectionCustodyOptions,
+  verified: Extract<GitHubVerifiedCandidate, { status: "verified" }>,
+  token: string,
+  target: { readonly edit: EditIdentity | undefined; readonly reservedId: string | undefined },
+  context: GitHubConnectionWriteContext,
+  retirement: ConnectorCredentialRetirement | undefined,
+): GitHubConnectionView {
   retirement?.recover(context.correlationId);
   // Without a snapshot the replay above had to keep every journaled reference. This save creates
   // the first valid one, so the journal is decided once more, in this process.
@@ -373,7 +425,7 @@ async function save(
     options,
     verified,
     token,
-    { edit, reservedId },
+    target,
     context.correlationId,
     retirement,
   );
@@ -381,7 +433,7 @@ async function save(
     retirement?.rearm();
     retirement?.recover(context.correlationId);
   }
-  return { status: "saved", connection };
+  return connection;
 }
 
 async function verifySaved(
@@ -475,8 +527,9 @@ export function createGitHubConnectionCustody(options: GitHubConnectionCustodyOp
         retirement?.recover(correlationId);
         return options.metadata.list().map(({ view }) => view);
       },
-      save: (url, token, edit, context, reservedId) =>
-        save(options, url, token, edit, context, retirement, reservedId),
+      save: (url, token, edit, context) => save(options, url, token, edit, context, retirement),
+      saveReplacement: (url, token, context, candidate) =>
+        save(options, url, token, undefined, context, retirement, candidate),
       verify: (identity, context) => verifySaved(options, identity, context, retirement),
       remove: (identity, context): void => {
         remove(options, identity, context, retirement);

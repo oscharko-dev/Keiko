@@ -38,6 +38,15 @@ export interface GitHubRotationRecord {
   readonly pods: readonly GitHubRotationPod[];
   /** Why the rotation paused, or why the first Pod that stayed did. */
   readonly refusal?: GitHubConnectionFailure;
+  /**
+   * The process that runs it, only while it is `running`. Another runtime on the same state
+   * settles a running rotation only once that process is gone; one without a process is settled.
+   */
+  readonly owner?: GitHubRotationOwner;
+}
+
+export interface GitHubRotationOwner {
+  readonly pid: number;
 }
 
 export interface GitHubRotationStore {
@@ -62,6 +71,7 @@ const RECORD_FIELDS = new Set([
   "atomic",
   "pods",
   "refusal",
+  "owner",
 ]);
 
 /** A key names one attempt; it has the shape of a random UUID. */
@@ -132,12 +142,24 @@ function hasValidOwnership(row: Record<string, unknown>): boolean {
   );
 }
 
+function isOwner(value: unknown): value is GitHubRotationOwner {
+  const row = podRecord(value);
+  return row !== undefined && Object.keys(row).length === 1 && positivePodInteger(row.pid);
+}
+
+/** A known state; only a running record names the process that runs it. */
+function hasValidState(row: Record<string, unknown>): boolean {
+  if (!STATES.has(row.state)) return false;
+  if (row.owner === undefined) return true;
+  return row.state === "running" && isOwner(row.owner);
+}
+
 function isRotationRecord(value: unknown): value is GitHubRotationRecord {
   const row = podRecord(value);
   if (row === undefined || !hasOnly(row, RECORD_FIELDS)) return false;
   return (
     hasValidOwnership(row) &&
-    STATES.has(row.state) &&
+    hasValidState(row) &&
     typeof row.atomic === "boolean" &&
     hasValidPods(row.pods) &&
     (row.refusal === undefined || isRefusal(row.refusal))

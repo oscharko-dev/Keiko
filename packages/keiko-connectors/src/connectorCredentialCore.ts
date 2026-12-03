@@ -79,9 +79,20 @@ interface ConnectorCredentialRetirementOptions {
   readonly readSecretReferences: () => readonly string[] | undefined;
   readonly refused: (correlationId: string, error: unknown) => void;
   readonly completed?: (correlationId: string, recoveredCount: number) => void;
+  /** The clock a failed replay waits on before it is tried again. */
+  readonly now?: () => number;
 }
 
+/** The first wait after a replay that left entries behind for a fault; it doubles each time. */
+export const CONNECTOR_RETIREMENT_RETRY_FIRST_MS = 5_000;
+/** The longest wait between two replays that keep failing. */
+export const CONNECTOR_RETIREMENT_RETRY_LONGEST_MS = 300_000;
+
 export interface ConnectorCredentialRetirement {
+  /**
+   * Replays the journal when it is due: at the start, after a new entry, or once the wait after a
+   * replay that a fault interrupted has passed. Otherwise it does nothing.
+   */
   readonly recover: (correlationId?: string) => void;
   /** Called after an authentic delete failure, while the caller still owns the custody lease. */
   readonly defer: (reference: string, correlationId?: string) => void;
@@ -128,12 +139,14 @@ function recoverRetirement(
   );
 }
 
+/** Replays the journal; true when a fault left an entry behind that a later replay may decide. */
 function recoverJournal(
   options: ConnectorCredentialRetirementOptions,
   correlationId: string,
-): void {
+): boolean {
   const { refused: recordRetirementRefusal } = options;
   let recoveredCount = 0;
+  let faulted = false;
   for (const reference of options.journal.list()) {
     try {
       const recovered = recoverRetirement(options, reference);
@@ -142,37 +155,77 @@ function recoverJournal(
           correlationId,
           new ConnectorCredentialRetirementBusyError("Retirement custody lease is busy."),
         );
+        faulted = true;
         // All entries share this custody guard. Wait for it at most once in a busy pass.
         break;
       }
       if (recovered) recoveredCount += 1;
     } catch (error) {
       recordRetirementRefusal(correlationId, error);
+      faulted = true;
     }
   }
   if (recoveredCount > 0) options.completed?.(correlationId, recoveredCount);
+  return faulted;
+}
+
+/**
+ * When the journal is replayed: once at the start, after each new entry, and after a replay a
+ * fault interrupted, again once a wait has passed that doubles up to a bound. Ordinary reads
+ * between replays never touch the journal.
+ */
+function createReplaySchedule(now: () => number): {
+  readonly due: () => boolean;
+  readonly arm: () => void;
+  readonly started: () => void;
+  readonly ended: (faulted: boolean) => void;
+} {
+  let armed = true;
+  let retryAt: number | undefined;
+  let wait = CONNECTOR_RETIREMENT_RETRY_FIRST_MS;
+  return {
+    due: () => armed || (retryAt !== undefined && now() >= retryAt),
+    arm: (): void => {
+      armed = true;
+    },
+    started: (): void => {
+      armed = false;
+      retryAt = undefined;
+    },
+    ended: (faulted): void => {
+      if (!faulted) {
+        wait = CONNECTOR_RETIREMENT_RETRY_FIRST_MS;
+        return;
+      }
+      retryAt = now() + wait;
+      wait = Math.min(wait * 2, CONNECTOR_RETIREMENT_RETRY_LONGEST_MS);
+    },
+  };
 }
 
 export function createConnectorCredentialRetirement(
   options: ConnectorCredentialRetirementOptions,
 ): ConnectorCredentialRetirement {
   const { refused: recordRetirementRefusal } = options;
-  let due = true;
+  const schedule = createReplaySchedule(options.now ?? Date.now);
   return {
     recover: (correlationId = ACTIVITY_LOG_UNKNOWN_CORRELATION_ID): void => {
-      if (!due) return;
-      due = false;
+      if (!schedule.due()) return;
+      schedule.started();
+      let faulted = true;
       try {
-        recoverJournal(options, correlationId);
+        faulted = recoverJournal(options, correlationId);
       } catch (error) {
         recordRetirementRefusal(correlationId, error);
+      } finally {
+        schedule.ended(faulted);
       }
     },
     // The entry may already exist as an intent; a failed deletion is due for replay either way.
     defer: (reference, correlationId = ACTIVITY_LOG_UNKNOWN_CORRELATION_ID): void => {
       try {
         options.journal.add(reference);
-        due = true;
+        schedule.arm();
       } catch (error) {
         recordRetirementRefusal(correlationId, error);
       }
@@ -180,9 +233,7 @@ export function createConnectorCredentialRetirement(
     intend: (reference): void => {
       options.journal.add(reference);
     },
-    rearm: (): void => {
-      due = true;
-    },
+    rearm: schedule.arm,
     // An entry that cannot be removed is harmless: replay keeps an active reference and finds a
     // deleted one already gone.
     settle: (reference, correlationId = ACTIVITY_LOG_UNKNOWN_CORRELATION_ID): void => {

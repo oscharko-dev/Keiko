@@ -1575,7 +1575,13 @@ a request without a paired app session as `authorization-changed`, and a request
 connection that a Pod still names as `connection-in-use`.
 
 `github.pod.activity` records repository-selection and lifecycle outcomes, including binds and
-unbinds. A Pod request its client closed is refused with `request-cancelled` and answered 499; it
+unbinds. A repository a person names by `owner/name` in the Pod form is one `find-repository`
+line: `completed` with `count` 1, or `refused` with the closed reason, such as
+`repository-unavailable` or `invalid-arguments`; the name itself is never recorded. A Pod moved
+to another connection whose old connection no Pod uses any more records that connection's
+removal as a `delete` line of the connection operation under the update's correlation, or a
+refused one when its token could not be removed. A Pod request its client closed is refused with
+`request-cancelled` and answered 499; it
 is not an internal failure and emits no server diagnostic. A token replacement is one
 `rotate-token` line under the request's correlation: `completed` with the number of Pods that now
 use the new token as `count`, or `refused` with the closed reason when no Pod moved, for instance

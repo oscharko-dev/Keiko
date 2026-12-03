@@ -143,7 +143,7 @@
   background: var(--inset);
 }
 
-.cmpDiffFiles button :global(.rv-stat) {
+.cmpDiffFiles button .cmpDiffFileStat {
   flex: none;
 }
 
@@ -170,7 +170,7 @@
 }
 
 /* The file a reader is in stays named while its lines scroll. */
-.cmpDiffBody :global(.rv-file) {
+.cmpDiffBody [data-diff-part="file"] {
   position: sticky;
   inset-block-start: calc(-1 * var(--space-4));
   z-index: 1;
@@ -179,7 +179,7 @@
 
 /* A window titled with its one file does not repeat the name above the lines; the heading stays
    in the document for assistive technology. */
-.cmpDiffBody.cmpDiffTitled :global(.rv-file) {
+.cmpDiffBody.cmpDiffTitled [data-diff-part="file"] {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;

@@ -34881,6 +34881,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         values: [
           "list",
           "list-repositories",
+          "find-repository",
           "create",
           "update",
           "rename",

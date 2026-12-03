@@ -18,6 +18,7 @@ import {
   type GitHubPodSelection,
   type GitHubPodUpdateRequest,
   type GitHubPodView,
+  type GitHubRepositoryLookupResponse,
   type GitHubRepositoryPageResponse,
   type GitHubTokenRotationResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -73,6 +74,18 @@ function reportRemovalFailure(steps: GitHubPodRemovalSteps, error: unknown): voi
   steps.failed(error);
 }
 
+/** What a Pod update reports about the connection a new binding left without a Pod. */
+export interface GitHubRebindSteps {
+  /** The connection the Pod left took its stored token along. */
+  readonly connectionRetired: () => void;
+  /** Its token could not be removed; the update is saved all the same. */
+  readonly cleanupFailed: (error: unknown) => void;
+}
+
+function reportCleanupFailure(steps: GitHubRebindSteps | undefined, error: unknown): void {
+  steps?.cleanupFailed(error);
+}
+
 export interface GitHubPodRuntime {
   readonly list: (ownerDigest: string) => readonly GitHubPodView[];
   readonly get: (ownerDigest: string, podId: string) => GitHubPodView | undefined;
@@ -87,6 +100,12 @@ export interface GitHubPodRuntime {
     page: number,
     context: Context,
   ) => Promise<GitHubRepositoryPageResponse>;
+  /** Proves one repository named `owner/name` with the connection's token. */
+  readonly findRepository: (
+    connection: GitHubConnectionIdentity,
+    repository: string,
+    context: Context,
+  ) => Promise<GitHubRepositoryLookupResponse>;
   readonly create: (
     request: GitHubPodCreateRequest,
     context: OperationContext,
@@ -95,6 +114,7 @@ export interface GitHubPodRuntime {
     podId: string,
     request: GitHubPodUpdateRequest,
     context: OperationContext,
+    steps?: GitHubRebindSteps,
   ) => Promise<GitHubPodSaveResponse>;
   readonly addRepository: (
     podId: string,
@@ -307,6 +327,22 @@ class PodRuntime implements GitHubPodRuntime {
     return context.current() ? result : { status: "failed", reason: "authorization-changed" };
   }
 
+  async findRepository(
+    connection: GitHubConnectionIdentity,
+    repository: string,
+    context: Context,
+  ): Promise<GitHubRepositoryLookupResponse> {
+    const slug = githubRepositorySlug(repository);
+    if (slug === undefined) return { status: "failed", reason: "invalid-arguments" };
+    if (this.#connection(connection) === undefined)
+      return { status: "failed", reason: "connection-changed" };
+    const proven = await proveGitHubRepository(this.#probe(connection, context), slug);
+    if (!context.current()) return { status: "failed", reason: "authorization-changed" };
+    if ("status" in proven) return proven;
+    const { id, owner, name } = proven;
+    return { status: "found", repository: { id, owner, name } };
+  }
+
   #original(podId: string, revision: number, context: OperationContext): GitHubStoredPod {
     assertCurrent(context);
     const original = this.#find(context.ownerDigest, podId);
@@ -318,6 +354,7 @@ class PodRuntime implements GitHubPodRuntime {
     context: OperationContext,
     record: GitHubStoredPod,
     original?: GitHubStoredPod,
+    steps?: GitHubRebindSteps,
   ): GitHubPodSaveResponse {
     return this.#options.connections.withPodWriteLease(() => {
       assertCurrent(context);
@@ -333,8 +370,39 @@ class PodRuntime implements GitHubPodRuntime {
       if (changesBinding && this.#connection(record.connection) === undefined)
         return { status: "failed", reason: "target-refused" };
       this.#store.write([...pods.filter(({ id }) => id !== record.id), record], removals);
+      if (original !== undefined && original.connection.id !== record.connection.id)
+        this.#retireLeft(original.connection, context.correlationId, steps);
       return { status: "saved", pod: this.#view(record) };
     });
+  }
+
+  /** Under the write lease: whether a Pod other than `except`, active or being removed, uses it. */
+  #shared(connectionId: string, except?: string): boolean {
+    const { active, removals } = this.#store.snapshot();
+    return [...active, ...removals].some(
+      (pod) => pod.id !== except && pod.connection.id === connectionId,
+    );
+  }
+
+  // Under the write lease, after a Pod moved to another connection: the connection it left takes
+  // its stored token along when no Pod uses it any more, as the last Pod's removal would. Only the
+  // exact generation the Pod used goes; a token saved under that connection since stays. A token
+  // that cannot be removed is reported and stays stored; the moved Pod is saved all the same.
+  #retireLeft(
+    left: GitHubConnectionIdentity,
+    correlationId: string,
+    steps: GitHubRebindSteps | undefined,
+  ): void {
+    try {
+      // An expired token goes too: no Pod can use it again.
+      if (this.#shared(left.id) || this.#options.connections.read(left) === undefined) return;
+      // A rotation that is not finished settles its own tokens; removing one would undo it.
+      if (this.#rotation.holds(left.id)) return;
+      if (this.#options.connections.retireWithinPodWriteLease(left.id, correlationId))
+        steps?.connectionRetired();
+    } catch (error) {
+      reportCleanupFailure(steps, error);
+    }
   }
 
   async #selection(
@@ -383,6 +451,7 @@ class PodRuntime implements GitHubPodRuntime {
     podId: string,
     request: GitHubPodUpdateRequest,
     context: OperationContext,
+    steps?: GitHubRebindSteps,
   ): Promise<GitHubPodSaveResponse> {
     const original = this.#original(podId, request.expectedRevision, context);
     const selection =
@@ -409,6 +478,7 @@ class PodRuntime implements GitHubPodRuntime {
         generation: changed ? nextGeneration(original.generation) : original.generation,
       },
       original,
+      steps,
     );
   }
 
@@ -444,17 +514,10 @@ class PodRuntime implements GitHubPodRuntime {
 
   // Under the write lease: a connection has no page of its own, so the last Pod that used it takes
   // its stored token along. Another Pod on the same connection, also one whose own removal is
-  // still pending, keeps it.
-  // Under the write lease: a connection has no page of its own, so the last Pod that used it takes
-  // its stored token along. Another Pod on the same connection, also one whose own removal is
   // still pending, keeps it. The retirement is reported the moment it happened, so it is on record
   // even when a later step of the removal fails and only a replay finishes it.
   #retireIfUnused(removed: GitHubStoredPod, correlationId: string, retired: () => void): void {
-    const { active, removals } = this.#store.snapshot();
-    const shared = [...active, ...removals].some(
-      (pod) => pod.id !== removed.id && pod.connection.id === removed.connection.id,
-    );
-    if (shared) return;
+    if (this.#shared(removed.connection.id, removed.id)) return;
     if (this.#options.connections.retireWithinPodWriteLease(removed.connection.id, correlationId))
       retired();
   }

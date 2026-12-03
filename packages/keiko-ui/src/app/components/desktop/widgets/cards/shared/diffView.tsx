@@ -108,20 +108,41 @@ function pieces(tokens: readonly SyntaxToken[], spans: readonly ChangedSpan[]): 
   return out;
 }
 
-// The global name stays on the element as a stable hook; the look comes from the module.
-const EMPH_CLASS = `rv-emph ${presentationStyles["cmp-diff-emph"] ?? ""}`.trim();
+// The global name stays on the element as a stable hook; the look comes from the module, by the
+// kind of the line the changed part is in.
+const EMPH_BASE = `rv-emph ${presentationStyles["cmp-diff-emph"] ?? ""}`;
+const EMPH_CLASS: Readonly<Record<DiffLine["kind"], string>> = {
+  add: `${EMPH_BASE} ${presentationStyles["cmp-diff-emph-add"] ?? ""}`.trim(),
+  del: `${EMPH_BASE} ${presentationStyles["cmp-diff-emph-del"] ?? ""}`.trim(),
+  ctx: EMPH_BASE.trim(),
+  meta: EMPH_BASE.trim(),
+};
 
-function pieceClass(part: Piece): string | undefined {
-  const syntax = part.kind === undefined ? undefined : `hl-${part.kind}`;
-  if (!part.changed) return syntax;
-  return syntax === undefined ? EMPH_CLASS : `${EMPH_CLASS} ${syntax}`;
+interface PieceStyle {
+  readonly kind: DiffLine["kind"];
+  /** The line wraps: runs of spaces break like any other, so they carry no class of their own. */
+  readonly wrapping: boolean;
 }
 
-function PieceSpans({ parts }: { readonly parts: readonly Piece[] }): ReactNode {
+function pieceClass(part: Piece, style: PieceStyle): string | undefined {
+  const plain = part.kind === undefined || (style.wrapping && part.kind === "ws");
+  const syntax = plain ? undefined : `hl-${part.kind}`;
+  if (!part.changed) return syntax;
+  const emph = EMPH_CLASS[style.kind];
+  return syntax === undefined ? emph : `${emph} ${syntax}`;
+}
+
+function PieceSpans({
+  parts,
+  style,
+}: {
+  readonly parts: readonly Piece[];
+  readonly style: PieceStyle;
+}): ReactNode {
   return parts.map((part, index) => {
     // The position is the identity of a piece of one immutable line.
     const key = `${String(index)}:${part.text}`;
-    const className = pieceClass(part);
+    const className = pieceClass(part, style);
     return part.changed ? (
       <mark key={key} className={className}>
         {part.text}
@@ -139,18 +160,25 @@ interface LineContentProps {
   /** A file name or extension the syntax is chosen by; `undefined` shows plain text. */
   readonly lang: string | undefined;
   readonly spans?: readonly ChangedSpan[] | undefined;
+  /** The line wraps inside a narrow column, as one half of the side-by-side view does. */
+  readonly wrapping?: boolean;
 }
 
 const NO_MARKS: readonly ChangedSpan[] = [];
 
 /** The text of one diff line: syntax colours where the language is known, changed words marked. */
-export function DiffLineContent({ line, lang, spans = NO_MARKS }: LineContentProps): ReactNode {
+export function DiffLineContent({
+  line,
+  lang,
+  spans = NO_MARKS,
+  wrapping = false,
+}: LineContentProps): ReactNode {
   const highlighted = line.kind !== "meta" && lang !== undefined && lang !== "code";
   if (!highlighted && spans.length === 0) return line.text;
   const tokens: readonly SyntaxToken[] = highlighted
     ? (highlightLines(line.text, langOf(lang))[0] ?? [])
     : [[undefined, line.text]];
-  return <PieceSpans parts={pieces(tokens, spans)} />;
+  return <PieceSpans parts={pieces(tokens, spans)} style={{ kind: line.kind, wrapping }} />;
 }
 
 interface DiffLineViewProps {
@@ -313,7 +341,7 @@ export function DiffFileSection({
       aria-labelledby={`${idPrefix}-${index}-h`}
       ref={sectionRef}
     >
-      <h3 id={`${idPrefix}-${index}-h`} className="rv-file mono">
+      <h3 id={`${idPrefix}-${index}-h`} className="rv-file mono" data-diff-part="file">
         <span className="rv-path">{file.path}</span>
         {file.oldPath !== undefined && (
           <span className="rv-oldpath">

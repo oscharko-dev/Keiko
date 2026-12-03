@@ -22,6 +22,8 @@ export {
   newGitHubConnectionId,
   isGitHubSecretRef,
   type GitHubConnectionCustody,
+  type GitHubReplacementCandidate,
+  type GitHubReplacementRefusal,
   type GitHubConnectionExecution,
   type GitHubConnectionWriteContext,
   type GitHubStoredConnection,

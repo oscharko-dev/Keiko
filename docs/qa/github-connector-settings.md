@@ -89,7 +89,10 @@ Jira's lazy opening and error mapping.
 
 Recovery visits only the references Keiko added to its retirement journal after a failed deletion or
 rollback. It checks pending entries on the first authorized custody access, including the Settings
-list, and after a new local journal entry. Reading an empty journal leaves the vault unopened. Each
+list, and after a new local journal entry. A replay that a busy lease or a storage fault interrupted
+is tried again by the next custody access once a wait has passed: 5 seconds, doubling up to 5
+minutes, and back to the start after a clean replay. Reads in between never touch the journal.
+Reading an empty journal leaves the vault unopened. Each
 entry has its own custody lease. Recovery preserves secrets referenced by active validated metadata.
 If the metadata file is missing, the pending entry remains in the journal for a later replay.
 For a journaled Jira Live Pod deletion, it removes the matching pending metadata only after the

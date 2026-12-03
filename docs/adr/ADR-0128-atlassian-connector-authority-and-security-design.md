@@ -154,13 +154,20 @@ connection is still in use is decided by the server alone, under the lease that 
 Pod write: removing a Pod retires the stored token when no other Pod names the connection, and a
 request to remove a connection that a Pod names is refused as `connection-in-use`, whoever asks.
 A form that saved a connection and closed without a Pod asks for its removal, which therefore
-cannot delete a token a saved Pod uses. A token is replaced without overwriting the working one:
+cannot delete a token a saved Pod uses. The Pod form lists the account's repositories page by
+page and also takes a repository by `owner/name`
+(`GET /api/github-connectors/connections/:id/repository`), proven like one added to a saved Pod
+and stored by nothing until the Pod is saved. A Pod moved to another connection takes the connection
+it left along, with its token, when no Pod, active or being removed, uses it any more and no
+unfinished token replacement names it; only the exact generation the Pod used goes, and a token that cannot be removed is reported while the move
+stays saved. A token is replaced without overwriting the working one:
 the new token becomes a connection of its own, each Pod moves onto it only after its repositories
 were proven with it, and the previous connection goes once no Pod is left on it. The server owns
 that replacement as one request (`POST /api/github-connectors/connections/:id/rotate`): a record
 that names both connections with the generation it owns is durable before the new token is
 stored. The new token must belong to the same GitHub account as the one it replaces: a Pod keeps
-the account it reads as, and a token of another account is refused before a Pod moves. A
+the account it reads as, and custody compares the account before it stores anything, so a token
+of another account never becomes a connection. A
 connection stored under the same id at another generation holds a token saved since; the rotation
 neither moves Pods away from it nor removes it. The repositories of
 the affected Pods are proven once each under one concurrency bound. The work goes in steps of at
@@ -180,6 +187,9 @@ pending Pods keep the token they have. A finished rotation is terminal: a repeat
 after a restart, is answered from the record, asks GitHub nothing and moves no Pod admitted
 later. A request for a connection no Pod uses stores nothing and keeps no record. One connection is rotated by one request at a time and has at most one open rotation; a
 paused one that moved no Pod gives way to a new attempt and its stored token goes with it. A
+running record names the process that runs it. Another runtime or process on the same state
+leaves a running rotation alone while that process lives and refuses to go on with it as busy;
+one whose process is gone, or whose runtime in this process stopped, is settled. A
 rotation that stopped anywhere is settled by its repeat or by the next listing: with Pods on the
 new token it is paused, without it is undone and its stored token removed, and no further token
 is stored for a connection while one that no Pod took could not be removed. When the store

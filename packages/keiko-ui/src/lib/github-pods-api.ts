@@ -4,6 +4,7 @@ import type {
   GitHubPodSaveResponse,
   GitHubPodUpdateRequest,
   GitHubPodView,
+  GitHubRepositoryLookupResponse,
   GitHubRepositoryPageResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { bffFetchJson } from "./http";
@@ -31,6 +32,19 @@ export function listGitHubRepositories(
   });
   return bffFetchJson(
     `${CONNECTORS}/connections/${encodeURIComponent(connection.id)}/repositories?${query.toString()}`,
+    { signal },
+  );
+}
+
+/** Proves one repository a person named by `owner/name` with the connection's token. */
+export function findGitHubRepository(
+  connection: Pick<GitHubConnectionView, "id" | "generation">,
+  repository: string,
+  signal: AbortSignal,
+): Promise<GitHubRepositoryLookupResponse> {
+  const query = new URLSearchParams({ generation: String(connection.generation), repository });
+  return bffFetchJson(
+    `${CONNECTORS}/connections/${encodeURIComponent(connection.id)}/repository?${query.toString()}`,
     { signal },
   );
 }
