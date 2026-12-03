@@ -554,6 +554,9 @@ const STATIC_API_BODIES = {
   },
   // Live Jira pods share the existing connector metadata owner; this fixture has no credentials.
   "/api/atlassian-connectors/credentials": { credentials: [] },
+  // GitHub Pods follow in Local Knowledge; this fixture has no GitHub connection and no Pod.
+  "/api/github-connectors/connections": { connections: [] },
+  "/api/github-connectors/pods": { pods: [] },
   // The Chat Connectors menu reads the central MCP owner's servers; this fixture configures none.
   "/api/mcp/servers": { revision: "static-evidence", servers: [] },
   // The desktop boot boundary resolves the layout owner before mounting persisted windows; the
