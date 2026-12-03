@@ -228,17 +228,23 @@ function replaceStoredSecret(
   });
 }
 
+// The connections the store counts against its bound; a staged one is a replacement's own.
+function ordinaryCount(records: readonly GitHubStoredConnection[]): number {
+  return records.filter(({ staged }) => staged !== true).length;
+}
+
 // A connection saved under a reserved id is the new token of a token replacement: it may be the
 // one connection more than the store keeps, because the replacement removes one again or itself.
-// That one is staged. Whether it is is decided here, under the lease that stores it, so a store
-// that filled while the token was verified is counted as it is now.
+// That one is staged, and the store holds at most one. Whether it is is decided here, under the
+// lease that stores it, so a store that filled while the token was verified is counted as it is now.
 function priorRecord(
   records: readonly GitHubStoredConnection[],
   edit: EditIdentity | undefined,
   reserved: boolean,
 ): GitHubStoredConnection | undefined {
   if (edit === undefined) {
-    if (records.length >= MAX_CONNECTIONS + (reserved ? 1 : 0))
+    const full = ordinaryCount(records) >= MAX_CONNECTIONS;
+    if (full && (!reserved || records.some(({ staged }) => staged === true)))
       throw new GitHubConnectionCustodyError("credential-limit");
     return undefined;
   }
@@ -283,7 +289,7 @@ function commitCandidate(
       { id, generation: (prior?.view.generation ?? 0) + 1 },
       (options.now ?? Date.now)(),
     );
-    const staged = prior === undefined && records.length >= MAX_CONNECTIONS;
+    const staged = prior === undefined && ordinaryCount(records) >= MAX_CONNECTIONS;
     const stored: GitHubStoredConnection = {
       view,
       secretRef: `github-pat:${randomUUID()}`,
@@ -567,8 +573,7 @@ function retiredByPromotion(
   const live = snapshot.find(({ view }) => view.id === retiring.id);
   if (live === undefined || live.staged === true) return undefined;
   if (live.view.generation === retiring.generation) return live;
-  const ordinary = snapshot.filter((entry) => entry.staged !== true).length;
-  return ordinary >= MAX_CONNECTIONS ? live : undefined;
+  return ordinaryCount(snapshot) >= MAX_CONNECTIONS ? live : undefined;
 }
 
 /**

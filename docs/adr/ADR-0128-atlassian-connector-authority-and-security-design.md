@@ -219,7 +219,9 @@ rotation moves every Pod onto it. It is then promoted, and the replaced connecti
 metadata write, so the store never lists more than 32 connections; a rotation stopped after its
 Pods moved and before that write is promoted by the next listing. A token saved under the replaced
 connection since its Pods moved stays only while the store has room for it beside the promoted
-one; otherwise it goes in that write too, since no Pod uses it. No Pod moves while a Pod the
+one; otherwise it goes in that write too, since no Pod uses it. Until that write, the replaced
+connection takes no further Pod, because the store has room for only one of the two. The store
+holds at most one staged connection and counts it apart from its bound. No Pod moves while a Pod the
 rotation did not admit, active or being removed, would keep the replaced token, because the store
 would then stay over its bound. Such a rotation keeps the repositories it proved with its record,
 in batches that each keep the time GitHub was asked for them, so one a rate limit paused goes on

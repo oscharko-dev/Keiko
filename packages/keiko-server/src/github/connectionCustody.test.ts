@@ -268,6 +268,44 @@ it.for([
   },
 );
 
+it("counts a staged token apart from the store's bound and holds at most one", async (context) => {
+  const { open } = fixture(context);
+  const { custody, execution } = open();
+  for (let index = 0; index < 32; index += 1)
+    await custody.save("https://github.com", TOKEN, undefined, CONTEXT);
+  const first = { id: "github:99999999-aaaa-4bbb-8ccc-dddddddddddd", generation: 1 };
+  const saved = await custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
+    id: first.id,
+    accountId: 21,
+    addressClass: "public",
+  });
+  expect(saved).toMatchObject({ status: "saved", staged: true });
+  // A freed slot takes a further replacement's token as an ordinary connection, not a second staged
+  // one, and an ordinary connection fits there too while the staged one waits.
+  const [freed] = custody.list(CORRELATION);
+  if (freed === undefined) throw new Error("Missing fixture connection");
+  custody.remove(freed, CONTEXT);
+  const second = await custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
+    id: "github:99999999-aaaa-4bbb-8ccc-eeeeeeeeeeee",
+    accountId: 21,
+    addressClass: "public",
+  });
+  expect(second).toMatchObject({ status: "saved", staged: false });
+  expect(custody.list(CORRELATION)).toHaveLength(32);
+  expect(execution.read(first)?.staged).toBe(true);
+  // Full again with one staged token: neither a connection nor a replacement fits.
+  await expect(custody.save("https://github.com", TOKEN, undefined, CONTEXT)).rejects.toMatchObject(
+    { code: "credential-limit" },
+  );
+  await expect(
+    custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
+      id: "github:99999999-aaaa-4bbb-8ccc-ffffffffffff",
+      accountId: 21,
+      addressClass: "public",
+    }),
+  ).rejects.toMatchObject({ code: "credential-limit" });
+});
+
 it("stores nothing for a replacement token of another account", async (context) => {
   const { open, vault } = fixture(context);
   const { custody } = open();

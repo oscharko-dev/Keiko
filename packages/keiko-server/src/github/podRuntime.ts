@@ -277,11 +277,13 @@ class PodRuntime implements GitHubPodRuntime {
     });
   }
 
-  // A connection a Pod can use: stored at exactly this generation, not expired, and not the new
-  // token a replacement holds beside a full store until it moves every Pod.
+  // A connection a Pod can use: stored at exactly this generation, not expired, not the new token
+  // a replacement holds beside a full store until it moves every Pod, and not the token such a
+  // replacement retires once its Pods are on the new one.
   #connection(identity: GitHubConnectionIdentity): ReturnType<GitHubConnectionRuntime["read"]> {
     const connection = this.#options.connections.read(identity);
-    if (connection?.staged === true) return undefined;
+    if (connection?.staged === true || this.#rotation.awaitsPromotion(identity.id))
+      return undefined;
     const expiry = connection?.view.expiresAt;
     const now = this.#options.now ?? Date.now;
     return expiry === undefined || Date.parse(expiry) > now() ? connection : undefined;

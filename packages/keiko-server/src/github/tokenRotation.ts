@@ -346,6 +346,20 @@ export class GitHubTokenRotation {
     );
   }
 
+  /**
+   * Whether the connection is the one a full store's rotation replaces while its Pods are already
+   * on the staged new token: no Pod may be bound to it until that token is promoted, because the
+   * store has room for only one of the two and the promotion retires this one.
+   */
+  awaitsPromotion(connectionId: string): boolean {
+    return this.#records().some(
+      (record) =>
+        record.source.id === connectionId &&
+        this.#options.connections.read(record.candidate)?.staged === true &&
+        this.#used(record.candidate.id),
+    );
+  }
+
   /** The rotations of an owner that can go on, by each connection they are about. */
   paused(ownerDigest: string): ReadonlyMap<string, GitHubPausedRotation> {
     const open = new Map<string, GitHubPausedRotation>();

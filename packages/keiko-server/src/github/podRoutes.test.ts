@@ -2161,6 +2161,48 @@ describe("GitHub token rotation", () => {
     expect(f.pods.list(f.ownerDigest).every((pod) => pod.connectionCurrent)).toBe(true);
   });
 
+  it("binds no Pod to a full store's replaced token while its Pods wait on the staged one", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    for (let index = 1; index < 32; index += 1) await connection(f);
+    const pods = await sixLargePods(f, source);
+    expect((await rotate(f, source)).body).toMatchObject({ status: "paused", moved: 0 });
+    const [record] = startedRotations(f) as readonly (StoredRotation & {
+      readonly candidate: GitHubConnectionIdentity;
+    })[];
+    if (record === undefined) throw new Error("Missing paused fixture rotation.");
+    pods.lift();
+    // The process stops once the Pods moved, before the new token is promoted.
+    const promote = vi
+      .spyOn(f.connections, "promoteWithinPodWriteLease")
+      .mockImplementationOnce(() => {
+        throw new Error("synthetic process stop");
+      });
+    expect((await resume(f, source)).status).not.toBe(200);
+    promote.mockRestore();
+    expect(
+      f.pods.list(f.ownerDigest).every((pod) => pod.connection.id === record.candidate.id),
+    ).toBe(true);
+    // The store has room for one of the two tokens: the replaced one takes no further Pod.
+    const bound = await invoke(f, {
+      method: "POST",
+      suffix: "/pods",
+      body: {
+        displayName: "Joined",
+        connection: source,
+        repositories: [REPOSITORY],
+        defaultRepositoryId: REPOSITORY.id,
+      },
+    });
+    expect(bound.body).toEqual({ status: "failed", reason: "target-refused" });
+    // The next listing promotes the new token and retires the replaced one in one write.
+    expect((await invoke(f, { method: "GET", suffix: "/pods" })).status).toBe(200);
+    expect(storedConnections(f)).toHaveLength(32);
+    expect(storedConnections(f)).toContain(record.candidate.id);
+    expect(storedConnections(f)).not.toContain(source.id);
+    expect(f.pods.list(f.ownerDigest).every((pod) => pod.connectionCurrent)).toBe(true);
+  });
+
   it("commits a pause once, in the request that runs the replacement", async () => {
     const f = fixture();
     const source = await connection(f);

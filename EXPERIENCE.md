@@ -208,7 +208,9 @@ Existing linked decisions and executable gates remain the source to check before
     request.
   - Evidence and validation: #4622, 2026-12-03 — the #1300 browser capture never reached network
     idle with the Local Knowledge window open. `useGitHubConnections.test.ts`,
-    `useJiraPodChoices.test.ts` and `useMcpServerChoices.test.ts` render each hook with a new reader
-    on every render and fail on the earlier sources.
+    `useGitHubPodChoices.test.ts`, `useJiraPodChoices.test.ts` and `useMcpServerChoices.test.ts`
+    render each hook with a new reader on every render and fail on the earlier sources. A search of
+    the built chunks for a parameter defaulted to a function literal found only that one reader;
+    the other defaulted readers stay module references, so the repair of the rest is precaution.
   - Retirement trigger: revisit when a lint rule rejects function parameters in effect dependency
     arrays across `keiko-ui`.

@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { GITHUB_CONNECTORS_CHANGED_EVENT, listGitHubPods } from "@/lib/github-pods-api";
@@ -56,10 +56,13 @@ export function useGitHubPodsCatalog(
     setRevision((value) => value + 1);
   }, []);
   useRefreshOnChange(active, reload);
+  // Only a new revision reads again. The reader is an effect event, so a reader that is a new
+  // function on every render, as a production bundle may make of the default, never loops.
+  const read = useEffectEvent((signal: AbortSignal) => list(signal));
   useEffect(() => {
     if (revision === 0) return;
     const controller = new AbortController();
-    void list(controller.signal)
+    void read(controller.signal)
       .then((items) => {
         if (controller.signal.aborted) return;
         known.current = true;
@@ -79,6 +82,6 @@ export function useGitHubPodsCatalog(
         if (!controller.signal.aborted) setLoading(false);
       });
     return (): void => controller.abort();
-  }, [list, revision]);
+  }, [revision]);
   return { pods, loading, failed, reload };
 }
