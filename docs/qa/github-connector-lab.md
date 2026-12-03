@@ -272,6 +272,28 @@ was checked again at `0eacf01f4`:
 The browser read's last two waits named a label the progress list no longer shows; they now wait
 for the finished progress step and the project key in the answer.
 
+## Large pull requests and the diff window
+
+What the lab and the tests pin for a pull request too large to read at once:
+
+- **Pages, never silent cuts.** Changed files are read twenty a page, up to GitHub's 3,000 files
+  (page 150). A page keeps the identity of every file under the result's byte ceiling; a diff that
+  does not fit is left out and the file says so. An incomplete result carries a fixed rule for
+  the model: say what was read, say that the rest was left out, read on only when the question
+  needs it. A combined diff GitHub refuses is named as refused.
+- **One list.** Every page is bound to the head and base the pull request itself reports in its
+  ID-addressed read, made before the page. A continuation from a result card is admitted only for
+  the list its card was offered for; a pull request that moved, or a card that holds no snapshot,
+  is refused with `pull-request-changed`. This costs one more request per page, two for a page
+  without added or changed rows. A model that pages on its own carries no expected list; only card
+  continuations are bound.
+- **Diff window.** A diff on a result card opens in a centred window: line numbers, syntax colours
+  for known languages and plain text for unknown ones, the words of a replaced line that changed
+  marked, one column or old beside new, a list of files for a combined diff, a changed file mode
+  named beside its file, copy and close. A diff the structured view cannot show in full is shown
+  as the text GitHub sent, in a scroll surface the keyboard reaches. A cut diff says that it is
+  cut.
+
 ## Chat catalog budget
 
 The ordinary Chat route's verified mixed Jira and GitHub offer contains 26 tool definitions.

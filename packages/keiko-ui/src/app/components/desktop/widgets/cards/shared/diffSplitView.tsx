@@ -25,48 +25,79 @@ export interface SplitRow {
   readonly new?: Side;
 }
 
-/** Where the run of lines of one kind that starts at `from` ends. */
-function runEnd(lines: readonly DiffLine[], from: number, kind: DiffLine["kind"]): number {
+// A line with the marker Git puts after it: "\\ No newline at end of file" describes the line
+// before it and belongs to that line's side alone.
+interface Entry extends Side {
+  readonly note?: Side;
+}
+
+function entriesOf(lines: readonly DiffLine[]): Entry[] {
+  const entries: Entry[] = [];
+  for (const [index, line] of lines.entries()) {
+    const last = entries.at(-1);
+    const attaches = line.kind === "meta" && last !== undefined && last.line.kind !== "meta";
+    if (attaches && last.note === undefined)
+      entries[entries.length - 1] = { ...last, note: { line, index } };
+    else entries.push({ line, index });
+  }
+  return entries;
+}
+
+/** Where the run of entries of one kind that starts at `from` ends. */
+function runEnd(entries: readonly Entry[], from: number, kind: DiffLine["kind"]): number {
   let index = from;
-  while (lines[index]?.kind === kind) index += 1;
+  while (entries[index]?.line.kind === kind) index += 1;
   return index;
 }
 
-function side(lines: readonly DiffLine[], index: number, end: number): Side | undefined {
-  const line = lines[index];
-  return index < end && line !== undefined ? { line, index } : undefined;
+const sideOf = (entry: Side): Side => ({ line: entry.line, index: entry.index });
+
+function row(before: Side | undefined, after: Side | undefined): SplitRow {
+  return {
+    ...(before === undefined ? {} : { old: sideOf(before) }),
+    ...(after === undefined ? {} : { new: sideOf(after) }),
+  };
+}
+
+// The line, and beneath it the marker of whichever side carries one.
+function pairRows(before: Entry | undefined, after: Entry | undefined): SplitRow[] {
+  const rows = [row(before, after)];
+  if (before?.note !== undefined || after?.note !== undefined)
+    rows.push(row(before?.note, after?.note));
+  return rows;
 }
 
 // A run of removed lines and the added lines that follow it share rows; what is left over on
 // either side stands alone opposite an empty cell.
-function changeRows(lines: readonly DiffLine[], from: number): { rows: SplitRow[]; end: number } {
-  const added = runEnd(lines, from, "del");
-  const end = runEnd(lines, added, "add");
+function changeRows(entries: readonly Entry[], from: number): { rows: SplitRow[]; end: number } {
+  const added = runEnd(entries, from, "del");
+  const end = runEnd(entries, added, "add");
   const rows: SplitRow[] = [];
   for (let offset = 0; offset < Math.max(added - from, end - added); offset += 1) {
-    const before = side(lines, from + offset, added);
-    const after = side(lines, added + offset, end);
-    rows.push({
-      ...(before === undefined ? {} : { old: before }),
-      ...(after === undefined ? {} : { new: after }),
-    });
+    const before = from + offset < added ? entries[from + offset] : undefined;
+    const after = added + offset < end ? entries[added + offset] : undefined;
+    rows.push(...pairRows(before, after));
   }
   return { rows, end };
 }
 
-/** The rows of one hunk: unchanged and meta lines on both sides, changes paired in order. */
+/**
+ * The rows of one hunk: an unchanged line on both sides, changes paired in order, and a marker
+ * such as a missing final newline beneath the line it describes, on that line's side only.
+ */
 export function splitRows(lines: readonly DiffLine[]): readonly SplitRow[] {
+  const entries = entriesOf(lines);
   const rows: SplitRow[] = [];
   let index = 0;
-  while (index < lines.length) {
-    const line = lines[index];
-    if (line === undefined) break;
-    if (line.kind === "del" || line.kind === "add") {
-      const change = changeRows(lines, index);
+  while (index < entries.length) {
+    const entry = entries[index];
+    if (entry === undefined) break;
+    if (entry.line.kind === "del" || entry.line.kind === "add") {
+      const change = changeRows(entries, index);
       rows.push(...change.rows);
       index = Math.max(change.end, index + 1);
     } else {
-      rows.push({ old: { line, index }, new: { line, index } });
+      rows.push(...pairRows(entry, entry));
       index += 1;
     }
   }

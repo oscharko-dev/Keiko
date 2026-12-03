@@ -46,7 +46,7 @@ describe("splitRows", () => {
     ]);
   });
 
-  it("keeps every line exactly once per side, in order", () => {
+  it("keeps every line once on its own side, in order", () => {
     const lines = [
       line("add", "1"),
       line("del", "2"),
@@ -57,7 +57,43 @@ describe("splitRows", () => {
     const rows = splitRows(lines);
     const old = rows.flatMap((row) => (row.old === undefined ? [] : [row.old.index]));
     const fresh = rows.flatMap((row) => (row.new === undefined ? [] : [row.new.index]));
-    expect(old).toEqual([1, 3, 4]);
+    // The marker follows an added line, so it stands on the new side only.
+    expect(old).toEqual([1, 4]);
     expect(fresh).toEqual([0, 2, 3]);
+  });
+
+  const NO_NEWLINE = "\\ No newline at end of file";
+
+  it("shows a missing final newline beneath the old line when only the old file lacks it", () => {
+    // `git diff` of a file without a final newline against the same text with one.
+    expect(shape([line("del", "last"), line("meta", NO_NEWLINE), line("add", "last")])).toEqual([
+      ["last", "last"],
+      [NO_NEWLINE, ""],
+    ]);
+  });
+
+  it("shows a missing final newline beneath the new line when only the new file lacks it", () => {
+    expect(shape([line("del", "last"), line("add", "last"), line("meta", NO_NEWLINE)])).toEqual([
+      ["last", "last"],
+      ["", NO_NEWLINE],
+    ]);
+  });
+
+  it("shows the marker on each side that lacks the newline, and on both for an unchanged line", () => {
+    expect(
+      shape([
+        line("del", "old"),
+        line("meta", NO_NEWLINE),
+        line("add", "new"),
+        line("meta", NO_NEWLINE),
+      ]),
+    ).toEqual([
+      ["old", "new"],
+      [NO_NEWLINE, NO_NEWLINE],
+    ]);
+    expect(shape([line("ctx", "kept"), line("meta", NO_NEWLINE)])).toEqual([
+      ["kept", "kept"],
+      [NO_NEWLINE, NO_NEWLINE],
+    ]);
   });
 });

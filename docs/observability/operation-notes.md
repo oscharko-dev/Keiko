@@ -1580,7 +1580,10 @@ is not an internal failure and emits no server diagnostic. `github.operation.rea
 closed operation name, outcome, hidden-content count and whether the result was trimmed,
 including repository listings from the Pod form. A refusal carries
 the closed cause, including a changed connection, invalid arguments, cancellation, a thrown
-transport error or an internal read failure. The correlation joins the request, provider and
+transport error or an internal read failure. A page of changed files that no longer belongs to
+the list it continues is refused as `pull-request-changed`: the pull request's own read, made
+under the same correlation before the page, reported another head or base, or the list a
+continuation belongs to could not be named. The correlation joins the request, provider and
 transport records without retaining the repository name, pull request number, author text or
 credential.
 

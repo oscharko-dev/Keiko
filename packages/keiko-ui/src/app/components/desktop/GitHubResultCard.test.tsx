@@ -805,8 +805,12 @@ describe("GitHub tool receipts in Chat history", () => {
     const cells = [...(kept?.children ?? [])];
     expect(cells.map((cell) => cell.getAttribute("aria-hidden"))).toEqual([null, "true"]);
     const files = within(dialog.getByRole("navigation", { name: "Files in this diff" }));
-    await user.click(files.getByTitle("b.txt"));
+    // Keyboard only: Enter on the file moves the view and the focus to that file.
+    files.getByTitle("b.txt").focus();
+    await user.keyboard("{Enter}");
     expect(dialog.getByRole("region", { name: /b\.txt/u })).toHaveFocus();
+    await user.click(files.getByTitle("a.txt"));
+    expect(dialog.getByRole("region", { name: /a\.txt/u })).toHaveFocus();
   });
 
   it("shows a patch the diff parser cannot read as the text GitHub sent", async () => {
