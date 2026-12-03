@@ -1043,7 +1043,7 @@ kept. The same image recorded the editor bundle evidence for that commit, and
 
 The review repairs that followed (result card notices and continuation, Pod card states) changed
 the optional locale catalogs and the result view again. The same Linux arm64 gates image, Node
-26.13.1, regenerated both records from a clean export of `dc4584cda` on 2026-12-03: all nine
+26.13.1, regenerated both records from a clean export on 2026-12-03, last for `4273a9099`: all nine
 updater Chromium cases passed in 1.6 minutes, the three producer records were refreshed and pass
 `npm run check:update-ui-evidence`, the fourteen captures were kept, and the editor bundle evidence
 recorded there passes `npm run check:editor-release-evidence`.
