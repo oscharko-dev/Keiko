@@ -54,6 +54,7 @@ function fixture(
     mode: "auto",
     expiresAtMs: 1_792_911_782_987,
   },
+  admitted: readonly string[] = [],
 ): Fixture {
   const client = {
     mcpServers: vi.fn(() => Promise.resolve(listed)),
@@ -66,9 +67,10 @@ function fixture(
     workspaceRoot: "/workspace",
     mcp: {
       actions: new Map(),
-      servers: new Map([
+      servers: new Map<string, { readonly remote: boolean }>([
         ["issues", { remote: true }],
         ["docs", { remote: false }],
+        ...admitted.map((name) => [name, { remote: true }] as const),
       ]),
     },
     mcpOAuth: new Map([
@@ -134,8 +136,9 @@ describe("a native run's MCP servers and their authorization (#3903 AC3)", () =>
   ] as const)(
     "shows the GitHub Pod's server as %s once the runtime reports it",
     async (reported, shown) => {
-      const { port, run } = fixture([{ name: CODING_GITHUB_SERVER_NAME, status: reported }]);
-      run.mcp?.servers.set(CODING_GITHUB_SERVER_NAME, { remote: true });
+      const { port } = fixture([{ name: CODING_GITHUB_SERVER_NAME, status: reported }], undefined, [
+        CODING_GITHUB_SERVER_NAME,
+      ]);
       const servers = await port.listMcpServers(RUN_ID, "cor-github");
       expect(servers?.find(({ name }) => name === CODING_GITHUB_SERVER_NAME)).toEqual({
         name: CODING_GITHUB_SERVER_NAME,

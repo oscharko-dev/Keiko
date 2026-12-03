@@ -4,7 +4,7 @@ import type { CatalogConsumer } from "../tool-catalog/catalogToolPorts.js";
 import type { GitHubCatalogContext } from "./chatCatalogRuntime.js";
 import { combinedAuthority, type GitHubObservationSource } from "./chatCatalogComposition.js";
 
-const WRITE: ToolConsumerActionIdentity = {
+const WRITE: ToolConsumerActionIdentity & { readonly risk: "write" } = {
   actionId: "synthetic-action",
   idempotencyKey: "synthetic-key",
   risk: "write",
@@ -37,7 +37,7 @@ describe("mixed-source write guard", () => {
   });
 
   it("refuses a write after a read in the current round", () => {
-    const port = authority({ hasRead: () => true });
+    const port = authority({ hasRead: () => true, retainsObservations: () => false });
     expect(port.preview("synthetic", WRITE)).toMatchObject({ ok: false });
   });
 });

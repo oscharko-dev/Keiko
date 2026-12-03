@@ -34729,6 +34729,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "credential-limit",
           "storage-busy",
           "authorization-changed",
+          "invalid-request",
           "storage-unavailable",
           "metadata-missing",
           "request-cancelled",

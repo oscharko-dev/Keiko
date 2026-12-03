@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "2cbe1afe902bb3cae56bab1cb2e24ea51fb3f14852d85bb8366b6aecb7e14ae4",
+    "catalogDigest": "f4a1f319e201ae275d5270749ad346db0db68c1f384961b1cb77e17246236630",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36116,6 +36116,7 @@
               "credential-limit",
               "storage-busy",
               "authorization-changed",
+              "invalid-request",
               "storage-unavailable",
               "metadata-missing",
               "request-cancelled",
@@ -36135,8 +36136,8 @@
         "failureClasses": ["github-connection-custody"],
         "proofIds": ["github.connection.activity.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/connectionActivity.ts:22",
-        "emitterSites": ["packages/keiko-server/src/github/connectionActivity.ts:95"]
+        "registrationSite": "packages/keiko-server/src/github/connectionActivity.ts:23",
+        "emitterSites": ["packages/keiko-server/src/github/connectionActivity.ts:97"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36379,7 +36380,7 @@
         "proofIds": ["github.transport.failed.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:55",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:384"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:387"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -129274,7 +129275,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/github/connectionRoutes.ts:84",
+      "site": "packages/keiko-server/src/github/connectionRoutes.ts:101",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -132926,7 +132927,7 @@
     {
       "op": "github.connection.activity",
       "category": "setup",
-      "site": "packages/keiko-server/src/github/connectionActivity.ts:25",
+      "site": "packages/keiko-server/src/github/connectionActivity.ts:26",
       "package": "keiko-server"
     },
     {

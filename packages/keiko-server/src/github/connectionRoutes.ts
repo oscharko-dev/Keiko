@@ -58,6 +58,23 @@ function invalid(context: RouteContext): RouteResult {
   return failure(400, "BAD_REQUEST", "GitHub connection settings are invalid.", context);
 }
 
+function reportRefusal(
+  runtime: GitHubConnectionRuntime | undefined,
+  context: RouteContext,
+  action: Action | "list",
+  reason: "invalid-request" | "authorization-changed",
+): void {
+  if (runtime === undefined) return;
+  recordGitHubConnectionActivity(
+    runtime.activityLog,
+    correlationIdOrUnknown(context.correlationId),
+    action,
+    "refused",
+    reason,
+    reason === "invalid-request" ? "validation-failed" : "authority-denied",
+  );
+}
+
 function reportUnexpectedError(
   context: RouteContext,
   runtime: GitHubConnectionRuntime,
@@ -100,8 +117,11 @@ function reportUnexpectedError(
 }
 
 function settingsList(context: RouteContext, deps: SettingsDeps): RouteResult {
-  if (resolveAppSessionReadAuthority(deps, context.req) === undefined) return denied(context);
   const runtime = deps.githubConnections;
+  if (resolveAppSessionReadAuthority(deps, context.req) === undefined) {
+    reportRefusal(runtime, context, "list", "authorization-changed");
+    return denied(context);
+  }
   if (runtime === undefined) return unavailable(context);
   const correlation = correlationIdOrUnknown(context.correlationId);
   try {
@@ -222,6 +242,15 @@ function recordMutationError(
   return reportUnexpectedError(context, runtime, action, diagnostics, error);
 }
 
+function refuseInvalid(
+  context: RouteContext,
+  runtime: GitHubConnectionRuntime,
+  action: Action,
+): RouteResult {
+  reportRefusal(runtime, context, action, "invalid-request");
+  return invalid(context);
+}
+
 async function applyMutation(
   context: RouteContext,
   runtime: GitHubConnectionRuntime,
@@ -231,10 +260,11 @@ async function applyMutation(
 ): Promise<RouteResult> {
   const correlation = write.correlationId;
   const fields = actionFields(action);
-  if (Object.keys(body).some((key) => !fields.has(key))) return invalid(context);
+  if (Object.keys(body).some((key) => !fields.has(key)))
+    return refuseInvalid(context, runtime, action);
   const edit = editId(context, body);
   if (action === "delete" || action === "verify") {
-    if (edit === undefined) return invalid(context);
+    if (edit === undefined) return refuseInvalid(context, runtime, action);
     if (action === "verify") {
       return recordSave(runtime, correlation, action, await runtime.custody.verify(edit, write));
     }
@@ -242,7 +272,7 @@ async function applyMutation(
     recordGitHubConnectionActivity(runtime.activityLog, correlation, action, "completed");
     return { status: 200, headers: NO_STORE, body: { ok: true } };
   }
-  if (action === "update" && edit === undefined) return invalid(context);
+  if (action === "update" && edit === undefined) return refuseInvalid(context, runtime, action);
   const result = await runtime.custody.save(body.baseUrl, body.token, edit, write);
   return recordSave(runtime, correlation, action, result);
 }
@@ -253,8 +283,11 @@ async function mutate(
   action: Action,
 ): Promise<RouteResult> {
   const authority = resolveAppSessionReadAuthority(deps, context.req);
-  if (authority === undefined) return denied(context);
   const runtime = deps.githubConnections;
+  if (authority === undefined) {
+    reportRefusal(runtime, context, action, "authorization-changed");
+    return denied(context);
+  }
   if (runtime === undefined) return unavailable(context);
   const correlationId = correlationIdOrUnknown(context.correlationId);
   const cancellation = createRequestCancellation(context, "GitHub connection request closed");
@@ -278,7 +311,10 @@ async function mutate(
         correlationId,
         write.signal.aborted ? "request-cancelled" : "authorization-changed",
       );
-    if (body.kind === "rejected") return body.response;
+    if (body.kind === "rejected") {
+      reportRefusal(runtime, context, action, "invalid-request");
+      return body.response;
+    }
     return await applyMutation(context, runtime, action, body.value, write);
   } catch (error) {
     if (error instanceof RequestBodyCancelledError)

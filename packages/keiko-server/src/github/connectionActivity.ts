@@ -14,6 +14,7 @@ type Failure =
   | "credential-limit"
   | "storage-busy"
   | "authorization-changed"
+  | "invalid-request"
   | "storage-unavailable"
   | "metadata-missing"
   | "request-cancelled"
@@ -64,6 +65,7 @@ const GITHUB_CONNECTION_ACTIVITY = defineActivityLogOperation({
         "credential-limit",
         "storage-busy",
         "authorization-changed",
+        "invalid-request",
         "storage-unavailable",
         "metadata-missing",
         "request-cancelled",

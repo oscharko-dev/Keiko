@@ -293,6 +293,36 @@ function expectConnectionDiagnostic(
   }
 }
 
+function spyOnCustody(f: RouteFixture): Mock[] {
+  const spies = [
+    vi.spyOn(f.runtime.custody, "save"),
+    vi.spyOn(f.runtime.custody, "verify"),
+    vi.spyOn(f.runtime.custody, "remove"),
+  ];
+  cleanups.push(() => {
+    for (const spy of spies) spy.mockRestore();
+  });
+  return spies;
+}
+
+function expectOneCorrelatedRefusal(
+  f: RouteFixture,
+  expected: { readonly action: string; readonly reason: string; readonly errorKind: string },
+): void {
+  f.sink.flush?.();
+  const raw = readPersistedActivityLog(f.stateDir);
+  const lines = persistedActivityLogLines(raw, "github.connection.activity");
+  expect(lines).toHaveLength(1);
+  const [line] = lines;
+  if (line === undefined) throw new Error("Missing GitHub connection refusal activity");
+  expect(expectActivityLogProof("github.connection.activity.body-free", line)).toMatchObject({
+    ...expected,
+    outcome: "refused",
+    correlationId: CORRELATION,
+  });
+  expect(raw).not.toContain(TOKEN);
+}
+
 describe("GitHub Settings connection custody on the BFF routes", () => {
   it("reports an unexpected Settings body-read failure once with redacted correlation", async () => {
     const f = fixture();
@@ -854,6 +884,79 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
     expect(new Headers(options?.headers).has("authorization")).toBe(false);
   });
 
+  it("records one correlated refusal for an unsupported mutation field without touching custody", async () => {
+    const f = fixture();
+    const spies = spyOnCustody(f);
+    const result = await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN, extra: true });
+    expect(result).toMatchObject({ status: 400, body: { error: { code: "BAD_REQUEST" } } });
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+    expectOneCorrelatedRefusal(f, {
+      action: "create",
+      reason: "invalid-request",
+      errorKind: "validation-failed",
+    });
+  });
+
+  it("records one correlated refusal for an invalid edit identity without touching custody", async () => {
+    const f = fixture();
+    await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
+    const identity = readConnection(f.runtime);
+    f.sink.flush?.();
+    const priorLines = persistedActivityLogLines(
+      readPersistedActivityLog(f.stateDir),
+      "github.connection.activity",
+    ).length;
+    const spies = spyOnCustody(f);
+    const result = await invoke(f, "DELETE", "/:id", { generation: 0 }, identity);
+    expect(result).toMatchObject({ status: 400, body: { error: { code: "BAD_REQUEST" } } });
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    f.sink.flush?.();
+    const lines = persistedActivityLogLines(
+      readPersistedActivityLog(f.stateDir),
+      "github.connection.activity",
+    );
+    expect(lines).toHaveLength(priorLines + 1);
+    expect(
+      expectActivityLogProof("github.connection.activity.body-free", lines.at(-1) ?? ""),
+    ).toMatchObject({
+      action: "delete",
+      outcome: "refused",
+      reason: "invalid-request",
+      errorKind: "validation-failed",
+      correlationId: CORRELATION,
+    });
+  });
+
+  it("records one correlated refusal for a request without a paired app session", async () => {
+    const f = fixture();
+    const spies = spyOnCustody(f);
+    const result = await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN }, undefined, {
+      cookie: "",
+    });
+    expect(result).toMatchObject({ status: 403, body: { error: { code: "DENIED" } } });
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+    expectOneCorrelatedRefusal(f, {
+      action: "create",
+      reason: "authorization-changed",
+      errorKind: "authority-denied",
+    });
+  });
+
+  it("records one correlated refusal for a rejected JSON body", async () => {
+    const f = fixture();
+    const spies = spyOnCustody(f);
+    const result = await invoke(f, "POST", "", []);
+    expect(result).toMatchObject({ status: 400, body: { error: { code: "BAD_REQUEST" } } });
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    expectOneCorrelatedRefusal(f, {
+      action: "create",
+      reason: "invalid-request",
+      errorKind: "validation-failed",
+    });
+  });
+
   it("refuses an unpaired request and persists only classified GitHub refusal facts", async () => {
     const f = fixture();
     await expect(
@@ -877,8 +980,9 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
       readPersistedActivityLog(f.stateDir),
       "github.connection.activity",
     );
-    expect(lines).toHaveLength(1);
-    for (const line of lines) {
+    expect(lines).toHaveLength(2);
+    const classified = lines.at(-1);
+    for (const line of classified === undefined ? [] : [classified]) {
       expect(expectActivityLogProof("github.connection.activity.body-free", line)).toMatchObject({
         action: "create",
         outcome: "refused",

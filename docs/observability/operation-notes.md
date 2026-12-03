@@ -1569,6 +1569,10 @@ GitHub transport converts an exception into a connector outcome. Its correlation
 gateway attempt, including when DNS admission or response projection fails outside the request.
 It carries no error message, upstream response, credential or endpoint.
 
+`github.connection.activity` records every refusal of a connection request, also the ones that
+never reach custody: a malformed or unsupported mutation and a rejected body as `invalid-request`,
+a request without a paired app session as `authorization-changed`.
+
 `github.pod.activity` records repository-selection and lifecycle outcomes, including binds and
 unbinds. A Pod request its client closed is refused with `request-cancelled` and answered 499; it
 is not an internal failure and emits no server diagnostic. `github.operation.read` records the
