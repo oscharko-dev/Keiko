@@ -34931,6 +34931,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "unsupported-runtime",
           "pod-unavailable",
           "confirmation-unconfirmed",
+          "request-cancelled",
         ],
       },
     },

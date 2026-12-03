@@ -136,6 +136,7 @@ interface Endpoint {
   readonly body?: unknown;
   readonly id?: string;
   readonly cookie?: string;
+  readonly onContext?: (ctx: RouteContext) => void;
 }
 
 function invoke(f: Fixture, endpoint: Endpoint): Promise<RouteResult> {
@@ -157,6 +158,7 @@ function invoke(f: Fixture, endpoint: Endpoint): Promise<RouteResult> {
     url: new URL(pattern + (endpoint.query ?? ""), "http://127.0.0.1"),
     correlationId: CORRELATION,
   };
+  endpoint.onContext?.(ctx);
   return route.handler(ctx, {
     codingAppSessionChannel: f.channel,
     serverPrincipal: f.serverPrincipal,
@@ -555,6 +557,47 @@ describe("GitHub Pod human routes", () => {
     });
     expect(line).not.toContain(REPOSITORY.owner);
     expect(line).not.toContain(PRIVATE_FIXTURE);
+  });
+
+  it("records a repository listing its client closed as cancelled, not as an internal failure", async () => {
+    const f = fixture();
+    const verified = await connection(f);
+    let closeClient: () => void = () => {
+      throw new Error("Missing fixture request");
+    };
+    f.fetchImpl.mockImplementationOnce(
+      (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          if (signal == null) throw new Error("The listing carries no cancellation signal.");
+          signal.addEventListener("abort", () => {
+            reject(signal.reason as Error);
+          });
+          closeClient();
+        }),
+    );
+    const response = await invoke(f, {
+      method: "GET",
+      suffix: "/connections/:id/repositories",
+      id: verified.id,
+      query: `?generation=${String(verified.generation)}&page=1`,
+      onContext: (ctx) => {
+        closeClient = (): void => {
+          ctx.res.emit("close");
+        };
+      },
+    });
+    expect(response.status).toBe(499);
+    expect(response.body).toMatchObject({ error: { code: "REQUEST_CANCELLED" } });
+    expect(f.diagnostic).not.toHaveBeenCalled();
+    f.sink.flush?.();
+    const facts = persistedActivityLogLines(
+      readPersistedActivityLog(f.stateDir),
+      "github.pod.activity",
+    ).map((line) => expectActivityLogProof("github.pod.activity.body-free", line));
+    expect(facts.map(({ action, outcome, reason }) => [action, outcome, reason])).toEqual([
+      ["list-repositories", "refused", "request-cancelled"],
+    ]);
   });
 
   it("proves metadata and pull access, retains unknown permissions, and restores the server binding", async () => {

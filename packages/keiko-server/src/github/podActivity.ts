@@ -32,7 +32,8 @@ export type GitHubPodFailure =
   | "internal"
   | "unsupported-runtime"
   | "pod-unavailable"
-  | "confirmation-unconfirmed";
+  | "confirmation-unconfirmed"
+  | "request-cancelled";
 
 const GITHUB_POD_ACTIVITY = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -98,6 +99,7 @@ const GITHUB_POD_ACTIVITY = defineActivityLogOperation({
         "unsupported-runtime",
         "pod-unavailable",
         "confirmation-unconfirmed",
+        "request-cancelled",
       ],
     },
     completeness: { type: "string", dataClass: "completeness-state", required: true },

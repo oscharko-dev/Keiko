@@ -109,7 +109,14 @@ function reportRouteError(
   action: GitHubPodAction,
   error: unknown,
   diagnostics: ServerDiagnosticSink | undefined,
+  signal: AbortSignal,
 ): RouteResult {
+  // A request its client closed is not a product failure: whatever the interrupted work threw,
+  // the closed reason is the cancellation, as for a connection request.
+  if (signal.aborted) {
+    reportFailure(ctx, pods, action, "request-cancelled");
+    return refusal(ctx, 499, "REQUEST_CANCELLED", "The GitHub Pod request was cancelled.");
+  }
   if (error instanceof GitHubPodError) {
     reportFailure(ctx, pods, action, error.code);
     return podErrorResponse(ctx, error);
@@ -176,7 +183,7 @@ async function withPodRequest(
     return pods === undefined ? unavailable(ctx) : await run(pods, authority);
   } catch (error) {
     if (pods === undefined) throw error;
-    return reportRouteError(ctx, pods, action, error, deps.diagnostics);
+    return reportRouteError(ctx, pods, action, error, deps.diagnostics, authority.signal);
   } finally {
     authority.dispose();
   }
@@ -340,7 +347,7 @@ async function updatePod(
       await pods.update(podId, { ...common, ...selection }, authority),
     );
   } catch (error) {
-    return reportRouteError(ctx, pods, action, error, deps.diagnostics);
+    return reportRouteError(ctx, pods, action, error, deps.diagnostics, authority.signal);
   }
 }
 

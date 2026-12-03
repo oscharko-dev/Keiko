@@ -1570,8 +1570,10 @@ gateway attempt, including when DNS admission or response projection fails outsi
 It carries no error message, upstream response, credential or endpoint.
 
 `github.pod.activity` records repository-selection and lifecycle outcomes, including binds and
-unbinds. `github.operation.read` records the closed operation name, outcome, hidden-content count
-and whether the result was trimmed, including repository listings from Settings. A refusal carries
+unbinds. A Pod request its client closed is refused with `request-cancelled` and answered 499; it
+is not an internal failure and emits no server diagnostic. `github.operation.read` records the
+closed operation name, outcome, hidden-content count and whether the result was trimmed,
+including repository listings from the Pod form. A refusal carries
 the closed cause, including a changed connection, invalid arguments, cancellation, a thrown
 transport error or an internal read failure. The correlation joins the request, provider and
 transport records without retaining the repository name, pull request number, author text or
