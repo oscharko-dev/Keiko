@@ -116,7 +116,18 @@ function compareCase(access) {
     args: { base, head },
     verify: async (result) => {
       const expected = await native(access, `/compare/${base}...${head}?${PAGE}`);
-      itemsMatch(result, expected.files, ["path", "status"], ["filename", "status"]);
+      // A comparison projects its summary, its commits and, where GitHub sends them, its files.
+      const rows = (key) => ({ items: result.items.filter((row) => typeof row[key] === "string") });
+      itemsMatch(rows("path"), expected.files, ["path", "status"], ["filename", "status"]);
+      itemsMatch(rows("commit"), expected.commits, ["commit"], ["sha"]);
+      const summary = result.items.find((row) => row.aheadBy !== undefined);
+      requireLab(
+        summary?.status === expected.status &&
+          summary.aheadBy === expected.ahead_by &&
+          summary.behindBy === expected.behind_by &&
+          summary.commitCount === expected.total_commits,
+        "qualification-api-mismatch",
+      );
     },
   };
 }

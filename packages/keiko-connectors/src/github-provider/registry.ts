@@ -222,6 +222,8 @@ const COUNT_FIELDS = [
   "reviewCount",
   "commentCount",
   "commitCount",
+  "aheadBy",
+  "behindBy",
   "checkCount",
   "additions",
   "deletions",

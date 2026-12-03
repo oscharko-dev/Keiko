@@ -119,6 +119,30 @@ missing permissions, exhausted headroom, repeated account identities and an inco
 registry. A second authorized reviewer account is required to complete the reset and preflight,
 exercise the populated review queue and pending review, and qualify a real model journey.
 
+On 2026-12-03, the complete lab ran against GitHub.com with the single-credential setup: the
+repository's GitHub Actions identity as fixture author, and one collaborator account that only
+has access to the lab repositories as operator and reviewer.
+
+- Two full resets completed. Each produced eleven fixtures with all states, and both reported the
+  same fixture digest (`0c6153df…2fe0`), so a second run resets the lab to the same state. The
+  second reset retired the first generation. The preflight passed with two distinct identities.
+- The read matrix verified all fifteen operations against independent GitHub API calls. The
+  review queue held one requested review and the pending review one review, so both are populated
+  and no longer empty controls. The review threads were read through the node-ID GraphQL lookup,
+  and the review queue item was confirmed by its ID-addressed pull read.
+- GitHub returned HTTP 406 for the combined diff of the 900-file fixture, and the three 20-file
+  pages matched. The injection fixture reported two hidden elements each for the description,
+  the comment and the file. The out-of-scope control dispatched zero requests.
+- The sample journey read the small fixture as open with two changed files and an unchanged head.
+
+The first run of that matrix failed on the comparison read: its new summary carried two fields
+the result schema did not name, and the managed host rejected the result. The hermetic tests had
+not run the projection through the host. The schema now names the fields, and
+`githubManagedProvider.test.ts` runs a comparison through the real host.
+
+Thread comments in this setup belong to the operator, because the same credential writes the
+author-phase review; the pull requests themselves belong to `github-actions[bot]`.
+
 ## Browser qualification
 
 Build the product and install Playwright Chromium before starting the browser probes. Use a

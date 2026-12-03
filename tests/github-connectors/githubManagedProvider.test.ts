@@ -116,3 +116,67 @@ it("keeps the review-thread query validated against the six official GitHub sche
     "8175f56f101dc1232ce14132394b76fbc7a10b9f15fa7e77e6bfd6272fc4d1f3",
   );
 });
+
+// The managed host validates a result against the operation's result schema. A projection that
+// emits a field the schema does not name is rejected there, whatever its own tests say.
+it("returns a comparison with its summary, commits and files through the managed host", async () => {
+  const write = vi.fn<(event: unknown) => void>();
+  const comparison = {
+    status: "ahead",
+    ahead_by: 2,
+    behind_by: 0,
+    total_commits: 2,
+    commits: [{ sha: "c".repeat(40), commit: { message: "Synthetic commit" } }],
+    files: [{ filename: "src/fixture.ts", status: "modified", additions: 1, deletions: 0 }],
+  };
+  const fetchImpl = vi.fn((url: unknown, _options: RequestInit | undefined) =>
+    Promise.resolve(
+      typeof url === "string" && url.endsWith("/user")
+        ? Response.json({ id: 8, login: "synthetic-reviewer" })
+        : Response.json(comparison),
+    ),
+  );
+  const gateway = {
+    baseUrl: "https://github.com",
+    gatewayLog: (): ReturnType<GitHubGatewayHttpOptions["gatewayLog"]> => ({ write }),
+    resolveToken: (): string => TOKEN,
+    fetchImpl,
+  };
+  const verification = await verifyGatewayGitHubConnection(gateway);
+  if (verification.status !== "verified") throw new TypeError("Invalid fixture connection");
+  const binding = {
+    endpoints: verification.target.endpoints,
+    scope: createGitHubRepositoryScope([{ id: 7, owner: "fixture", name: "allowed" }], 7, 1),
+    accountId: verification.account.id,
+  };
+  const provider = createGitHubReadProvider({
+    binding: () => binding,
+    request: (_binding, request, context) =>
+      requestGatewayGitHubRead(
+        { ...gateway, signal: context.signal },
+        verification.target,
+        request,
+      ),
+    maxTextBytes: () => 2048,
+    activity: { recordRead: vi.fn() },
+  });
+  const host = createManagedMcpHost({ providers: [provider], log: { write } });
+  try {
+    await host.admit("github-managed-compare");
+    const result = await host.call(
+      "github.compare",
+      { base: "b".repeat(40), head: "c".repeat(40) },
+      modelContext(),
+    );
+    expect(result).toMatchObject({
+      outcome: "succeeded",
+      items: [
+        { status: "ahead", aheadBy: 2, behindBy: 0, commitCount: 2 },
+        { commit: "c".repeat(40) },
+        { path: "src/fixture.ts", status: "modified" },
+      ],
+    });
+  } finally {
+    await host.close();
+  }
+});
