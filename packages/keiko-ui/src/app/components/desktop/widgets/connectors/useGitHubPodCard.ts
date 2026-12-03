@@ -24,7 +24,13 @@ type GitHubPodOperation = "verify" | "rotate" | "rebind" | "remove";
 /** What a token replacement left behind when it did not replace the token everywhere. */
 export type GitHubTokenReplacementNotice =
   | { readonly kind: "not-replaced" }
-  | { readonly kind: "partly-replaced"; readonly moved: number; readonly total: number }
+  | {
+      readonly kind: "partly-replaced";
+      readonly moved: number;
+      readonly total: number;
+      /** GitHub's request limit stopped the rest; sending the same token again goes on. */
+      readonly paused?: GitHubConnectionFailure;
+    }
   | { readonly kind: "unused-connection-kept" }
   /** No Pod took the new token, and that stored token could not be deleted again. */
   | { readonly kind: "candidate-kept"; readonly cause: GitHubConnectionFailure | "request" };
@@ -43,8 +49,7 @@ export interface GitHubPodCardController {
   readonly close: () => void;
   readonly verify: () => void;
   readonly rebind: () => void;
-  /** `key` names the attempt; the same key sent again resumes it. */
-  readonly rotate: (token: string, key: string) => void;
+  readonly rotate: (token: string) => void;
   readonly remove: () => void;
 }
 
@@ -125,6 +130,49 @@ async function verifyConnection(connection: GitHubConnectionView): Promise<Outco
 // token nothing uses any more. A Pod the new token cannot serve keeps its working one. The key
 // names this attempt, so sending it again after a lost reply resumes it and stores no second
 // token. What comes back is what is true on the server, not what this page saw happen.
+function isRateLimit(failure: GitHubConnectionFailure): boolean {
+  return failure.reason === "primary-rate-limit" || failure.reason === "secondary-rate-limit";
+}
+
+// A 32-bit mark of a token (FNV-1a): it tells two tokens apart and gives neither back.
+function tokenMark(token: string): number {
+  let mark = 0x811c9dc5;
+  for (const character of token) {
+    mark = Math.imul(mark ^ (character.codePointAt(0) ?? 0), 0x01000193);
+  }
+  return mark >>> 0;
+}
+
+interface Attempt {
+  readonly mark: number;
+  readonly key: string;
+}
+
+// One key per token a card sends, kept while the attempt can still go on: after a lost reply and
+// while some Pods are still on the previous token. Sending the same token again then resumes the
+// attempt on the server and stores no second token; another token is another attempt. The token
+// itself is not kept: a short mark of it is enough to tell the two apart.
+function useTokenAttempt(): {
+  readonly keyFor: (token: string) => string;
+  readonly settle: (outcome: Outcome) => Outcome;
+} {
+  const attempt = useRef<Attempt | undefined>(undefined);
+  return {
+    keyFor: (token): string => {
+      const mark = tokenMark(token);
+      if (attempt.current?.mark !== mark) attempt.current = { mark, key: crypto.randomUUID() };
+      return attempt.current.key;
+    },
+    settle: (outcome): Outcome => {
+      const { problem } = outcome;
+      const open =
+        typeof problem === "object" && "kind" in problem && problem.kind === "partly-replaced";
+      if (!open) attempt.current = undefined;
+      return outcome;
+    },
+  };
+}
+
 async function replaceToken(
   connection: GitHubConnectionView,
   token: string,
@@ -142,9 +190,12 @@ async function replaceToken(
     const problem = unusedConnectionKept ? ({ kind: "candidate-kept", cause } as const) : cause;
     return { panel: undefined, problem };
   }
-  // Some Pods could not be served by the new token and keep the previous one: say how many.
-  if (moved < total)
-    return { panel: undefined, problem: { kind: "partly-replaced", moved, total } };
+  // Some Pods keep the previous token: say how many, and when it was GitHub's request limit
+  // that stopped the rest, that sending the same token again goes on.
+  if (moved < total) {
+    const paused = refusal !== undefined && isRateLimit(refusal) ? { paused: refusal } : {};
+    return { panel: undefined, problem: { kind: "partly-replaced", moved, total, ...paused } };
+  }
   return unusedConnectionKept
     ? { panel: undefined, problem: { kind: "unused-connection-kept" } }
     : { panel: undefined, verified: true };
@@ -155,6 +206,7 @@ export function useGitHubPodCard(
   connection: GitHubConnectionView | undefined,
 ): GitHubPodCardController {
   const { state, run, setPanel } = useCardRunner();
+  const attempt = useTokenAttempt();
   const withConnection = (
     operation: GitHubPodOperation,
     work: (current: GitHubConnectionView) => Promise<Outcome>,
@@ -172,8 +224,11 @@ export function useGitHubPodCard(
         const result = await rebindPod(pod, current);
         return result.status === "failed" ? { problem: result } : {};
       }),
-    rotate: (token, key): void =>
-      withConnection("rotate", (current) => replaceToken(current, token, key)),
+    // A reply that never arrives leaves the attempt open: `settle` runs only on an answer.
+    rotate: (token): void =>
+      withConnection("rotate", async (current) =>
+        attempt.settle(await replaceToken(current, token, attempt.keyFor(token))),
+      ),
     // The server retires the stored token with the last Pod that used it.
     remove: (): void =>
       run("remove", async () => {

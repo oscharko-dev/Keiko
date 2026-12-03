@@ -320,15 +320,6 @@ function RotateButtons({
   );
 }
 
-// A 32-bit mark of a token (FNV-1a): it tells two tokens apart and gives neither back.
-function tokenMark(token: string): number {
-  let mark = 0x811c9dc5;
-  for (const character of token) {
-    mark = Math.imul(mark ^ (character.codePointAt(0) ?? 0), 0x01000193);
-  }
-  return mark >>> 0;
-}
-
 function RotateForm({
   ctrl,
   connection,
@@ -340,10 +331,6 @@ function RotateForm({
   const id = useId();
   const form = useRef<HTMLFormElement | null>(null);
   const [token, setToken] = useState("");
-  // One key per token this form sends: sending the same token again after a lost reply resumes
-  // the attempt on the server and stores no second token, and another token is another attempt.
-  // The token itself is not kept; a short mark of it is enough to tell the two apart.
-  const attempt = useRef<{ readonly mark: number; readonly key: string } | undefined>(undefined);
   useEffect(() => {
     form.current?.querySelector("input")?.focus();
   }, []);
@@ -352,9 +339,7 @@ function RotateForm({
     if (ctrl.busy || token.length === 0) return;
     const secret = token;
     setToken("");
-    const mark = tokenMark(secret);
-    if (attempt.current?.mark !== mark) attempt.current = { mark, key: crypto.randomUUID() };
-    ctrl.rotate(secret, attempt.current.key);
+    ctrl.rotate(secret);
   };
   return (
     <form
@@ -385,8 +370,15 @@ function replacementNotice(
   t: ReturnType<typeof useOptionalWidgetTranslate>,
   notice: Exclude<GitHubTokenReplacementNotice, { readonly kind: "candidate-kept" }>,
 ): string {
-  if (notice.kind === "partly-replaced")
-    return t("githubPods.tokenPartlyReplaced", { moved: notice.moved, total: notice.total });
+  if (notice.kind === "partly-replaced") {
+    const counts = { moved: notice.moved, total: notice.total };
+    return t(
+      notice.paused === undefined
+        ? "githubPods.tokenPartlyReplaced"
+        : "githubPods.tokenReplacementPaused",
+      counts,
+    );
+  }
   return t(
     notice.kind === "not-replaced"
       ? "githubPods.tokenNotReplaced"
@@ -405,6 +397,9 @@ function CardProblem({ ctrl }: { readonly ctrl: GitHubPodCardController }): Reac
     // Both outcomes are said: why no Pod took the new token, and that it is still stored.
     if (shown.kind === "candidate-kept")
       return `${text(shown.cause)} ${t("githubPods.candidateTokenKept")}`;
+    // GitHub's own words about its limit, with the time it reported, follow the count.
+    if (shown.kind === "partly-replaced" && shown.paused !== undefined)
+      return `${replacementNotice(t, shown)} ${text(shown.paused)}`;
     return replacementNotice(t, shown);
   };
   return (

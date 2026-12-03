@@ -1579,7 +1579,9 @@ unbinds. A Pod request its client closed is refused with `request-cancelled` and
 is not an internal failure and emits no server diagnostic. A token replacement is one
 `rotate-token` line under the request's correlation: `completed` with the number of Pods that now
 use the new token as `count`, or `refused` with the closed reason when no Pod moved, for instance
-a rate limit. The connection operation records the stored new token as `create` and each token
+a rate limit. A replacement a rate limit paused after some Pods moved is `completed` with that
+count and the limit as `reason`; its repeat is a further `rotate-token` line with the count
+reached then. The connection operation records the stored new token as `create` and each token
 the replacement removed as `delete` under the same correlation; a stored token that could not be
 removed is a refused `delete` with `storage-unavailable` and a server diagnostic, and it is
 removed by the next listing or attempt. Neither line carries the token, the attempt key or a

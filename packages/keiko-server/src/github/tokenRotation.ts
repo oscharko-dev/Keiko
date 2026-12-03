@@ -52,8 +52,11 @@ const UUID = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
 const INTENT = new RegExp(String.raw`^(${UUID})\|(${UUID})\|(${UUID})$`, "u");
 const KEY = new RegExp(`^${UUID}$`, "u");
 const ID_PREFIX = "github:";
-/** Outcomes of finished attempts kept for a repeat of the same request. */
-const REMEMBERED_OUTCOMES = 64;
+/**
+ * Distinct repositories proven before the Pods they complete are moved. A rate limit then costs
+ * the step it interrupts and not the steps before it.
+ */
+export const GITHUB_ROTATION_STEP_REPOSITORIES = 250;
 
 /** A key names one attempt; it has the shape of a random UUID. */
 export function isGitHubTokenRotationKey(value: unknown): value is string {
@@ -84,7 +87,26 @@ function decoded(entry: string): Intent | undefined {
   return { entry, key, source: ID_PREFIX + source, candidate: ID_PREFIX + candidate };
 }
 
-type Proofs = ReadonlyMap<number, GitHubRepositoryProof>;
+type Proofs = Map<number, GitHubRepositoryProof>;
+
+/**
+ * The leading Pods whose repositories without a proof yet number at most `limit`: what one step
+ * proves and then moves. A step always takes at least one Pod.
+ */
+export function takeGitHubRotationStep(
+  pods: readonly GitHubStoredPod[],
+  proven: ReadonlySet<number>,
+  limit: number,
+): readonly GitHubStoredPod[] {
+  const fresh = new Set<number>();
+  let count = 0;
+  for (const pod of pods) {
+    for (const { id } of pod.repositories) if (!proven.has(id)) fresh.add(id);
+    if (count > 0 && fresh.size > limit) break;
+    count += 1;
+  }
+  return pods.slice(0, count);
+}
 
 /** The distinct repositories of the Pods: one proof serves every Pod that names the repository. */
 function distinctRepositories(pods: readonly GitHubStoredPod[]): GitHubRepositoryIdentity[] {
@@ -114,32 +136,34 @@ function provenRepositories(
 }
 
 interface Decision {
-  readonly pods: readonly GitHubStoredPod[];
   /** Why a Pod stays on the previous token, when one does. */
   readonly refusal?: GitHubConnectionFailure;
+  /** The refusal is about the token or a rate limit: nothing further is asked. */
+  readonly ended: boolean;
 }
 
 interface Attempt {
   readonly intent: Intent;
   readonly candidate: GitHubConnectionIdentity;
-  readonly affected: readonly GitHubStoredPod[];
   readonly context: OperationContext;
-  readonly steps: GitHubTokenRotationSteps;
+  readonly proofs: Proofs;
 }
 
 /**
  * Replaces the token of every Pod of one connection, owned by the server from the first stored
  * byte to the last. The new token becomes a connection of its own, so a Pod it cannot serve keeps
- * its working one. An intent that names both connections is durable before the new token is
- * stored, the repositories of all Pods are proven once each under one bound, and the Pods that
- * passed move in a single write. A rotation that stopped anywhere is settled from what is really
- * stored: a token no Pod uses is removed, by a repeat of the request or by the next listing.
+ * its working one. A record that names both connections is durable before the new token is
+ * stored. The repositories of the Pods are proven once each under one bound and in steps; the
+ * Pods a step completes move in a single write, so a rate limit costs the step it interrupts and
+ * moves no Pod of it. Once Pods are on the new token, the record stays as the receipt of the
+ * attempt: a repeat with its key goes on where it stopped, with the stored token, and is answered
+ * from the Pods as they are stored. A rotation that stopped anywhere is settled the same way: a
+ * token no Pod uses is removed, by a repeat of the request or by the next listing.
  */
 export class GitHubTokenRotation {
   readonly #options: RotationOptions;
   /** The connections whose rotation is running in this process. */
   readonly #running = new Set<string>();
-  readonly #outcomes = new Map<string, Finished>();
 
   constructor(options: RotationOptions) {
     this.#options = options;
@@ -153,44 +177,40 @@ export class GitHubTokenRotation {
     steps: GitHubTokenRotationSteps,
   ): Promise<GitHubTokenRotationResponse> {
     this.#options.assertCurrent(context);
-    const attempt = `${context.ownerDigest}|${source.id}|${key}`;
-    const known = this.#outcomes.get(attempt);
-    // The same attempt again, for instance after its reply was lost: its outcome, nothing new.
-    if (known !== undefined) return known;
     // Two rotations of one connection would each move some of its Pods to a token of their own.
     if (this.#running.has(source.id)) throw new GitHubConnectionCustodyError("storage-busy");
     this.#running.add(source.id);
     try {
-      const outcome = await this.#run(source, token, key, context, steps);
-      // An outcome that left a token to remove is not kept: a repeat settles it and answers anew.
-      if (outcome.status === "finished" && !outcome.unusedConnectionKept)
-        this.#remember(attempt, outcome);
-      return outcome;
+      return await this.#run(source, token, key, context, steps);
     } finally {
       this.#running.delete(source.id);
     }
   }
 
-  #remember(attempt: string, outcome: Finished): void {
-    const [oldest] = this.#outcomes.keys();
-    if (this.#outcomes.size >= REMEMBERED_OUTCOMES && oldest !== undefined)
-      this.#outcomes.delete(oldest);
-    this.#outcomes.set(attempt, outcome);
-  }
-
   /**
-   * Settles every rotation that started and never finished, except one running right now. Each
-   * is decided from the Pods as they are stored, so it is safe to call at any time.
+   * Settles every rotation that left something to remove, except one running right now. Each is
+   * decided from the Pods as they are stored, so it is safe to call at any time. A listing that
+   * finds nothing to remove takes no write lease.
    */
   finishStarted(correlationId: string, steps: GitHubTokenRotationSteps): void {
-    const stale = this.#intents().filter(({ source }) => !this.#running.has(source));
-    if (stale.length === 0) return;
+    // The stored connections are read once, and only when a replaced token may still be stored.
+    let stored: ReadonlySet<string> | undefined;
+    const isStored = (id: string): boolean => {
+      stored ??= new Set(
+        this.#options.connections.custody.list(correlationId).map((view) => view.id),
+      );
+      return stored.has(id);
+    };
+    const open = this.#entries().filter(
+      (entry) => !this.#running.has(entry.source) && this.#unsettled(entry, isStored),
+    );
+    if (open.length === 0) return;
     this.#options.connections.withPodWriteLease(() => {
-      for (const intent of stale) this.#settle(intent, correlationId, steps);
+      for (const entry of open) this.#settle(entry, correlationId, steps);
     });
   }
 
-  #intents(): readonly Intent[] {
+  #entries(): readonly Intent[] {
     return this.#options.journal.list().flatMap((entry) => decoded(entry) ?? []);
   }
 
@@ -199,8 +219,22 @@ export class GitHubTokenRotation {
     return [...active, ...removals].some((pod) => pod.connection.id === connectionId);
   }
 
+  #stored(connectionId: string, correlationId: string): GitHubConnectionIdentity | undefined {
+    const view = this.#options.connections.custody
+      .list(correlationId)
+      .find(({ id }) => id === connectionId);
+    return view === undefined ? undefined : { id: view.id, generation: view.generation };
+  }
+
+  // Whether an attempt left a stored token that no Pod uses: the new one when no Pod took it,
+  // the replaced one when its Pods are all on the new one.
+  #unsettled(entry: Intent, isStored: (connectionId: string) => boolean): boolean {
+    if (!this.#used(entry.candidate)) return true;
+    return !this.#used(entry.source) && isStored(entry.source);
+  }
+
   // Under the write lease. A stored token no Pod uses is removed; one that cannot be removed is
-  // reported and left for the next attempt, with its intent.
+  // reported and left for the next attempt, with its record.
   #retire(connectionId: string, correlationId: string, steps: GitHubTokenRotationSteps): boolean {
     try {
       const { connections } = this.#options;
@@ -213,50 +247,50 @@ export class GitHubTokenRotation {
     }
   }
 
-  // Under the write lease: what the stored Pods say about a started rotation. A new token no Pod
-  // took is removed. The replaced token goes once its Pods are all on the new one. The intent is
-  // dropped only when nothing is left to remove.
-  #settle(intent: Intent, correlationId: string, steps: GitHubTokenRotationSteps): boolean {
-    const adopted = this.#used(intent.candidate);
-    const obsolete = adopted ? intent.source : intent.candidate;
-    const settled = this.#used(obsolete) || this.#retire(obsolete, correlationId, steps);
-    if (settled) this.#options.journal.remove(intent.entry);
-    return settled;
+  // Under the write lease: what the stored Pods say about an attempt. A new token no Pod took is
+  // removed, and with it the record: nothing of the attempt is left, a repeat starts anew. Once
+  // Pods are on the new token the record stays as the attempt's receipt, and the replaced token
+  // goes when no Pod is left on it. A receipt lives as long as a Pod uses its token: when that
+  // token is rotated or its Pods are removed, no Pod uses it and the receipt goes with it, so
+  // there are never more receipts than stored tokens. False while a token that should go is
+  // still stored.
+  #settle(entry: Intent, correlationId: string, steps: GitHubTokenRotationSteps): boolean {
+    if (this.#used(entry.candidate))
+      return this.#used(entry.source) || this.#retire(entry.source, correlationId, steps);
+    const gone = this.#retire(entry.candidate, correlationId, steps);
+    if (gone) this.#options.journal.remove(entry.entry);
+    return gone;
   }
 
-  // This request holds the connection, so every record of it is from an attempt that stopped.
-  // What those attempts left is settled first. When Pods are on the new token of the attempt
-  // this key names, the attempt is answered from them and no second token is stored.
+  // This request holds the connection, so every record of it is from an attempt that is not
+  // running. What those attempts left is settled first, and a new token none of its Pods took
+  // must be gone before another one is stored. The record of this key, when Pods are on its
+  // token, is the attempt to go on with.
   #resume(
     source: GitHubConnectionIdentity,
     key: string,
     context: OperationContext,
     steps: GitHubTokenRotationSteps,
-  ): Finished | undefined {
-    const intents = this.#intents();
+  ): Intent | undefined {
+    const entries = this.#entries();
     // A key names one attempt on one connection; it cannot be spent on another.
-    if (intents.some((intent) => intent.key === key && intent.source !== source.id))
+    if (entries.some((entry) => entry.key === key && entry.source !== source.id))
       throw new GitHubConnectionCustodyError("changed");
-    const stopped = intents.filter((intent) => intent.source === source.id);
-    if (stopped.length === 0) return undefined;
+    const earlier = entries.filter((entry) => entry.source === source.id);
+    if (earlier.length === 0) return undefined;
     const settled = this.#options.connections.withPodWriteLease(() =>
-      stopped.map((intent) => this.#settle(intent, context.correlationId, steps)),
+      earlier.map((entry) => this.#settle(entry, context.correlationId, steps)),
     );
-    const mine = this.#options.store
+    const adopted = earlier.map((entry) => this.#used(entry.candidate));
+    if (earlier.some((_, index) => settled[index] !== true && adopted[index] !== true))
+      throw new GitHubConnectionCustodyError("storage-busy");
+    return earlier.find((entry, index) => entry.key === key && adopted[index] === true);
+  }
+
+  #pending(context: OperationContext, sourceId: string): readonly GitHubStoredPod[] {
+    return this.#options.store
       .read()
-      .filter((pod) => pod.ownerDigest === context.ownerDigest);
-    const on = (id: string): number => mine.filter((pod) => pod.connection.id === id).length;
-    for (const [index, intent] of stopped.entries()) {
-      const moved = intent.key === key ? on(intent.candidate) : 0;
-      if (moved > 0)
-        return {
-          status: "finished",
-          moved,
-          total: moved + on(source.id),
-          unusedConnectionKept: settled[index] !== true,
-        };
-    }
-    return undefined;
+      .filter((pod) => pod.ownerDigest === context.ownerDigest && pod.connection.id === sourceId);
   }
 
   async #run(
@@ -266,17 +300,15 @@ export class GitHubTokenRotation {
     context: OperationContext,
     steps: GitHubTokenRotationSteps,
   ): Promise<GitHubTokenRotationResponse> {
-    const { connections, store, journal, assertCurrent } = this.#options;
-    const resumed = this.#resume(source, key, context, steps);
-    if (resumed !== undefined) return resumed;
+    const { connections, journal, assertCurrent } = this.#options;
+    const receipt = this.#resume(source, key, context, steps);
     this.finishStarted(context.correlationId, steps);
+    // The attempt this key names already moved Pods: it goes on with the token it stored.
+    if (receipt !== undefined) return this.#advance(receipt, context, steps);
     const replaced = connections.read(source);
     if (replaced === undefined) throw new GitHubConnectionCustodyError("changed");
-    const affected = store
-      .read()
-      .filter((pod) => pod.ownerDigest === context.ownerDigest && pod.connection.id === source.id);
     // No Pod uses this connection any more: there is nothing to move a new token to.
-    if (affected.length === 0)
+    if (this.#pending(context, source.id).length === 0)
       return { status: "finished", moved: 0, total: 0, unusedConnectionKept: false };
     const intent = intentOf(key, source.id, newGitHubConnectionId());
     // Durable before the token is: a stop after this line leaves a record that names the token.
@@ -298,9 +330,7 @@ export class GitHubTokenRotation {
         return saved;
       }
       steps.connectionStored();
-      const { id, generation } = saved.connection;
-      const attempt = { intent, candidate: { id, generation }, affected, context, steps };
-      return this.#commit(attempt, await this.#prove(attempt));
+      return await this.#advance(intent, context, steps);
     } catch (error) {
       // Whatever stopped the rotation, a token it stored and no Pod took does not stay behind.
       this.#abandon(intent, context.correlationId, steps);
@@ -314,87 +344,119 @@ export class GitHubTokenRotation {
         this.#settle(intent, correlationId, steps);
       });
     } catch (error) {
-      // The intent is still stored, so the next listing or attempt settles it.
+      // The record is still stored, so the next listing or attempt settles it.
       reportCleanupFailure(steps, error);
     }
   }
 
-  // One verification for the whole rotation: each distinct repository is asked once, a bounded
-  // number at a time, and a refusal about the token or a rate limit ends it for every Pod.
-  async #prove(attempt: Attempt): Promise<GitHubConnectionFailure | Proofs> {
+  // Moves the Pods that are still on the replaced connection, step by step, and answers from the
+  // Pods as they are stored afterwards. It serves a new attempt and the repeat of an earlier one.
+  async #advance(
+    intent: Intent,
+    context: OperationContext,
+    steps: GitHubTokenRotationSteps,
+  ): Promise<Finished> {
+    const candidate = this.#stored(intent.candidate, context.correlationId);
+    const refusal =
+      candidate === undefined
+        ? undefined
+        : await this.#steps(
+            { intent, candidate, context, proofs: new Map() },
+            this.#pending(context, intent.source),
+          );
+    const settled = this.#options.connections.withPodWriteLease(() =>
+      this.#settle(intent, context.correlationId, steps),
+    );
+    const mine = this.#options.store
+      .read()
+      .filter((pod) => pod.ownerDigest === context.ownerDigest);
+    const moved = mine.filter((pod) => pod.connection.id === intent.candidate).length;
+    const left = mine.filter((pod) => pod.connection.id === intent.source).length;
+    return {
+      status: "finished",
+      moved,
+      total: moved + left,
+      ...(refusal === undefined ? {} : { refusal }),
+      unusedConnectionKept: !settled,
+    };
+  }
+
+  // One step after the other: prove the repositories of the next Pods, move the Pods that
+  // passed, go on. A refusal about the token or a rate limit ends it there and is the reason
+  // returned; otherwise the first Pod that had to stay names the reason.
+  async #steps(
+    attempt: Attempt,
+    pending: readonly GitHubStoredPod[],
+    refusal?: GitHubConnectionFailure,
+  ): Promise<GitHubConnectionFailure | undefined> {
+    if (pending.length === 0) return refusal;
+    const proven = new Set(attempt.proofs.keys());
+    const step = takeGitHubRotationStep(pending, proven, GITHUB_ROTATION_STEP_REPOSITORIES);
+    const failure = await this.#prove(attempt, step);
+    const decided = this.#commit(attempt, step, failure);
+    if (decided.ended) return decided.refusal ?? refusal;
+    return this.#steps(attempt, pending.slice(step.length), refusal ?? decided.refusal);
+  }
+
+  // Each distinct repository is asked once in a rotation, a bounded number at a time. A refusal
+  // about the token or a rate limit is returned and ends the rotation's verification.
+  async #prove(
+    attempt: Attempt,
+    step: readonly GitHubStoredPod[],
+  ): Promise<GitHubConnectionFailure | undefined> {
     const { connections } = this.#options;
-    const { candidate, affected, context } = attempt;
-    const repositories = distinctRepositories(affected);
+    const { candidate, context, proofs } = attempt;
+    const repositories = distinctRepositories(step).filter(({ id }) => !proofs.has(id));
     const probe = createGitHubRepositoryProbe(connections, candidate, {
       ...context,
       current: () => context.current() && connections.read(candidate) !== undefined,
     });
-    const proofs = await proveEachGitHubRepository(probe, repositories);
-    if ("status" in proofs) return proofs;
-    const byRepository = new Map<number, GitHubRepositoryProof>();
+    const fresh = await proveEachGitHubRepository(probe, repositories);
+    if ("status" in fresh) return fresh;
     for (const [index, { id }] of repositories.entries()) {
-      const proof = proofs[index];
-      if (proof !== undefined) byRepository.set(id, proof);
+      const proof = fresh[index];
+      if (proof !== undefined) proofs.set(id, proof);
     }
-    return byRepository;
+    return undefined;
   }
 
-  // The Pods that passed move in one write, so a reader never sees half of a rotation. A Pod that
-  // changed since the rotation started is left as it is.
-  #moved(
+  // Under the write lease: the Pods of one step that passed move in one write, so a reader never
+  // sees half of a step. A Pod that changed since the step was read is left as it is, and a step
+  // whose verification was refused as a whole moves none.
+  #commit(
     attempt: Attempt,
-    proofs: GitHubConnectionFailure | Proofs,
-    active: readonly GitHubStoredPod[],
+    step: readonly GitHubStoredPod[],
+    failure: GitHubConnectionFailure | undefined,
   ): Decision {
-    const { next, connections } = this.#options;
-    // A refusal about the token or a rate limit moves no Pod, and neither does a new token that
-    // was removed again while its repositories were being proven.
-    if ("status" in proofs) return { pods: [], refusal: proofs };
-    if (connections.read(attempt.candidate) === undefined) return { pods: [] };
-    const pods: GitHubStoredPod[] = [];
-    let refusal: GitHubConnectionFailure | undefined;
-    for (const original of attempt.affected) {
-      const current = active.find(({ id }) => id === original.id);
-      if (current?.revision !== original.revision) continue;
-      const repositories = provenRepositories(current, proofs);
-      if ("status" in repositories) {
-        refusal ??= repositories;
-        continue;
-      }
-      pods.push({
-        ...current,
-        connection: attempt.candidate,
-        repositories,
-        revision: next(current.revision),
-        generation: next(current.generation),
-      });
-    }
-    return refusal === undefined ? { pods } : { pods, refusal };
-  }
-
-  #commit(attempt: Attempt, proofs: GitHubConnectionFailure | Proofs): Finished {
-    const { connections, store, assertCurrent } = this.#options;
-    const { intent, affected, context, steps } = attempt;
+    const { connections, store, assertCurrent, next } = this.#options;
     return connections.withPodWriteLease(() => {
-      assertCurrent(context);
-      // One snapshot decides which Pods move and is the one the write replaces.
+      assertCurrent(attempt.context);
+      if (failure !== undefined) return { refusal: failure, ended: true };
+      // The new token was removed again while its repositories were being proven.
+      if (connections.read(attempt.candidate) === undefined) return { ended: true };
       const { active, removals } = store.snapshot();
-      const { pods, refusal } = this.#moved(attempt, proofs, active);
-      if (pods.length > 0) {
-        const moved = new Map(pods.map((pod) => [pod.id, pod] as const));
+      const moved = new Map<string, GitHubStoredPod>();
+      let refusal: GitHubConnectionFailure | undefined;
+      for (const original of step) {
+        const current = active.find(({ id }) => id === original.id);
+        if (current?.revision !== original.revision) continue;
+        const repositories = provenRepositories(current, attempt.proofs);
+        if ("status" in repositories) refusal ??= repositories;
+        else
+          moved.set(current.id, {
+            ...current,
+            connection: attempt.candidate,
+            repositories,
+            revision: next(current.revision),
+            generation: next(current.generation),
+          });
+      }
+      if (moved.size > 0)
         store.write(
           active.map((pod) => moved.get(pod.id) ?? pod),
           removals,
         );
-      }
-      const settled = this.#settle(intent, context.correlationId, steps);
-      return {
-        status: "finished",
-        moved: pods.length,
-        total: affected.length,
-        ...(refusal === undefined ? {} : { refusal }),
-        unusedConnectionKept: !settled,
-      };
+      return refusal === undefined ? { ended: false } : { refusal, ended: false };
     });
   }
 }

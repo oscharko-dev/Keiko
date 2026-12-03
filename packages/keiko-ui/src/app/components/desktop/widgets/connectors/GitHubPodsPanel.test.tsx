@@ -107,6 +107,8 @@ const LABELS = {
     retry: "Retry",
     partly:
       "The new token now serves 1 of 2 Pods. The others still use the previous token; check them one by one.",
+    paused:
+      "The new token now serves 1 of 2 Pods. GitHub's request limit stopped the rest; enter the same token again later and Keiko goes on where it stopped.",
     notReplaced:
       "The token was not replaced because no Pod uses this connection any more. Reload the list.",
     unusedKept:
@@ -139,6 +141,8 @@ const LABELS = {
     retry: "Erneut versuchen",
     partly:
       "Der neue Token gilt jetzt für 1 von 2 Pods. Die übrigen nutzen weiter den bisherigen Token; prüfe sie einzeln.",
+    paused:
+      "Der neue Token gilt jetzt für 1 von 2 Pods. Das Anfragelimit von GitHub hat den Rest angehalten; gib denselben Token später noch einmal ein, dann macht Keiko dort weiter.",
     notReplaced:
       "Der Token wurde nicht ersetzt, weil kein Pod diese Verbindung mehr nutzt. Lade die Liste neu.",
     unusedKept:
@@ -790,17 +794,49 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(calls[1]?.[2]).not.toBe(calls[0]?.[2]);
   });
 
-  it("names a new attempt when the token form is opened again", async () => {
-    vi.mocked(rotateGitHubToken).mockResolvedValue(finished(1, 2));
+  it("goes on with the same attempt when the token is entered again for the Pods that are left", async () => {
+    vi.mocked(rotateGitHubToken)
+      .mockResolvedValueOnce(finished(1, 2))
+      .mockResolvedValueOnce(finished(2, 2));
     const user = userEvent.setup();
     await showPods(locale);
     const first = await replaceTokenOnCard(user);
-    await first.findByRole("alert");
+    expect(await first.findByRole("alert")).toHaveTextContent(labels.partly);
+    // The form closed. The person opens it again and enters the same token.
+    const second = await replaceTokenOnCard(user);
+    expect(await second.findByText(labels.verified)).toBeVisible();
+    const [one, two] = vi.mocked(rotateGitHubToken).mock.calls.map(([, , key]) => key);
+    // One attempt: the server moves the remaining Pods onto the token it already stored.
+    expect(two).toBe(one);
+  });
+
+  it("names a new attempt for a later replacement, also with the same token text", async () => {
+    vi.mocked(rotateGitHubToken).mockResolvedValue(finished(2, 2));
+    const user = userEvent.setup();
+    await showPods(locale);
+    const first = await replaceTokenOnCard(user);
+    expect(await first.findByText(labels.verified)).toBeVisible();
     const second = await replaceTokenOnCard(user);
     await vi.waitFor(() => expect(rotateGitHubToken).toHaveBeenCalledTimes(2));
-    await second.findByRole("alert");
+    expect(await second.findByText(labels.verified)).toBeVisible();
     const [one, two] = vi.mocked(rotateGitHubToken).mock.calls.map(([, , key]) => key);
+    // The first attempt is finished; its key is not spent on the connection that replaced it.
+    expect(two).toMatch(UUID);
     expect(two).not.toBe(one);
+  });
+
+  it("says that GitHub's request limit paused the replacement and how to go on", async () => {
+    vi.mocked(rotateGitHubToken).mockResolvedValue(
+      finished(1, 2, { refusal: { status: "failed", reason: "secondary-rate-limit" } }),
+    );
+    const user = userEvent.setup();
+    await showPods(locale);
+    const card = await replaceTokenOnCard(user);
+    const alert = await card.findByRole("alert");
+    expect(alert).toHaveTextContent(labels.paused);
+    // Not the wording for a Pod the token cannot serve: nothing is wrong with the token.
+    expect(alert).not.toHaveTextContent(labels.partly);
+    expect(card.queryByText(labels.verified)).not.toBeInTheDocument();
   });
 
   it("lets a Pod be renamed while the connections cannot be read", async () => {
