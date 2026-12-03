@@ -77,6 +77,11 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
     context: Context,
     operation: GitHubReadTool,
   ) => CatalogJsonObject | null;
+  /**
+   * The head commit the composing host expects a continued list to be at, from its own stored
+   * continuation. A list at another head is refused. The caller cannot supply it.
+   */
+  readonly expectedRevision?: (context: Context, operation: GitHubReadTool) => string | undefined;
   /** A composing Chat may project an add button only for a link the person supplied. */
   readonly scopeAdd?: (repository: unknown, context: Context) => CatalogJsonObject | undefined;
   readonly request: (
@@ -239,16 +244,15 @@ function projected(
 }
 
 // A changed-file list continued from an earlier page must still be the list that page showed.
-function listMoved(
-  operation: GitHubReadOperation,
-  projection: ReadProjection,
-  expected: unknown,
-): boolean {
+// The head to compare with comes from the composing host's own continuation context, never from
+// the caller's arguments.
+function listMoved(result: ManagedMcpToolResult, expected: string | undefined): boolean {
+  const { revision } = result.data;
   return (
-    operation.tool === "github.pull-request-files" &&
-    typeof expected === "string" &&
-    projection.revision !== undefined &&
-    projection.revision !== expected.toLowerCase()
+    result.isError !== true &&
+    expected !== undefined &&
+    typeof revision === "string" &&
+    revision !== expected.toLowerCase()
   );
 }
 
@@ -263,8 +267,6 @@ function succeeded(
       ...(response.truncated === true ? { truncated: true } : {}),
     });
   }
-  if (listMoved(operation, projection, options.arguments.commit))
-    return refusal("pull-request-changed");
   const page = typeof options.arguments.page === "number" ? options.arguments.page : 1;
   const hasNext = response.more === true && page < githubReadMaxPage(operation.tool);
   // Every field of the final result is present before it is measured against the byte bound.
@@ -458,6 +460,16 @@ function selectedArguments<Context extends ManagedMcpInvocationContext>(
     : argumentsFor(selected, operation);
 }
 
+function atExpectedRevision<Context extends ManagedMcpInvocationContext>(
+  result: ManagedMcpToolResult,
+  options: GitHubReadProviderOptions<Context>,
+  context: Context,
+  tool: GitHubReadTool,
+): ManagedMcpToolResult {
+  const expected = options.expectedRevision?.(context, tool);
+  return listMoved(result, expected) ? refusal("pull-request-changed") : result;
+}
+
 async function execute<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
   operation: GitHubReadOperation,
@@ -482,13 +494,14 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   const unverified =
     operation.tool === "github.review-queue" ? await queueRefusal(read, response) : undefined;
   if (unverified !== undefined) return unverified;
-  return operationResult(operation, response, {
+  const result = operationResult(operation, response, {
     repository,
     accountId: binding.accountId,
     baseURL: binding.endpoints.webUrl,
     arguments: args,
     maxTextBytes: budget(options.maxTextBytes(context)),
   });
+  return atExpectedRevision(result, options, context, operation.tool);
 }
 
 function observeResult(result: ManagedMcpToolResult): GitHubReadObservation {

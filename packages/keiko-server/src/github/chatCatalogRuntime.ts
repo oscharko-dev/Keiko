@@ -65,7 +65,12 @@ export interface GitHubCatalogContext extends ToolConsumerContext {
    * is `unresolved`: every read of that turn is then refused before any request.
    */
   readonly continuation?:
-    | { readonly operation: string; readonly arguments: CatalogJsonObject }
+    | {
+        readonly operation: string;
+        readonly arguments: CatalogJsonObject;
+        /** The head the continued file list was read at; the provider refuses another one. */
+        readonly revision?: string;
+      }
     | { readonly unresolved: true }
     | undefined;
   readonly observeRead?: () => void;
@@ -230,6 +235,14 @@ export function createGitHubChatCatalogRuntime(
     binding: (context): GitHubReadBinding | undefined =>
       context.current() ? context.pod.binding : undefined,
     selectArguments: explicitArguments,
+    expectedRevision: (context, operation) => {
+      const continued = context.continuation;
+      return continued !== undefined &&
+        "operation" in continued &&
+        continued.operation === operation
+        ? continued.revision
+        : undefined;
+    },
     scopeAdd,
     maxTextBytes: (context) => context.maxTextBytes,
     request: (_binding, operation, context) => {

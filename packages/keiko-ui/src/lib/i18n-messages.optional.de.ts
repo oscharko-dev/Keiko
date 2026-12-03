@@ -2701,6 +2701,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.diffDialogDone": "Schließen",
   "githubResults.diffCopy": "Diff kopieren",
   "githubResults.diffCopied": "Diff kopiert.",
+  "githubResults.diffPartial":
+    "Es wird nur ein Teil dieses Diffs angezeigt. Der Rest wurde wegen der Größenbegrenzung ausgelassen.",
+  "githubResults.diffCopyShown": "Angezeigten Teil kopieren",
+  "githubResults.diffCopyFailed":
+    "Der Diff konnte nicht kopiert werden. Markiere den Text und kopiere ihn selbst.",
+  "githubResults.diffWindowPartial":
+    "Dieses Fenster zeigt nur einen Teil des Diffs. Kopieren übernimmt den ganzen Text.",
   "githubResults.diffRefused":
     "GitHub hat den kombinierten Diff abgelehnt. Frage nach der Dateiliste und dem Patch einer einzelnen Datei.",
   "githubResults.tokenExpired":

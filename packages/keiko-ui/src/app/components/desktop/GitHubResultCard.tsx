@@ -175,10 +175,13 @@ function ResultItem({
   item,
   repository,
   paginated,
+  trimmed,
 }: {
   readonly item: GitHubResultRecord;
   readonly repository: string | undefined;
   readonly paginated: boolean;
+  /** The whole result was cut; for a combined diff that is this one text. */
+  readonly trimmed: boolean;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const body = gitHubResultText(item.text);
@@ -194,7 +197,7 @@ function ResultItem({
             path: gitHubResultText(item.path),
             repository,
             patch,
-            shortened: item.patchState === "trimmed",
+            shortened: item.patchState === "trimmed" || (trimmed && item.path === undefined),
           }}
         />
       )}
@@ -414,6 +417,7 @@ export function GitHubResultCard({
               item={row}
               repository={view.repository}
               paginated={view.more}
+              trimmed={view.trimmed}
             />
           ))}
         </ul>

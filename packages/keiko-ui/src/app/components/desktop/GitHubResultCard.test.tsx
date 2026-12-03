@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { axe } from "jest-axe";
@@ -184,6 +184,9 @@ afterEach(() => {
   localStorage.removeItem(I18N_STORAGE_KEY);
   vi.resetAllMocks();
 });
+
+const PARTIAL_DIFF =
+  "Only a part of this diff is shown. The rest was left out to stay within the limit.";
 
 function readExchange(data: CatalogJsonObject): ChatToolExchange {
   return {
@@ -529,15 +532,137 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(window).toHaveTextContent("added line");
     expect(window).toHaveTextContent("removed line");
     expect(dialog.getByText("+1")).toBeVisible();
-    expect(
-      dialog.getByText("This diff is shortened. Type the file name in the Chat to see more of it."),
-    ).toBeVisible();
+    expect(dialog.getByText(PARTIAL_DIFF)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Copy shown part" })).toBeVisible();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(open).toHaveFocus();
     await user.click(open);
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closes on Escape before the modal lock has moved the focus into the window", async () => {
+    const user = userEvent.setup();
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-files",
+        repository: "synthetic/review",
+        items: [{ path: "src/fixture.ts", patch: "@@ -1 +1 @@\n-a\n+b", patchState: "provided" }],
+      }),
+      POD_ID,
+    );
+    const open = screen.getByRole("button", { name: "Show diff" });
+    await user.click(open);
+    expect(screen.getByRole("dialog")).toBeVisible();
+    // The key arrives while the focus is still on the page behind the window.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(open).toHaveFocus();
+  });
+
+  it.each([
+    ["no clipboard API in the browser", undefined],
+    [
+      "a denied clipboard write",
+      { writeText: (): Promise<never> => Promise.reject(new Error("denied")) },
+    ],
+  ] as const)("says that the copy failed with %s", async (_label, clipboard) => {
+    const user = userEvent.setup();
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard });
+    try {
+      renderTranscript(
+        readExchange({
+          operation: "github.pull-request-diff",
+          repository: "synthetic/review",
+          truncated: true,
+          items: [
+            { patch: "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b" },
+          ],
+        }),
+        POD_ID,
+      );
+      await user.click(screen.getByRole("button", { name: "Show diff" }));
+      const dialog = within(screen.getByRole("dialog"));
+      // A combined diff GitHub or Keiko cut says so, and keeps saying so after the copy attempt.
+      expect(dialog.getByText(PARTIAL_DIFF)).toBeVisible();
+      await user.click(dialog.getByRole("button", { name: "Copy shown part" }));
+      expect(
+        await dialog.findByText(
+          "The diff could not be copied. Select the text and copy it yourself.",
+        ),
+      ).toBeVisible();
+      expect(dialog.getByText(PARTIAL_DIFF)).toBeVisible();
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(navigator, "clipboard");
+      else Object.defineProperty(navigator, "clipboard", original);
+    }
+  });
+
+  it("confirms a copy and names a complete diff as complete", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn(() => Promise.resolve());
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      const patch = "@@ -1 +1 @@\n-a\n+b";
+      renderTranscript(
+        readExchange({
+          operation: "github.pull-request-files",
+          repository: "synthetic/review",
+          items: [{ path: "src/fixture.ts", patch, patchState: "provided" }],
+        }),
+        POD_ID,
+      );
+      await user.click(screen.getByRole("button", { name: "Show diff" }));
+      const dialog = within(screen.getByRole("dialog"));
+      expect(dialog.queryByText(PARTIAL_DIFF)).toBeNull();
+      await user.click(dialog.getByRole("button", { name: "Copy diff" }));
+      expect(await dialog.findByText("Diff copied.")).toBeVisible();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(patch);
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(navigator, "clipboard");
+      else Object.defineProperty(navigator, "clipboard", original);
+    }
+  });
+
+  it("says when only the window shows a part of a complete diff", async () => {
+    const user = userEvent.setup();
+    const file = (index: number): string =>
+      `diff --git a/f${String(index)}.txt b/f${String(index)}.txt\n--- a/f${String(index)}.txt\n+++ b/f${String(index)}.txt\n@@ -1 +1 @@\n-a\n+b`;
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch: Array.from({ length: 401 }, (_, index) => file(index)).join("\n") }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(
+      dialog.getByText("This window shows only a part of the diff. Copy takes the whole text."),
+    ).toBeVisible();
+    expect(dialog.queryByText(PARTIAL_DIFF)).toBeNull();
+    expect(dialog.getByRole("button", { name: "Copy diff" })).toBeVisible();
+  });
+
+  it("shows a change that has no lines, such as a file mode, as the text GitHub sent", async () => {
+    const user = userEvent.setup();
+    const patch = "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755";
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const window = screen.getByRole("dialog");
+    expect(window).toHaveTextContent("old mode 100644");
+    expect(window).toHaveTextContent("new mode 100755");
   });
 
   it("shows a patch the diff parser cannot read as the text GitHub sent", async () => {

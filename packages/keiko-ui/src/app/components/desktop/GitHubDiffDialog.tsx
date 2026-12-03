@@ -2,6 +2,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { useDialogTabTrap } from "./hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "./hooks/useModalInteractionLock";
@@ -17,7 +18,7 @@ export interface GitHubDiffSubject {
   readonly path: string | undefined;
   readonly repository: string | undefined;
   readonly patch: string;
-  /** The page holds only a part of this diff. */
+  /** The result holds only a part of this diff: GitHub's or Keiko's limit cut it. */
   readonly shortened: boolean;
 }
 
@@ -33,48 +34,76 @@ function unifiedDiff({ path, patch }: GitHubDiffSubject): string {
   return `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n${patch}`;
 }
 
-function useCloseOnEscape(dialog: { current: HTMLElement | null }, onClose: () => void): void {
+// Dismissal works from the moment the window opens: the modal lock moves the focus into it one
+// frame later, so the key is heard on the document, not only inside the window.
+function useCloseOnEscape(onClose: () => void): void {
   const latest = useRef(onClose);
   latest.current = onClose;
   useEffect(() => {
     const close = (event: KeyboardEvent): void => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
       event.stopPropagation();
       latest.current();
     };
-    const element = dialog.current;
-    element?.addEventListener("keydown", close);
-    return (): void => element?.removeEventListener("keydown", close);
-  }, [dialog]);
+    document.addEventListener("keydown", close, true);
+    return (): void => {
+      document.removeEventListener("keydown", close, true);
+    };
+  }, []);
 }
 
-function useCopy(text: string): { readonly copied: boolean; readonly copy: () => void } {
-  const [copied, setCopied] = useState(false);
+type CopyState = "idle" | "copied" | "failed";
+
+function useCopy(text: string): { readonly state: CopyState; readonly copy: () => void } {
+  const [state, setState] = useState<CopyState>("idle");
   const copy = (): void => {
-    void navigator.clipboard.writeText(text).then(
+    // The shared helper falls back where the browser offers no clipboard API.
+    void copyTextToClipboard(text, { restoreFocus: true }).then(
       () => {
-        setCopied(true);
+        setState("copied");
       },
       () => {
         reportClientDiagnostic("GitHub diff copy failed.", { kind: "other" });
+        setState("failed");
       },
     );
   };
-  return { copied, copy };
+  return { state, copy };
 }
 
-function DiffBody({ subject }: { readonly subject: GitHubDiffSubject }): ReactNode {
+interface ParsedDiff {
+  readonly files: ReturnType<typeof parseUnifiedDiff>["files"];
+  /** The renderer itself showed only a part of the text it was given. */
+  readonly truncated: boolean;
+  /** The structured view would hide something, so the text GitHub sent is shown instead. */
+  readonly raw: boolean;
+}
+
+// A file section without hunks that is not binary carries its change in header lines the
+// structured view does not show, for example a changed file mode.
+function parsedDiff(subject: GitHubDiffSubject): ParsedDiff {
+  const { files, truncated } = parseUnifiedDiff(unifiedDiff(subject));
+  const raw = files.length === 0 || files.some((file) => file.hunks.length === 0 && !file.binary);
+  return { files, truncated, raw };
+}
+
+function DiffBody({
+  subject,
+  diff,
+}: {
+  readonly subject: GitHubDiffSubject;
+  readonly diff: ParsedDiff;
+}): ReactNode {
   const t = useOptionalWidgetTranslate();
-  const files = useMemo(() => parseUnifiedDiff(unifiedDiff(subject)).files, [subject]);
-  // A patch the parser cannot read is still shown, as the text GitHub sent.
-  if (files.length === 0) {
+  if (diff.raw) {
     return (
       <pre className={styles.cmpPatch}>
         <code>{subject.patch}</code>
       </pre>
     );
   }
-  return files.map((file, index) => (
+  return diff.files.map((file, index) => (
     <DiffFileSection
       key={`${file.path}:${String(index)}`}
       file={file}
@@ -110,17 +139,30 @@ function DialogHeader({
   );
 }
 
-function DialogFooter({ subject, onClose }: DialogProps): ReactNode {
+const COPY_NOTICE = {
+  copied: "githubResults.diffCopied",
+  failed: "githubResults.diffCopyFailed",
+} as const;
+
+function DialogFooter({
+  subject,
+  onClose,
+  windowPartial,
+}: DialogProps & { readonly windowPartial: boolean }): ReactNode {
   const t = useOptionalWidgetTranslate();
-  const { copied, copy } = useCopy(subject.patch);
+  const { state, copy } = useCopy(subject.patch);
+  // A result that was cut is one thing; a complete text this window shows in part is another.
+  const partial = subject.shortened;
   return (
     <footer className={styles.cmpDiffFooter}>
-      <output>
-        {copied ? t("githubResults.diffCopied") : null}
-        {!copied && subject.shortened ? t("githubResults.patchTrimmed") : null}
-      </output>
+      {/* What is missing stays visible; the outcome of a copy is said beside it, not instead. */}
+      <div className={styles.cmpDiffNotes}>
+        {partial ? <p>{t("githubResults.diffPartial")}</p> : null}
+        {!partial && windowPartial ? <p>{t("githubResults.diffWindowPartial")}</p> : null}
+        <output>{state === "idle" ? null : t(COPY_NOTICE[state])}</output>
+      </div>
       <button type="button" className="lk-btn lk-btn-ghost" onClick={copy}>
-        {t("githubResults.diffCopy")}
+        {t(partial ? "githubResults.diffCopyShown" : "githubResults.diffCopy")}
       </button>
       <button type="button" className="lk-btn" onClick={onClose}>
         {t("githubResults.diffDialogDone")}
@@ -136,7 +178,8 @@ function DialogFooter({ subject, onClose }: DialogProps): ReactNode {
 export function GitHubDiffDialog({ subject, onClose }: DialogProps): ReactNode {
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
-  useCloseOnEscape(dialog, onClose);
+  useCloseOnEscape(onClose);
+  const diff = useMemo(() => parsedDiff(subject), [subject]);
   useDialogTabTrap(dialog);
   useModalInteractionLock({ initialFocusRef: dialog });
   return createPortal(
@@ -159,9 +202,13 @@ export function GitHubDiffDialog({ subject, onClose }: DialogProps): ReactNode {
       >
         <DialogHeader subject={subject} titleId={titleId} onClose={onClose} />
         <div className={styles.cmpDiffBody}>
-          <DiffBody subject={subject} />
+          <DiffBody subject={subject} diff={diff} />
         </div>
-        <DialogFooter subject={subject} onClose={onClose} />
+        <DialogFooter
+          subject={subject}
+          onClose={onClose}
+          windowPartial={diff.truncated && !diff.raw}
+        />
       </dialog>
     </div>,
     document.body,

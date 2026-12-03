@@ -2554,6 +2554,13 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.diffDialogDone": "Close",
   "githubResults.diffCopy": "Copy diff",
   "githubResults.diffCopied": "Diff copied.",
+  "githubResults.diffPartial":
+    "Only a part of this diff is shown. The rest was left out to stay within the limit.",
+  "githubResults.diffCopyShown": "Copy shown part",
+  "githubResults.diffCopyFailed":
+    "The diff could not be copied. Select the text and copy it yourself.",
+  "githubResults.diffWindowPartial":
+    "This window shows only a part of the diff. Copy takes the whole text.",
   "githubResults.diffRefused":
     "GitHub refused the combined diff. Ask for the file list and an individual file's patch.",
   "githubResults.tokenExpired": "GitHub refused the token. Check the connection in Settings.",

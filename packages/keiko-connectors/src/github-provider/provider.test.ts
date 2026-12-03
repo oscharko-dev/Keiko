@@ -418,24 +418,51 @@ describe("GitHub managed read response shapes", () => {
   });
 
   it("names the listed head and refuses a continued file list whose pull request moved", async () => {
-    const f = fixture();
-    const files = tool(f, "github.pull-request-files");
-    f.request.mockResolvedValueOnce({ ...response([changedFile(1, HEAD_A, 10)]), more: true });
+    const expected: { head?: string } = {};
+    const { binding, request } = fixture();
+    const read = createGitHubReadProvider({
+      binding,
+      request,
+      maxTextBytes: () => 2048,
+      activity: { recordRead: vi.fn() },
+      // The host's own continuation context names the head; the caller cannot.
+      expectedRevision: (_context, operation) =>
+        operation === "github.pull-request-files" ? expected.head : undefined,
+    });
+    const files = read.tools().find(({ name }) => name === "github.pull-request-files");
+    if (files === undefined) throw new Error("Missing changed-file read");
+    request.mockResolvedValueOnce({ ...response([changedFile(1, HEAD_A, 10)]), more: true });
     const first = await files.execute({ number: 42 }, context);
     expect(first.data).toMatchObject({ revision: HEAD_A, nextPage: 2 });
-    f.request.mockResolvedValueOnce(response([changedFile(21, HEAD_B, 10)]));
-    const moved = await files.execute({ number: 42, page: 2, commit: HEAD_A }, context);
+    expected.head = HEAD_A;
+    request.mockResolvedValueOnce(response([changedFile(21, HEAD_B, 10)]));
+    const moved = await files.execute({ number: 42, page: 2 }, context);
     expect(moved).toMatchObject({
       isError: true,
       data: { outcome: "refused", reason: "pull-request-changed" },
     });
     expect(moved.data).not.toHaveProperty("items");
-    f.request.mockResolvedValueOnce(response([changedFile(21, HEAD_A, 10)]));
-    const same = await files.execute({ number: 42, page: 2, commit: HEAD_A }, context);
+    request.mockResolvedValueOnce(response([changedFile(21, HEAD_A, 10)]));
+    const same = await files.execute({ number: 42, page: 2 }, context);
     expect(same.data).toMatchObject({ outcome: "succeeded", revision: HEAD_A });
-    // The expected head is a check of the answer, never a request parameter.
-    const query = f.request.mock.calls.at(-1)?.[1] as { query: URLSearchParams } | undefined;
-    expect([...(query?.query.keys() ?? [])].sort()).toEqual(["page", "per_page"]);
+  });
+
+  it("takes no expected head from the caller of the changed-file read", async () => {
+    const f = fixture();
+    const files = tool(f, "github.pull-request-files");
+    f.request.mockResolvedValue(response([changedFile(1, HEAD_A, 10)]));
+    // A guessed commit is not an argument of this read, so nothing is requested or compared.
+    const guessed = await files.execute({ number: 42, commit: HEAD_B }, context);
+    expect(guessed.data).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
+    expect(f.request).not.toHaveBeenCalled();
+    const plain = await files.execute({ number: 42 }, context);
+    expect(plain.data).toMatchObject({ outcome: "succeeded", revision: HEAD_A });
+    // The genuine commit of the file read keeps its meaning.
+    const schema = (name: GitHubReadTool): unknown =>
+      githubPodReadOperations().find((entry) => entry.tool === name)?.declaration.descriptor
+        .inputSchema.properties;
+    expect(schema("github.pull-request-files")).not.toHaveProperty("commit");
+    expect(schema("github.content")).toHaveProperty("commit");
   });
 
   it("enforces text bytes, item count, serialized result bytes and unavailable patches", async () => {

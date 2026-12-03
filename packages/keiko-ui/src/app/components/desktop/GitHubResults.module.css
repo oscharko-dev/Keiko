@@ -89,7 +89,18 @@
   border-block-start: 1px solid var(--border-subtle);
 }
 
-.cmpDiffFooter output {
+.cmpDiffNotes {
+  display: grid;
   flex: 1;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.cmpDiffNotes p {
+  margin: 0;
+}
+
+.cmpDiffNotes p,
+.cmpDiffNotes output {
   color: var(--text-secondary);
 }

@@ -22,14 +22,6 @@ const CHANGED_FILES_PAGE = {
 /** The widest page any read accepts; each operation's own schema still bounds its page. */
 export const GITHUB_READ_ANY_PAGE = CHANGED_FILES_PAGE;
 
-/**
- * An argument only a result-card continuation supplies. It is accepted, never advertised: a model
- * that guessed the head of a file list would be refused for a list that did not move.
- */
-export function githubReadArgumentIsServerSupplied(tool: string, argument: string): boolean {
-  return tool === "github.pull-request-files" && argument === "commit";
-}
-
 export function githubReadMaxPage(tool: string): number {
   return tool === "github.pull-request-files"
     ? GITHUB_CHANGED_FILES_MAX_PAGE
@@ -133,8 +125,7 @@ const READS = {
     `${PULL}/files`,
     "pull_requests:read",
     ["number"],
-    // `commit` is the head the list was first read at; a list that has moved on is refused.
-    ["path", "page", "commit"],
+    ["path", "page"],
   ],
   "github.content": [
     "Read a file or directory at a commit",

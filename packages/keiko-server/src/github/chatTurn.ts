@@ -310,10 +310,10 @@ function resolveContinuation(
     arguments: {
       ...storedArguments(root.exchange.call),
       repository: target.repository,
-      // The page the card shows was listed at this head; the provider refuses a list that moved.
-      ...(target.revision === undefined ? {} : { commit: target.revision }),
       ...target.pointer,
     },
+    // The page the card shows was listed at this head; the provider refuses a list that moved.
+    ...(target.revision === undefined ? {} : { revision: target.revision }),
   };
 }
 

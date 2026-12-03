@@ -849,6 +849,27 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     expect(pages.at(-1)).toBe("150");
   });
 
+  it("accepts no expected head for the file list from the model on an ordinary read", async () => {
+    const f = await fixture({
+      actions: [
+        {
+          name: COMPACT_READ,
+          arguments: {
+            operation: "github_pull_request_files",
+            number: 7,
+            commit: "c".repeat(40),
+          },
+        },
+      ],
+    });
+    expect((await send(f, "Read the changed files of pull request 7")).status).toBe(200);
+    expect(f.github).not.toHaveBeenCalled();
+    expect(
+      f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user")?.toolTranscript
+        ?.exchanges[0]?.result?.data,
+    ).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
+  });
+
   it("returns discoverable GitHub operations through the ordinary governed Chat route", async () => {
     const f = await fixture({
       actions: [

@@ -15,7 +15,6 @@ import {
   GITHUB_READ_REPOSITORY,
   GITHUB_READ_RESULT,
   githubPodReadOperations,
-  githubReadArgumentIsServerSupplied,
   type GitHubReadTool,
 } from "./registry.js";
 
@@ -141,10 +140,7 @@ function describe(name: unknown): ManagedMcpToolResult {
       outcome: "succeeded",
       name: operationNameKey(operation.tool),
       required: requiredNames,
-      optional: Object.keys(properties ?? {}).filter(
-        (key) =>
-          !requiredNames.includes(key) && !githubReadArgumentIsServerSupplied(operation.tool, key),
-      ),
+      optional: Object.keys(properties ?? {}).filter((key) => !requiredNames.includes(key)),
     },
   };
 }
