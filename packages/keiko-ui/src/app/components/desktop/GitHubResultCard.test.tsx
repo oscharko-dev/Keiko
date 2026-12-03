@@ -386,7 +386,7 @@ describe("GitHub tool receipts in Chat history", () => {
     );
     const card = within(screen.getByRole("region", { name: "Changed files" }));
     expect(card.getByText("Only this page is shown. More results are available.")).toBeVisible();
-    const notice = "Some results or text were omitted to keep the read within its limit.";
+    const notice = "This diff is shortened. Ask for this file to see more of it.";
     const [trimmed, complete] = card.getAllByRole("listitem");
     if (trimmed === undefined || complete === undefined) throw new Error("Missing file result");
     expect(within(trimmed).getByText(notice)).toBeVisible();
@@ -478,6 +478,56 @@ describe("GitHub tool receipts in Chat history", () => {
       expect(sent?.text).not.toMatch(/path|checkName/u);
     },
   );
+
+  it("names every changed file and says which diffs did not fit on the page", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-files",
+        repository: "synthetic/review",
+        truncated: true,
+        items: [
+          { path: "src/first.ts", status: "modified", patch: "+first", patchState: "provided" },
+          { path: "src/second.ts", status: "modified", patchState: "left-out", trimmed: true },
+        ],
+      }),
+      POD_ID,
+    );
+    expect(screen.getByText("src/first.ts")).toBeVisible();
+    expect(screen.getByText("src/second.ts")).toBeVisible();
+    expect(
+      screen.getAllByText(
+        "The diff of this file does not fit on this page. Ask for this file to see it.",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("tells the person that the pull request changed instead of continuing an old file list", () => {
+    renderTranscript(
+      refusalExchange({
+        outcome: "refused",
+        operation: "github.pull-request-files",
+        reason: "pull-request-changed",
+      }),
+      POD_ID,
+    );
+    expect(
+      screen.getByText(
+        /^The pull request changed after this list was read\. Ask for the changed files again/u,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();
+  });
+
+  it.each([
+    ["github.pull-request-files", 150, true],
+    ["github.pull-request-files", 151, false],
+    ["github.pull-request-commits", 101, false],
+  ] as const)("offers the next page of %s up to page %i: %s", (operation, nextPage, offered) => {
+    renderTranscript(readExchange({ operation, repository: "synthetic/review", nextPage }), POD_ID);
+    expect(screen.queryAllByRole("button", { name: "Show more GitHub results" })).toHaveLength(
+      offered ? 1 : 0,
+    );
+  });
 
   it.each([
     ["github.pull-request-files", { path: "src/fixture.ts" }],

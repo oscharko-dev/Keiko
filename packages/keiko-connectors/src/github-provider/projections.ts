@@ -40,6 +40,8 @@ interface ProjectedPage {
   readonly nativeRefused: boolean;
   readonly incompleteReason?: GitHubIncompleteReason;
   readonly nextCursor?: string;
+  /** The head commit a changed-file page was listed at, as GitHub names it on every row. */
+  readonly revision?: string;
 }
 
 function guardCredential(budget: ProjectionBudget, ...texts: readonly string[]): void {
@@ -345,6 +347,19 @@ function projectPayload(
     : scopedRows(tool, rows, context).map((row) => project(row, context));
 }
 
+// Every row of a changed-file page links its content at the pull request's head commit. That is
+// the revision of the list, read from the page itself and so without another request.
+function listedRevision(tool: GitHubReadTool, body: unknown): string | undefined {
+  if (tool !== "github.pull-request-files") return undefined;
+  for (const row of payloadRows(tool, body) ?? []) {
+    const link = row.contents_url;
+    const ref =
+      typeof link === "string" && URL.canParse(link) ? new URL(link).searchParams.get("ref") : null;
+    if (ref !== null && /^[0-9a-f]{40}$/u.test(ref)) return ref;
+  }
+  return undefined;
+}
+
 function cursorFor(body: unknown, repository: GitHubRepository): string | undefined {
   const info = record(threadConnection(body, repository)?.pageInfo);
   const cursor = info?.endCursor;
@@ -377,6 +392,7 @@ export function projectGitHubOperation(
   const nextCursor =
     tool === "github.review-threads" ? cursorFor(body, scope.repository) : undefined;
   const { incompleteReason } = budget;
+  const revision = listedRevision(tool, body);
   return {
     items,
     truncated: budget.trimmed || items.length < rows.length || incompleteReason !== undefined,
@@ -384,5 +400,6 @@ export function projectGitHubOperation(
     nativeRefused: items.some((item) => item.patchState === "omitted"),
     ...(incompleteReason === undefined ? {} : { incompleteReason }),
     ...(nextCursor === undefined ? {} : { nextCursor }),
+    ...(revision === undefined ? {} : { revision }),
   };
 }

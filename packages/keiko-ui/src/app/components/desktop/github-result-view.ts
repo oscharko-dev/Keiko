@@ -123,7 +123,9 @@ function continuationPointer(
       : undefined;
   }
   const page = gitHubResultCount(data.nextPage);
-  return PAGED_READS.has(operation) && page !== undefined && page > 1 && page <= 100
+  // GitHub lists up to 3,000 changed files, 150 pages; every other paged read ends at page 100.
+  const last = operation === "github.pull-request-files" ? 150 : 100;
+  return PAGED_READS.has(operation) && page !== undefined && page > 1 && page <= last
     ? { page }
     : undefined;
 }

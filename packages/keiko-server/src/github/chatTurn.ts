@@ -227,6 +227,8 @@ interface ChainLink {
   readonly operation: string;
   readonly repository: string;
   readonly pointer: CatalogJsonObject;
+  /** The head commit a changed-file page was listed at; the continued page must match it. */
+  readonly revision?: string;
   /** The message that asked for this read, and everything stored before it. */
   readonly asked: string;
   readonly before: readonly ChatMessage[];
@@ -253,14 +255,18 @@ function offeredPage(
   exchange: StoredExchange,
   kind: string,
   value: string,
-): Pick<ChainLink, "operation" | "repository" | "pointer"> | undefined {
+): Pick<ChainLink, "operation" | "repository" | "pointer" | "revision"> | undefined {
   const data = resultRecord(exchange);
   const pointer = data === undefined ? undefined : continuationPointer(data, kind, value);
   if (data === undefined || pointer === undefined) return undefined;
-  const { operation, repository } = data;
-  return typeof operation === "string" && typeof repository === "string"
-    ? { operation, repository, pointer }
-    : undefined;
+  const { operation, repository, revision } = data;
+  if (typeof operation !== "string" || typeof repository !== "string") return undefined;
+  return {
+    operation,
+    repository,
+    pointer,
+    ...(typeof revision === "string" ? { revision } : {}),
+  };
 }
 
 // The read a message continues: the one exchange of an earlier message with that invocation, which
@@ -304,6 +310,8 @@ function resolveContinuation(
     arguments: {
       ...storedArguments(root.exchange.call),
       repository: target.repository,
+      // The page the card shows was listed at this head; the provider refuses a list that moved.
+      ...(target.revision === undefined ? {} : { commit: target.revision }),
       ...target.pointer,
     },
   };

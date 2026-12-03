@@ -64,6 +64,7 @@ const GITHUB_READ = defineActivityLogOperation({
         "missing-permission",
         "not-github-api",
         "primary-rate-limit",
+        "pull-request-changed",
         "redirect-refused",
         "repository-outside-scope",
         "repository-unavailable",

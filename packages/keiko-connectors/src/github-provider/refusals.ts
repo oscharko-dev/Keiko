@@ -9,6 +9,7 @@ type LocalRefusal =
   | "connector-scope-missing"
   | "github-diff-unavailable"
   | "github-response-unavailable"
+  | "pull-request-changed"
   | "repository-outside-scope"
   | "unknown-operation";
 
@@ -29,6 +30,8 @@ export const GITHUB_READ_REFUSAL_RULES = {
   "missing-permission":
     "Ask the person to grant the required read permission and verify the connection.",
   "not-github-api": "Use a verified GitHub API connection.",
+  "pull-request-changed":
+    "The pull request changed after the first page was read. Tell the person so and read the list again from its first page.",
   "primary-rate-limit":
     "Do not retry before resetAt when present. Otherwise report the rate limit.",
   "redirect-refused": "Use the verified GitHub API endpoint without following a redirect.",

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "9ba775f1846948cbbe6784310a34e3161716ee9490c99783470f7c98ed6ab9df",
+    "catalogDigest": "1d321b53e4861f66f9170288a3280adf0c7fef61c63dfa8378cadcbbafe28d64",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36206,6 +36206,7 @@
               "missing-permission",
               "not-github-api",
               "primary-rate-limit",
+              "pull-request-changed",
               "redirect-refused",
               "repository-outside-scope",
               "repository-unavailable",
@@ -36244,7 +36245,7 @@
         "proofIds": ["github.operation.read.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/readActivity.ts:11",
-        "emitterSites": ["packages/keiko-server/src/github/readActivity.ts:102"]
+        "emitterSites": ["packages/keiko-server/src/github/readActivity.ts:103"]
       },
       {
         "contractKind": "activity-log-operation",

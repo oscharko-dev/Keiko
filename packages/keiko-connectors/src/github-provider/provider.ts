@@ -25,6 +25,7 @@ import {
 } from "./refusals.js";
 import {
   githubPodReadOperations,
+  githubReadMaxPage,
   type GitHubReadOperation,
   type GitHubReadTool,
 } from "./registry.js";
@@ -150,19 +151,47 @@ function budget(value: number): number {
   return Number.isSafeInteger(value) ? Math.min(48_000, Math.max(0, value)) : 0;
 }
 
-function retainedItems(
+interface Fitted {
+  readonly items: readonly CatalogJsonObject[];
+  readonly cut: boolean;
+}
+
+// A row that does not fit keeps what identifies it: its long text is left out, the row stays.
+// A page that lost whole rows would skip them for good, because the next page starts after them.
+function withoutLongText(item: CatalogJsonObject): CatalogJsonObject {
+  const { patch, text, ...identity } = item;
+  if (patch === undefined && text === undefined) return item;
+  return {
+    ...identity,
+    trimmed: true,
+    ...(item.patchState === undefined ? {} : { patchState: "left-out" }),
+  };
+}
+
+function fitItems(
   base: CatalogJsonObject,
   items: readonly CatalogJsonObject[],
   maxBytes: number,
-): readonly CatalogJsonObject[] {
-  const retained = [];
+): Fitted {
+  // The identities of every row are reserved first; long text takes what is left, in order.
+  const lean = items.map(withoutLongText);
   let bytes = catalogJsonBytes({ ...base, items: [] });
-  for (const item of items) {
-    bytes += catalogJsonBytes(item) + 1;
-    if (bytes > maxBytes) break;
-    retained.push(item);
+  const leanBytes = lean.map((item) => catalogJsonBytes(item) + 1);
+  let reserved = leanBytes.reduce((sum, size) => sum + size, 0);
+  const fitted: CatalogJsonObject[] = [];
+  let cut = false;
+  for (const [index, item] of items.entries()) {
+    const own = leanBytes[index] ?? 0;
+    reserved -= own;
+    const full = catalogJsonBytes(item) + 1;
+    const choice = bytes + full + reserved <= maxBytes ? item : (lean[index] ?? item);
+    const size = choice === item ? full : own;
+    if (bytes + size > maxBytes) return { items: fitted, cut: true };
+    cut ||= choice !== item;
+    bytes += size;
+    fitted.push(choice);
   }
-  return retained;
+  return { items: fitted, cut };
 }
 
 function fitProjection(
@@ -173,11 +202,11 @@ function fitProjection(
   const incomplete = { ...data, truncated: true, rule: GITHUB_READ_INCOMPLETE_RULE };
   if (data.truncated !== true) {
     // A complete result is measured as it is sent: the rule costs it nothing.
-    const whole = retainedItems(data, items, maxBytes);
-    if (whole.length === items.length) return { ...data, items: whole };
+    const whole = fitItems(data, items, maxBytes);
+    if (!whole.cut) return { ...data, items: whole.items };
   }
   // Measured with the rule an incomplete result carries, so a cut made here still fits.
-  return { ...incomplete, items: retainedItems(incomplete, items, maxBytes) };
+  return { ...incomplete, items: fitItems(incomplete, items, maxBytes).items };
 }
 
 type ReadProjection = NonNullable<ReturnType<typeof projectGitHubOperation>>;
@@ -193,6 +222,7 @@ function continuation(
     ...(projection.incompleteReason === undefined
       ? {}
       : { incompleteReason: projection.incompleteReason }),
+    ...(projection.revision === undefined ? {} : { revision: projection.revision }),
   };
 }
 
@@ -208,6 +238,20 @@ function projected(
   });
 }
 
+// A changed-file list continued from an earlier page must still be the list that page showed.
+function listMoved(
+  operation: GitHubReadOperation,
+  projection: ReadProjection,
+  expected: unknown,
+): boolean {
+  return (
+    operation.tool === "github.pull-request-files" &&
+    typeof expected === "string" &&
+    projection.revision !== undefined &&
+    projection.revision !== expected.toLowerCase()
+  );
+}
+
 function succeeded(
   operation: GitHubReadOperation,
   response: GitHubReadResponse,
@@ -219,8 +263,10 @@ function succeeded(
       ...(response.truncated === true ? { truncated: true } : {}),
     });
   }
+  if (listMoved(operation, projection, options.arguments.commit))
+    return refusal("pull-request-changed");
   const page = typeof options.arguments.page === "number" ? options.arguments.page : 1;
-  const hasNext = response.more === true && page < 100;
+  const hasNext = response.more === true && page < githubReadMaxPage(operation.tool);
   // Every field of the final result is present before it is measured against the byte bound.
   const data = {
     outcome: "succeeded",

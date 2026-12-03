@@ -825,6 +825,30 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     expect(transcript?.exchanges[0]?.approval).toBeUndefined();
   });
 
+  it("advertises no expected head for the file list and reads its page 150 through the compact read", async () => {
+    const files = `${PRIMARY_ROUTE}/pulls/7/files`;
+    const f = await fixture({
+      githubReply: (request) => (request.pathname === files ? Response.json([]) : undefined),
+      actions: [
+        { name: "github_describe", arguments: { operation: "github_pull_request_files" } },
+        {
+          name: COMPACT_READ,
+          arguments: { operation: "github_pull_request_files", number: 7, page: 150 },
+        },
+      ],
+    });
+    expect((await send(f, "Read the last changed files of pull request 7")).status).toBe(200);
+    const exchanges = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user")
+      ?.toolTranscript?.exchanges;
+    // The head a continuation is checked against comes from the stored card, never from the model.
+    expect(exchanges?.[0]?.result?.data).toMatchObject({
+      optional: ["page", "path", "repository"],
+    });
+    expect(exchanges?.[1]?.result?.data).toMatchObject({ outcome: "succeeded" });
+    const pages = f.github.mock.calls.map(([url]) => githubRequest(url).searchParams.get("page"));
+    expect(pages.at(-1)).toBe("150");
+  });
+
   it("returns discoverable GitHub operations through the ordinary governed Chat route", async () => {
     const f = await fixture({
       actions: [
@@ -1470,6 +1494,63 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     // One answer per write tool previewed for the prompt.
     expect(Array.from({ length: 8 }, retained)).toEqual(new Array(8).fill(true));
     expect(listMessages).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a changed pull request instead of continuing its file list at a new head", async () => {
+    const files = `${PRIMARY_ROUTE}/pulls/7/files`;
+    const state = { head: "a".repeat(40) };
+    const options: { -readonly [Key in keyof FixtureOptions]: FixtureOptions[Key] } = {
+      githubReply: (request) =>
+        request.pathname === files
+          ? Response.json(
+              [
+                {
+                  filename: "src/fixture.ts",
+                  status: "modified",
+                  patch: "+fixture",
+                  contents_url: `https://api.github.com/repos/fixture-organization/primary/contents/src/fixture.ts?ref=${state.head}`,
+                },
+              ],
+              { headers: { link: `<https://api.github.com${files}?page=9>; rel="next"` } },
+            )
+          : undefined,
+      actions: [
+        { name: COMPACT_READ, arguments: { operation: "github.pull-request-files", number: 7 } },
+      ],
+    };
+    const f = await fixture(options);
+    expect((await send(f, "Read the changed files of pull request 7")).status).toBe(200);
+    const stored = (): { readonly data?: unknown; readonly invocationId?: string } | undefined =>
+      f.deps.store
+        .listMessages(f.chatId)
+        .filter(({ role }) => role === "user")
+        .at(-1)?.toolTranscript?.exchanges[0]?.result;
+    const first = stored();
+    expect(first?.data).toMatchObject({ revision: state.head, nextPage: 2 });
+    const click = async (requestId: string): Promise<void> => {
+      f.calls.length = 0;
+      f.github.mockClear();
+      options.actions = [
+        {
+          name: COMPACT_READ,
+          arguments: { operation: "github.pull-request-files", number: 7, page: 2 },
+        },
+      ];
+      const reply = await send(
+        f,
+        `Read the next GitHub results. [github-continue:${String(first?.invocationId)}:page=2]`,
+        requestId,
+      );
+      expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+    };
+    // Control: the same head continues.
+    await click("github-chat-files-same-head");
+    expect(stored()?.data).toMatchObject({ outcome: "succeeded", revision: state.head });
+    // The pull request receives a push; the stored card of page one is clicked again.
+    state.head = "b".repeat(40);
+    await click("github-chat-files-moved-head");
+    expect(stored()?.data).toMatchObject({ outcome: "refused", reason: "pull-request-changed" });
+    expect(stored()?.data).not.toHaveProperty("items");
   });
 
   it("refuses every read of a turn whose continuation reference cannot be resolved", async () => {

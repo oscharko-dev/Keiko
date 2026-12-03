@@ -34817,6 +34817,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "missing-permission",
           "not-github-api",
           "primary-rate-limit",
+          "pull-request-changed",
           "redirect-refused",
           "repository-outside-scope",
           "repository-unavailable",

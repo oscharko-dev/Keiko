@@ -125,6 +125,23 @@ function AuthoredBody({ body }: { readonly body: string }): ReactNode {
   );
 }
 
+// What a person can do about one file: a diff that is not on the page is asked for by file, a
+// shortened one is named as shortened. The page-wide notice is not repeated on every row.
+function PatchNotice({
+  state,
+  shown,
+  paginated,
+}: {
+  readonly state: unknown;
+  readonly shown: boolean;
+  readonly paginated: boolean;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (state !== "trimmed" && state !== "left-out") return null;
+  if (!shown) return <p>{t("githubResults.patchLeftOut")}</p>;
+  return paginated ? <p>{t("githubResults.patchTrimmed")}</p> : null;
+}
+
 function ResultItem({
   item,
   repository,
@@ -155,7 +172,7 @@ function ResultItem({
           {t(item.type === "file" ? "githubResults.fileOmitted" : "githubResults.patchOmitted")}
         </p>
       ) : null}
-      {paginated && item.patchState === "trimmed" ? <p>{t("githubResults.trimmed")}</p> : null}
+      <PatchNotice state={item.patchState} shown={patch !== undefined} paginated={paginated} />
     </li>
   );
 }
@@ -164,6 +181,7 @@ const REFUSALS = new Map<string, WidgetMessageKey>([
   ["repository-outside-scope", "githubResults.outsideScope"],
   ["connector-scope-missing", "githubResults.scopeMissing"],
   ["github-diff-unavailable", "githubResults.diffRefused"],
+  ["pull-request-changed", "githubResults.listChanged"],
   ["invalid-or-expired-token", "githubResults.tokenExpired"],
   ["missing-permission", "githubResults.permissionMissing"],
   ["primary-rate-limit", "githubResults.rateLimit"],

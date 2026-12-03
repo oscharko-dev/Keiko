@@ -10,10 +10,12 @@ import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-ca
 import { operationNameKey, resolveNamedOperation } from "../catalogOperationNames.js";
 import { GITHUB_READ_REFUSAL_SCHEMA, githubReadRefusal } from "./refusals.js";
 import {
+  GITHUB_READ_ANY_PAGE,
   GITHUB_READ_INPUT_FIELDS,
   GITHUB_READ_REPOSITORY,
   GITHUB_READ_RESULT,
   githubPodReadOperations,
+  githubReadArgumentIsServerSupplied,
   type GitHubReadTool,
 } from "./registry.js";
 
@@ -102,7 +104,12 @@ const READ = declaration(
   "github.read",
   "Run one named read returned by github_discover. Supply only the arguments github_describe names.",
   object(
-    { operation: OPERATION, repository: GITHUB_READ_REPOSITORY, ...GITHUB_READ_INPUT_FIELDS },
+    {
+      operation: OPERATION,
+      repository: GITHUB_READ_REPOSITORY,
+      ...GITHUB_READ_INPUT_FIELDS,
+      page: GITHUB_READ_ANY_PAGE,
+    },
     ["operation"],
   ),
   GITHUB_READ_RESULT,
@@ -134,7 +141,10 @@ function describe(name: unknown): ManagedMcpToolResult {
       outcome: "succeeded",
       name: operationNameKey(operation.tool),
       required: requiredNames,
-      optional: Object.keys(properties ?? {}).filter((key) => !requiredNames.includes(key)),
+      optional: Object.keys(properties ?? {}).filter(
+        (key) =>
+          !requiredNames.includes(key) && !githubReadArgumentIsServerSupplied(operation.tool, key),
+      ),
     },
   };
 }

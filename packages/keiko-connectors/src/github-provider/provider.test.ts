@@ -20,7 +20,7 @@ import {
   GITHUB_READ_REFUSAL_SCHEMA,
 } from "./refusals.js";
 import { createGitHubRepositoryListTool } from "./repositoryListing.js";
-import type { GitHubReadTool } from "./registry.js";
+import { githubPodReadOperations, type GitHubReadTool } from "./registry.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
 
 const context: ManagedMcpInvocationContext = {
@@ -360,6 +360,82 @@ describe("GitHub managed read response shapes", () => {
     // The rule is part of the closed result schema, so the managed host admits it.
     expect(GITHUB_READ_REFUSAL_SCHEMA.rule.enum).toContain(GITHUB_READ_INCOMPLETE_RULE);
     expect(GITHUB_READ_REFUSAL_RULES["github-diff-unavailable"]).toMatch(/Tell the person/u);
+  });
+
+  const HEAD_A = "a".repeat(40);
+  const HEAD_B = "b".repeat(40);
+  function changedFile(index: number, head = HEAD_A, patchBytes = 8000): Record<string, unknown> {
+    const filename = `src/file-${String(index).padStart(4, "0")}.txt`;
+    return {
+      filename,
+      status: "modified",
+      // Quotes and line feeds double in JSON, as a real patch does.
+      patch: '"\n'.repeat(Math.floor(patchBytes / 2)),
+      contents_url: `https://api.github.com/repos/fixture/allowed/contents/${filename}?ref=${head}`,
+    };
+  }
+
+  it("keeps every changed-file identity across two upstream pages under the byte ceiling", async () => {
+    const f = fixture(100_000);
+    const files = tool(f, "github.pull-request-files");
+    const upstream = Array.from({ length: 40 }, (_, index) => changedFile(index + 1));
+    const seen: string[] = [];
+    for (const page of [1, 2]) {
+      f.request.mockResolvedValueOnce({
+        ...response(upstream.slice((page - 1) * 20, page * 20)),
+        more: page === 1,
+      });
+      const { data } = await files.execute({ number: 42, page }, context);
+      expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThanOrEqual(65_536);
+      const items = data.items as readonly CatalogJsonObject[];
+      seen.push(...items.map((item) => (typeof item.path === "string" ? item.path : "")));
+      // The page says of each row whether its diff is on it; no row is dropped for another's diff.
+      expect(items.some((item) => item.patchState === "left-out")).toBe(true);
+      expect(items.some((item) => typeof item.patch === "string")).toBe(true);
+      expect(data).toMatchObject({ truncated: true, rule: GITHUB_READ_INCOMPLETE_RULE });
+    }
+    expect(seen).toEqual(upstream.map((file) => file.filename));
+  });
+
+  it("reaches GitHub's 3,000 changed files and keeps the ordinary ceiling for other lists", async () => {
+    const f = fixture();
+    const files = tool(f, "github.pull-request-files");
+    f.request.mockResolvedValue({ ...response([changedFile(1, HEAD_A, 10)]), more: true });
+    expect((await files.execute({ number: 42, page: 100 }, context)).data).toMatchObject({
+      nextPage: 101,
+    });
+    expect((await files.execute({ number: 42, page: 149 }, context)).data).toMatchObject({
+      nextPage: 150,
+    });
+    expect((await files.execute({ number: 42, page: 150 }, context)).data).not.toHaveProperty(
+      "nextPage",
+    );
+    const schema = (name: GitHubReadTool): unknown =>
+      githubPodReadOperations().find((entry) => entry.tool === name)?.declaration.descriptor
+        .inputSchema.properties;
+    expect(schema("github.pull-request-files")).toMatchObject({ page: { maximum: 150 } });
+    expect(schema("github.pull-request-commits")).toMatchObject({ page: { maximum: 100 } });
+  });
+
+  it("names the listed head and refuses a continued file list whose pull request moved", async () => {
+    const f = fixture();
+    const files = tool(f, "github.pull-request-files");
+    f.request.mockResolvedValueOnce({ ...response([changedFile(1, HEAD_A, 10)]), more: true });
+    const first = await files.execute({ number: 42 }, context);
+    expect(first.data).toMatchObject({ revision: HEAD_A, nextPage: 2 });
+    f.request.mockResolvedValueOnce(response([changedFile(21, HEAD_B, 10)]));
+    const moved = await files.execute({ number: 42, page: 2, commit: HEAD_A }, context);
+    expect(moved).toMatchObject({
+      isError: true,
+      data: { outcome: "refused", reason: "pull-request-changed" },
+    });
+    expect(moved.data).not.toHaveProperty("items");
+    f.request.mockResolvedValueOnce(response([changedFile(21, HEAD_A, 10)]));
+    const same = await files.execute({ number: 42, page: 2, commit: HEAD_A }, context);
+    expect(same.data).toMatchObject({ outcome: "succeeded", revision: HEAD_A });
+    // The expected head is a check of the answer, never a request parameter.
+    const query = f.request.mock.calls.at(-1)?.[1] as { query: URLSearchParams } | undefined;
+    expect([...(query?.query.keys() ?? [])].sort()).toEqual(["page", "per_page"]);
   });
 
   it("enforces text bytes, item count, serialized result bytes and unavailable patches", async () => {

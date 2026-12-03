@@ -2689,6 +2689,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.fileOmitted": "GitHub hat für diese Datei keinen lesbaren Text geliefert.",
   "githubResults.outsideScope": "Dieses Repository liegt außerhalb des Bereichs des GitHub-Pods.",
   "githubResults.scopeMissing": "Verbinde einen aktiven GitHub-Pod und versuche es erneut.",
+  "githubResults.patchTrimmed":
+    "Dieser Diff ist gekürzt. Frag nach dieser Datei, um mehr davon zu sehen.",
+  "githubResults.patchLeftOut":
+    "Der Diff dieser Datei passt nicht auf diese Seite. Frag nach dieser Datei, um ihn zu sehen.",
+  "githubResults.listChanged":
+    "Der Pull Request hat sich geändert, seit diese Liste gelesen wurde. Frag erneut nach den geänderten Dateien, um die aktuelle Liste zu sehen.",
   "githubResults.diffRefused":
     "GitHub hat den kombinierten Diff abgelehnt. Frage nach der Dateiliste und dem Patch einer einzelnen Datei.",
   "githubResults.tokenExpired":

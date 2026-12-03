@@ -8,7 +8,33 @@ import { GITHUB_READ_REFUSAL_SCHEMA } from "./refusals.js";
 const REPO = "/repos/{owner}/{repo}";
 const PULL = `${REPO}/pulls/{pull_number}`;
 const SHA = { type: "string", pattern: "^[0-9a-fA-F]{40}$" } as const;
-const PAGE = { type: "integer", minimum: 1, maximum: 100 } as const;
+/** The last page of an ordinary paged read: 2,000 rows at twenty a page. */
+export const GITHUB_READ_MAX_PAGE = 100;
+/** GitHub lists at most 3,000 changed files of a pull request: 150 pages at twenty a page. */
+export const GITHUB_CHANGED_FILES_MAX_PAGE = 150;
+const PAGE = { type: "integer", minimum: 1, maximum: GITHUB_READ_MAX_PAGE } as const;
+const CHANGED_FILES_PAGE = {
+  type: "integer",
+  minimum: 1,
+  maximum: GITHUB_CHANGED_FILES_MAX_PAGE,
+} as const;
+
+/** The widest page any read accepts; each operation's own schema still bounds its page. */
+export const GITHUB_READ_ANY_PAGE = CHANGED_FILES_PAGE;
+
+/**
+ * An argument only a result-card continuation supplies. It is accepted, never advertised: a model
+ * that guessed the head of a file list would be refused for a list that did not move.
+ */
+export function githubReadArgumentIsServerSupplied(tool: string, argument: string): boolean {
+  return tool === "github.pull-request-files" && argument === "commit";
+}
+
+export function githubReadMaxPage(tool: string): number {
+  return tool === "github.pull-request-files"
+    ? GITHUB_CHANGED_FILES_MAX_PAGE
+    : GITHUB_READ_MAX_PAGE;
+}
 export const MAX_GITHUB_REPOSITORY_PAGE = 1000;
 export const GITHUB_REPOSITORY_PAGE_SIZE = 30;
 const REPOSITORY_PAGE = { type: "integer", minimum: 1, maximum: MAX_GITHUB_REPOSITORY_PAGE };
@@ -107,7 +133,8 @@ const READS = {
     `${PULL}/files`,
     "pull_requests:read",
     ["number"],
-    ["path", "page"],
+    // `commit` is the head the list was first read at; a list that has moved on is refused.
+    ["path", "page", "commit"],
   ],
   "github.content": [
     "Read a file or directory at a commit",
@@ -263,8 +290,9 @@ export const GITHUB_READ_RESULT = {
     ...GITHUB_READ_REFUSAL_SCHEMA,
     repository: { type: "string", maxLength: 164 },
     items: { type: "array", maxItems: 60, items: ITEM },
-    nextPage: PAGE,
+    nextPage: CHANGED_FILES_PAGE,
     nextCursor: GITHUB_READ_INPUT_FIELDS.cursor,
+    revision: SHA,
     truncated: { type: "boolean" },
     incompleteReason: { type: "string", enum: ["compare-file-cap", "search-incomplete"] },
     nativeRefused: { type: "boolean" },
@@ -310,12 +338,14 @@ const REPOSITORY_LIST_RESULT = {
 } as const;
 
 function inputSchema(
+  tool: GitHubReadTool,
   required: readonly InputField[],
   optional: readonly InputField[],
 ): CatalogJsonObject {
   const properties: Record<string, CatalogJsonObject> = { repository: GITHUB_READ_REPOSITORY };
   for (const field of [...required, ...optional])
     properties[field] = GITHUB_READ_INPUT_FIELDS[field];
+  if (tool === "github.pull-request-files") properties.page = CHANGED_FILES_PAGE;
   return { type: "object", properties, required, additionalProperties: false };
 }
 
@@ -343,7 +373,7 @@ function readDescriptor(
             required: [],
             additionalProperties: false,
           }
-        : inputSchema(required, optional),
+        : inputSchema(tool, required, optional),
     resultSchema: audience === "settings" ? REPOSITORY_LIST_RESULT : GITHUB_READ_RESULT,
     effects: ["connector-access"],
     actionMapping: [{ action: tool, effects: ["connector-access"] }],
