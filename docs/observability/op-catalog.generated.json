@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "676aa065fb06456b8ddc732aff054d64e62c6753670a6578fd5a27818323d144",
+    "catalogDigest": "3f5b4165ed2d352b0265d26e7f6e606358ca32255272480fd1f81a9a9f2c420c",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36287,7 +36287,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["completed", "refused"]
+            "values": ["completed", "refused", "paused"]
           },
           "count": {
             "type": "integer",
@@ -36343,8 +36343,8 @@
         "failureClasses": ["github-pod-lifecycle"],
         "proofIds": ["github.pod.activity.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/podActivity.ts:40",
-        "emitterSites": ["packages/keiko-server/src/github/podActivity.ts:130"]
+        "registrationSite": "packages/keiko-server/src/github/podActivity.ts:41",
+        "emitterSites": ["packages/keiko-server/src/github/podActivity.ts:131"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36496,7 +36496,7 @@
         "proofIds": ["http.gateway.egress.planned.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:110",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1791"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1810"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36539,7 +36539,7 @@
         "proofIds": ["http.gateway.fetch.completed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:161",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1982"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2001"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36588,7 +36588,7 @@
         "proofIds": ["http.gateway.fetch.failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:179",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2019"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2038"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36647,7 +36647,7 @@
         "proofIds": ["http.gateway.fetch.started.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:140",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1941"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1960"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36690,7 +36690,7 @@
         "proofIds": ["http.gateway.tls.ca-bundle-fallback.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:92",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1546"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1565"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36738,7 +36738,7 @@
         "proofIds": ["http.gateway.tls.trust-failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:69",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1527"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1546"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -129293,7 +129293,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/github/podRoutes.ts:120",
+      "site": "packages/keiko-server/src/github/podRoutes.ts:121",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -132950,7 +132950,7 @@
     {
       "op": "github.pod.activity",
       "category": "setup",
-      "site": "packages/keiko-server/src/github/podActivity.ts:43",
+      "site": "packages/keiko-server/src/github/podActivity.ts:44",
       "package": "keiko-server"
     },
     {

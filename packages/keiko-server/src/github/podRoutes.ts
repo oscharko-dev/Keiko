@@ -34,7 +34,8 @@ import { recordGitHubConnectionActivity } from "./connectionActivity.js";
 import { GitHubPodError, type GitHubPodRemovalSteps, type GitHubPodRuntime } from "./podRuntime.js";
 import { GitHubPodStorageError } from "./podStore.js";
 import { gitHubStorageFailure } from "./storageFailure.js";
-import { isGitHubTokenRotationKey, type GitHubTokenRotationSteps } from "./tokenRotation.js";
+import { isGitHubTokenRotationKey } from "./rotationStore.js";
+import type { GitHubTokenRotationSteps } from "./tokenRotation.js";
 
 type Deps = Pick<
   UiHandlerDeps,
@@ -354,11 +355,25 @@ function recordRotation(
   response: GitHubTokenRotationResponse,
 ): void {
   // Nothing was kept: GitHub refused the token, or it belongs to another account.
-  if (response.status !== "finished") {
+  if (response.status === "failed" || response.status === "refused") {
     reportFailure(ctx, pods, "rotate-token", response.reason);
     return;
   }
   const { refusal, moved } = response;
+  // A replacement that stopped before every Pod was decided can go on: it is neither done nor
+  // refused.
+  if (response.status === "paused") {
+    const correlationId = correlationIdOrUnknown(ctx.correlationId);
+    recordGitHubPodActivity(
+      pods.activityLog,
+      correlationId,
+      "rotate-token",
+      "paused",
+      refusal?.reason,
+      moved,
+    );
+    return;
+  }
   if (refusal !== undefined && moved === 0) {
     reportFailure(ctx, pods, "rotate-token", refusal.reason);
     return;
@@ -373,23 +388,55 @@ function recordRotation(
   );
 }
 
-function rotateToken(ctx: RouteContext, deps: Deps): Promise<RouteResult> {
-  return withPodRequest(ctx, deps, "rotate-token", async (pods, authority) => {
-    const body = await readJsonRequestBodyOutcome(ctx.req, 8192, authority.correlationId);
-    if (!authority.current()) throw new GitHubPodError("authorization-changed");
-    if (body.kind === "rejected") {
-      reportFailure(ctx, pods, "rotate-token", "invalid-request");
-      return body.response;
-    }
-    const input = rotationInput(ctx, body.value);
-    if (input === undefined) return invalidRequest(ctx, pods, "rotate-token");
-    const steps = rotationSteps(ctx, deps, pods, authority.correlationId);
-    const { source, key, token } = input;
-    const response = await pods.rotateToken(source, token, key, authority, steps);
-    recordRotation(ctx, pods, response);
-    return result(response);
-  });
+// A rotation request reads a small body, names a connection and is answered with what the
+// rotation came to. `parse` reads what the request needs beyond that; `run` does the work.
+function rotationRoute<Input>(
+  parse: (ctx: RouteContext, body: Record<string, unknown>) => Input | undefined,
+  run: (
+    pods: GitHubPodRuntime,
+    input: Input,
+    authority: OperationContext,
+    steps: GitHubTokenRotationSteps,
+  ) => Promise<GitHubTokenRotationResponse>,
+): (ctx: RouteContext, deps: Deps) => Promise<RouteResult> {
+  return (ctx, deps) =>
+    withPodRequest(ctx, deps, "rotate-token", async (pods, authority) => {
+      const body = await readJsonRequestBodyOutcome(ctx.req, 8192, authority.correlationId);
+      if (!authority.current()) throw new GitHubPodError("authorization-changed");
+      if (body.kind === "rejected") {
+        reportFailure(ctx, pods, "rotate-token", "invalid-request");
+        return body.response;
+      }
+      const input = parse(ctx, body.value);
+      if (input === undefined) return invalidRequest(ctx, pods, "rotate-token");
+      const steps = rotationSteps(ctx, deps, pods, authority.correlationId);
+      const response = await run(pods, input, authority, steps);
+      recordRotation(ctx, pods, response);
+      return result(response);
+    });
 }
+
+const rotateToken = rotationRoute(rotationInput, (pods, input, authority, steps) =>
+  pods.rotateToken(input.source, input.token, input.key, authority, steps),
+);
+
+// Going on with a paused rotation needs no token and no key: the server finds the rotation by
+// the connection the request names, its old or its new one.
+function resumeInput(
+  ctx: RouteContext,
+  body: Record<string, unknown>,
+): GitHubConnectionIdentity | undefined {
+  const id = decodedId(ctx.params.id);
+  const { generation } = body;
+  if (Object.keys(body).length !== 1) return undefined;
+  return isGitHubConnectionId(id) && positivePodInteger(generation)
+    ? { id, generation }
+    : undefined;
+}
+
+const resumeRotation = rotationRoute(resumeInput, (pods, connection, authority, steps) =>
+  pods.resumeRotation(connection, authority, steps),
+);
 
 function listPods(ctx: RouteContext, deps: Deps): Promise<RouteResult> {
   return withPodRequest(ctx, deps, "list", (pods, authority) => {
@@ -632,4 +679,9 @@ export const githubPodRoutes = [
     handler: listRepositories,
   },
   { method: "POST", pattern: `${BASE}/connections/:id/rotate`, handler: rotateToken },
+  {
+    method: "POST",
+    pattern: `${BASE}/connections/:id/rotation/resume`,
+    handler: resumeRotation,
+  },
 ] satisfies readonly RouteDefinition[];

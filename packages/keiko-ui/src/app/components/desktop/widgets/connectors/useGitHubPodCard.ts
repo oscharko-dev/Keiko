@@ -13,7 +13,11 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { ApiError } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
-import { rotateGitHubToken, verifyGitHubConnection } from "@/lib/github-connectors-api";
+import {
+  resumeGitHubTokenRotation,
+  rotateGitHubToken,
+  verifyGitHubConnection,
+} from "@/lib/github-connectors-api";
 import {
   notifyGitHubConnectorsChanged,
   removeGitHubPod,
@@ -21,7 +25,7 @@ import {
 } from "@/lib/github-pods-api";
 import { bffRequestErrorKind } from "@/lib/http";
 
-type GitHubPodOperation = "verify" | "rotate" | "rebind" | "remove";
+type GitHubPodOperation = "verify" | "rotate" | "resume" | "rebind" | "remove";
 /** What a token replacement left behind when it did not replace the token everywhere. */
 export type GitHubTokenReplacementNotice =
   | { readonly kind: "not-replaced" }
@@ -29,7 +33,10 @@ export type GitHubTokenReplacementNotice =
       readonly kind: "partly-replaced";
       readonly moved: number;
       readonly total: number;
-      /** GitHub's request limit stopped the rest; sending the same token again goes on. */
+      /**
+       * Why the replacement paused before every Pod was decided: GitHub's request limit or an
+       * unreachable GitHub. It goes on from the card, with no token.
+       */
       readonly paused?: GitHubConnectionFailure;
     }
   | { readonly kind: "unused-connection-kept" }
@@ -53,6 +60,8 @@ export interface GitHubPodCardController {
   readonly verify: () => void;
   readonly rebind: () => void;
   readonly rotate: (token: string) => void;
+  /** Goes on with the paused token replacement of this Pod's connection. */
+  readonly resume: () => void;
   readonly remove: () => void;
 }
 
@@ -128,15 +137,6 @@ async function verifyConnection(connection: GitHubConnectionView): Promise<Outco
   return checked.status === "failed" ? { problem: checked } : { verified: true };
 }
 
-// The server owns the whole replacement: it stores the new token as a connection of its own,
-// proves each Pod's repositories with it, moves the Pods that passed in one step and removes the
-// token nothing uses any more. A Pod the new token cannot serve keeps its working one. The key
-// names this attempt, so sending it again after a lost reply resumes it and stores no second
-// token. What comes back is what is true on the server, not what this page saw happen.
-function isRateLimit(failure: GitHubConnectionFailure): boolean {
-  return failure.reason === "primary-rate-limit" || failure.reason === "secondary-rate-limit";
-}
-
 // A 32-bit mark of a token (FNV-1a): it tells two tokens apart and gives neither back.
 function tokenMark(token: string): number {
   let mark = 0x811c9dc5;
@@ -159,7 +159,7 @@ function refusedByServer(error: unknown): boolean {
 }
 
 // One key per token, kept while the attempt can still go on: after a lost reply, while the
-// store is busy, and while some Pods are still on the previous token. Sending the same token
+// store is busy, and while the replacement is paused. Sending the same token
 // again then resumes the attempt on the server and stores no second token; another token is
 // another attempt. The token itself is not kept: a short mark of it tells the two apart.
 async function withAttemptKey(
@@ -174,7 +174,10 @@ async function withAttemptKey(
     const outcome = await work(key);
     const { problem } = outcome;
     const open =
-      typeof problem === "object" && "kind" in problem && problem.kind === "partly-replaced";
+      typeof problem === "object" &&
+      "kind" in problem &&
+      problem.kind === "partly-replaced" &&
+      problem.paused !== undefined;
     if (!open) attempts.delete(mark);
     return outcome;
   } catch (error) {
@@ -183,10 +186,17 @@ async function withAttemptKey(
   }
 }
 
-type FinishedRotation = Extract<GitHubTokenRotationResponse, { readonly status: "finished" }>;
+type SettledRotation = Extract<GitHubTokenRotationResponse, { readonly moved: number }>;
+
+// A paused replacement says how far it got and why it stopped; it goes on from the card.
+function pausedOutcome(result: SettledRotation): Outcome {
+  const { moved, total, refusal } = result;
+  const paused = refusal ?? { status: "failed", reason: "unreachable" };
+  return { panel: undefined, problem: { kind: "partly-replaced", moved, total, paused } };
+}
 
 // What a finished replacement means for the card. The panel closes; the numbers are the server's.
-function finishedOutcome(result: FinishedRotation): Outcome {
+function finishedOutcome(result: SettledRotation): Outcome {
   const { moved, total, refusal, unusedConnectionKept } = result;
   // No Pod uses this connection any more: there was nothing to move a new token to.
   if (total === 0) return { panel: undefined, problem: { kind: "not-replaced" } };
@@ -196,15 +206,25 @@ function finishedOutcome(result: FinishedRotation): Outcome {
     const problem = unusedConnectionKept ? ({ kind: "candidate-kept", cause } as const) : cause;
     return { panel: undefined, problem };
   }
-  // Some Pods keep the previous token: say how many, and when it was GitHub's request limit
-  // that stopped the rest, that sending the same token again goes on.
-  if (moved < total) {
-    const paused = refusal !== undefined && isRateLimit(refusal) ? { paused: refusal } : {};
-    return { panel: undefined, problem: { kind: "partly-replaced", moved, total, ...paused } };
-  }
+  // Some Pods keep the previous token for good: say how many.
+  if (moved < total)
+    return { panel: undefined, problem: { kind: "partly-replaced", moved, total } };
   return unusedConnectionKept
     ? { panel: undefined, problem: { kind: "unused-connection-kept" } }
     : { panel: undefined, verified: true };
+}
+
+// The server owns the whole replacement: it stores the new token as a connection of its own,
+// proves each Pod's repositories with it, moves the Pods that passed in steps and removes the
+// token nothing uses any more. A Pod the new token cannot serve keeps its working one. The key
+// names this attempt, so sending it again after a lost reply goes on with it and stores no second
+// token. What comes back is what is true on the server, not what this page saw happen.
+function rotationOutcome(result: GitHubTokenRotationResponse): Outcome {
+  // The new token itself was refused and nothing was stored: the form stays open.
+  if (result.status === "failed") return { problem: result };
+  // So does it for a token of another account: nothing is kept, another token can be entered.
+  if (result.status === "refused") return { problem: { kind: "different-account" } };
+  return result.status === "paused" ? pausedOutcome(result) : finishedOutcome(result);
 }
 
 async function replaceToken(
@@ -212,12 +232,12 @@ async function replaceToken(
   token: string,
   key: string,
 ): Promise<Outcome> {
-  const result = await rotateGitHubToken(connection, token, key);
-  // The new token itself was refused and nothing was stored: the form stays open.
-  if (result.status === "failed") return { problem: result };
-  // So does it for a token of another account: nothing is kept, another token can be entered.
-  if (result.status === "refused") return { problem: { kind: "different-account" } };
-  return finishedOutcome(result);
+  return rotationOutcome(await rotateGitHubToken(connection, token, key));
+}
+
+// A paused replacement is found by the server from the connection: no token and no key are sent.
+async function resumeReplacement(connection: GitHubConnectionView): Promise<Outcome> {
+  return rotationOutcome(await resumeGitHubTokenRotation(connection));
 }
 
 export function useGitHubPodCard(
@@ -247,6 +267,9 @@ export function useGitHubPodCard(
       withConnection("rotate", (current) =>
         withAttemptKey(attempts, token, (key) => replaceToken(current, token, key)),
       ),
+    resume: (): void => {
+      withConnection("resume", resumeReplacement);
+    },
     // The server retires the stored token with the last Pod that used it.
     remove: (): void =>
       run("remove", async () => {

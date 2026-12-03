@@ -17,6 +17,7 @@ export {
   createGitHubConnectionCustody,
   GitHubConnectionCustodyError,
   GitHubConnectionStorageError,
+  GITHUB_CONNECTION_LIMIT,
   isGitHubConnectionId,
   newGitHubConnectionId,
   isGitHubSecretRef,

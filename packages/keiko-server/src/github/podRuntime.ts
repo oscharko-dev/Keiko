@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  GITHUB_CONNECTION_LIMIT,
   GitHubConnectionCustodyError,
   githubConnectionEndpoints,
 } from "@oscharko-dev/keiko-connectors";
@@ -20,8 +21,6 @@ import {
   type GitHubRepositoryPageResponse,
   type GitHubTokenRotationResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { createConnectorCredentialRetirementJournal } from "../connector-credential-retirement.js";
-import { withGitHubConnectionStorage } from "./connectionStore.js";
 import {
   DEFAULT_GITHUB_TEMPLATE_SOURCE,
   hasValidGitHubScope,
@@ -34,11 +33,8 @@ import {
   proveGitHubRepository,
 } from "./podRepositories.js";
 import { createGitHubPodStore, MAX_GITHUB_PODS, type GitHubStoredPod } from "./podStore.js";
-import {
-  GitHubTokenRotation,
-  isGitHubTokenRotationIntent,
-  type GitHubTokenRotationSteps,
-} from "./tokenRotation.js";
+import { createGitHubRotationStore } from "./rotationStore.js";
+import { GitHubTokenRotation, type GitHubTokenRotationSteps } from "./tokenRotation.js";
 import type { GitHubConnectionRuntime } from "./wiring.js";
 
 type Context = Parameters<GitHubConnectionRuntime["request"]>[2];
@@ -136,6 +132,15 @@ export interface GitHubPodRuntime {
     context: OperationContext,
     steps: GitHubTokenRotationSteps,
   ) => Promise<GitHubTokenRotationResponse>;
+  /**
+   * Goes on with the paused rotation that is about `connection`, its old or its new token. The
+   * token it stored is used; none is sent again.
+   */
+  readonly resumeRotation: (
+    connection: GitHubConnectionIdentity,
+    context: OperationContext,
+    steps: GitHubTokenRotationSteps,
+  ) => Promise<GitHubTokenRotationResponse>;
   /** Settles rotations an earlier request started and never finished. */
   readonly finishRotations: (correlationId: string, steps: GitHubTokenRotationSteps) => void;
   readonly activityLog: GitHubConnectionRuntime["activityLog"];
@@ -173,27 +178,6 @@ function compareScope(left: GitHubStoredPod, right: GitHubStoredPod): boolean {
   return facts(left) === facts(right);
 }
 
-// The record of started token rotations. It is written before the token it names is stored, so a
-// journal that cannot be written fails the request as connection storage.
-function rotationJournal(
-  configPath: string,
-): ReturnType<typeof createConnectorCredentialRetirementJournal> {
-  const journal = createConnectorCredentialRetirementJournal(
-    configPath,
-    "github-token-rotations.json",
-    isGitHubTokenRotationIntent,
-  );
-  return {
-    list: () => withGitHubConnectionStorage("read", () => journal.list()),
-    add: (entry) => withGitHubConnectionStorage("write", () => journal.add(entry)),
-    remove: (entry): void => {
-      withGitHubConnectionStorage("write", () => {
-        journal.remove(entry);
-      });
-    },
-  };
-}
-
 class PodRuntime implements GitHubPodRuntime {
   readonly #options: RuntimeOptions;
   readonly #store: ReturnType<typeof createGitHubPodStore>;
@@ -207,9 +191,10 @@ class PodRuntime implements GitHubPodRuntime {
     this.#rotation = new GitHubTokenRotation({
       connections: options.connections,
       store: this.#store,
-      journal: rotationJournal(options.configPath),
+      records: createGitHubRotationStore(options.configPath),
       assertCurrent,
       next: nextGeneration,
+      connectionLimit: GITHUB_CONNECTION_LIMIT,
     });
   }
 
@@ -221,6 +206,14 @@ class PodRuntime implements GitHubPodRuntime {
     steps: GitHubTokenRotationSteps,
   ): Promise<GitHubTokenRotationResponse> {
     return this.#rotation.rotate(source, token, key, context, steps);
+  }
+
+  resumeRotation(
+    connection: GitHubConnectionIdentity,
+    context: OperationContext,
+    steps: GitHubTokenRotationSteps,
+  ): Promise<GitHubTokenRotationResponse> {
+    return this.#rotation.resume(connection, context, steps);
   }
 
   finishRotations(correlationId: string, steps: GitHubTokenRotationSteps): void {
@@ -244,10 +237,16 @@ class PodRuntime implements GitHubPodRuntime {
 
   list(ownerDigest: string): readonly GitHubPodView[] {
     if (!isGitHubPodOwner(ownerDigest)) return [];
+    // A paused token replacement is shown on every Pod of the two connections it is about, so
+    // the person can go on with it from any of them, also after a reload.
+    const paused = this.#rotation.paused(ownerDigest);
     return this.#store
       .read()
       .filter((pod) => pod.ownerDigest === ownerDigest)
-      .map((pod) => this.#view(pod));
+      .map((pod) => {
+        const rotation = paused.get(pod.connection.id);
+        return rotation === undefined ? this.#view(pod) : { ...this.#view(pod), rotation };
+      });
   }
 
   get(ownerDigest: string, podId: string): GitHubPodView | undefined {

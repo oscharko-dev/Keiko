@@ -2247,6 +2247,7 @@
     "keiko-server/github/podRuntime",
     "keiko-server/github/podStore",
     "keiko-server/github/readActivity",
+    "keiko-server/github/rotationStore",
     "keiko-server/github/storageFailure",
     "keiko-server/github/tokenRotation",
     "keiko-server/github/wiring",

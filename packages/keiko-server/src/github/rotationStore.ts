@@ -1,0 +1,175 @@
+import { resolve } from "node:path";
+import { isGitHubConnectionId } from "@oscharko-dev/keiko-connectors";
+import {
+  GITHUB_CONNECTION_FAILURE_REASONS,
+  GITHUB_REPOSITORY_PERMISSIONS,
+  isGitHubPodId,
+  type GitHubConnectionFailure,
+  type GitHubConnectionIdentity,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { connectorCredentialDirectory } from "../connector-credential-vault.js";
+import { isGitHubPodOwner, podRecord, positivePodInteger } from "./podData.js";
+import { createGitHubMetadataFile, MAX_GITHUB_PODS } from "./podStore.js";
+
+/** What became of one Pod a rotation admitted. */
+export type GitHubRotationPodOutcome = "pending" | "moved" | "kept";
+
+export interface GitHubRotationPod {
+  readonly id: string;
+  /** The revision the Pod had when the rotation admitted it. */
+  readonly revision: number;
+  readonly outcome: GitHubRotationPodOutcome;
+}
+
+/**
+ * The durable record of one token replacement. It names the exact two connections with the
+ * generation the rotation owns, the Pods it admitted when it started, and what became of each.
+ * `running` is written before the new token is stored. `paused` stopped before every Pod was
+ * decided and can go on. `finished` is terminal: a repeat is answered from it and changes nothing.
+ */
+export interface GitHubRotationRecord {
+  readonly key: string;
+  readonly ownerDigest: string;
+  readonly source: GitHubConnectionIdentity;
+  readonly candidate: GitHubConnectionIdentity;
+  readonly state: "running" | "paused" | "finished";
+  /** The store was full when the rotation started: every admitted Pod moves, or none does. */
+  readonly atomic: boolean;
+  readonly pods: readonly GitHubRotationPod[];
+  /** Why the rotation paused, or why the first Pod that stayed did. */
+  readonly refusal?: GitHubConnectionFailure;
+}
+
+export interface GitHubRotationStore {
+  readonly list: () => readonly GitHubRotationRecord[];
+  /** Replaces every record; the caller holds the Pod write lease. */
+  readonly write: (records: readonly GitHubRotationRecord[]) => void;
+}
+
+export const MAX_GITHUB_ROTATION_RECORDS = 64;
+const MAX_ROTATION_STORE_BYTES = 2_000_000;
+const KEY = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+const STATES: ReadonlySet<unknown> = new Set(["running", "paused", "finished"]);
+const OUTCOMES: ReadonlySet<unknown> = new Set(["pending", "moved", "kept"]);
+const REASONS: ReadonlySet<unknown> = new Set(GITHUB_CONNECTION_FAILURE_REASONS);
+const PERMISSIONS: ReadonlySet<unknown> = new Set(GITHUB_REPOSITORY_PERMISSIONS);
+const RECORD_FIELDS = new Set([
+  "key",
+  "ownerDigest",
+  "source",
+  "candidate",
+  "state",
+  "atomic",
+  "pods",
+  "refusal",
+]);
+
+/** A key names one attempt; it has the shape of a random UUID. */
+export function isGitHubTokenRotationKey(value: unknown): value is string {
+  return typeof value === "string" && KEY.test(value);
+}
+
+function hasOnly(row: Record<string, unknown>, fields: ReadonlySet<string>): boolean {
+  return Object.keys(row).every((field) => fields.has(field));
+}
+
+function isIdentity(value: unknown): value is GitHubConnectionIdentity {
+  const row = podRecord(value);
+  return (
+    row !== undefined &&
+    Object.keys(row).length === 2 &&
+    isGitHubConnectionId(row.id) &&
+    positivePodInteger(row.generation)
+  );
+}
+
+function isRotationPod(value: unknown): value is GitHubRotationPod {
+  const row = podRecord(value);
+  return (
+    row !== undefined &&
+    Object.keys(row).length === 3 &&
+    isGitHubPodId(row.id) &&
+    positivePodInteger(row.revision) &&
+    OUTCOMES.has(row.outcome)
+  );
+}
+
+const optionalCount = (value: unknown): boolean =>
+  value === undefined || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
+
+// A stored refusal carries only what a refusal may carry: a closed reason and the bounded facts
+// GitHub reported with it.
+function isRefusal(value: unknown): value is GitHubConnectionFailure {
+  const row = podRecord(value);
+  if (row?.status !== "failed" || !REASONS.has(row.reason)) return false;
+  const facts = new Set(["status", "reason", "permissions", "resetAt", "retryAfterSeconds"]);
+  const permissions: unknown = row.permissions;
+  return (
+    hasOnly(row, facts) &&
+    optionalCount(row.resetAt) &&
+    optionalCount(row.retryAfterSeconds) &&
+    (permissions === undefined ||
+      (Array.isArray(permissions) && permissions.every((entry) => PERMISSIONS.has(entry))))
+  );
+}
+
+function hasValidPods(pods: unknown): pods is readonly GitHubRotationPod[] {
+  return (
+    Array.isArray(pods) &&
+    pods.length <= MAX_GITHUB_PODS &&
+    pods.every(isRotationPod) &&
+    new Set(pods.map(({ id }) => id)).size === pods.length
+  );
+}
+
+/** Whose rotation it is and which exact two connections it owns. */
+function hasValidOwnership(row: Record<string, unknown>): boolean {
+  return (
+    isGitHubTokenRotationKey(row.key) &&
+    isGitHubPodOwner(row.ownerDigest) &&
+    isIdentity(row.source) &&
+    isIdentity(row.candidate)
+  );
+}
+
+function isRotationRecord(value: unknown): value is GitHubRotationRecord {
+  const row = podRecord(value);
+  if (row === undefined || !hasOnly(row, RECORD_FIELDS)) return false;
+  return (
+    hasValidOwnership(row) &&
+    STATES.has(row.state) &&
+    typeof row.atomic === "boolean" &&
+    hasValidPods(row.pods) &&
+    (row.refusal === undefined || isRefusal(row.refusal))
+  );
+}
+
+function validateRecords(value: unknown): readonly GitHubRotationRecord[] {
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_GITHUB_ROTATION_RECORDS ||
+    !value.every(isRotationRecord)
+  )
+    throw new TypeError("GitHub token rotation metadata is invalid.");
+  if (new Set(value.map(({ key }) => key)).size !== value.length)
+    throw new TypeError("GitHub token rotation metadata contains duplicate records.");
+  return value;
+}
+
+function decodeRecords(content: unknown): readonly GitHubRotationRecord[] {
+  const value = podRecord(content);
+  if (value?.version !== 1 || Object.keys(value).length !== 2)
+    throw new TypeError("GitHub token rotation metadata has an unsupported version.");
+  return validateRecords(value.rotations);
+}
+
+export function createGitHubRotationStore(configPath: string): GitHubRotationStore {
+  const file = createGitHubMetadataFile<readonly GitHubRotationRecord[]>({
+    path: resolve(connectorCredentialDirectory(configPath), "github-token-rotations.metadata.json"),
+    maxBytes: MAX_ROTATION_STORE_BYTES,
+    empty: [],
+    decode: decodeRecords,
+    encode: (records) => ({ version: 1, rotations: validateRecords(records) }),
+  });
+  return { list: file.load, write: file.save };
+}

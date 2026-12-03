@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GitHubStoredPod } from "./podStore.js";
-import {
-  GITHUB_ROTATION_STEP_REPOSITORIES,
-  isGitHubTokenRotationIntent,
-  isGitHubTokenRotationKey,
-  takeGitHubRotationStep,
-} from "./tokenRotation.js";
+import { GITHUB_ROTATION_STEP_REPOSITORIES, takeGitHubRotationStep } from "./tokenRotation.js";
 
 // Only the repositories of a stored Pod matter to a step.
 function pod(name: string, ids: readonly number[]): GitHubStoredPod {
@@ -48,35 +43,5 @@ describe("takeGitHubRotationStep", () => {
   it("keeps a step within one fifth of GitHub's hourly request budget", () => {
     // Two requests prove one repository; an authenticated token has 5,000 requests an hour.
     expect(GITHUB_ROTATION_STEP_REPOSITORIES * 2).toBeLessThanOrEqual(1000);
-  });
-});
-
-describe("rotation keys and records", () => {
-  const UUID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-
-  it.each([
-    ["a random UUID", UUID, true],
-    ["an upper-case UUID", UUID.toUpperCase(), false],
-    ["a UUID with text after it", `${UUID}x`, false],
-    ["a record", `${UUID}|${UUID}|1|${UUID}|1`, false],
-    ["a number", 5, false],
-  ])("reads %s as a key: %s", (_label, value, expected) => {
-    expect(isGitHubTokenRotationKey(value)).toBe(expected);
-  });
-
-  it.each([
-    [
-      "key, replaced and new connection with their generations",
-      `${UUID}|${UUID}|3|${UUID}|1`,
-      true,
-    ],
-    ["a record without generations", `${UUID}|${UUID}|${UUID}`, false],
-    ["a generation of zero", `${UUID}|${UUID}|0|${UUID}|1`, false],
-    ["a generation that is no number", `${UUID}|${UUID}|x|${UUID}|1`, false],
-    ["a generation of seven digits", `${UUID}|${UUID}|1234567|${UUID}|1`, false],
-    ["a connection id with its prefix", `${UUID}|github:${UUID}|1|${UUID}|1`, false],
-    ["a line break inside", `${UUID}|${UUID}|1|${UUID}|1\n`, false],
-  ])("reads %s as a record: %s", (_label, value, expected) => {
-    expect(isGitHubTokenRotationIntent(value)).toBe(expected);
   });
 });

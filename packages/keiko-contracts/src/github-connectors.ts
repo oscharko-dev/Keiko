@@ -139,6 +139,11 @@ export interface GitHubPodView {
   readonly repositories: readonly GitHubPodRepository[];
   readonly defaultRepositoryId: number;
   readonly templateSource: GitHubPodTemplateSource;
+  /**
+   * A token replacement of this Pod's connection paused before every Pod was decided. It can go
+   * on without the token being entered again.
+   */
+  readonly rotation?: { readonly moved: number; readonly total: number };
 }
 
 export interface GitHubPodListResponse {
@@ -169,12 +174,17 @@ export type GitHubTokenRotationResponse =
    */
   | { readonly status: "refused"; readonly reason: "different-account" }
   | {
-      readonly status: "finished";
+      /**
+       * `finished` is terminal: a repeat is answered with the same result and changes nothing.
+       * `paused` stopped before every Pod was decided, for instance at GitHub's request limit,
+       * and can go on with the token it stored.
+       */
+      readonly status: "finished" | "paused";
       /** The Pods that now use the new token. */
       readonly moved: number;
       /** The Pods that used the replaced connection when the rotation started. */
       readonly total: number;
-      /** Why a Pod stayed on the previous token, when one did. */
+      /** Why the rotation paused, or why a Pod stayed on the previous token. */
       readonly refusal?: GitHubConnectionFailure;
       /** A stored token no Pod uses any more could not be deleted and is left behind. */
       readonly unusedConnectionKept: boolean;

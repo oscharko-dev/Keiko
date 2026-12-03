@@ -1580,9 +1580,10 @@ is not an internal failure and emits no server diagnostic. A token replacement i
 `rotate-token` line under the request's correlation: `completed` with the number of Pods that now
 use the new token as `count`, or `refused` with the closed reason when no Pod moved, for instance
 a rate limit, or `different-account` when the new token belongs to another GitHub account than
-the one it would replace. A replacement a rate limit paused after some Pods moved is `completed` with that
-count and the limit as `reason`; its repeat is a further `rotate-token` line with the count
-reached then. The connection operation records the stored new token as `create` and each token
+the one it would replace. A replacement a rate limit or an unreachable GitHub paused is `paused`
+with the number of Pods moved so far as `count` and the cause as `reason`; going on with it,
+by its repeat or from the card, is a further `rotate-token` line with the count reached then. A
+repeat of a finished replacement is answered from its record and records the same outcome again. The connection operation records the stored new token as `create` and each token
 the replacement removed as `delete` under the same correlation; a stored token that could not be
 removed is a refused `delete` with `storage-unavailable` and a server diagnostic, and it is
 removed by the next listing or attempt. Neither line carries the token, the attempt key or a

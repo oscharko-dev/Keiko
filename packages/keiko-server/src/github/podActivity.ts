@@ -20,7 +20,8 @@ export type GitHubPodAction =
   | "bind"
   | "unbind"
   | "rotate-token";
-type Outcome = "completed" | "refused";
+/** `paused`: a token replacement stopped before every Pod was decided and can go on. */
+type Outcome = "completed" | "refused" | "paused";
 export type GitHubPodFailure =
   | GitHubConnectionFailureReason
   | GitHubRepositoryPageRefusal
@@ -67,7 +68,7 @@ const GITHUB_POD_ACTIVITY = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["completed", "refused"],
+      values: ["completed", "refused", "paused"],
     },
     count: { type: "integer", dataClass: "count", required: false },
     reason: {

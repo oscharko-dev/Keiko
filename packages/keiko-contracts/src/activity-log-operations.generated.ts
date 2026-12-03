@@ -34896,7 +34896,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["completed", "refused"],
+        values: ["completed", "refused", "paused"],
       },
       count: {
         type: "integer",

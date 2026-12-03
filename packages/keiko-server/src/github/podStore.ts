@@ -99,11 +99,8 @@ function validateRemoving(value: unknown, pods: readonly GitHubStoredPod[]): rea
   return value;
 }
 
-function decodePods(path: string): LoadedPods {
-  const content = readFileSync(path);
-  if (content.byteLength > MAX_POD_STORE_BYTES)
-    throw new TypeError("GitHub Pod metadata file is invalid.");
-  const value = podRecord(JSON.parse(content.toString("utf8")) as unknown);
+function decodePods(content: unknown): LoadedPods {
+  const value = podRecord(content);
   const fields = value === undefined ? 0 : Object.keys(value).length;
   if (value?.version !== 1 || fields !== (value.removing === undefined ? 2 : 3))
     throw new TypeError("GitHub Pod metadata has an unsupported version.");
@@ -130,12 +127,58 @@ function fileRevision(stat: BigIntStats): string {
   return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
 }
 
-function validateFile(path: string): BigIntStats | undefined {
+function validateFile(path: string, maxBytes: number): BigIntStats | undefined {
   assertNoSymlinkedPathSegments(path);
   const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
-  if (stat !== undefined && (!stat.isFile() || stat.size > BigInt(MAX_POD_STORE_BYTES)))
+  if (stat !== undefined && (!stat.isFile() || stat.size > BigInt(maxBytes)))
     throw new TypeError("GitHub Pod metadata file is invalid.");
   return stat;
+}
+
+/**
+ * One private JSON file of the GitHub Pod store: read through a cache that follows the file's
+ * own revision, validated on every read, and replaced as a whole on every write. A file that
+ * cannot be read or written is a storage failure of its phase, never an empty store.
+ */
+export function createGitHubMetadataFile<T>(options: {
+  readonly path: string;
+  readonly maxBytes: number;
+  readonly empty: T;
+  /** Validates the file's content; throws for anything it does not fully understand. */
+  readonly decode: (content: unknown) => T;
+  readonly encode: (value: T) => Record<string, unknown>;
+}): { readonly load: () => T; readonly save: (value: T) => void } {
+  const { path, maxBytes, empty, decode, encode } = options;
+  let cached: { readonly revision: string; readonly value: T } | undefined;
+  return {
+    load: (): T => {
+      try {
+        const stat = validateFile(path, maxBytes);
+        if (stat === undefined) {
+          cached = undefined;
+          return empty;
+        }
+        const revision = fileRevision(stat);
+        if (cached?.revision === revision) return cached.value;
+        const content = readFileSync(path);
+        if (content.byteLength > maxBytes)
+          throw new TypeError("GitHub Pod metadata file is invalid.");
+        cached = { revision, value: decode(JSON.parse(content.toString("utf8")) as unknown) };
+        return cached.value;
+      } catch (error) {
+        cached = undefined;
+        throw new GitHubPodStorageError("read", error);
+      }
+    },
+    save: (value): void => {
+      cached = undefined;
+      try {
+        savePrivateJson(path, encode(value));
+      } catch (error) {
+        throw new GitHubPodStorageError("write", error);
+      }
+    },
+  };
 }
 
 export interface GitHubPodStore {
@@ -160,50 +203,26 @@ export interface GitHubPodStore {
 
 const EMPTY: LoadedPods = { active: [], removals: [] };
 
-function createPodFile(path: string): {
-  readonly load: () => LoadedPods;
-  readonly save: (stored: LoadedPods) => void;
-} {
-  let cached: ({ readonly revision: string } & LoadedPods) | undefined;
+function encodePods({ active, removals }: LoadedPods): Record<string, unknown> {
+  const stored: StoredPods = {
+    pods: validatePods([...active, ...removals]),
+    removing: removals.map(({ id }) => id),
+  };
   return {
-    load: (): LoadedPods => {
-      try {
-        const stat = validateFile(path);
-        if (stat === undefined) {
-          cached = undefined;
-          return EMPTY;
-        }
-        const revision = fileRevision(stat);
-        if (cached?.revision === revision) return cached;
-        cached = { revision, ...decodePods(path) };
-        return cached;
-      } catch (error) {
-        cached = undefined;
-        throw new GitHubPodStorageError("read", error);
-      }
-    },
-    save: ({ active, removals }): void => {
-      cached = undefined;
-      try {
-        const stored: StoredPods = {
-          pods: validatePods([...active, ...removals]),
-          removing: removals.map(({ id }) => id),
-        };
-        savePrivateJson(path, {
-          version: 1,
-          pods: stored.pods,
-          ...(stored.removing.length === 0 ? {} : { removing: stored.removing }),
-        });
-      } catch (error) {
-        throw new GitHubPodStorageError("write", error);
-      }
-    },
+    version: 1,
+    pods: stored.pods,
+    ...(stored.removing.length === 0 ? {} : { removing: stored.removing }),
   };
 }
 
 export function createGitHubPodStore(configPath: string): GitHubPodStore {
-  const path = resolve(connectorCredentialDirectory(configPath), "github-pods.metadata.json");
-  const file = createPodFile(path);
+  const file = createGitHubMetadataFile<LoadedPods>({
+    path: resolve(connectorCredentialDirectory(configPath), "github-pods.metadata.json"),
+    maxBytes: MAX_POD_STORE_BYTES,
+    empty: EMPTY,
+    decode: decodePods,
+    encode: encodePods,
+  });
   return {
     read: (): readonly GitHubStoredPod[] => file.load().active,
     removals: (): readonly GitHubStoredPod[] => file.load().removals,

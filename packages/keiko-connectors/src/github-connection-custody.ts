@@ -20,6 +20,7 @@ import { isSafeConnectorToken } from "./connectorToken.js";
 import type { ConnectorTargetAdmission } from "./connectorTargetAdmission.js";
 import {
   githubConnectionEndpoints,
+  githubConnectionInputUrl,
   type GitHubConnectionEndpoints,
 } from "./github-connection-url.js";
 import type { GitHubConnectionVerification } from "./github-connection-verification.js";
@@ -90,6 +91,8 @@ export class GitHubConnectionStorageError extends Error {
 }
 
 const MAX_CONNECTIONS = 32;
+/** The number of GitHub connections the store keeps. */
+export const GITHUB_CONNECTION_LIMIT = MAX_CONNECTIONS;
 const CONNECTION_ID = /^github:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const SECRET_REF = /^github-pat:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const CUSTODY_LEASE = "github-connection-custody";
@@ -215,12 +218,15 @@ function replaceStoredSecret(
   });
 }
 
+// A connection saved under a reserved id is the new token of a token replacement: it may be the
+// one connection more than the store keeps, because the replacement removes one again or itself.
 function priorRecord(
   records: readonly GitHubStoredConnection[],
   edit: EditIdentity | undefined,
+  reserved: boolean,
 ): GitHubStoredConnection | undefined {
   if (edit === undefined) {
-    if (records.length >= MAX_CONNECTIONS)
+    if (records.length >= MAX_CONNECTIONS + (reserved ? 1 : 0))
       throw new GitHubConnectionCustodyError("credential-limit");
     return undefined;
   }
@@ -251,7 +257,7 @@ function commitCandidate(
 ): GitHubConnectionView {
   return withCustodyLease(options, () => {
     const records = options.metadata.snapshot() ?? [];
-    const prior = priorRecord(records, target.edit);
+    const prior = priorRecord(records, target.edit, target.reservedId !== undefined);
     const id = prior?.view.id ?? newConnectionId(records, target.reservedId);
     const view = createView(
       verification,
@@ -340,7 +346,7 @@ async function save(
   retirement: ConnectorCredentialRetirement | undefined,
   reservedId?: string,
 ): Promise<GitHubConnectionSaveResponse> {
-  const endpoints = githubConnectionEndpoints(baseUrl);
+  const endpoints = githubConnectionEndpoints(githubConnectionInputUrl(baseUrl));
   assertWriteAuthority(context);
   if (endpoints === undefined) return { status: "failed", reason: "target-refused" };
   if (!isSafeConnectorToken(token)) return { status: "failed", reason: "invalid-or-expired-token" };

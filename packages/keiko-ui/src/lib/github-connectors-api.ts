@@ -51,6 +51,15 @@ export function rotateGitHubToken(
   });
 }
 
+/** Goes on with the paused token replacement that is about this connection, its old or new one. */
+export function resumeGitHubTokenRotation(
+  identity: Identity,
+): Promise<GitHubTokenRotationResponse> {
+  return mutate(`${route(identity)}/rotation/resume`, "POST", {
+    generation: identity.generation,
+  });
+}
+
 export function removeGitHubConnection(identity: Identity): Promise<{ readonly ok: true }> {
   return mutate(route(identity), "DELETE", { generation: identity.generation });
 }

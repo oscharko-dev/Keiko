@@ -5,6 +5,7 @@ import {
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
+  GITHUB_CONNECTION_LIMIT,
   GitHubConnectionStorageError,
   githubConnectionEndpoints,
   isGitHubConnectionId,
@@ -117,8 +118,16 @@ function validConnection(value: unknown): value is GitHubStoredConnection {
   );
 }
 
+// The custody keeps at most its limit of connections, and one more while a token replacement
+// holds its new token beside the one it replaces.
+const MAX_STORED_CONNECTIONS = GITHUB_CONNECTION_LIMIT + 1;
+
 function checkRecords(value: unknown): readonly GitHubStoredConnection[] {
-  if (!Array.isArray(value) || value.length > 32 || !value.every(validConnection))
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_STORED_CONNECTIONS ||
+    !value.every(validConnection)
+  )
     throw new InvalidGitHubConnectionMetadata("GitHub connection metadata is invalid");
   if (
     new Set(value.map(({ view }) => view.id)).size !== value.length ||

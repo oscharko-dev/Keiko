@@ -164,16 +164,29 @@ the account it reads as, and a token of another account is refused before a Pod 
 connection stored under the same id at another generation holds a token saved since; the rotation
 neither moves Pods away from it nor removes it. The repositories of
 the affected Pods are proven once each under one concurrency bound. The work goes in steps of at
-most 250 distinct repositories: the Pods a step completes move in a single write, and a refusal
-about the token or a rate limit ends the rotation there and moves no Pod of the step it
-interrupts, so GitHub's hourly limit costs one step and not the whole replacement. One connection
-is rotated by one request at a time. The page names its attempt with a key. Once Pods are on the
-new token, the record stays as the receipt of the attempt for as long as a Pod uses that token: a
-repeat with the same key, also after a restart, goes on with the stored token for the Pods that
-are left and is answered from the Pods as they are stored, and it stores no second token. A
-rotation that stopped anywhere is settled the same way, by that repeat or by the next listing: a
-stored token no Pod uses is removed, and no further token is stored for a connection while one
-that no Pod took could not be removed. A Pod removal
+most 250 distinct repositories: the Pods a step completes move in a single write. Each attempt
+has a durable record (`github-token-rotations.metadata.json`, at most 64) that names the Pods
+admitted at the start with their revision and what became of each: `moved`, `kept` or `pending`.
+A Pod the new token cannot serve, and one that changed or went since it was admitted, is `kept`
+on its working token. A rate limit or an unreachable GitHub pauses the rotation: the steps
+before it are written and the Pods after it stay `pending`, so GitHub's hourly limit costs one
+step and not the whole replacement. A refusal of the new token itself ends the rotation, and the
+Pods still pending stay on the previous token. A paused rotation is shown on every Pod of its
+two connections and goes on from either of them without the token
+(`POST /api/github-connectors/connections/:id/rotation/resume`), or by a repeat with its key, and
+only for the Pods still pending. A paused rotation whose replaced connection has a token saved
+since, or whose new token is gone, can never go on: the next listing finishes it, and its
+pending Pods keep the token they have. A finished rotation is terminal: a repeat with its key, also
+after a restart, is answered from the record, asks GitHub nothing and moves no Pod admitted
+later. A request for a connection no Pod uses stores nothing and keeps no record. One connection is rotated by one request at a time and has at most one open rotation; a
+paused one that moved no Pod gives way to a new attempt and its stored token goes with it. A
+rotation that stopped anywhere is settled by its repeat or by the next listing: with Pods on the
+new token it is paused, without it is undone and its stored token removed, and no further token
+is stored for a connection while one that no Pod took could not be removed. When the store
+already holds its 32 connections, the rotation may hold the new token as a 33rd while it runs and
+moves every admitted Pod or none, so a full store can still replace a token. When a new attempt
+would bring the records past 32, the oldest finished records whose token is gone are dropped; a
+record whose token could not be removed yet is never dropped. A Pod removal
 is durable before its Chats are detached and is finished by a retry or the next listing. Central
 Settings keeps MCP servers only; it has no connections tab.
 
@@ -258,8 +271,16 @@ Enterprise Server uses `/api/v3` and `/api/graphql` under the saved HTTPS origin
 Hosted targets are pinned to public addresses. Enterprise Server may use a public or private
 target class bound by verification. Each request applies the same governed connector HTTP, DNS
 and proxy pinning, and custom CA trust as Jira. GitHub rejects loopback, metadata addresses and
-redirects. The Enterprise Server metadata probe carries no token. Only the authenticated
-identity probe and scoped API reads receive the token, subject to current connection authority.
+redirects. The Enterprise Server metadata probe carries no token, unless the server answers it
+with 401 as one in private mode does; it is then asked again with the token, at the address the
+person entered for it. Otherwise only the authenticated identity probe and scoped API reads
+receive the token, subject to current connection authority. Enterprise Server 3.20, the lowest
+release the connector was qualified against, is the supported floor; a later release is admitted
+as observed, as Jira Data Center is, so a customer's server does not wait for a Keiko release. The
+address a person types is kept with `https://` added when no scheme was typed, the host in lower
+case and its default port dropped; another scheme, user information, a query, a fragment and an
+ambiguous path are still refused. An on-premises network's NO_PROXY may name address ranges
+(`10.0.0.0/8`); a range bypasses the proxy for a target written as an address in it.
 
 **A GitHub read is bound to the approved repository ID.** A Pod stores the ID GitHub reported at
 admission. REST reads address the repository by that ID (`/repositories/{id}/…`), so a slug that

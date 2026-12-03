@@ -120,16 +120,21 @@ function expiryLine(
 function StatusHint({
   state,
   connection,
+  rotation,
   now,
 }: {
   readonly state: GitHubPodState;
   readonly connection: GitHubConnectionView | undefined;
+  /** A paused token replacement of this Pod's connection, when the server reports one. */
+  readonly rotation: GitHubPodView["rotation"];
   readonly now: number;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const locale = useLocale();
   const key = HINT[state];
-  const text = key === undefined ? expiryLine(connection, now, t, locale) : t(key);
+  const paused =
+    rotation === undefined ? undefined : t("githubPods.hint.replacementPaused", { ...rotation });
+  const text = key === undefined ? (paused ?? expiryLine(connection, now, t, locale)) : t(key);
   return text === undefined ? null : <p className="acx-hint">{text}</p>;
 }
 
@@ -138,6 +143,7 @@ function useMenuItems(
   state: GitHubPodState,
   onEdit: () => void,
   connected: boolean,
+  rotation: GitHubPodView["rotation"],
 ): PodMenuItem[] {
   const t = useOptionalWidgetTranslate();
   const items: PodMenuItem[] = [];
@@ -151,7 +157,9 @@ function useMenuItems(
   if (state !== "missing") {
     items.push({ key: "edit", label: t("githubPods.edit"), onSelect: onEdit });
   }
-  if (connected && (state === "ready" || state === "update")) {
+  // While a replacement that already moved Pods is paused, it is continued, not started again.
+  const replacing = rotation !== undefined && rotation.moved > 0;
+  if (connected && !replacing && (state === "ready" || state === "update")) {
     items.push({
       key: "rotate",
       label: t("atlassianConnectors.live.replaceToken"),
@@ -176,8 +184,11 @@ function repairAction(
   state: GitHubPodState,
   ctrl: GitHubPodCardController,
   onEdit: () => void,
+  paused: boolean,
 ): Repair | undefined {
   if (state === "missing") return { label: "githubPods.edit", run: onEdit };
+  // A paused token replacement goes on from any Pod of either of its two connections.
+  if (paused) return { label: "githubPods.resumeReplacement", run: ctrl.resume };
   if (state === "update") return { label: "githubPods.updateConnection", run: ctrl.rebind };
   if (state === "expired")
     return { label: "atlassianConnectors.live.replaceToken", run: () => ctrl.open("rotate") };
@@ -199,8 +210,8 @@ function PodActions({
   readonly connected: boolean;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
-  const repair = repairAction(state, ctrl, onEdit);
-  const items = useMenuItems(ctrl, state, onEdit, connected);
+  const repair = repairAction(state, ctrl, onEdit, connected && pod.rotation !== undefined);
+  const items = useMenuItems(ctrl, state, onEdit, connected, pod.rotation);
   return (
     <div className={`acx-actions ${styles.cmpPodActions}`}>
       <LivePodWorkspaceAction
@@ -526,7 +537,13 @@ export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
         ) : null}
       </div>
       <p className="acx-meta">{pod.repositories.map(repositoryLabel).join(", ")}</p>
-      <StatusHint state={state} connection={connection} now={now} />
+      <StatusHint
+        state={state}
+        connection={connection}
+        // The card's own notice says the same right after the replacement paused.
+        rotation={ctrl.problem === undefined ? pod.rotation : undefined}
+        now={now}
+      />
       <VerifiedNotice shown={ctrl.verified} />
       <CardProblem ctrl={ctrl} account={connection?.accountLogin} />
       <CardPanel ctrl={ctrl} connection={connection} />
