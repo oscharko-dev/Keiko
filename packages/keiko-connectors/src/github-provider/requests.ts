@@ -77,15 +77,23 @@ function restPath(
   const base = encodedRef(args.base);
   const head = encodedRef(args.head);
   const segments: Readonly<Record<string, string | undefined>> = {
-    owner: encodeURIComponent(repository.owner),
-    repo: encodeURIComponent(repository.name),
+    repository_id: String(repository.id),
     pull_number: number,
     issue_number: number,
     ref: encodedRef(args.commit),
     basehead: base === undefined || head === undefined ? undefined : `${base}...${head}`,
     path: file,
   };
-  return substituteRoute(template, segments);
+  return substituteRoute(idAddressed(template), segments);
+}
+
+const SLUG_ROUTE_PREFIX = "/repos/{owner}/{repo}";
+
+/** The repository ID survives a rename or transfer; a slug can later name another repository. */
+function idAddressed(template: string): string {
+  return template.startsWith(SLUG_ROUTE_PREFIX)
+    ? `/repositories/{repository_id}${template.slice(SLUG_ROUTE_PREFIX.length)}`
+    : template;
 }
 
 function substituteRoute(
@@ -122,6 +130,24 @@ function restQuery(
   if (tool === "github.check-runs" && typeof args.checkName === "string")
     query.set("check_name", args.checkName);
   return query;
+}
+
+/** Routes GitHub cannot address by repository ID: a search qualifier and a GraphQL slug. */
+const SLUG_ADDRESSED = new Set<GitHubReadTool>(["github.review-queue", "github.review-threads"]);
+
+export function githubReadNeedsIdentityCheck(tool: GitHubReadTool): boolean {
+  return SLUG_ADDRESSED.has(tool);
+}
+
+export function githubRepositoryIdentityRequest(
+  repository: GitHubRepository,
+): GitHubOperationRequest {
+  return {
+    kind: "rest",
+    path: `/repositories/${String(repository.id)}`,
+    query: new URLSearchParams(),
+    accept: "json",
+  };
 }
 
 /** Call only with catalog-validated arguments and a repository from the live scope. */

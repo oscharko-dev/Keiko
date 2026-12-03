@@ -186,6 +186,14 @@ function githubResponse(path: string, pullBody: string): Response {
     ({ owner, name }) => path === `/repos/${owner}/${name}`,
   );
   if (repo !== undefined) return Response.json({ ...repo, owner: { login: repo.owner } });
+  const identified = [REPOSITORY, SECOND_REPOSITORY].find(
+    ({ id }) => path === `/repositories/${String(id)}`,
+  );
+  if (identified !== undefined)
+    return Response.json({
+      id: identified.id,
+      full_name: `${identified.owner}/${identified.name}`,
+    });
   if (path.endsWith("/pulls")) return Response.json([]);
   if (/\/pulls\/[79]$/u.test(path))
     return Response.json({
@@ -453,7 +461,8 @@ function send(
 }
 
 const REVIEWED_COMMIT = "8ca91d7a5af11dab2867b202d833462869e71a11";
-const PRIMARY_ROUTE = "/repos/fixture-organization/primary";
+// Reads address the repository by its immutable ID; only admission still names it by slug.
+const PRIMARY_ROUTE = "/repositories/101";
 const REVIEWED_FILE = "docs/guide.txt";
 const COMPACT_READ = "github_read";
 
@@ -465,6 +474,7 @@ interface ReadScenario {
   readonly response: () => Response;
   readonly resultItem?: Readonly<Record<string, unknown>>;
   readonly graphVariables?: Readonly<Record<string, unknown>>;
+  readonly identityChecked?: true;
 }
 
 const READ_SCENARIOS: readonly ReadScenario[] = [
@@ -523,6 +533,7 @@ const READ_SCENARIOS: readonly ReadScenario[] = [
       arguments: { operation: "github.review-threads", number: 7, cursor: "c2Vjb25k" },
     },
     request: "/graphql",
+    identityChecked: true,
     query: {},
     response: () =>
       Response.json({
@@ -568,6 +579,7 @@ const READ_SCENARIOS: readonly ReadScenario[] = [
     label: "empty native review queue",
     action: { name: "github_review_queue", arguments: {} },
     request: "/search/issues",
+    identityChecked: true,
     query: {
       per_page: "20",
       page: "1",
@@ -578,11 +590,14 @@ const READ_SCENARIOS: readonly ReadScenario[] = [
 ];
 
 function assertNativeRequest(f: Fixture, scenario: ReadScenario): void {
-  expect(f.github).toHaveBeenCalledOnce();
-  const [input, init] = f.github.mock.calls[0] ?? [];
+  // A route GitHub cannot address by ID is read only after the live repository ID was checked.
+  const paths = f.github.mock.calls.map(([request]) => githubRequest(request).pathname);
+  expect(paths).toEqual(
+    scenario.identityChecked === true ? [PRIMARY_ROUTE, scenario.request] : [scenario.request],
+  );
+  const [input, init] = f.github.mock.calls.at(-1) ?? [];
   if (input === undefined) throw new Error("Missing GitHub request");
   const url = githubRequest(input);
-  expect(url.pathname).toBe(scenario.request);
   expect(Object.fromEntries(url.searchParams)).toEqual(scenario.query);
   if (scenario.graphVariables !== undefined) {
     expect(init?.method).toBe("POST");
@@ -741,13 +756,49 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     },
   );
 
+  it("refuses a file whose decoded content spells the connection token, in Chat, history and evidence", async () => {
+    const encoded = Buffer.from(`Synthetic settings\nvalue=${GITHUB_TOKEN}\n`).toString("base64");
+    expect(encoded).not.toContain(GITHUB_TOKEN);
+    const f = await fixture({
+      actions: [
+        {
+          name: COMPACT_READ,
+          arguments: { operation: "github.content", commit: REVIEWED_COMMIT, path: REVIEWED_FILE },
+        },
+      ],
+      githubReply: ({ pathname }) =>
+        pathname === `${PRIMARY_ROUTE}/contents/${REVIEWED_FILE}`
+          ? Response.json({
+              type: "file",
+              path: REVIEWED_FILE,
+              encoding: "base64",
+              content: encoded,
+            })
+          : undefined,
+    });
+    const response = await send(f, "Read the reviewed file");
+    expect(response.status).toBe(200);
+    expect(f.github).toHaveBeenCalledTimes(1);
+    const messages = f.deps.store.listMessages(f.chatId);
+    const transcript = messages.find(({ role }) => role === "user")?.toolTranscript;
+    expect(transcript?.exchanges[0]?.result?.data).toMatchObject({
+      outcome: "refused",
+      reason: "github-response-unavailable",
+    });
+    for (const carrier of [response.body, messages, f.calls, f.activity.events]) {
+      const serialized = JSON.stringify(carrier);
+      expect(serialized).not.toContain(GITHUB_TOKEN);
+      expect(serialized).not.toContain(encoded);
+    }
+  });
+
   it("reads the default repository in Ask for approval mode without a read or write prompt", async () => {
     const f = await fixture({ actions: [READ_GITHUB] });
     const response = await send(f, "Read pull request 7");
     expect(response.status, JSON.stringify(response.body)).toBe(200);
     expect(firstCall(f).toolCatalog?.kind).toBe("bound");
     expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
-      "/repos/fixture-organization/primary/pulls/7",
+      "/repositories/101/pulls/7",
     ]);
     expect(
       f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user")?.toolTranscript,
@@ -850,7 +901,7 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     );
     expect(retried.status).toBe(200);
     expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
-      "/repos/fixture-organization/secondary/pulls/7",
+      "/repositories/102/pulls/7",
     ]);
   });
 
@@ -877,10 +928,10 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     );
     expect(response.status, JSON.stringify(response.body)).toBe(200);
     expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
-      "/repos/fixture-organization/secondary/pulls/7",
-      "/repos/fixture-organization/primary/pulls/9",
-      "/repos/fixture-organization/primary/pulls/7",
-      "/repos/fixture-organization/primary/pulls",
+      "/repositories/102/pulls/7",
+      "/repositories/101/pulls/9",
+      "/repositories/101/pulls/7",
+      "/repositories/101/pulls",
     ]);
   });
 
@@ -1182,7 +1233,7 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     expect(nextTools.some(({ name }) => name === "jira_comment")).toBe(false);
     expect(response.status, JSON.stringify(response.body)).toBe(200);
     expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
-      "/repos/fixture-organization/primary/pulls/7",
+      "/repositories/101/pulls/7",
     ]);
     expect(f.jira).not.toHaveBeenCalled();
   });

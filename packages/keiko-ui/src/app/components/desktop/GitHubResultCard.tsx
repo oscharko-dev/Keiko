@@ -172,15 +172,27 @@ const REFUSALS = new Map<string, WidgetMessageKey>([
   ["sso-authorization-required", "githubResults.ssoRequired"],
 ]);
 
+// GitHub's own reason comes first: a search it could not finish or a comparison it capped is not
+// the same as a page Keiko trimmed, and an empty list must not read as "nothing there".
+function trimmedNotice(view: GitHubResultView): WidgetMessageKey {
+  if (view.incompleteReason === "search-incomplete") return "githubResults.searchIncomplete";
+  if (view.incompleteReason === "compare-file-cap") return "githubResults.compareFileCap";
+  return view.more ? "githubResults.morePages" : "githubResults.trimmed";
+}
+
+/** A trimmed empty page already carries its notice; only a complete one has no results. */
+function EmptyResult({ trimmed }: { readonly trimmed: boolean }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return trimmed ? null : <p>{t("githubResults.empty")}</p>;
+}
+
 function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const reason = view.reason === undefined ? undefined : REFUSALS.get(view.reason);
   return (
     <>
       {view.reason === undefined ? null : <p>{t(reason ?? "githubResults.refused")}</p>}
-      {view.trimmed ? (
-        <p>{t(view.more ? "githubResults.morePages" : "githubResults.trimmed")}</p>
-      ) : null}
+      {view.trimmed ? <p>{t(trimmedNotice(view))}</p> : null}
       {view.nativeRefused && view.reason !== "github-diff-unavailable" ? (
         <p>{t("githubResults.nativeRefused")}</p>
       ) : null}
@@ -338,7 +350,7 @@ export function GitHubResultCard({
       {view.repository === undefined ? null : <p>{view.repository}</p>}
       <ResultNotices view={view} />
       {view.items.length === 0 && view.reason === undefined ? (
-        <p>{t("githubResults.empty")}</p>
+        <EmptyResult trimmed={view.trimmed} />
       ) : null}
       {view.items.length === 0 ? null : (
         <ul className={styles.cmpResultItems} aria-label={t("githubResults.items")}>

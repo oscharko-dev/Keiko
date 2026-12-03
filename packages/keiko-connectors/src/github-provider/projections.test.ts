@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+import { projectGitHubOperation } from "./projections.js";
+
+const SHA = "a".repeat(40);
+const TOKEN = "vault-custodied-secret-7f3a91c2d4e8b605";
+const ZERO_WIDTH_SPACE = String.fromCodePoint(0x200b);
+const OPTIONS = {
+  baseURL: "https://github.com",
+  repository: { id: 33, owner: "fixture", name: "allowed" },
+  accountId: 7,
+  arguments: { commit: SHA },
+  maxTextBytes: 48_000,
+} as const;
+
+function encoded(text: string): string {
+  return Buffer.from(text, "utf8").toString("base64");
+}
+
+function exposesToken(text: string): boolean {
+  return text.includes(TOKEN);
+}
+
+describe("GitHub content credential floor", () => {
+  const body = (text: string): unknown => ({
+    type: "file",
+    path: "src/fixture.ts",
+    encoding: "base64",
+    content: encoded(text),
+  });
+
+  it("refuses decoded content that spells the configured credential", () => {
+    const page = projectGitHubOperation("github.content", body(`const k = "${TOKEN}";`), {
+      ...OPTIONS,
+      exposesCredential: exposesToken,
+    });
+    expect(page).toBeUndefined();
+  });
+
+  it("refuses a credential that only appears once hidden characters are removed", () => {
+    const split = `${TOKEN.slice(0, 10)}${ZERO_WIDTH_SPACE}${TOKEN.slice(10)}`;
+    const page = projectGitHubOperation("github.content", body(split), {
+      ...OPTIONS,
+      exposesCredential: exposesToken,
+    });
+    expect(page).toBeUndefined();
+    expect(JSON.stringify(page ?? {})).not.toContain(TOKEN);
+  });
+
+  it("passes clean content through untouched", () => {
+    const page = projectGitHubOperation("github.content", body("clean text"), {
+      ...OPTIONS,
+      exposesCredential: exposesToken,
+    });
+    expect(page?.items).toMatchObject([{ text: "clean text" }]);
+  });
+});
+
+describe("GitHub compare projection", () => {
+  const COMMIT = { sha: SHA, commit: { message: "Synthetic commit" }, author: { login: "dev" } };
+  const FILE = { filename: "src/fixture.ts", patch: "+fixture" };
+
+  it("projects commits and comparison status on a page that carries no files", () => {
+    const page = projectGitHubOperation(
+      "github.compare",
+      { status: "ahead", ahead_by: 2, behind_by: 1, total_commits: 2, commits: [COMMIT] },
+      OPTIONS,
+    );
+    expect(page?.items).toMatchObject([
+      { status: "ahead", aheadBy: 2, behindBy: 1, commitCount: 2 },
+      { commit: SHA, text: "Synthetic commit", author: "dev" },
+    ]);
+  });
+
+  it("projects commits and files together on the first page", () => {
+    const page = projectGitHubOperation(
+      "github.compare",
+      { status: "diverged", ahead_by: 1, behind_by: 1, commits: [COMMIT], files: [FILE] },
+      OPTIONS,
+    );
+    expect(page?.items.map((item) => item.path ?? item.commit ?? item.status)).toEqual([
+      "diverged",
+      SHA,
+      "src/fixture.ts",
+    ]);
+  });
+
+  it("surfaces GitHub's three hundred file cap as an incomplete file list", () => {
+    const files = Array.from({ length: 300 }, (_, index) => ({ filename: `f${String(index)}.ts` }));
+    const page = projectGitHubOperation("github.compare", { status: "ahead", files }, OPTIONS);
+    expect(page?.truncated).toBe(true);
+    expect(page?.incompleteReason).toBe("compare-file-cap");
+  });
+
+  it("does not flag a file list below the cap", () => {
+    const page = projectGitHubOperation("github.compare", { files: [FILE] }, OPTIONS);
+    expect(page?.incompleteReason).toBeUndefined();
+  });
+
+  it("still refuses a body that carries neither commits nor files", () => {
+    expect(projectGitHubOperation("github.compare", { status: "ahead" }, OPTIONS)).toBeUndefined();
+  });
+});
+
+describe("GitHub review queue completeness", () => {
+  it("never presents a partial empty search as a complete queue", () => {
+    const page = projectGitHubOperation(
+      "github.review-queue",
+      { incomplete_results: true, total_count: 0, items: [] },
+      OPTIONS,
+    );
+    expect(page?.items).toEqual([]);
+    expect(page?.truncated).toBe(true);
+    expect(page?.incompleteReason).toBe("search-incomplete");
+  });
+
+  it("marks a partial non-empty search incomplete too", () => {
+    const page = projectGitHubOperation(
+      "github.review-queue",
+      { incomplete_results: true, items: [{ number: 1, title: "t", state: "open" }] },
+      OPTIONS,
+    );
+    expect(page?.truncated).toBe(true);
+    expect(page?.incompleteReason).toBe("search-incomplete");
+  });
+
+  it("keeps a complete empty search complete", () => {
+    const page = projectGitHubOperation(
+      "github.review-queue",
+      { incomplete_results: false, items: [] },
+      OPTIONS,
+    );
+    expect(page?.truncated).toBe(false);
+    expect(page?.incompleteReason).toBeUndefined();
+  });
+});

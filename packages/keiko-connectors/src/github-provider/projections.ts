@@ -12,7 +12,18 @@ interface ProjectionBudget {
   remaining: number;
   hidden: number;
   trimmed: boolean;
+  /** Set when any model-facing text spells the connection credential. */
+  credentialExposed: boolean;
+  incompleteReason?: GitHubIncompleteReason;
+  /** Supplied by the transport, which keeps custody of the credential. */
+  readonly exposesCredential?: (text: string) => boolean;
 }
+
+/** A closed reason a successful read is nevertheless not the complete answer. */
+export type GitHubIncompleteReason = "compare-file-cap" | "search-incomplete";
+
+/** GitHub lists at most this many changed files on the first page of a comparison. */
+const COMPARE_FILE_CAP = 300;
 
 interface ProjectionContext {
   readonly budget: ProjectionBudget;
@@ -27,7 +38,14 @@ interface ProjectedPage {
   readonly truncated: boolean;
   readonly hiddenContentCount: number;
   readonly nativeRefused: boolean;
+  readonly incompleteReason?: GitHubIncompleteReason;
   readonly nextCursor?: string;
+}
+
+function guardCredential(budget: ProjectionBudget, ...texts: readonly string[]): void {
+  if (budget.exposesCredential === undefined) return;
+  if (texts.some((text) => budget.exposesCredential?.(text) === true))
+    budget.credentialExposed = true;
 }
 
 function record(input: unknown): UpstreamObject | undefined {
@@ -59,6 +77,7 @@ function projected(
 ): CatalogJsonObject {
   if (typeof value !== "string") return {};
   const fact = projectGitHubAuthoredText(value, association, Math.min(budget.remaining, maxBytes));
+  guardCredential(budget, value, fact.text);
   budget.remaining -= Buffer.byteLength(fact.text);
   budget.hidden += fact.hiddenContentCount;
   budget.trimmed ||= fact.trimmed;
@@ -72,6 +91,7 @@ function projected(
 function pathFact(value: unknown, budget: ProjectionBudget): CatalogJsonObject {
   if (typeof value !== "string") return {};
   const fact = projectGitHubAuthoredText(value, undefined, 512);
+  guardCredential(budget, value, fact.text);
   budget.hidden += fact.hiddenContentCount;
   budget.trimmed ||= fact.trimmed;
   return { path: fact.text, untrusted: true };
@@ -85,6 +105,7 @@ function patchFact(
   if (typeof value !== "string") return { patchState: "omitted" };
   const maxBytes = Math.min(budget.remaining, 8192);
   const fact = projectGitHubAuthoredText(value, authorAssociation, maxBytes);
+  guardCredential(budget, value, fact.text);
   budget.remaining -= Buffer.byteLength(fact.text);
   budget.hidden += fact.hiddenContentCount;
   budget.trimmed ||= fact.trimmed;
@@ -228,9 +249,37 @@ const PROJECTORS: Readonly<Partial<Record<GitHubReadTool, RowProjector>>> = {
   "github.pull-requests": pullItem,
   "github.review-queue": pullItem,
   "github.pull-request-files": fileItem,
-  "github.compare": fileItem,
   "github.content": contentItem,
 };
+
+function compareSummary(input: UpstreamObject): readonly CatalogJsonObject[] {
+  const summary: CatalogJsonObject = {
+    ...field("status", identity(input.status)),
+    ...field("aheadBy", integer(input.ahead_by)),
+    ...field("behindBy", integer(input.behind_by)),
+    ...field("commitCount", integer(input.total_commits)),
+  };
+  return Object.keys(summary).length === 0 ? [] : [summary];
+}
+
+/** Every comparison page lists its commits; only the first lists files, capped by GitHub. */
+function projectCompare(
+  body: unknown,
+  context: ProjectionContext,
+): readonly CatalogJsonObject[] | undefined {
+  const input = record(body);
+  if (input === undefined || (input.commits === undefined && input.files === undefined))
+    return undefined;
+  const commits = input.commits === undefined ? [] : readonlyRows(input.commits);
+  const files = input.files === undefined ? [] : readonlyRows(input.files);
+  if (commits === undefined || files === undefined) return undefined;
+  if (files.length >= COMPARE_FILE_CAP) context.budget.incompleteReason = "compare-file-cap";
+  return [
+    ...compareSummary(input),
+    ...commits.map((commit) => displayItem(commit, context)),
+    ...files.map((file) => fileItem(file, context)),
+  ];
+}
 
 function payloadRows(tool: GitHubReadTool, body: unknown): readonly UpstreamObject[] | undefined {
   if (Array.isArray(body)) return readonlyRows(body);
@@ -242,8 +291,6 @@ function payloadRows(tool: GitHubReadTool, body: unknown): readonly UpstreamObje
       return [value];
     case "github.review-queue":
       return readonlyRows(value.items);
-    case "github.compare":
-      return readonlyRows(value.files);
     case "github.check-runs":
       return readonlyRows(value.check_runs);
     case "github.commit-status":
@@ -269,6 +316,11 @@ function scopedRows(
   return rows;
 }
 
+function markIncompleteSearch(body: unknown, context: ProjectionContext): void {
+  if (record(body)?.incomplete_results === true)
+    context.budget.incompleteReason = "search-incomplete";
+}
+
 function projectPayload(
   tool: GitHubReadTool,
   body: unknown,
@@ -278,6 +330,8 @@ function projectPayload(
     if (typeof body !== "string") return undefined;
     return [projected("patch", body, undefined, context.budget, context.budget.remaining)];
   }
+  if (tool === "github.compare") return projectCompare(body, context);
+  if (tool === "github.review-queue") markIncompleteSearch(body, context);
   if (tool === "github.review-threads")
     return readonlyRows(threadConnection(body)?.nodes)?.flatMap((thread) =>
       threadItems(thread, context),
@@ -302,21 +356,30 @@ function cursorFor(body: unknown): string | undefined {
 export function projectGitHubOperation(
   tool: GitHubReadTool,
   body: unknown,
-  options: Omit<ProjectionContext, "budget"> & { readonly maxTextBytes: number },
+  options: Omit<ProjectionContext, "budget"> & {
+    readonly maxTextBytes: number;
+    readonly exposesCredential?: (text: string) => boolean;
+  },
 ): ProjectedPage | undefined {
-  const context = {
-    ...options,
-    budget: { remaining: options.maxTextBytes, hidden: 0, trimmed: false },
+  const { exposesCredential, maxTextBytes, ...scope } = options;
+  const budget: ProjectionBudget = {
+    remaining: maxTextBytes,
+    hidden: 0,
+    trimmed: false,
+    credentialExposed: false,
+    ...(exposesCredential === undefined ? {} : { exposesCredential }),
   };
-  const rows = projectPayload(tool, body, context);
-  if (rows === undefined) return undefined;
+  const rows = projectPayload(tool, body, { ...scope, budget });
+  if (rows === undefined || budget.credentialExposed) return undefined;
   const items = rows.slice(0, 60);
   const nextCursor = tool === "github.review-threads" ? cursorFor(body) : undefined;
+  const { incompleteReason } = budget;
   return {
     items,
-    truncated: context.budget.trimmed || items.length < rows.length,
-    hiddenContentCount: context.budget.hidden,
+    truncated: budget.trimmed || items.length < rows.length || incompleteReason !== undefined,
+    hiddenContentCount: budget.hidden,
     nativeRefused: items.some((item) => item.patchState === "omitted"),
+    ...(incompleteReason === undefined ? {} : { incompleteReason }),
     ...(nextCursor === undefined ? {} : { nextCursor }),
   };
 }

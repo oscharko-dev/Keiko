@@ -17,7 +17,7 @@ describe("GitHub REST route parameters", () => {
     });
     expect(request).toMatchObject({
       kind: "rest",
-      path: "/repos/Fixture/Alpha/commits/..%2Fnext%3Fquery%23fragment%24%26/check-runs",
+      path: "/repositories/11/commits/..%2Fnext%3Fquery%23fragment%24%26/check-runs",
     });
     const compare = githubOperationRequest(operation("github.compare"), repository, {
       base: "feature/path",
@@ -25,7 +25,7 @@ describe("GitHub REST route parameters", () => {
     });
     expect(compare).toMatchObject({
       kind: "rest",
-      path: "/repos/Fixture/Alpha/compare/feature%2Fpath...source%3Fquery",
+      path: "/repositories/11/compare/feature%2Fpath...source%3Fquery",
     });
   });
 

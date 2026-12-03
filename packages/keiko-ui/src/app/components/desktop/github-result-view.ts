@@ -67,12 +67,20 @@ export interface GitHubScopeAdd {
   readonly repository: string;
 }
 
+export type GitHubIncompleteReason = "compare-file-cap" | "search-incomplete";
+
+function incompleteReason(value: unknown): GitHubIncompleteReason | undefined {
+  return value === "compare-file-cap" || value === "search-incomplete" ? value : undefined;
+}
+
 export interface GitHubResultView {
   readonly title: WidgetMessageKey;
   readonly items: readonly GitHubResultRecord[];
   readonly repository: string | undefined;
   readonly reason: string | undefined;
   readonly trimmed: boolean;
+  /** Why GitHub itself returned less than everything; absent when only Keiko's size bound trimmed. */
+  readonly incompleteReason: GitHubIncompleteReason | undefined;
   readonly nativeRefused: boolean;
   readonly hiddenContentCount: number;
   readonly more: boolean;
@@ -228,6 +236,7 @@ export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView |
     repository,
     reason: gitHubResultText(data.reason),
     trimmed: data.truncated === true,
+    incompleteReason: incompleteReason(data.incompleteReason),
     nativeRefused: data.nativeRefused === true,
     hiddenContentCount: gitHubResultCount(data.hiddenContentCount) ?? 0,
     more:

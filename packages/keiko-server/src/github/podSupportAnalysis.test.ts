@@ -59,7 +59,7 @@ function providerReply(input: Parameters<typeof fetch>[0]): Promise<Response> {
   const repo = repos.find(({ owner, name }) => url.pathname === `/repos/${owner.login}/${name}`);
   if (repo !== undefined) return Promise.resolve(Response.json(repo));
   if (url.pathname.endsWith("/pulls")) return Promise.resolve(Response.json([]));
-  if (url.pathname === `/repos/${REPO.owner}/${REPO.name}/pulls/7`)
+  if (url.pathname === `/repositories/${String(REPO.id)}/pulls/7`)
     return Promise.resolve(Response.json({ number: 7, state: "open", title: TITLE }));
   throw new Error("Unexpected synthetic GitHub request");
 }

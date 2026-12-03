@@ -238,6 +238,15 @@ and proxy pinning, and custom CA trust as Jira. GitHub rejects loopback, metadat
 redirects. The Enterprise Server metadata probe carries no token. Only the authenticated
 identity probe and scoped API reads receive the token, subject to current connection authority.
 
+**A GitHub read is bound to the approved repository ID.** A Pod stores the ID GitHub reported at
+admission. REST reads address the repository by that ID (`/repositories/{id}/…`), so a slug that
+later names another repository cannot redirect a bound Chat or Coding run. The two reads GitHub
+cannot address by ID, the review queue's search qualifier and the review threads' GraphQL slug,
+run only after `GET /repositories/{id}` returned the approved ID and the stored slug; a mismatch
+is refused as `repository-unavailable` with no content. The exact credential floor is applied
+twice: by the transport on the wire response, and again on every text a projection decodes from
+it, through a check the transport supplies, so the token never leaves the transport.
+
 **Allowlist derivation:** at connector creation, the base URL is validated (HTTPS only; no
 userinfo; no query string; no fragment — mirroring the #2240 AC for `AtlassianConnectorDescriptor`)
 and its host is extracted as the connector's **sole** allowlisted egress host. A connector's

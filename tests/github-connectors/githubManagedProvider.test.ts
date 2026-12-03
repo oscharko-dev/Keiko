@@ -68,7 +68,7 @@ it("admits a host-independent provider and executes only scoped, bound GitHub re
     });
     expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
       "https://api.github.com/user",
-      "https://api.github.com/repos/fixture/allowed/pulls/12",
+      "https://api.github.com/repositories/7/pulls/12",
     ]);
     expect(JSON.stringify(write.mock.calls)).not.toContain(TOKEN);
   } finally {

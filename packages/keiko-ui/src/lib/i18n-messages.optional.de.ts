@@ -2713,6 +2713,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.nativeRefused": "GitHub hat einige Dateiinhalte oder Patches ausgelassen.",
   "githubResults.hidden": "Verborgene Inhalte entfernt: {count}",
   "githubResults.empty": "Keine Ergebnisse.",
+  "githubResults.searchIncomplete":
+    "GitHub konnte die Suche nicht abschließen. Diese Liste kann unvollständig sein. Frage erneut oder grenze die Anfrage ein.",
+  "githubResults.compareFileCap":
+    "GitHub liefert bei einem Vergleich höchstens 300 geänderte Dateien. Weitere Dateien fehlen hier.",
   "githubResults.items": "GitHub-Ergebnisse",
   "githubResults.addRepository": "{repository} zum GitHub-Pod hinzufügen",
   "githubResults.scopeAdded": "Repository hinzugefügt. Frage erneut, um den Pull Request zu lesen.",

@@ -157,7 +157,7 @@ describe("GitHub managed provider", () => {
       {
         kind: "rest",
         accept: "json",
-        path: "/repos/fixture/allowed/pulls/42",
+        path: "/repositories/33/pulls/42",
         query: new URLSearchParams(),
       },
       context,
@@ -188,6 +188,7 @@ function tool(
 }
 
 const SHA = "a".repeat(40);
+const LIVE_IDENTITY = { id: 33, full_name: "fixture/allowed" };
 const PULL = { number: 42, title: "Synthetic title", body: "Synthetic body", state: "open" };
 const FILE = { filename: "src/fixture.ts", patch: "+fixture" };
 const COMMENT = { id: 17, body: "Synthetic comment", author_association: "MEMBER" };
@@ -306,11 +307,13 @@ describe("GitHub managed read response shapes", () => {
     "projects an upstream %s result",
     async (name, args, upstream, items) => {
       const f = fixture();
+      const checked = name === "github.review-queue" || name === "github.review-threads";
+      if (checked) f.request.mockResolvedValueOnce(response(LIVE_IDENTITY));
       f.request.mockResolvedValueOnce(response(upstream));
       const result = await tool(f, name).execute(args, context);
       expect(result.data).toMatchObject({ outcome: "succeeded", operation: name, items });
       expect(result.data.items).toHaveLength(items.length);
-      expect(f.request).toHaveBeenCalledTimes(1);
+      expect(f.request).toHaveBeenCalledTimes(checked ? 2 : 1);
     },
   );
 
@@ -322,7 +325,8 @@ describe("GitHub managed read response shapes", () => {
     expect(first.data).toMatchObject({ nextPage: 100, truncated: true });
     const last = await list.execute({ page: 100 }, context);
     expect(last.data).not.toHaveProperty("nextPage");
-    f.request.mockResolvedValue(response(GRAPH));
+    f.request.mockResolvedValueOnce(response(LIVE_IDENTITY));
+    f.request.mockResolvedValueOnce(response(GRAPH));
     const threads = await tool(f, "github.review-threads").execute({ number: 42 }, context);
     expect(threads.data).toMatchObject({ nextCursor: "fixture-cursor", truncated: true });
   });
@@ -563,5 +567,71 @@ it("routes repository listing through a Settings-only managed declaration", asyn
   request.mockResolvedValueOnce({ kind: "stale-connection" });
   await expect(list.execute(args, context)).resolves.toMatchObject({
     data: { status: "failed", reason: "connection-changed" },
+  });
+});
+
+describe("GitHub managed read repository identity", () => {
+  it("addresses an ID-supporting REST read by the approved repository ID", async () => {
+    const f = fixture();
+    await tool(f, "github.pull-request-files").execute({ number: 42 }, context);
+    expect(f.request).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ kind: "rest", path: "/repositories/33/pulls/42/files" }),
+      context,
+    );
+  });
+
+  it.each([
+    ["github.review-queue", {}],
+    ["github.review-threads", { number: 42 }],
+  ] as const)(
+    "refuses %s with no content when the slug now names a different repository",
+    async (name, args) => {
+      const f = fixture();
+      f.request.mockResolvedValueOnce(response({ id: 34, full_name: "fixture/allowed" }));
+      const result = await tool(f, name).execute(args, context);
+      expect(result).toEqual({
+        isError: true,
+        data: {
+          outcome: "refused",
+          operation: name,
+          reason: "repository-unavailable",
+          rule: GITHUB_READ_REFUSAL_RULES["repository-unavailable"],
+        },
+      });
+      expect(f.request).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        expect.objectContaining({ kind: "rest", path: "/repositories/33" }),
+        context,
+      );
+    },
+  );
+
+  it("reads a slug-addressed route only after the live identity matches", async () => {
+    const f = fixture();
+    f.request
+      .mockResolvedValueOnce(response({ ...LIVE_IDENTITY, full_name: "Fixture/Allowed" }))
+      .mockResolvedValueOnce(response({ items: [PULL] }));
+    const result = await tool(f, "github.review-queue").execute({}, context);
+    expect(result.data).toMatchObject({ outcome: "succeeded", items: [{ number: 42 }] });
+    expect(f.request).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("GitHub managed result byte budget", () => {
+  it("keeps every comment page within the cap once the operation field is added", () => {
+    const sizes: number[] = [];
+    const run = async (quotes: number): Promise<number> => {
+      const f = fixture(100_000);
+      const comment = { ...COMMENT, body: '"'.repeat(quotes) };
+      f.request.mockResolvedValueOnce(response(Array.from({ length: 60 }, () => comment)));
+      const result = await tool(f, "github.issue-comments").execute({ number: 42 }, context);
+      return Buffer.byteLength(JSON.stringify(result.data));
+    };
+    return (async (): Promise<void> => {
+      for (let quotes = 500; quotes <= 800; quotes += 1) sizes.push(await run(quotes));
+      expect(Math.max(...sizes)).toBeLessThanOrEqual(65_536);
+      expect(sizes.some((size) => size > 65_400)).toBe(true);
+    })();
   });
 });

@@ -27,13 +27,32 @@ import {
   type GitHubReadOperation,
   type GitHubReadTool,
 } from "./registry.js";
-import { githubOperationRequest, type GitHubOperationRequest } from "./requests.js";
-import { resolveGitHubRepository, type GitHubRepositoryScope } from "./repositoryScope.js";
+import {
+  githubOperationRequest,
+  githubReadNeedsIdentityCheck,
+  githubRepositoryIdentityRequest,
+  type GitHubOperationRequest,
+} from "./requests.js";
+import {
+  resolveGitHubRepository,
+  type GitHubRepository,
+  type GitHubRepositoryScope,
+} from "./repositoryScope.js";
 
 export type GitHubHttpReadResult =
   | Exclude<GitHubProbeResult, GitHubProbeResponse>
   | { readonly kind: "stale-connection" }
-  | (GitHubProbeResponse & { readonly more?: boolean; readonly truncated?: boolean });
+  | GitHubReadResponse;
+
+/**
+ * A read response. The transport keeps the credential; `exposesCredential` lets the projection ask
+ * it whether a text it is about to hand on spells that credential, after decoding.
+ */
+type GitHubReadResponse = GitHubProbeResponse & {
+  readonly more?: boolean;
+  readonly truncated?: boolean;
+  readonly exposesCredential?: (text: string) => boolean;
+};
 
 export interface GitHubReadBinding {
   readonly endpoints: GitHubConnectionEndpoints;
@@ -138,12 +157,40 @@ function fitProjection(
   };
 }
 
+type ReadProjection = NonNullable<ReturnType<typeof projectGitHubOperation>>;
+
+/** Where the read continues and why it is not everything, as far as either applies. */
+function continuation(
+  projection: ReadProjection,
+  nextPage: number | undefined,
+): Record<string, string | number> {
+  return {
+    ...(nextPage === undefined ? {} : { nextPage }),
+    ...(projection.nextCursor === undefined ? {} : { nextCursor: projection.nextCursor }),
+    ...(projection.incompleteReason === undefined
+      ? {}
+      : { incompleteReason: projection.incompleteReason }),
+  };
+}
+
+function projected(
+  operation: GitHubReadOperation,
+  response: GitHubReadResponse,
+  options: Parameters<typeof projectGitHubOperation>[2],
+): ReadProjection | undefined {
+  const { exposesCredential } = response;
+  return projectGitHubOperation(operation.tool, response.body, {
+    ...options,
+    ...(exposesCredential === undefined ? {} : { exposesCredential }),
+  });
+}
+
 function succeeded(
   operation: GitHubReadOperation,
-  response: GitHubProbeResponse & { readonly more?: boolean; readonly truncated?: boolean },
+  response: GitHubReadResponse,
   options: Parameters<typeof projectGitHubOperation>[2],
 ): ManagedMcpToolResult {
-  const projection = projectGitHubOperation(operation.tool, response.body, options);
+  const projection = projected(operation, response, options);
   if (projection === undefined) {
     return refusal("github-response-unavailable", {
       ...(response.truncated === true ? { truncated: true } : {}),
@@ -151,8 +198,10 @@ function succeeded(
   }
   const page = typeof options.arguments.page === "number" ? options.arguments.page : 1;
   const hasNext = response.more === true && page < 100;
+  // Every field of the final result is present before it is measured against the byte bound.
   const data = {
     outcome: "succeeded",
+    operation: operation.tool,
     repository: `${options.repository.owner}/${options.repository.name}`,
     hiddenContentCount: projection.hiddenContentCount,
     nativeRefused: projection.nativeRefused,
@@ -161,8 +210,7 @@ function succeeded(
       projection.truncated ||
       response.more === true ||
       projection.nextCursor !== undefined,
-    ...(hasNext ? { nextPage: page + 1 } : {}),
-    ...(projection.nextCursor === undefined ? {} : { nextCursor: projection.nextCursor }),
+    ...continuation(projection, hasNext ? page + 1 : undefined),
   };
   return {
     data: fitProjection(
@@ -195,6 +243,41 @@ function outsideScope<Context extends ManagedMcpInvocationContext>(
   return refusal("repository-outside-scope", scopeAdd === undefined ? {} : { scopeAdd });
 }
 
+function liveIdentityMatches(body: unknown, repository: GitHubRepository): boolean {
+  if (typeof body !== "object" || body === null) return false;
+  const { id, full_name: fullName } = body as { id?: unknown; full_name?: unknown };
+  return (
+    id === repository.id &&
+    typeof fullName === "string" &&
+    fullName.toLowerCase() === `${repository.owner}/${repository.name}`.toLowerCase()
+  );
+}
+
+/** A route that cannot be addressed by ID is read only after the live ID matches the approved one. */
+async function identityRefusal<Context extends ManagedMcpInvocationContext>(
+  read: {
+    readonly options: GitHubReadProviderOptions<Context>;
+    readonly binding: GitHubReadBinding;
+    readonly repository: GitHubRepository;
+    readonly context: Context;
+    readonly requestEffect: GitHubRequestEffect;
+  },
+  tool: GitHubReadTool,
+): Promise<ManagedMcpToolResult | undefined> {
+  if (!githubReadNeedsIdentityCheck(tool)) return undefined;
+  const { options, binding, repository, context, requestEffect } = read;
+  context.signal.throwIfAborted();
+  if (!context.beforeEffect()) return refusal("authorization-changed");
+  const check = githubRepositoryIdentityRequest(repository);
+  const response = await requestEffect(() => options.request(binding, check, context));
+  if (response.kind === "stale-connection") return refusal("connection-changed");
+  const failure = observedRemoteFailure(tool, response);
+  if (failure !== undefined) return failure;
+  return response.kind === "response" && liveIdentityMatches(response.body, repository)
+    ? undefined
+    : refusal("repository-unavailable");
+}
+
 async function execute<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
   operation: GitHubReadOperation,
@@ -211,6 +294,11 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   if (repository === undefined) return outsideScope(options, args.repository, context);
   const request = githubOperationRequest(operation, repository, args);
   if (request === undefined) return refusal("invalid-arguments");
+  const unverified = await identityRefusal(
+    { options, binding, repository, context, requestEffect },
+    operation.tool,
+  );
+  if (unverified !== undefined) return unverified;
   context.signal.throwIfAborted();
   if (!context.beforeEffect()) return refusal("authorization-changed");
   const response = await requestEffect(() => options.request(binding, request, context));

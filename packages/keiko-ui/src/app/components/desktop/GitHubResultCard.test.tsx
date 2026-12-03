@@ -284,6 +284,78 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(card.getByText(/^GitHub refused the combined diff.*individual file/u)).toBeVisible();
   });
 
+  it("never presents an incomplete empty read as having no results", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.review-queue",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        items: [],
+        truncated: true,
+        incompleteReason: "search-incomplete",
+        nativeRefused: false,
+        hiddenContentCount: 0,
+      }),
+    );
+    const card = within(
+      screen.getByRole("region", { name: "GitHub pull requests awaiting your review" }),
+    );
+    expect(card.queryByText("No results.")).toBeNull();
+    expect(card.getByText(/^GitHub could not finish the search\./u)).toBeVisible();
+    expect(card.queryByText(/within its limit/u)).toBeNull();
+  });
+
+  it("names GitHub's file cap on a comparison instead of a size limit", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.compare",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        items: [{ path: "docs/guide.txt", status: "modified" }],
+        truncated: true,
+        incompleteReason: "compare-file-cap",
+        nativeRefused: false,
+        hiddenContentCount: 0,
+      }),
+    );
+    expect(screen.getByText(/^GitHub returns at most 300 changed files/u)).toBeVisible();
+  });
+
+  it("ignores an incompleteness reason outside the closed set", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.review-queue",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        items: [],
+        truncated: true,
+        incompleteReason: "Synthetic authored reason",
+        nativeRefused: false,
+        hiddenContentCount: 0,
+      }),
+    );
+    expect(screen.queryByText(/Synthetic authored reason/u)).toBeNull();
+    expect(screen.queryByText("No results.")).toBeNull();
+  });
+
+  it("still reports a complete empty read as having no results", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.review-queue",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        items: [],
+        truncated: false,
+        nativeRefused: false,
+        hiddenContentCount: 0,
+      }),
+    );
+    const card = within(
+      screen.getByRole("region", { name: "GitHub pull requests awaiting your review" }),
+    );
+    expect(card.getByText("No results.")).toBeVisible();
+  });
+
   it("withholds unverified link shapes and identifies a partial list", () => {
     renderTranscript(
       readExchange({

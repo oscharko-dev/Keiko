@@ -325,6 +325,9 @@ async function readOperationResponse(
     body,
     more,
     truncated: read.truncated,
+    // The wire check above cannot see what a projection decodes later. The projection asks through
+    // this closure, so the credential never leaves the transport.
+    exposesCredential: (text) => reflectedCredential(text, new Headers(), token),
   };
 }
 
