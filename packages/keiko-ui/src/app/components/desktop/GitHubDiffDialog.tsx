@@ -88,45 +88,206 @@ function parsedDiff(subject: GitHubDiffSubject): ParsedDiff {
   return { files, truncated, raw };
 }
 
+type DiffFile = ParsedDiff["files"][number];
+type DiffLayout = "unified" | "split";
+
+const LAYOUT_KEY = "keiko.githubDiff.layout";
+
+// The layout a person chose last is a convenience of this browser; the window works without it.
+function storedLayout(): DiffLayout {
+  try {
+    return globalThis.localStorage.getItem(LAYOUT_KEY) === "split" ? "split" : "unified";
+  } catch {
+    return "unified";
+  }
+}
+
+function useLayout(): readonly [DiffLayout, (layout: DiffLayout) => void] {
+  const [layout, setLayout] = useState<DiffLayout>(storedLayout);
+  const choose = (next: DiffLayout): void => {
+    setLayout(next);
+    try {
+      globalThis.localStorage.setItem(LAYOUT_KEY, next);
+    } catch {
+      // Storage can be blocked; the choice then holds for this window only.
+    }
+  };
+  return [layout, choose];
+}
+
+const LAYOUTS: readonly (readonly [
+  DiffLayout,
+  "githubResults.diffLayoutUnified" | "githubResults.diffLayoutSplit",
+])[] = [
+  ["unified", "githubResults.diffLayoutUnified"],
+  ["split", "githubResults.diffLayoutSplit"],
+];
+
+function LayoutSwitch({
+  layout,
+  onChoose,
+}: {
+  readonly layout: DiffLayout;
+  readonly onChoose: (layout: DiffLayout) => void;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return (
+    <fieldset className={styles.cmpDiffSwitch}>
+      <legend className="rv-sr-only">{t("githubResults.diffLayout")}</legend>
+      {LAYOUTS.map(([value, label]) => (
+        <button
+          key={value}
+          type="button"
+          className={`lk-btn ${layout === value ? "" : "lk-btn-ghost"}`}
+          aria-pressed={layout === value}
+          onClick={() => {
+            onChoose(value);
+          }}
+        >
+          {t(label)}
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
+// The name a reader looks for comes first; the folder stands beneath it.
+function pathParts(path: string): { readonly name: string; readonly folder: string } {
+  const cut = path.lastIndexOf("/");
+  return cut === -1
+    ? { name: path, folder: "" }
+    : { name: path.slice(cut + 1), folder: path.slice(0, cut) };
+}
+
+function FileEntry({
+  file,
+  onJump,
+}: {
+  readonly file: DiffFile;
+  readonly onJump: () => void;
+}): ReactNode {
+  const { name, folder } = pathParts(file.path);
+  return (
+    <li>
+      <button type="button" title={file.path} onClick={onJump}>
+        <span className={styles.cmpDiffFileText}>
+          <span className={styles.cmpDiffFileName}>{name}</span>
+          {folder === "" ? null : <span className={styles.cmpDiffFileFolder}>{folder}</span>}
+        </span>
+        <span className="rv-stat add">+{file.addedLines}</span>
+        <span className="rv-stat del">−{file.removedLines}</span>
+      </button>
+    </li>
+  );
+}
+
+// More than one file gets a list to jump from: a combined diff is read file by file.
+function FileList({
+  files,
+  onJump,
+}: {
+  readonly files: readonly DiffFile[];
+  readonly onJump: (index: number) => void;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return (
+    <nav className={styles.cmpDiffFiles} aria-label={t("githubResults.diffFiles")}>
+      <p className={styles.cmpDiffFilesTitle}>
+        {t("githubResults.fileCount", { count: files.length })}
+      </p>
+      <ul>
+        {files.map((file, index) => (
+          <FileEntry
+            key={`${file.path}:${String(index)}`}
+            file={file}
+            onJump={() => {
+              onJump(index);
+            }}
+          />
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/** The one file of a diff the window is titled with, when it shows exactly that file. */
+function soleFile(subject: GitHubDiffSubject, diff: ParsedDiff): DiffFile | undefined {
+  const [only] = diff.files;
+  return subject.path !== undefined && !diff.raw && diff.files.length === 1 ? only : undefined;
+}
+
 function DiffBody({
   subject,
   diff,
+  layout,
 }: {
   readonly subject: GitHubDiffSubject;
   readonly diff: ParsedDiff;
+  readonly layout: DiffLayout;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
+  const sections = useRef(new Map<number, HTMLElement>());
   if (diff.raw) {
     return (
-      <pre className={styles.cmpPatch}>
-        <code>{subject.patch}</code>
-      </pre>
+      <div className={styles.cmpDiffBody}>
+        <pre className={styles.cmpPatch}>
+          <code>{subject.patch}</code>
+        </pre>
+      </div>
     );
   }
-  return diff.files.map((file, index) => (
-    <DiffFileSection
-      key={`${file.path}:${String(index)}`}
-      file={file}
-      index={index}
-      sectionRef={() => undefined}
-      translate={t}
-      idPrefix="github-diff-file"
-    />
-  ));
+  const jump = (index: number): void => {
+    sections.current.get(index)?.scrollIntoView({ block: "start" });
+  };
+  // The window's title already names a single file; its heading inside stays for screen readers.
+  const titled = soleFile(subject, diff) === undefined ? "" : ` ${styles.cmpDiffTitled ?? ""}`;
+  return (
+    <div className={styles.cmpDiffColumns}>
+      {diff.files.length > 1 ? <FileList files={diff.files} onJump={jump} /> : null}
+      <div className={`${styles.cmpDiffBody ?? ""}${titled}`}>
+        {diff.files.map((file, index) => (
+          <DiffFileSection
+            key={`${file.path}:${String(index)}`}
+            file={file}
+            index={index}
+            sectionRef={(element) => {
+              if (element === null) sections.current.delete(index);
+              else sections.current.set(index, element);
+            }}
+            translate={t}
+            idPrefix="github-diff-file"
+            presentation={{ layout, intraline: true, plainUnknownLanguage: true }}
+          />
+        ))}
+      </div>
+    </div>
+  );
 }
 
-function DialogHeader({
-  subject,
-  titleId,
-  onClose,
-}: DialogProps & { readonly titleId: string }): ReactNode {
+interface HeaderProps extends DialogProps {
+  readonly titleId: string;
+  /** The file the title names, for its added and removed line counts. */
+  readonly file?: DiffFile | undefined;
+  readonly children?: ReactNode;
+}
+
+function DialogHeader({ subject, titleId, onClose, file, children }: HeaderProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
     <header className={styles.cmpDiffHeader}>
       <div className={styles.cmpDiffTitle}>
         <h2 id={titleId}>{subject.path ?? t("githubResults.diffDialogTitle")}</h2>
-        {subject.repository === undefined ? null : <p>{subject.repository}</p>}
+        <p>
+          {subject.repository}
+          {file === undefined ? null : (
+            <>
+              <span className="rv-stat add">+{file.addedLines}</span>
+              <span className="rv-stat del">−{file.removedLines}</span>
+            </>
+          )}
+        </p>
       </div>
+      {children}
       <button
         type="button"
         className="lk-btn lk-btn-ghost"
@@ -180,6 +341,7 @@ export function GitHubDiffDialog({ subject, onClose }: DialogProps): ReactNode {
   const dialog = useRef<HTMLDialogElement>(null);
   useCloseOnEscape(onClose);
   const diff = useMemo(() => parsedDiff(subject), [subject]);
+  const [layout, setLayout] = useLayout();
   useDialogTabTrap(dialog);
   useModalInteractionLock({ initialFocusRef: dialog });
   return createPortal(
@@ -200,10 +362,15 @@ export function GitHubDiffDialog({ subject, onClose }: DialogProps): ReactNode {
         className={styles.cmpDiffDialog}
         data-testid="github-diff-dialog"
       >
-        <DialogHeader subject={subject} titleId={titleId} onClose={onClose} />
-        <div className={styles.cmpDiffBody}>
-          <DiffBody subject={subject} diff={diff} />
-        </div>
+        <DialogHeader
+          subject={subject}
+          titleId={titleId}
+          onClose={onClose}
+          file={soleFile(subject, diff)}
+        >
+          {diff.raw ? null : <LayoutSwitch layout={layout} onChoose={setLayout} />}
+        </DialogHeader>
+        <DiffBody subject={subject} diff={diff} layout={layout} />
         <DialogFooter
           subject={subject}
           onClose={onClose}

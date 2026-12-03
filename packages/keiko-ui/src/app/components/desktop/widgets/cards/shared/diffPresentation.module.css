@@ -1,0 +1,76 @@
+/* Layout and marking a surface opts into through the shared diff view's `presentation`. The line
+   colours, gutters and syntax colours stay the global `.rv-*` and `.hl-*` rules they always were. */
+
+/* The part of a replaced line that changed: stronger than the line's own tint, colours kept. */
+.cmp-diff-emph {
+  border-radius: 2px;
+  background: transparent;
+  color: inherit;
+}
+
+:global(.rv-add) .cmp-diff-emph {
+  background: color-mix(in oklch, var(--ok) 34%, transparent);
+}
+
+:global(.rv-del) .cmp-diff-emph {
+  background: color-mix(in oklch, var(--danger) 38%, transparent);
+}
+
+/* Side by side: the old text left, the new text right, a long line wraps inside its half. */
+.cmp-diff-split-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.cmp-diff-split-cell {
+  display: flex;
+  min-inline-size: 0;
+  padding: 0 12px 0 4px;
+}
+
+.cmp-diff-split-cell + .cmp-diff-split-cell {
+  border-inline-start: 1px solid var(--border-subtle);
+}
+
+.cmp-diff-split-cell:global(.rv-add) {
+  background: color-mix(in oklch, var(--ok) 10%, transparent);
+}
+
+.cmp-diff-split-cell:global(.rv-del) {
+  background: color-mix(in oklch, var(--danger) 12%, transparent);
+}
+
+.cmp-diff-split-cell:global(.rv-meta) {
+  color: var(--fg-faint);
+  font-style: italic;
+}
+
+.cmp-diff-split-empty {
+  background: var(--inset);
+}
+
+.cmp-diff-split-cell :global(.rv-num) {
+  flex: none;
+  inline-size: 40px;
+  padding-inline-end: 8px;
+  font-size: 11px;
+  user-select: none;
+}
+
+.cmp-diff-split-cell :global(.rv-gutter) {
+  flex: none;
+}
+
+.cmp-diff-split-cell :global(.rv-src) {
+  flex: 1;
+  min-inline-size: 0;
+  white-space: pre-wrap;
+  /* A long line wraps between words; only a word wider than its half is broken. */
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+/* The highlighter keeps runs of spaces unbreakable; in a wrapping half a line must break there. */
+.cmp-diff-split-cell :global(.rv-src) :global(.hl-ws) {
+  white-space: pre-wrap;
+}

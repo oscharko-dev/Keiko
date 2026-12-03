@@ -16,7 +16,10 @@ import type { ChangedFile } from "../../../../../../lib/types";
 import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
 import { langOf, highlightLines } from "./syntaxHighlight";
 import type { Token } from "./syntaxHighlight";
+import { intralineSpans, type ChangedSpan } from "./diffIntraline";
+import { DiffSplitRows } from "./diffSplitView";
 import selectableTextStyles from "./selectableText.module.css";
+import presentationStyles from "./diffPresentation.module.css";
 import type {
   GitEditorDiffFile as DiffFile,
   GitEditorDiffHunk as DiffHunk,
@@ -39,9 +42,9 @@ export interface DiffViewLabels {
 // Issue #2710 — line-number gutters, the sign gutter, and screen-reader-only
 // labels stay unselectable inside the now-selectable diff body, so a copied
 // range carries the source text alone.
-const CHROME_CLASS = selectableTextStyles["cmp-selectable-text-chrome"] ?? "";
+export const CHROME_CLASS = selectableTextStyles["cmp-selectable-text-chrome"] ?? "";
 
-function lineKindLabel(kind: DiffLine["kind"], labels?: DiffViewLabels): string {
+export function lineKindLabel(kind: DiffLine["kind"], labels?: DiffViewLabels): string {
   if (kind === "add") return labels?.addedLine ?? "Added line";
   if (kind === "del") return labels?.deletedLine ?? "Deleted line";
   return kind === "ctx"
@@ -50,55 +53,116 @@ function lineKindLabel(kind: DiffLine["kind"], labels?: DiffViewLabels): string 
 }
 
 // gutter sign provides a non-color channel for add/del/ctx (WCAG 1.4.1)
-function gutterSign(kind: DiffLine["kind"]): string {
+export function gutterSign(kind: DiffLine["kind"]): string {
   if (kind === "add") return "+";
   if (kind === "del") return "−";
   if (kind === "ctx") return "·";
   return "";
 }
 
-interface TokensProps {
-  readonly tokens: readonly Token[];
+/**
+ * How a diff is laid out and how much it marks. Every field is optional and off by default, so a
+ * surface that passes nothing renders exactly as before.
+ */
+interface DiffPresentation {
+  /** Old and new text side by side instead of one column. */
+  readonly layout?: "unified" | "split";
+  /** Mark the part of a replaced line that changed, not only the line. */
+  readonly intraline?: boolean;
+  /** Show a file of an unknown language as plain text instead of guessing a syntax. */
+  readonly plainUnknownLanguage?: boolean;
 }
 
-function TokenSpans({ tokens }: TokensProps): ReactNode {
-  const occurrences = new Map<string, number>();
-  return (
-    <>
-      {tokens.map((tok) => {
-        const baseKey = `${tok[0]}:${tok[1]}`;
-        const occurrence = occurrences.get(baseKey) ?? 0;
-        occurrences.set(baseKey, occurrence + 1);
-        return (
-          <span key={`${baseKey}:${String(occurrence)}`} className={`hl-${tok[0]}`}>
-            {tok[1]}
-          </span>
-        );
-      })}
-    </>
-  );
+interface Piece {
+  readonly kind: Token[0] | undefined;
+  readonly text: string;
+  readonly changed: boolean;
+}
+
+type SyntaxToken = readonly [Token[0] | undefined, string];
+
+// Where one token is cut: at every border of a changed part that falls inside it.
+function cutsOf(spans: readonly ChangedSpan[], from: number, to: number): number[] {
+  const inside = spans
+    .flatMap((span) => [span.start, span.end])
+    .filter((at) => at > from && at < to);
+  return [from, ...inside, to];
+}
+
+// Cuts the highlighted tokens of a line at the borders of its changed parts, so the parts can be
+// marked without losing the syntax colours inside them.
+function pieces(tokens: readonly SyntaxToken[], spans: readonly ChangedSpan[]): Piece[] {
+  const out: Piece[] = [];
+  let offset = 0;
+  for (const [kind, text] of tokens) {
+    const cuts = cutsOf(spans, offset, offset + text.length);
+    for (let index = 0; index + 1 < cuts.length; index += 1) {
+      const from = cuts[index] ?? offset;
+      const part = text.slice(from - offset, (cuts[index + 1] ?? from) - offset);
+      const changed = spans.some((span) => from >= span.start && from < span.end);
+      if (part.length > 0) out.push({ kind, text: part, changed });
+    }
+    offset += text.length;
+  }
+  return out;
+}
+
+// The global name stays on the element as a stable hook; the look comes from the module.
+const EMPH_CLASS = `rv-emph ${presentationStyles["cmp-diff-emph"] ?? ""}`.trim();
+
+function pieceClass(part: Piece): string | undefined {
+  const syntax = part.kind === undefined ? undefined : `hl-${part.kind}`;
+  if (!part.changed) return syntax;
+  return syntax === undefined ? EMPH_CLASS : `${EMPH_CLASS} ${syntax}`;
+}
+
+function PieceSpans({ parts }: { readonly parts: readonly Piece[] }): ReactNode {
+  return parts.map((part, index) => {
+    // The position is the identity of a piece of one immutable line.
+    const key = `${String(index)}:${part.text}`;
+    const className = pieceClass(part);
+    return part.changed ? (
+      <mark key={key} className={className}>
+        {part.text}
+      </mark>
+    ) : (
+      <span key={key} className={className}>
+        {part.text}
+      </span>
+    );
+  });
+}
+
+interface LineContentProps {
+  readonly line: DiffLine;
+  /** A file name or extension the syntax is chosen by; `undefined` shows plain text. */
+  readonly lang: string | undefined;
+  readonly spans?: readonly ChangedSpan[] | undefined;
+}
+
+const NO_MARKS: readonly ChangedSpan[] = [];
+
+/** The text of one diff line: syntax colours where the language is known, changed words marked. */
+export function DiffLineContent({ line, lang, spans = NO_MARKS }: LineContentProps): ReactNode {
+  const highlighted = line.kind !== "meta" && lang !== undefined && lang !== "code";
+  if (!highlighted && spans.length === 0) return line.text;
+  const tokens: readonly SyntaxToken[] = highlighted
+    ? (highlightLines(line.text, langOf(lang))[0] ?? [])
+    : [[undefined, line.text]];
+  return <PieceSpans parts={pieces(tokens, spans)} />;
 }
 
 interface DiffLineViewProps {
   readonly line: DiffLine;
-  readonly lang: string;
+  readonly lang: string | undefined;
   readonly kindLabel: string | undefined;
   readonly labels: DiffViewLabels | undefined;
+  readonly spans?: readonly ChangedSpan[] | undefined;
 }
 
-function DiffLineView({ line, lang, kindLabel, labels }: DiffLineViewProps): ReactNode {
+function DiffLineView({ line, lang, kindLabel, labels, spans }: DiffLineViewProps): ReactNode {
   const sign = gutterSign(line.kind);
   const cls = line.kind === "ctx" ? "" : ` rv-${line.kind}`;
-
-  let content: ReactNode;
-  if (line.kind !== "meta" && lang !== "code") {
-    const tokenLines = highlightLines(line.text, langOf(lang));
-    const toks = tokenLines[0] ?? [];
-    content = <TokenSpans tokens={toks} />;
-  } else {
-    content = line.text;
-  }
-
   return (
     <div className={`rv-line${cls}`}>
       <span className={`rv-sr-only ${CHROME_CLASS}`}>
@@ -109,7 +173,9 @@ function DiffLineView({ line, lang, kindLabel, labels }: DiffLineViewProps): Rea
       <span className={`rv-gutter ${CHROME_CLASS}`} aria-hidden="true">
         {sign}
       </span>
-      <code className="rv-src">{content}</code>
+      <code className="rv-src">
+        <DiffLineContent line={line} lang={lang} spans={spans} />
+      </code>
     </div>
   );
 }
@@ -124,12 +190,39 @@ interface DiffHunkViewLabels {
 
 interface DiffHunkViewProps {
   readonly hunk: DiffHunk;
-  readonly lang: string;
-  readonly labels?: DiffHunkViewLabels;
+  readonly lang: string | undefined;
+  readonly labels?: DiffHunkViewLabels | undefined;
   readonly viewLabels?: DiffViewLabels | undefined;
+  readonly presentation?: DiffPresentation | undefined;
 }
 
-export function DiffHunkView({ hunk, lang, labels, viewLabels }: DiffHunkViewProps): ReactNode {
+const NO_SPANS: ReadonlyMap<number, readonly ChangedSpan[]> = new Map();
+
+// The lines of one hunk in the layout and with the marking the surface asked for.
+function HunkLines({ hunk, lang, labels, viewLabels, presentation }: DiffHunkViewProps): ReactNode {
+  const spans = presentation?.intraline === true ? intralineSpans(hunk.lines) : NO_SPANS;
+  if (presentation?.layout === "split")
+    return <DiffSplitRows lines={hunk.lines} lang={lang} spans={spans} labels={viewLabels} />;
+  return hunk.lines.map((line, idx) => (
+    <DiffLineView
+      key={`${String(line.oldLine ?? "-")}:${String(line.newLine ?? "-")}:${line.kind}:${String(idx)}`}
+      line={line}
+      lang={lang}
+      kindLabel={labels?.[line.kind]}
+      labels={viewLabels}
+      spans={spans.get(idx)}
+    />
+  ));
+}
+
+export function DiffHunkView({
+  hunk,
+  lang,
+  labels,
+  viewLabels,
+  presentation,
+}: DiffHunkViewProps): ReactNode {
+  const lines = { hunk, lang, labels, viewLabels, presentation };
   return (
     <>
       <div
@@ -144,15 +237,7 @@ export function DiffHunkView({ hunk, lang, labels, viewLabels }: DiffHunkViewPro
         </span>
         {hunk.header}
       </div>
-      {hunk.lines.map((line, idx) => (
-        <DiffLineView
-          key={`${String(line.oldLine ?? "-")}:${String(line.newLine ?? "-")}:${line.kind}:${String(idx)}`}
-          line={line}
-          lang={lang}
-          kindLabel={labels?.[line.kind]}
-          labels={viewLabels}
-        />
-      ))}
+      <HunkLines {...lines} />
       {hunk.truncated ? (
         <output className="rv-truncated" style={NATIVE_BLOCK_STYLE}>
           {viewLabels?.hunkTruncated ??
@@ -178,6 +263,20 @@ interface DiffFileSectionProps {
   readonly windowHunks?: readonly DiffHunk[];
   /** False while a window that does not reach the end of the file is shown. Default true. */
   readonly showFileTruncated?: boolean;
+  /** Layout and marking beyond the default; nothing changes for a surface that passes none. */
+  readonly presentation?: DiffPresentation;
+}
+
+// A surface that asks for it gets the syntax of the file's real language and plain text for a
+// language the highlighter does not know; every other surface keeps its former rendering.
+function presentationLanguage(
+  path: string,
+  ext: string,
+  presentation: DiffPresentation | undefined,
+): string | undefined {
+  if (presentation?.plainUnknownLanguage !== true) return ext;
+  const name = path.split("/").pop() ?? path;
+  return langOf(name) === "code" ? undefined : name;
 }
 
 function useTranslate(translate: I18nTranslate | undefined): string {
@@ -194,11 +293,13 @@ export function DiffFileSection({
   idPrefix = "rv-file",
   windowHunks,
   showFileTruncated = true,
+  presentation,
 }: DiffFileSectionProps): ReactNode {
   const hunks = windowHunks ?? file.hunks;
   const fileLabel = useTranslate(translate);
   const cf = changedFiles.find((c) => c.path === file.path);
   const ext = file.path.includes(".") ? (file.path.split(".").pop() ?? "code") : "code";
+  const lang = presentationLanguage(file.path, ext, presentation);
 
   return (
     <section
@@ -244,8 +345,9 @@ export function DiffFileSection({
             <DiffHunkView
               key={windowHunks === undefined ? hunk.header : `${hunk.header}:${String(hunkIndex)}`}
               hunk={hunk}
-              lang={ext}
+              lang={lang}
               viewLabels={labels}
+              presentation={presentation}
             />
           ))
         )}

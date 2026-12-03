@@ -2708,6 +2708,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Diff konnte nicht kopiert werden. Markiere den Text und kopiere ihn selbst.",
   "githubResults.diffWindowPartial":
     "Dieses Fenster zeigt nur einen Teil des Diffs. Kopieren übernimmt den ganzen Text.",
+  "githubResults.diffLayout": "Ansicht",
+  "githubResults.diffLayoutUnified": "Untereinander",
+  "githubResults.diffLayoutSplit": "Nebeneinander",
+  "githubResults.diffFiles": "Dateien in diesem Diff",
   "githubResults.diffRefused":
     "GitHub hat den kombinierten Diff abgelehnt. Frage nach der Dateiliste und dem Patch einer einzelnen Datei.",
   "githubResults.tokenExpired":

@@ -526,12 +526,13 @@ describe("GitHub tool receipts in Chat history", () => {
     const open = screen.getByRole("button", { name: "Show diff" });
     await user.click(open);
     const dialog = within(screen.getByRole("dialog", { name: "src/fixture.ts" }));
+    // The window names the file once, with its repository and what was added and removed.
     expect(dialog.getByText("synthetic/review")).toBeVisible();
+    expect(dialog.getAllByText("+1")).toHaveLength(2);
     // The shared diff view highlights syntax, so one line is several elements.
     const window = screen.getByRole("dialog");
     expect(window).toHaveTextContent("added line");
     expect(window).toHaveTextContent("removed line");
-    expect(dialog.getByText("+1")).toBeVisible();
     expect(dialog.getByText(PARTIAL_DIFF)).toBeVisible();
     expect(dialog.getByRole("button", { name: "Copy shown part" })).toBeVisible();
     await user.keyboard("{Escape}");
@@ -540,6 +541,71 @@ describe("GitHub tool receipts in Chat history", () => {
     await user.click(open);
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("marks the changed word, colours known syntax and offers both layouts and a file list", async () => {
+    const user = userEvent.setup();
+    const patch = [
+      "diff --git a/src/transfer.ts b/src/transfer.ts",
+      "--- a/src/transfer.ts",
+      "+++ b/src/transfer.ts",
+      "@@ -1,3 +1,3 @@",
+      " export function limit(): number {",
+      "-  return 3000;",
+      "+  return 30000;",
+      " }",
+      "diff --git a/notes.txt b/notes.txt",
+      "--- a/notes.txt",
+      "+++ b/notes.txt",
+      "@@ -1 +1 @@",
+      "-const is only a word here",
+      "+const is just a word here",
+    ].join("\n");
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const window = screen.getByRole("dialog");
+    const dialog = within(window);
+    // Only what changed is marked inside the replaced lines.
+    expect([...window.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual([
+      "3000",
+      "30000",
+      "only",
+      "just",
+    ]);
+    // TypeScript is coloured as TypeScript; a text file is not read as code.
+    const code = dialog.getByRole("region", { name: /src\/transfer\.ts/u });
+    const text = dialog.getByRole("region", { name: /notes\.txt/u });
+    expect(code.querySelector(".hl-key")?.textContent).toBe("export");
+    expect(text.querySelector("[class^='hl-']")).toBeNull();
+    // Two files: a list to jump from.
+    const files = within(dialog.getByRole("navigation", { name: "Files in this diff" }));
+    expect(files.getByText("Files: 2")).toBeVisible();
+    // The file name first, its folder beneath, the full path on hover, the counts beside it.
+    expect(
+      files.getAllByRole("button").map((button) => [button.title, button.textContent]),
+    ).toEqual([
+      ["src/transfer.ts", "transfer.tssrc+1−1"],
+      ["notes.txt", "notes.txt+1−1"],
+    ]);
+    // Side by side keeps the pairing: the old line stands beside the new one.
+    expect(window.querySelector(".rv-split-row")).toBeNull();
+    await user.click(dialog.getByRole("button", { name: "Side by side" }));
+    expect(dialog.getByRole("button", { name: "Side by side" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const pair = [...window.querySelectorAll(".rv-split-row")].find((row) =>
+      row.textContent.includes("30000"),
+    );
+    expect(pair?.querySelector(".rv-del")?.textContent).toContain("return 3000;");
+    expect(pair?.querySelector(".rv-add")?.textContent).toContain("return 30000;");
   });
 
   it("closes on Escape before the modal lock has moved the focus into the window", async () => {

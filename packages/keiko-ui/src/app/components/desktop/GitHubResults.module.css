@@ -59,6 +59,7 @@
 }
 
 .cmpDiffTitle {
+  flex: 1;
   min-inline-size: 0;
 }
 
@@ -70,6 +71,10 @@
 }
 
 .cmpDiffTitle p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin: 2px 0 0;
   color: var(--text-secondary);
 }
@@ -103,4 +108,117 @@
 .cmpDiffNotes p,
 .cmpDiffNotes output {
   color: var(--text-secondary);
+}
+
+.cmpDiffSwitch {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.cmpDiffSwitch button[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--accent-dim);
+  color: var(--accent-text);
+}
+
+.cmpDiffColumns {
+  display: flex;
+  flex: 1;
+  min-block-size: 0;
+}
+
+.cmpDiffColumns > .cmpDiffBody {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.cmpDiffFiles {
+  flex: none;
+  inline-size: 300px;
+  overflow: hidden auto;
+  padding: var(--space-3) var(--space-2);
+  border-inline-end: 1px solid var(--border-subtle);
+}
+
+.cmpDiffFilesTitle {
+  margin: 0 0 var(--space-2);
+  padding-inline: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+}
+
+.cmpDiffFiles ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cmpDiffFiles button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  inline-size: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.cmpDiffFiles button:hover,
+.cmpDiffFiles button:focus-visible {
+  background: var(--inset);
+}
+
+.cmpDiffFiles button :global(.rv-stat) {
+  flex: none;
+}
+
+.cmpDiffFileText {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.cmpDiffFileName,
+.cmpDiffFileFolder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmpDiffFileName {
+  font: var(--weight-medium) 13px / 1.4 var(--font-ui);
+}
+
+.cmpDiffFileFolder {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+/* The file a reader is in stays named while its lines scroll. */
+.cmpDiffBody :global(.rv-file) {
+  position: sticky;
+  inset-block-start: calc(-1 * var(--space-4));
+  z-index: 1;
+  background: var(--modal-surface);
+}
+
+/* A window titled with its one file does not repeat the name above the lines; the heading stays
+   in the document for assistive technology. */
+.cmpDiffBody.cmpDiffTitled :global(.rv-file) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
