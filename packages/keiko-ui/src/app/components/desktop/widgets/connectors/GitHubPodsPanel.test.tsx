@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -170,7 +170,10 @@ async function menuActions(user: User, more: string): Promise<readonly string[]>
   return actions;
 }
 
+// The tree is unmounted before the mocks are reset: a hub refresh that is still queued would
+// otherwise reach a list mock that already answers `undefined`.
 afterEach(() => {
+  cleanup();
   vi.resetAllMocks();
   localStorage.removeItem(I18N_STORAGE_KEY);
 });
@@ -312,6 +315,10 @@ describe("GitHub Pods hub", () => {
       expect.objectContaining({ connection: { id: second.id, generation: 1 } }),
     );
     expect(removeGitHubConnection).toHaveBeenCalledExactlyOnceWith(CONNECTION);
+    // The save closes the form; the hub refresh it queues is ended by the unmount in afterEach.
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("form")).not.toBeInTheDocument();
+    });
   });
 
   it("removes a connection whose check ends after the form was closed", async () => {
