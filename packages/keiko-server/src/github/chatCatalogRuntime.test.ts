@@ -127,6 +127,7 @@ describe("GitHub Chat catalog composition", () => {
             numbers?: readonly number[];
             repositories?: readonly string[];
             paired?: Readonly<Record<string, readonly string[]>>;
+            links?: readonly { repository: string; number: number }[];
           }
         | undefined,
       args: Record<string, string | number>,
@@ -286,6 +287,106 @@ describe("GitHub Chat catalog composition", () => {
       expect(ambiguous.data).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
       const chosen = await readWith(two, { repository: "synthetic/sample", number: 12 });
       expect(chosen.calls).toBe(1);
+    });
+
+    describe("several pasted links", () => {
+      const IN_POD = "synthetic/sample";
+      const OUTSIDE = "synthetic/other";
+      // The first link is in the Pod, the second names a repository the Pod does not hold.
+      const two = {
+        repository: IN_POD,
+        number: 7,
+        others: [],
+        numbers: [],
+        repositories: [],
+        paired: {},
+        links: [
+          { repository: IN_POD, number: 7 },
+          { repository: OUTSIDE, number: 8 },
+        ],
+      };
+      const outside = { outcome: "refused", reason: "repository-outside-scope" };
+      const invalid = { outcome: "refused", reason: "invalid-arguments" };
+
+      it("reads each linked number in the repository of its own link", async () => {
+        const first = await readWith(two, { number: 7 });
+        expect(first.calls).toBe(1);
+        expect(first.data).toMatchObject({ repository: IN_POD });
+        // Not answered from the Pod's default: the second link's repository is asked for.
+        const second = await readWith(two, { number: 8 });
+        expect(second.calls).toBe(0);
+        expect(second.data).toMatchObject({ ...outside, scopeAdd: { repository: OUTSIDE } });
+      });
+
+      it("refuses a linked number in the repository of the other link", async () => {
+        const crossed = await readWith(two, { repository: IN_POD, number: 8 });
+        expect(crossed.calls).toBe(0);
+        expect(crossed.data).toMatchObject(invalid);
+      });
+
+      it("refuses a number no link and no word of the message names", async () => {
+        for (const args of [{ number: 9 }, { repository: IN_POD, number: 9 }]) {
+          const read = await readWith(two, args);
+          expect(read.calls).toBe(0);
+          expect(read.data).toMatchObject(invalid);
+        }
+      });
+
+      it("reads a further number the message names, in the Pod's default", async () => {
+        const named = await readWith({ ...two, numbers: [9] }, { number: 9 });
+        expect(named.calls).toBe(1);
+      });
+
+      it("asks which repository a number means that two links share", async () => {
+        const shared = {
+          ...two,
+          links: [
+            { repository: IN_POD, number: 7 },
+            { repository: OUTSIDE, number: 7 },
+          ],
+        };
+        const open = await readWith(shared, { number: 7 });
+        expect(open.calls).toBe(0);
+        expect(open.data).toMatchObject(invalid);
+        const chosen = await readWith(shared, { repository: IN_POD, number: 7 });
+        expect(chosen.calls).toBe(1);
+        const other = await readWith(shared, { repository: OUTSIDE, number: 7 });
+        expect(other.data).toMatchObject(outside);
+        const foreign = await readWith(shared, { repository: "synthetic/third", number: 7 });
+        expect(foreign.calls).toBe(0);
+        expect(foreign.data).toMatchObject(invalid);
+      });
+
+      it("holds a read without a number to a linked or a named repository", async () => {
+        const list = "github.pull-requests";
+        // Two linked repositories and no name: the read does not say which one it means.
+        const open = await readWith(two, { state: "open" }, list);
+        expect(open.calls).toBe(0);
+        expect(open.data).toMatchObject(invalid);
+        const linked = await readWith(two, { repository: IN_POD, state: "open" }, list);
+        expect(linked.calls).toBe(1);
+        const foreign = await readWith(two, { repository: "synthetic/third", state: "open" }, list);
+        expect(foreign.calls).toBe(0);
+        expect(foreign.data).toMatchObject(invalid);
+        const named = await readWith(
+          { ...two, repositories: ["synthetic/third"] },
+          { repository: "synthetic/third", state: "open" },
+          list,
+        );
+        expect(named.data).toMatchObject(outside);
+      });
+
+      it("reads without a number in the one repository every link is in", async () => {
+        const same = {
+          ...two,
+          links: [
+            { repository: IN_POD, number: 7 },
+            { repository: IN_POD, number: 8 },
+          ],
+        };
+        const read = await readWith(same, { state: "open" }, "github.pull-requests");
+        expect(read.calls).toBe(1);
+      });
     });
 
     it("refuses a further number written beside a name two repositories share", async () => {

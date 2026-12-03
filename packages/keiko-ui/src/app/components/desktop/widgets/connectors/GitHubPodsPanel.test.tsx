@@ -80,6 +80,7 @@ const SCOPE = {
 const LABELS = {
   en: {
     edit: "Edit GitHub Pod",
+    create: "Create GitHub Pod",
     save: "Save GitHub Pod",
     more: "More actions: Alpha",
     name: "Label",
@@ -112,6 +113,7 @@ const LABELS = {
   de: {
     edit: "GitHub-Pod bearbeiten",
     save: "GitHub-Pod speichern",
+    create: "GitHub-Pod erstellen",
     more: "Weitere Aktionen: Alpha",
     name: "Bezeichnung",
     primary: "Standard-Repository",
@@ -505,6 +507,58 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(removeGitHubPod).not.toHaveBeenCalled();
     // The keyboard focus the closed question held goes back to the card's actions.
     expect(card.getByRole("button", { name: labels.more })).toHaveFocus();
+  });
+
+  it("hands the focus of a removed Pod to the card that takes its place", async () => {
+    vi.mocked(removeGitHubPod).mockResolvedValue({ ok: true });
+    const user = userEvent.setup();
+    await showPods(locale);
+    const card = within(await choose(user, labels.more, labels.remove));
+    card.getByRole("button", { name: labels.remove }).focus();
+    // The server's list no longer holds the Pod once it is removed.
+    vi.mocked(listGitHubPods).mockResolvedValue([OTHER]);
+    await user.keyboard("{Enter}");
+    await vi.waitFor(() => {
+      expect(screen.getAllByTestId("github-pod")).toHaveLength(1);
+    });
+    const [left] = screen.getAllByTestId("github-pod");
+    await vi.waitFor(() => {
+      const actions = labels.more.replace(POD.displayName, OTHER.displayName);
+      expect(within(left as HTMLElement).getByRole("button", { name: actions })).toHaveFocus();
+    });
+  });
+
+  it("hands the focus to Create when the last Pod is removed", async () => {
+    vi.mocked(removeGitHubPod).mockResolvedValue({ ok: true });
+    const user = userEvent.setup();
+    await showPods(locale, { pods: [POD] });
+    const card = within(await choose(user, labels.more, labels.remove));
+    card.getByRole("button", { name: labels.remove }).focus();
+    vi.mocked(listGitHubPods).mockResolvedValue([]);
+    await user.keyboard("{Enter}");
+    await vi.waitFor(() => {
+      expect(screen.queryAllByTestId("github-pod")).toHaveLength(0);
+    });
+    await vi.waitFor(() => {
+      expect(screen.getByRole("button", { name: labels.create })).toHaveFocus();
+    });
+  });
+
+  it("leaves the focus alone when a Pod the person is not on disappears", async () => {
+    await showPods(locale);
+    await screen.findAllByTestId("github-pod");
+    // The person is on Create; another window removes a Pod.
+    const create = screen.getByRole("button", { name: labels.create });
+    create.focus();
+    vi.mocked(listGitHubPods).mockResolvedValue([OTHER]);
+    await act(async () => {
+      window.dispatchEvent(new Event("keiko:github-connectors-changed"));
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => {
+      expect(screen.getAllByTestId("github-pod")).toHaveLength(1);
+    });
+    expect(create).toHaveFocus();
   });
 
   it("leaves the stored token to the server when the last Pod is removed", async () => {

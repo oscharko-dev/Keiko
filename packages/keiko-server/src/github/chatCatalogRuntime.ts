@@ -63,6 +63,8 @@ export interface GitHubCatalogContext extends ToolConsumerContext {
         readonly repositories?: readonly string[];
         /** The repositories the message pairs with each further number, by that number. */
         readonly paired?: Readonly<Record<string, readonly string[]>>;
+        /** Every pull request the message links, when it links more than one. */
+        readonly links?: readonly { readonly repository: string; readonly number: number }[];
       }
     | undefined;
   /**
@@ -188,8 +190,10 @@ function scopeAdd(
   context: GitHubCatalogContext,
 ): CatalogJsonObject | undefined {
   const slug = githubRepositorySlug(repository);
-  if (slug === undefined || slug !== context.explicitPull?.repository || !context.current())
-    return undefined;
+  const reference = context.explicitPull;
+  // Only a repository the person linked is offered for the Pod, never one a read made up.
+  const linked = reference?.links?.map((link) => link.repository) ?? [reference?.repository];
+  if (slug === undefined || !linked.includes(slug) || !context.current()) return undefined;
   return {
     podId: context.pod.pod.id,
     expectedRevision: context.pod.pod.revision,
@@ -225,6 +229,9 @@ function repositoryAsked(supplied: string, reference: LinkedPull): boolean {
 // Text in a pull request can therefore not send a read to a repository the person did not ask
 // about.
 function linkedArguments(args: CatalogJsonObject, reference: LinkedPull): CatalogJsonObject | null {
+  const { links } = reference;
+  if (links !== undefined && links.length > 1)
+    return severalLinkedArguments(args, reference, links);
   if (args.number === reference.number) return linkedNumberArguments(args, reference);
   const supplied = suppliedRepository(args);
   const asked = supplied === undefined || repositoryAsked(supplied, reference);
@@ -259,6 +266,40 @@ function pairedArguments(
   if (supplied !== undefined) return paired.includes(supplied) ? args : null;
   const [only] = paired;
   return paired.length === 1 && only !== undefined ? { ...args, repository: only } : null;
+}
+
+type Links = NonNullable<LinkedPull["links"]>;
+
+/** The one repository among `repositories` a read names, or the only one there is. */
+function oneOf(args: CatalogJsonObject, repositories: readonly string[]): CatalogJsonObject | null {
+  const supplied = suppliedRepository(args);
+  if (supplied !== undefined)
+    return repositories.some((slug) => slug.toLowerCase() === supplied) ? args : null;
+  const distinct = [...new Set(repositories)];
+  const [only] = distinct;
+  return distinct.length === 1 && only !== undefined ? { ...args, repository: only } : null;
+}
+
+// A turn with several pasted links is held to all of them. A linked number is read in the
+// repository of its link; when two links share a number, the read must say which of their
+// repositories it means. A read without a number names one of the linked repositories, or a
+// repository the message names; without a name it reads the linked repository only when every
+// link is in the same one. A further number is read only when the message names it. Nothing falls
+// back to the Pod's default for a target the links settle.
+function severalLinkedArguments(
+  args: CatalogJsonObject,
+  reference: LinkedPull,
+  links: Links,
+): CatalogJsonObject | null {
+  const linked = links.map((link) => link.repository);
+  const supplied = suppliedRepository(args);
+  const named = supplied !== undefined && reference.repositories?.includes(supplied) === true;
+  if (typeof args.number !== "number") return named ? args : oneOf(args, linked);
+  const { number } = args;
+  const targets = links.filter((link) => link.number === number).map((link) => link.repository);
+  if (targets.length > 0) return oneOf(args, targets);
+  const asked = supplied === undefined || named || oneOf(args, linked) !== null;
+  return namedNumberArguments(args, number, reference, asked);
 }
 
 function explicitArguments(

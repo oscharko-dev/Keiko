@@ -107,6 +107,32 @@ describe("what a message with one pull request link says about other targets", (
     ).toMatchObject({ paired: { "9": ["fork-owner/primary"] } });
   });
 
+  it("keeps every pull request a message links", () => {
+    const second = "https://github.com/fork-owner/primary/pull/8";
+    const reference = read(`and ${second}, also PR #7, PR #8 and PR #9`);
+    expect(reference?.links).toEqual([
+      { repository: "upstream-organization/secondary", number: 7 },
+      { repository: "fork-owner/primary", number: 8 },
+    ]);
+    // A linked number is no further number; only the ninth is.
+    expect(reference?.numbers).toEqual([9]);
+    expect(reference?.others).toEqual([]);
+  });
+
+  it("records one link written twice as one target without a list", () => {
+    const reference = read(`and again ${LINK}`);
+    expect(reference).toMatchObject({ repository: "upstream-organization/secondary", number: 7 });
+    expect(reference?.links).toBeUndefined();
+  });
+
+  it("holds a bounded number of linked pull requests", () => {
+    const many = Array.from(
+      { length: 40 },
+      (_, index) => `https://github.com/upstream-organization/primary/pull/${String(100 + index)}`,
+    ).join(" ");
+    expect(read(many)?.links).toHaveLength(16);
+  });
+
   it("looks up the repositories of a bounded number of further pull numbers", () => {
     const many = Array.from({ length: 40 }, (_, index) => `PR #${String(100 + index)}`).join(", ");
     expect(read(`and ${many}`)?.numbers).toHaveLength(16);

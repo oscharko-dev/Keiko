@@ -1041,6 +1041,29 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     ]);
   });
 
+  it("reads each of two pasted links in its own repository", async () => {
+    const f = await fixture({
+      // The model gives the numbers of the two links and no repository.
+      actions: [
+        { name: "github_pull_request", arguments: { number: 7 } },
+        { name: "github_pull_request", arguments: { number: 8 } },
+        // A number neither link nor the message names is not read from the default repository.
+        { name: "github_pull_request", arguments: { number: 9 } },
+      ],
+    });
+    await f.expandScope();
+    f.github.mockClear();
+    const response = await send(
+      f,
+      "Compare https://github.com/fixture-organization/secondary/pull/7 with https://github.com/fixture-organization/primary/pull/8.",
+    );
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
+      "/repositories/102/pulls/7",
+      "/repositories/101/pulls/8",
+    ]);
+  });
+
   it("resolves a pasted link without replacing distinct pull requests or repository reads", async () => {
     const f = await fixture({
       actions: [

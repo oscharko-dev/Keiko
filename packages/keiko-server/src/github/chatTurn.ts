@@ -187,13 +187,13 @@ const NAMED_NUMBER = new RegExp(
   "giu",
 );
 
-/** The other pull numbers the message itself names next to the link. */
-function namedNumbers(content: string, linked: number): readonly number[] {
+/** The other pull numbers the message itself names next to its links. */
+function namedNumbers(content: string, linked: ReadonlySet<number>): readonly number[] {
   const prose = content.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ");
   const named = new Set<number>();
   for (const [, list = ""] of prose.matchAll(NAMED_NUMBER)) {
     for (const digits of list.match(/\d{1,10}/gu) ?? []) {
-      if (Number(digits) !== linked) named.add(Number(digits));
+      if (!linked.has(Number(digits))) named.add(Number(digits));
     }
   }
   return [...named];
@@ -240,42 +240,72 @@ function namedRepositories(content: string, pod: ResolvedGitHubPod): readonly st
   return [...named];
 }
 
-/** The one pull request a message links, with what the message says about other targets. */
-export function explicitPull(
-  content: string,
-  pod: ResolvedGitHubPod,
-): GitHubCatalogContext["explicitPull"] {
-  const found = new Map<string, NonNullable<ReturnType<typeof parseGitHubPullLink>>>();
+type PullLink = NonNullable<ReturnType<typeof parseGitHubPullLink>>;
+
+/** A message links at most this many distinct pull requests that are held as its targets. */
+const LINKED_PULLS_MAX = 16;
+
+/** The distinct pull requests a message links, in the order it writes them. */
+function linkedPulls(content: string, pod: ResolvedGitHubPod): readonly PullLink[] {
+  const found = new Map<string, PullLink>();
   for (const [link] of content.matchAll(URL_TEXT)) {
+    if (found.size >= LINKED_PULLS_MAX) break;
     const reference = parseGitHubPullLink(withoutTrailingMarks(link), pod.binding.endpoints);
     if (reference !== undefined && reference.number <= 2_147_483_647)
       found.set(`${reference.repository}#${String(reference.number)}`, reference);
   }
-  const [only] = found.values();
-  if (found.size !== 1 || only === undefined) return undefined;
-  // A read of the linked number is about the linked repository whatever repository the model fills
-  // in, except for a repository the message itself pairs with that number.
-  const prose = content.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ");
-  const candidates = repositoryCandidates(prose, pod);
-  const linked = only.repository.toLowerCase();
-  const numbers = namedNumbers(content, only.number).slice(0, NAMED_NUMBERS_MAX);
-  // "PR #9 in owner/other": the repository a person wrote beside a further number is that
-  // number's target, not the Pod's default.
-  // A number written beside a name two repositories share is recorded with no repository: it
-  // has a target the message does not settle, so it must not fall back to the Pod's default.
+  return [...found.values()];
+}
+
+// "PR #9 in owner/other": the repository a person wrote beside a further number is that number's
+// target, not the Pod's default. A number written beside a name two repositories share is
+// recorded with no repository: it has a target the message does not settle, so it must not fall
+// back to the Pod's default.
+function pairedNumbers(
+  prose: string,
+  candidates: ReadonlyMap<string, ReadonlySet<string>>,
+  numbers: readonly number[],
+): Record<string, readonly string[]> {
   const paired: Record<string, readonly string[]> = {};
   for (const number of numbers) {
     const { repositories, ambiguous } = repositoriesPairedWith(prose, candidates, number);
     if (repositories.length > 0 || ambiguous) paired[String(number)] = repositories;
   }
+  return paired;
+}
+
+/**
+ * The pull requests a message links, with what the message says about other targets. One link is
+ * the target of the turn; several links are all kept, so each read can be held to one of them.
+ */
+export function explicitPull(
+  content: string,
+  pod: ResolvedGitHubPod,
+): GitHubCatalogContext["explicitPull"] {
+  const links = linkedPulls(content, pod);
+  const [first] = links;
+  if (first === undefined) return undefined;
+  const prose = content.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ");
+  const candidates = repositoryCandidates(prose, pod);
+  const linked = first.repository.toLowerCase();
+  const numbers = namedNumbers(content, new Set(links.map((link) => link.number))).slice(
+    0,
+    NAMED_NUMBERS_MAX,
+  );
+  const several = links.length > 1;
   return {
-    ...only,
-    others: repositoriesPairedWith(prose, candidates, only.number).repositories.filter(
-      (slug) => slug !== linked,
-    ),
+    ...first,
+    // A read of the one linked number is about the linked repository whatever repository the
+    // model fills in, except for a repository the message itself pairs with that number.
+    others: several
+      ? []
+      : repositoriesPairedWith(prose, candidates, first.number).repositories.filter(
+          (slug) => slug !== linked,
+        ),
     numbers,
-    paired,
+    paired: pairedNumbers(prose, candidates, numbers),
     repositories: namedRepositories(content, pod),
+    ...(several ? { links: links.map(({ repository, number }) => ({ repository, number })) } : {}),
   };
 }
 
