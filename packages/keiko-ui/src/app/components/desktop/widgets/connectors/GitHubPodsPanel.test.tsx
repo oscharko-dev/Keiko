@@ -100,6 +100,12 @@ const LABELS = {
     account: "Signed in as synthetic-github · https://github.com",
     connectionsFailed: "GitHub connections could not be loaded.",
     retry: "Retry",
+    partly:
+      "The new token now serves 1 of 2 Pods. The others still use the previous token; check them one by one.",
+    notReplaced:
+      "The token was not replaced because no Pod uses this connection any more. Reload the list.",
+    unusedKept:
+      "The new token is active. A connection that is no longer used could not be deleted; remove it in the Pod form with “Remove unused connection”.",
   },
   de: {
     edit: "GitHub-Pod bearbeiten",
@@ -123,20 +129,30 @@ const LABELS = {
     account: "Angemeldet als synthetic-github · https://github.com",
     connectionsFailed: "GitHub-Verbindungen konnten nicht geladen werden.",
     retry: "Erneut versuchen",
+    partly:
+      "Der neue Token gilt jetzt für 1 von 2 Pods. Die übrigen nutzen weiter den bisherigen Token; prüfe sie einzeln.",
+    notReplaced:
+      "Der Token wurde nicht ersetzt, weil kein Pod diese Verbindung mehr nutzt. Lade die Liste neu.",
+    unusedKept:
+      "Der neue Token ist aktiv. Eine nicht mehr genutzte Verbindung konnte nicht gelöscht werden; entferne sie im Pod-Formular über „Unbenutzte Verbindung entfernen“.",
   },
 } as const;
 
 interface Fixture {
   readonly pods?: readonly GitHubPodView[];
   readonly connections?: readonly GitHubConnectionView[];
+  /** The connection list cannot be read at all. */
+  readonly connectionsFail?: boolean;
 }
 
 async function showPods(
   locale: Locale,
-  { pods = [POD, OTHER], connections = [CONNECTION] }: Fixture = {},
+  { pods = [POD, OTHER], connections = [CONNECTION], connectionsFail = false }: Fixture = {},
 ): Promise<ReturnType<typeof render>> {
   vi.mocked(listGitHubPods).mockResolvedValue(pods);
-  vi.mocked(listGitHubConnections).mockResolvedValue({ connections });
+  if (connectionsFail)
+    vi.mocked(listGitHubConnections).mockRejectedValue(new Error("Synthetic listing failure"));
+  else vi.mocked(listGitHubConnections).mockResolvedValue({ connections });
   vi.mocked(listGitHubRepositories).mockResolvedValue({
     status: "listed",
     repositories: [ONE, TWO, THREE],
@@ -319,6 +335,28 @@ describe("GitHub Pods hub", () => {
     await vi.waitFor(() => {
       expect(screen.queryByRole("form")).not.toBeInTheDocument();
     });
+  });
+
+  it("keeps no typed token once the person chooses an existing connection instead", async () => {
+    vi.mocked(listGitHubPods).mockResolvedValue([]);
+    vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [CONNECTION] });
+    vi.mocked(listGitHubRepositories).mockResolvedValue({
+      status: "listed",
+      repositories: [ONE, TWO, THREE],
+    });
+    const user = userEvent.setup();
+    render(<GitHubPodsPanel />);
+    await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
+    const edit = within(await screen.findByRole("form", { name: "Create GitHub Pod" }));
+    const choice = edit.getByLabelText("GitHub connection");
+    await user.selectOptions(choice, "new");
+    await user.type(edit.getByLabelText("API token"), "synthetic-token");
+    // The token fields are hidden now; a hidden field must hold no secret.
+    await user.selectOptions(choice, CONNECTION.id);
+    expect(edit.queryByLabelText("API token")).not.toBeInTheDocument();
+    await user.selectOptions(choice, "new");
+    expect(edit.getByLabelText("API token")).toHaveValue("");
+    expect(saveGitHubConnection).not.toHaveBeenCalled();
   });
 
   it("removes a connection whose check ends after the form was closed", async () => {
@@ -598,6 +636,107 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(await card.findByRole("alert")).toBeVisible();
     expect(card.getByLabelText(labels.newToken)).toHaveValue("");
     expect(updateGitHubPod).not.toHaveBeenCalled();
+  });
+
+  /** Opens the token form of the Alpha card, enters a token and saves it. */
+  async function replaceTokenOnCard(user: User): Promise<ReturnType<typeof within>> {
+    const card = within(await choose(user, labels.more, labels.replace));
+    await user.type(card.getByLabelText(labels.newToken), "synthetic-new-token");
+    await user.click(card.getByRole("button", { name: labels.saveToken }));
+    return card;
+  }
+
+  it("says how many Pods the new token serves when it cannot serve all of them", async () => {
+    const candidate = { ...CONNECTION, id: "github:b802d506-b328-4edd-bd0e-62f13bb3d286" };
+    vi.mocked(saveGitHubConnection).mockResolvedValue({ status: "saved", connection: candidate });
+    const user = userEvent.setup();
+    await showPods(locale);
+    // The new token proves the first Pod's repositories and is refused for the second.
+    vi.mocked(updateGitHubPod).mockImplementation((id) =>
+      Promise.resolve(
+        id === POD.id
+          ? { status: "saved", pod: POD }
+          : { status: "failed", reason: "repository-unavailable" },
+      ),
+    );
+    const card = await replaceTokenOnCard(user);
+    expect(await card.findByRole("alert")).toHaveTextContent(labels.partly);
+    // A Pod is still on the previous token, so that token is kept.
+    expect(removeGitHubConnection).not.toHaveBeenCalled();
+    expect(card.queryByText(labels.verified)).not.toBeInTheDocument();
+  });
+
+  it("stores no token and says so when no Pod uses the connection any more", async () => {
+    const user = userEvent.setup();
+    await showPods(locale);
+    const trigger = await choose(user, labels.more, labels.replace);
+    // The Pods moved to another connection while the token form was open.
+    const elsewhere = { id: "github:11111111-2222-4333-8444-555555555555", generation: 1 };
+    vi.mocked(listGitHubPods).mockResolvedValue([
+      { ...POD, connection: elsewhere },
+      { ...OTHER, connection: elsewhere },
+    ]);
+    const card = within(trigger);
+    await user.type(card.getByLabelText(labels.newToken), "synthetic-new-token");
+    await user.click(card.getByRole("button", { name: labels.saveToken }));
+    expect(await card.findByRole("alert")).toHaveTextContent(labels.notReplaced);
+    expect(saveGitHubConnection).not.toHaveBeenCalled();
+    expect(card.queryByText(labels.verified)).not.toBeInTheDocument();
+  });
+
+  it("tells the person when the previous token could not be deleted after the replacement", async () => {
+    const candidate = { ...CONNECTION, id: "github:b802d506-b328-4edd-bd0e-62f13bb3d286" };
+    vi.mocked(saveGitHubConnection).mockResolvedValue({ status: "saved", connection: candidate });
+    vi.mocked(removeGitHubConnection).mockRejectedValue(new Error("Synthetic removal failure"));
+    const user = userEvent.setup();
+    await showPods(locale);
+    const card = await replaceTokenOnCard(user);
+    expect(await card.findByRole("alert")).toHaveTextContent(labels.unusedKept);
+    expect(removeGitHubConnection).toHaveBeenCalledExactlyOnceWith(CONNECTION);
+    // Success is not claimed while a stored token is left that no card shows.
+    expect(card.queryByText(labels.verified)).not.toBeInTheDocument();
+  });
+
+  it("lets a Pod be renamed while the connections cannot be read", async () => {
+    const user = userEvent.setup();
+    // The connection list cannot be read, for example while the store is busy; the Pods can.
+    await showPods(locale, { connectionsFail: true });
+    await choose(user, labels.more, labels.edit);
+    const form = within(await screen.findByRole("form", { name: labels.edit }));
+    const name = form.getByLabelText(labels.name);
+    await user.clear(name);
+    await user.type(name, "Renamed Alpha");
+    // No token is asked for: the Pod keeps the connection it has.
+    expect(form.queryByLabelText("API token")).not.toBeInTheDocument();
+    await user.click(form.getByRole("button", { name: labels.save }));
+    await vi.waitFor(() => expect(updateGitHubPod).toHaveBeenCalledTimes(1));
+    expect(updateGitHubPod).toHaveBeenCalledWith(POD.id, {
+      expectedRevision: POD.revision,
+      displayName: "Renamed Alpha",
+    });
+  });
+
+  it("refreshes a shown list quietly when the window regains the focus", async () => {
+    await showPods(locale);
+    expect(await screen.findAllByTestId("github-pod")).toHaveLength(2);
+    type Listed = Awaited<ReturnType<typeof listGitHubPods>>;
+    let settle: (pods: Listed) => void = () => undefined;
+    vi.mocked(listGitHubPods).mockReturnValue(
+      new Promise<Listed>((resolve) => {
+        settle = resolve;
+      }),
+    );
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+    });
+    // The cards stay while the refresh is under way: no loading text replaces them.
+    expect(screen.getAllByTestId("github-pod")).toHaveLength(2);
+    await act(async () => {
+      settle([POD]);
+      await Promise.resolve();
+    });
+    expect(await screen.findAllByTestId("github-pod")).toHaveLength(1);
   });
 
   it("offers one repair action for a Pod whose connection changed", async () => {

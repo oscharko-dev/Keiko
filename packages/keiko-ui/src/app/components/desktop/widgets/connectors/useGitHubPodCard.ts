@@ -25,7 +25,13 @@ import {
 import { bffRequestErrorKind } from "@/lib/http";
 
 type GitHubPodOperation = "verify" | "rotate" | "rebind" | "remove";
-type GitHubPodProblem = GitHubConnectionFailure | "request";
+/** What a token replacement left behind when it did not replace the token everywhere. */
+export type GitHubTokenReplacementNotice =
+  | { readonly kind: "not-replaced" }
+  | { readonly kind: "partly-replaced"; readonly moved: number; readonly total: number }
+  | { readonly kind: "unused-connection-kept" };
+
+type GitHubPodProblem = GitHubConnectionFailure | "request" | GitHubTokenReplacementNotice;
 type GitHubPodCardPanel = "confirm" | "rotate";
 
 export interface GitHubPodCardController {
@@ -87,12 +93,18 @@ async function moveAll(
   };
 }
 
-/** Best effort: the server keeps a connection that a Pod still uses, whatever is asked here. */
-async function discardConnection(connection: GitHubConnectionView): Promise<void> {
+/**
+ * Removes a connection no Pod uses any more. The server keeps one a Pod still uses, whatever is
+ * asked here. `false` when the removal failed: a stored token is then left that no Pod card
+ * shows, and the person must be told.
+ */
+async function discardConnection(connection: GitHubConnectionView): Promise<boolean> {
   try {
     await removeGitHubConnection(connection);
+    return true;
   } catch (error) {
     recordFailure(error);
+    return false;
   }
 }
 
@@ -153,14 +165,24 @@ async function replaceToken(connection: GitHubConnectionView, token: string): Pr
   // The Pods are read before anything is stored: a failed listing then leaves no candidate behind.
   const pods = await listGitHubPods();
   const affected = pods.filter((pod) => pod.connection.id === connection.id);
+  // No Pod uses this connection any more: there is nothing to move a new token to.
+  if (affected.length === 0) return { panel: undefined, problem: { kind: "not-replaced" } };
   const saved = await saveGitHubConnection(connection.baseUrl, token);
   if (saved.status === "failed") return { problem: saved };
   const { moved, problem } = await moveAll(affected, saved.connection);
-  if (moved === 0) await discardConnection(saved.connection);
-  else if (problem === undefined) await discardConnection(connection);
-  return problem === undefined
+  if (moved === 0) {
+    await discardConnection(saved.connection);
+    return { panel: undefined, problem: problem ?? "request" };
+  }
+  // Some Pods could not be served by the new token and keep the previous one: say how many.
+  if (problem !== undefined)
+    return {
+      panel: undefined,
+      problem: { kind: "partly-replaced", moved, total: affected.length },
+    };
+  return (await discardConnection(connection))
     ? { panel: undefined, verified: true }
-    : { panel: undefined, problem };
+    : { panel: undefined, problem: { kind: "unused-connection-kept" } };
 }
 
 export function useGitHubPodCard(

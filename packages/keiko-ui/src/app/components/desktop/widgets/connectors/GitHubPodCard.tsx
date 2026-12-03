@@ -16,7 +16,11 @@ import { verifyStatusTone } from "./connector-labels";
 import { repositoryLabel } from "./GitHubRepositoryPicker";
 import { PodActionsMenu, type PodMenuItem } from "./PodActionsMenu";
 import { TextField } from "./TextField";
-import { useGitHubPodCard, type GitHubPodCardController } from "./useGitHubPodCard";
+import {
+  useGitHubPodCard,
+  type GitHubPodCardController,
+  type GitHubTokenReplacementNotice,
+} from "./useGitHubPodCard";
 import styles from "./connectors.module.css";
 
 /** A token that ends within this many days is announced on the card. */
@@ -343,15 +347,35 @@ function RotateForm({
   );
 }
 
+// A token replacement that did not reach every Pod says exactly what is now true and what the
+// person can do about it.
+function replacementNotice(
+  t: ReturnType<typeof useOptionalWidgetTranslate>,
+  notice: GitHubTokenReplacementNotice,
+): string {
+  if (notice.kind === "partly-replaced")
+    return t("githubPods.tokenPartlyReplaced", { moved: notice.moved, total: notice.total });
+  return t(
+    notice.kind === "not-replaced"
+      ? "githubPods.tokenNotReplaced"
+      : "githubPods.unusedConnectionKept",
+  );
+}
+
 function CardProblem({ ctrl }: { readonly ctrl: GitHubPodCardController }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const settings = useSettingsTranslate();
-  if (ctrl.problem === undefined) return null;
+  const { problem } = ctrl;
+  if (problem === undefined) return null;
+  const text = (): string => {
+    if (problem === "request") return t("githubPods.operationFailed");
+    return "kind" in problem
+      ? replacementNotice(t, problem)
+      : githubFailureMessage(settings, problem);
+  };
   return (
     <p className="acx-error" role="alert">
-      {ctrl.problem === "request"
-        ? t("githubPods.operationFailed")
-        : githubFailureMessage(settings, ctrl.problem)}
+      {text()}
     </p>
   );
 }

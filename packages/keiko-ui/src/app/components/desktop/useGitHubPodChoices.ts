@@ -22,20 +22,8 @@ export interface GitHubPodsCatalog {
   readonly reload: () => void;
 }
 
-export function useGitHubPodsCatalog(
-  initiallyActive: boolean,
-  list = listGitHubPods,
-): GitHubPodsCatalog {
-  const [pods, setPods] = useState<readonly GitHubPodView[]>([]);
-  const [loading, setLoading] = useState(initiallyActive);
-  const [failed, setFailed] = useState(false);
-  const active = useRef(initiallyActive);
-  const [revision, setRevision] = useState(initiallyActive ? 1 : 0);
-  const reload = useCallback((): void => {
-    active.current = true;
-    setLoading(true);
-    setRevision((value) => value + 1);
-  }, []);
+// The list follows the shared connectors-changed event and a window that regains the focus.
+function useRefreshOnChange(active: { readonly current: boolean }, reload: () => void): void {
   useEffect(() => {
     const refresh = (): void => {
       if (active.current) reload();
@@ -46,13 +34,35 @@ export function useGitHubPodsCatalog(
       window.removeEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, refresh);
       window.removeEventListener("focus", refresh);
     };
-  }, [reload]);
+  }, [active, reload]);
+}
+
+export function useGitHubPodsCatalog(
+  initiallyActive: boolean,
+  list = listGitHubPods,
+): GitHubPodsCatalog {
+  const [pods, setPods] = useState<readonly GitHubPodView[]>([]);
+  const [loading, setLoading] = useState(initiallyActive);
+  const [failed, setFailed] = useState(false);
+  const active = useRef(initiallyActive);
+  /** A list was read and is shown; a refresh of it needs no loading state. */
+  const known = useRef(false);
+  const [revision, setRevision] = useState(initiallyActive ? 1 : 0);
+  // A refresh of a list that is already shown stays quiet: only a first read, or a read after a
+  // failure, shows the loading state. A window that regains the focus must not flicker.
+  const reload = useCallback((): void => {
+    active.current = true;
+    setLoading((current) => current || !known.current);
+    setRevision((value) => value + 1);
+  }, []);
+  useRefreshOnChange(active, reload);
   useEffect(() => {
     if (revision === 0) return;
     const controller = new AbortController();
     void list(controller.signal)
       .then((items) => {
         if (controller.signal.aborted) return;
+        known.current = true;
         setPods(items);
         setFailed(false);
       })
@@ -62,6 +72,7 @@ export function useGitHubPodsCatalog(
           kind: "other",
           errorKind: bffRequestErrorKind(error),
         });
+        known.current = false;
         setFailed(true);
       })
       .finally(() => {

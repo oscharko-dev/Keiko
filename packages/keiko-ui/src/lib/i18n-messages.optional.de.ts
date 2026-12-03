@@ -2591,7 +2591,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Erstelle ein persönliches Zugriffstoken in deinen GitHub-Einstellungen. Es wird nie wieder angezeigt.",
   "githubPods.newConnection": "Neue Verbindung hinzufügen",
   "githubPods.verifyConnection": "Verbindung prüfen",
-  "githubPods.verifying": "Wird geprüft …",
+  "githubPods.verifying": "Wird geprüft…",
   "githubPods.connection": "GitHub-Verbindung",
   "githubPods.connectionsFailed": "GitHub-Verbindungen konnten nicht geladen werden.",
   "githubPods.repositoriesFailed": "GitHub-Repositorys konnten nicht geladen werden.",
@@ -2634,6 +2634,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.rotateHint":
     "Der Pod und seine Chat-Verbindungen bleiben erhalten. Keiko prüft das neue Token sofort.",
   "githubPods.verified": "GitHub-Verbindung bestätigt.",
+  "githubPods.tokenNotReplaced":
+    "Der Token wurde nicht ersetzt, weil kein Pod diese Verbindung mehr nutzt. Lade die Liste neu.",
+  "githubPods.tokenPartlyReplaced":
+    "Der neue Token gilt jetzt für {moved} von {total} Pods. Die übrigen nutzen weiter den bisherigen Token; prüfe sie einzeln.",
+  "githubPods.unusedConnectionKept":
+    "Der neue Token ist aktiv. Eine nicht mehr genutzte Verbindung konnte nicht gelöscht werden; entferne sie im Pod-Formular über „Unbenutzte Verbindung entfernen“.",
   "githubPods.operationFailed": "Die Aktion ist fehlgeschlagen. Versuche es erneut.",
   "githubPods.removeConfirm":
     "Diesen GitHub-Pod entfernen? Verbundene Chats werden getrennt. Das Token wird mit entfernt, wenn kein anderer Pod es verwendet.",

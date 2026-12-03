@@ -1,5 +1,5 @@
 "use client";
-import { useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 import type {
   GitHubConnectionFailure,
   GitHubConnectionIdentity,
@@ -121,15 +121,22 @@ export function GitHubPodEditor({
   return <LoadedPodEditor pod={pod} pods={pods} connections={connections} onClose={onClose} />;
 }
 
+// A Pod whose connection was removed starts on a connection that still exists. While the list
+// could not be read, the Pod keeps the connection it has: its name can then still be changed, and
+// nobody is asked for a new token only because a list failed to load.
+function initialConnection(
+  pod: GitHubPodView | undefined,
+  connections: GitHubPodFormProps["connections"],
+): string {
+  const current = connections.entries.find(({ id }) => id === pod?.connection.id)?.id;
+  if (current !== undefined) return current;
+  if (pod !== undefined && connections.failed) return pod.connection.id;
+  return connections.entries[0]?.id ?? NEW_CONNECTION;
+}
+
 /** Mounted once the connections are known, so the first selection can default to one of them. */
 function LoadedPodEditor({ pod, pods, onClose, connections }: GitHubPodFormProps): ReactNode {
-  // A Pod whose connection was removed starts on a connection that still exists.
-  const [connectionId, setConnectionId] = useState(
-    () =>
-      connections.entries.find(({ id }) => id === pod?.connection.id)?.id ??
-      connections.entries[0]?.id ??
-      NEW_CONNECTION,
-  );
+  const [connectionId, setConnectionId] = useState(() => initialConnection(pod, connections));
   const [displayName, setDisplayName] = useState(pod?.displayName ?? "");
   return (
     <PodEditorForm
@@ -505,6 +512,13 @@ function usePodForm(props: EditorProps): {
     props.onConnectionChange(saved.id);
     notifyGitHubConnectorsChanged();
   });
+  // A token typed for a new connection is not kept once the person chooses an existing one: the
+  // fields are hidden then, and a hidden field must hold no secret.
+  const { setToken } = account;
+  const choosesNew = props.connectionId === NEW_CONNECTION;
+  useEffect(() => {
+    if (!choosesNew) setToken("");
+  }, [choosesNew, setToken]);
   return { cleanup, editor, account };
 }
 
@@ -534,7 +548,7 @@ function PodEditorForm(props: EditorProps): ReactNode {
         placeholderKey="githubPods.namePlaceholder"
         value={editor.displayName}
         onChange={editor.setDisplayName}
-        disabled={editor.busy}
+        disabled={editor.busy || account.busy}
       />
       <ConnectionChoice
         props={props}

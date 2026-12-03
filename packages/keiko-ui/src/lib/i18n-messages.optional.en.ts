@@ -2487,6 +2487,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.rotateHint":
     "The Pod and its Chat connections stay. Keiko verifies the new token immediately.",
   "githubPods.verified": "GitHub connection verified.",
+  "githubPods.tokenNotReplaced":
+    "The token was not replaced because no Pod uses this connection any more. Reload the list.",
+  "githubPods.tokenPartlyReplaced":
+    "The new token now serves {moved} of {total} Pods. The others still use the previous token; check them one by one.",
+  "githubPods.unusedConnectionKept":
+    "The new token is active. A connection that is no longer used could not be deleted; remove it in the Pod form with “Remove unused connection”.",
   "githubPods.operationFailed": "The action failed. Try again.",
   "githubPods.removeConfirm":
     "Remove this GitHub Pod? Connected Chats are disconnected. The token is removed with it when no other Pod uses it.",

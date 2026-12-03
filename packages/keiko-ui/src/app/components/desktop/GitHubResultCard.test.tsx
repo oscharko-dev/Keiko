@@ -182,6 +182,8 @@ const RESULT_FIXTURES: readonly ResultFixture[] = [
 
 afterEach(() => {
   localStorage.removeItem(I18N_STORAGE_KEY);
+  // The diff window remembers the layout a person chose; a test must not inherit another's.
+  localStorage.removeItem("keiko.githubDiff.layout");
   vi.resetAllMocks();
 });
 
