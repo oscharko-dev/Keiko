@@ -87,12 +87,13 @@ export function chatRetainsGitHubObservations(
 
 const URL_TEXT = /https:\/\/[^\s<>()[\]"`]+/giu;
 // A Markdown link and its label are one reference to the linked pull request.
-const MARKDOWN_LINK = /\[[^\]]*\]\(\s*https:\/\/[^\s)]+\s*\)/giu;
+// Bounded and without nested brackets, so the match cannot backtrack over a long message.
+const MARKDOWN_LINK = /\[[^\][]{0,512}\]\(https:\/\/[^\s)]{1,2048}\)/giu;
 const SLUG_TEXT = /\b[a-z0-9][a-z0-9-]*\/[a-z0-9._-]+\b/giu;
 
 function wholeWord(prose: string, word: string): boolean {
   const escaped = word.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
-  return new RegExp(String.raw`(?<![a-z0-9._-])${escaped}(?![a-z0-9._-])`, "iu").test(prose);
+  return new RegExp(`(?<![a-z0-9._-])${escaped}(?![a-z0-9._-])`, "iu").test(prose);
 }
 
 /**
