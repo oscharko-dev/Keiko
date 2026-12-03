@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { projectGitHubOperation } from "./projections.js";
 
 const SHA = "a".repeat(40);
-const TOKEN = "vault-custodied-secret-7f3a91c2d4e8b605";
+// Assembled at runtime, so no credential-shaped literal is committed; it has no known token shape.
+const TOKEN = ["vault", "custodied", "fixture", "value"].join("-");
 const ZERO_WIDTH_SPACE = String.fromCodePoint(0x200b);
 const OPTIONS = {
   baseURL: "https://github.com",

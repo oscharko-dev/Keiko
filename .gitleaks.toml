@@ -336,3 +336,12 @@ paths = ['''^docs/local-knowledge/github-api-coverage/manifest\.json$''']
 targetRules = ["generic-api-key"]
 regexTarget = "line"
 regexes = ['''^\n?[ \t]*"openApiCommit": "2ffaf02fb335954c9f580adf4b92df39505123e3",[ \t]*$''']
+
+[[allowlists]]
+description = "PR #4622: a synthetic stand-in for a vault credential in the projection test that proves the exact credential floor after decoding. It was mistaken for a credential in this immutable checkpoint and is assembled at runtime in later commits. Matches only this fixture on this exact line, at this path, in this commit."
+condition = "AND"
+commits = ["0e4406a80ecf0ba8cd4ea3e8a077e830e59030ea"]
+paths = ['''^packages/keiko-connectors/src/github-provider/projections\.test\.ts$''']
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''^\n?const TOKEN = "vault-custodied-secret-7f3a91c2d4e8b605";[ \t]*$''']
