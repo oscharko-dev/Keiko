@@ -13,7 +13,7 @@ import {
   gutterSign,
   lineKindLabel,
   type DiffViewLabels,
-} from "./diffView";
+} from "./diffLineContent";
 
 interface Side {
   readonly line: DiffLine;

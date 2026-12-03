@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { GitEditorDiffLine as DiffLine } from "@oscharko-dev/keiko-contracts";
 import styles from "./diffPresentation.module.css";
 import { DiffSplitRows } from "./diffSplitView";
-import { DiffLineContent } from "./diffView";
+import { DiffLineContent } from "./diffLineContent";
 
 const line = (kind: DiffLine["kind"], text: string): DiffLine => ({
   kind,
