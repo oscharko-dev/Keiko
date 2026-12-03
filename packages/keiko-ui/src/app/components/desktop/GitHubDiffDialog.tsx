@@ -78,28 +78,43 @@ interface FileMode {
   readonly to: string;
 }
 
-const FILE_HEADER = "diff --git a/";
+const FILE_HEADER = "diff --git ";
+const PLAIN_HEADER = "diff --git a/";
 const MODE = /^(old|new) mode (\d{6})$/u;
+
+// The destination path of a file header, when Git wrote it plainly. A path with special
+// characters is quoted and escaped; such a header names no path here.
+function plainPath(header: string): string | undefined {
+  const cut = header.lastIndexOf(" b/");
+  return header.startsWith(PLAIN_HEADER) && cut !== -1 ? header.slice(cut + 3) : undefined;
+}
+
+interface FileModes {
+  readonly byPath: ReadonlyMap<string, FileMode>;
+  /** Mode changes of files whose header names no plain path: they can be shown only as text. */
+  readonly unattached: number;
+}
 
 // A changed file mode, such as a file made executable, stands in header lines of a combined diff
 // and has no line of its own in the structured view. It is read here and shown beside the file.
-function fileModes(patch: string): ReadonlyMap<string, FileMode> {
-  const modes = new Map<string, FileMode>();
+function fileModes(patch: string): FileModes {
+  const byPath = new Map<string, FileMode>();
+  let unattached = 0;
   let path: string | undefined;
   let from: string | undefined;
   for (const line of patch.split("\n")) {
     if (line.startsWith(FILE_HEADER)) {
-      const cut = line.lastIndexOf(" b/");
-      path = cut === -1 ? undefined : line.slice(cut + 3);
+      path = plainPath(line);
       from = undefined;
       continue;
     }
     const [, side, mode] = MODE.exec(line) ?? [];
     if (side === "old") from = mode;
-    if (side === "new" && path !== undefined && from !== undefined && mode !== undefined)
-      modes.set(path, { from, to: mode });
+    if (side !== "new" || from === undefined || mode === undefined) continue;
+    if (path === undefined) unattached += 1;
+    else byPath.set(path, { from, to: mode });
   }
-  return modes;
+  return { byPath, unattached };
 }
 
 interface ParsedDiff {
@@ -115,11 +130,12 @@ interface ParsedDiff {
 // header lines the structured view cannot show.
 function parsedDiff(subject: GitHubDiffSubject): ParsedDiff {
   const { files, truncated } = parseUnifiedDiff(unifiedDiff(subject));
-  const modes = fileModes(subject.patch);
+  const { byPath: modes, unattached } = fileModes(subject.patch);
   const hidden = files.some(
     (file) => file.hunks.length === 0 && !file.binary && !modes.has(file.path),
   );
-  return { files, truncated, raw: files.length === 0 || hidden, modes };
+  // A mode change the window cannot place beside its file would be lost in the structured view.
+  return { files, truncated, raw: files.length === 0 || hidden || unattached > 0, modes };
 }
 
 type DiffFile = ParsedDiff["files"][number];

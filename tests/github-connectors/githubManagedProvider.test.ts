@@ -250,6 +250,7 @@ it("returns an incomplete page with its rule through the managed host", async ()
       "https://api.github.com/user",
       "https://api.github.com/repositories/7/pulls/12",
       "https://api.github.com/repositories/7/pulls/12/files",
+      "https://api.github.com/repositories/7/pulls/12",
     ]);
   } finally {
     await host.close();

@@ -20,7 +20,7 @@ import {
   githubPullSnapshot,
   githubSnapshotExpected,
   sameGitHubSnapshot,
-  type GitHubExpectedSnapshot,
+  type GitHubFileListBinding,
   type GitHubListSnapshot,
 } from "./fileListSnapshot.js";
 import { githubChangedFileRevisions, projectGitHubOperation } from "./projections.js";
@@ -84,16 +84,8 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
     context: Context,
     operation: GitHubReadTool,
   ) => CatalogJsonObject | null;
-  /**
-   * The list a continued page of changed files must belong to, from the composing host's own
-   * stored continuation: the head and base it was offered at, or `"unverified"` when the host
-   * continues a page it holds no snapshot for. Another list, or an unverified one, is refused.
-   * The caller cannot supply it.
-   */
-  readonly expectedRevision?: (
-    context: Context,
-    operation: GitHubReadTool,
-  ) => GitHubExpectedSnapshot | undefined;
+  /** Binds the pages of one changed-file list to each other; see `GitHubFileListBinding`. */
+  readonly fileList?: GitHubFileListBinding<Context>;
   /** A composing Chat may project an add button only for a link the person supplied. */
   readonly scopeAdd?: (repository: unknown, context: Context) => CatalogJsonObject | undefined;
   readonly request: (
@@ -498,10 +490,11 @@ function pageHeads(response: GitHubHttpReadResult): readonly string[] {
 }
 
 /**
- * A page of changed files is returned only as a page of the list the snapshot names. The list a
- * continuation was offered for must be that list. The page itself must be at the snapshot's head:
- * its rows say so, and a page whose rows cannot say it (only removed files, or none) is confirmed
- * by reading the pull request once more. Anything else is a list that moved.
+ * A page of changed files is returned only as a page of the list the snapshot names. The list the
+ * host expects, from a continued card or from an earlier page of the same turn, must be that
+ * list. The page itself must be at the snapshot's head, as its added and changed rows say. And
+ * the pull request must still stand at the same head and base after the page was read: only then
+ * was the page listed between two reads of one unchanged list. Anything else is a list that moved.
  */
 async function boundPage<Context extends ManagedMcpInvocationContext>(
   read: GitHubSlugRead<Context>,
@@ -510,14 +503,15 @@ async function boundPage<Context extends ManagedMcpInvocationContext>(
   number: number,
 ): Promise<ManagedMcpToolResult> {
   const moved = refusal("pull-request-changed");
-  const expected = read.options.expectedRevision?.(read.context, FILE_LIST);
-  if (!githubSnapshotExpected(expected, snapshot)) return moved;
-  const heads = pageHeads(page.response);
-  if (heads.some((head) => head !== snapshot.head)) return moved;
-  if (heads.length > 0) return page.result;
+  const binding = read.options.fileList;
+  const target = { repositoryId: read.repository.id, number };
+  if (!githubSnapshotExpected(binding?.expected(read.context, target), snapshot)) return moved;
+  if (pageHeads(page.response).some((head) => head !== snapshot.head)) return moved;
   const after = await snapshotRead(read, number);
   if ("refused" in after) return after.refused;
-  return sameGitHubSnapshot(after, snapshot) ? page.result : moved;
+  if (!sameGitHubSnapshot(after, snapshot)) return moved;
+  binding?.returned?.(read.context, target, snapshot);
+  return page.result;
 }
 
 // A read that is bound to no snapshot, and a refusal, pass as they are.

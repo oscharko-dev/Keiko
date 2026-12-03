@@ -12,7 +12,8 @@ import {
   createGitHubChatProvider,
   githubChatDeclarations,
   githubRepositorySlug,
-  type GitHubExpectedSnapshot,
+  type GitHubFileListBinding,
+  type GitHubFileListTarget,
   type GitHubListSnapshot,
   type GitHubReadBinding,
 } from "@oscharko-dev/keiko-connectors/github-provider";
@@ -76,6 +77,11 @@ export interface GitHubCatalogContext extends ToolConsumerContext {
     | { readonly unresolved: true }
     | undefined;
   readonly observeRead?: () => void;
+  /**
+   * The list each pull request's changed files were first read at in this turn, by repository ID
+   * and number. A model that reads a further page in the same turn gets it only from that list.
+   */
+  readonly listSnapshots?: Map<string, GitHubListSnapshot>;
 }
 
 interface GitHubAction extends ToolConsumerActionIdentity {
@@ -217,17 +223,27 @@ function explicitArguments(
   return reference === undefined ? args : linkedArguments(args, reference);
 }
 
-// A card continuation of the file list is admitted only for the list its card was offered for.
-// A stored card that holds no snapshot cannot be continued: the list it belongs to is unknown.
-function expectedSnapshot(
-  context: GitHubCatalogContext,
-  operation: string,
-): GitHubExpectedSnapshot | undefined {
-  const continued = context.continuation;
-  if (continued === undefined || !("operation" in continued)) return undefined;
-  if (continued.operation !== operation) return undefined;
-  return continued.snapshot ?? "unverified";
-}
+const listKey = (target: GitHubFileListTarget): string =>
+  `${String(target.repositoryId)}#${String(target.number)}`;
+
+// The pages of one file list belong together. A card continuation is admitted only for the list
+// its card was offered for; a stored card without a snapshot cannot be continued, because the
+// list it belongs to is unknown. A model that pages on its own within one turn is held to the
+// list of the first page it read in that turn.
+const fileListBinding: GitHubFileListBinding<GitHubCatalogContext> = {
+  expected: (context, target) => {
+    const continued = context.continuation;
+    if (continued !== undefined && "operation" in continued)
+      return continued.operation === "github.pull-request-files"
+        ? (continued.snapshot ?? "unverified")
+        : undefined;
+    return context.listSnapshots?.get(listKey(target));
+  },
+  returned: (context, target, snapshot) => {
+    const key = listKey(target);
+    if (context.listSnapshots?.has(key) === false) context.listSnapshots.set(key, snapshot);
+  },
+};
 
 export function githubChatToolDefinitions(): readonly ToolDefinition[] {
   const declarations = githubChatDeclarations();
@@ -249,7 +265,7 @@ export function createGitHubChatCatalogRuntime(
     binding: (context): GitHubReadBinding | undefined =>
       context.current() ? context.pod.binding : undefined,
     selectArguments: explicitArguments,
-    expectedRevision: expectedSnapshot,
+    fileList: fileListBinding,
     scopeAdd,
     maxTextBytes: (context) => context.maxTextBytes,
     request: (_binding, operation, context) => {

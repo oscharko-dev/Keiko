@@ -751,6 +751,35 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(dialog.queryByTestId("github-diff-raw")).toBeNull();
   });
 
+  it("keeps a mode change of a file with a quoted path visible as the text GitHub sent", async () => {
+    const user = userEvent.setup();
+    // Git quotes and escapes a path with special characters, here "täst.sh".
+    const patch = [
+      'diff --git "a/t\\303\\244st.sh" "b/t\\303\\244st.sh"',
+      "old mode 100644",
+      "new mode 100755",
+      '--- "a/t\\303\\244st.sh"',
+      '+++ "b/t\\303\\244st.sh"',
+      "@@ -1 +1 @@",
+      "-echo old",
+      "+echo new",
+    ].join("\n");
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const surface = within(screen.getByRole("dialog")).getByRole("region", { name: "Diff text" });
+    // The window cannot place this mode change beside its file, so nothing of it is dropped.
+    expect(surface).toHaveTextContent("old mode 100644");
+    expect(surface).toHaveTextContent("new mode 100755");
+    expect(surface).toHaveTextContent("+echo new");
+  });
+
   it("shows a raw diff in one scroll surface that takes the keyboard focus", async () => {
     const user = userEvent.setup();
     renderTranscript(

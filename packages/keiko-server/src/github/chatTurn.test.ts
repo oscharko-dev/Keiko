@@ -1600,6 +1600,55 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     expect(stored()?.data).not.toHaveProperty("items");
   });
 
+  it("holds a model that pages on its own to the list of the first page it read in the turn", async () => {
+    const files = `${PRIMARY_ROUTE}/pulls/7/files`;
+    const state = { pullReads: 0 };
+    // The pull request moves after the first page was returned: its own read reports the first
+    // head before and after page one, and another from then on.
+    const head = (): string => (state.pullReads <= 2 ? LISTED_HEAD : "b".repeat(40));
+    const replies = new Map<string, () => Response>([
+      [
+        `${PRIMARY_ROUTE}/pulls/7`,
+        (): Response => {
+          state.pullReads += 1;
+          return Response.json({ number: 7, head: { sha: head() }, base: { sha: LISTED_BASE } });
+        },
+      ],
+      [
+        files,
+        (): Response =>
+          Response.json(
+            [
+              {
+                filename: "src/fixture.ts",
+                status: "modified",
+                patch: "+fixture",
+                contents_url: `https://api.github.com/repos/fixture-organization/primary/contents/src/fixture.ts?ref=${head()}`,
+              },
+            ],
+            { headers: { link: `<https://api.github.com${files}?page=9>; rel="next"` } },
+          ),
+      ],
+    ]);
+    const page = (number: number): ModelAction => ({
+      name: COMPACT_READ,
+      arguments: { operation: "github.pull-request-files", number: 7, page: number },
+    });
+    const f = await fixture({
+      githubReply: (request) => replies.get(request.pathname)?.(),
+      actions: [page(1), page(2)],
+    });
+    expect((await send(f, "List every changed file of pull request 7")).status).toBe(200);
+    const results = f.deps.store
+      .listMessages(f.chatId)
+      .find(({ role }) => role === "user")
+      ?.toolTranscript?.exchanges.map(({ result }) => result?.data);
+    expect(results?.[0]).toMatchObject({ outcome: "succeeded", revision: LISTED_HEAD });
+    // Page two would come from another list: it is refused, with no rows to mix into the answer.
+    expect(results?.[1]).toMatchObject({ outcome: "refused", reason: "pull-request-changed" });
+    expect(results?.[1]).not.toHaveProperty("items");
+  });
+
   it("refuses every read of a turn whose continuation reference cannot be resolved", async () => {
     const f = await fixture({
       actions: [

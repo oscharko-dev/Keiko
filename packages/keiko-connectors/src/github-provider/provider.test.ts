@@ -44,7 +44,10 @@ function fixture(maxTextBytes = 2048): {
    */
   readonly snapshot: {
     at: { readonly head: string; readonly base: string } | undefined;
-    expected: TestOptions["expectedRevision"];
+    /** What the composing host expects of a page, as its `fileList` binding would answer. */
+    expected: (() => "unverified" | { readonly head: string; readonly base: string }) | undefined;
+    /** The lists the provider told the host it returned a page for. */
+    readonly returned: { readonly head: string; readonly base: string }[];
     reads: number;
   };
 } {
@@ -75,6 +78,7 @@ function fixture(maxTextBytes = 2048): {
   const snapshot: ReturnType<typeof fixture>["snapshot"] = {
     at: undefined,
     expected: undefined,
+    returned: [],
     reads: 0,
   };
   const routed: TestOptions["request"] = (target, operation, invocation) => {
@@ -94,7 +98,12 @@ function fixture(maxTextBytes = 2048): {
     request: routed,
     activity,
     maxTextBytes: () => maxTextBytes,
-    expectedRevision: (invocation, operation) => snapshot.expected?.(invocation, operation),
+    fileList: {
+      expected: () => snapshot.expected?.(),
+      returned: (_invocation, _target, list): void => {
+        snapshot.returned.push(list);
+      },
+    },
   });
   const detail = read.tools().find(({ name }) => name === "github.pull-request");
   if (detail === undefined) throw new TypeError("Missing pull request read");
@@ -473,9 +482,25 @@ describe("GitHub managed read response shapes", () => {
       baseRevision: LISTED.base,
       nextPage: 2,
     });
-    // One read of the pull request before the page; its rows confirm the head.
-    expect(f.snapshot.reads).toBe(1);
+    // The pull request is read before and after the page; the page itself is one request.
+    expect(f.snapshot.reads).toBe(2);
     expect(f.request).toHaveBeenCalledTimes(1);
+    expect(f.snapshot.returned).toEqual([LISTED]);
+  });
+
+  it("refuses a page when the base moves while it is read, although its rows link the head", async () => {
+    const f = listed();
+    // The head stays, so the rows still link it; only the second read of the pull request sees
+    // that the list is now compared with another base.
+    f.request.mockImplementation(() => {
+      f.snapshot.at = { head: LISTED.head, base: HEAD_B };
+      return Promise.resolve(response([changedFile(1, LISTED.head, 10)]));
+    });
+    const result = await tool(f, "github.pull-request-files").execute({ number: 42 }, context);
+    expect(result.data).toMatchObject({ outcome: "refused", reason: "pull-request-changed" });
+    expect(result.data).not.toHaveProperty("items");
+    expect(f.snapshot.reads).toBe(2);
+    expect(f.snapshot.returned).toEqual([]);
   });
 
   it.each([

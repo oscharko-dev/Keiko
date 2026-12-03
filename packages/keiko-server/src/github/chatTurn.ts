@@ -477,6 +477,7 @@ function scopedGitHubSource(
       maxTextBytes: textAllowance(deps, modelId),
       explicitPull: targets.explicit,
       continuation: targets.continuation,
+      listSnapshots: new Map(),
       observeRead: (): void => {
         read = true;
       },

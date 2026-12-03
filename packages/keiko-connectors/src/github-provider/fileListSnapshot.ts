@@ -40,3 +40,31 @@ export function githubSnapshotExpected(
   if (expected === undefined) return true;
   return expected !== "unverified" && sameGitHubSnapshot(expected, actual);
 }
+
+/** The pull request a page of changed files is read from. */
+export interface GitHubFileListTarget {
+  readonly repositoryId: number;
+  readonly number: number;
+}
+
+/**
+ * How a composing host binds the pages of one file list to each other. The caller of a read can
+ * supply neither side: both come from what the host itself stored.
+ */
+export interface GitHubFileListBinding<Context> {
+  /**
+   * The list a page must belong to: the snapshot of the card a person continues, or the snapshot
+   * of the first page read earlier in the same turn. `"unverified"` when a continued card holds
+   * no snapshot. Nothing for a first page.
+   */
+  readonly expected: (
+    context: Context,
+    target: GitHubFileListTarget,
+  ) => GitHubExpectedSnapshot | undefined;
+  /** Called once a page was returned, with the list it belongs to. */
+  readonly returned?: (
+    context: Context,
+    target: GitHubFileListTarget,
+    snapshot: GitHubListSnapshot,
+  ) => void;
+}

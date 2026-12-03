@@ -27,5 +27,7 @@ export {
 export { createGitHubChatProvider, githubChatDeclarations } from "./github-provider/chatCatalog.js";
 export type {
   GitHubExpectedSnapshot,
+  GitHubFileListBinding,
+  GitHubFileListTarget,
   GitHubListSnapshot,
 } from "./github-provider/fileListSnapshot.js";
