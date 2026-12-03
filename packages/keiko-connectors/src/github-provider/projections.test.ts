@@ -134,3 +134,38 @@ describe("GitHub review queue completeness", () => {
     expect(page?.incompleteReason).toBeUndefined();
   });
 });
+
+describe("GitHub review thread repository binding", () => {
+  const thread = { id: "t", isResolved: false, comments: { totalCount: 0, nodes: [] } };
+  const graph = (databaseId: unknown): unknown => ({
+    data: {
+      node: {
+        databaseId,
+        pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [thread] } },
+      },
+    },
+  });
+
+  it("projects threads of the approved repository read from data.node", () => {
+    const page = projectGitHubOperation(
+      "github.review-threads",
+      graph(OPTIONS.repository.id),
+      OPTIONS,
+    );
+    expect(page?.items).toEqual([expect.objectContaining({ id: "t" })]);
+  });
+
+  it.each([OPTIONS.repository.id + 1, undefined, "11"])(
+    "refuses a thread page whose repository database ID is %j",
+    (databaseId) => {
+      expect(
+        projectGitHubOperation("github.review-threads", graph(databaseId), OPTIONS),
+      ).toBeUndefined();
+    },
+  );
+
+  it("does not read the retired repository(owner, name) shape", () => {
+    const retired = { data: { repository: (graph(1) as { data: { node: unknown } }).data.node } };
+    expect(projectGitHubOperation("github.review-threads", retired, OPTIONS)).toBeUndefined();
+  });
+});

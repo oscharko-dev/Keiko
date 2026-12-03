@@ -215,9 +215,11 @@ function readonlyRows(input: unknown): readonly UpstreamObject[] | undefined {
   return rows.every((row) => row !== undefined) ? rows : undefined;
 }
 
-function threadConnection(body: unknown): UpstreamObject | undefined {
-  const repository = record(record(record(body)?.data)?.repository);
-  return record(record(repository?.pullRequest)?.reviewThreads);
+/** Threads count only when the repository they came from is the approved one, by database ID. */
+function threadConnection(body: unknown, repository: GitHubRepository): UpstreamObject | undefined {
+  const node = record(record(record(body)?.data)?.node);
+  if (node?.databaseId !== repository.id) return undefined;
+  return record(record(node.pullRequest)?.reviewThreads);
 }
 
 function threadItems(
@@ -333,7 +335,7 @@ function projectPayload(
   if (tool === "github.compare") return projectCompare(body, context);
   if (tool === "github.review-queue") markIncompleteSearch(body, context);
   if (tool === "github.review-threads")
-    return readonlyRows(threadConnection(body)?.nodes)?.flatMap((thread) =>
+    return readonlyRows(threadConnection(body, context.repository)?.nodes)?.flatMap((thread) =>
       threadItems(thread, context),
     );
   const rows = payloadRows(tool, body);
@@ -343,8 +345,8 @@ function projectPayload(
     : scopedRows(tool, rows, context).map((row) => project(row, context));
 }
 
-function cursorFor(body: unknown): string | undefined {
-  const info = record(threadConnection(body)?.pageInfo);
+function cursorFor(body: unknown, repository: GitHubRepository): string | undefined {
+  const info = record(threadConnection(body, repository)?.pageInfo);
   const cursor = info?.endCursor;
   return info?.hasNextPage === true &&
     typeof cursor === "string" &&
@@ -372,7 +374,8 @@ export function projectGitHubOperation(
   const rows = projectPayload(tool, body, { ...scope, budget });
   if (rows === undefined || budget.credentialExposed) return undefined;
   const items = rows.slice(0, 60);
-  const nextCursor = tool === "github.review-threads" ? cursorFor(body) : undefined;
+  const nextCursor =
+    tool === "github.review-threads" ? cursorFor(body, scope.repository) : undefined;
   const { incompleteReason } = budget;
   return {
     items,

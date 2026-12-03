@@ -193,6 +193,7 @@ function githubResponse(path: string, pullBody: string): Response {
     return Response.json({
       id: identified.id,
       full_name: `${identified.owner}/${identified.name}`,
+      node_id: `R_${String(identified.id)}`,
     });
   if (path.endsWith("/pulls")) return Response.json([]);
   if (/\/pulls\/[79]$/u.test(path))
@@ -538,7 +539,8 @@ const READ_SCENARIOS: readonly ReadScenario[] = [
     response: () =>
       Response.json({
         data: {
-          repository: {
+          node: {
+            databaseId: 101,
             pullRequest: {
               reviewThreads: {
                 pageInfo: { hasNextPage: false, endCursor: null },
@@ -560,8 +562,7 @@ const READ_SCENARIOS: readonly ReadScenario[] = [
       }),
     resultItem: { id: "comment-node", threadId: "thread-node", text: "Synthetic thread" },
     graphVariables: {
-      owner: "fixture-organization",
-      repository: "primary",
+      repository: "R_101",
       number: 7,
       first: 6,
       cursor: "c2Vjb25k",
@@ -1278,55 +1279,100 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     expect(tools.some(({ name }) => name === "jira_comment")).toBe(true);
   });
 
-  it("continues a read from its card with the stored arguments, whatever characters they hold", async () => {
-    const checkName = "Build, scan, SBOM, smoke – Prüfung";
-    const checks = `${PRIMARY_ROUTE}/commits/${REVIEWED_COMMIT}/check-runs`;
+  const CHECKS = `${PRIMARY_ROUTE}/commits/${REVIEWED_COMMIT}/check-runs`;
+
+  /** A Chat whose check-runs read always has one more page, and the reads it has stored so far. */
+  async function pagedChecks(): Promise<{
+    readonly f: Fixture;
+    readonly read: (checkName: string | undefined, page?: number) => void;
+    readonly continueFrom: (index: number, page: number, requestId: string) => Promise<URL>;
+  }> {
     const options: { -readonly [Key in keyof FixtureOptions]: FixtureOptions[Key] } = {
-      actions: [
-        {
-          name: COMPACT_READ,
-          arguments: { operation: "github.check-runs", commit: REVIEWED_COMMIT, checkName },
-        },
-      ],
-      githubReply: ({ pathname }) =>
-        pathname === checks
+      githubReply: (request) =>
+        request.pathname === CHECKS
           ? Response.json(
-              { check_runs: [{ id: 501, name: checkName, conclusion: "failure" }] },
-              { headers: { link: `<https://api.github.com${checks}?page=2>; rel="next"` } },
+              { check_runs: [{ id: 501, name: "fixture-check", conclusion: "failure" }] },
+              { headers: { link: `<https://api.github.com${CHECKS}?page=9>; rel="next"` } },
             )
           : undefined,
     };
     const f = await fixture(options);
-    expect((await send(f, "Read the failing check")).status).toBe(200);
-    const stored = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user")
-      ?.toolTranscript?.exchanges[0];
-    expect(stored?.result?.data).toMatchObject({ outcome: "succeeded", nextPage: 2 });
-    const reference = `[github-continue:${stored?.call.id ?? ""}:page=2]`;
+    const read = (checkName: string | undefined, page?: number): void => {
+      f.calls.length = 0;
+      f.github.mockClear();
+      options.actions = [
+        {
+          name: COMPACT_READ,
+          arguments: {
+            operation: "github.check-runs",
+            commit: REVIEWED_COMMIT,
+            ...(checkName === undefined ? {} : { checkName }),
+            ...(page === undefined ? {} : { page }),
+          },
+        },
+      ];
+    };
+    const continueFrom = async (index: number, page: number, requestId: string): Promise<URL> => {
+      const stored = f.deps.store
+        .listMessages(f.chatId)
+        .filter(({ role }) => role === "user")
+        .map((message) => message.toolTranscript?.exchanges[0]);
+      const invocation = stored[index]?.result?.invocationId;
+      if (invocation === undefined) throw new Error("Missing stored GitHub read");
+      // The model repeats only what the message safely holds: no check name.
+      read(undefined, page);
+      const reply = await send(
+        f,
+        `Read the next GitHub results using github.check-runs. [github-continue:${invocation}:page=${String(page)}]`,
+        requestId,
+      );
+      expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+      const [input] = f.github.mock.calls.at(-1) ?? [];
+      if (input === undefined) throw new Error("Missing continued GitHub request");
+      return githubRequest(input);
+    };
+    return { f, read, continueFrom };
+  }
 
-    f.calls.length = 0;
-    f.github.mockClear();
-    // The follow-up names the stored call; the model repeats only what the message safely holds.
-    options.actions = [
-      {
-        name: COMPACT_READ,
-        arguments: { operation: "github.check-runs", commit: REVIEWED_COMMIT, page: 2 },
-      },
-    ];
-    const next = await send(
-      f,
-      `Read the next GitHub results using github.check-runs. ${reference}`,
-      "github-chat-continuation",
-    );
-    expect(next.status, JSON.stringify(next.body)).toBe(200);
-    const [input] = f.github.mock.calls.at(-1) ?? [];
-    if (input === undefined) throw new Error("Missing continued GitHub request");
-    const url = githubRequest(input);
-    expect(url.pathname).toBe(checks);
-    expect(Object.fromEntries(url.searchParams)).toEqual({
+  it("continues a read from its card with the arguments the provider used, on every further page", async () => {
+    const checkName = "Build, scan, SBOM, smoke – Prüfung";
+    const { f, read, continueFrom } = await pagedChecks();
+    read(checkName);
+    expect((await send(f, "Read the failing check")).status).toBe(200);
+
+    const second = await continueFrom(0, 2, "github-chat-page-2");
+    expect(second.pathname).toBe(CHECKS);
+    expect(Object.fromEntries(second.searchParams)).toEqual({
       per_page: "20",
       page: "2",
       check_name: checkName,
     });
+    // The stored call of page 2 holds no check name; page 3 still continues the filtered read.
+    const third = await continueFrom(1, 3, "github-chat-page-3");
+    expect(Object.fromEntries(third.searchParams)).toEqual({
+      per_page: "20",
+      page: "3",
+      check_name: checkName,
+    });
+  });
+
+  it("continues the card that was clicked when two stored reads share a provider call id", async () => {
+    const { f, read, continueFrom } = await pagedChecks();
+    read("first-check");
+    expect((await send(f, "Read the first check")).status).toBe(200);
+    read("second-check");
+    expect((await send(f, "Read the second check", "github-chat-second-read")).status).toBe(200);
+    const stored = f.deps.store
+      .listMessages(f.chatId)
+      .filter(({ role }) => role === "user")
+      .map((message) => message.toolTranscript?.exchanges[0]);
+    expect(stored[0]?.call.id).toBe(stored[1]?.call.id);
+    expect(stored[0]?.result?.invocationId).not.toBe(stored[1]?.result?.invocationId);
+
+    const first = await continueFrom(0, 2, "github-chat-first-card");
+    expect(first.searchParams.get("check_name")).toBe("first-check");
+    const second = await continueFrom(1, 2, "github-chat-second-card");
+    expect(second.searchParams.get("check_name")).toBe("second-check");
   });
 
   it("ignores a continuation reference that no stored read offered", async () => {

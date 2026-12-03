@@ -136,9 +136,12 @@ function explicitPull(
   return { ...only, exclusive: !namesDistinctTarget(content, only, pod) };
 }
 
-// What a result card puts into its follow-up message: the stored call and the page it continues.
+// What a result card puts into its follow-up message: the server-minted invocation of the stored
+// read and the page it continues. An invocation id names exactly one exchange of the Chat; a
+// provider's tool-call id does not.
 const CONTINUATION =
-  /\[github-continue:([A-Za-z0-9_.:-]{1,128}):(page|cursor)=([A-Za-z0-9_+/=-]{1,512})\]/u;
+  /\[github-continue:([A-Za-z0-9-]{1,64}):(page|cursor)=([A-Za-z0-9_+/=-]{1,512})\]/u;
+const MAX_CONTINUATION_DEPTH = 100;
 
 type Continuation = NonNullable<GitHubCatalogContext["continuation"]>;
 type StoredExchange = NonNullable<ChatMessage["toolTranscript"]>["exchanges"][number];
@@ -174,37 +177,69 @@ function resultRecord(exchange: StoredExchange): Readonly<Record<string, unknown
   return data as Readonly<Record<string, unknown>>;
 }
 
+/**
+ * The arguments the provider used for a stored read. When the read was itself a continuation, the
+ * model's stored call may lack what the server restored, so the arguments are those of the
+ * continuation its message asked for; otherwise they are the stored call's own.
+ */
+function effectiveArguments(
+  history: readonly ChatMessage[],
+  owner: ChatMessage,
+  exchange: StoredExchange,
+  operation: string,
+  depth: number,
+): CatalogJsonObject {
+  const restored =
+    depth < MAX_CONTINUATION_DEPTH ? continuationIn(history, owner, depth + 1) : undefined;
+  return restored?.operation === operation ? restored.arguments : storedArguments(exchange.call);
+}
+
 // Only a completed GitHub read that itself offered this page or cursor can be continued.
 function continuationFrom(
+  history: readonly ChatMessage[],
+  owner: ChatMessage,
   exchange: StoredExchange,
-  kind: string,
-  value: string,
+  target: { readonly kind: string; readonly value: string; readonly depth: number },
 ): Continuation | undefined {
   const data = resultRecord(exchange);
-  const pointer = data === undefined ? undefined : continuationPointer(data, kind, value);
+  const pointer =
+    data === undefined ? undefined : continuationPointer(data, target.kind, target.value);
   if (data === undefined || pointer === undefined) return undefined;
   const { operation, repository } = data;
   if (typeof operation !== "string" || typeof repository !== "string") return undefined;
-  return {
-    operation,
-    arguments: { ...storedArguments(exchange.call), repository, ...pointer },
-  };
+  const prior = effectiveArguments(history, owner, exchange, operation, target.depth);
+  return { operation, arguments: { ...prior, repository, ...pointer } };
+}
+
+/** The read a message continues: the one exchange of an earlier message with that invocation. */
+function continuationIn(
+  history: readonly ChatMessage[],
+  message: ChatMessage,
+  depth: number,
+): Continuation | undefined {
+  const [, invocationId, kind, value] = CONTINUATION.exec(message.content) ?? [];
+  if (invocationId === undefined || kind === undefined || value === undefined) return undefined;
+  const earlier = history.slice(
+    0,
+    Math.max(
+      0,
+      history.findIndex(({ id }) => id === message.id),
+    ),
+  );
+  for (const owner of earlier) {
+    const exchange = owner.toolTranscript?.exchanges.find(
+      ({ result }) => result?.invocationId === invocationId,
+    );
+    if (exchange !== undefined)
+      return continuationFrom(earlier, owner, exchange, { kind, value, depth });
+  }
+  return undefined;
 }
 
 function continuationOf(deps: GitHubTurnDeps, message: ChatMessage): Continuation | undefined {
-  const match = CONTINUATION.exec(message.content);
-  const [, callId, kind, value] = match ?? [];
-  if (callId === undefined || kind === undefined || value === undefined) return undefined;
-  const exchanges = deps.store
-    .listMessages(message.chatId)
-    .flatMap((entry) => (entry.id === message.id ? [] : (entry.toolTranscript?.exchanges ?? [])));
-  // The most recent matching call wins: a provider may reuse a call id in a later turn.
-  let latest: Continuation | undefined;
-  for (const exchange of exchanges) {
-    if (exchange.call.id !== callId) continue;
-    latest = continuationFrom(exchange, kind, value) ?? latest;
-  }
-  return latest;
+  const stored = deps.store.listMessages(message.chatId);
+  const history = stored.some(({ id }) => id === message.id) ? stored : [...stored, message];
+  return continuationIn(history, message, 0);
 }
 
 function currentPod(deps: GitHubTurnDeps, chatId: string): ResolvedGitHubPod | undefined {

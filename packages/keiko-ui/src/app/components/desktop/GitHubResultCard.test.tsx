@@ -473,7 +473,7 @@ describe("GitHub tool receipts in Chat history", () => {
       );
       await user.click(screen.getByRole("button", { name: "Show more GitHub results" }));
       const sent = sendMessage.mock.calls[0]?.[0] as { readonly text: string } | undefined;
-      expect(sent?.text).toContain("[github-continue:github-read:page=2]");
+      expect(sent?.text).toContain("[github-continue:synthetic-result:page=2]");
       for (const authored of Object.values(filters)) expect(sent?.text).not.toContain(authored);
       expect(sent?.text).not.toMatch(/path|checkName/u);
     },
@@ -489,7 +489,11 @@ describe("GitHub tool receipts in Chat history", () => {
       renderTranscript(
         {
           ...exchange,
-          call: { ...exchange.call, id: "not a reference", arguments: { operation, ...filters } },
+          call: { ...exchange.call, arguments: { operation, ...filters } },
+          result:
+            exchange.result === undefined
+              ? undefined
+              : { ...exchange.result, invocationId: "not a reference" },
         },
         POD_ID,
       );
@@ -519,19 +523,19 @@ describe("GitHub tool receipts in Chat history", () => {
       "github.pull-request-files",
       { nextPage: 3 },
       { number: 33, path: "src/fixture.ts", page: 2 },
-      'Read the next GitHub results using github.pull-request-files with these arguments: {"repository":"synthetic/review","number":33,"page":3}. [github-continue:github-read:page=3]',
+      'Read the next GitHub results using github.pull-request-files with these arguments: {"repository":"synthetic/review","number":33,"page":3}. [github-continue:synthetic-result:page=3]',
     ],
     [
       "github.check-runs",
       { nextPage: 2 },
       { checkName: "ci/build", commit: "a".repeat(40) },
-      'Read the next GitHub results using github.check-runs with these arguments: {"repository":"synthetic/review","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","page":2}. [github-continue:github-read:page=2]',
+      'Read the next GitHub results using github.check-runs with these arguments: {"repository":"synthetic/review","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","page":2}. [github-continue:synthetic-result:page=2]',
     ],
     [
       "github.review-threads",
       { nextCursor: "fixture-next-cursor" },
       { number: 33, cursor: "previous" },
-      'Read the next GitHub results using github.review-threads with these arguments: {"repository":"synthetic/review","number":33,"cursor":"fixture-next-cursor"}. [github-continue:github-read:cursor=fixture-next-cursor]',
+      'Read the next GitHub results using github.review-threads with these arguments: {"repository":"synthetic/review","number":33,"cursor":"fixture-next-cursor"}. [github-continue:synthetic-result:cursor=fixture-next-cursor]',
     ],
   ] as const)(
     "sends the exact next request for %s only after a click",

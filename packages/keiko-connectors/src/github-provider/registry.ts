@@ -45,17 +45,20 @@ type ReadDefinition = readonly [
 ];
 
 export const GITHUB_REVIEW_THREADS_QUERY = `query KeikoPullRequestReviewThreads(
-  $owner: String!, $repository: String!, $number: Int!, $first: Int!, $cursor: String
+  $repository: ID!, $number: Int!, $first: Int!, $cursor: String
 ) {
-  repository(owner: $owner, name: $repository) {
-    pullRequest(number: $number) {
-      reviewThreads(first: $first, after: $cursor) {
-        pageInfo { endCursor hasNextPage }
-        nodes {
-          id isResolved isOutdated path line
-          comments(first: 8) {
-            totalCount
-            nodes { id body authorAssociation url }
+  node(id: $repository) {
+    ... on Repository {
+      databaseId
+      pullRequest(number: $number) {
+        reviewThreads(first: $first, after: $cursor) {
+          pageInfo { endCursor hasNextPage }
+          nodes {
+            id isResolved isOutdated path line
+            comments(first: 8) {
+              totalCount
+              nodes { id body authorAssociation url }
+            }
           }
         }
       }

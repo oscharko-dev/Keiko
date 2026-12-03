@@ -151,16 +151,23 @@ describe("GitHub registry against upstream API descriptions", () => {
       `${operation.nativePath} ${sha256Hex(GITHUB_REVIEW_THREADS_QUERY)}`,
     );
     expect(
-      githubOperationRequest(operation, repository, { number: 7, cursor: "fixture-cursor" }),
+      githubOperationRequest(
+        operation,
+        repository,
+        { number: 7, cursor: "fixture-cursor" },
+        "R_sample",
+      ),
     ).toEqual({
       kind: "review-threads",
       variables: {
-        owner: "fixture",
-        repository: "sample",
+        repository: "R_sample",
         number: 7,
         first: 6,
         cursor: "fixture-cursor",
       },
     });
+    expect(
+      githubOperationRequest(operation, repository, { number: 7, cursor: "fixture-cursor" }),
+    ).toBeUndefined();
   });
 });

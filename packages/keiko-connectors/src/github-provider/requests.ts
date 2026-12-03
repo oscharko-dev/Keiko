@@ -123,7 +123,7 @@ function restQuery(
   return query;
 }
 
-/** Routes GitHub cannot address by repository ID: a search qualifier and a GraphQL slug. */
+/** Routes GitHub cannot address by repository ID: a search qualifier and a GraphQL lookup. */
 const SLUG_ADDRESSED = new Set<GitHubReadTool>(["github.review-queue", "github.review-threads"]);
 
 export function githubReadNeedsIdentityCheck(tool: GitHubReadTool): boolean {
@@ -141,11 +141,32 @@ export function githubRepositoryIdentityRequest(
   };
 }
 
-/** Call only with catalog-validated arguments and a repository from the live scope. */
+/**
+ * An ID-addressed read of one pull request. A search result item is bound to the approved
+ * repository only when this read returns the item's own node ID.
+ */
+export function githubPullVerificationRequest(
+  repository: GitHubRepository,
+  number: number,
+): GitHubOperationRequest {
+  return {
+    kind: "rest",
+    path: `/repositories/${String(repository.id)}/pulls/${String(number)}`,
+    query: new URLSearchParams(),
+    accept: "json",
+  };
+}
+
+/**
+ * Call only with catalog-validated arguments and a repository from the live scope.
+ * `repositoryNodeId` is the node ID the live identity check returned; review threads are looked up
+ * by it and are not requested without it.
+ */
 export function githubOperationRequest(
   operation: GitHubReadOperation,
   repository: GitHubRepository | undefined,
   args: CatalogJsonObject,
+  repositoryNodeId?: string,
 ): GitHubOperationRequest | undefined {
   if (operation.tool === "github.repositories") {
     return {
@@ -162,12 +183,11 @@ export function githubOperationRequest(
   }
   if (repository === undefined) return undefined;
   if (operation.tool === "github.review-threads") {
-    if (typeof args.number !== "number") return undefined;
+    if (typeof args.number !== "number" || repositoryNodeId === undefined) return undefined;
     return {
       kind: "review-threads",
       variables: {
-        owner: repository.owner,
-        repository: repository.name,
+        repository: repositoryNodeId,
         number: args.number,
         first: 6,
         cursor: text(args.cursor) ?? null,

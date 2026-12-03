@@ -29,8 +29,12 @@ updating the offline manifest pin.
 
 ## GraphQL review threads
 
-The fixed `github.review-threads` document passed GraphQL.js 16.12.0 validation against
-GitHub's published SDL for every supported deployment. The hermetic managed-provider test pins the
+The fixed `github.review-threads` document looks the repository up by the REST `node_id` the live
+identity check returned (`node(id: $repository) { ... on Repository { databaseId pullRequest … } }`)
+and the projection refuses a page whose `databaseId` is not the approved repository ID. It passed
+GraphQL.js 16.12.0 validation against GitHub's published SDL for every supported deployment; the
+new document was re-validated against all six snapshots below on 2026-12-03 with empty error
+arrays and matching digests. The hermetic managed-provider test pins the
 SHA-256 of that exact production document. GitHub publishes the SDL through its public schema
 documentation. [GitHub GraphQL public schema](https://docs.github.com/en/graphql/overview/public-schema)
 

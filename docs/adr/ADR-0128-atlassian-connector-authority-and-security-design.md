@@ -246,10 +246,12 @@ identity probe and scoped API reads receive the token, subject to current connec
 
 **A GitHub read is bound to the approved repository ID.** A Pod stores the ID GitHub reported at
 admission. REST reads address the repository by that ID (`/repositories/{id}/…`), so a slug that
-later names another repository cannot redirect a bound Chat or Coding run. The two reads GitHub
-cannot address by ID, the review queue's search qualifier and the review threads' GraphQL slug,
-run only after `GET /repositories/{id}` returned the approved ID and the stored slug; a mismatch
-is refused as `repository-unavailable` with no content. The exact credential floor is applied
+later names another repository cannot redirect a bound Chat or Coding run. Two reads have no ID
+route and are bound in their own way, after `GET /repositories/{id}` returned the approved ID and
+the stored slug. Review threads are looked up in GraphQL by the node ID that check returned, and
+the answer must carry the approved `databaseId`. The review queue is a search by name, so every
+item it returns is confirmed by an ID-addressed read of that pull request whose node ID must
+equal the item's. A mismatch refuses the whole read with no content. The exact credential floor is applied
 twice: by the transport on the wire response, and again on every text a projection decodes from
 it, through a check the transport supplies, so the token never leaves the transport.
 

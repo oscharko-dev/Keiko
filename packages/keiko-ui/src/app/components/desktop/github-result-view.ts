@@ -143,9 +143,11 @@ function continuationReference(
   exchange: ChatToolExchange,
   pointer: Readonly<Record<string, string | number>>,
 ): string | undefined {
-  const { id } = exchange.call;
+  // The server-minted invocation names exactly one stored read; a provider's call id may repeat.
+  const id = exchange.result?.invocationId;
   const [target] = Object.entries(pointer);
-  if (target === undefined || !/^[A-Za-z0-9_.:-]{1,128}$/u.test(id)) return undefined;
+  if (target === undefined || id === undefined || !/^[A-Za-z0-9-]{1,64}$/u.test(id))
+    return undefined;
   return `[github-continue:${id}:${target[0]}=${String(target[1])}]`;
 }
 

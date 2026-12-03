@@ -96,7 +96,7 @@ it("keeps the GraphQL document fixed and follows no advertised pagination URL", 
       ),
     ),
   );
-  const variables = { owner: "fixture", repository: "allowed", number: 9, first: 6, cursor: null };
+  const variables = { repository: "R_fixture", number: 9, first: 6, cursor: null };
   const result = await requestGatewayGitHubRead(
     { gatewayLog: () => ({ write: vi.fn() }), resolveToken: () => TOKEN, fetchImpl },
     target,
@@ -113,6 +113,6 @@ it("keeps the GraphQL document fixed and follows no advertised pagination URL", 
 it("keeps the review-thread query validated against the six official GitHub schemas", () => {
   // Source snapshots and revalidation steps are in docs/local-knowledge/github-api-coverage/README.md.
   expect(sha256Hex(GITHUB_REVIEW_THREADS_QUERY)).toBe(
-    "ca69a5f9399297f9b2ce2b392a0d2b461823adf5ff5bca505384a95bd5790591",
+    "8175f56f101dc1232ce14132394b76fbc7a10b9f15fa7e77e6bfd6272fc4d1f3",
   );
 });

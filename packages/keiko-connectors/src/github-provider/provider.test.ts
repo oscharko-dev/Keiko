@@ -188,15 +188,17 @@ function tool(
 }
 
 const SHA = "a".repeat(40);
-const LIVE_IDENTITY = { id: 33, full_name: "fixture/allowed" };
+const LIVE_IDENTITY = { id: 33, full_name: "fixture/allowed", node_id: "R_fixture" };
 const PULL = { number: 42, title: "Synthetic title", body: "Synthetic body", state: "open" };
+const QUEUE_ITEM = { ...PULL, node_id: "PR_fixture" };
 const FILE = { filename: "src/fixture.ts", patch: "+fixture" };
 const COMMENT = { id: 17, body: "Synthetic comment", author_association: "MEMBER" };
 const OWN_PENDING = { state: "PENDING", user: { id: 7 }, body: "Own pending review" };
 const OTHER_PENDING = { state: "PENDING", user: { id: 8 }, body: "Another pending review" };
 const GRAPH = {
   data: {
-    repository: {
+    node: {
+      databaseId: 33,
       pullRequest: {
         reviewThreads: {
           pageInfo: { hasNextPage: true, endCursor: "fixture-cursor" },
@@ -216,7 +218,12 @@ const OPERATION_CASES = [
     [PULL],
     [{ number: 42, text: "Synthetic body", untrusted: true }],
   ],
-  ["github.review-queue", {}, { items: [PULL] }, [{ number: 42, state: "open", untrusted: true }]],
+  [
+    "github.review-queue",
+    {},
+    { items: [QUEUE_ITEM] },
+    [{ number: 42, state: "open", untrusted: true }],
+  ],
   [
     "github.pull-request",
     { number: 42 },
@@ -310,10 +317,11 @@ describe("GitHub managed read response shapes", () => {
       const checked = name === "github.review-queue" || name === "github.review-threads";
       if (checked) f.request.mockResolvedValueOnce(response(LIVE_IDENTITY));
       f.request.mockResolvedValueOnce(response(upstream));
+      if (name === "github.review-queue") f.request.mockResolvedValueOnce(response(QUEUE_ITEM));
       const result = await tool(f, name).execute(args, context);
       expect(result.data).toMatchObject({ outcome: "succeeded", operation: name, items });
       expect(result.data.items).toHaveLength(items.length);
-      expect(f.request).toHaveBeenCalledTimes(checked ? 2 : 1);
+      expect(f.request).toHaveBeenCalledTimes(name === "github.review-queue" ? 3 : checked ? 2 : 1);
     },
   );
 
@@ -611,9 +619,130 @@ describe("GitHub managed read repository identity", () => {
     const f = fixture();
     f.request
       .mockResolvedValueOnce(response({ ...LIVE_IDENTITY, full_name: "Fixture/Allowed" }))
-      .mockResolvedValueOnce(response({ items: [PULL] }));
+      .mockResolvedValueOnce(response({ items: [QUEUE_ITEM] }))
+      .mockResolvedValueOnce(response(QUEUE_ITEM));
     const result = await tool(f, "github.review-queue").execute({}, context);
     expect(result.data).toMatchObject({ outcome: "succeeded", items: [{ number: 42 }] });
+    expect(f.request).toHaveBeenCalledTimes(3);
+  });
+});
+
+function repositoryUnavailable(name: GitHubReadTool): unknown {
+  return {
+    isError: true,
+    data: {
+      outcome: "refused",
+      operation: name,
+      reason: "repository-unavailable",
+      rule: GITHUB_READ_REFUSAL_RULES["repository-unavailable"],
+    },
+  };
+}
+
+describe("GitHub managed review threads bind content to the repository node", () => {
+  it("looks the repository up by the node ID the identity check returned", async () => {
+    const f = fixture();
+    f.request.mockResolvedValueOnce(response(LIVE_IDENTITY)).mockResolvedValueOnce(response(GRAPH));
+    const result = await tool(f, "github.review-threads").execute({ number: 42 }, context);
+    expect(result.data).toMatchObject({ outcome: "succeeded" });
+    expect(f.request).toHaveBeenLastCalledWith(
+      expect.anything(),
+      {
+        kind: "review-threads",
+        variables: { repository: "R_fixture", number: 42, first: 6, cursor: null },
+      },
+      context,
+    );
+  });
+
+  it("refuses without a graph request when the identity response has no node ID", async () => {
+    const f = fixture();
+    f.request.mockResolvedValueOnce(response({ id: 33, full_name: "fixture/allowed" }));
+    const result = await tool(f, "github.review-threads").execute({ number: 42 }, context);
+    expect(result).toEqual(repositoryUnavailable("github.review-threads"));
+    expect(f.request).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([34, undefined])(
+    "returns no content when the graph answers for repository %s",
+    async (databaseId) => {
+      const f = fixture();
+      const foreign = { data: { node: { ...GRAPH.data.node, databaseId } } };
+      f.request
+        .mockResolvedValueOnce(response(LIVE_IDENTITY))
+        .mockResolvedValueOnce(response(foreign));
+      const result = await tool(f, "github.review-threads").execute({ number: 42 }, context);
+      expect(result).toMatchObject({
+        isError: true,
+        data: { reason: "github-response-unavailable" },
+      });
+      expect(JSON.stringify(result)).not.toContain(COMMENT.body);
+    },
+  );
+});
+
+describe("GitHub managed review queue binds every item to the repository", () => {
+  const second = { ...QUEUE_ITEM, number: 43, node_id: "PR_second" };
+
+  it("verifies each item by an ID-addressed pull read", async () => {
+    const f = fixture();
+    f.request
+      .mockResolvedValueOnce(response(LIVE_IDENTITY))
+      .mockResolvedValueOnce(response({ items: [QUEUE_ITEM, second] }))
+      .mockResolvedValueOnce(response(QUEUE_ITEM))
+      .mockResolvedValueOnce(response(second));
+    const result = await tool(f, "github.review-queue").execute({}, context);
+    expect(result.data.items).toHaveLength(2);
+    const paths = f.request.mock.calls.map(([, request]) => (request as { path: string }).path);
+    expect(paths).toEqual([
+      "/repositories/33",
+      "/search/issues",
+      "/repositories/33/pulls/42",
+      "/repositories/33/pulls/43",
+    ]);
+  });
+
+  it("refuses the whole read when one item belongs to another repository", async () => {
+    const f = fixture();
+    f.request
+      .mockResolvedValueOnce(response(LIVE_IDENTITY))
+      .mockResolvedValueOnce(response({ items: [QUEUE_ITEM, second] }))
+      .mockResolvedValueOnce(response(QUEUE_ITEM))
+      .mockResolvedValueOnce(response({ ...second, node_id: "PR_elsewhere" }));
+    const result = await tool(f, "github.review-queue").execute({}, context);
+    expect(result).toEqual(repositoryUnavailable("github.review-queue"));
+  });
+
+  it.each([
+    ["has no node ID", { number: 42 }],
+    ["has no number", { node_id: "PR_fixture" }],
+  ])("refuses the whole read when an item %s", async (_label, item) => {
+    const f = fixture();
+    f.request
+      .mockResolvedValueOnce(response(LIVE_IDENTITY))
+      .mockResolvedValueOnce(response({ items: [item] }));
+    const result = await tool(f, "github.review-queue").execute({}, context);
+    expect(result).toEqual(repositoryUnavailable("github.review-queue"));
+  });
+
+  it("refuses when an item's verification read is not a response", async () => {
+    const f = fixture();
+    f.request
+      .mockResolvedValueOnce(response(LIVE_IDENTITY))
+      .mockResolvedValueOnce(response({ items: [QUEUE_ITEM] }))
+      .mockResolvedValueOnce({ kind: "transport-failure", reason: "unreachable" });
+    const result = await tool(f, "github.review-queue").execute({}, context);
+    expect(result).toMatchObject({ isError: true });
+    expect(result.data).not.toHaveProperty("items");
+  });
+
+  it("makes no item request for an empty queue", async () => {
+    const f = fixture();
+    f.request
+      .mockResolvedValueOnce(response(LIVE_IDENTITY))
+      .mockResolvedValueOnce(response({ items: [] }));
+    const result = await tool(f, "github.review-queue").execute({}, context);
+    expect(result.data).toMatchObject({ outcome: "succeeded", items: [] });
     expect(f.request).toHaveBeenCalledTimes(2);
   });
 });

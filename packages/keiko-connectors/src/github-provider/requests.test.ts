@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { githubReadOperations, type GitHubReadOperation, type GitHubReadTool } from "./registry.js";
-import { githubOperationRequest } from "./requests.js";
+import { githubOperationRequest, githubPullVerificationRequest } from "./requests.js";
 
 const repository = { id: 11, owner: "Fixture", name: "Alpha" };
 
@@ -37,4 +37,29 @@ describe("GitHub REST route parameters", () => {
       ).toBeUndefined();
     },
   );
+});
+
+describe("GitHub slug-addressed reads", () => {
+  it("addresses the item verification read by repository ID and pull number", () => {
+    const request = githubPullVerificationRequest(repository, 42);
+    expect(request).toEqual({
+      kind: "rest",
+      path: "/repositories/11/pulls/42",
+      query: new URLSearchParams(),
+      accept: "json",
+    });
+  });
+
+  it("builds review-thread variables from the node ID and never from the slug", () => {
+    const request = githubOperationRequest(
+      operation("github.review-threads"),
+      repository,
+      { number: 3 },
+      "R_node",
+    );
+    expect(request).toEqual({
+      kind: "review-threads",
+      variables: { repository: "R_node", number: 3, first: 6, cursor: null },
+    });
+  });
 });

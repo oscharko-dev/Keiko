@@ -36,5 +36,5 @@ it("preserves the complete GitHub read catalog and the declarations offered in C
       guidance: GITHUB_CHAT_GUIDANCE,
     }),
   );
-  expect(fingerprint).toBe("d57ed7f75114db2d2a3f26d5a73eb1d4dcfbb2eedd0d747911d0564e16c9c655");
+  expect(fingerprint).toBe("19a15e1de4f25779c2a93d8687d5682a0bd004b8b5e91adc6e2849aed548197a");
 });

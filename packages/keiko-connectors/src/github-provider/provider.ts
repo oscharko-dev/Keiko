@@ -29,6 +29,7 @@ import {
 } from "./registry.js";
 import {
   githubOperationRequest,
+  githubPullVerificationRequest,
   githubReadNeedsIdentityCheck,
   githubRepositoryIdentityRequest,
   type GitHubOperationRequest,
@@ -251,39 +252,116 @@ function outsideScope<Context extends ManagedMcpInvocationContext>(
   return refusal("repository-outside-scope", scopeAdd === undefined ? {} : { scopeAdd });
 }
 
-function liveIdentityMatches(body: unknown, repository: GitHubRepository): boolean {
-  if (typeof body !== "object" || body === null) return false;
-  const { id, full_name: fullName } = body as { id?: unknown; full_name?: unknown };
-  return (
-    id === repository.id &&
-    typeof fullName === "string" &&
-    fullName.toLowerCase() === `${repository.owner}/${repository.name}`.toLowerCase()
-  );
+/** The node ID of a live repository whose ID and name match the approved ones, if it has one. */
+function liveIdentity(
+  body: unknown,
+  repository: GitHubRepository,
+): { readonly nodeId: string | undefined } | undefined {
+  if (typeof body !== "object" || body === null) return undefined;
+  const {
+    id,
+    full_name: fullName,
+    node_id: nodeId,
+  } = body as { id?: unknown; full_name?: unknown; node_id?: unknown };
+  if (
+    id !== repository.id ||
+    typeof fullName !== "string" ||
+    fullName.toLowerCase() !== `${repository.owner}/${repository.name}`.toLowerCase()
+  )
+    return undefined;
+  return { nodeId: typeof nodeId === "string" && nodeId !== "" ? nodeId : undefined };
 }
 
-/** A route that cannot be addressed by ID is read only after the live ID matches the approved one. */
-async function identityRefusal<Context extends ManagedMcpInvocationContext>(
-  read: {
-    readonly options: GitHubReadProviderOptions<Context>;
-    readonly binding: GitHubReadBinding;
-    readonly repository: GitHubRepository;
-    readonly context: Context;
-    readonly requestEffect: GitHubRequestEffect;
-  },
+interface GitHubSlugRead<Context extends ManagedMcpInvocationContext> {
+  readonly options: GitHubReadProviderOptions<Context>;
+  readonly binding: GitHubReadBinding;
+  readonly repository: GitHubRepository;
+  readonly context: Context;
+  readonly requestEffect: GitHubRequestEffect;
+}
+
+type GitHubIdentityOutcome =
+  { readonly refused: ManagedMcpToolResult } | { readonly nodeId: string | undefined };
+
+/**
+ * A route that cannot be addressed by ID is read only after the live ID matches the approved one.
+ * Review threads are then looked up by the node ID this check returns, so a missing one refuses.
+ */
+async function verifiedIdentity<Context extends ManagedMcpInvocationContext>(
+  read: GitHubSlugRead<Context>,
   tool: GitHubReadTool,
-): Promise<ManagedMcpToolResult | undefined> {
-  if (!githubReadNeedsIdentityCheck(tool)) return undefined;
+): Promise<GitHubIdentityOutcome> {
+  if (!githubReadNeedsIdentityCheck(tool)) return { nodeId: undefined };
   const { options, binding, repository, context, requestEffect } = read;
   context.signal.throwIfAborted();
-  if (!context.beforeEffect()) return refusal("authorization-changed");
+  if (!context.beforeEffect()) return { refused: refusal("authorization-changed") };
   const check = githubRepositoryIdentityRequest(repository);
   const response = await requestEffect(() => options.request(binding, check, context));
-  if (response.kind === "stale-connection") return refusal("connection-changed");
+  if (response.kind === "stale-connection") return { refused: refusal("connection-changed") };
   const failure = observedRemoteFailure(tool, response);
+  if (failure !== undefined) return { refused: failure };
+  const live = response.kind === "response" ? liveIdentity(response.body, repository) : undefined;
+  if (live === undefined || (tool === "github.review-threads" && live.nodeId === undefined))
+    return { refused: refusal("repository-unavailable") };
+  return { nodeId: live.nodeId };
+}
+
+function queueItems(body: unknown): readonly unknown[] | undefined {
+  if (typeof body !== "object" || body === null) return undefined;
+  const { items } = body as { items?: unknown };
+  return Array.isArray(items) ? (items as readonly unknown[]) : undefined;
+}
+
+/** The pull number and node ID a search item claims, or undefined when it names neither. */
+function queueItemClaim(item: unknown): { number: number; nodeId: string } | undefined {
+  if (typeof item !== "object" || item === null) return undefined;
+  const { number, node_id: nodeId } = item as { number?: unknown; node_id?: unknown };
+  return typeof number === "number" && Number.isSafeInteger(number) && typeof nodeId === "string"
+    ? { number, nodeId }
+    : undefined;
+}
+
+function bodyNodeId(response: GitHubReadResponse): unknown {
+  const { body } = response;
+  return typeof body === "object" && body !== null
+    ? (body as { node_id?: unknown }).node_id
+    : undefined;
+}
+
+/** One search item is the approved repository's pull request when an ID-addressed read agrees. */
+async function queueItemRefusal<Context extends ManagedMcpInvocationContext>(
+  read: GitHubSlugRead<Context>,
+  item: unknown,
+): Promise<ManagedMcpToolResult | undefined> {
+  const { options, binding, repository, context, requestEffect } = read;
+  const claim = queueItemClaim(item);
+  if (claim === undefined) return refusal("repository-unavailable");
+  context.signal.throwIfAborted();
+  if (!context.beforeEffect()) return refusal("authorization-changed");
+  const check = githubPullVerificationRequest(repository, claim.number);
+  const response = await requestEffect(() => options.request(binding, check, context));
+  if (response.kind === "stale-connection") return refusal("connection-changed");
+  const failure = observedRemoteFailure("github.review-queue", response);
   if (failure !== undefined) return failure;
-  return response.kind === "response" && liveIdentityMatches(response.body, repository)
+  return response.kind === "response" && bodyNodeId(response) === claim.nodeId
     ? undefined
     : refusal("repository-unavailable");
+}
+
+/**
+ * A search matches a repository by name. Every item it returned must be confirmed as the approved
+ * repository's own pull request, or the whole read is refused with no content.
+ */
+async function queueRefusal<Context extends ManagedMcpInvocationContext>(
+  read: GitHubSlugRead<Context>,
+  response: GitHubHttpReadResult,
+): Promise<ManagedMcpToolResult | undefined> {
+  if (response.kind !== "response" || githubResponseFailure(response) !== undefined)
+    return undefined;
+  const items = queueItems(response.body);
+  if (items === undefined) return undefined;
+  const checked = await Promise.all(items.map((item) => queueItemRefusal(read, item)));
+  return checked.find((refused) => refused !== undefined);
 }
 
 function selectedArguments<Context extends ManagedMcpInvocationContext>(
@@ -313,16 +391,17 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   if (binding === undefined) return refusal("connector-scope-missing");
   const repository = resolveGitHubRepository(binding.scope, args.repository);
   if (repository === undefined) return outsideScope(options, args.repository, context);
-  const request = githubOperationRequest(operation, repository, args);
+  const read = { options, binding, repository, context, requestEffect };
+  const identity = await verifiedIdentity(read, operation.tool);
+  if ("refused" in identity) return identity.refused;
+  const request = githubOperationRequest(operation, repository, args, identity.nodeId);
   if (request === undefined) return refusal("invalid-arguments");
-  const unverified = await identityRefusal(
-    { options, binding, repository, context, requestEffect },
-    operation.tool,
-  );
-  if (unverified !== undefined) return unverified;
   context.signal.throwIfAborted();
   if (!context.beforeEffect()) return refusal("authorization-changed");
   const response = await requestEffect(() => options.request(binding, request, context));
+  const unverified =
+    operation.tool === "github.review-queue" ? await queueRefusal(read, response) : undefined;
+  if (unverified !== undefined) return unverified;
   return operationResult(operation, response, {
     repository,
     accountId: binding.accountId,
