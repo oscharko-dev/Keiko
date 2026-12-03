@@ -386,7 +386,7 @@ describe("GitHub tool receipts in Chat history", () => {
     );
     const card = within(screen.getByRole("region", { name: "Changed files" }));
     expect(card.getByText("Only this page is shown. More results are available.")).toBeVisible();
-    const notice = "This diff is shortened. Ask for this file to see more of it.";
+    const notice = "This diff is shortened. Type the file name in the Chat to see more of it.";
     const [trimmed, complete] = card.getAllByRole("listitem");
     if (trimmed === undefined || complete === undefined) throw new Error("Missing file result");
     expect(within(trimmed).getByText(notice)).toBeVisible();
@@ -496,9 +496,63 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(screen.getByText("src/second.ts")).toBeVisible();
     expect(
       screen.getAllByText(
-        "The diff of this file does not fit on this page. Ask for this file to see it.",
+        "The diff of this file does not fit on this page. Type the file name in the Chat to see it.",
       ),
     ).toHaveLength(1);
+  });
+
+  it("opens a diff in a centred window, shows it line by line and returns to the Chat on close", async () => {
+    const user = userEvent.setup();
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-files",
+        repository: "synthetic/review",
+        items: [
+          {
+            path: "src/fixture.ts",
+            status: "modified",
+            patch: "@@ -1,2 +1,2 @@\n context line\n-removed line\n+added line",
+            patchState: "trimmed",
+          },
+        ],
+      }),
+      POD_ID,
+    );
+    // The card itself holds no diff text; the window does.
+    expect(screen.queryByText("added line")).toBeNull();
+    const open = screen.getByRole("button", { name: "Show diff" });
+    await user.click(open);
+    const dialog = within(screen.getByRole("dialog", { name: "src/fixture.ts" }));
+    expect(dialog.getByText("synthetic/review")).toBeVisible();
+    // The shared diff view highlights syntax, so one line is several elements.
+    const window = screen.getByRole("dialog");
+    expect(window).toHaveTextContent("added line");
+    expect(window).toHaveTextContent("removed line");
+    expect(dialog.getByText("+1")).toBeVisible();
+    expect(
+      dialog.getByText("This diff is shortened. Type the file name in the Chat to see more of it."),
+    ).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(open).toHaveFocus();
+    await user.click(open);
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows a patch the diff parser cannot read as the text GitHub sent", async () => {
+    const user = userEvent.setup();
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch: "not a unified diff" }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Combined diff" }));
+    expect(dialog.getByText("not a unified diff")).toBeVisible();
   });
 
   it("tells the person that the pull request changed instead of continuing an old file list", () => {
@@ -512,7 +566,7 @@ describe("GitHub tool receipts in Chat history", () => {
     );
     expect(
       screen.getByText(
-        /^The pull request changed after this list was read\. Ask for the changed files again/u,
+        /^The pull request changed after this list was read\. Ask in the Chat for the changed files again/u,
       ),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();

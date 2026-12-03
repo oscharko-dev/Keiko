@@ -2690,11 +2690,17 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.outsideScope": "Dieses Repository liegt außerhalb des Bereichs des GitHub-Pods.",
   "githubResults.scopeMissing": "Verbinde einen aktiven GitHub-Pod und versuche es erneut.",
   "githubResults.patchTrimmed":
-    "Dieser Diff ist gekürzt. Frag nach dieser Datei, um mehr davon zu sehen.",
+    "Dieser Diff ist gekürzt. Schreibe den Dateinamen in den Chat, um mehr davon zu sehen.",
   "githubResults.patchLeftOut":
-    "Der Diff dieser Datei passt nicht auf diese Seite. Frag nach dieser Datei, um ihn zu sehen.",
+    "Der Diff dieser Datei passt nicht auf diese Seite. Schreibe den Dateinamen in den Chat, um ihn zu sehen.",
   "githubResults.listChanged":
-    "Der Pull Request hat sich geändert, seit diese Liste gelesen wurde. Frag erneut nach den geänderten Dateien, um die aktuelle Liste zu sehen.",
+    "Der Pull Request hat sich geändert, seit diese Liste gelesen wurde. Frage im Chat erneut nach den geänderten Dateien, um die aktuelle Liste zu sehen.",
+  "githubResults.textLeftOut": "Der Text dieses Eintrags passt nicht auf diese Seite.",
+  "githubResults.diffDialogTitle": "Kombinierter Diff",
+  "githubResults.diffDialogClose": "Diff-Fenster schließen",
+  "githubResults.diffDialogDone": "Schließen",
+  "githubResults.diffCopy": "Diff kopieren",
+  "githubResults.diffCopied": "Diff kopiert.",
   "githubResults.diffRefused":
     "GitHub hat den kombinierten Diff abgelehnt. Frage nach der Dateiliste und dem Patch einer einzelnen Datei.",
   "githubResults.tokenExpired":

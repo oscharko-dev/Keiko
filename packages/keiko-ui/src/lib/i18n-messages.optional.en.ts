@@ -2542,11 +2542,18 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.fileOmitted": "GitHub did not supply readable text for this file.",
   "githubResults.outsideScope": "This repository is outside the GitHub Pod's scope.",
   "githubResults.scopeMissing": "Connect a current GitHub Pod and try again.",
-  "githubResults.patchTrimmed": "This diff is shortened. Ask for this file to see more of it.",
+  "githubResults.patchTrimmed":
+    "This diff is shortened. Type the file name in the Chat to see more of it.",
   "githubResults.patchLeftOut":
-    "The diff of this file does not fit on this page. Ask for this file to see it.",
+    "The diff of this file does not fit on this page. Type the file name in the Chat to see it.",
   "githubResults.listChanged":
-    "The pull request changed after this list was read. Ask for the changed files again to see the current list.",
+    "The pull request changed after this list was read. Ask in the Chat for the changed files again to see the current list.",
+  "githubResults.textLeftOut": "The text of this entry does not fit on this page.",
+  "githubResults.diffDialogTitle": "Combined diff",
+  "githubResults.diffDialogClose": "Close diff window",
+  "githubResults.diffDialogDone": "Close",
+  "githubResults.diffCopy": "Copy diff",
+  "githubResults.diffCopied": "Diff copied.",
   "githubResults.diffRefused":
     "GitHub refused the combined diff. Ask for the file list and an individual file's patch.",
   "githubResults.tokenExpired": "GitHub refused the token. Check the connection in Settings.",

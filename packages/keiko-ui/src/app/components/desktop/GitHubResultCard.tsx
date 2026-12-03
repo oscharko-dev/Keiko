@@ -21,6 +21,7 @@ import {
 import styles from "./JiraChatTools.module.css";
 import githubStyles from "./GitHubResults.module.css";
 import { useOptionalChatSessionActions } from "./context/ChatSessionContext";
+import { GitHubDiffDialog, type GitHubDiffSubject } from "./GitHubDiffDialog";
 
 const ITEM_COUNTS: readonly (readonly [string, WidgetMessageKey])[] = [
   ["fileCount", "githubResults.fileCount"],
@@ -125,6 +126,34 @@ function AuthoredBody({ body }: { readonly body: string }): ReactNode {
   );
 }
 
+// The diff opens in a centred window and the Chat stays where it was; closing it returns the
+// focus to this button.
+function DiffAction({ subject }: { readonly subject: GitHubDiffSubject }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = (): void => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
+  return (
+    <div className={styles.cmpActions}>
+      <button
+        ref={trigger}
+        type="button"
+        className="lk-btn lk-btn-ghost"
+        aria-haspopup="dialog"
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        {t("githubResults.showDiff")}
+      </button>
+      {open ? <GitHubDiffDialog subject={subject} onClose={close} /> : null}
+    </div>
+  );
+}
+
 // What a person can do about one file: a diff that is not on the page is asked for by file, a
 // shortened one is named as shortened. The page-wide notice is not repeated on every row.
 function PatchNotice({
@@ -160,12 +189,14 @@ function ResultItem({
       <ItemFacts item={item} />
       {body === undefined ? null : <AuthoredBody body={body} />}
       {patch === undefined ? null : (
-        <details className={styles.cmpResultMore}>
-          <summary>{t("githubResults.showDiff")}</summary>
-          <pre className={githubStyles.cmpPatch}>
-            <code>{patch}</code>
-          </pre>
-        </details>
+        <DiffAction
+          subject={{
+            path: gitHubResultText(item.path),
+            repository,
+            patch,
+            shortened: item.patchState === "trimmed",
+          }}
+        />
       )}
       {item.patchState === "omitted" ? (
         <p>
@@ -173,6 +204,9 @@ function ResultItem({
         </p>
       ) : null}
       <PatchNotice state={item.patchState} shown={patch !== undefined} paginated={paginated} />
+      {item.trimmed === true && item.patchState === undefined && body === undefined ? (
+        <p>{t("githubResults.textLeftOut")}</p>
+      ) : null}
     </li>
   );
 }

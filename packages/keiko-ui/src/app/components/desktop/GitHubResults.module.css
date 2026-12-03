@@ -21,3 +21,75 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.cmpDiffBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100200;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--modal-backdrop);
+}
+
+.cmpDiffDialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  inline-size: min(1180px, 100%);
+  block-size: min(860px, 100%);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--modal-border);
+  border-radius: var(--radius-lg);
+  background: var(--modal-surface);
+  color: var(--text-primary);
+  box-shadow: var(--modal-shadow);
+  font: 400 var(--text-body-sm) / 1.5 var(--font-ui);
+}
+
+.cmpDiffHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 18px 20px 16px 24px;
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.cmpDiffTitle {
+  min-inline-size: 0;
+}
+
+.cmpDiffTitle h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-heading);
+  font-weight: var(--weight-semibold);
+}
+
+.cmpDiffTitle p {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+}
+
+.cmpDiffBody {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  padding: var(--space-4) 24px;
+}
+
+.cmpDiffFooter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 12px 20px 14px 24px;
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.cmpDiffFooter output {
+  flex: 1;
+  color: var(--text-secondary);
+}

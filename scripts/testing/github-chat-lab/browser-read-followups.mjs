@@ -166,8 +166,12 @@ async function verifyFile(region, [patch, contents], expected) {
     .getByText(expected.fileText.trim(), { exact: true })
     .waitFor();
   const diff = region.getByRole("region", { name: "Changed files", exact: true }).last();
-  await diff.getByText("Show diff", { exact: true }).click();
-  await diff.locator("pre code").waitFor();
+  // The diff opens in a centred window; closing it returns to the Chat.
+  await diff.getByRole("button", { name: "Show diff", exact: true }).click();
+  const window = region.page().getByTestId("github-diff-dialog");
+  await window.locator(".rv-code, pre code").first().waitFor();
+  await window.getByRole("button", { name: "Close", exact: true }).click();
+  await window.waitFor({ state: "detached" });
 }
 
 async function verifyCheck(region, [checks], expected) {

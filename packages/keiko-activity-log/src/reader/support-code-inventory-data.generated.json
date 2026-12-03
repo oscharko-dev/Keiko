@@ -2847,6 +2847,7 @@
     "keiko-ui/app/components/desktop/ErrorNotice",
     "keiko-ui/app/components/desktop/Footer",
     "keiko-ui/app/components/desktop/GitChangeScopePill",
+    "keiko-ui/app/components/desktop/GitHubDiffDialog",
     "keiko-ui/app/components/desktop/GitHubResultCard",
     "keiko-ui/app/components/desktop/GroundedAnswer",
     "keiko-ui/app/components/desktop/Header",

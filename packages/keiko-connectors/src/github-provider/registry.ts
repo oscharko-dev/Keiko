@@ -9,9 +9,9 @@ const REPO = "/repos/{owner}/{repo}";
 const PULL = `${REPO}/pulls/{pull_number}`;
 const SHA = { type: "string", pattern: "^[0-9a-fA-F]{40}$" } as const;
 /** The last page of an ordinary paged read: 2,000 rows at twenty a page. */
-export const GITHUB_READ_MAX_PAGE = 100;
+const GITHUB_READ_MAX_PAGE = 100;
 /** GitHub lists at most 3,000 changed files of a pull request: 150 pages at twenty a page. */
-export const GITHUB_CHANGED_FILES_MAX_PAGE = 150;
+const GITHUB_CHANGED_FILES_MAX_PAGE = 150;
 const PAGE = { type: "integer", minimum: 1, maximum: GITHUB_READ_MAX_PAGE } as const;
 const CHANGED_FILES_PAGE = {
   type: "integer",
