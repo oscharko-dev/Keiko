@@ -997,6 +997,26 @@ describe("OpenCode V2 slash commands", () => {
     });
   }
 
+  it("lists every server the registry admits by name, with the status the runtime reports", async () => {
+    const { client } = clientWith(() =>
+      json({
+        location: { directory: "/workspace" },
+        data: [
+          { name: "keiko-github", status: { status: "connected" } },
+          { name: "team_docs", status: { status: "failed" } },
+          { name: "jira", status: { status: "needs_auth" } },
+          { name: "Not A Name", status: { status: "connected" } },
+          { name: "n".repeat(65), status: { status: "connected" } },
+        ],
+      }),
+    );
+    await expect(client.mcpServers("/workspace")).resolves.toEqual([
+      { name: "keiko-github", status: "connected" },
+      { name: "team_docs", status: "failed" },
+      { name: "jira", status: "needs-auth" },
+    ]);
+  });
+
   it("lists the commands with their closed fields and nothing the entries add", async () => {
     const { client, fetch } = clientWith(() =>
       json({

@@ -3,6 +3,7 @@ import {
   OPENCODE_TURN_ORIGIN_METADATA,
   type KeikoContinuationOrigin,
 } from "./opencodeTurnOrigin.js";
+import { isMcpServerName } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { isLocalAbsolutePath } from "@oscharko-dev/keiko-contracts/runtime/text-safety";
 import {
   CODING_WORKBENCH_PROMPT_REFERENCES_MAX,
@@ -1024,7 +1025,6 @@ function runningShells(entries: readonly Readonly<Record<string, unknown>>[]): O
 
 const INTEGRATION_ID = /^mcp_[0-9a-f]{16}$/u;
 const ATTEMPT_ID = /^con_[A-Za-z0-9]{1,64}$/u;
-const MCP_SERVER_NAME = /^[a-z][a-z0-9]{0,30}$/u;
 const MCP_STATUSES: Readonly<Record<string, OpenCodeV2McpStatus>> = {
   connected: "connected",
   needs_auth: "needs-auth",
@@ -1055,7 +1055,9 @@ function mcpServerEntries(
   entries: readonly Readonly<Record<string, unknown>>[],
 ): OpenCodeV2McpServer[] {
   return entries.flatMap((entry) => {
-    if (typeof entry.name !== "string" || !MCP_SERVER_NAME.test(entry.name)) return [];
+    // The registry's own name contract: a narrower one here would drop an admitted server, such as
+    // the GitHub Pod's `keiko-github`, and leave it "pending" whatever the runtime reports.
+    if (!isMcpServerName(entry.name)) return [];
     const reported = record(entry.status)?.status;
     const status = (typeof reported === "string" ? MCP_STATUSES[reported] : undefined) ?? "failed";
     const integrationId =
