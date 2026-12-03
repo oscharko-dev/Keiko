@@ -105,6 +105,24 @@ function podErrorResponse(ctx: RouteContext, error: GitHubPodError): RouteResult
   }
 }
 
+function diagnose(
+  ctx: RouteContext,
+  diagnostics: ServerDiagnosticSink | undefined,
+  operation: string,
+  error: unknown,
+): void {
+  emitServerDiagnostic(
+    diagnostics ?? defaultServerDiagnosticSink,
+    serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(ctx.correlationId),
+      operation,
+      source: "github-pod-routes",
+      error,
+      redact: () => "server-operation-failed",
+    }),
+  );
+}
+
 function reportRouteError(
   ctx: RouteContext,
   pods: GitHubPodRuntime,
@@ -116,6 +134,9 @@ function reportRouteError(
   // A request its client closed is not a product failure: whatever the interrupted work threw,
   // the closed reason is the cancellation, as for a connection request.
   if (signal.aborted) {
+    // The client is gone, but a store that failed while it left is still a fault to diagnose.
+    const lost = gitHubStorageFailure(error);
+    if (lost !== undefined) diagnose(ctx, diagnostics, lost.operation, error);
     reportFailure(ctx, pods, action, "request-cancelled");
     return refusal(ctx, 499, "REQUEST_CANCELLED", "The GitHub Pod request was cancelled.");
   }
@@ -129,16 +150,7 @@ function reportRouteError(
   }
   const storage = gitHubStorageFailure(error);
   reportFailure(ctx, pods, action, storage === undefined ? "internal" : "storage-unavailable");
-  emitServerDiagnostic(
-    diagnostics ?? defaultServerDiagnosticSink,
-    serverDiagnosticFromError({
-      correlationId: correlationIdOrUnknown(ctx.correlationId),
-      operation: storage?.operation ?? "github.pod.route",
-      source: "github-pod-routes",
-      error,
-      redact: () => "server-operation-failed",
-    }),
-  );
+  diagnose(ctx, diagnostics, storage?.operation ?? "github.pod.route", error);
   return storage === undefined
     ? refusal(ctx, 500, "INTERNAL_ERROR", "The GitHub Pod request could not be completed.")
     : unavailable(ctx);

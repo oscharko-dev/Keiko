@@ -126976,7 +126976,7 @@
     "violations": []
   },
   "legacyDiscovery": {
-    "dynamicCount": 109,
+    "dynamicCount": 110,
     "unknownCategoryCount": 85,
     "authoritative": false
   },
@@ -129284,7 +129284,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/github/podRoutes.ts:136",
+      "site": "packages/keiko-server/src/github/connectionRoutes.ts:247",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "<dynamic>",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/github/podRoutes.ts:116",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

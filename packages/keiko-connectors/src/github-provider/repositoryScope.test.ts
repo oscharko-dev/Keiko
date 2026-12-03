@@ -119,3 +119,14 @@ it.each([
     hiddenContentCount: count,
   });
 });
+
+it.each([
+  ["a combining grapheme joiner", "\u034F"],
+  ["Hangul fillers", "\u115F\u1160\u3164\uFFA0"],
+  ["Khmer inherent vowels", "\u17B4\u17B5"],
+  ["a blank braille pattern", "\u2800"],
+])("removes %s, which can spell text a reader does not see", (_label, hidden) => {
+  const fact = projectGitHubAuthoredText(`visible${hidden} text`, "OWNER", 100);
+  expect(fact.text).toBe("visible text");
+  expect(fact.hiddenContentCount).toBe(Array.from(hidden).length);
+});

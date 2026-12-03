@@ -4,11 +4,7 @@ import type {
   ManagedMcpProvider,
   ManagedMcpToolResult,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
-import {
-  catalogJsonBytes,
-  ToolCatalogError,
-  validateToolArguments,
-} from "@oscharko-dev/keiko-tool-catalog";
+import { ToolCatalogError, validateToolArguments } from "@oscharko-dev/keiko-tool-catalog";
 import { GitHubConnectionStorageError } from "../github-connection-custody.js";
 import type { GitHubConnectionEndpoints } from "../github-connection-url.js";
 import {
@@ -24,8 +20,8 @@ import {
   type GitHubListSnapshot,
 } from "./fileListSnapshot.js";
 import { githubChangedFileRevisions, projectGitHubOperation } from "./projections.js";
+import { fitGitHubResult } from "./resultFit.js";
 import {
-  GITHUB_READ_INCOMPLETE_RULE,
   githubReadRefusal as refusal,
   isGitHubReadRefusal,
   type GitHubReadRefusal,
@@ -160,64 +156,6 @@ function budget(value: number): number {
   return Number.isSafeInteger(value) ? Math.min(48_000, Math.max(0, value)) : 0;
 }
 
-interface Fitted {
-  readonly items: readonly CatalogJsonObject[];
-  readonly cut: boolean;
-}
-
-// A row that does not fit keeps what identifies it: its long text is left out, the row stays.
-// A page that lost whole rows would skip them for good, because the next page starts after them.
-function withoutLongText(item: CatalogJsonObject): CatalogJsonObject {
-  const { patch, text, ...identity } = item;
-  if (patch === undefined && text === undefined) return item;
-  return {
-    ...identity,
-    trimmed: true,
-    ...(item.patchState === undefined ? {} : { patchState: "left-out" }),
-  };
-}
-
-function fitItems(
-  base: CatalogJsonObject,
-  items: readonly CatalogJsonObject[],
-  maxBytes: number,
-): Fitted {
-  // The identities of every row are reserved first; long text takes what is left, in order.
-  const lean = items.map(withoutLongText);
-  let bytes = catalogJsonBytes({ ...base, items: [] });
-  const leanBytes = lean.map((item) => catalogJsonBytes(item) + 1);
-  let reserved = leanBytes.reduce((sum, size) => sum + size, 0);
-  const fitted: CatalogJsonObject[] = [];
-  let cut = false;
-  for (const [index, item] of items.entries()) {
-    const own = leanBytes[index] ?? 0;
-    reserved -= own;
-    const full = catalogJsonBytes(item) + 1;
-    const choice = bytes + full + reserved <= maxBytes ? item : (lean[index] ?? item);
-    const size = choice === item ? full : own;
-    if (bytes + size > maxBytes) return { items: fitted, cut: true };
-    cut ||= choice !== item;
-    bytes += size;
-    fitted.push(choice);
-  }
-  return { items: fitted, cut };
-}
-
-function fitProjection(
-  data: CatalogJsonObject,
-  items: readonly CatalogJsonObject[],
-  maxBytes: number,
-): CatalogJsonObject {
-  const incomplete = { ...data, truncated: true, rule: GITHUB_READ_INCOMPLETE_RULE };
-  if (data.truncated !== true) {
-    // A complete result is measured as it is sent: the rule costs it nothing.
-    const whole = fitItems(data, items, maxBytes);
-    if (!whole.cut) return { ...data, items: whole.items };
-  }
-  // Measured with the rule an incomplete result carries, so a cut made here still fits.
-  return { ...incomplete, items: fitItems(incomplete, items, maxBytes).items };
-}
-
 type ReadProjection = NonNullable<ReturnType<typeof projectGitHubOperation>>;
 
 /** Where the read continues and why it is not everything, as far as either applies. */
@@ -276,13 +214,16 @@ function succeeded(
       projection.nextCursor !== undefined,
     ...continuation(projection, hasNext ? page + 1 : undefined, snapshot),
   };
-  return {
-    data: fitProjection(
-      data,
-      projection.items,
-      operation.declaration.descriptor.bounds.maxResultBytes,
-    ),
-  };
+  const fitted = fitGitHubResult(
+    data,
+    projection.items,
+    operation.declaration.descriptor.bounds.maxResultBytes,
+  );
+  // A page whose rows do not fit even without their long text cannot be returned in part: the
+  // next page would start after rows nobody saw.
+  return fitted === undefined
+    ? refusal("github-response-unavailable", { truncated: true })
+    : { data: fitted };
 }
 
 function operationResult(

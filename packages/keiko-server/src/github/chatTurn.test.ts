@@ -1002,6 +1002,27 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     ]);
   });
 
+  it.each([
+    ["Markdown emphasis", "**https://github.com/fixture-organization/secondary/pull/7**"],
+    ["a closing quote", "'https://github.com/fixture-organization/secondary/pull/7'"],
+    ["an ellipsis", "https://github.com/fixture-organization/secondary/pull/7..."],
+    ["an underscore", "_https://github.com/fixture-organization/secondary/pull/7_"],
+  ])("binds a link written with %s like a bare one", async (_label, link) => {
+    const f = await fixture({ actions: [READ_GITHUB] });
+    expect((await send(f, `Read ${link}`)).status).toBe(200);
+    // The link names a repository outside the Pod: the read of its number is refused with the
+    // offer to add it, and is not answered from the Pod's default repository.
+    expect(f.github).not.toHaveBeenCalled();
+    expect(
+      f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user")?.toolTranscript
+        ?.exchanges[0]?.result?.data,
+    ).toMatchObject({
+      outcome: "refused",
+      reason: "repository-outside-scope",
+      scopeAdd: { repository: "fixture-organization/secondary" },
+    });
+  });
+
   it("resolves a pasted link without replacing distinct pull requests or repository reads", async () => {
     const f = await fixture({
       actions: [

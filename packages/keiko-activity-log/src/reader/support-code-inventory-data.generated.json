@@ -163,6 +163,7 @@
     "keiko-connectors/github-provider/repositoryListing",
     "keiko-connectors/github-provider/repositoryScope",
     "keiko-connectors/github-provider/requests",
+    "keiko-connectors/github-provider/resultFit",
     "keiko-connectors/index",
     "keiko-connectors/jira-agile-confirmation",
     "keiko-connectors/jira-agile-context-reads",

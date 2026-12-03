@@ -253,7 +253,9 @@ class PodRuntime implements GitHubPodRuntime {
       // The active rows and the started removals come from one validated snapshot; an unreadable
       // file refuses the write instead of replacing it without its removal intents.
       const { active: pods, removals } = this.#store.snapshot();
-      if (original === undefined && pods.length >= MAX_GITHUB_PODS)
+      // A removal that is still being finished holds its row: both count against the store's
+      // bound, so a full store answers with the limit and not with a failed write.
+      if (original === undefined && pods.length + removals.length >= MAX_GITHUB_PODS)
         throw new GitHubPodError("limit");
       const changesBinding = original?.generation !== record.generation;
       if (changesBinding && this.#connection(record.connection) === undefined)
@@ -421,12 +423,20 @@ class PodRuntime implements GitHubPodRuntime {
     // Nothing to finish is the ordinary case and needs no write lease.
     if (started().length === 0) return;
     this.#options.connections.withPodWriteLease(() => {
+      // One removal that cannot be finished does not hold the others back: each is tried, and
+      // the first failure is reported once every other removal had its turn.
+      const failures: unknown[] = [];
       for (const pod of started()) {
-        steps.detach(pod.id);
-        this.#retireIfUnused(pod, correlationId, steps.connectionRetired);
-        this.#store.finishRemoval(pod.id);
-        steps.finished();
+        try {
+          steps.detach(pod.id);
+          this.#retireIfUnused(pod, correlationId, steps.connectionRetired);
+          this.#store.finishRemoval(pod.id);
+          steps.finished();
+        } catch (error) {
+          failures.push(error);
+        }
       }
+      if (failures.length > 0) throw failures[0];
     });
   }
 

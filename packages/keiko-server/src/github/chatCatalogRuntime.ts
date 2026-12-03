@@ -59,6 +59,8 @@ export interface GitHubCatalogContext extends ToolConsumerContext {
         readonly number: number;
         readonly others?: readonly string[];
         readonly numbers?: readonly number[];
+        /** The repositories the message itself names, as lowercase slugs. */
+        readonly repositories?: readonly string[];
       }
     | undefined;
   /**
@@ -193,20 +195,41 @@ function scopeAdd(
   };
 }
 
+type LinkedPull = NonNullable<GitHubCatalogContext["explicitPull"]>;
+
+const suppliedRepository = (args: CatalogJsonObject): string | undefined =>
+  typeof args.repository === "string" ? args.repository.toLowerCase() : undefined;
+
 // A read of the linked number is about the linked repository, unless the model names a repository
-// the message itself paired with that number. A pull number the message never named is not a
-// target the person gave, so that read is refused instead of dispatched.
-function linkedArguments(
-  args: CatalogJsonObject,
-  reference: NonNullable<GitHubCatalogContext["explicitPull"]>,
-): CatalogJsonObject | null {
-  if (args.number !== reference.number) {
-    const named = reference.numbers ?? [];
-    return typeof args.number === "number" && !named.includes(args.number) ? null : args;
-  }
-  const supplied = typeof args.repository === "string" ? args.repository.toLowerCase() : undefined;
+// the message itself paired with that number.
+function linkedNumberArguments(args: CatalogJsonObject, reference: LinkedPull): CatalogJsonObject {
+  const supplied = suppliedRepository(args);
   if (supplied !== undefined && reference.others?.includes(supplied) === true) return args;
   return { ...args, repository: reference.repository };
+}
+
+/** A repository a read may name beside the link: the linked one, or one the message names. */
+function repositoryAsked(supplied: string, reference: LinkedPull): boolean {
+  return (
+    supplied === reference.repository.toLowerCase() ||
+    reference.repositories?.includes(supplied) === true
+  );
+}
+
+// Every read of a turn with one pasted link is held to what the person wrote. The linked number
+// reads the linked repository. Another pull number is read only when the message names it, and
+// then only in a repository the message names or in the Pod's default. A read without a number,
+// such as a file at a commit, reads the linked repository unless the message names another one.
+// Text in a pull request can therefore not send a read to a repository the person did not ask
+// about.
+function linkedArguments(args: CatalogJsonObject, reference: LinkedPull): CatalogJsonObject | null {
+  if (args.number === reference.number) return linkedNumberArguments(args, reference);
+  const supplied = suppliedRepository(args);
+  const asked = supplied === undefined || repositoryAsked(supplied, reference);
+  if (typeof args.number !== "number")
+    return asked && supplied !== undefined ? args : { ...args, repository: reference.repository };
+  const named = reference.numbers ?? [];
+  return named.includes(args.number) && asked ? args : null;
 }
 
 function explicitArguments(

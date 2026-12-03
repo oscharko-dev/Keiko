@@ -236,8 +236,22 @@ function recordMutationError(
   diagnostics: ServerDiagnosticSink | undefined,
   error: unknown,
 ): RouteResult {
-  if (write.signal?.aborted === true)
+  if (write.signal?.aborted === true) {
+    // The client is gone, but a store that failed while it left is still a fault to diagnose.
+    const lost = gitHubStorageFailure(error);
+    if (lost !== undefined)
+      emitServerDiagnostic(
+        diagnostics ?? defaultServerDiagnosticSink,
+        serverDiagnosticFromError({
+          correlationId: write.correlationId,
+          operation: lost.operation,
+          source: "github-connection-routes",
+          error,
+          redact: () => "server-operation-failed",
+        }),
+      );
     return reportInterrupted(context, runtime, action, write.correlationId, "request-cancelled");
+  }
   if (error instanceof GitHubConnectionCustodyError) {
     recordGitHubConnectionActivity(
       runtime.activityLog,

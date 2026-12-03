@@ -432,6 +432,50 @@ describe("GitHub Pod human routes", () => {
     ]);
   });
 
+  it("finishes the other removals when one of them cannot be finished", async () => {
+    const { f, pod } = await interruptedRemoval();
+    // A second removal is interrupted in the same store.
+    const other = await createPod(f, await connection(f));
+    const write = privateJson.savePrivateJson;
+    let started = false;
+    // The write that would finish the second removal leaves exactly the first one pending.
+    const failure = vi.spyOn(privateJson, "savePrivateJson").mockImplementation((path, value) => {
+      const pending = (value as { readonly removing?: readonly unknown[] }).removing?.length;
+      if (path.endsWith("github-pods.metadata.json") && started && pending === 1)
+        throw Object.assign(new Error("Synthetic Pod metadata EIO"), { code: "EIO" });
+      started ||= pending === 2;
+      write(path, value);
+    });
+    try {
+      const deletion = {
+        method: "DELETE",
+        suffix: "/pods/:id",
+        id: other.id,
+        body: { expectedRevision: other.revision },
+      };
+      expect((await invoke(f, deletion)).status).toBe(503);
+    } finally {
+      failure.mockRestore();
+    }
+    const finished = vi.fn();
+    const detached: string[] = [];
+    // The first removal cannot detach its Chats; the second is still finished in the same pass.
+    expect(() => {
+      f.pods.finishRemovals(f.ownerDigest, CORRELATION, {
+        detach: (podId) => {
+          detached.push(podId);
+          if (podId === pod.id) throw new Error("Synthetic detach failure");
+        },
+        connectionRetired: () => undefined,
+        finished,
+      });
+    }).toThrow("Synthetic detach failure");
+    expect(detached.sort()).toEqual([pod.id, other.id].sort());
+    expect(finished).toHaveBeenCalledTimes(1);
+    // Only the poisoned removal is still pending.
+    expect(pendingRemovals(f, f.pods)).toBe(1);
+  });
+
   it("finishes an interrupted removal on the next listing after a restart", async () => {
     const { f, pod, chatId } = await interruptedRemoval();
     const restarted = { ...f, pods: f.restart() };

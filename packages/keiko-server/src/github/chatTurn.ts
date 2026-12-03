@@ -97,7 +97,11 @@ const URL_TEXT = /https:\/\/[^\s<>()[\]"`]+/giu;
 // A Markdown link and its label are one reference to the linked pull request.
 // Bounded and without nested brackets, so the match cannot backtrack over a long message.
 const MARKDOWN_LINK = /\[[^\][]{0,512}\]\(https:\/\/[^\s)]{1,2048}\)/giu;
-const SLUG_TEXT = /\b[a-z0-9][a-z0-9-]*\/[a-z0-9._-]+\b/giu;
+// An owner is at most 39 characters and a repository at most 100. The bounds also keep the scan
+// linear: without them a long run such as "a-a-a-…" is rescanned from every hyphen.
+const SLUG_TEXT = /\b[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9._-]{1,100}\b/giu;
+/** A message names at most this many distinct repositories that are compared with the link. */
+const NAMED_REPOSITORIES_MAX = 64;
 // "#8", "PR 8", "PR-8", "pull request no. 8", "Pull Request Nr. 8", "pull requests 8".
 const NUMBER_WORD = String.raw`(?:#|prs?[\s-]{0,2}#?|pull(?:[\s-]+requests?)?\s{0,2}#?)\s{0,2}(?:(?:nr\.?|no\.?|number|nummer)\s{0,2})?`;
 
@@ -127,7 +131,10 @@ function pairedRepositories(
   const prose = content.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ");
   const linkedSlug = linked.repository.toLowerCase();
   const candidates = new Map<string, string>();
-  for (const slug of prose.match(SLUG_TEXT) ?? []) candidates.set(slug, slug.toLowerCase());
+  for (const slug of prose.match(SLUG_TEXT) ?? []) {
+    if (candidates.size >= NAMED_REPOSITORIES_MAX) break;
+    candidates.set(slug, slug.toLowerCase());
+  }
   for (const { owner, name } of pod.pod.repositories) {
     const slug = `${owner}/${name}`.toLowerCase();
     candidates.set(slug, slug);
@@ -156,13 +163,47 @@ function namedNumbers(content: string, linked: number): readonly number[] {
   return [...named];
 }
 
-function explicitPull(
+const TRAILING_MARKS = new Set(["*", "_", "~", "'", '"', "”", "’", ".", ",", ";", ":", "!", "?"]);
+
+// A link in a sentence or in Markdown emphasis ends in marks that are not part of it:
+// "**https://…/pull/8**", "…/pull/8'", "…/pull/8...". They are cut before the link is read, so
+// such a link binds like a bare one.
+function withoutTrailingMarks(link: string): string {
+  let end = link.length;
+  while (end > 0 && TRAILING_MARKS.has(link.charAt(end - 1))) end -= 1;
+  return link.slice(0, end);
+}
+
+const WORD_BREAK = /[^a-z0-9._/-]+/u;
+
+/**
+ * The repositories the message itself names, as lowercase slugs: a written `owner/name`, or a
+ * repository of the Pod named by its slug or its bare name. A read that names another repository
+ * than the linked one is about a repository the person asked for only when it is among these.
+ */
+function namedRepositories(content: string, pod: ResolvedGitHubPod): readonly string[] {
+  const prose = content.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ").toLowerCase();
+  const words = new Set(prose.split(WORD_BREAK));
+  const named = new Set<string>();
+  for (const slug of prose.match(SLUG_TEXT) ?? []) {
+    if (named.size >= NAMED_REPOSITORIES_MAX) break;
+    named.add(slug);
+  }
+  for (const { owner, name } of pod.pod.repositories) {
+    const slug = `${owner}/${name}`.toLowerCase();
+    if (words.has(slug) || words.has(name.toLowerCase())) named.add(slug);
+  }
+  return [...named];
+}
+
+/** The one pull request a message links, with what the message says about other targets. */
+export function explicitPull(
   content: string,
   pod: ResolvedGitHubPod,
 ): GitHubCatalogContext["explicitPull"] {
   const found = new Map<string, NonNullable<ReturnType<typeof parseGitHubPullLink>>>();
   for (const [link] of content.matchAll(URL_TEXT)) {
-    const reference = parseGitHubPullLink(link.replace(/[,.!?;:]$/u, ""), pod.binding.endpoints);
+    const reference = parseGitHubPullLink(withoutTrailingMarks(link), pod.binding.endpoints);
     if (reference !== undefined && reference.number <= 2_147_483_647)
       found.set(`${reference.repository}#${String(reference.number)}`, reference);
   }
@@ -174,6 +215,7 @@ function explicitPull(
     ...only,
     others: pairedRepositories(content, only, pod),
     numbers: namedNumbers(content, only.number),
+    repositories: namedRepositories(content, pod),
   };
 }
 

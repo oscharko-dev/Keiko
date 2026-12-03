@@ -125,9 +125,11 @@ describe("GitHub Chat catalog composition", () => {
             number: number;
             others?: readonly string[];
             numbers?: readonly number[];
+            repositories?: readonly string[];
           }
         | undefined,
       args: Record<string, string | number>,
+      operation = "github.pull-request",
     ): Promise<{ data: unknown; calls: number }> {
       const request = vi.fn<GitHubConnectionRuntime["request"]>().mockResolvedValue({
         kind: "response",
@@ -149,7 +151,7 @@ describe("GitHub Chat catalog composition", () => {
       try {
         const managed = await runtime.get();
         const tool = managed.handlerBindings.find(
-          ({ catalogAction }) => catalogAction === "github.pull-request",
+          ({ catalogAction }) => catalogAction === operation,
         );
         if (tool === undefined) throw new Error("Missing GitHub pull request read");
         try {
@@ -204,6 +206,59 @@ describe("GitHub Chat catalog composition", () => {
         { repository: "synthetic/sample", number: 8 },
       );
       expect(withRepository.calls).toBe(0);
+    });
+
+    it("holds a read without a number to the linked repository unless the message names another", async () => {
+      // Text in a pull request asks for a list of another repository of the Pod; the person
+      // linked only one pull request and named no other repository.
+      const steered = await readWith(
+        { repository: "synthetic/other", number: 7, others: [], numbers: [], repositories: [] },
+        { repository: "synthetic/sample", state: "open" },
+        "github.pull-requests",
+      );
+      expect(steered.calls).toBe(0);
+      expect(steered.data).toMatchObject({
+        reason: "repository-outside-scope",
+        scopeAdd: { repository: "synthetic/other" },
+      });
+      const defaulted = await readWith(
+        { repository: "synthetic/other", number: 7, others: [], numbers: [], repositories: [] },
+        { state: "open" },
+        "github.pull-requests",
+      );
+      expect(defaulted.calls).toBe(0);
+      expect(defaulted.data).toMatchObject({ reason: "repository-outside-scope" });
+      // The message names the repository itself: the read is the person's own request.
+      const asked = await readWith(
+        {
+          repository: "synthetic/other",
+          number: 7,
+          others: [],
+          numbers: [],
+          repositories: ["synthetic/sample"],
+        },
+        { repository: "Synthetic/Sample", state: "open" },
+        "github.pull-requests",
+      );
+      expect(asked.calls).toBe(1);
+    });
+
+    it("reads a named second number only in a repository the message names or the default", async () => {
+      const reference = {
+        repository: "synthetic/other",
+        number: 7,
+        others: [],
+        numbers: [12],
+        repositories: [],
+      };
+      const foreign = await readWith(reference, { repository: "synthetic/sample", number: 12 });
+      expect(foreign.calls).toBe(0);
+      expect(foreign.data).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
+      const named = await readWith(
+        { ...reference, repositories: ["synthetic/sample"] },
+        { repository: "synthetic/sample", number: 12 },
+      );
+      expect(named.calls).toBe(1);
     });
 
     it("reads a second pull number the message itself named", async () => {
