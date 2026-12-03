@@ -62,48 +62,10 @@
 }
 
 /* ── The skills manager: a large modal, library on the left third, editor on two thirds ── */
-.cmpBackdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 100200;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: var(--modal-backdrop);
-}
+/* The backdrop, the panel and the header come from the shared modal shell. */
 .cmpDialog {
-  position: relative;
-  display: flex;
-  flex-direction: column;
   width: min(1440px, 100%);
   height: min(920px, 100%);
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--modal-border);
-  border-radius: var(--radius-lg);
-  background: var(--modal-surface);
-  color: var(--text-primary);
-  box-shadow: var(--modal-shadow);
-  font: 400 var(--text-body-sm) / 1.5 var(--font-ui);
-}
-.cmpHeader {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding: 18px 20px 16px 24px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-.cmpHeader h2 {
-  margin: 0;
-  font-size: var(--text-heading);
-  font-weight: var(--weight-semibold);
-  letter-spacing: -0.005em;
-}
-.cmpHeader p {
-  margin: 2px 0 0;
-  color: var(--text-secondary);
 }
 .cmpManager {
   display: grid;
@@ -615,9 +577,6 @@
 }
 
 @media (max-width: 900px) {
-  .cmpBackdrop {
-    padding: 8px;
-  }
   .cmpManager {
     grid-template-columns: 1fr;
     grid-template-rows: minmax(160px, 34%) 1fr;

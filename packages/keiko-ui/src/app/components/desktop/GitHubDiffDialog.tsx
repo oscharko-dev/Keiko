@@ -10,6 +10,7 @@ import { Icons } from "./Icons";
 import { parseUnifiedDiff } from "./widgets/cards/shared/diffParser";
 import { DiffFileSection } from "./widgets/cards/shared/diffView";
 import styles from "./GitHubResults.module.css";
+import shell from "./modals/modalShell.module.css";
 
 const CloseIcon = Icons.close;
 
@@ -274,7 +275,7 @@ interface HeaderProps extends DialogProps {
 function DialogHeader({ subject, titleId, onClose, file, children }: HeaderProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
-    <header className={styles.cmpDiffHeader}>
+    <header className={shell.cmpShellHeader}>
       <div className={styles.cmpDiffTitle}>
         <h2 id={titleId}>{subject.path ?? t("githubResults.diffDialogTitle")}</h2>
         <p>
@@ -348,7 +349,7 @@ export function GitHubDiffDialog({ subject, onClose }: DialogProps): ReactNode {
     // A click beside the window closes it, as every other modal of the product does.
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div
-      className={styles.cmpDiffBackdrop}
+      className={shell.cmpShellBackdrop}
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -359,7 +360,7 @@ export function GitHubDiffDialog({ subject, onClose }: DialogProps): ReactNode {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={styles.cmpDiffDialog}
+        className={`${shell.cmpShellDialog ?? ""} ${styles.cmpDiffDialog ?? ""}`}
         data-testid="github-diff-dialog"
       >
         <DialogHeader
