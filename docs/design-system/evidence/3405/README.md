@@ -1030,3 +1030,13 @@ Turbopack grouped the first-load modules from `2xp13moj0-sko.js` and `3aohqfkx-c
 `1rexk3jxkuua0.js`. The latter contains all 16 module IDs from the second chunk and 28 of 29 IDs
 from the first. The resulting static export has 418 files and loads 20 scripts with zero Monaco
 markers. All editor byte budgets passed `npm run check:editor-release-evidence`.
+
+## GitHub Pod and its connection in one place — 2026-12-03
+
+The GitHub Pod card and form moved onto the Jira Pod pattern and the Settings connections tab was
+removed, which changed both optional locale catalogs and the Settings panel. All nine updater
+Chromium cases passed in 1.6 minutes in the Linux arm64 gates image with Node 26.13.1, from a clean
+export of `c681425b0`, including real BFF outage recovery. The three producer records were
+refreshed there and pass `npm run check:update-ui-evidence`; the fourteen committed captures were
+kept. The same image recorded the editor bundle evidence for that commit, and
+`npm run check:editor-release-evidence` passed there.
