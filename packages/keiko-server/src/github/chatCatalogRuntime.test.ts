@@ -115,4 +115,65 @@ describe("GitHub Chat catalog composition", () => {
       await runtime.close();
     }
   });
+
+  describe("single explicit pull-request link", () => {
+    async function readWith(
+      explicitPull: { repository: string; number: number; exclusive?: boolean } | undefined,
+      args: Record<string, string | number>,
+    ): Promise<{ data: unknown; calls: number }> {
+      const request = vi.fn<GitHubConnectionRuntime["request"]>().mockResolvedValue({
+        kind: "response",
+        status: 200,
+        headers: new Headers(),
+        body: { number: 12, state: "open", title: "Synthetic", body: "Visible" },
+      });
+      const runtime = createGitHubChatCatalogRuntime(
+        {
+          custody: { list: () => [], save: vi.fn(), verify: vi.fn(), remove: vi.fn() },
+          activityLog: { write: (): void => undefined },
+          withPodWriteLease: (operation) => operation(),
+          read: () => undefined,
+          request,
+        },
+        undefined,
+      );
+      try {
+        const managed = await runtime.get();
+        const tool = managed.handlerBindings.find(
+          ({ catalogAction }) => catalogAction === "github.pull-request",
+        );
+        if (tool === undefined) throw new Error("Missing GitHub pull request read");
+        try {
+          const result = await tool.execute(args, { ...invocation(), explicitPull });
+          return { data: result.data, calls: request.mock.calls.length };
+        } catch (error) {
+          const refused = (error as { cause?: { structuredResult?: unknown } }).cause;
+          return { data: refused?.structuredResult, calls: request.mock.calls.length };
+        }
+      } finally {
+        await runtime.close();
+      }
+    }
+
+    it("binds an exclusive link over a mismatched model-supplied repository", async () => {
+      const outcome = await readWith(
+        { repository: "synthetic/other", number: 12, exclusive: true },
+        { repository: "synthetic/sample", number: 12 },
+      );
+      expect(outcome.calls).toBe(0);
+      expect(outcome.data).toMatchObject({
+        reason: "repository-outside-scope",
+        scopeAdd: { repository: "synthetic/other" },
+      });
+    });
+
+    it("keeps an independently specified target when the request has several targets", async () => {
+      const outcome = await readWith(
+        { repository: "synthetic/other", number: 12 },
+        { repository: "synthetic/sample", number: 12 },
+      );
+      expect(outcome.calls).toBe(1);
+      expect(outcome.data).toMatchObject({ operation: "github.pull-request" });
+    });
+  });
 });

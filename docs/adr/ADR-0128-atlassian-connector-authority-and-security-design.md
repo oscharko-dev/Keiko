@@ -247,6 +247,16 @@ is refused as `repository-unavailable` with no content. The exact credential flo
 twice: by the transport on the wire response, and again on every text a projection decodes from
 it, through a check the transport supplies, so the token never leaves the transport.
 
+**GitHub content never authorizes a write.** A Chat that also binds a Jira Pod offers and admits no
+Jira write while GitHub content is before the model: after a GitHub read in the current turn, and
+in every later turn while the Chat's stored history holds a GitHub result, because the
+conversation projection re-supplies those results as untrusted observations. Reads stay
+available. A person who wants to write to Jira after reading a pull request does so in a Chat
+without that history. A pull request the person linked stays authoritative for its number: when
+the message names that number nowhere outside the link, a read of it addresses the linked
+repository whatever repository the model supplies, so a link outside the Pod is refused with the
+add-repository offer instead of being answered from another repository.
+
 **Allowlist derivation:** at connector creation, the base URL is validated (HTTPS only; no
 userinfo; no query string; no fragment — mirroring the #2240 AC for `AtlassianConnectorDescriptor`)
 and its host is extracted as the connector's **sole** allowlisted egress host. A connector's

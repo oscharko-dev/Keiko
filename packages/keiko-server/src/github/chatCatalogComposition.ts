@@ -110,15 +110,21 @@ function mayWrite(action: ToolConsumerActionIdentity): boolean {
   );
 }
 
-function combinedAuthority<Primary extends CatalogConsumer>(
+/**
+ * What the model may already hold from GitHub: a read in this turn, or untrusted observations that
+ * the retained conversation history re-supplies. Either one withholds every write.
+ */
+export type GitHubObservationSource = Pick<GitHubChatSource, "hasRead" | "retainsObservations">;
+
+export function combinedAuthority<Primary extends CatalogConsumer>(
   primary: CatalogToolBinderInput<Primary>,
   github: GitHubCatalogContext,
-  activate: GitHubChatSource,
+  activate: GitHubObservationSource,
 ): CatalogToolBinderInput<Combined<Primary>>["authorityPort"] {
   type Authority = CatalogToolBinderInput<Combined<Primary>>["authorityPort"];
   const local = githubCatalogAdmission(github).authorityPort;
   const permitted = (action: ToolConsumerActionIdentity): boolean =>
-    !mayWrite(action) || !activate.hasRead();
+    !mayWrite(action) || !(activate.hasRead() || activate.retainsObservations());
   return {
     preview: (capability, action): ReturnType<Authority["preview"]> => {
       if (isGitHubCatalogAction(action)) return local.preview(github.authority, action);

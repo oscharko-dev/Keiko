@@ -43,7 +43,14 @@ export interface GitHubCatalogContext extends ToolConsumerContext {
   readonly pod: ResolvedGitHubPod;
   readonly current: () => boolean;
   readonly maxTextBytes: number;
-  readonly explicitPull?: { readonly repository: string; readonly number: number } | undefined;
+  /**
+   * The pull request the person linked. `exclusive` is set when the message names that number
+   * nowhere outside the link, so a read of that number is about the linked repository whatever
+   * repository the model supplies. A number the message also names on its own stays the model's.
+   */
+  readonly explicitPull?:
+    | { readonly repository: string; readonly number: number; readonly exclusive?: boolean }
+    | undefined;
   readonly observeRead?: () => void;
 }
 
@@ -161,8 +168,8 @@ function explicitArguments(
   context: GitHubCatalogContext,
 ): CatalogJsonObject {
   const reference = context.explicitPull;
-  if (reference === undefined || args.repository !== undefined || args.number !== reference.number)
-    return args;
+  if (reference === undefined || args.number !== reference.number) return args;
+  if (args.repository !== undefined && reference.exclusive !== true) return args;
   return { ...args, repository: reference.repository };
 }
 

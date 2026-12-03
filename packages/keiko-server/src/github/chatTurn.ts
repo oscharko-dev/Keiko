@@ -57,6 +57,31 @@ export interface GitHubChatSource {
   readonly active: () => ActiveGitHubSource | undefined;
   readonly activateStandalone: (turn: AcceptedJiraChatTurn) => ActiveGitHubSource | undefined;
   readonly hasRead: () => boolean;
+  /**
+   * The chat's stored history holds a GitHub read from an earlier turn. The conversation projection
+   * re-supplies those results to the model as untrusted observations, so they count like a read in
+   * this turn: no write is offered or admitted on their strength.
+   */
+  readonly retainsObservations: () => boolean;
+}
+
+/** Any stored GitHub result counts, also one the bounded window or a summary may have reduced. */
+function holdsGitHubObservation(message: ChatMessage): boolean {
+  return (
+    message.toolTranscript?.exchanges.some(
+      (exchange) => exchange.result?.toolRef?.canonicalId.startsWith("keiko.github.") === true,
+    ) === true
+  );
+}
+
+// Independent of the link: a number the message also names on its own ("#7", "PR 7").
+function namedOutsideLinks(content: string, number: number): boolean {
+  const prose = content.replaceAll(/https:\/\/[^\s<>()[\]"`]+/giu, " ");
+  const reference = new RegExp(
+    String.raw`(?:#|\b(?:pr|pull(?:[\s-]+request)?)\s*#?\s*)${String(number)}\b`,
+    "iu",
+  );
+  return reference.test(prose);
 }
 
 function explicitPull(
@@ -69,7 +94,11 @@ function explicitPull(
     if (reference !== undefined && reference.number <= 2_147_483_647)
       found.set(`${reference.repository}#${String(reference.number)}`, reference);
   }
-  return found.size === 1 ? found.values().next().value : undefined;
+  const [only] = found.values();
+  if (found.size !== 1 || only === undefined) return undefined;
+  // The link is the only place the message names this pull request, so a read of that number is
+  // about the linked repository whatever repository the model fills in.
+  return { ...only, exclusive: !namedOutsideLinks(content, only.number) };
 }
 
 function currentPod(deps: GitHubTurnDeps, chatId: string): ResolvedGitHubPod | undefined {
@@ -148,7 +177,13 @@ export async function prepareGitHubChatSource(
       deps.diagnostics,
       correlationIdOrUnknown(correlationId),
     );
-    return scopedGitHubSource(deps, modelId, signal, pod, managed, reference, sourceAuthority);
+    const retained = (): boolean =>
+      deps.store
+        .listMessages(message.chatId)
+        .some((entry) => entry.id !== message.id && holdsGitHubObservation(entry));
+    return scopedGitHubSource(deps, modelId, signal, pod, managed, reference, sourceAuthority, {
+      retainsObservations: retained,
+    });
   } catch (error) {
     recordGitHubChatSourceError(
       deps.diagnostics,
@@ -174,6 +209,19 @@ function registerStandaloneGitHub(
   return registration?.ok === true ? registration.authorityRef : undefined;
 }
 
+function preparedAuthority(
+  deps: GitHubTurnDeps,
+  turn: AcceptedJiraChatTurn,
+  pod: ResolvedGitHubPod,
+  sourceAuthority: SourceAuthority,
+): Prepared | undefined {
+  const digest = githubChatSubjectDigest(deps.store.findChatById(turn.chatId), pod.pod);
+  const prepared = sourceAuthority.prepare(deps, turn);
+  return prepared.ok && prepared.envelope.subject.configurationDigest === digest
+    ? prepared
+    : undefined;
+}
+
 function scopedGitHubSource(
   deps: GitHubTurnDeps,
   modelId: string,
@@ -182,17 +230,12 @@ function scopedGitHubSource(
   managed: GitHubChatSource["managed"],
   explicit: GitHubCatalogContext["explicitPull"],
   sourceAuthority: SourceAuthority,
+  history: Pick<GitHubChatSource, "retainsObservations">,
 ): GitHubChatSource {
   let read = false;
   let active: ActiveGitHubSource | undefined;
-  const prepare = (turn: AcceptedJiraChatTurn): Prepared | undefined => {
-    if (signal.aborted) return undefined;
-    const digest = githubChatSubjectDigest(deps.store.findChatById(turn.chatId), pod.pod);
-    const prepared = sourceAuthority.prepare(deps, turn);
-    return prepared.ok && prepared.envelope.subject.configurationDigest === digest
-      ? prepared
-      : undefined;
-  };
+  const prepare = (turn: AcceptedJiraChatTurn): Prepared | undefined =>
+    signal.aborted ? undefined : preparedAuthority(deps, turn, pod, sourceAuthority);
   function accept(
     turn: AcceptedJiraChatTurn,
     prepared: Prepared,
@@ -222,6 +265,7 @@ function scopedGitHubSource(
       return active;
     },
     hasRead: () => read,
+    retainsObservations: history.retainsObservations,
   };
 }
 
