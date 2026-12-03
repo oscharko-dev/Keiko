@@ -13,7 +13,12 @@ import {
   type GitHubHttpReadResult,
   type GitHubReadProviderOptions,
 } from "./provider.js";
-import { githubReadRefusal, GITHUB_READ_REFUSAL_RULES } from "./refusals.js";
+import {
+  githubReadRefusal,
+  GITHUB_READ_INCOMPLETE_RULE,
+  GITHUB_READ_REFUSAL_RULES,
+  GITHUB_READ_REFUSAL_SCHEMA,
+} from "./refusals.js";
 import { createGitHubRepositoryListTool } from "./repositoryListing.js";
 import type { GitHubReadTool } from "./registry.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
@@ -337,6 +342,24 @@ describe("GitHub managed read response shapes", () => {
     f.request.mockResolvedValueOnce(response(GRAPH));
     const threads = await tool(f, "github.review-threads").execute({ number: 42 }, context);
     expect(threads.data).toMatchObject({ nextCursor: "fixture-cursor", truncated: true });
+  });
+
+  it("tells the model what an incomplete result asks of it, and nothing on a complete one", async () => {
+    const f = fixture();
+    const list = tool(f, "github.pull-requests");
+    f.request.mockResolvedValueOnce({ ...response([PULL]), more: true });
+    const paged = await list.execute({}, context);
+    expect(paged.data).toMatchObject({ truncated: true, rule: GITHUB_READ_INCOMPLETE_RULE });
+    f.request.mockResolvedValueOnce(response(Array.from({ length: 61 }, () => PULL)));
+    const capped = await list.execute({}, context);
+    expect(capped.data).toMatchObject({ truncated: true, rule: GITHUB_READ_INCOMPLETE_RULE });
+    f.request.mockResolvedValueOnce(response([PULL]));
+    const complete = await list.execute({}, context);
+    expect(complete.data.truncated).toBe(false);
+    expect(complete.data).not.toHaveProperty("rule");
+    // The rule is part of the closed result schema, so the managed host admits it.
+    expect(GITHUB_READ_REFUSAL_SCHEMA.rule.enum).toContain(GITHUB_READ_INCOMPLETE_RULE);
+    expect(GITHUB_READ_REFUSAL_RULES["github-diff-unavailable"]).toMatch(/Tell the person/u);
   });
 
   it("enforces text bytes, item count, serialized result bytes and unavailable patches", async () => {

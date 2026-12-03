@@ -180,3 +180,55 @@ it("returns a comparison with its summary, commits and files through the managed
     await host.close();
   }
 });
+
+// The same holds for the rule an incomplete result carries: the host must admit it.
+it("returns an incomplete page with its rule through the managed host", async () => {
+  const write = vi.fn<(event: unknown) => void>();
+  const fetchImpl = vi.fn((url: unknown, _options: RequestInit | undefined) =>
+    Promise.resolve(
+      typeof url === "string" && url.endsWith("/user")
+        ? Response.json({ id: 8, login: "synthetic-reviewer" })
+        : Response.json([{ filename: "src/fixture.ts", status: "added", patch: "+fixture" }], {
+            headers: { link: '<https://api.github.com/next>; rel="next"' },
+          }),
+    ),
+  );
+  const gateway = {
+    baseUrl: "https://github.com",
+    gatewayLog: (): ReturnType<GitHubGatewayHttpOptions["gatewayLog"]> => ({ write }),
+    resolveToken: (): string => TOKEN,
+    fetchImpl,
+  };
+  const verification = await verifyGatewayGitHubConnection(gateway);
+  if (verification.status !== "verified") throw new TypeError("Invalid fixture connection");
+  const binding = {
+    endpoints: verification.target.endpoints,
+    scope: createGitHubRepositoryScope([{ id: 7, owner: "fixture", name: "allowed" }], 7, 1),
+    accountId: verification.account.id,
+  };
+  const provider = createGitHubReadProvider({
+    binding: () => binding,
+    request: (_binding, request, context) =>
+      requestGatewayGitHubRead(
+        { ...gateway, signal: context.signal },
+        verification.target,
+        request,
+      ),
+    maxTextBytes: () => 2048,
+    activity: { recordRead: vi.fn() },
+  });
+  const host = createManagedMcpHost({ providers: [provider], log: { write } });
+  try {
+    await host.admit("github-managed-incomplete");
+    const result = await host.call("github.pull-request-files", { number: 12 }, modelContext());
+    expect(result).toMatchObject({
+      outcome: "succeeded",
+      truncated: true,
+      nextPage: 2,
+      rule: expect.stringContaining("you read only this part") as unknown,
+      items: [{ path: "src/fixture.ts" }],
+    });
+  } finally {
+    await host.close();
+  }
+});

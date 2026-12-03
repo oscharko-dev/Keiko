@@ -21,7 +21,7 @@ export const GITHUB_READ_REFUSAL_RULES = {
   "credential-reflected":
     "The connection is unavailable because the response reflected a credential.",
   "github-diff-unavailable":
-    "Read the changed files page by page instead of retrying the combined diff.",
+    "GitHub refused the combined diff. Tell the person so, and read one page of changed files or one file's patch instead of retrying it.",
   "github-response-unavailable": "No usable response was available. Report the missing data.",
   "invalid-arguments": "Use the declared arguments and types for this operation.",
   "invalid-or-expired-token":
@@ -47,10 +47,21 @@ export const GITHUB_READ_REFUSAL_RULES = {
   Record<GitHubConnectionFailureReason | GitHubRepositoryPageRefusal | LocalRefusal, string>
 >;
 
+/**
+ * What a successful read that is not everything asks of the model. Without it the model sees only
+ * a flag and a page number, and an answer can pass a part off as the whole or read every page of
+ * a very large pull request before it answers.
+ */
+export const GITHUB_READ_INCOMPLETE_RULE =
+  "This is only one part of the result. Say in the answer that you read only this part and that the rest was left out. Do not describe items you did not read. Read a further page only when the question needs it.";
+
 export type GitHubReadRefusal = keyof typeof GITHUB_READ_REFUSAL_RULES;
 export const GITHUB_READ_REFUSAL_SCHEMA = {
   reason: { type: "string", enum: Object.keys(GITHUB_READ_REFUSAL_RULES) },
-  rule: { type: "string", enum: Object.values(GITHUB_READ_REFUSAL_RULES) },
+  rule: {
+    type: "string",
+    enum: [...Object.values(GITHUB_READ_REFUSAL_RULES), GITHUB_READ_INCOMPLETE_RULE],
+  },
 } as const;
 
 export function isGitHubReadRefusal(reason: unknown): reason is GitHubReadRefusal {

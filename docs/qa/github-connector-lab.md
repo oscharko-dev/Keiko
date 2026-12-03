@@ -218,7 +218,27 @@ The states covered open, draft, closed and merged, and the large fixture reporte
 files. The injection fixture was answered with its title, state and file count only. An earlier
 question in that Chat about the complete diff of the large fixture showed GitHub's combined-diff
 refusal on the card; the model then read file pages one after another until the turn was stopped,
-so that question has no final answer in this run.
+so that question had no final answer in that run.
+
+The cause was in the product, not in the model: an incomplete result carried only a flag and a
+page number, and the refusal told the model to read the files "page by page". An incomplete result
+now carries a fixed rule (say what was read, say that the rest was left out, read on only when the
+question needs it), the refusal rule says that GitHub refused the combined diff, and the Chat
+instruction names both duties. Afterwards the ordinary question "What does pull request #24
+change? Show me the complete diff." was typed into a new Chat bound to the lab Pod in the running
+product window, with the same real model. The turn ended on its own. Body-free receipt:
+
+| Step                          | Outcome                                                         |
+| ----------------------------- | --------------------------------------------------------------- |
+| `github.pull-request`         | succeeded, one item                                             |
+| `github.pull-request-diff`    | refused, `github-diff-unavailable`, native refusal              |
+| `github.pull-request-files`   | succeeded, 20 items, `truncated: true`, `nextPage: 2`, one read |
+| Further provider reads        | none                                                            |
+| Answer names GitHub's refusal | yes                                                             |
+| Answer names what was read    | yes: the first page, files 1 to 20, of 900 changed files        |
+
+The two runs before the Chat instruction was added ended on their own as well and named the
+refusal, but did not say that only the first page had been read.
 
 The repeatability test now runs two complete resets against the scripted GitHub API using the
 live seeder and lock. Both generations have the same fixture digest, different generation IDs and
@@ -241,7 +261,9 @@ The ordinary Chat route's verified mixed Jira and GitHub offer contains 26 tool 
 The production gateway bridge measured 16,263 serialized bytes and estimated 4,879 catalog
 tokens. The six GitHub definitions account for 2,447 bytes and about 755 estimated catalog
 tokens. The full first prompt, 1,024 answer tokens and 256 safety-margin tokens total 7,096
-against the existing 8,192-token overflow pin. Larger Jira schemas reach mixed turns through
+against the existing 8,192-token overflow pin. The instruction about trimmed results added on
+2026-12-03 lengthens that prompt by roughly 60 tokens (an estimate, not remeasured); the pin test
+still passes. Larger Jira schemas reach mixed turns through
 the same Jira discovery tools. The Jira-only catalog retains its existing default selection.
 
 ## Standalone MCP client

@@ -18,6 +18,7 @@ import {
 } from "../github-connection-verification.js";
 import { projectGitHubOperation } from "./projections.js";
 import {
+  GITHUB_READ_INCOMPLETE_RULE,
   githubReadRefusal as refusal,
   isGitHubReadRefusal,
   type GitHubReadRefusal,
@@ -149,23 +150,34 @@ function budget(value: number): number {
   return Number.isSafeInteger(value) ? Math.min(48_000, Math.max(0, value)) : 0;
 }
 
-function fitProjection(
-  data: CatalogJsonObject,
+function retainedItems(
+  base: CatalogJsonObject,
   items: readonly CatalogJsonObject[],
   maxBytes: number,
-): CatalogJsonObject {
+): readonly CatalogJsonObject[] {
   const retained = [];
-  let bytes = catalogJsonBytes({ ...data, items: [], truncated: true });
+  let bytes = catalogJsonBytes({ ...base, items: [] });
   for (const item of items) {
     bytes += catalogJsonBytes(item) + 1;
     if (bytes > maxBytes) break;
     retained.push(item);
   }
-  return {
-    ...data,
-    items: retained,
-    truncated: data.truncated === true || retained.length < items.length,
-  };
+  return retained;
+}
+
+function fitProjection(
+  data: CatalogJsonObject,
+  items: readonly CatalogJsonObject[],
+  maxBytes: number,
+): CatalogJsonObject {
+  const incomplete = { ...data, truncated: true, rule: GITHUB_READ_INCOMPLETE_RULE };
+  if (data.truncated !== true) {
+    // A complete result is measured as it is sent: the rule costs it nothing.
+    const whole = retainedItems(data, items, maxBytes);
+    if (whole.length === items.length) return { ...data, items: whole };
+  }
+  // Measured with the rule an incomplete result carries, so a cut made here still fits.
+  return { ...incomplete, items: retainedItems(incomplete, items, maxBytes) };
 }
 
 type ReadProjection = NonNullable<ReturnType<typeof projectGitHubOperation>>;
