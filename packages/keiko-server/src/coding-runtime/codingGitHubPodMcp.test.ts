@@ -182,6 +182,7 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
       detach: detachChats,
       connectionRetired: () => undefined,
       finished: () => undefined,
+      failed: () => undefined,
     });
     expect(detachChats).toHaveBeenCalledOnce();
     await expect(invoke(relay, RUN, "tools/call", read)).rejects.toMatchObject({

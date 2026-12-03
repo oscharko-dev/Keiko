@@ -320,6 +320,15 @@ function RotateButtons({
   );
 }
 
+// A 32-bit mark of a token (FNV-1a): it tells two tokens apart and gives neither back.
+function tokenMark(token: string): number {
+  let mark = 0x811c9dc5;
+  for (const character of token) {
+    mark = Math.imul(mark ^ (character.codePointAt(0) ?? 0), 0x01000193);
+  }
+  return mark >>> 0;
+}
+
 function RotateForm({
   ctrl,
   connection,
@@ -331,6 +340,10 @@ function RotateForm({
   const id = useId();
   const form = useRef<HTMLFormElement | null>(null);
   const [token, setToken] = useState("");
+  // One key per token this form sends: sending the same token again after a lost reply resumes
+  // the attempt on the server and stores no second token, and another token is another attempt.
+  // The token itself is not kept; a short mark of it is enough to tell the two apart.
+  const attempt = useRef<{ readonly mark: number; readonly key: string } | undefined>(undefined);
   useEffect(() => {
     form.current?.querySelector("input")?.focus();
   }, []);
@@ -339,7 +352,9 @@ function RotateForm({
     if (ctrl.busy || token.length === 0) return;
     const secret = token;
     setToken("");
-    ctrl.rotate(secret);
+    const mark = tokenMark(secret);
+    if (attempt.current?.mark !== mark) attempt.current = { mark, key: crypto.randomUUID() };
+    ctrl.rotate(secret, attempt.current.key);
   };
   return (
     <form

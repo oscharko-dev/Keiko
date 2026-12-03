@@ -98,6 +98,11 @@ export function isGitHubConnectionId(value: unknown): value is string {
   return typeof value === "string" && CONNECTION_ID.test(value);
 }
 
+/** The id a new connection will take: reserved before the save that creates it. */
+export function newGitHubConnectionId(): string {
+  return `github:${randomUUID()}`;
+}
+
 export function isGitHubSecretRef(value: unknown): value is string {
   return typeof value === "string" && SECRET_REF.test(value);
 }
@@ -224,18 +229,30 @@ function priorRecord(
   return prior;
 }
 
+// A new connection takes the id its caller reserved, so an intent written before the save can
+// name it. A reserved id that is already stored is no new connection.
+function newConnectionId(
+  records: readonly GitHubStoredConnection[],
+  reserved: string | undefined,
+): string {
+  if (reserved === undefined) return newGitHubConnectionId();
+  if (!isGitHubConnectionId(reserved) || records.some(({ view }) => view.id === reserved))
+    throw new GitHubConnectionCustodyError("changed");
+  return reserved;
+}
+
 function commitCandidate(
   options: GitHubConnectionCustodyOptions,
   verification: Extract<GitHubVerifiedCandidate, { status: "verified" }>,
   token: string,
-  edit: EditIdentity | undefined,
+  target: { readonly edit: EditIdentity | undefined; readonly reservedId: string | undefined },
   correlationId: string,
   retirement: ConnectorCredentialRetirement | undefined,
 ): GitHubConnectionView {
   return withCustodyLease(options, () => {
     const records = options.metadata.snapshot() ?? [];
-    const prior = priorRecord(records, edit);
-    const id = prior?.view.id ?? `github:${randomUUID()}`;
+    const prior = priorRecord(records, target.edit);
+    const id = prior?.view.id ?? newConnectionId(records, target.reservedId);
     const view = createView(
       verification,
       { id, generation: (prior?.view.generation ?? 0) + 1 },
@@ -263,11 +280,16 @@ function resolver(
 
 export interface GitHubConnectionCustody {
   readonly list: (correlationId?: string) => readonly GitHubConnectionView[];
+  /**
+   * Stores a verified token. Without `edit` it becomes a new connection, under `reservedId` when
+   * the caller reserved one with `newGitHubConnectionId`.
+   */
   readonly save: (
     baseUrl: unknown,
     token: unknown,
     edit: EditIdentity | undefined,
     context: GitHubConnectionWriteContext,
+    reservedId?: string,
   ) => Promise<GitHubConnectionSaveResponse>;
   readonly verify: (
     identity: EditIdentity,
@@ -316,6 +338,7 @@ async function save(
   edit: EditIdentity | undefined,
   context: GitHubConnectionWriteContext,
   retirement: ConnectorCredentialRetirement | undefined,
+  reservedId?: string,
 ): Promise<GitHubConnectionSaveResponse> {
   const endpoints = githubConnectionEndpoints(baseUrl);
   assertWriteAuthority(context);
@@ -344,7 +367,7 @@ async function save(
     options,
     verified,
     token,
-    edit,
+    { edit, reservedId },
     context.correlationId,
     retirement,
   );
@@ -446,7 +469,8 @@ export function createGitHubConnectionCustody(options: GitHubConnectionCustodyOp
         retirement?.recover(correlationId);
         return options.metadata.list().map(({ view }) => view);
       },
-      save: (url, token, edit, context) => save(options, url, token, edit, context, retirement),
+      save: (url, token, edit, context, reservedId) =>
+        save(options, url, token, edit, context, retirement, reservedId),
       verify: (identity, context) => verifySaved(options, identity, context, retirement),
       remove: (identity, context): void => {
         remove(options, identity, context, retirement);

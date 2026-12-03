@@ -148,6 +148,33 @@ export interface GitHubPodListResponse {
 export type GitHubPodSaveResponse =
   GitHubConnectionFailure | { readonly status: "saved"; readonly pod: GitHubPodView };
 
+/** Replaces the token of every Pod of one connection in a single server-owned step. */
+export interface GitHubTokenRotationRequest {
+  /** The generation of the connection whose token is replaced. */
+  readonly generation: number;
+  readonly token: string;
+  /**
+   * Names one attempt. A repeat with the same key resumes that attempt or returns its outcome and
+   * never stores a second token for it.
+   */
+  readonly key: string;
+}
+
+export type GitHubTokenRotationResponse =
+  /** Nothing was stored: the new token itself was refused. */
+  | GitHubConnectionFailure
+  | {
+      readonly status: "finished";
+      /** The Pods that now use the new token. */
+      readonly moved: number;
+      /** The Pods that used the replaced connection when the rotation started. */
+      readonly total: number;
+      /** Why a Pod stayed on the previous token, when one did. */
+      readonly refusal?: GitHubConnectionFailure;
+      /** A stored token no Pod uses any more could not be deleted and is left behind. */
+      readonly unusedConnectionKept: boolean;
+    };
+
 export interface GitHubPodAddRepositoryRequest {
   readonly expectedRevision: number;
   readonly repository: string;

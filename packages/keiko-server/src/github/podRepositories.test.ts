@@ -2,13 +2,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   GITHUB_POD_VERIFICATION_CONCURRENCY,
   gitHubPodVerificationBudgetMs,
+  proveEachGitHubRepository,
   proveGitHubRepositories,
 } from "./podRepositories.js";
 
 type Body = Record<string, unknown> | unknown[];
 type ProbeResult =
   | { readonly status: "read"; readonly body: unknown; readonly more: boolean }
-  | { readonly status: "failed"; readonly reason: "unreachable" | "repository-unavailable" };
+  | {
+      readonly status: "failed";
+      readonly reason:
+        | "unreachable"
+        | "repository-unavailable"
+        | "primary-rate-limit"
+        | "secondary-rate-limit"
+        | "invalid-or-expired-token";
+    };
 
 const MAX_REPOSITORIES = 50;
 const OWNER = "fixture-organization";
@@ -372,5 +381,72 @@ describe("proveGitHubRepositories", () => {
     await quiet();
     expect(signals.every((signal) => signal.aborted)).toBe(true);
     expect(started).toEqual(metadataPaths([1, 2, 3, 4]));
+  });
+});
+
+describe("proveEachGitHubRepository", () => {
+  it("decides a repository the token cannot read on its own and still asks the others", async () => {
+    const harness = gatedProbe((path) =>
+      path === `/repos/${OWNER}/repo-2`
+        ? { status: "failed", reason: "repository-unavailable" }
+        : undefined,
+    );
+    let done = false;
+    const outcome = proveEachGitHubRepository(harness.probe, repositories(6)).then((result) => {
+      done = true;
+      return result;
+    });
+    await drain(harness, () => done);
+    const result = await outcome;
+    if ("status" in result) throw new Error("Expected one proof per repository.");
+    expect(result.map((proof) => ("status" in proof ? proof.reason : proof.id))).toEqual([
+      1,
+      "repository-unavailable",
+      3,
+      4,
+      5,
+      6,
+    ]);
+    // The refused repository costs one request, every other one its two.
+    expect(harness.started).toHaveLength(1 + 5 * 2);
+    expect(harness.peak()).toBeLessThanOrEqual(GITHUB_POD_VERIFICATION_CONCURRENCY);
+  });
+
+  it.each(["primary-rate-limit", "secondary-rate-limit", "invalid-or-expired-token"] as const)(
+    "ends the whole verification on %s and asks no further repository",
+    async (reason) => {
+      const harness = gatedProbe((path) =>
+        path === `/repos/${OWNER}/repo-3` ? { status: "failed", reason } : undefined,
+      );
+      let done = false;
+      const outcome = proveEachGitHubRepository(harness.probe, repositories(MAX_REPOSITORIES)).then(
+        (result) => {
+          done = true;
+          return result;
+        },
+      );
+      // The refusal has settled while the sibling reads are still open.
+      await quiet();
+      await drain(harness, () => done);
+      expect(await outcome).toEqual({ status: "failed", reason });
+      expect(harness.started).toEqual(metadataPaths([1, 2, 3, 4]));
+    },
+  );
+
+  it("returns an interruption, not proofs, when the caller aborts", async () => {
+    const harness = gatedProbe();
+    const controller = new AbortController();
+    const outcome = proveEachGitHubRepository(harness.probe, repositories(8), {
+      signal: controller.signal,
+    });
+    controller.abort();
+    harness.releaseAll();
+    expect(await outcome).toEqual({ status: "failed", reason: "unreachable" });
+  });
+
+  it("returns no proof for no repository", async () => {
+    const harness = gatedProbe();
+    expect(await proveEachGitHubRepository(harness.probe, [])).toEqual([]);
+    expect(harness.started).toEqual([]);
   });
 });

@@ -18,7 +18,10 @@ import {
   type GitHubPodUpdateRequest,
   type GitHubPodView,
   type GitHubRepositoryPageResponse,
+  type GitHubTokenRotationResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { createConnectorCredentialRetirementJournal } from "../connector-credential-retirement.js";
+import { withGitHubConnectionStorage } from "./connectionStore.js";
 import {
   DEFAULT_GITHUB_TEMPLATE_SOURCE,
   hasValidGitHubScope,
@@ -31,6 +34,11 @@ import {
   proveGitHubRepository,
 } from "./podRepositories.js";
 import { createGitHubPodStore, MAX_GITHUB_PODS, type GitHubStoredPod } from "./podStore.js";
+import {
+  GitHubTokenRotation,
+  isGitHubTokenRotationIntent,
+  type GitHubTokenRotationSteps,
+} from "./tokenRotation.js";
 import type { GitHubConnectionRuntime } from "./wiring.js";
 
 type Context = Parameters<GitHubConnectionRuntime["request"]>[2];
@@ -58,6 +66,15 @@ export interface GitHubPodRemovalSteps {
   readonly connectionRetired: () => void;
   /** The Pod's row is gone. */
   readonly finished: () => void;
+  /**
+   * A started removal could not be finished while others had their turn. The first such failure
+   * is thrown to the caller; every further one is reported here, so none is lost.
+   */
+  readonly failed: (error: unknown) => void;
+}
+
+function reportRemovalFailure(steps: GitHubPodRemovalSteps, error: unknown): void {
+  steps.failed(error);
 }
 
 export interface GitHubPodRuntime {
@@ -108,6 +125,19 @@ export interface GitHubPodRuntime {
     identity: GitHubConnectionIdentity,
     context: Pick<OperationContext, "correlationId" | "current">,
   ) => "removed" | "in-use";
+  /**
+   * Replaces the token of every Pod of this owner on one connection. `key` names the attempt: a
+   * repeat resumes it or returns its outcome and stores no second token.
+   */
+  readonly rotateToken: (
+    source: GitHubConnectionIdentity,
+    token: unknown,
+    key: string,
+    context: OperationContext,
+    steps: GitHubTokenRotationSteps,
+  ) => Promise<GitHubTokenRotationResponse>;
+  /** Settles rotations an earlier request started and never finished. */
+  readonly finishRotations: (correlationId: string, steps: GitHubTokenRotationSteps) => void;
   readonly activityLog: GitHubConnectionRuntime["activityLog"];
 }
 
@@ -143,15 +173,58 @@ function compareScope(left: GitHubStoredPod, right: GitHubStoredPod): boolean {
   return facts(left) === facts(right);
 }
 
+// The record of started token rotations. It is written before the token it names is stored, so a
+// journal that cannot be written fails the request as connection storage.
+function rotationJournal(
+  configPath: string,
+): ReturnType<typeof createConnectorCredentialRetirementJournal> {
+  const journal = createConnectorCredentialRetirementJournal(
+    configPath,
+    "github-token-rotations.json",
+    isGitHubTokenRotationIntent,
+  );
+  return {
+    list: () => withGitHubConnectionStorage("read", () => journal.list()),
+    add: (entry) => withGitHubConnectionStorage("write", () => journal.add(entry)),
+    remove: (entry): void => {
+      withGitHubConnectionStorage("write", () => {
+        journal.remove(entry);
+      });
+    },
+  };
+}
+
 class PodRuntime implements GitHubPodRuntime {
   readonly #options: RuntimeOptions;
   readonly #store: ReturnType<typeof createGitHubPodStore>;
+  readonly #rotation: GitHubTokenRotation;
   readonly activityLog: GitHubPodRuntime["activityLog"];
 
   constructor(options: RuntimeOptions) {
     this.#options = options;
     this.#store = createGitHubPodStore(options.configPath);
     this.activityLog = options.connections.activityLog;
+    this.#rotation = new GitHubTokenRotation({
+      connections: options.connections,
+      store: this.#store,
+      journal: rotationJournal(options.configPath),
+      assertCurrent,
+      next: nextGeneration,
+    });
+  }
+
+  rotateToken(
+    source: GitHubConnectionIdentity,
+    token: unknown,
+    key: string,
+    context: OperationContext,
+    steps: GitHubTokenRotationSteps,
+  ): Promise<GitHubTokenRotationResponse> {
+    return this.#rotation.rotate(source, token, key, context, steps);
+  }
+
+  finishRotations(correlationId: string, steps: GitHubTokenRotationSteps): void {
+    this.#rotation.finishStarted(correlationId, steps);
   }
 
   #connection(identity: GitHubConnectionIdentity): ReturnType<GitHubConnectionRuntime["read"]> {
@@ -423,8 +496,9 @@ class PodRuntime implements GitHubPodRuntime {
     // Nothing to finish is the ordinary case and needs no write lease.
     if (started().length === 0) return;
     this.#options.connections.withPodWriteLease(() => {
-      // One removal that cannot be finished does not hold the others back: each is tried, and
-      // the first failure is reported once every other removal had its turn.
+      // One removal that cannot be finished does not hold the others back: each is tried. The
+      // first failure is thrown once every other removal had its turn, and each further one is
+      // reported as it happens.
       const failures: unknown[] = [];
       for (const pod of started()) {
         try {
@@ -433,6 +507,7 @@ class PodRuntime implements GitHubPodRuntime {
           this.#store.finishRemoval(pod.id);
           steps.finished();
         } catch (error) {
+          if (failures.length > 0) reportRemovalFailure(steps, error);
           failures.push(error);
         }
       }

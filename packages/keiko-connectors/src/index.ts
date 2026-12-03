@@ -18,6 +18,7 @@ export {
   GitHubConnectionCustodyError,
   GitHubConnectionStorageError,
   isGitHubConnectionId,
+  newGitHubConnectionId,
   isGitHubSecretRef,
   type GitHubConnectionCustody,
   type GitHubConnectionExecution,

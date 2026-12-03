@@ -1,7 +1,8 @@
 "use client";
 // What one GitHub Pod card can do with its Pod and the connection behind it: check the connection,
 // replace its token, bring the Pod back onto a changed connection, and remove the Pod. Whether a
-// connection is still in use is the server's decision: it retires the token with the last Pod.
+// connection is still in use is the server's decision: it retires the token with the last Pod, and
+// it owns a token replacement from the first stored byte to the last.
 import { useRef, useState } from "react";
 import type {
   GitHubConnectionFailure,
@@ -11,13 +12,8 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { ApiError } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { rotateGitHubToken, verifyGitHubConnection } from "@/lib/github-connectors-api";
 import {
-  removeGitHubConnection,
-  saveGitHubConnection,
-  verifyGitHubConnection,
-} from "@/lib/github-connectors-api";
-import {
-  listGitHubPods,
   notifyGitHubConnectorsChanged,
   removeGitHubPod,
   updateGitHubPod,
@@ -47,7 +43,8 @@ export interface GitHubPodCardController {
   readonly close: () => void;
   readonly verify: () => void;
   readonly rebind: () => void;
-  readonly rotate: (token: string) => void;
+  /** `key` names the attempt; the same key sent again resumes it. */
+  readonly rotate: (token: string, key: string) => void;
   readonly remove: () => void;
 }
 
@@ -71,43 +68,6 @@ function rebindPod(
     defaultRepositoryId: pod.defaultRepositoryId,
     templateSource: pod.templateSource,
   });
-}
-
-// Every Pod is tried: one that cannot follow stays where it is, on a connection that still works.
-async function moveAll(
-  pods: readonly GitHubPodView[],
-  connection: GitHubConnectionView,
-): Promise<{ readonly moved: number; readonly problem: GitHubPodProblem | undefined }> {
-  const results = await Promise.all(
-    pods.map((pod) =>
-      rebindPod(pod, connection).then(
-        (result): GitHubPodProblem | undefined => (result.status === "failed" ? result : undefined),
-        (error: unknown): GitHubPodProblem => {
-          recordFailure(error);
-          return "request";
-        },
-      ),
-    ),
-  );
-  return {
-    moved: results.filter((problem) => problem === undefined).length,
-    problem: results.find((problem) => problem !== undefined),
-  };
-}
-
-/**
- * Removes a connection no Pod uses any more. The server keeps one a Pod still uses, whatever is
- * asked here. `false` when the removal failed: a stored token is then left that no Pod card
- * shows, and the person must be told.
- */
-async function discardConnection(connection: GitHubConnectionView): Promise<boolean> {
-  try {
-    await removeGitHubConnection(connection);
-    return true;
-  } catch (error) {
-    recordFailure(error);
-    return false;
-  }
 }
 
 interface CardState {
@@ -160,40 +120,34 @@ async function verifyConnection(connection: GitHubConnectionView): Promise<Outco
   return checked.status === "failed" ? { problem: checked } : { verified: true };
 }
 
-// No Pod took the new token, so the previous one is still in use and the new one is deleted
-// again. When that deletion fails, a stored token is left that no card shows: the person is told
-// both, why the Pods refused it and that it is still there.
-async function noneMoved(
-  candidate: GitHubConnectionView,
-  problem: GitHubPodProblem | undefined,
-): Promise<GitHubPodProblem> {
-  const cause =
-    problem === undefined || problem === "request" || "kind" in problem ? "request" : problem;
-  return (await discardConnection(candidate)) ? cause : { kind: "candidate-kept", cause };
-}
-
-// The new token becomes a connection of its own. A Pod moves onto it only after the server has
-// proven that Pod's repositories with it, so a Pod the new token cannot serve keeps its working
-// one. The previous connection goes once no Pod is left on it; the server decides that.
-async function replaceToken(connection: GitHubConnectionView, token: string): Promise<Outcome> {
-  // The Pods are read before anything is stored: a failed listing then leaves no candidate behind.
-  const pods = await listGitHubPods();
-  const affected = pods.filter((pod) => pod.connection.id === connection.id);
-  // No Pod uses this connection any more: there is nothing to move a new token to.
-  if (affected.length === 0) return { panel: undefined, problem: { kind: "not-replaced" } };
-  const saved = await saveGitHubConnection(connection.baseUrl, token);
-  if (saved.status === "failed") return { problem: saved };
-  const { moved, problem } = await moveAll(affected, saved.connection);
-  if (moved === 0) return { panel: undefined, problem: await noneMoved(saved.connection, problem) };
+// The server owns the whole replacement: it stores the new token as a connection of its own,
+// proves each Pod's repositories with it, moves the Pods that passed in one step and removes the
+// token nothing uses any more. A Pod the new token cannot serve keeps its working one. The key
+// names this attempt, so sending it again after a lost reply resumes it and stores no second
+// token. What comes back is what is true on the server, not what this page saw happen.
+async function replaceToken(
+  connection: GitHubConnectionView,
+  token: string,
+  key: string,
+): Promise<Outcome> {
+  const result = await rotateGitHubToken(connection, token, key);
+  // The new token itself was refused and nothing was stored: the form stays open.
+  if (result.status === "failed") return { problem: result };
+  const { moved, total, refusal, unusedConnectionKept } = result;
+  // No Pod uses this connection any more: there was nothing to move a new token to.
+  if (total === 0) return { panel: undefined, problem: { kind: "not-replaced" } };
+  if (moved === 0) {
+    // The previous token is still in use. A new token that could not be removed again is said too.
+    const cause = refusal ?? "request";
+    const problem = unusedConnectionKept ? ({ kind: "candidate-kept", cause } as const) : cause;
+    return { panel: undefined, problem };
+  }
   // Some Pods could not be served by the new token and keep the previous one: say how many.
-  if (problem !== undefined)
-    return {
-      panel: undefined,
-      problem: { kind: "partly-replaced", moved, total: affected.length },
-    };
-  return (await discardConnection(connection))
-    ? { panel: undefined, verified: true }
-    : { panel: undefined, problem: { kind: "unused-connection-kept" } };
+  if (moved < total)
+    return { panel: undefined, problem: { kind: "partly-replaced", moved, total } };
+  return unusedConnectionKept
+    ? { panel: undefined, problem: { kind: "unused-connection-kept" } }
+    : { panel: undefined, verified: true };
 }
 
 export function useGitHubPodCard(
@@ -218,7 +172,8 @@ export function useGitHubPodCard(
         const result = await rebindPod(pod, current);
         return result.status === "failed" ? { problem: result } : {};
       }),
-    rotate: (token): void => withConnection("rotate", (current) => replaceToken(current, token)),
+    rotate: (token, key): void =>
+      withConnection("rotate", (current) => replaceToken(current, token, key)),
     // The server retires the stored token with the last Pod that used it.
     remove: (): void =>
       run("remove", async () => {

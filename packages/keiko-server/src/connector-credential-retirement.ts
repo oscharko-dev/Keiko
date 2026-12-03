@@ -79,7 +79,9 @@ function validatedReferences(
 export function createConnectorCredentialRetirementJournal(
   configPath: string,
   fileName:
-    "atlassian-connector-credentials.retirements.json" | "github-connection-retirements.json",
+    | "atlassian-connector-credentials.retirements.json"
+    | "github-connection-retirements.json"
+    | "github-token-rotations.json",
   owns: (reference: unknown) => reference is string,
 ): ConnectorCredentialRetirementJournal {
   const path = join(connectorCredentialDirectory(configPath), fileName);

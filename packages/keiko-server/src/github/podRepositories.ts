@@ -143,6 +143,20 @@ export interface ProveGitHubRepositoriesOptions {
   readonly signal?: AbortSignal;
 }
 
+// What a refusal says about one repository only. Every other refusal is about the token, the
+// connection or GitHub's limits, and would be the same for the next repository.
+const REPOSITORY_REFUSALS: ReadonlySet<GitHubConnectionFailure["reason"]> = new Set([
+  "access-forbidden",
+  "missing-permission",
+  "repository-unavailable",
+  "sso-authorization-required",
+]);
+
+/** Whether a refusal ends the whole verification or only decides the repository it was given for. */
+type Terminal = (failure: GitHubConnectionFailure) => boolean;
+const EVERY_REFUSAL: Terminal = () => true;
+const BEYOND_ONE_REPOSITORY: Terminal = ({ reason }) => !REPOSITORY_REFUSALS.has(reason);
+
 const INTERRUPTED: GitHubConnectionFailure = { status: "failed", reason: "unreachable" };
 
 // The shared boundary of every provider request of one verification. A request already in flight
@@ -171,10 +185,15 @@ interface Verification {
 }
 
 // An interruption is not a refusal of this repository; only a real one becomes the reason.
-function record(state: Verification, index: number, result: Proof, signal: AbortSignal): void {
+function record(
+  state: Verification,
+  index: number,
+  result: Proof,
+  stop: { readonly signal: AbortSignal; readonly terminal: Terminal },
+): void {
   state.results[index] = result;
-  if ("status" in result && state.terminal === undefined && !signal.aborted)
-    state.terminal = result;
+  const ends = "status" in result && stop.terminal(result);
+  if (ends && state.terminal === undefined && !stop.signal.aborted) state.terminal = result;
 }
 
 function verificationResult(
@@ -200,6 +219,41 @@ export async function proveGitHubRepositories(
   repositories: readonly GitHubRepositoryIdentity[],
   options: ProveGitHubRepositoriesOptions = {},
 ): Promise<GitHubConnectionFailure | readonly GitHubPodRepository[]> {
+  return verificationResult(await verify(probe, repositories, options, EVERY_REFUSAL));
+}
+
+/** What one repository's proof came to: the repository, or the refusal that is about it alone. */
+export type GitHubRepositoryProof = GitHubConnectionFailure | GitHubPodRepository;
+
+/**
+ * Proves each repository on its own, with the same bounds. A refusal that is about one repository
+ * decides that repository and the others are still asked. A refusal about the token, the
+ * connection or a rate limit ends the verification and is returned alone: it would repeat for
+ * every further repository, and asking on would only spend the limit that was just reached.
+ */
+export async function proveEachGitHubRepository(
+  probe: Probe,
+  repositories: readonly GitHubRepositoryIdentity[],
+  options: ProveGitHubRepositoriesOptions = {},
+): Promise<GitHubConnectionFailure | readonly GitHubRepositoryProof[]> {
+  const state = await verify(probe, repositories, options, BEYOND_ONE_REPOSITORY);
+  if (state.terminal !== undefined) return state.terminal;
+  const proofs: GitHubRepositoryProof[] = [];
+  for (const result of state.results) {
+    // A repository that was never asked, or whose request was cut off, has no proof of its own.
+    if (result === undefined || ("status" in result && BEYOND_ONE_REPOSITORY(result)))
+      return INTERRUPTED;
+    proofs.push(result);
+  }
+  return proofs;
+}
+
+async function verify(
+  probe: Probe,
+  repositories: readonly GitHubRepositoryIdentity[],
+  options: ProveGitHubRepositoriesOptions,
+  terminal: Terminal,
+): Promise<Verification> {
   const width = Math.min(
     Math.max(1, options.concurrency ?? GITHUB_POD_VERIFICATION_CONCURRENCY),
     Math.max(1, repositories.length),
@@ -224,7 +278,7 @@ export async function proveGitHubRepositories(
     const repository = repositories[index];
     if (state.terminal !== undefined || signal.aborted || repository === undefined) return;
     state.next = index + 1;
-    record(state, index, await proveOne(guarded, repository), signal);
+    record(state, index, await proveOne(guarded, repository), { signal, terminal });
     return work();
   };
   try {
@@ -235,5 +289,5 @@ export async function proveGitHubRepositories(
     // go of what is still in flight.
     stop.abort();
   }
-  return verificationResult(state);
+  return state;
 }

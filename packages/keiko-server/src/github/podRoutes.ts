@@ -1,7 +1,9 @@
 import { GitHubConnectionCustodyError, isGitHubConnectionId } from "@oscharko-dev/keiko-connectors";
 import {
   isGitHubPodId,
+  type GitHubConnectionIdentity,
   type GitHubPodSaveResponse,
+  type GitHubTokenRotationResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   finishPodChatInvalidations,
@@ -32,6 +34,7 @@ import { recordGitHubConnectionActivity } from "./connectionActivity.js";
 import { GitHubPodError, type GitHubPodRemovalSteps, type GitHubPodRuntime } from "./podRuntime.js";
 import { GitHubPodStorageError } from "./podStore.js";
 import { gitHubStorageFailure } from "./storageFailure.js";
+import { isGitHubTokenRotationKey, type GitHubTokenRotationSteps } from "./tokenRotation.js";
 
 type Deps = Pick<
   UiHandlerDeps,
@@ -55,6 +58,7 @@ const SCOPE_FIELDS = new Set([
   "templateSource",
 ]);
 const CREATE_FIELDS = new Set([...SCOPE_FIELDS, "displayName"]);
+const ROTATION_FIELDS = new Set(["generation", "token", "key"]);
 const UPDATE_FIELDS = new Set([...CREATE_FIELDS, "expectedRevision"]);
 
 function result(body: RouteResult["body"]): RouteResult {
@@ -144,16 +148,39 @@ function reportRouteError(
     reportFailure(ctx, pods, action, error.code);
     return podErrorResponse(ctx, error);
   }
-  if (error instanceof GitHubConnectionCustodyError && error.code === "storage-busy") {
-    reportFailure(ctx, pods, action, "storage-busy");
-    return refusal(ctx, 503, "GITHUB_PODS_BUSY", "The GitHub Pod store is busy. Retry shortly.");
-  }
+  if (error instanceof GitHubConnectionCustodyError)
+    return custodyErrorResponse(ctx, pods, action, error);
   const storage = gitHubStorageFailure(error);
   reportFailure(ctx, pods, action, storage === undefined ? "internal" : "storage-unavailable");
   diagnose(ctx, diagnostics, storage?.operation ?? "github.pod.route", error);
   return storage === undefined
     ? refusal(ctx, 500, "INTERNAL_ERROR", "The GitHub Pod request could not be completed.")
     : unavailable(ctx);
+}
+
+// What the connection store refuses while a Pod request runs: it is busy, the connection is no
+// longer the one the request named, the session changed, or no further token can be stored.
+function custodyErrorResponse(
+  ctx: RouteContext,
+  pods: GitHubPodRuntime,
+  action: GitHubPodAction,
+  error: GitHubConnectionCustodyError,
+): RouteResult {
+  if (error.code === "storage-busy") {
+    reportFailure(ctx, pods, action, "storage-busy");
+    return refusal(ctx, 503, "GITHUB_PODS_BUSY", "The GitHub Pod store is busy. Retry shortly.");
+  }
+  if (error.code === "credential-limit") {
+    reportFailure(ctx, pods, action, "limit");
+    return refusal(
+      ctx,
+      409,
+      "GITHUB_CONNECTION_LIMIT",
+      "Remove an unused connection before adding another.",
+    );
+  }
+  reportFailure(ctx, pods, action, error.code);
+  return podErrorResponse(ctx, new GitHubPodError(error.code));
 }
 
 function requestAuthority(
@@ -206,11 +233,26 @@ async function withPodRequest(
 // A removed Pod is one line; a connection it took along is a second one, in the connection
 // operation, so a timeline tells a kept shared connection from a retired last one.
 function removalSteps(
+  ctx: RouteContext,
   deps: Deps,
   pods: GitHubPodRuntime,
   correlationId: string,
 ): GitHubPodRemovalSteps {
   return {
+    failed: (error): void => {
+      reportFailure(
+        ctx,
+        pods,
+        "delete",
+        gitHubStorageFailure(error) ? "storage-unavailable" : "internal",
+      );
+      diagnose(
+        ctx,
+        deps.diagnostics,
+        gitHubStorageFailure(error)?.operation ?? "github.pod.route",
+        error,
+      );
+    },
     detach: (podId): void => {
       detachDeletedPod(deps, pods, podId, correlationId);
     },
@@ -233,7 +275,7 @@ function finishStartedRemovals(
 ): void {
   const { correlationId, ownerDigest, signal } = authority;
   try {
-    pods.finishRemovals(ownerDigest, correlationId, removalSteps(deps, pods, correlationId));
+    pods.finishRemovals(ownerDigest, correlationId, removalSteps(ctx, deps, pods, correlationId));
   } catch (error) {
     // An unreadable store fails the listing itself, which reports it once.
     if (error instanceof GitHubPodStorageError && error.phase === "read") throw error;
@@ -241,9 +283,113 @@ function finishStartedRemovals(
   }
 }
 
+// A stored token is one line in the connection operation when it comes and one when it goes, so a
+// timeline shows what a rotation left stored. A token that could not be removed is diagnosed.
+function rotationSteps(
+  ctx: RouteContext,
+  deps: Deps,
+  pods: GitHubPodRuntime,
+  correlationId: string,
+): GitHubTokenRotationSteps {
+  const connection = (
+    action: "create" | "delete",
+    outcome: "completed" | "refused",
+    reason?: "storage-unavailable" | "storage-busy",
+  ): void => {
+    recordGitHubConnectionActivity(pods.activityLog, correlationId, action, outcome, reason);
+  };
+  return {
+    connectionStored: (): void => {
+      connection("create", "completed");
+    },
+    connectionRetired: (): void => {
+      connection("delete", "completed");
+    },
+    cleanupFailed: (error): void => {
+      const busy = error instanceof GitHubConnectionCustodyError && error.code === "storage-busy";
+      connection("delete", "refused", busy ? "storage-busy" : "storage-unavailable");
+      const operation = gitHubStorageFailure(error)?.operation ?? "github.pod.rotate-token";
+      diagnose(ctx, deps.diagnostics, operation, error);
+    },
+  };
+}
+
+// A rotation that stopped after its intent became durable is settled by the next listing, so a
+// stored token no Pod took does not wait for the person to retry.
+function finishStartedRotations(
+  ctx: RouteContext,
+  deps: Deps,
+  pods: GitHubPodRuntime,
+  authority: OperationContext,
+): void {
+  const { correlationId, signal } = authority;
+  try {
+    pods.finishRotations(correlationId, rotationSteps(ctx, deps, pods, correlationId));
+  } catch (error) {
+    reportRouteError(ctx, pods, "rotate-token", error, deps.diagnostics, signal);
+  }
+}
+
+function rotationInput(
+  ctx: RouteContext,
+  body: Record<string, unknown>,
+):
+  | { readonly source: GitHubConnectionIdentity; readonly key: string; readonly token: string }
+  | undefined {
+  const id = decodedId(ctx.params.id);
+  const { generation, key, token } = body;
+  if (Object.keys(body).some((field) => !ROTATION_FIELDS.has(field))) return undefined;
+  if (!isGitHubConnectionId(id) || !positivePodInteger(generation)) return undefined;
+  // A request without a token is refused here, before anything about it is recorded.
+  if (typeof token !== "string" || token.length === 0) return undefined;
+  return isGitHubTokenRotationKey(key) ? { source: { id, generation }, key, token } : undefined;
+}
+
+// A rotation that moved no Pod because the new token was refused is a refusal with that reason.
+// Every other finished rotation is recorded with the number of Pods that moved, and with the
+// reason a Pod stayed behind when one did.
+function recordRotation(
+  ctx: RouteContext,
+  pods: GitHubPodRuntime,
+  response: GitHubTokenRotationResponse,
+): void {
+  const refused = response.status === "failed" ? response : response.refusal;
+  if (refused !== undefined && (response.status === "failed" || response.moved === 0)) {
+    reportFailure(ctx, pods, "rotate-token", refused.reason);
+    return;
+  }
+  recordGitHubPodActivity(
+    pods.activityLog,
+    correlationIdOrUnknown(ctx.correlationId),
+    "rotate-token",
+    "completed",
+    refused?.reason,
+    response.status === "finished" ? response.moved : 0,
+  );
+}
+
+function rotateToken(ctx: RouteContext, deps: Deps): Promise<RouteResult> {
+  return withPodRequest(ctx, deps, "rotate-token", async (pods, authority) => {
+    const body = await readJsonRequestBodyOutcome(ctx.req, 8192, authority.correlationId);
+    if (!authority.current()) throw new GitHubPodError("authorization-changed");
+    if (body.kind === "rejected") {
+      reportFailure(ctx, pods, "rotate-token", "invalid-request");
+      return body.response;
+    }
+    const input = rotationInput(ctx, body.value);
+    if (input === undefined) return invalidRequest(ctx, pods, "rotate-token");
+    const steps = rotationSteps(ctx, deps, pods, authority.correlationId);
+    const { source, key, token } = input;
+    const response = await pods.rotateToken(source, token, key, authority, steps);
+    recordRotation(ctx, pods, response);
+    return result(response);
+  });
+}
+
 function listPods(ctx: RouteContext, deps: Deps): Promise<RouteResult> {
   return withPodRequest(ctx, deps, "list", (pods, authority) => {
     finishStartedRemovals(ctx, deps, pods, authority);
+    finishStartedRotations(ctx, deps, pods, authority);
     const listed = pods.list(authority.ownerDigest);
     recordGitHubPodActivity(
       pods.activityLog,
@@ -437,7 +583,7 @@ async function updateExisting(
     return invalidRequest(ctx, pods, action === "update" ? updateAction(body) : action);
   if (action === "delete") {
     if (Object.keys(body).length !== 1) return invalidRequest(ctx, pods, action);
-    const steps = removalSteps(deps, pods, authority.correlationId);
+    const steps = removalSteps(ctx, deps, pods, authority.correlationId);
     pods.remove(podId, expectedRevision, authority, steps);
     return result({ ok: true });
   }
@@ -480,4 +626,5 @@ export const githubPodRoutes = [
     pattern: `${BASE}/connections/:id/repositories`,
     handler: listRepositories,
   },
+  { method: "POST", pattern: `${BASE}/connections/:id/rotate`, handler: rotateToken },
 ] satisfies readonly RouteDefinition[];

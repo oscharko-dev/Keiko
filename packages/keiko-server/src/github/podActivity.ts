@@ -18,7 +18,8 @@ export type GitHubPodAction =
   | "add-repository"
   | "delete"
   | "bind"
-  | "unbind";
+  | "unbind"
+  | "rotate-token";
 type Outcome = "completed" | "refused";
 export type GitHubPodFailure =
   | GitHubConnectionFailureReason
@@ -58,6 +59,7 @@ const GITHUB_POD_ACTIVITY = defineActivityLogOperation({
         "delete",
         "bind",
         "unbind",
+        "rotate-token",
       ],
     },
     outcome: {

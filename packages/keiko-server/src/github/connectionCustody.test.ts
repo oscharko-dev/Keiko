@@ -139,6 +139,39 @@ function fixture({ onTestFinished }: TestContext): {
   return { configPath, metadataPath, open, vault, cleanup };
 }
 
+it("stores a new connection under the id its caller reserved", async (context) => {
+  const { open } = fixture(context);
+  const reserved = "github:99999999-aaaa-4bbb-8ccc-dddddddddddd";
+  const { custody } = open();
+  const stored = await custody.save("https://github.com", TOKEN, undefined, CONTEXT, reserved);
+  expect(stored).toMatchObject({ status: "saved", connection: { id: reserved, generation: 1 } });
+  expect(custody.list(CORRELATION).map(({ id }) => id)).toEqual([reserved]);
+});
+
+it.for([
+  ["an id that is already stored", "github:99999999-aaaa-4bbb-8ccc-dddddddddddd"],
+  ["a value that is no connection id", "github:not-an-id"],
+] as const)(
+  "refuses %s as a reserved id and stores no second token",
+  async ([, reserved], context) => {
+    const { open, vault } = fixture(context);
+    const { custody } = open();
+    await custody.save(
+      "https://github.com",
+      TOKEN,
+      undefined,
+      CONTEXT,
+      "github:99999999-aaaa-4bbb-8ccc-dddddddddddd",
+    );
+    const stored = vault.list().length;
+    await expect(
+      custody.save("https://github.com", TOKEN, undefined, CONTEXT, reserved),
+    ).rejects.toMatchObject({ code: "changed" });
+    expect(custody.list(CORRELATION)).toHaveLength(1);
+    expect(vault.list()).toHaveLength(stored);
+  },
+);
+
 it("keeps three unjournaled GitHub tokens with a valid empty metadata snapshot", async (context) => {
   const { open, metadataPath, vault, cleanup } = fixture(context);
   await open().custody.save("https://github.com", TOKEN, undefined, CONTEXT);

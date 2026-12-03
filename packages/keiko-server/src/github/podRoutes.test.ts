@@ -400,6 +400,7 @@ describe("GitHub Pod human routes", () => {
       detach: () => undefined,
       connectionRetired: () => undefined,
       finished,
+      failed: () => undefined,
     });
     return finished.mock.calls.length;
   }
@@ -457,7 +458,23 @@ describe("GitHub Pod human routes", () => {
     } finally {
       failure.mockRestore();
     }
+    // Neither removal can be finished: the first failure is thrown, the second one is reported.
+    const reported = vi.fn();
+    expect(() => {
+      f.pods.finishRemovals(f.ownerDigest, CORRELATION, {
+        detach: () => {
+          throw new Error("Synthetic detach failure of both");
+        },
+        connectionRetired: () => undefined,
+        finished: () => undefined,
+        failed: reported,
+      });
+    }).toThrow("Synthetic detach failure of both");
+    expect(reported).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "Synthetic detach failure of both" }),
+    );
     const finished = vi.fn();
+    const failed = vi.fn();
     const detached: string[] = [];
     // The first removal cannot detach its Chats; the second is still finished in the same pass.
     expect(() => {
@@ -468,10 +485,13 @@ describe("GitHub Pod human routes", () => {
         },
         connectionRetired: () => undefined,
         finished,
+        failed,
       });
     }).toThrow("Synthetic detach failure");
     expect(detached.sort()).toEqual([pod.id, other.id].sort());
     expect(finished).toHaveBeenCalledTimes(1);
+    // The one failure is thrown to the caller, so it is not reported a second time.
+    expect(failed).not.toHaveBeenCalled();
     // Only the poisoned removal is still pending.
     expect(pendingRemovals(f, f.pods)).toBe(1);
   });
@@ -1098,5 +1118,602 @@ describe("GitHub Pod human routes", () => {
       expect(line).not.toContain("fixture-organization");
       expect(line).not.toContain(pod.id);
     }
+  });
+});
+
+const NEW_TOKEN = "synthetic-rotated-connection-secret";
+const ROTATION_KEY = "11111111-2222-4333-8444-555555555555";
+const OTHER_KEY = "66666666-7777-4888-9999-aaaaaaaaaaaa";
+
+/** The paths GitHub was asked with the new token, in order. */
+function askedWithNewToken(f: Fixture): string[] {
+  return f.fetchImpl.mock.calls
+    .filter(([, init]) => new Headers(init?.headers).get("authorization") === `Bearer ${NEW_TOKEN}`)
+    .map(([input]) => requestUrl(input).pathname);
+}
+
+/** Answers the new token's requests from `answer`; every other request stays as the fixture has it. */
+function answerNewToken(f: Fixture, answer: (path: string) => Response | Promise<Response>): void {
+  f.fetchImpl.mockImplementation((input, init) => {
+    const path = requestUrl(input).pathname;
+    const fresh = new Headers(init?.headers).get("authorization") === `Bearer ${NEW_TOKEN}`;
+    return Promise.resolve(fresh ? answer(path) : mockResponse(path));
+  });
+}
+
+async function addPod(
+  f: Fixture,
+  connection: GitHubConnectionIdentity,
+  name: string,
+  repository: typeof REPOSITORY,
+): Promise<GitHubPodView> {
+  const response = await invoke(f, {
+    method: "POST",
+    suffix: "/pods",
+    body: {
+      displayName: name,
+      connection,
+      repositories: [repository],
+      defaultRepositoryId: repository.id,
+    },
+  });
+  expect(response.body).toMatchObject({ status: "saved" });
+  const pod = f.pods.list(f.ownerDigest).find(({ displayName }) => displayName === name);
+  if (pod === undefined) throw new Error("Could not create fixture GitHub Pod.");
+  return pod;
+}
+
+function rotate(
+  f: Fixture,
+  source: GitHubConnectionIdentity,
+  body: Record<string, unknown> = {},
+): Promise<RouteResult> {
+  return invoke(f, {
+    method: "POST",
+    suffix: "/connections/:id/rotate",
+    id: source.id,
+    body: { generation: source.generation, token: NEW_TOKEN, key: ROTATION_KEY, ...body },
+  });
+}
+
+const storedConnections = (f: Fixture): string[] =>
+  f.connections.custody.list(CORRELATION).map(({ id }) => id);
+
+function startedRotations(f: Fixture): unknown {
+  const path = join(f.stateDir, "credentials", "github-token-rotations.json");
+  if (statSync(path, { throwIfNoEntry: false }) === undefined) return [];
+  return (JSON.parse(readFileSync(path, "utf8")) as { references: unknown }).references;
+}
+
+/** The persisted lines of one operation that record the given action. */
+function activity(f: Fixture, op: string, action: string): string[] {
+  f.sink.flush?.();
+  return persistedActivityLogLines(readPersistedActivityLog(f.stateDir), op).filter((line) =>
+    line.includes(`"action":"${action}"`),
+  );
+}
+
+const rotationLine = (line: string | undefined): unknown =>
+  expectActivityLogProof("github.pod.activity.body-free", line ?? "");
+
+describe("GitHub token rotation", () => {
+  it("moves every Pod to the new token in one step and retires the previous one", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    const first = await addPod(f, source, "First", REPOSITORY);
+    const second = await addPod(f, source, "Second", SECOND);
+    const response = await rotate(f, source);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      status: "finished",
+      moved: 2,
+      total: 2,
+      unusedConnectionKept: false,
+    });
+    const pods = f.pods.list(f.ownerDigest);
+    const [target] = storedConnections(f);
+    // One stored token is left, and it is not the replaced one.
+    expect(storedConnections(f)).toHaveLength(1);
+    expect(target).not.toBe(source.id);
+    expect(pods.map((pod) => pod.connection.id)).toEqual([target, target]);
+    expect(pods.map((pod) => [pod.revision, pod.generation])).toEqual([
+      [first.revision + 1, first.generation + 1],
+      [second.revision + 1, second.generation + 1],
+    ]);
+    expect(pods.every((pod) => pod.connectionCurrent)).toBe(true);
+    expect(startedRotations(f)).toEqual([]);
+    const rotations = activity(f, "github.pod.activity", "rotate-token");
+    expect(rotations).toHaveLength(1);
+    expect(rotationLine(rotations[0])).toMatchObject({
+      correlationId: CORRELATION,
+      action: "rotate-token",
+      outcome: "completed",
+      count: 2,
+    });
+    // The new token came as one stored connection and the replaced one went.
+    expect(activity(f, "github.connection.activity", "create")).toHaveLength(1);
+    expect(activity(f, "github.connection.activity", "delete")).toHaveLength(1);
+    const log = JSON.stringify(readPersistedActivityLog(f.stateDir));
+    expect(log).not.toContain(NEW_TOKEN);
+    expect(log).not.toContain(ROTATION_KEY);
+  });
+
+  it("proves a repository that several Pods share once", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    await addPod(f, source, "First", REPOSITORY);
+    await addPod(f, source, "Second", REPOSITORY);
+    await addPod(f, source, "Third", REPOSITORY);
+    expect((await rotate(f, source)).body).toMatchObject({ moved: 3, total: 3 });
+    // The token check, then one proof of the one repository: its metadata and its pull requests.
+    expect(askedWithNewToken(f).filter((path) => path.startsWith("/repos/"))).toEqual([
+      "/repos/fixture-organization/primary",
+      "/repos/fixture-organization/primary/pulls",
+    ]);
+  });
+
+  it("keeps a Pod the new token cannot serve on its working token", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    await addPod(f, source, "First", REPOSITORY);
+    await addPod(f, source, "Second", SECOND);
+    answerNewToken(f, (path) =>
+      path.startsWith("/repos/fixture-organization/second")
+        ? Response.json({ message: "private" }, { status: 404 })
+        : mockResponse(path),
+    );
+    expect((await rotate(f, source)).body).toEqual({
+      status: "finished",
+      moved: 1,
+      total: 2,
+      refusal: { status: "failed", reason: "repository-unavailable" },
+      unusedConnectionKept: false,
+    });
+    const byName = new Map(
+      f.pods.list(f.ownerDigest).map((pod) => [pod.displayName, pod.connection.id]),
+    );
+    // Both tokens are in use, so both stay stored.
+    expect(byName.get("Second")).toBe(source.id);
+    expect(byName.get("First")).not.toBe(source.id);
+    expect(storedConnections(f)).toHaveLength(2);
+    expect(startedRotations(f)).toEqual([]);
+    // The line says how many Pods moved and why one stayed.
+    const [line] = activity(f, "github.pod.activity", "rotate-token");
+    expect(rotationLine(line)).toMatchObject({
+      outcome: "completed",
+      count: 1,
+      reason: "repository-unavailable",
+    });
+  });
+
+  it("removes the new token again when no Pod can take it", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    const pod = await addPod(f, source, "First", REPOSITORY);
+    answerNewToken(f, (path) =>
+      path.startsWith("/repos/")
+        ? Response.json({ message: "private" }, { status: 404 })
+        : mockResponse(path),
+    );
+    expect((await rotate(f, source)).body).toEqual({
+      status: "finished",
+      moved: 0,
+      total: 1,
+      refusal: { status: "failed", reason: "repository-unavailable" },
+      unusedConnectionKept: false,
+    });
+    expect(storedConnections(f)).toEqual([source.id]);
+    expect(f.pods.list(f.ownerDigest)).toEqual([pod]);
+    expect(startedRotations(f)).toEqual([]);
+    const [refused] = activity(f, "github.pod.activity", "rotate-token");
+    expect(rotationLine(refused)).toMatchObject({
+      action: "rotate-token",
+      outcome: "refused",
+      reason: "repository-unavailable",
+    });
+  });
+
+  it("stops at a rate limit, moves no Pod and asks GitHub no further", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    for (const index of [1, 2, 3, 4, 5, 6]) {
+      const repository = {
+        id: 200 + index,
+        owner: "fixture-organization",
+        name: `r${String(index)}`,
+      };
+      f.fetchImpl.mockImplementation((input) => {
+        const path = requestUrl(input).pathname;
+        return Promise.resolve(
+          path === `/repos/fixture-organization/${repository.name}`
+            ? Response.json(repositoryResult(repository))
+            : mockResponse(path),
+        );
+      });
+      await addPod(f, source, `Pod ${String(index)}`, repository);
+    }
+    answerNewToken(f, (path) =>
+      path.startsWith("/repos/")
+        ? Response.json(
+            { message: "private" },
+            {
+              status: 403,
+              headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1900000000" },
+            },
+          )
+        : mockResponse(path),
+    );
+    const response = await rotate(f, source);
+    expect(response.body).toEqual({
+      status: "finished",
+      moved: 0,
+      total: 6,
+      refusal: { status: "failed", reason: "primary-rate-limit", resetAt: 1_900_000_000 },
+      unusedConnectionKept: false,
+    });
+    // Six repositories would take twelve requests. The limit ends it with the first round.
+    const asked = askedWithNewToken(f).filter((path) => path.startsWith("/repos/"));
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.length).toBeLessThanOrEqual(4);
+    expect(storedConnections(f)).toEqual([source.id]);
+    expect(f.pods.list(f.ownerDigest).every((pod) => pod.connection.id === source.id)).toBe(true);
+  });
+
+  it("stores nothing when GitHub refuses the new token itself", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    await addPod(f, source, "First", REPOSITORY);
+    answerNewToken(f, () => Response.json({ message: "private" }, { status: 401 }));
+    expect((await rotate(f, source)).body).toEqual({
+      status: "failed",
+      reason: "invalid-or-expired-token",
+    });
+    expect(storedConnections(f)).toEqual([source.id]);
+    expect(startedRotations(f)).toEqual([]);
+  });
+
+  it("answers a repeat of the same attempt with its outcome and stores no second token", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    await addPod(f, source, "First", REPOSITORY);
+    const first = await rotate(f, source);
+    const asked = askedWithNewToken(f).length;
+    // The reply was lost: the page sends the same attempt again.
+    const again = await rotate(f, source);
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual({
+      status: "finished",
+      moved: 1,
+      total: 1,
+      unusedConnectionKept: false,
+    });
+    expect(first.body).toEqual(again.body);
+    expect(askedWithNewToken(f)).toHaveLength(asked);
+    expect(storedConnections(f)).toHaveLength(1);
+  });
+
+  it("refuses a second rotation of a connection while one is running", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    await addPod(f, source, "First", REPOSITORY);
+    const reached = deferredSignal();
+    const release = deferredSignal();
+    answerNewToken(f, async (path) => {
+      if (path === "/repos/fixture-organization/primary") {
+        reached.resolve();
+        await release.promise;
+      }
+      return mockResponse(path);
+    });
+    const running = rotate(f, source);
+    await reached.promise;
+    const overlapping = await rotate(f, source, { key: OTHER_KEY });
+    expect(overlapping.status).toBe(503);
+    expect(overlapping.body).toMatchObject({ error: { code: "GITHUB_PODS_BUSY" } });
+    release.resolve();
+    expect((await running).body).toMatchObject({ status: "finished", moved: 1, total: 1 });
+    // The refused rotation stored no token of its own.
+    expect(storedConnections(f)).toHaveLength(1);
+  });
+
+  it("does not settle a running rotation from a listing", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    await addPod(f, source, "First", REPOSITORY);
+    const reached = deferredSignal();
+    const release = deferredSignal();
+    answerNewToken(f, async (path) => {
+      if (path === "/repos/fixture-organization/primary") {
+        reached.resolve();
+        await release.promise;
+      }
+      return mockResponse(path);
+    });
+    const running = rotate(f, source);
+    await reached.promise;
+    // The new token is stored and no Pod uses it yet: a listing must leave it alone.
+    expect((await invoke(f, { method: "GET", suffix: "/pods" })).status).toBe(200);
+    expect(storedConnections(f)).toHaveLength(2);
+    expect(startedRotations(f)).toHaveLength(1);
+    release.resolve();
+    expect((await running).body).toMatchObject({ status: "finished", moved: 1, total: 1 });
+    expect(storedConnections(f)).toHaveLength(1);
+  });
+
+  it("leaves a Pod that changed during the rotation where it is", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    const pod = await addPod(f, source, "First", REPOSITORY);
+    await addPod(f, source, "Second", SECOND);
+    const reached = deferredSignal();
+    const release = deferredSignal();
+    answerNewToken(f, async (path) => {
+      if (path === "/repos/fixture-organization/primary") {
+        reached.resolve();
+        await release.promise;
+      }
+      return mockResponse(path);
+    });
+    const running = rotate(f, source);
+    await reached.promise;
+    const renamed = await invoke(f, {
+      method: "PATCH",
+      suffix: "/pods/:id",
+      id: pod.id,
+      body: { expectedRevision: pod.revision, displayName: "Renamed" },
+    });
+    expect(renamed.body).toMatchObject({ status: "saved" });
+    release.resolve();
+    expect((await running).body).toMatchObject({ status: "finished", moved: 1, total: 2 });
+    const kept = f.pods.list(f.ownerDigest).find(({ id }) => id === pod.id);
+    expect(kept).toMatchObject({ displayName: "Renamed", connection: { id: source.id } });
+  });
+
+  /** Makes every write of the named credential files fail until it is restored. */
+  function failWrites(...files: string[]): { readonly restore: () => void } {
+    const real = privateJson.savePrivateJson;
+    const spy = vi.spyOn(privateJson, "savePrivateJson").mockImplementation((path, value) => {
+      if (files.some((file) => path.endsWith(file)))
+        throw Object.assign(new Error("Synthetic storage failure"), { code: "ENOSPC" });
+      real(path, value);
+    });
+    return {
+      restore: (): void => {
+        spy.mockRestore();
+      },
+    };
+  }
+
+  it("removes the new token again when the Pods cannot be written", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    await addPod(f, source, "First", REPOSITORY);
+    const storage = failWrites("github-pods.metadata.json");
+    try {
+      expect((await rotate(f, source)).status).toBe(503);
+    } finally {
+      storage.restore();
+    }
+    // No Pod moved, so the token the rotation stored does not stay behind.
+    expect(storedConnections(f)).toEqual([source.id]);
+    expect(f.pods.list(f.ownerDigest).map((pod) => pod.connection.id)).toEqual([source.id]);
+    expect(startedRotations(f)).toEqual([]);
+  });
+
+  it("settles on the next listing what a failed rotation could not clean up itself", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    await addPod(f, source, "First", REPOSITORY);
+    // Neither the Pods nor the connections can be written once the new token is stored.
+    answerNewToken(f, (path) => {
+      if (path === "/repos/fixture-organization/primary")
+        failWrites("github-pods.metadata.json", "github-connections.metadata.json");
+      return mockResponse(path);
+    });
+    try {
+      expect((await rotate(f, source)).status).toBe(503);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    // The stored new token and the record that names it are still there, and diagnosed.
+    expect(storedConnections(f)).toHaveLength(2);
+    expect(startedRotations(f)).toHaveLength(1);
+    expect(f.diagnostic).toHaveBeenCalled();
+    const restarted = { ...f, pods: f.restart() };
+    expect((await invoke(restarted, { method: "GET", suffix: "/pods" })).status).toBe(200);
+    expect(storedConnections(f)).toEqual([source.id]);
+    expect(startedRotations(f)).toEqual([]);
+  });
+
+  it("settles a rotation whose record survived a stop, from the Pods as they are stored", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    await addPod(f, source, "First", REPOSITORY);
+    // A stored new token and the record that names it, as a process that died would leave them.
+    const candidate = "github:99999999-aaaa-4bbb-8ccc-dddddddddddd";
+    const saved = await f.connections.custody.save(
+      WEB_URL,
+      NEW_TOKEN,
+      undefined,
+      { current: () => true, correlationId: CORRELATION },
+      candidate,
+    );
+    expect(saved).toMatchObject({ status: "saved", connection: { id: candidate } });
+    const bare = (id: string): string => id.slice("github:".length);
+    writeFileSync(
+      join(f.stateDir, "credentials", "github-token-rotations.json"),
+      JSON.stringify({
+        version: 1,
+        references: [`${ROTATION_KEY}|${bare(source.id)}|${bare(candidate)}`],
+      }),
+      { mode: 0o600 },
+    );
+    const restarted = { ...f, pods: f.restart() };
+    expect((await invoke(restarted, { method: "GET", suffix: "/pods" })).status).toBe(200);
+    // No Pod took the new token, so it is removed and the working one stays.
+    expect(storedConnections(f)).toEqual([source.id]);
+    expect(startedRotations(f)).toEqual([]);
+    expect(activity(f, "github.connection.activity", "delete")).toHaveLength(1);
+  });
+
+  it("resumes an attempt whose Pods already moved and stores no second token", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    const pod = await addPod(f, source, "First", REPOSITORY);
+    const candidate = "github:99999999-aaaa-4bbb-8ccc-dddddddddddd";
+    const saved = await f.connections.custody.save(
+      WEB_URL,
+      NEW_TOKEN,
+      undefined,
+      { current: () => true, correlationId: CORRELATION },
+      candidate,
+    );
+    if (saved.status !== "saved") throw new Error("Could not store the fixture candidate.");
+    // The Pod moved, and the process stopped before the replaced token was removed.
+    const moved = await invoke(f, {
+      method: "PATCH",
+      suffix: "/pods/:id",
+      id: pod.id,
+      body: {
+        expectedRevision: pod.revision,
+        connection: { id: candidate, generation: saved.connection.generation },
+        repositories: [REPOSITORY],
+        defaultRepositoryId: REPOSITORY.id,
+      },
+    });
+    expect(moved.body).toMatchObject({ status: "saved" });
+    const bare = (id: string): string => id.slice("github:".length);
+    writeFileSync(
+      join(f.stateDir, "credentials", "github-token-rotations.json"),
+      JSON.stringify({
+        version: 1,
+        references: [`${ROTATION_KEY}|${bare(source.id)}|${bare(candidate)}`],
+      }),
+      { mode: 0o600 },
+    );
+    const asked = askedWithNewToken(f).length;
+    const restarted = { ...f, pods: f.restart() };
+    const resumed = await rotate(restarted, source);
+    expect(resumed.body).toEqual({
+      status: "finished",
+      moved: 1,
+      total: 1,
+      unusedConnectionKept: false,
+    });
+    // Answered from what is stored: GitHub is not asked again and the replaced token is gone.
+    expect(askedWithNewToken(f)).toHaveLength(asked);
+    expect(storedConnections(f)).toEqual([candidate]);
+    expect(startedRotations(f)).toEqual([]);
+  });
+
+  it("clears what an older stopped attempt left before a new attempt on the connection", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    await addPod(f, source, "First", REPOSITORY);
+    // An attempt under another key stored its token and stopped before any Pod moved.
+    const stale = "github:99999999-aaaa-4bbb-8ccc-dddddddddddd";
+    const saved = await f.connections.custody.save(
+      WEB_URL,
+      NEW_TOKEN,
+      undefined,
+      { current: () => true, correlationId: CORRELATION },
+      stale,
+    );
+    expect(saved).toMatchObject({ status: "saved" });
+    const bare = (id: string): string => id.slice("github:".length);
+    writeFileSync(
+      join(f.stateDir, "credentials", "github-token-rotations.json"),
+      JSON.stringify({
+        version: 1,
+        references: [`${OTHER_KEY}|${bare(source.id)}|${bare(stale)}`],
+      }),
+      { mode: 0o600 },
+    );
+    const restarted = { ...f, pods: f.restart() };
+    expect((await rotate(restarted, source)).body).toMatchObject({
+      status: "finished",
+      moved: 1,
+      total: 1,
+      unusedConnectionKept: false,
+    });
+    // One stored token is left: neither the replaced one nor the one the stopped attempt stored.
+    const left = storedConnections(f);
+    expect(left).toHaveLength(1);
+    expect(left).not.toContain(stale);
+    expect(left).not.toContain(source.id);
+    expect(startedRotations(f)).toEqual([]);
+  });
+
+  it("refuses a key that names an attempt on another connection", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    await addPod(f, source, "First", REPOSITORY);
+    const bare = (id: string): string => id.slice("github:".length);
+    const elsewhere = "github:99999999-aaaa-4bbb-8ccc-dddddddddddd";
+    const candidate = "github:88888888-aaaa-4bbb-8ccc-dddddddddddd";
+    writeFileSync(
+      join(f.stateDir, "credentials", "github-token-rotations.json"),
+      JSON.stringify({
+        version: 1,
+        references: [`${ROTATION_KEY}|${bare(elsewhere)}|${bare(candidate)}`],
+      }),
+      { mode: 0o600 },
+    );
+    const restarted = { ...f, pods: f.restart() };
+    const response = await rotate(restarted, source);
+    expect(response.status).toBe(409);
+    expect(askedWithNewToken(f)).toEqual([]);
+    expect(storedConnections(f)).toEqual([source.id]);
+  });
+
+  it("finishes without storing a token when no Pod uses the connection", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    expect((await rotate(f, source)).body).toEqual({
+      status: "finished",
+      moved: 0,
+      total: 0,
+      unusedConnectionKept: false,
+    });
+    expect(askedWithNewToken(f)).toEqual([]);
+    expect(storedConnections(f)).toEqual([source.id]);
+  });
+
+  it.each([
+    ["a key that is no UUID", { key: "not-a-key" }],
+    ["a missing key", { key: undefined }],
+    ["an unknown field", { baseUrl: WEB_URL }],
+    ["a generation that is no positive integer", { generation: 0 }],
+    ["a token that is no text", { token: 5 }],
+    ["an empty token", { token: "" }],
+  ])("refuses %s before anything is stored", async (_label, body) => {
+    const f = fixture();
+    const source = await connection(f);
+    await addPod(f, source, "First", REPOSITORY);
+    const response = await rotate(f, source, body);
+    expect(response.status).toBe(400);
+    expect(askedWithNewToken(f)).toEqual([]);
+    expect(storedConnections(f)).toEqual([source.id]);
+    // Not even the record of a started rotation was written for it.
+    expect(startedRotations(f)).toEqual([]);
+  });
+
+  it("refuses a rotation without a session and one for a connection that changed", async () => {
+    const f = fixture();
+    const source = await connection(f);
+    await addPod(f, source, "First", REPOSITORY);
+    const denied = await invoke(f, {
+      method: "POST",
+      suffix: "/connections/:id/rotate",
+      id: source.id,
+      cookie: "",
+      body: { generation: source.generation, token: NEW_TOKEN, key: ROTATION_KEY },
+    });
+    expect(denied.status).toBe(403);
+    const stale = await rotate(f, source, { generation: source.generation + 1 });
+    expect(stale.status).toBe(409);
+    expect(stale.body).toMatchObject({ error: { code: "GITHUB_POD_CHANGED" } });
+    expect(askedWithNewToken(f)).toEqual([]);
+    expect(storedConnections(f)).toEqual([source.id]);
   });
 });

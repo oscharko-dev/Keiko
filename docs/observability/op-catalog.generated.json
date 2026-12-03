@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "1d321b53e4861f66f9170288a3280adf0c7fef61c63dfa8378cadcbbafe28d64",
+    "catalogDigest": "f2f1bf968a09b359d2dab59b061470b82e93bdb52caed5596124f658d11a5e88",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36279,7 +36279,8 @@
               "add-repository",
               "delete",
               "bind",
-              "unbind"
+              "unbind",
+              "rotate-token"
             ]
           },
           "outcome": {
@@ -36341,8 +36342,8 @@
         "failureClasses": ["github-pod-lifecycle"],
         "proofIds": ["github.pod.activity.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/podActivity.ts:38",
-        "emitterSites": ["packages/keiko-server/src/github/podActivity.ts:126"]
+        "registrationSite": "packages/keiko-server/src/github/podActivity.ts:39",
+        "emitterSites": ["packages/keiko-server/src/github/podActivity.ts:128"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -129291,7 +129292,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/github/podRoutes.ts:116",
+      "site": "packages/keiko-server/src/github/podRoutes.ts:120",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -132948,7 +132949,7 @@
     {
       "op": "github.pod.activity",
       "category": "setup",
-      "site": "packages/keiko-server/src/github/podActivity.ts:41",
+      "site": "packages/keiko-server/src/github/podActivity.ts:42",
       "package": "keiko-server"
     },
     {

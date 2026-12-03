@@ -34889,6 +34889,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "delete",
           "bind",
           "unbind",
+          "rotate-token",
         ],
       },
       outcome: {

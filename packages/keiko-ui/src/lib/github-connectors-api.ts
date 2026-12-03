@@ -2,6 +2,7 @@ import type {
   GitHubConnectionListResponse,
   GitHubConnectionSaveResponse,
   GitHubConnectionView,
+  GitHubTokenRotationResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { bffFetchJson } from "./http";
 
@@ -31,6 +32,23 @@ export function saveGitHubConnection(
 
 export function verifyGitHubConnection(identity: Identity): Promise<GitHubConnectionSaveResponse> {
   return mutate(`${route(identity)}/verify`, "POST", { generation: identity.generation });
+}
+
+/**
+ * Replaces the token of every Pod on a connection in one server-owned step. `key` names the
+ * attempt: sending it again, for instance after a lost reply, resumes that attempt and stores no
+ * second token.
+ */
+export function rotateGitHubToken(
+  identity: Identity,
+  token: string,
+  key: string,
+): Promise<GitHubTokenRotationResponse> {
+  return mutate(`${route(identity)}/rotate`, "POST", {
+    generation: identity.generation,
+    token,
+    key,
+  });
 }
 
 export function removeGitHubConnection(identity: Identity): Promise<{ readonly ok: true }> {

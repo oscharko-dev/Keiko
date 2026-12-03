@@ -1576,7 +1576,14 @@ connection that a Pod still names as `connection-in-use`.
 
 `github.pod.activity` records repository-selection and lifecycle outcomes, including binds and
 unbinds. A Pod request its client closed is refused with `request-cancelled` and answered 499; it
-is not an internal failure and emits no server diagnostic. `github.operation.read` records the
+is not an internal failure and emits no server diagnostic. A token replacement is one
+`rotate-token` line under the request's correlation: `completed` with the number of Pods that now
+use the new token as `count`, or `refused` with the closed reason when no Pod moved, for instance
+a rate limit. The connection operation records the stored new token as `create` and each token
+the replacement removed as `delete` under the same correlation; a stored token that could not be
+removed is a refused `delete` with `storage-unavailable` and a server diagnostic, and it is
+removed by the next listing or attempt. Neither line carries the token, the attempt key or a
+connection id. `github.operation.read` records the
 closed operation name, outcome, hidden-content count and whether the result was trimmed,
 including repository listings from the Pod form. A refusal carries
 the closed cause, including a changed connection, invalid arguments, cancellation, a thrown

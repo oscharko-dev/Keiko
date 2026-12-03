@@ -156,7 +156,15 @@ request to remove a connection that a Pod names is refused as `connection-in-use
 A form that saved a connection and closed without a Pod asks for its removal, which therefore
 cannot delete a token a saved Pod uses. A token is replaced without overwriting the working one:
 the new token becomes a connection of its own, each Pod moves onto it only after its repositories
-were proven with it, and the previous connection goes once no Pod is left on it. A Pod removal
+were proven with it, and the previous connection goes once no Pod is left on it. The server owns
+that replacement as one request (`POST /api/github-connectors/connections/:id/rotate`): a record
+that names both connections is durable before the new token is stored, the repositories of all
+affected Pods are proven once each under one concurrency bound, a refusal about the token or a
+rate limit moves no Pod, and the Pods that passed move in a single write. One connection is
+rotated by one request at a time. The page names its attempt with a key; a repeat with the same
+key resumes the attempt or returns its outcome and stores no second token, and a rotation that
+stopped anywhere is settled from the Pods as they are stored, by that repeat or by the next
+listing: a stored token no Pod uses is removed. A Pod removal
 is durable before its Chats are detached and is finished by a retry or the next listing. Central
 Settings keeps MCP servers only; it has no connections tab.
 
