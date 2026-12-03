@@ -3365,6 +3365,7 @@
     "keiko-ui/app/components/desktop/widgets/connectors/TextField",
     "keiko-ui/app/components/desktop/widgets/connectors/VerifyConnectionStatus",
     "keiko-ui/app/components/desktop/widgets/connectors/connector-labels",
+    "keiko-ui/app/components/desktop/widgets/connectors/githubPodScope",
     "keiko-ui/app/components/desktop/widgets/connectors/sync-summary",
     "keiko-ui/app/components/desktop/widgets/connectors/useConnectorCard",
     "keiko-ui/app/components/desktop/widgets/connectors/useConnectorOperation",

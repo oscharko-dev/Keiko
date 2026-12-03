@@ -1580,7 +1580,8 @@ line: `completed` with `count` 1, or `refused` with the closed reason, such as
 `repository-unavailable` or `invalid-arguments`; the name itself is never recorded. A Pod moved
 to another connection whose old connection no Pod uses any more records that connection's
 removal as a `delete` line of the connection operation under the update's correlation, or a
-refused one when its token could not be removed. A Pod request its client closed is refused with
+refused one when its token could not be removed; the next Pod listing finishes that removal and
+records it as a further `delete` line under the listing's correlation. A Pod request its client closed is refused with
 `request-cancelled` and answered 499; it
 is not an internal failure and emits no server diagnostic. A token replacement is one
 `rotate-token` line under the request's correlation: `completed` with the number of Pods that now
@@ -1591,6 +1592,8 @@ with the number of Pods moved so far as `count` and the cause as `reason`; going
 by its repeat or from the card, is a further `rotate-token` line with the count reached then.
 A replacement that moved none of its Pods without another reason, because they changed while it
 ran or a full store had a Pod that would keep the replaced token, is `refused` with `changed`.
+A full store's replacement whose proofs grew too old a second time ends with every Pod on its
+working token and is `refused` with the reason it paused for.
 Ending a paused replacement from the card is one `end-rotation` line: `completed` with the number
 of Pods on the new token as `count`. A
 repeat of a finished replacement is answered from its record and records the same outcome again. The connection operation records the stored new token as `create` and each token

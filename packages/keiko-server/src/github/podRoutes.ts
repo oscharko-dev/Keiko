@@ -342,6 +342,27 @@ function finishStartedRotations(
   }
 }
 
+// A connection a Pod moved away from is retired with the move, or by the next listing when that
+// request stopped first or its token could not be removed.
+function finishStartedRetirements(
+  ctx: RouteContext,
+  deps: Deps,
+  pods: GitHubPodRuntime,
+  authority: OperationContext,
+): void {
+  const { correlationId, signal } = authority;
+  try {
+    pods.finishRetirements(
+      correlationId,
+      connectionSteps(ctx, deps, pods, correlationId, "github.pod.update"),
+    );
+  } catch (error) {
+    // An unreadable store fails the listing itself, which reports it once.
+    if (error instanceof GitHubPodStorageError && error.phase === "read") throw error;
+    reportRouteError(ctx, pods, "change-scope", error, deps.diagnostics, signal);
+  }
+}
+
 function rotationInput(
   ctx: RouteContext,
   body: Record<string, unknown>,
@@ -471,6 +492,7 @@ function listPods(ctx: RouteContext, deps: Deps): Promise<RouteResult> {
   return withPodRequest(ctx, deps, "list", (pods, authority) => {
     finishStartedRemovals(ctx, deps, pods, authority);
     finishStartedRotations(ctx, deps, pods, authority);
+    finishStartedRetirements(ctx, deps, pods, authority);
     const listed = pods.list(authority.ownerDigest);
     recordGitHubPodActivity(
       pods.activityLog,

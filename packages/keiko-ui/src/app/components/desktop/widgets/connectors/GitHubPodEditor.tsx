@@ -28,15 +28,17 @@ import {
 } from "./GitHubPodConnectionFields";
 import { TextField } from "./TextField";
 import { GitHubRepositoryPicker, repositoryLabel } from "./GitHubRepositoryPicker";
+import {
+  eligibleTemplate,
+  scopeAfterAdd,
+  scopeAfterToggle,
+  type GitHubPodScope,
+} from "./githubPodScope";
 
 /** Select value for a connection that the form itself is about to create. */
 const NEW_CONNECTION = "new";
 
-interface Scope {
-  readonly repositories: readonly GitHubRepositoryIdentity[];
-  readonly defaultId: number | undefined;
-  readonly templateId: number | undefined;
-}
+type Scope = GitHubPodScope;
 
 function initialScope(pod: GitHubPodView | undefined, connectionId: string): Scope {
   if (pod?.connection.id !== connectionId)
@@ -49,27 +51,6 @@ function initialScope(pod: GitHubPodView | undefined, connectionId: string): Sco
         ? pod.templateSource.repositoryId
         : undefined,
   };
-}
-
-function eligibleTemplate(
-  scope: Scope,
-  defaultId: number | undefined,
-  templateId: number | undefined,
-): number | undefined {
-  const primary = scope.repositories.find(({ id }) => id === defaultId);
-  const template = scope.repositories.find(({ id }) => id === templateId);
-  return primary?.owner.toLowerCase() === template?.owner.toLowerCase() ? template?.id : undefined;
-}
-
-function scopeAfterToggle(scope: Scope, repo: GitHubRepositoryIdentity): Scope {
-  const repositories = scope.repositories.some(({ id }) => repo.id === id)
-    ? scope.repositories.filter(({ id }) => repo.id !== id)
-    : [...scope.repositories, repo];
-  const defaultId = repositories.some(({ id }) => id === scope.defaultId)
-    ? scope.defaultId
-    : repositories[0]?.id;
-  const next = { ...scope, repositories, defaultId };
-  return { ...next, templateId: eligibleTemplate(next, defaultId, next.templateId) };
 }
 
 function scopeInput(
@@ -394,6 +375,7 @@ function ScopeFields({
         connection={connection}
         selected={editor.scope.repositories}
         onToggle={(repo) => editor.setScope((scope) => scopeAfterToggle(scope, repo))}
+        onAdd={(repo) => editor.setScope((scope) => scopeAfterAdd(scope, repo))}
         disabled={editor.busy}
       />
       {editor.scope.defaultId === undefined ? null : <DefaultRepositoryField {...editor} />}

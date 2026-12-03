@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import {
-  GITHUB_CONNECTION_LIMIT,
   GitHubConnectionCustodyError,
   githubConnectionEndpoints,
 } from "@oscharko-dev/keiko-connectors";
@@ -33,7 +32,12 @@ import {
   proveGitHubRepositories,
   proveGitHubRepository,
 } from "./podRepositories.js";
-import { createGitHubPodStore, MAX_GITHUB_PODS, type GitHubStoredPod } from "./podStore.js";
+import {
+  createGitHubPodStore,
+  MAX_GITHUB_PODS,
+  type GitHubStoredPod,
+  type LoadedPods,
+} from "./podStore.js";
 import { createGitHubRotationStore } from "./rotationStore.js";
 import { GitHubTokenRotation, type GitHubTokenRotationSteps } from "./tokenRotation.js";
 import type { GitHubConnectionRuntime } from "./wiring.js";
@@ -174,6 +178,11 @@ export interface GitHubPodRuntime {
   ) => Promise<GitHubTokenRotationResponse>;
   /** Settles rotations an earlier request started and never finished. */
   readonly finishRotations: (correlationId: string, steps: GitHubTokenRotationSteps) => void;
+  /**
+   * Retires the connections Pods moved away from that an earlier request could not settle, each
+   * once nothing uses it any more.
+   */
+  readonly finishRetirements: (correlationId: string, steps: GitHubRebindSteps) => void;
   readonly activityLog: GitHubConnectionRuntime["activityLog"];
 }
 
@@ -225,7 +234,6 @@ class PodRuntime implements GitHubPodRuntime {
       records: createGitHubRotationStore(options.configPath),
       assertCurrent,
       next: nextGeneration,
-      connectionLimit: GITHUB_CONNECTION_LIMIT,
     });
   }
 
@@ -261,8 +269,19 @@ class PodRuntime implements GitHubPodRuntime {
     this.#rotation.finishStarted(correlationId, steps);
   }
 
+  finishRetirements(correlationId: string, steps: GitHubRebindSteps): void {
+    // Nothing to settle is the ordinary case and needs no write lease.
+    if (this.#store.snapshot().retiring.length === 0) return;
+    this.#options.connections.withPodWriteLease(() => {
+      this.#settleRetiring(correlationId, steps);
+    });
+  }
+
+  // A connection a Pod can use: stored at exactly this generation, not expired, and not the new
+  // token a replacement holds beside a full store until it moves every Pod.
   #connection(identity: GitHubConnectionIdentity): ReturnType<GitHubConnectionRuntime["read"]> {
     const connection = this.#options.connections.read(identity);
+    if (connection?.staged === true) return undefined;
     const expiry = connection?.view.expiresAt;
     const now = this.#options.now ?? Date.now;
     return expiry === undefined || Date.parse(expiry) > now() ? connection : undefined;
@@ -339,6 +358,8 @@ class PodRuntime implements GitHubPodRuntime {
     page: number,
     context: Context,
   ): Promise<GitHubRepositoryPageResponse> {
+    if (this.#connection(connection) === undefined)
+      return { status: "failed", reason: "connection-changed" };
     const result = await listGitHubRepositoryCandidates(
       this.#options.connections,
       connection,
@@ -382,7 +403,8 @@ class PodRuntime implements GitHubPodRuntime {
       if (original !== undefined) this.#original(original.id, original.revision, context);
       // The active rows and the started removals come from one validated snapshot; an unreadable
       // file refuses the write instead of replacing it without its removal intents.
-      const { active: pods, removals } = this.#store.snapshot();
+      const snapshot = this.#store.snapshot();
+      const { active: pods, removals } = snapshot;
       // A removal that is still being finished holds its row: both count against the store's
       // bound, so a full store answers with the limit and not with a failed write.
       if (original === undefined && pods.length + removals.length >= MAX_GITHUB_PODS)
@@ -390,9 +412,15 @@ class PodRuntime implements GitHubPodRuntime {
       const changesBinding = original?.generation !== record.generation;
       if (changesBinding && this.#connection(record.connection) === undefined)
         return { status: "failed", reason: "target-refused" };
-      this.#store.write([...pods.filter(({ id }) => id !== record.id), record], removals);
-      if (original !== undefined && original.connection.id !== record.connection.id)
-        this.#retireLeft(original.connection, context.correlationId, steps);
+      const left = leftConnection(original, record);
+      // The connection a Pod moves away from is on record in the same write as the move, so it
+      // is retired even when this request stops before it gets there.
+      this.#store.write({
+        ...snapshot,
+        active: [...pods.filter(({ id }) => id !== record.id), record],
+        ...(left === undefined ? {} : { retiring: withRetiring(snapshot.retiring, left) }),
+      });
+      if (left !== undefined) this.#settleRetiring(context.correlationId, steps);
       return { status: "saved", pod: this.#view(record) };
     });
   }
@@ -405,24 +433,36 @@ class PodRuntime implements GitHubPodRuntime {
     );
   }
 
-  // Under the write lease, after a Pod moved to another connection: the connection it left takes
-  // its stored token along when no Pod uses it any more, as the last Pod's removal would. Only the
-  // exact generation the Pod used goes; a token saved under that connection since stays. A token
-  // that cannot be removed is reported and stays stored; the moved Pod is saved all the same.
+  // Under the write lease: every connection a Pod moved away from takes its stored token along
+  // once no Pod uses it any more, as the last Pod's removal would. One that stays in use, one saved
+  // again since and one a rotation still holds are kept, and their entries go. A token that cannot
+  // be removed stays on record, and the next listing tries again.
+  #settleRetiring(correlationId: string, steps: GitHubRebindSteps | undefined): void {
+    const { retiring } = this.#store.snapshot();
+    const remaining = retiring.filter((left) => !this.#retireLeft(left, correlationId, steps));
+    if (remaining.length !== retiring.length)
+      this.#store.write({ ...this.#store.snapshot(), retiring: remaining });
+  }
+
+  // Under the write lease: whether the connection a Pod left is settled. Only the exact generation
+  // the Pod used goes; a token saved under that connection since stays. A token that cannot be
+  // removed is reported and stays on record; the moved Pod is saved all the same.
   #retireLeft(
     left: GitHubConnectionIdentity,
     correlationId: string,
     steps: GitHubRebindSteps | undefined,
-  ): void {
+  ): boolean {
     try {
       // An expired token goes too: no Pod can use it again.
-      if (this.#shared(left.id) || this.#options.connections.read(left) === undefined) return;
-      // A rotation that is not finished settles its own tokens; removing one would undo it.
-      if (this.#rotation.holds(left.id)) return;
+      if (this.#shared(left.id) || this.#options.connections.read(left) === undefined) return true;
+      // A rotation that is not finished settles its own tokens, both of them, against the Pods.
+      if (this.#rotation.holds(left.id)) return true;
       if (this.#options.connections.retireWithinPodWriteLease(left.id, correlationId))
         steps?.connectionRetired();
+      return true;
     } catch (error) {
       reportCleanupFailure(steps, error);
+      return false;
     }
   }
 
@@ -442,6 +482,9 @@ class PodRuntime implements GitHubPodRuntime {
     const templateSource = selection.templateSource ?? prior;
     if (!hasValidGitHubScope(selection.repositories, defaultRepositoryId, templateSource))
       throw new GitHubPodError("invalid-scope");
+    // A connection no Pod can use is refused before GitHub is asked anything with it.
+    if (this.#connection(connection) === undefined)
+      return { status: "failed", reason: "target-refused" };
     const result = await proveGitHubRepositories(
       this.#probe(connection, context),
       selection.repositories,
@@ -539,6 +582,9 @@ class PodRuntime implements GitHubPodRuntime {
   // even when a later step of the removal fails and only a replay finishes it.
   #retireIfUnused(removed: GitHubStoredPod, correlationId: string, retired: () => void): void {
     if (this.#shared(removed.connection.id, removed.id)) return;
+    // Only the generation the Pod used goes: a token saved under that connection since is one
+    // the Pod never used.
+    if (this.#options.connections.read(removed.connection) === undefined) return;
     if (this.#options.connections.retireWithinPodWriteLease(removed.connection.id, correlationId))
       retired();
   }
@@ -607,12 +653,32 @@ class PodRuntime implements GitHubPodRuntime {
       const { active, removals } = this.#store.snapshot();
       if ([...active, ...removals].some((pod) => pod.connection.id === identity.id))
         return "in-use";
-      if (this.#options.connections.read(identity) === undefined)
+      // A replacement's staged token is the replacement's to settle.
+      const stored = this.#options.connections.read(identity);
+      if (stored === undefined || stored.staged === true)
         throw new GitHubConnectionCustodyError("changed");
       this.#options.connections.retireWithinPodWriteLease(identity.id, context.correlationId);
       return "removed";
     });
   }
+}
+
+/** The connection an update moves a Pod away from, when it moves it to another one. */
+function leftConnection(
+  original: GitHubStoredPod | undefined,
+  record: GitHubStoredPod,
+): GitHubConnectionIdentity | undefined {
+  return original !== undefined && original.connection.id !== record.connection.id
+    ? original.connection
+    : undefined;
+}
+
+// One entry per connection: the generation a Pod left last is the one to retire.
+function withRetiring(
+  retiring: LoadedPods["retiring"],
+  left: GitHubConnectionIdentity,
+): LoadedPods["retiring"] {
+  return [...retiring.filter(({ id }) => id !== left.id), left].slice(-MAX_GITHUB_PODS);
 }
 
 export function createGitHubPodRuntime(options: RuntimeOptions): GitHubPodRuntime {

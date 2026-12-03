@@ -45,15 +45,22 @@ export interface GitHubRotationRecord {
    */
   readonly owner?: GitHubRotationOwner;
   /**
-   * The repositories a rotation of a full store proved so far, and when the last of them was
-   * proven. It moves every Pod or none, so it keeps them across a pause and goes on after the last
-   * step it proved, while they are recent enough to stand for what GitHub answers now.
+   * The repositories a rotation of a full store proved so far, in the batches GitHub proved them
+   * in, each with its own time. It moves every Pod or none, so it keeps them across a pause and
+   * goes on after the last step it proved, while each batch is recent enough to stand for what
+   * GitHub answers now.
    */
-  readonly proven?: GitHubRotationProofs;
+  readonly proven?: readonly GitHubRotationProofs[];
+  /**
+   * A full store's rotation asked GitHub again for proofs that had grown too old. It does that
+   * once: when proofs grow too old a second time, it cannot move its Pods inside the time a proof
+   * stands for, and every Pod stays on its working token.
+   */
+  readonly renewed?: true;
 }
 
 export interface GitHubRotationProofs {
-  /** Milliseconds since the epoch. */
+  /** When GitHub was asked for this batch, in milliseconds since the epoch. */
   readonly at: number;
   readonly ids: readonly number[];
 }
@@ -86,6 +93,7 @@ const RECORD_FIELDS = new Set([
   "refusal",
   "owner",
   "proven",
+  "renewed",
 ]);
 
 /** A key names one attempt; it has the shape of a random UUID. */
@@ -169,19 +177,28 @@ function hasValidState(row: Record<string, unknown>): boolean {
 }
 
 const PROOF_FIELDS = new Set(["at", "ids"]);
+/** The most repositories the Pods a rotation can admit can name. */
+const MAX_PROVEN_REPOSITORIES = MAX_GITHUB_PODS * MAX_GITHUB_POD_REPOSITORIES;
 
-/** A time and distinct repository ids, no more than the Pods a rotation can admit can name. */
-function isProven(value: unknown): boolean {
-  if (value === undefined) return true;
+function isProofBatch(value: unknown): value is GitHubRotationProofs {
   const row = podRecord(value);
   if (row === undefined || !hasOnly(row, PROOF_FIELDS) || !positivePodInteger(row.at)) return false;
   const { ids } = row;
-  return (
-    Array.isArray(ids) &&
-    ids.length <= MAX_GITHUB_PODS * MAX_GITHUB_POD_REPOSITORIES &&
-    ids.every(positivePodInteger) &&
-    new Set(ids).size === ids.length
-  );
+  return Array.isArray(ids) && ids.length > 0 && ids.every(positivePodInteger);
+}
+
+/** Batches with a time each and repository ids that are distinct across them, within the bound. */
+function isProven(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || value.length > MAX_PROVEN_REPOSITORIES) return false;
+  if (!value.every(isProofBatch)) return false;
+  const ids = value.flatMap((batch) => batch.ids);
+  return ids.length <= MAX_PROVEN_REPOSITORIES && new Set(ids).size === ids.length;
+}
+
+/** What a full store's rotation proved and whether it asked again for proofs that grew old. */
+function hasValidProgress(row: Record<string, unknown>): boolean {
+  return isProven(row.proven) && (row.renewed === undefined || row.renewed === true);
 }
 
 function isRotationRecord(value: unknown): value is GitHubRotationRecord {
@@ -192,7 +209,7 @@ function isRotationRecord(value: unknown): value is GitHubRotationRecord {
     hasValidState(row) &&
     typeof row.atomic === "boolean" &&
     hasValidPods(row.pods) &&
-    isProven(row.proven) &&
+    hasValidProgress(row) &&
     (row.refusal === undefined || isRefusal(row.refusal))
   );
 }

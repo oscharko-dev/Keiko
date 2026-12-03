@@ -1,0 +1,61 @@
+// The repository selection a GitHub Pod form is editing. Every change is applied to the draft as
+// it is at that moment, so an answer that arrives late acts on what the person sees then.
+import {
+  MAX_GITHUB_POD_REPOSITORIES,
+  type GitHubRepositoryIdentity,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+
+export interface GitHubPodScope {
+  readonly repositories: readonly GitHubRepositoryIdentity[];
+  readonly defaultId: number | undefined;
+  readonly templateId: number | undefined;
+}
+
+/** The template repository stays only while it belongs to the default repository's owner. */
+export function eligibleTemplate(
+  scope: GitHubPodScope,
+  defaultId: number | undefined,
+  templateId: number | undefined,
+): number | undefined {
+  const primary = scope.repositories.find(({ id }) => id === defaultId);
+  const template = scope.repositories.find(({ id }) => id === templateId);
+  return primary?.owner.toLowerCase() === template?.owner.toLowerCase() ? template?.id : undefined;
+}
+
+// The default keeps its repository while that is selected; the first selected one takes over
+// otherwise.
+function scopeWith(
+  scope: GitHubPodScope,
+  repositories: readonly GitHubRepositoryIdentity[],
+): GitHubPodScope {
+  const defaultId = repositories.some(({ id }) => id === scope.defaultId)
+    ? scope.defaultId
+    : repositories[0]?.id;
+  const next = { ...scope, repositories, defaultId };
+  return { ...next, templateId: eligibleTemplate(next, defaultId, next.templateId) };
+}
+
+/**
+ * Adds a repository once. One that is already selected stays as it is, and a selection at the
+ * limit takes no further one, so a late answer never removes or exceeds what the person chose.
+ */
+export function scopeAfterAdd(
+  scope: GitHubPodScope,
+  repo: GitHubRepositoryIdentity,
+): GitHubPodScope {
+  if (scope.repositories.some(({ id }) => id === repo.id)) return scope;
+  if (scope.repositories.length >= MAX_GITHUB_POD_REPOSITORIES) return scope;
+  return scopeWith(scope, [...scope.repositories, repo]);
+}
+
+/** A checkbox: a selected repository leaves the selection, any other one is added. */
+export function scopeAfterToggle(
+  scope: GitHubPodScope,
+  repo: GitHubRepositoryIdentity,
+): GitHubPodScope {
+  if (!scope.repositories.some(({ id }) => id === repo.id)) return scopeAfterAdd(scope, repo);
+  return scopeWith(
+    scope,
+    scope.repositories.filter(({ id }) => id !== repo.id),
+  );
+}

@@ -72,7 +72,11 @@ describe("GitHub token rotation records", () => {
     const paused = record({
       state: "paused",
       atomic: true,
-      proven: { at: 1_800_000_000_000, ids: [3, 17, 900] },
+      proven: [
+        { at: 1_800_000_000_000, ids: [3, 17] },
+        { at: 1_800_000_060_000, ids: [900] },
+      ],
+      renewed: true,
     });
     store.write([paused as GitHubRotationRecord]);
     expect(store.list()).toEqual([paused]);
@@ -92,24 +96,38 @@ describe("GitHub token rotation records", () => {
     ],
     ["a paused record that names a process", { owner: { pid: 7 } }],
     ["an atomic flag that is no boolean", { atomic: "yes" }],
-    ["proofs that are no record", { proven: [3] }],
-    ["proofs without their time", { proven: { ids: [3] } }],
-    ["proofs dated zero", { proven: { at: 0, ids: [3] } }],
-    ["proofs with a field more", { proven: { at: 1, ids: [3], by: "x" } }],
-    ["proofs that are no list", { proven: { at: 1, ids: 3 } }],
-    ["a proof of repository zero", { proven: { at: 1, ids: [0] } }],
-    ["a proof that is no whole number", { proven: { at: 1, ids: [1.5] } }],
-    ["one repository proved twice", { proven: { at: 1, ids: [4, 4] } }],
+    ["proofs that are no batches", { proven: [3] }],
+    ["proofs that are one batch, not a list", { proven: { at: 1, ids: [3] } }],
+    ["proofs without their time", { proven: [{ ids: [3] }] }],
+    ["proofs dated zero", { proven: [{ at: 0, ids: [3] }] }],
+    ["proofs with a field more", { proven: [{ at: 1, ids: [3], by: "x" }] }],
+    ["proofs that are no list", { proven: [{ at: 1, ids: 3 }] }],
+    ["an empty batch of proofs", { proven: [{ at: 1, ids: [] }] }],
+    ["a proof of repository zero", { proven: [{ at: 1, ids: [0] }] }],
+    ["a proof that is no whole number", { proven: [{ at: 1, ids: [1.5] }] }],
+    ["one repository proved twice in a batch", { proven: [{ at: 1, ids: [4, 4] }] }],
+    [
+      "one repository proved in two batches",
+      {
+        proven: [
+          { at: 1, ids: [4] },
+          { at: 2, ids: [4] },
+        ],
+      },
+    ],
+    ["a renewal mark that is no true", { renewed: false }],
     [
       "more proofs than Pods hold repositories",
       {
-        proven: {
-          at: 1,
-          ids: Array.from(
-            { length: MAX_GITHUB_PODS * MAX_GITHUB_POD_REPOSITORIES + 1 },
-            (_, index) => index + 1,
-          ),
-        },
+        proven: [
+          {
+            at: 1,
+            ids: Array.from(
+              { length: MAX_GITHUB_PODS * MAX_GITHUB_POD_REPOSITORIES + 1 },
+              (_, index) => index + 1,
+            ),
+          },
+        ],
       },
     ],
     ["an unknown Pod outcome", { pods: [{ id: KEY, revision: 1, outcome: "lost" }] }],

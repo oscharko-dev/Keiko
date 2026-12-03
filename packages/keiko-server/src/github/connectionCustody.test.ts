@@ -146,10 +146,127 @@ it("stores a new connection under the id its caller reserved", async (context) =
   const stored = await custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
     id: reserved,
     accountId: 21,
+    addressClass: "public",
   });
-  expect(stored).toMatchObject({ status: "saved", connection: { id: reserved, generation: 1 } });
+  expect(stored).toMatchObject({
+    status: "saved",
+    connection: { id: reserved, generation: 1 },
+    staged: false,
+  });
   expect(custody.list(CORRELATION).map(({ id }) => id)).toEqual([reserved]);
 });
+
+it.for(["public", "private"] as const)(
+  "verifies a replacement token at the %s network class its connection was admitted with",
+  async (addressClass, context) => {
+    const { configPath, vault } = fixture(context);
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing fixture GitHub endpoints");
+    const verify = vi.fn(
+      (_url: string, resolveToken: () => string | undefined, _expected: unknown) => {
+        resolveToken();
+        return Promise.resolve({
+          status: "verified" as const,
+          account: { id: 21, login: "fixture-account" },
+          permissions: { state: "not-yet-verified" as const },
+          target: { endpoints, addressClass: "public" as const },
+        });
+      },
+    );
+    const { custody } = createGitHubConnectionCustody({
+      metadata: createGitHubConnectionMetadataStore(configPath),
+      vault,
+      verify,
+      recordCleanupFailure: vi.fn(),
+    });
+    await custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
+      id: "github:99999999-aaaa-4bbb-8ccc-dddddddddddd",
+      accountId: 21,
+      addressClass,
+    });
+    // A credential-only change never admits the host under another network class.
+    expect(verify).toHaveBeenCalledOnce();
+    expect(verify.mock.calls[0]?.[2]).toBe(addressClass);
+  },
+);
+
+it("stages a replacement's new token that the full store holds as one more", async (context) => {
+  const { open } = fixture(context);
+  const { custody, execution } = open();
+  for (let index = 0; index < 32; index += 1)
+    await custody.save("https://github.com", TOKEN, undefined, CONTEXT);
+  const reserved = "github:99999999-aaaa-4bbb-8ccc-dddddddddddd";
+  const stored = await custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
+    id: reserved,
+    accountId: 21,
+    addressClass: "public",
+  });
+  expect(stored).toMatchObject({ status: "saved", staged: true });
+  const staged = { id: reserved, generation: 1 };
+  // Only the replacement reads it: no listing, no check, no removal and no edit reach it.
+  expect(custody.list(CORRELATION)).toHaveLength(32);
+  expect(execution.read(staged)?.staged).toBe(true);
+  await expect(custody.verify(staged, CONTEXT)).rejects.toMatchObject({ code: "changed" });
+  expect(() => {
+    custody.remove(staged, CONTEXT);
+  }).toThrow(expect.objectContaining({ code: "changed" }));
+  await expect(custody.save("https://github.com", TOKEN, staged, CONTEXT)).rejects.toMatchObject({
+    code: "changed",
+  });
+  // A further replacement finds the store over and stores nothing.
+  await expect(
+    custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
+      id: "github:99999999-aaaa-4bbb-8ccc-eeeeeeeeeeee",
+      accountId: 21,
+      addressClass: "public",
+    }),
+  ).rejects.toMatchObject({ code: "credential-limit" });
+  // Promoted with the connection it replaces gone in the same write, the store is full again.
+  const [replaced] = custody.list(CORRELATION);
+  if (replaced === undefined) throw new Error("Missing fixture connection");
+  expect(
+    execution.withCustodyLease(() => execution.promoteWithinLease(staged, replaced, CORRELATION)),
+  ).toBe(true);
+  const listed = custody.list(CORRELATION).map(({ id }) => id);
+  expect(listed).toHaveLength(32);
+  expect(listed).toContain(reserved);
+  expect(listed).not.toContain(replaced.id);
+  expect(() =>
+    execution.withCustodyLease(() => execution.promoteWithinLease(staged, undefined, CORRELATION)),
+  ).toThrow(expect.objectContaining({ code: "changed" }));
+});
+
+it.for([
+  ["goes when the store has no room for it", 0, false],
+  ["stays when the store has room for it beside the promoted one", 1, true],
+] as const)(
+  "promotes a staged token past a token saved since under the connection it replaced, which %s",
+  async ([, freed, kept], context) => {
+    const { open } = fixture(context);
+    const { custody, execution } = open();
+    for (let index = 0; index < 32; index += 1)
+      await custody.save("https://github.com", TOKEN, undefined, CONTEXT);
+    const staged = { id: "github:99999999-aaaa-4bbb-8ccc-dddddddddddd", generation: 1 };
+    await custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
+      id: staged.id,
+      accountId: 21,
+      addressClass: "public",
+    });
+    const [replaced, other] = custody.list(CORRELATION);
+    if (replaced === undefined || other === undefined)
+      throw new Error("Missing fixture connection");
+    // A token saved under the replaced connection after its Pods moved, and maybe a freed slot.
+    const newer = await custody.save("https://github.com", TOKEN, replaced, CONTEXT);
+    if (newer.status !== "saved") throw new Error("Missing newer generation");
+    if (freed > 0) custody.remove(other, CONTEXT);
+    execution.withCustodyLease(() => execution.promoteWithinLease(staged, replaced, CORRELATION));
+    const listed = custody.list(CORRELATION).map(({ id }) => id);
+    // The store never lists more than its bound; the newer token stays only where it fits.
+    expect(listed.length).toBeLessThanOrEqual(32);
+    expect(listed).toContain(staged.id);
+    expect(listed.includes(replaced.id)).toBe(kept);
+  },
+);
 
 it("stores nothing for a replacement token of another account", async (context) => {
   const { open, vault } = fixture(context);
@@ -157,6 +274,7 @@ it("stores nothing for a replacement token of another account", async (context) 
   const refused = await custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
     id: "github:99999999-aaaa-4bbb-8ccc-dddddddddddd",
     accountId: 22,
+    addressClass: "public",
   });
   // The account is compared before anything is written: no connection, no secret, no metadata.
   expect(refused).toEqual({ status: "refused", reason: "different-account" });
@@ -175,12 +293,14 @@ it.for([
     await custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
       id: "github:99999999-aaaa-4bbb-8ccc-dddddddddddd",
       accountId: 21,
+      addressClass: "public",
     });
     const stored = vault.list().length;
     await expect(
       custody.saveReplacement("https://github.com", TOKEN, CONTEXT, {
         id: reserved,
         accountId: 21,
+        addressClass: "public",
       }),
     ).rejects.toMatchObject({ code: "changed" });
     expect(custody.list(CORRELATION)).toHaveLength(1);

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,7 @@ import { findGitHubRepository, listGitHubRepositories } from "@/lib/github-pods-
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages, type Locale } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import { GitHubRepositoryPicker } from "./GitHubRepositoryPicker";
+import { scopeAfterAdd, scopeAfterToggle, type GitHubPodScope } from "./githubPodScope";
 
 vi.mock("@/lib/github-pods-api", () => ({
   findGitHubRepository: vi.fn(),
@@ -30,6 +31,7 @@ const LABELS = {
     failure: "GitHub has temporarily limited the request rate.",
     transportFailure: "GitHub repositories could not be loaded.",
     byName: "Add a repository by name",
+    checking: "Checking the repository…",
     add: "Add",
     invalidName: "Enter the repository as owner/name.",
     unavailable: "The token cannot see this repository.",
@@ -44,6 +46,7 @@ const LABELS = {
     failure: "GitHub drosselt die Anfragerate vorübergehend.",
     transportFailure: "GitHub-Repositorys konnten nicht geladen werden.",
     byName: "Repository per Name hinzufügen",
+    checking: "Repository wird geprüft …",
     add: "Hinzufügen",
     invalidName: "Gib das Repository als owner/name ein.",
     unavailable: "Das Token kann dieses Repository nicht lesen.",
@@ -53,15 +56,30 @@ const LABELS = {
 
 const FAR = { id: 3000, owner: "fixture", name: "page-100" } as const;
 
-function Selectable(): ReactNode {
-  const [selected, setSelected] = useState<readonly GitHubRepositoryIdentity[]>([]);
+// The Pod form's own selection rules, so a late lookup answer meets the draft as it is then.
+function Selectable({
+  initial = [],
+}: {
+  readonly initial?: readonly GitHubRepositoryIdentity[];
+}): ReactNode {
+  const [scope, setScope] = useState<GitHubPodScope>(() => ({
+    repositories: initial,
+    defaultId: initial[0]?.id,
+    templateId: undefined,
+  }));
   return (
-    <GitHubRepositoryPicker
-      connection={CONNECTION}
-      selected={selected}
-      onToggle={(entry) => setSelected((previous) => [...previous, entry])}
-      disabled={false}
-    />
+    <>
+      <GitHubRepositoryPicker
+        connection={CONNECTION}
+        selected={scope.repositories}
+        onToggle={(entry) => setScope((previous) => scopeAfterToggle(previous, entry))}
+        onAdd={(entry) => setScope((previous) => scopeAfterAdd(previous, entry))}
+        disabled={false}
+      />
+      <output aria-label="Selected repositories">
+        {scope.repositories.map(({ owner, name }) => `${owner}/${name}`).join(",")}
+      </output>
+    </>
   );
 }
 
@@ -71,28 +89,34 @@ async function show(locale: Locale, picker: ReactNode): Promise<ReturnType<typeo
   return render(<I18nProvider>{picker}</I18nProvider>);
 }
 
+const ALMOST_FULL = Array.from({ length: MAX_GITHUB_POD_REPOSITORIES - 1 }, (_, index) => ({
+  id: index + 10,
+  owner: "fixture",
+  name: `retained-${String(index)}`,
+}));
+
 function SelectionAtLimit(): ReactNode {
-  const [selected, setSelected] = useState<readonly GitHubRepositoryIdentity[]>(() =>
-    Array.from({ length: MAX_GITHUB_POD_REPOSITORIES - 1 }, (_, index) => ({
-      id: index + 10,
-      owner: "fixture",
-      name: `retained-${String(index)}`,
-    })),
+  return <Selectable initial={ALMOST_FULL} />;
+}
+
+function selectedNames(): readonly string[] {
+  const shown = screen.getByRole("status", { name: "Selected repositories" }).textContent;
+  return shown === "" ? [] : shown.split(",");
+}
+
+// A lookup whose answer the test releases once the selection changed meanwhile.
+function heldLookup(): () => void {
+  let release: () => void = () => undefined;
+  vi.mocked(findGitHubRepository).mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = (): void => {
+        resolve({ status: "found", repository: FAR });
+      };
+    }),
   );
-  return (
-    <GitHubRepositoryPicker
-      connection={CONNECTION}
-      selected={selected}
-      onToggle={(entry) =>
-        setSelected((previous) =>
-          previous.some(({ id }) => id === entry.id)
-            ? previous.filter(({ id }) => id !== entry.id)
-            : [...previous, entry],
-        )
-      }
-      disabled={false}
-    />
-  );
+  return () => {
+    release();
+  };
 }
 
 afterEach(() => {
@@ -111,6 +135,7 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
         connection={CONNECTION}
         selected={[]}
         onToggle={vi.fn()}
+        onAdd={vi.fn()}
         disabled={false}
       />,
     );
@@ -138,6 +163,7 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
           connection={CONNECTION}
           selected={[]}
           onToggle={vi.fn()}
+          onAdd={vi.fn()}
           disabled={false}
         />,
       );
@@ -164,6 +190,7 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
         connection={CONNECTION}
         selected={[]}
         onToggle={vi.fn()}
+        onAdd={vi.fn()}
         disabled={false}
       />,
     );
@@ -197,6 +224,55 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
     );
     expect(listGitHubRepositories).toHaveBeenCalledOnce();
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("keeps a repository checked in the list while its lookup by name was running", async () => {
+    vi.mocked(listGitHubRepositories).mockResolvedValue({
+      status: "listed",
+      repositories: [ONE, FAR],
+    });
+    const release = heldLookup();
+    const user = userEvent.setup();
+    await show(locale, <Selectable initial={[ONE]} />);
+    const far = await screen.findByRole("checkbox", { name: "fixture/page-100" });
+    await user.type(
+      screen.getByRole("textbox", { name: labels.byName }),
+      "fixture/page-100{Enter}",
+    );
+    await user.click(far);
+    expect(far).toBeChecked();
+    release();
+    await waitFor(() => {
+      expect(screen.getByRole("textbox", { name: labels.byName })).toHaveValue("");
+    });
+    expect(far).toBeChecked();
+    expect(selectedNames()).toEqual(["fixture/one", "fixture/page-100"]);
+  });
+
+  it("selects no repository past the limit when the list filled it during a lookup", async () => {
+    vi.mocked(listGitHubRepositories).mockResolvedValue({
+      status: "listed",
+      repositories: [ONE, TWO],
+    });
+    const release = heldLookup();
+    const user = userEvent.setup();
+    await show(locale, <SelectionAtLimit />);
+    const one = await screen.findByRole("checkbox", { name: "fixture/one" });
+    await user.type(
+      screen.getByRole("textbox", { name: labels.byName }),
+      "fixture/page-100{Enter}",
+    );
+    await user.click(one);
+    expect(screen.getByText(labels.checking)).toBeInTheDocument();
+    release();
+    await waitFor(() => {
+      expect(screen.queryByText(labels.checking)).not.toBeInTheDocument();
+    });
+    // The name the full selection could not take stays, next to the limit notice.
+    expect(screen.getByRole("textbox", { name: labels.byName })).toHaveValue("fixture/page-100");
+    expect(one).toBeChecked();
+    expect(selectedNames()).toHaveLength(MAX_GITHUB_POD_REPOSITORIES);
+    expect(selectedNames()).not.toContain("fixture/page-100");
   });
 
   it("explains a malformed name without asking the server, and a refused one", async () => {

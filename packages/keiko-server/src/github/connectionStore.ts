@@ -28,7 +28,7 @@ const VIEW_KEYS = new Set([
   "expiresAt",
   "serverVersion",
 ]);
-const ROW_KEYS = new Set(["view", "secretRef", "accountId", "addressClass"]);
+const ROW_KEYS = new Set(["view", "secretRef", "accountId", "addressClass", "staged"]);
 
 class InvalidGitHubConnectionMetadata extends Error {}
 
@@ -112,21 +112,33 @@ function validConnection(value: unknown): value is GitHubStoredConnection {
     return false;
   return (
     validAddressClass(connection.addressClass, endpoints.deployment) &&
-    isGitHubSecretRef(connection.secretRef) &&
-    positive(connection.accountId) &&
+    validCustody(connection) &&
     validView(view, endpoints.deployment)
   );
 }
 
+/** The token reference, its account, and whether it is a replacement's staged token. */
+function validCustody(connection: Record<string, unknown>): boolean {
+  return (
+    isGitHubSecretRef(connection.secretRef) &&
+    positive(connection.accountId) &&
+    (connection.staged === undefined || connection.staged === true)
+  );
+}
+
 // The custody keeps at most its limit of connections, and one more while a token replacement
-// holds its new token beside the one it replaces.
-const MAX_STORED_CONNECTIONS = GITHUB_CONNECTION_LIMIT + 1;
+// holds its new token beside the one it replaces: that one is staged.
+function withinLimit(connections: readonly GitHubStoredConnection[]): boolean {
+  const staged = connections.filter(({ staged }) => staged === true).length;
+  return staged <= 1 && connections.length - staged <= GITHUB_CONNECTION_LIMIT;
+}
 
 function checkRecords(value: unknown): readonly GitHubStoredConnection[] {
   if (
     !Array.isArray(value) ||
-    value.length > MAX_STORED_CONNECTIONS ||
-    !value.every(validConnection)
+    value.length > GITHUB_CONNECTION_LIMIT + 1 ||
+    !value.every(validConnection) ||
+    !withinLimit(value)
   )
     throw new InvalidGitHubConnectionMetadata("GitHub connection metadata is invalid");
   if (

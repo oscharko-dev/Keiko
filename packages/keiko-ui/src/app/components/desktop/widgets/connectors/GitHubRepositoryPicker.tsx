@@ -239,24 +239,32 @@ function NameField({
 function RepositoryByName({
   connection,
   selected,
-  onToggle,
+  onAdd,
   disabled,
 }: {
   readonly connection: GitHubConnectionIdentity;
   readonly selected: readonly GitHubRepositoryIdentity[];
-  readonly onToggle: (repo: GitHubRepositoryIdentity) => void;
+  readonly onAdd: (repo: GitHubRepositoryIdentity) => void;
   readonly disabled: boolean;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const id = useId();
   const [name, setName] = useState("");
   const lookup = useRepositoryLookup(connection);
+  const current = useRef(selected);
+  useEffect(() => {
+    current.current = selected;
+  }, [selected]);
   const blocked = disabled || lookup.busy || selected.length >= MAX_GITHUB_POD_REPOSITORIES;
   const add = async (): Promise<void> => {
     const found = await lookup.find(name.trim());
     if (found === undefined) return;
-    if (!selected.some((repo) => repo.id === found.id)) onToggle(found);
-    setName("");
+    // The selection may have changed while GitHub was asked: the add acts on it as it is now. A
+    // name the full selection could not take stays in the field next to the limit notice.
+    const now = current.current;
+    const taken = now.some(({ id }) => id === found.id) || now.length < MAX_GITHUB_POD_REPOSITORIES;
+    onAdd(found);
+    if (taken) setName("");
   };
   return (
     <div className="acx-field">
@@ -299,11 +307,18 @@ export function GitHubRepositoryPicker({
   connection,
   selected,
   onToggle,
+  onAdd,
   disabled,
 }: {
   readonly connection: GitHubConnectionIdentity;
   readonly selected: readonly GitHubRepositoryIdentity[];
+  /** A checkbox changed: the repository leaves the selection or joins it. */
   readonly onToggle: (repo: GitHubRepositoryIdentity) => void;
+  /**
+   * A repository found by name joins the selection as it is when GitHub answered: one already
+   * selected stays, and a selection at the limit takes no further one.
+   */
+  readonly onAdd: (repo: GitHubRepositoryIdentity) => void;
   readonly disabled: boolean;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
@@ -316,7 +331,7 @@ export function GitHubRepositoryPicker({
       <RepositoryByName
         connection={connection}
         selected={selected}
-        onToggle={onToggle}
+        onAdd={onAdd}
         disabled={disabled}
       />
       <GitHubRepositoryFailure problem={catalog.error} />

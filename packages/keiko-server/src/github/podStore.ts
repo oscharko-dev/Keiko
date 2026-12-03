@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import {
   isGitHubPodId,
   MAX_GITHUB_POD_REPOSITORIES,
+  type GitHubConnectionIdentity,
   type GitHubPodView,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { connectorCredentialDirectory } from "../connector-credential-vault.js";
@@ -75,16 +76,15 @@ function validatePods(value: unknown): readonly GitHubStoredPod[] {
   return value;
 }
 
-/** Every stored row, and the ids of those whose removal was started but has not finished. */
-interface StoredPods {
-  readonly pods: readonly GitHubStoredPod[];
-  readonly removing: readonly string[];
-}
-
 /** One parse of the file: the Pods a person has, and those whose removal must still be finished. */
 export interface LoadedPods {
   readonly active: readonly GitHubStoredPod[];
   readonly removals: readonly GitHubStoredPod[];
+  /**
+   * The exact connections a Pod moved away from, written with the move itself: each goes with its
+   * token once no Pod uses it any more, also when the move's request stopped before that.
+   */
+  readonly retiring: readonly GitHubConnectionIdentity[];
 }
 
 function validateRemoving(value: unknown, pods: readonly GitHubStoredPod[]): readonly string[] {
@@ -99,17 +99,33 @@ function validateRemoving(value: unknown, pods: readonly GitHubStoredPod[]): rea
   return value;
 }
 
+/** At most one entry per Pod: each move away from a connection adds one until it is settled. */
+const MAX_RETIRING_CONNECTIONS = MAX_GITHUB_PODS;
+const FILE_FIELDS = new Set(["version", "pods", "removing", "retiring"]);
+
+function validateRetiring(value: unknown): readonly GitHubConnectionIdentity[] {
+  if (value === undefined) return [];
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_RETIRING_CONNECTIONS ||
+    !value.every(isGitHubPodConnection) ||
+    new Set(value.map(({ id }) => id)).size !== value.length
+  )
+    throw new TypeError("GitHub Pod retirement metadata is invalid.");
+  return value;
+}
+
 function decodePods(content: unknown): LoadedPods {
   const value = podRecord(content);
-  const fields = value === undefined ? 0 : Object.keys(value).length;
-  if (value?.version !== 1 || fields !== (value.removing === undefined ? 2 : 3))
+  if (value?.version !== 1 || !Object.keys(value).every((field) => FILE_FIELDS.has(field)))
     throw new TypeError("GitHub Pod metadata has an unsupported version.");
   const pods = validatePods(value.pods);
   const removing = validateRemoving(value.removing, pods);
-  if (removing.length === 0) return { active: pods, removals: [] };
+  const retiring = validateRetiring(value.retiring);
   return {
     active: pods.filter(({ id }) => !removing.includes(id)),
     removals: pods.filter(({ id }) => removing.includes(id)),
+    retiring,
   };
 }
 
@@ -189,29 +205,26 @@ export interface GitHubPodStore {
   /** One validated parse of the file: what a replacing write must start from. */
   readonly snapshot: () => LoadedPods;
   /**
-   * Replaces the file. The caller passes the started removals of the snapshot it changed, so a
-   * write never has to guess them and never drops one because a second read failed.
+   * Replaces the file. The caller passes the snapshot it changed, with its started removals and
+   * retirements, so a write never has to guess them and never drops one because a second read
+   * failed.
    */
-  readonly write: (
-    active: readonly GitHubStoredPod[],
-    removals?: readonly GitHubStoredPod[],
-  ) => void;
+  readonly write: (pods: LoadedPods) => void;
   /** Makes the intent to remove a Pod durable before anything outside this file changes. */
   readonly startRemoval: (podId: string) => void;
   readonly finishRemoval: (podId: string) => void;
 }
 
-const EMPTY: LoadedPods = { active: [], removals: [] };
+const EMPTY: LoadedPods = { active: [], removals: [], retiring: [] };
 
-function encodePods({ active, removals }: LoadedPods): Record<string, unknown> {
-  const stored: StoredPods = {
-    pods: validatePods([...active, ...removals]),
-    removing: removals.map(({ id }) => id),
-  };
+function encodePods({ active, removals, retiring }: LoadedPods): Record<string, unknown> {
+  const pods = validatePods([...active, ...removals]);
+  const removing = removals.map(({ id }) => id);
   return {
     version: 1,
-    pods: stored.pods,
-    ...(stored.removing.length === 0 ? {} : { removing: stored.removing }),
+    pods,
+    ...(removing.length === 0 ? {} : { removing }),
+    ...(retiring.length === 0 ? {} : { retiring: validateRetiring(retiring) }),
   };
 }
 
@@ -227,18 +240,22 @@ export function createGitHubPodStore(configPath: string): GitHubPodStore {
     read: (): readonly GitHubStoredPod[] => file.load().active,
     removals: (): readonly GitHubStoredPod[] => file.load().removals,
     snapshot: (): LoadedPods => file.load(),
-    write: (active, removals = []): void => {
-      file.save({ active, removals });
+    write: (pods): void => {
+      file.save(pods);
     },
     startRemoval: (podId): void => {
-      const { active, removals } = file.load();
-      const pod = active.find(({ id }) => id === podId);
+      const loaded = file.load();
+      const pod = loaded.active.find(({ id }) => id === podId);
       if (pod === undefined) return;
-      file.save({ active: active.filter(({ id }) => id !== podId), removals: [...removals, pod] });
+      file.save({
+        ...loaded,
+        active: loaded.active.filter(({ id }) => id !== podId),
+        removals: [...loaded.removals, pod],
+      });
     },
     finishRemoval: (podId): void => {
-      const { active, removals } = file.load();
-      file.save({ active, removals: removals.filter(({ id }) => id !== podId) });
+      const loaded = file.load();
+      file.save({ ...loaded, removals: loaded.removals.filter(({ id }) => id !== podId) });
     },
   };
 }

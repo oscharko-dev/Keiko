@@ -42,6 +42,12 @@ export interface GitHubStoredConnection {
   readonly secretRef: string;
   readonly accountId: number;
   readonly addressClass: AddressClass;
+  /**
+   * The new token of a token replacement that found the store full: the one connection more than
+   * the store keeps. Only that replacement reads it; no listing shows it and no Pod can be bound to
+   * it until the replacement promotes it, together with every Pod it moves.
+   */
+  readonly staged?: true;
 }
 
 interface GitHubConnectionStore {
@@ -110,11 +116,15 @@ export function isGitHubSecretRef(value: unknown): value is string {
   return typeof value === "string" && SECRET_REF.test(value);
 }
 
+// A staged connection belongs to the replacement that stored it: only its own execution path
+// asks for it.
 function liveRecord(
   options: GitHubConnectionCustodyOptions,
   identity: EditIdentity,
+  staged = false,
 ): GitHubStoredConnection | undefined {
-  return findRecord(options.metadata.list(), identity);
+  const record = findRecord(options.metadata.list(), identity);
+  return record?.staged === true && !staged ? undefined : record;
 }
 
 function findRecord(
@@ -220,6 +230,8 @@ function replaceStoredSecret(
 
 // A connection saved under a reserved id is the new token of a token replacement: it may be the
 // one connection more than the store keeps, because the replacement removes one again or itself.
+// That one is staged. Whether it is is decided here, under the lease that stores it, so a store
+// that filled while the token was verified is counted as it is now.
 function priorRecord(
   records: readonly GitHubStoredConnection[],
   edit: EditIdentity | undefined,
@@ -231,7 +243,8 @@ function priorRecord(
     return undefined;
   }
   const prior = findRecord(records, edit);
-  if (prior === undefined) throw new GitHubConnectionCustodyError("changed");
+  if (prior?.staged === true || prior === undefined)
+    throw new GitHubConnectionCustodyError("changed");
   return prior;
 }
 
@@ -247,6 +260,12 @@ function newConnectionId(
   return reserved;
 }
 
+interface CommittedCandidate {
+  readonly view: GitHubConnectionView;
+  /** Stored as the one connection more than the store keeps. */
+  readonly staged: boolean;
+}
+
 function commitCandidate(
   options: GitHubConnectionCustodyOptions,
   verification: Extract<GitHubVerifiedCandidate, { status: "verified" }>,
@@ -254,7 +273,7 @@ function commitCandidate(
   target: { readonly edit: EditIdentity | undefined; readonly reservedId: string | undefined },
   correlationId: string,
   retirement: ConnectorCredentialRetirement | undefined,
-): GitHubConnectionView {
+): CommittedCandidate {
   return withCustodyLease(options, () => {
     const records = options.metadata.snapshot() ?? [];
     const prior = priorRecord(records, target.edit, target.reservedId !== undefined);
@@ -264,15 +283,16 @@ function commitCandidate(
       { id, generation: (prior?.view.generation ?? 0) + 1 },
       (options.now ?? Date.now)(),
     );
-    const secretRef = `github-pat:${randomUUID()}`;
-    const stored = {
+    const staged = prior === undefined && records.length >= MAX_CONNECTIONS;
+    const stored: GitHubStoredConnection = {
       view,
-      secretRef,
+      secretRef: `github-pat:${randomUUID()}`,
       accountId: verification.account.id,
       addressClass: verification.target.addressClass,
+      ...(staged ? { staged: true } : {}),
     };
     replaceStoredSecret(options, token, stored, records, prior, correlationId, retirement);
-    return view;
+    return { view, staged };
   });
 }
 
@@ -280,7 +300,7 @@ function resolver(
   options: GitHubConnectionCustodyOptions,
   identity: EditIdentity,
 ): string | undefined {
-  const live = liveRecord(options, identity);
+  const live = liveRecord(options, identity, true);
   return resolveConnectorSecret(options.vault, live, ({ secretRef }) => secretRef);
 }
 
@@ -302,7 +322,7 @@ export interface GitHubConnectionCustody {
     token: unknown,
     context: GitHubConnectionWriteContext,
     candidate: GitHubReplacementCandidate,
-  ) => Promise<GitHubConnectionSaveResponse | GitHubReplacementRefusal>;
+  ) => Promise<GitHubReplacementSaveResponse>;
   readonly verify: (
     identity: EditIdentity,
     context: GitHubConnectionWriteContext,
@@ -336,6 +356,18 @@ export interface GitHubConnectionExecution {
    * has established, under that lease, that nothing uses the connection any more.
    */
   readonly retireWithinLease: (connectionId: string, correlationId: string) => boolean;
+  /**
+   * Inside `withCustodyLease` only: a staged connection becomes an ordinary one, listed and open
+   * to Pods, and the connection `retiring` names goes with its token in the same write, so the
+   * store never holds more connections than it keeps. Throws `changed` when that exact staged
+   * connection is not stored; answers whether `retiring` was stored and went.
+   */
+  readonly promoteWithinLease: (
+    identity: EditIdentity,
+    retiring: EditIdentity | undefined,
+    correlationId: string,
+  ) => boolean;
+  /** The stored connection, a staged one too: its replacement reads it through here. */
   readonly read: (identity: EditIdentity) => GitHubStoredConnection | undefined;
   readonly resolveForExecution: (
     identity: EditIdentity,
@@ -343,10 +375,15 @@ export interface GitHubConnectionExecution {
   ) => string | undefined;
 }
 
-/** The new connection a token replacement stores: its reserved id and the account it must be. */
+/**
+ * The new connection a token replacement stores: its reserved id, the account it must be and the
+ * network class the replaced connection was admitted with. Only a change of the connection itself
+ * may admit its host under another class.
+ */
 export interface GitHubReplacementCandidate {
   readonly id: string;
   readonly accountId: number;
+  readonly addressClass: AddressClass;
 }
 
 /** The new token belongs to another GitHub account: nothing was stored. */
@@ -354,6 +391,16 @@ export interface GitHubReplacementRefusal {
   readonly status: "refused";
   readonly reason: "different-account";
 }
+
+/** What storing a replacement's new token came to; a stored one says whether it is staged. */
+export type GitHubReplacementSaveResponse =
+  | Exclude<GitHubConnectionSaveResponse, { readonly status: "saved" }>
+  | GitHubReplacementRefusal
+  | {
+      readonly status: "saved";
+      readonly connection: GitHubConnectionView;
+      readonly staged: boolean;
+    };
 
 function save(
   options: GitHubConnectionCustodyOptions,
@@ -371,7 +418,7 @@ function save(
   context: GitHubConnectionWriteContext,
   retirement: ConnectorCredentialRetirement | undefined,
   candidate: GitHubReplacementCandidate,
-): Promise<GitHubConnectionSaveResponse | GitHubReplacementRefusal>;
+): Promise<GitHubReplacementSaveResponse>;
 async function save(
   options: GitHubConnectionCustodyOptions,
   baseUrl: unknown,
@@ -380,7 +427,7 @@ async function save(
   context: GitHubConnectionWriteContext,
   retirement: ConnectorCredentialRetirement | undefined,
   candidate?: GitHubReplacementCandidate,
-): Promise<GitHubConnectionSaveResponse | GitHubReplacementRefusal> {
+): Promise<GitHubConnectionSaveResponse | GitHubReplacementSaveResponse> {
   const endpoints = githubConnectionEndpoints(githubConnectionInputUrl(baseUrl));
   assertWriteAuthority(context);
   if (endpoints === undefined) return { status: "failed", reason: "target-refused" };
@@ -393,7 +440,8 @@ async function save(
       assertCurrentEdit(options, edit);
       return token;
     },
-    undefined,
+    // A replacement keeps the network class its connection was admitted with.
+    candidate?.addressClass,
     context.signal,
     context.correlationId,
   );
@@ -405,8 +453,10 @@ async function save(
   if (candidate !== undefined && verified.account.id !== candidate.accountId)
     return { status: "refused", reason: "different-account" };
   const target = { edit, reservedId: candidate?.id };
-  const connection = storeVerified(options, verified, token, target, context, retirement);
-  return { status: "saved", connection };
+  const stored = storeVerified(options, verified, token, target, context, retirement);
+  return candidate === undefined
+    ? { status: "saved", connection: stored.view }
+    : { status: "saved", connection: stored.view, staged: stored.staged };
 }
 
 function storeVerified(
@@ -416,7 +466,7 @@ function storeVerified(
   target: { readonly edit: EditIdentity | undefined; readonly reservedId: string | undefined },
   context: GitHubConnectionWriteContext,
   retirement: ConnectorCredentialRetirement | undefined,
-): GitHubConnectionView {
+): CommittedCandidate {
   retirement?.recover(context.correlationId);
   // Without a snapshot the replay above had to keep every journaled reference. This save creates
   // the first valid one, so the journal is decided once more, in this process.
@@ -497,9 +547,58 @@ function remove(
   withCustodyLease(options, () => {
     const snapshot = options.metadata.snapshot() ?? [];
     const live = findRecord(snapshot, identity);
-    if (live === undefined) throw new GitHubConnectionCustodyError("changed");
+    // A staged connection is its replacement's to settle.
+    if (live === undefined || live.staged === true)
+      throw new GitHubConnectionCustodyError("changed");
     retireLocked(options, live, snapshot, context.correlationId, retirement);
   });
+}
+
+// The replaced connection goes with the promotion at the generation it was replaced from. A token
+// saved under it since stays while the store has room for it beside the promoted one; a full store
+// keeps no 33rd connection, so then that token goes too: no Pod uses it, and every Pod it served
+// is already on the replacement.
+function retiredByPromotion(
+  snapshot: readonly GitHubStoredConnection[],
+  staged: GitHubStoredConnection,
+  retiring: EditIdentity | undefined,
+): GitHubStoredConnection | undefined {
+  if (retiring === undefined || retiring.id === staged.view.id) return undefined;
+  const live = snapshot.find(({ view }) => view.id === retiring.id);
+  if (live === undefined || live.staged === true) return undefined;
+  if (live.view.generation === retiring.generation) return live;
+  const ordinary = snapshot.filter((entry) => entry.staged !== true).length;
+  return ordinary >= MAX_CONNECTIONS ? live : undefined;
+}
+
+/**
+ * For a caller that already holds the custody lease. `retiring` is the replaced connection, which
+ * no Pod uses any more. The retired token's intent is durable before the one metadata write that
+ * drops its row and promotes the staged one, so the store never lists more than its bound.
+ */
+function promoteWithinLease(
+  options: GitHubConnectionCustodyOptions,
+  identity: EditIdentity,
+  retiring: EditIdentity | undefined,
+  context: {
+    readonly correlationId: string;
+    readonly retirement: ConnectorCredentialRetirement | undefined;
+  },
+): boolean {
+  const snapshot = options.metadata.snapshot() ?? [];
+  const staged = findRecord(snapshot, identity);
+  if (staged?.staged !== true) throw new GitHubConnectionCustodyError("changed");
+  const { staged: _staged, ...promoted } = staged;
+  const retired = retiredByPromotion(snapshot, staged, retiring);
+  if (retired !== undefined) context.retirement?.intend(retired.secretRef);
+  options.metadata.write(
+    snapshot
+      .filter((entry) => entry !== retired)
+      .map((entry) => (entry === staged ? promoted : entry)),
+  );
+  if (retired === undefined) return false;
+  cleanupSecret(options, retired.secretRef, context.correlationId, context.retirement);
+  return true;
 }
 
 /** For a caller that already holds the custody lease; false when the connection is already gone. */
@@ -525,7 +624,10 @@ export function createGitHubConnectionCustody(options: GitHubConnectionCustodyOp
     custody: {
       list: (correlationId): readonly GitHubConnectionView[] => {
         retirement?.recover(correlationId);
-        return options.metadata.list().map(({ view }) => view);
+        return options.metadata
+          .list()
+          .filter(({ staged }) => staged !== true)
+          .map(({ view }) => view);
       },
       save: (url, token, edit, context) => save(options, url, token, edit, context, retirement),
       saveReplacement: (url, token, context, candidate) =>
@@ -539,7 +641,9 @@ export function createGitHubConnectionCustody(options: GitHubConnectionCustodyOp
       withCustodyLease: (operation) => withCustodyLease(options, operation),
       retireWithinLease: (connectionId, correlationId) =>
         retireWithinLease(options, connectionId, correlationId, retirement),
-      read: (identity) => liveRecord(options, identity),
+      promoteWithinLease: (identity, retiring, correlationId) =>
+        promoteWithinLease(options, identity, retiring, { correlationId, retirement }),
+      read: (identity) => liveRecord(options, identity, true),
       resolveForExecution: (identity, correlationId): string | undefined => {
         retirement?.recover(correlationId);
         return resolver(options, identity);

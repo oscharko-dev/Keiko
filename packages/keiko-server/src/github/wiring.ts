@@ -44,6 +44,16 @@ export interface GitHubConnectionRuntime {
   readonly withPodWriteLease: <T>(operation: () => T) => T;
   /** Inside `withPodWriteLease` only: retires a connection that no Pod uses any more. */
   readonly retireWithinPodWriteLease: (connectionId: string, correlationId: string) => boolean;
+  /**
+   * Inside `withPodWriteLease` only: a replacement's staged token becomes an ordinary connection,
+   * and the replaced connection `retiring` names goes in the same write; a token saved under it
+   * since stays only while the store has room for it.
+   */
+  readonly promoteWithinPodWriteLease: (
+    identity: Identity,
+    retiring: Identity | undefined,
+    correlationId: string,
+  ) => boolean;
   readonly custody: GitHubConnectionCustody;
   readonly activityLog: ServerLogSink;
   readonly read: (identity: Identity) => GitHubStoredConnection | undefined;
@@ -197,6 +207,7 @@ export function createGitHubConnectionRuntime(
     read: execution.read,
     withPodWriteLease: execution.withCustodyLease,
     retireWithinPodWriteLease: execution.retireWithinLease,
+    promoteWithinPodWriteLease: execution.promoteWithinLease,
     request: createConnectionRequest(options, execution),
   };
 }

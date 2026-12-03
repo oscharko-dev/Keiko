@@ -2,7 +2,12 @@ import { mkdtempSync, realpathSync, rmSync, truncateSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createGitHubPodStore, GitHubPodStorageError, type GitHubStoredPod } from "./podStore.js";
+import {
+  createGitHubPodStore,
+  GitHubPodStorageError,
+  type GitHubStoredPod,
+  type LoadedPods,
+} from "./podStore.js";
 
 function pod(index: number, displayName = "Fixture alpha"): GitHubStoredPod {
   return {
@@ -49,6 +54,11 @@ function fixture(cleanup: (fn: () => void) => void): {
   };
 }
 
+/** A file with these Pods and nothing started on them. */
+function loaded(active: readonly GitHubStoredPod[]): LoadedPods {
+  return { active, removals: [], retiring: [] };
+}
+
 describe("GitHub Pod metadata bounds and cache", () => {
   it("includes all 128 valid records and refuses a 129th on write and read", ({
     onTestFinished,
@@ -56,11 +66,11 @@ describe("GitHub Pod metadata bounds and cache", () => {
     const f = fixture(onTestFinished);
     expect(f.store.read()).toEqual([]);
     const first = Array.from({ length: 128 }, (_, index) => pod(index));
-    f.store.write(first);
+    f.store.write(loaded(first));
     expect(f.store.read()).toEqual(first);
     const overflow = [...first, pod(128)];
     expect(() => {
-      f.store.write(overflow);
+      f.store.write(loaded(overflow));
     }).toThrow(GitHubPodStorageError);
     expect(f.store.read()).toEqual(first);
     writeFileSync(f.metadataPath, JSON.stringify({ version: 1, pods: overflow }));
@@ -72,13 +82,13 @@ describe("GitHub Pod metadata bounds and cache", () => {
   }) => {
     const f = fixture(onTestFinished);
     const first = pod(1);
-    f.store.write([first]);
+    f.store.write(loaded([first]));
     expect(f.store.read()).toEqual([first]);
     writeFileSync(f.metadataPath, JSON.stringify({ version: 1, pods: [first, first] }));
     expect(() => f.store.read()).toThrow(expect.objectContaining({ phase: "read" }));
     writeFileSync(f.metadataPath, "{broken-file");
     expect(() => f.store.read()).toThrow(expect.objectContaining({ phase: "read" }));
-    f.store.write([first]);
+    f.store.write(loaded([first]));
     expect(f.store.read()).toEqual([first]);
     truncateSync(f.metadataPath, 5_000_001);
     expect(() => f.store.read()).toThrow(expect.objectContaining({ phase: "read" }));
@@ -89,14 +99,14 @@ describe("GitHub Pod metadata bounds and cache", () => {
   }) => {
     const f = fixture(onTestFinished);
     const first = pod(1);
-    f.store.write([first]);
+    f.store.write(loaded([first]));
     const cached = f.store.read();
     expect(f.store.read()).toBe(cached);
     const second = pod(1, "Fixture bravo");
     const anotherWriter = createGitHubPodStore(f.configPath);
-    anotherWriter.write([second]);
+    anotherWriter.write(loaded([second]));
     expect(f.store.read()).toEqual([second]);
-    f.store.write([first]);
+    f.store.write(loaded([first]));
     expect(f.store.read()).toEqual([first]);
   });
 });
