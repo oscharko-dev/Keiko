@@ -5,6 +5,16 @@ import { nativeBrowserCommand, resolveLauncherBrowser } from "./launcherBrowser.
 import { SESSION_PAIRING_LAUNCHER_SECRET_ENV } from "./launcherSessionPairingPort.js";
 
 vi.mock("node:child_process", () => ({ execFile: vi.fn(), spawn: vi.fn() }));
+// The real resolver validates the inbox PowerShell against the host's system directory, which a
+// Linux or macOS host does not have; the Windows opener's start options are what is pinned here.
+vi.mock("@oscharko-dev/keiko-security", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@oscharko-dev/keiko-security")>()),
+  resolveWindowsUrlOpener: vi.fn(() => ({
+    command: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", "synthetic"],
+    timeoutMs: 30_000,
+  })),
+}));
 afterEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
@@ -66,6 +76,27 @@ it("bounds the OS opener and excludes provider and launcher secrets from its env
   } finally {
     if (platform !== undefined) Object.defineProperty(process, "platform", platform);
     vi.unstubAllEnvs();
+  }
+});
+
+// #4621: the server owns no console on Windows (it is started detached), so a PowerShell opener
+// started without `windowsHide` gets a console window of its own, and a default terminal such as
+// Windows Terminal shows it on every "Connect browser" click.
+it("starts the Windows PowerShell opener without a console window", async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "win32" });
+  try {
+    vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
+      const callback = args.at(-1) as (error: Error | null) => void;
+      callback(null);
+      return undefined as never;
+    });
+    expect(await resolveLauncherBrowser(env)?.open("edge", "http://localhost:1983")).toBe("opened");
+    const [command, , options] = vi.mocked(execFile).mock.calls[0] ?? [];
+    expect(command).toMatch(/powershell\.exe$/u);
+    expect(options).toMatchObject({ shell: false, timeout: 30_000, windowsHide: true });
+  } finally {
+    if (platform !== undefined) Object.defineProperty(process, "platform", platform);
   }
 });
 

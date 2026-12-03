@@ -156,6 +156,7 @@ async function runNativeContainmentFixture(
     env,
     shell: false,
     detached: true,
+    windowsHide: true,
   });
   const out: Buffer[] = [],
     err: Buffer[] = [];
@@ -1135,6 +1136,25 @@ describe("runCommand — spawn options (no shell, clean env, detached)", () => {
     // ephemeral dir (C5), so the env is exactly {PATH, HOME, USERPROFILE} — no parent spread.
     expect(call?.options.env).toEqual({ PATH: path, HOME: made, USERPROFILE: made });
     expect("SECRET_TOKEN" in (call?.options.env ?? {})).toBe(false);
+  });
+
+  // #4597/#4621: the Keiko server owns no console on Windows, so a command started without
+  // `windowsHide` gets a console window of its own and the screen flashes on every run command.
+  it("starts every command without a console window", async () => {
+    const spawn = recordingSpawn();
+    const promise = runCommand(
+      {
+        command: "node",
+        args: ["-e", "1"],
+        cwd: undefined,
+        timeoutMs: undefined,
+        signal: controller().signal,
+      },
+      fakeDeps(spawn.fn),
+    );
+    spawn.child.emit("close", 0, null);
+    await promise;
+    expect(spawn.calls()[0]?.options.windowsHide).toBe(true);
   });
 
   it("passes args verbatim as an array (no interpolation)", async () => {

@@ -81,6 +81,8 @@ export interface SpawnOptions {
   readonly env: Record<string, string>;
   readonly shell: false;
   readonly detached: boolean;
+  // Always set: no command may open a console window of its own on Windows (#4597, #4621).
+  readonly windowsHide: true;
   // Set only for a Windows `.cmd`/`.bat` executable routed through the hardened cmd.exe wrapper
   // (issue #3350 / Node CVE-2024-27980, windows-shell.ts). Absent on every other spawn — including
   // every POSIX spawn and the network:"none" sandbox-wrapper branch — so it never widens what a
@@ -2272,6 +2274,9 @@ function spawnChild(
       env: target.windowsStep === undefined ? env : {},
       shell: false,
       detached: POSIX,
+      // The server owns no console on Windows: without this every command, and the step
+      // supervisor's own child, gets a console window of its own (#4597, #4621).
+      windowsHide: true,
       ...(target.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
       ...(target.windowsStep === undefined ? {} : { stdio: windowsStepStdio() }),
     });

@@ -269,7 +269,13 @@ describe("agent-run governance", () => {
       spawn,
       nowIso: () => NOW,
     });
-    const options = { cwd: "/repo", env: {}, shell: false as const, detached: false };
+    const options = {
+      cwd: "/repo",
+      env: {},
+      shell: false as const,
+      detached: false,
+      windowsHide: true as const,
+    };
 
     for (let index = 0; index < 4; index += 1) guarded("node", [], options);
     expect(() => guarded("node", [], options)).toThrow("Agent run budget exhausted.");
