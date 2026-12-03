@@ -205,7 +205,7 @@ function gatewayProbe(
   target: GitHubTargetAdmission,
   signal: AbortSignal,
 ): GitHubConnectionProbe {
-  return async (resource): Promise<GitHubProbeResult> => {
+  return async (resource, authenticated = false): Promise<GitHubProbeResult> => {
     const { response, token } = await dispatch(
       options,
       target,
@@ -213,7 +213,7 @@ function gatewayProbe(
         url: `${target.endpoints.restUrl}/${resource}`,
         method: "GET",
         accept: "json",
-        sendCredential: resource === "user",
+        sendCredential: resource === "user" || authenticated,
         maxResponseBytes: VERIFY_MAX_BYTES,
       },
       signal,

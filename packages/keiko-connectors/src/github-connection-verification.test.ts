@@ -69,9 +69,53 @@ describe("GitHub connection verification", () => {
     });
   });
 
+  it.each(["3.20.0", "3.23.4", "3.24.0", "4.0.1"])(
+    "admits Enterprise Server %s, the supported floor and every later release",
+    async (version) => {
+      const probe = vi.fn((path: "user" | "meta") =>
+        Promise.resolve(
+          path === "meta"
+            ? response(200, { installed_version: version })
+            : response(200, { id: 7, login: "synthetic-reviewer" }),
+        ),
+      );
+      await expect(
+        verifyGitHubConnection(endpoints("https://ghe.corp.example"), probe),
+      ).resolves.toMatchObject({ status: "verified", serverVersion: version });
+    },
+  );
+
+  it("reads the release with the token when the server is in private mode", async () => {
+    // Private mode answers every anonymous request with 401.
+    const probe = vi.fn((path: "user" | "meta", authenticated?: boolean) =>
+      Promise.resolve(
+        path === "user"
+          ? response(200, { id: 7, login: "synthetic-reviewer" })
+          : authenticated === true
+            ? response(200, { installed_version: "3.21.2" })
+            : response(401, { message: "Must authenticate to access this API." }),
+      ),
+    );
+    await expect(
+      verifyGitHubConnection(endpoints("https://ghe.corp.example"), probe),
+    ).resolves.toMatchObject({ status: "verified", serverVersion: "3.21.2" });
+    expect(probe.mock.calls).toEqual([["meta"], ["meta", true], ["user"]]);
+  });
+
+  it("names the token when the private-mode server refuses it for the release too", async () => {
+    const probe = vi.fn((path: "user" | "meta") =>
+      Promise.resolve(path === "meta" ? response(401) : response(200, { id: 7, login: "x" })),
+    );
+    await expect(
+      verifyGitHubConnection(endpoints("https://ghe.corp.example"), probe),
+    ).resolves.toEqual({ status: "failed", reason: "invalid-or-expired-token" });
+    // The identity is never asked for with a token the server refused.
+    expect(probe.mock.calls).toEqual([["meta"], ["meta", true]]);
+  });
+
   it.each([
     ["3.19.99", "unsupported-enterprise-server"],
-    ["3.90.1", "unsupported-enterprise-server"],
+    ["2.22.1", "unsupported-enterprise-server"],
     [undefined, "not-github-api"],
   ] as const)("fails closed on Enterprise Server version %s", async (version, reason) => {
     const probe = vi.fn(() => Promise.resolve(response(200, { installed_version: version })));

@@ -2286,6 +2286,42 @@ describe("noProxyRuleMatches (via gatewayFetch bypassing proxy)", () => {
     await assertBypassProxy([".127.0.0.1"], "/");
   });
 
+  it("an address range bypasses the proxy for an address inside it", async () => {
+    await assertBypassProxy(["10.0.0.0/8", "127.0.0.0/8"], "/");
+  });
+
+  it.each([
+    ["a range the address is outside of", "10.0.0.0/8"],
+    ["a range of the other address family", "fd00::/8"],
+    ["a prefix longer than the address", "127.0.0.0/33"],
+    ["a prefix that is no number", "127.0.0.0/x"],
+  ])("keeps the proxy for %s", async (_label, rule) => {
+    let originHits = 0;
+    let proxyHits = 0;
+    const origin = createHttpServer((_req, res) => {
+      originHits += 1;
+      res.writeHead(500);
+      res.end();
+    });
+    const originPort = await listen(origin);
+    const proxy = createHttpServer((_req, res) => {
+      proxyHits += 1;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ via: "proxy" }));
+    });
+    const proxyPort = await listen(proxy);
+    try {
+      await gatewayFetch(`http://127.0.0.1:${String(originPort)}/`, {
+        egress: { httpProxy: `http://127.0.0.1:${String(proxyPort)}`, noProxy: [rule] },
+      });
+      expect(proxyHits).toBe(1);
+      expect(originHits).toBe(0);
+    } finally {
+      await close(proxy);
+      await close(origin);
+    }
+  });
+
   it("bare domain rule bypasses subdomains", async () => {
     await assertBypassesToRealOrigin(["keiko-no-proxy.invalid"], "api.keiko-no-proxy.invalid");
   });

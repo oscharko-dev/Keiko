@@ -11,6 +11,12 @@ import type { GitHubConnectionEndpoints } from "./github-connection-url.js";
 export type { GitHubConnectionFailure } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 
 export const GITHUB_REST_API_VERSION = "2022-11-28";
+/**
+ * The Enterprise Server releases whose REST description the connector was qualified against. The
+ * lowest is the supported floor. A later release is admitted as observed, as Jira Data Center is:
+ * a customer's server must not wait for a Keiko release to connect, and the REST version Keiko
+ * pins in every request is one GitHub keeps serving across releases.
+ */
 export const GITHUB_ENTERPRISE_SERVER_RELEASES: readonly string[] = [
   "3.20",
   "3.21",
@@ -70,7 +76,14 @@ export interface GitHubProbeResponse {
 type TransportFailure = "credential-reflected" | "target-refused" | "tls-untrusted" | "unreachable";
 export type GitHubProbeResult =
   GitHubProbeResponse | { readonly kind: "transport-failure"; readonly reason: TransportFailure };
-export type GitHubConnectionProbe = (resource: "meta" | "user") => Promise<GitHubProbeResult>;
+/**
+ * Asks one verification resource. `/user` always carries the token. `/meta` carries it only when
+ * `authenticated` is set: an Enterprise Server in private mode answers nothing without one.
+ */
+export type GitHubConnectionProbe = (
+  resource: "meta" | "user",
+  authenticated?: boolean,
+) => Promise<GitHubProbeResult>;
 
 interface GitHubAccount {
   readonly id: number;
@@ -191,10 +204,28 @@ function permissionsFromHeader(header: string | null): GitHubPermissionObservati
   };
 }
 
+/** Whether a release line such as "3.21" is at least the supported floor. */
+function supportedRelease(line: string): boolean {
+  const [floorMajor = 0, floorMinor = 0] = (GITHUB_ENTERPRISE_SERVER_RELEASES[0] ?? "")
+    .split(".")
+    .map(Number);
+  const [major = 0, minor = 0] = line.split(".").map(Number);
+  return major > floorMajor || (major === floorMajor && minor >= floorMinor);
+}
+
+// An Enterprise Server in private mode answers an anonymous request with 401: the release is then
+// read with the token, from the same address the person entered for it.
+async function enterpriseMetadata(probe: GitHubConnectionProbe): Promise<GitHubProbeResult> {
+  const anonymous = await probe("meta");
+  return anonymous.kind === "response" && anonymous.status === 401
+    ? probe("meta", true)
+    : anonymous;
+}
+
 async function observeEnterpriseServer(
   probe: GitHubConnectionProbe,
 ): Promise<string | GitHubConnectionVerificationFailure> {
-  const response = await probe("meta");
+  const response = await enterpriseMetadata(probe);
   const refusal = githubResponseFailure(response);
   if (refusal !== undefined) {
     return refusal.reason === "repository-unavailable" ? failure("not-github-api") : refusal;
@@ -204,9 +235,7 @@ async function observeEnterpriseServer(
   if (typeof version !== "string" || !/^\d{1,2}\.\d{1,3}\.\d{1,4}$/u.test(version))
     return failure("not-github-api");
   const line = version.slice(0, version.lastIndexOf("."));
-  return GITHUB_ENTERPRISE_SERVER_RELEASES.includes(line)
-    ? version
-    : failure("unsupported-enterprise-server");
+  return supportedRelease(line) ? version : failure("unsupported-enterprise-server");
 }
 
 export async function verifyGitHubConnection(

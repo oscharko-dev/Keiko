@@ -1856,19 +1856,19 @@
     "de": "Autorisiere das Token in GitHub für die Einzelanmeldung der Organisation und versuche es erneut."
   },
   "settings.github.failure.target-refused": {
-    "en": "The address is outside the allowed GitHub connection targets. Check the HTTPS address.",
-    "de": "Die Adresse ist als GitHub-Verbindungsziel unzulässig. Prüfe die HTTPS-Adresse."
+    "en": "Keiko cannot connect to this address. Enter the HTTPS address of GitHub or of your GitHub Enterprise Server, for example https://github.example.com, and check that its name resolves in this network.",
+    "de": "Keiko kann diese Adresse nicht verbinden. Gib die HTTPS-Adresse von GitHub oder deines GitHub Enterprise Server ein, zum Beispiel https://github.example.com, und prüfe, ob ihr Name in diesem Netzwerk aufgelöst wird."
   },
   "settings.github.failure.tls-untrusted": {
-    "en": "Keiko could not verify the TLS certificate. Check the hostname and configured CA trust.",
-    "de": "Keiko konnte das TLS-Zertifikat nicht bestätigen. Prüfe den Hostnamen und die hinterlegte Zertifizierungsstelle."
+    "en": "Keiko does not trust this certificate. Check its validity and hostname. For a private certificate authority, set KEIKO_CA_BUNDLE_PATH to its PEM file and restart Keiko, then verify again. Never turn certificate verification off.",
+    "de": "Keiko vertraut diesem Zertifikat nicht. Prüfe Gültigkeit und Hostname. Setze bei einer privaten Zertifizierungsstelle KEIKO_CA_BUNDLE_PATH auf deren PEM-Datei, starte Keiko neu und verifiziere erneut. Schalte die Zertifikatsprüfung niemals ab."
   },
   "settings.github.failure.unreachable": {
     "en": "GitHub could not be reached. Check the network connection and address.",
     "de": "GitHub war nicht erreichbar. Prüfe die Netzwerkverbindung und die Adresse."
   },
   "settings.github.failure.unsupported-enterprise-server": {
-    "en": "This GitHub Enterprise Server release is unsupported. Use a supported release.",
-    "de": "Diese Version von GitHub Enterprise Server wird nicht unterstützt. Verwende eine unterstützte Version."
+    "en": "This GitHub Enterprise Server release is too old. Keiko needs GitHub Enterprise Server 3.20 or newer.",
+    "de": "Diese Version von GitHub Enterprise Server ist zu alt. Keiko braucht GitHub Enterprise Server 3.20 oder neuer."
   }
 }

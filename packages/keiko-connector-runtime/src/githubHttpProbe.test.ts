@@ -188,6 +188,42 @@ describe("GitHub connector connection over governed HTTP", () => {
     ]);
   });
 
+  it("reads the release of a private-mode Enterprise Server in the customer network with the token", async () => {
+    // Private mode answers anonymous API requests with 401; a single-label internal host name.
+    const fetchImpl = vi.fn((url: unknown, request: RequestInit | undefined) => {
+      const signedIn = new Headers(request?.headers).get("authorization") !== null;
+      if (url === "https://10.20.30.40/api/v3/meta")
+        return Promise.resolve(
+          signedIn
+            ? Response.json({ installed_version: "3.22.0" })
+            : Response.json({ message: "Must authenticate to access this API." }, { status: 401 }),
+        );
+      return Promise.resolve(Response.json({ id: 101, login: "fixture" }));
+    });
+    await expect(
+      verifyGatewayGitHubConnection({
+        baseUrl: "https://10.20.30.40",
+        resolveToken: () => TOKEN,
+        gatewayLog,
+        fetchImpl,
+      }),
+    ).resolves.toMatchObject({
+      status: "verified",
+      target: { addressClass: "private" },
+      serverVersion: "3.22.0",
+    });
+    expect(
+      fetchImpl.mock.calls.map(([url, request]) => [
+        url,
+        new Headers(request?.headers).get("authorization"),
+      ]),
+    ).toEqual([
+      ["https://10.20.30.40/api/v3/meta", null],
+      ["https://10.20.30.40/api/v3/meta", `Bearer ${TOKEN}`],
+      ["https://10.20.30.40/api/v3/user", `Bearer ${TOKEN}`],
+    ]);
+  });
+
   it("pins data-resident Enterprise Cloud to its public API host and refuses a foreign redirect", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()

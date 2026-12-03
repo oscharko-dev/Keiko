@@ -5,7 +5,7 @@ import type { LookupAddress } from "node:dns";
 import { request as httpRequest } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { connect as netConnect, isIP } from "node:net";
+import { BlockList, connect as netConnect, isIP } from "node:net";
 import type { LookupFunction, Socket } from "node:net";
 import * as tls from "node:tls";
 import {
@@ -740,9 +740,28 @@ function rewriteHostToAddress(target: URL, address: LookupAddress): URL {
   return rewritten;
 }
 
+// A rule written as an address range (`10.0.0.0/8`, `fd00::/8`), as on-premises networks write
+// NO_PROXY, matches a target written as an address in that range. A host name is matched by its
+// name only: which address it resolves to does not decide whether the proxy is bypassed.
+function noProxyRangeMatches(rule: string, host: string): boolean {
+  const slash = rule.indexOf("/");
+  if (slash === -1) return false;
+  const family = isIP(host);
+  const base = rule.slice(0, slash);
+  const bits = rule.slice(slash + 1);
+  if (family === 0 || isIP(base) !== family || !/^\d{1,3}$/u.test(bits)) return false;
+  const prefix = Number(bits);
+  if (prefix > (family === 4 ? 32 : 128)) return false;
+  const type = family === 4 ? "ipv4" : "ipv6";
+  const range = new BlockList();
+  range.addSubnet(base, prefix, type);
+  return range.check(host, type);
+}
+
 function noProxyRuleMatches(rule: string, host: string, hostPort: string): boolean {
   if (rule.length === 0) return false;
   if (rule === "*") return true;
+  if (noProxyRangeMatches(rule, host)) return true;
   if (rule.includes(":") && normalizeHost(rule) === hostPort) return true;
   const domain = rule.startsWith(".") ? rule.slice(1) : rule;
   if (host === domain) return true;
