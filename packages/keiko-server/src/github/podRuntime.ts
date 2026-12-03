@@ -158,6 +158,17 @@ export interface GitHubPodRuntime {
    */
   readonly resumeRotation: (
     connection: GitHubConnectionIdentity,
+    operation: string,
+    context: OperationContext,
+    steps: GitHubTokenRotationSteps,
+  ) => Promise<GitHubTokenRotationResponse>;
+  /**
+   * Ends the paused rotation `operation` about `connection` without the Pods it has not moved;
+   * they keep their working token.
+   */
+  readonly endRotation: (
+    connection: GitHubConnectionIdentity,
+    operation: string,
     context: OperationContext,
     steps: GitHubTokenRotationSteps,
   ) => Promise<GitHubTokenRotationResponse>;
@@ -230,10 +241,20 @@ class PodRuntime implements GitHubPodRuntime {
 
   resumeRotation(
     connection: GitHubConnectionIdentity,
+    operation: string,
     context: OperationContext,
     steps: GitHubTokenRotationSteps,
   ): Promise<GitHubTokenRotationResponse> {
-    return this.#rotation.resume(connection, context, steps);
+    return this.#rotation.resume(connection, operation, context, steps);
+  }
+
+  endRotation(
+    connection: GitHubConnectionIdentity,
+    operation: string,
+    context: OperationContext,
+    steps: GitHubTokenRotationSteps,
+  ): Promise<GitHubTokenRotationResponse> {
+    return this.#rotation.end(connection, operation, context, steps);
   }
 
   finishRotations(correlationId: string, steps: GitHubTokenRotationSteps): void {

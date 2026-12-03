@@ -9,6 +9,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { LOCAL_KNOWLEDGE_CONNECTOR_DROP_EVENT } from "@/app/local-knowledge/connector-drag";
 import {
+  endGitHubTokenRotation,
   listGitHubConnections,
   removeGitHubConnection,
   resumeGitHubTokenRotation,
@@ -29,6 +30,7 @@ import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import { GitHubPodsPanel } from "./GitHubPodsPanel";
 
 vi.mock("@/lib/github-connectors-api", () => ({
+  endGitHubTokenRotation: vi.fn(),
   listGitHubConnections: vi.fn(),
   removeGitHubConnection: vi.fn(),
   resumeGitHubTokenRotation: vi.fn(),
@@ -113,9 +115,10 @@ const LABELS = {
     otherAccount:
       "This token belongs to another GitHub account. The Pod reads as synthetic-github, and a new token must be one of that account. Nothing was changed.",
     paused:
-      "The token replacement is paused: the new token serves 1 of 2 Pods. Choose “Continue replacement” later; the token is not needed again.",
+      "The token replacement is paused: the new token serves 1 of 2 Pods. Choose “Continue replacement” later; the token is not needed again. Or keep the remaining Pods on the previous token from the Pod’s menu.",
     pausedHint: "A token replacement is paused: the new token serves 1 of 2 Pods.",
     resume: "Continue replacement",
+    end: "Keep the rest on the previous token",
     notReplaced:
       "The token was not replaced because no Pod uses this connection any more. Reload the list.",
     unusedKept:
@@ -151,9 +154,10 @@ const LABELS = {
     otherAccount:
       "Dieser Token gehört zu einem anderen GitHub-Konto. Der Pod liest als synthetic-github, und ein neuer Token muss von diesem Konto sein. Es wurde nichts geändert.",
     paused:
-      "Die Token-Ersetzung ist angehalten: Der neue Token gilt für 1 von 2 Pods. Wähle später „Ersetzung fortsetzen“; der Token muss nicht erneut eingegeben werden.",
+      "Die Token-Ersetzung ist angehalten: Der neue Token gilt für 1 von 2 Pods. Wähle später „Ersetzung fortsetzen“; der Token muss nicht erneut eingegeben werden. Oder lass die übrigen Pods über das Pod-Menü beim bisherigen Token.",
     pausedHint: "Eine Token-Ersetzung ist angehalten: Der neue Token gilt für 1 von 2 Pods.",
     resume: "Ersetzung fortsetzen",
+    end: "Rest beim bisherigen Token lassen",
     notReplaced:
       "Der Token wurde nicht ersetzt, weil kein Pod diese Verbindung mehr nutzt. Lade die Liste neu.",
     unusedKept:
@@ -664,6 +668,7 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
   }
 
   const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+  const OPERATION = "0c6f2b8e-4a1d-4e5f-9b7c-2d3e4f5a6b7c";
   type Settled = Extract<Rotation, { moved: number }>;
   const finished = (
     moved: number,
@@ -814,7 +819,7 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(calls[1]?.[2]).not.toBe(calls[0]?.[2]);
   });
 
-  it("goes on with the same attempt when the token is entered again after a pause", async () => {
+  it("leaves a paused replacement to Continue and names a new attempt for a token sent again", async () => {
     vi.mocked(rotateGitHubToken)
       .mockResolvedValueOnce(paused(1, 2))
       .mockResolvedValueOnce(finished(2, 2));
@@ -826,8 +831,10 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     const second = await replaceTokenOnCard(user);
     expect(await second.findByText(labels.verified)).toBeVisible();
     const [one, two] = vi.mocked(rotateGitHubToken).mock.calls.map(([, , key]) => key);
-    // One attempt: the server moves the remaining Pods onto the token it already stored.
-    expect(two).toBe(one);
+    // The paused attempt goes on through the operation the server reports, never through a key
+    // this page kept: a key of it would be refused for a later replacement.
+    expect(two).toMatch(UUID);
+    expect(two).not.toBe(one);
   });
 
   it("names a new attempt for a later replacement, also with the same token text", async () => {
@@ -859,15 +866,17 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(card.queryByText(labels.verified)).not.toBeInTheDocument();
   });
 
-  it("lets another card of the group go on with an attempt that moved the first card", async () => {
+  it("never sends one connection's retry key for another connection with the same token", async () => {
+    const second = { ...CONNECTION, id: "github:5d0e1a42-8f2b-4c11-9d6e-3a7b2c1f0e99" };
+    const beta = { ...OTHER, connection: { id: second.id, generation: second.generation } };
     vi.mocked(rotateGitHubToken)
-      .mockResolvedValueOnce(paused(1, 2))
-      .mockResolvedValueOnce(finished(2, 2));
+      .mockRejectedValueOnce(new Error("Synthetic lost reply"))
+      .mockResolvedValueOnce(finished(1, 1));
     const user = userEvent.setup();
-    await showPods(locale);
+    await showPods(locale, { pods: [POD, beta], connections: [CONNECTION, second] });
     const first = await replaceTokenOnCard(user);
-    expect(await first.findByRole("alert")).toHaveTextContent(labels.paused);
-    // The other card of the group is used to enter the same token again.
+    expect(await first.findByRole("alert")).toHaveTextContent(labels.failed);
+    // The same token is valid for another connection: its card starts an attempt of its own.
     const [, other] = screen.getAllByTestId("github-pod");
     const card = within(other as HTMLElement);
     const actions = labels.more.replace(POD.displayName, OTHER.displayName);
@@ -876,9 +885,37 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     await user.type(card.getByLabelText(labels.newToken), "synthetic-new-token");
     await user.click(card.getByRole("button", { name: labels.saveToken }));
     await vi.waitFor(() => expect(rotateGitHubToken).toHaveBeenCalledTimes(2));
-    const [one, two] = vi.mocked(rotateGitHubToken).mock.calls.map(([, , key]) => key);
-    // The list shares the attempt: no card of the group starts a second one for this token.
-    expect(two).toBe(one);
+    const calls = vi.mocked(rotateGitHubToken).mock.calls;
+    expect(calls.map(([identity]) => identity.id)).toEqual([CONNECTION.id, second.id]);
+    expect(calls[1]?.[2]).toMatch(UUID);
+    expect(calls[1]?.[2]).not.toBe(calls[0]?.[2]);
+  });
+
+  it("names a new attempt once the connection changed after a lost reply", async () => {
+    const changed = { ...CONNECTION, generation: 2, accountLogin: "synthetic-github-next" };
+    const moved = { ...POD, connection: { id: CONNECTION.id, generation: 2 } };
+    vi.mocked(rotateGitHubToken)
+      .mockRejectedValueOnce(new Error("Synthetic lost reply"))
+      .mockResolvedValueOnce(finished(2, 2));
+    const user = userEvent.setup();
+    await showPods(locale);
+    await screen.findAllByTestId("github-pod");
+    // Meanwhile another token is saved under the connection: the next listing has a new generation.
+    vi.mocked(listGitHubPods).mockResolvedValue([
+      moved,
+      { ...OTHER, connection: moved.connection },
+    ]);
+    vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [changed] });
+    const card = await replaceTokenOnCard(user);
+    expect(await card.findByRole("alert")).toHaveTextContent(labels.failed);
+    expect(await card.findByText(/synthetic-github-next/u)).toBeVisible();
+    await user.type(card.getByLabelText(labels.newToken), "synthetic-new-token");
+    await user.click(card.getByRole("button", { name: labels.saveToken }));
+    await vi.waitFor(() => expect(rotateGitHubToken).toHaveBeenCalledTimes(2));
+    const calls = vi.mocked(rotateGitHubToken).mock.calls;
+    expect(calls[1]?.[0]).toMatchObject({ id: CONNECTION.id, generation: 2 });
+    // The kept key named an attempt for the earlier generation; this is another one.
+    expect(calls[1]?.[2]).not.toBe(calls[0]?.[2]);
   });
 
   it("names a new attempt once the server refused the one a key named", async () => {
@@ -928,7 +965,7 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
   });
 
   it("goes on with a paused replacement from the card, without asking for the token", async () => {
-    const rotation = { moved: 1, total: 2 };
+    const rotation = { moved: 1, total: 2, operation: OPERATION };
     vi.mocked(resumeGitHubTokenRotation).mockResolvedValue(finished(2, 2));
     const user = userEvent.setup();
     const { container } = await showPods(locale, {
@@ -948,7 +985,8 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     vi.mocked(listGitHubPods).mockResolvedValue([POD, OTHER]);
     await user.click(card.getByRole("button", { name: labels.resume }));
     expect(await card.findByText(labels.verified)).toBeVisible();
-    expect(resumeGitHubTokenRotation).toHaveBeenCalledExactlyOnceWith(CONNECTION);
+    // The card names the operation it shows, so it cannot act on a later replacement.
+    expect(resumeGitHubTokenRotation).toHaveBeenCalledExactlyOnceWith(CONNECTION, OPERATION);
     expect(rotateGitHubToken).not.toHaveBeenCalled();
     await vi.waitFor(() => {
       expect(screen.queryByRole("button", { name: labels.resume })).not.toBeInTheDocument();
@@ -956,7 +994,7 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
   });
 
   it("says that the replacement is still paused when going on was stopped again", async () => {
-    const rotation = { moved: 1, total: 2 };
+    const rotation = { moved: 1, total: 2, operation: OPERATION };
     vi.mocked(resumeGitHubTokenRotation).mockResolvedValue(paused(1, 2));
     const user = userEvent.setup();
     await showPods(locale, {
@@ -972,6 +1010,47 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(alert).toHaveTextContent(labels.paused);
     // The card says it once: the notice of the answer, not the hint of the list as well.
     expect(card.queryByText(labels.pausedHint)).not.toBeInTheDocument();
+  });
+
+  it("ends a paused replacement from the menu and keeps the rest on the previous token", async () => {
+    const rotation = { moved: 1, total: 2, operation: OPERATION };
+    vi.mocked(endGitHubTokenRotation).mockResolvedValue(
+      finished(1, 2, { refusal: { status: "failed", reason: "primary-rate-limit" } }),
+    );
+    const user = userEvent.setup();
+    await showPods(locale, {
+      pods: [
+        { ...POD, rotation },
+        { ...OTHER, rotation },
+      ],
+    });
+    const [alpha] = await screen.findAllByTestId("github-pod");
+    const card = within(alpha as HTMLElement);
+    vi.mocked(listGitHubPods).mockResolvedValue([POD, OTHER]);
+    await choose(user, labels.more, labels.end);
+    // The count the server reports, as for any replacement that left Pods on the previous token.
+    expect(await card.findByRole("alert")).toHaveTextContent(labels.partly);
+    expect(endGitHubTokenRotation).toHaveBeenCalledExactlyOnceWith(CONNECTION, OPERATION);
+    expect(resumeGitHubTokenRotation).not.toHaveBeenCalled();
+    expect(rotateGitHubToken).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("button", { name: labels.resume })).not.toBeInTheDocument();
+    });
+  });
+
+  it("offers to end only a replacement that already moved Pods", async () => {
+    const rotation = { moved: 0, total: 2, operation: OPERATION };
+    const user = userEvent.setup();
+    await showPods(locale, {
+      pods: [
+        { ...POD, rotation },
+        { ...OTHER, rotation },
+      ],
+    });
+    // One that moved none is replaced by a new attempt, so the menu offers that instead.
+    const actions = await menuActions(user, labels.more);
+    expect(actions).toContain(labels.replace);
+    expect(actions).not.toContain(labels.end);
   });
 
   it("lets a Pod be renamed while the connections cannot be read", async () => {

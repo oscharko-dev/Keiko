@@ -2,6 +2,8 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { MAX_GITHUB_POD_REPOSITORIES } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { MAX_GITHUB_PODS } from "./podStore.js";
 import {
   createGitHubRotationStore,
   isGitHubTokenRotationKey,
@@ -65,6 +67,17 @@ describe("GitHub token rotation records", () => {
     expect(store.list()).toEqual([running, ownerless]);
   });
 
+  it("keeps the repositories a paused rotation proved", () => {
+    const store = createGitHubRotationStore(configPath());
+    const paused = record({
+      state: "paused",
+      atomic: true,
+      proven: { at: 1_800_000_000_000, ids: [3, 17, 900] },
+    });
+    store.write([paused as GitHubRotationRecord]);
+    expect(store.list()).toEqual([paused]);
+  });
+
   it.each([
     ["an unknown field", { note: "private" }],
     ["a key that is no UUID", { key: "attempt-1" }],
@@ -79,6 +92,26 @@ describe("GitHub token rotation records", () => {
     ],
     ["a paused record that names a process", { owner: { pid: 7 } }],
     ["an atomic flag that is no boolean", { atomic: "yes" }],
+    ["proofs that are no record", { proven: [3] }],
+    ["proofs without their time", { proven: { ids: [3] } }],
+    ["proofs dated zero", { proven: { at: 0, ids: [3] } }],
+    ["proofs with a field more", { proven: { at: 1, ids: [3], by: "x" } }],
+    ["proofs that are no list", { proven: { at: 1, ids: 3 } }],
+    ["a proof of repository zero", { proven: { at: 1, ids: [0] } }],
+    ["a proof that is no whole number", { proven: { at: 1, ids: [1.5] } }],
+    ["one repository proved twice", { proven: { at: 1, ids: [4, 4] } }],
+    [
+      "more proofs than Pods hold repositories",
+      {
+        proven: {
+          at: 1,
+          ids: Array.from(
+            { length: MAX_GITHUB_PODS * MAX_GITHUB_POD_REPOSITORIES + 1 },
+            (_, index) => index + 1,
+          ),
+        },
+      },
+    ],
     ["an unknown Pod outcome", { pods: [{ id: KEY, revision: 1, outcome: "lost" }] }],
     ["a Pod with a field more", { pods: [{ id: KEY, revision: 1, outcome: "kept", x: 1 }] }],
     [

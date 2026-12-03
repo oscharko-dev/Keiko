@@ -179,9 +179,13 @@ on its working token. A rate limit or an unreachable GitHub pauses the rotation:
 before it are written and the Pods after it stay `pending`, so GitHub's hourly limit costs one
 step and not the whole replacement. A refusal of the new token itself ends the rotation, and the
 Pods still pending stay on the previous token. A paused rotation is shown on every Pod of its
-two connections and goes on from either of them without the token
+two connections with the operation it is, and goes on from either of them without the token
 (`POST /api/github-connectors/connections/:id/rotation/resume`), or by a repeat with its key, and
-only for the Pods still pending. A paused rotation whose replaced connection has a token saved
+only for the Pods still pending. The owner can also end it
+(`POST /api/github-connectors/connections/:id/rotation/end`, refused as busy while it runs): the
+Pods still pending keep their working token, a token no Pod uses any more goes, GitHub is asked nothing, and the connections can
+be given a further token. Going on and ending both name the operation the card shows, so a view
+that is out of date cannot act on a later rotation of the same connection. A paused rotation whose replaced connection has a token saved
 since, or whose new token is gone, can never go on: the next listing finishes it, and its
 pending Pods keep the token they have. A finished rotation is terminal: a repeat with its key, also
 after a restart, is answered from the record, asks GitHub nothing and moves no Pod admitted
@@ -194,7 +198,13 @@ rotation that stopped anywhere is settled by its repeat or by the next listing: 
 new token it is paused, without it is undone and its stored token removed, and no further token
 is stored for a connection while one that no Pod took could not be removed. When the store
 already holds its 32 connections, the rotation may hold the new token as a 33rd while it runs and
-moves every admitted Pod or none, so a full store can still replace a token. When a new attempt
+moves every admitted Pod or none, so a full store can still replace a token. The store is counted
+again once the new token is stored, so one that filled while the token was verified is treated the
+same way; and no Pod moves while a Pod the rotation did not admit, active or being removed, would
+keep the replaced token, because the store would then stay over its bound. Such a rotation keeps
+the repositories it proved with its record and the time it proved them, so one a rate limit paused
+goes on after the last step it proved; proofs older than one window of GitHub's primary rate limit
+(an hour) are asked again. When a new attempt
 would bring the records past 32, the oldest finished records whose token is gone are dropped; a
 record whose token could not be removed yet is never dropped. A Pod removal
 is durable before its Chats are detached and is finished by a retry or the next listing. Central

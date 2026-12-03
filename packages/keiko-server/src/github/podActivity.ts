@@ -20,7 +20,8 @@ export type GitHubPodAction =
   | "delete"
   | "bind"
   | "unbind"
-  | "rotate-token";
+  | "rotate-token"
+  | "end-rotation";
 /** `paused`: a token replacement stopped before every Pod was decided and can go on. */
 type Outcome = "completed" | "refused" | "paused";
 export type GitHubPodFailure =
@@ -64,6 +65,7 @@ const GITHUB_POD_ACTIVITY = defineActivityLogOperation({
         "bind",
         "unbind",
         "rotate-token",
+        "end-rotation",
       ],
     },
     outcome: {

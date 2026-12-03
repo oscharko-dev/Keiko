@@ -357,51 +357,59 @@ function rotationInput(
   return isGitHubTokenRotationKey(key) ? { source: { id, generation }, key, token } : undefined;
 }
 
-// A rotation that moved no Pod because the new token was refused is a refusal with that reason.
-// Every other finished rotation is recorded with the number of Pods that moved, and with the
-// reason a Pod stayed behind when one did.
+type SettledRotation = Extract<GitHubTokenRotationResponse, { readonly moved: number }>;
+
+// Why a finished rotation that moved none of its Pods did not replace the token: the reason the new
+// token was refused, or, without one, that its Pods changed while it ran or a full store had a Pod
+// that would keep the replaced token. An ended one is what its owner chose.
+function unmovedReason(
+  action: RotationAction,
+  { moved, total, refusal }: SettledRotation,
+): GitHubPodFailure | undefined {
+  if (moved > 0) return undefined;
+  if (refusal !== undefined) return refusal.reason;
+  return action === "rotate-token" && total > 0 ? "changed" : undefined;
+}
+
+// A rotation that moved no Pod is a refusal with its reason. Every other finished rotation is
+// recorded with the number of Pods that moved, and with the reason a Pod stayed behind when one
+// did.
 function recordRotation(
   ctx: RouteContext,
   pods: GitHubPodRuntime,
+  action: RotationAction,
   response: GitHubTokenRotationResponse,
 ): void {
   // Nothing was kept: GitHub refused the token, or it belongs to another account.
   if (response.status === "failed" || response.status === "refused") {
-    reportFailure(ctx, pods, "rotate-token", response.reason);
+    reportFailure(ctx, pods, action, response.reason);
     return;
   }
   const { refusal, moved } = response;
   // A replacement that stopped before every Pod was decided can go on: it is neither done nor
   // refused.
-  if (response.status === "paused") {
-    const correlationId = correlationIdOrUnknown(ctx.correlationId);
-    recordGitHubPodActivity(
-      pods.activityLog,
-      correlationId,
-      "rotate-token",
-      "paused",
-      refusal?.reason,
-      moved,
-    );
-    return;
-  }
-  if (refusal !== undefined && moved === 0) {
-    reportFailure(ctx, pods, "rotate-token", refusal.reason);
+  const unmoved = response.status === "paused" ? undefined : unmovedReason(action, response);
+  if (unmoved !== undefined) {
+    reportFailure(ctx, pods, action, unmoved);
     return;
   }
   recordGitHubPodActivity(
     pods.activityLog,
     correlationIdOrUnknown(ctx.correlationId),
-    "rotate-token",
-    "completed",
+    action,
+    response.status === "paused" ? "paused" : "completed",
     refusal?.reason,
     moved,
   );
 }
 
+/** Replacing a token, going on with a paused replacement, and ending one are one operation. */
+type RotationAction = Extract<GitHubPodAction, "rotate-token" | "end-rotation">;
+
 // A rotation request reads a small body, names a connection and is answered with what the
 // rotation came to. `parse` reads what the request needs beyond that; `run` does the work.
 function rotationRoute<Input>(
+  action: RotationAction,
   parse: (ctx: RouteContext, body: Record<string, unknown>) => Input | undefined,
   run: (
     pods: GitHubPodRuntime,
@@ -411,42 +419,52 @@ function rotationRoute<Input>(
   ) => Promise<GitHubTokenRotationResponse>,
 ): (ctx: RouteContext, deps: Deps) => Promise<RouteResult> {
   return (ctx, deps) =>
-    withPodRequest(ctx, deps, "rotate-token", async (pods, authority) => {
+    withPodRequest(ctx, deps, action, async (pods, authority) => {
       const body = await readJsonRequestBodyOutcome(ctx.req, 8192, authority.correlationId);
       if (!authority.current()) throw new GitHubPodError("authorization-changed");
       if (body.kind === "rejected") {
-        reportFailure(ctx, pods, "rotate-token", "invalid-request");
+        reportFailure(ctx, pods, action, "invalid-request");
         return body.response;
       }
       const input = parse(ctx, body.value);
-      if (input === undefined) return invalidRequest(ctx, pods, "rotate-token");
+      if (input === undefined) return invalidRequest(ctx, pods, action);
       const steps = rotationSteps(ctx, deps, pods, authority.correlationId);
       const response = await run(pods, input, authority, steps);
-      recordRotation(ctx, pods, response);
+      recordRotation(ctx, pods, action, response);
       return result(response);
     });
 }
 
-const rotateToken = rotationRoute(rotationInput, (pods, input, authority, steps) =>
+const rotateToken = rotationRoute("rotate-token", rotationInput, (pods, input, authority, steps) =>
   pods.rotateToken(input.source, input.token, input.key, authority, steps),
 );
 
-// Going on with a paused rotation needs no token and no key: the server finds the rotation by
-// the connection the request names, its old or its new one.
-function resumeInput(
+// Going on with a paused rotation, or ending it, needs no token: the request names the rotation
+// the card showed and one of its connections, its old or its new one.
+function openRotationInput(
   ctx: RouteContext,
   body: Record<string, unknown>,
-): GitHubConnectionIdentity | undefined {
+): { readonly connection: GitHubConnectionIdentity; readonly operation: string } | undefined {
   const id = decodedId(ctx.params.id);
-  const { generation } = body;
-  if (Object.keys(body).length !== 1) return undefined;
+  const { generation, operation } = body;
+  if (Object.keys(body).length !== 2 || !isGitHubTokenRotationKey(operation)) return undefined;
   return isGitHubConnectionId(id) && positivePodInteger(generation)
-    ? { id, generation }
+    ? { connection: { id, generation }, operation }
     : undefined;
 }
 
-const resumeRotation = rotationRoute(resumeInput, (pods, connection, authority, steps) =>
-  pods.resumeRotation(connection, authority, steps),
+const resumeRotation = rotationRoute(
+  "rotate-token",
+  openRotationInput,
+  (pods, input, authority, steps) =>
+    pods.resumeRotation(input.connection, input.operation, authority, steps),
+);
+
+const endRotation = rotationRoute(
+  "end-rotation",
+  openRotationInput,
+  (pods, input, authority, steps) =>
+    pods.endRotation(input.connection, input.operation, authority, steps),
 );
 
 function listPods(ctx: RouteContext, deps: Deps): Promise<RouteResult> {
@@ -736,5 +754,10 @@ export const githubPodRoutes = [
     method: "POST",
     pattern: `${BASE}/connections/:id/rotation/resume`,
     handler: resumeRotation,
+  },
+  {
+    method: "POST",
+    pattern: `${BASE}/connections/:id/rotation/end`,
+    handler: endRotation,
   },
 ] satisfies readonly RouteDefinition[];

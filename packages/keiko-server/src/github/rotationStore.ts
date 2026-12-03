@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { isGitHubConnectionId } from "@oscharko-dev/keiko-connectors";
 import {
   GITHUB_CONNECTION_FAILURE_REASONS,
+  MAX_GITHUB_POD_REPOSITORIES,
   GITHUB_REPOSITORY_PERMISSIONS,
   isGitHubPodId,
   type GitHubConnectionFailure,
@@ -43,6 +44,18 @@ export interface GitHubRotationRecord {
    * settles a running rotation only once that process is gone; one without a process is settled.
    */
   readonly owner?: GitHubRotationOwner;
+  /**
+   * The repositories a rotation of a full store proved so far, and when the last of them was
+   * proven. It moves every Pod or none, so it keeps them across a pause and goes on after the last
+   * step it proved, while they are recent enough to stand for what GitHub answers now.
+   */
+  readonly proven?: GitHubRotationProofs;
+}
+
+export interface GitHubRotationProofs {
+  /** Milliseconds since the epoch. */
+  readonly at: number;
+  readonly ids: readonly number[];
 }
 
 export interface GitHubRotationOwner {
@@ -72,6 +85,7 @@ const RECORD_FIELDS = new Set([
   "pods",
   "refusal",
   "owner",
+  "proven",
 ]);
 
 /** A key names one attempt; it has the shape of a random UUID. */
@@ -154,6 +168,22 @@ function hasValidState(row: Record<string, unknown>): boolean {
   return row.state === "running" && isOwner(row.owner);
 }
 
+const PROOF_FIELDS = new Set(["at", "ids"]);
+
+/** A time and distinct repository ids, no more than the Pods a rotation can admit can name. */
+function isProven(value: unknown): boolean {
+  if (value === undefined) return true;
+  const row = podRecord(value);
+  if (row === undefined || !hasOnly(row, PROOF_FIELDS) || !positivePodInteger(row.at)) return false;
+  const { ids } = row;
+  return (
+    Array.isArray(ids) &&
+    ids.length <= MAX_GITHUB_PODS * MAX_GITHUB_POD_REPOSITORIES &&
+    ids.every(positivePodInteger) &&
+    new Set(ids).size === ids.length
+  );
+}
+
 function isRotationRecord(value: unknown): value is GitHubRotationRecord {
   const row = podRecord(value);
   if (row === undefined || !hasOnly(row, RECORD_FIELDS)) return false;
@@ -162,6 +192,7 @@ function isRotationRecord(value: unknown): value is GitHubRotationRecord {
     hasValidState(row) &&
     typeof row.atomic === "boolean" &&
     hasValidPods(row.pods) &&
+    isProven(row.proven) &&
     (row.refusal === undefined || isRefusal(row.refusal))
   );
 }

@@ -28,7 +28,6 @@ import { TextField } from "./TextField";
 import {
   useGitHubPodCard,
   type GitHubPodCardController,
-  type GitHubTokenAttempts,
   type GitHubTokenReplacementNotice,
 } from "./useGitHubPodCard";
 import styles from "./connectors.module.css";
@@ -45,8 +44,6 @@ export interface GitHubPodCardProps {
   readonly connection: GitHubConnectionView | undefined;
   readonly connectionsKnown: boolean;
   readonly onEdit: () => void;
-  /** The token replacement attempts the cards of one list share. */
-  readonly attempts: GitHubTokenAttempts;
 }
 
 function expiryTime(connection: GitHubConnectionView | undefined): number | undefined {
@@ -138,6 +135,25 @@ function StatusHint({
   return text === undefined ? null : <p className="acx-hint">{text}</p>;
 }
 
+// The token action of a connected Pod. While a replacement that already moved Pods is paused, it
+// is continued or ended, not started again: ending it keeps the Pods it has not moved on their
+// working token.
+function tokenItem(
+  ctrl: GitHubPodCardController,
+  state: GitHubPodState,
+  rotation: GitHubPodView["rotation"],
+  t: ReturnType<typeof useOptionalWidgetTranslate>,
+): PodMenuItem | undefined {
+  if (rotation !== undefined && rotation.moved > 0)
+    return { key: "end", label: t("githubPods.endReplacement"), onSelect: ctrl.end };
+  if (state !== "ready" && state !== "update") return undefined;
+  return {
+    key: "rotate",
+    label: t("atlassianConnectors.live.replaceToken"),
+    onSelect: () => ctrl.open("rotate"),
+  };
+}
+
 function useMenuItems(
   ctrl: GitHubPodCardController,
   state: GitHubPodState,
@@ -157,15 +173,8 @@ function useMenuItems(
   if (state !== "missing") {
     items.push({ key: "edit", label: t("githubPods.edit"), onSelect: onEdit });
   }
-  // While a replacement that already moved Pods is paused, it is continued, not started again.
-  const replacing = rotation !== undefined && rotation.moved > 0;
-  if (connected && !replacing && (state === "ready" || state === "update")) {
-    items.push({
-      key: "rotate",
-      label: t("atlassianConnectors.live.replaceToken"),
-      onSelect: () => ctrl.open("rotate"),
-    });
-  }
+  const token = connected ? tokenItem(ctrl, state, rotation, t) : undefined;
+  if (token !== undefined) items.push(token);
   items.push({
     key: "remove",
     label: t("atlassianConnectors.live.remove"),
@@ -512,7 +521,7 @@ function useFocusBackToActions(
 export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
   const { pod, connection, onEdit } = props;
   const t = useOptionalWidgetTranslate();
-  const ctrl = useGitHubPodCard(pod, connection, props.attempts);
+  const ctrl = useGitHubPodCard(pod, connection);
   const now = useClockUntil(expiryTime(connection));
   const state = gitHubPodState(props, ctrl.busy && ctrl.operation !== "remove", now);
   const card = useRef<HTMLLIElement | null>(null);

@@ -10,6 +10,7 @@ import type {
   GitHubRepositoryIdentity,
   GitHubTokenRotationResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { VERIFIED_GITHUB_POD_PERMISSIONS } from "./podData.js";
 import {
   createGitHubRepositoryProbe,
   proveEachGitHubRepository,
@@ -48,6 +49,8 @@ interface RotationOptions {
   readonly next: (value: number) => number;
   /** The number of connections the store keeps; a rotation may hold one more while it runs. */
   readonly connectionLimit: number;
+  /** Milliseconds since the epoch; the clock a full store's kept proofs are dated by. */
+  readonly now?: () => number;
 }
 
 // The route owns the log: a stored token that could not be removed becomes a refused line of the
@@ -61,6 +64,13 @@ function reportCleanupFailure(steps: GitHubTokenRotationSteps, error: unknown): 
  * the step it interrupts and not the steps before it.
  */
 export const GITHUB_ROTATION_STEP_REPOSITORIES = 250;
+/**
+ * How long the repositories a full store's rotation proved stand for what GitHub answers: one
+ * window of GitHub's primary rate limit, so a rotation that limit paused goes on after the steps
+ * it proved. Older proofs are asked again; a repository may have been renamed, moved or closed to
+ * the new token since.
+ */
+export const GITHUB_ROTATION_PROOF_LIFETIME_MS = 60 * 60 * 1000;
 /** Refusals that pass: a rotation they stop pauses and can go on with the token it stored. */
 const PAUSING: ReadonlySet<string> = new Set([
   "primary-rate-limit",
@@ -108,6 +118,11 @@ function count(record: GitHubRotationRecord, outcome: GitHubRotationPod["outcome
 export interface GitHubPausedRotation {
   readonly moved: number;
   readonly total: number;
+  /**
+   * The durable rotation this is. Going on with it or ending it names it, so a stale view cannot
+   * act on a later rotation of the same connection.
+   */
+  readonly operation: string;
 }
 
 type Proofs = Map<number, GitHubRepositoryProof>;
@@ -156,6 +171,27 @@ function provenRepositories(
     proven.push(proof);
   }
   return proven.sort((left, right) => left.id - right.id);
+}
+
+// The repositories a full store's rotation proved before it paused, as the Pods name them, while
+// they are recent. A proof holds only when the name GitHub reported is the one the Pod stores, so
+// the Pod's entry is it; a Pod changed since stays anyway.
+function recordedProofs(
+  record: GitHubRotationRecord,
+  pending: readonly GitHubStoredPod[],
+  now: number,
+): Proofs {
+  const proofs: Proofs = new Map();
+  const { proven } = record;
+  if (proven === undefined || now - proven.at > GITHUB_ROTATION_PROOF_LIFETIME_MS) return proofs;
+  const ids = new Set(proven.ids);
+  for (const { repositories } of pending) {
+    for (const { id, owner, name } of repositories) {
+      if (ids.has(id))
+        proofs.set(id, { id, owner, name, permissions: VERIFIED_GITHUB_POD_PERMISSIONS });
+    }
+  }
+  return proofs;
 }
 
 interface Attempt {
@@ -215,22 +251,66 @@ export class GitHubTokenRotation {
     return this.#continue(record, context, steps);
   }
 
-  /** Goes on with the rotation of this owner that paused and names `connection`. */
+  /** Goes on with the open rotation `operation` of this owner that names `connection`. */
   resume(
     connection: GitHubConnectionIdentity,
+    operation: string,
     context: OperationContext,
     steps: GitHubTokenRotationSteps,
   ): Promise<GitHubTokenRotationResponse> {
+    return this.#continue(this.#open(connection, operation, context, steps), context, steps);
+  }
+
+  /**
+   * Ends the paused rotation `operation` without the Pods it has not moved: they keep their
+   * working token, a token no Pod uses any more is removed, and the connection can be given a
+   * further token. Nothing is asked of GitHub.
+   */
+  end(
+    connection: GitHubConnectionIdentity,
+    operation: string,
+    context: OperationContext,
+    steps: GitHubTokenRotationSteps,
+  ): Promise<GitHubTokenRotationResponse> {
+    const open = this.#open(connection, operation, context, steps);
+    return this.#leased(open.source.id, () =>
+      Promise.resolve(this.#ended(open.key, context, steps)),
+    );
+  }
+
+  // Under no lease yet: ends the rotation in one write.
+  #ended(key: string, context: OperationContext, steps: GitHubTokenRotationSteps): Settled {
+    return this.#options.connections.withPodWriteLease(() => {
+      this.#options.assertCurrent(context);
+      const record = this.#record(key);
+      if (record.state === "finished") return this.#answer(record);
+      // One whose process is gone was settled before: a running one is at work somewhere.
+      if (record.state === "running") throw new GitHubConnectionCustodyError("storage-busy");
+      // The owner ended it: why it paused is no longer why the rest stays.
+      const { refusal: _paused, ...ending } = record;
+      const ended = this.#conclude(this.#reconciled(ending), context.correlationId, steps);
+      return this.#answer(ended);
+    });
+  }
+
+  // The open rotation of this owner a request names by its operation and one of its connections.
+  #open(
+    connection: GitHubConnectionIdentity,
+    operation: string,
+    context: OperationContext,
+    steps: GitHubTokenRotationSteps,
+  ): GitHubRotationRecord {
     this.#options.assertCurrent(context);
     this.finishStarted(context.correlationId, steps);
     const record = this.#records().find(
       (entry) =>
+        entry.key === operation &&
         entry.ownerDigest === context.ownerDigest &&
         entry.state !== "finished" &&
         names(entry, connection),
     );
     if (record === undefined) throw new GitHubConnectionCustodyError("changed");
-    return this.#continue(record, context, steps);
+    return record;
   }
 
   /**
@@ -250,7 +330,11 @@ export class GitHubTokenRotation {
     const open = new Map<string, GitHubPausedRotation>();
     for (const record of this.#records()) {
       if (record.ownerDigest !== ownerDigest || record.state !== "paused") continue;
-      const progress = { moved: count(record, "moved"), total: record.pods.length };
+      const progress = {
+        moved: count(record, "moved"),
+        total: record.pods.length,
+        operation: record.key,
+      };
       open.set(record.source.id, progress);
       open.set(record.candidate.id, progress);
     }
@@ -411,13 +495,15 @@ export class GitHubTokenRotation {
     record: GitHubRotationRecord,
     correlationId: string,
     steps: GitHubTokenRotationSteps,
-  ): void {
+  ): GitHubRotationRecord {
     const pods = record.pods.map((pod): GitHubRotationPod =>
       pod.outcome === "pending" ? { ...pod, outcome: "kept" } : pod,
     );
-    const finished = { ...record, pods, state: "finished" as const };
+    const { proven: _proven, ...rest } = record;
+    const finished = { ...rest, pods, state: "finished" as const };
     this.#save(finished);
     this.#settle(finished, correlationId, steps);
+    return finished;
   }
 
   // Under the write lease: undoes a rotation no Pod took part in. Its token is removed, and the
@@ -537,11 +623,28 @@ export class GitHubTokenRotation {
       );
       if (saved.status !== "saved") return this.#refused(record, saved, context, steps);
       steps.connectionStored();
+      this.#crowded(key, context);
       return await this.#work(key, context, steps);
     } catch (error) {
       this.#interrupted(key, correlationId, steps);
       throw error;
     }
+  }
+
+  #now(): number {
+    return (this.#options.now ?? Date.now)();
+  }
+
+  // The store may have filled while the new token was verified. When it now holds more than it
+  // keeps, the new token is the one over, and the rotation moves every Pod or none. No further
+  // connection can be added while the store is over, so the count only falls from here.
+  #crowded(key: string, context: OperationContext): void {
+    const { connections, connectionLimit } = this.#options;
+    if (connections.custody.list(context.correlationId).length <= connectionLimit) return;
+    connections.withPodWriteLease(() => {
+      const record = this.#record(key);
+      if (!record.atomic) this.#save({ ...record, atomic: true });
+    });
   }
 
   // The new token was refused before anything was stored: only the record goes.
@@ -591,7 +694,7 @@ export class GitHubTokenRotation {
       record.pods.filter((pod) => pod.outcome === "pending").map(({ id }) => id),
     );
     const pending = store.read().filter((pod) => waiting.has(pod.id));
-    const attempt = { key, context, proofs: new Map() };
+    const attempt = { key, context, proofs: recordedProofs(record, pending, this.#now()) };
     const denial = record.atomic
       ? await this.#together(attempt, pending)
       : await this.#steps(attempt, pending);
@@ -607,7 +710,7 @@ export class GitHubTokenRotation {
     steps: GitHubTokenRotationSteps,
   ): Settled {
     const record = this.#record(key);
-    const { refusal: _paused, ...decided } = record;
+    const { refusal: _paused, proven: _proven, ...decided } = record;
     const finished: GitHubRotationRecord = {
       ...decided,
       state: "finished",
@@ -659,7 +762,23 @@ export class GitHubTokenRotation {
     const step = takeGitHubRotationStep(unproven, proven, GITHUB_ROTATION_STEP_REPOSITORIES);
     const failure = await this.#prove(attempt, step);
     if (failure !== undefined) return this.#commit(attempt, [], failure).denial;
+    this.#keepProofs(attempt);
     return this.#together(attempt, pending, unproven.slice(step.length));
+  }
+
+  // What a full store's rotation proved is kept with its record, so a rotation a rate limit
+  // paused goes on after the last step it proved, not from the first Pod. No Pod moves before
+  // every one is proven, so nothing of it is published yet.
+  #keepProofs(attempt: Attempt): void {
+    const ids = [...attempt.proofs]
+      .filter(([, proof]) => !("status" in proof))
+      .map(([id]) => id)
+      .sort((left, right) => left - right);
+    const proven = { at: this.#now(), ids };
+    this.#options.connections.withPodWriteLease(() => {
+      this.#options.assertCurrent(attempt.context);
+      this.#save({ ...this.#record(attempt.key), proven });
+    });
   }
 
   // Each distinct repository is asked once in a request, a bounded number at a time. A refusal
@@ -741,6 +860,15 @@ export class GitHubTokenRotation {
     return { ended: true, denial: failure };
   }
 
+  // Under the write lease: whether a Pod, active or being removed, would still use the replaced
+  // connection once these Pods moved off it.
+  #retained(record: GitHubRotationRecord, moved: ReadonlyMap<string, GitHubStoredPod>): boolean {
+    const { active, removals } = this.#options.store.snapshot();
+    return [...active, ...removals].some(
+      (pod) => pod.connection.id === record.source.id && !moved.has(pod.id),
+    );
+  }
+
   // Under the write lease: the Pods of one step that passed move in one write, and the record
   // says what became of each Pod of the step. A step whose verification was refused as a whole
   // pauses the rotation and moves none. A full store moves all of its Pods or none.
@@ -759,8 +887,11 @@ export class GitHubTokenRotation {
       if (!this.#owned(record.source)) throw new GitHubConnectionCustodyError("changed");
       if (failure !== undefined) return this.#stopped(record, failure);
       const decided = this.#decided(record, step, attempt.proofs);
-      // The new token was removed again meanwhile, or the store is full and a Pod has to stay.
-      const none = !this.#owned(record.candidate) || (record.atomic && decided.kept.size > 0);
+      // The new token was removed again meanwhile, or the store is full and a Pod has to stay, or
+      // a Pod the rotation did not admit would keep the replaced token: the store would stay over.
+      const none =
+        !this.#owned(record.candidate) ||
+        (record.atomic && (decided.kept.size > 0 || this.#retained(record, decided.moved)));
       const moved = none ? new Map<string, GitHubStoredPod>() : decided.moved;
       if (moved.size > 0) {
         const { active, removals } = store.snapshot();

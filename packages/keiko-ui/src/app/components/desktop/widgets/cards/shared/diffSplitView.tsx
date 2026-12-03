@@ -124,9 +124,9 @@ const GUTTER_CLASS = `rv-gutter ${CHROME_CLASS} ${local("cmp-diff-split-gutter")
 const SRC_CLASS = `rv-src ${local("cmp-diff-split-src")}`.trim();
 
 function cellClass(kind: DiffLine["kind"]): string {
-  return kind === "ctx"
-    ? CELL_CLASS
-    : `${CELL_CLASS} rv-${kind} ${local(`cmp-diff-split-${kind}`)}`.trim();
+  if (kind === "ctx") return CELL_CLASS;
+  const changed = local("cmp-diff-split-" + kind);
+  return `${CELL_CLASS} rv-${kind} ${changed}`.trim();
 }
 
 function SplitCell({ cell, column, lang, spans, labels, repeated }: CellProps): ReactNode {

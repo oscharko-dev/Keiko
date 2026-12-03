@@ -2648,10 +2648,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.tokenOtherAccount":
     "Dieser Token gehört zu einem anderen GitHub-Konto. Der Pod liest als {account}, und ein neuer Token muss von diesem Konto sein. Es wurde nichts geändert.",
   "githubPods.tokenReplacementPaused":
-    "Die Token-Ersetzung ist angehalten: Der neue Token gilt für {moved} von {total} Pods. Wähle später „Ersetzung fortsetzen“; der Token muss nicht erneut eingegeben werden.",
+    "Die Token-Ersetzung ist angehalten: Der neue Token gilt für {moved} von {total} Pods. Wähle später „Ersetzung fortsetzen“; der Token muss nicht erneut eingegeben werden. Oder lass die übrigen Pods über das Pod-Menü beim bisherigen Token.",
   "githubPods.hint.replacementPaused":
     "Eine Token-Ersetzung ist angehalten: Der neue Token gilt für {moved} von {total} Pods.",
   "githubPods.resumeReplacement": "Ersetzung fortsetzen",
+  "githubPods.endReplacement": "Rest beim bisherigen Token lassen",
   "githubPods.unusedConnectionKept":
     "Der neue Token ist aktiv. Eine nicht mehr genutzte Verbindung konnte nicht gelöscht werden; entferne sie im Pod-Formular über „Unbenutzte Verbindung entfernen“.",
   "githubPods.candidateTokenKept":

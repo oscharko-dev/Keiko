@@ -3,7 +3,7 @@
 // replace its token, bring the Pod back onto a changed connection, and remove the Pod. Whether a
 // connection is still in use is the server's decision: it retires the token with the last Pod, and
 // it owns a token replacement from the first stored byte to the last.
-import { useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import type {
   GitHubConnectionFailure,
   GitHubConnectionView,
@@ -14,6 +14,7 @@ import type {
 import { ApiError } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import {
+  endGitHubTokenRotation,
   resumeGitHubTokenRotation,
   rotateGitHubToken,
   verifyGitHubConnection,
@@ -25,7 +26,7 @@ import {
 } from "@/lib/github-pods-api";
 import { bffRequestErrorKind } from "@/lib/http";
 
-type GitHubPodOperation = "verify" | "rotate" | "resume" | "rebind" | "remove";
+type GitHubPodOperation = "verify" | "rotate" | "resume" | "end" | "rebind" | "remove";
 /** What a token replacement left behind when it did not replace the token everywhere. */
 export type GitHubTokenReplacementNotice =
   | { readonly kind: "not-replaced" }
@@ -60,8 +61,13 @@ export interface GitHubPodCardController {
   readonly verify: () => void;
   readonly rebind: () => void;
   readonly rotate: (token: string) => void;
-  /** Goes on with the paused token replacement of this Pod's connection. */
+  /** Goes on with the paused token replacement the server reports for this Pod. */
   readonly resume: () => void;
+  /**
+   * Ends that paused replacement: the Pods it has not moved keep their working token, and the
+   * connection can be given a further token.
+   */
+  readonly end: () => void;
   readonly remove: () => void;
 }
 
@@ -147,41 +153,47 @@ function tokenMark(token: string): number {
 }
 
 /**
- * The attempt keys of one Pod list, by the mark of the token they were sent with. The list shares
- * them between its cards: after a replacement that moved some Pods, the card that started it is
- * already on the new token, and any card of that group must be able to go on with the attempt.
+ * One submission of this card whose reply did not arrive, kept for the exact connection
+ * generation it was sent to. Sending the same token there again goes on with that attempt on the
+ * server and stores no second token; anything else is a new attempt. A paused replacement goes on
+ * through the operation the server reports for the Pod, never through this key.
  */
-export type GitHubTokenAttempts = Map<number, string>;
+interface RetryableSubmission {
+  readonly connectionId: string;
+  readonly generation: number;
+  readonly mark: number;
+  readonly key: string;
+}
 
 /** Whether the server answered and refused: the attempt this key names cannot go on. */
 function refusedByServer(error: unknown): boolean {
   return error instanceof ApiError && error.status >= 400 && error.status < 500;
 }
 
-// One key per token, kept while the attempt can still go on: after a lost reply, while the
-// store is busy, and while the replacement is paused. Sending the same token
-// again then resumes the attempt on the server and stores no second token; another token is
-// another attempt. The token itself is not kept: a short mark of it tells the two apart.
-async function withAttemptKey(
-  attempts: GitHubTokenAttempts,
+async function withRetryKey(
+  retry: RefObject<RetryableSubmission | undefined>,
+  connection: GitHubConnectionView,
   token: string,
   work: (key: string) => Promise<Outcome>,
 ): Promise<Outcome> {
-  const mark = tokenMark(token);
-  const key = attempts.get(mark) ?? crypto.randomUUID();
-  attempts.set(mark, key);
+  const submission = {
+    connectionId: connection.id,
+    generation: connection.generation,
+    mark: tokenMark(token),
+  };
+  const kept = retry.current;
+  const same =
+    kept?.connectionId === submission.connectionId &&
+    kept.generation === submission.generation &&
+    kept.mark === submission.mark;
+  const key = same ? kept.key : crypto.randomUUID();
+  retry.current = undefined;
   try {
-    const outcome = await work(key);
-    const { problem } = outcome;
-    const open =
-      typeof problem === "object" &&
-      "kind" in problem &&
-      problem.kind === "partly-replaced" &&
-      problem.paused !== undefined;
-    if (!open) attempts.delete(mark);
-    return outcome;
+    return await work(key);
   } catch (error) {
-    if (refusedByServer(error)) attempts.delete(mark);
+    // The server may have started the attempt before its reply was lost or while its store was
+    // busy: the same submission goes on with it. A refusal the server gave ends the key.
+    if (!refusedByServer(error)) retry.current = { ...submission, key };
     throw error;
   }
 }
@@ -235,22 +247,40 @@ async function replaceToken(
   return rotationOutcome(await rotateGitHubToken(connection, token, key));
 }
 
-// A paused replacement is found by the server from the connection: no token and no key are sent.
-async function resumeReplacement(connection: GitHubConnectionView): Promise<Outcome> {
-  return rotationOutcome(await resumeGitHubTokenRotation(connection));
+// A paused replacement is named by the operation the server reported for this Pod, so a card
+// that is out of date cannot act on a later replacement of the same connection. No token is sent.
+async function resumeReplacement(
+  connection: GitHubConnectionView,
+  operation: string,
+): Promise<Outcome> {
+  return rotationOutcome(await resumeGitHubTokenRotation(connection, operation));
+}
+
+async function endReplacement(
+  connection: GitHubConnectionView,
+  operation: string,
+): Promise<Outcome> {
+  return rotationOutcome(await endGitHubTokenRotation(connection, operation));
 }
 
 export function useGitHubPodCard(
   pod: GitHubPodView,
   connection: GitHubConnectionView | undefined,
-  attempts: GitHubTokenAttempts,
 ): GitHubPodCardController {
   const { state, run, setPanel } = useCardRunner();
+  const retry = useRef<RetryableSubmission>(undefined);
   const withConnection = (
     operation: GitHubPodOperation,
     work: (current: GitHubConnectionView) => Promise<Outcome>,
   ): void => {
     if (connection !== undefined) run(operation, () => work(connection));
+  };
+  const withRotation = (
+    operation: GitHubPodOperation,
+    work: (current: GitHubConnectionView, rotation: string) => Promise<Outcome>,
+  ): void => {
+    const rotation = pod.rotation?.operation;
+    if (rotation !== undefined) withConnection(operation, (current) => work(current, rotation));
   };
   return {
     ...state,
@@ -265,11 +295,10 @@ export function useGitHubPodCard(
       }),
     rotate: (token): void =>
       withConnection("rotate", (current) =>
-        withAttemptKey(attempts, token, (key) => replaceToken(current, token, key)),
+        withRetryKey(retry, current, token, (key) => replaceToken(current, token, key)),
       ),
-    resume: (): void => {
-      withConnection("resume", resumeReplacement);
-    },
+    resume: (): void => withRotation("resume", resumeReplacement),
+    end: (): void => withRotation("end", endReplacement),
     // The server retires the stored token with the last Pod that used it.
     remove: (): void =>
       run("remove", async () => {

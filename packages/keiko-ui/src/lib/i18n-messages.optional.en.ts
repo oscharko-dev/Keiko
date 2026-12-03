@@ -2500,10 +2500,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.tokenOtherAccount":
     "This token belongs to another GitHub account. The Pod reads as {account}, and a new token must be one of that account. Nothing was changed.",
   "githubPods.tokenReplacementPaused":
-    "The token replacement is paused: the new token serves {moved} of {total} Pods. Choose “Continue replacement” later; the token is not needed again.",
+    "The token replacement is paused: the new token serves {moved} of {total} Pods. Choose “Continue replacement” later; the token is not needed again. Or keep the remaining Pods on the previous token from the Pod’s menu.",
   "githubPods.hint.replacementPaused":
     "A token replacement is paused: the new token serves {moved} of {total} Pods.",
   "githubPods.resumeReplacement": "Continue replacement",
+  "githubPods.endReplacement": "Keep the rest on the previous token",
   "githubPods.unusedConnectionKept":
     "The new token is active. A connection that is no longer used could not be deleted; remove it in the Pod form with “Remove unused connection”.",
   "githubPods.candidateTokenKept":

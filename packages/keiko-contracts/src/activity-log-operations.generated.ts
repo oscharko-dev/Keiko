@@ -34891,6 +34891,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "bind",
           "unbind",
           "rotate-token",
+          "end-rotation",
         ],
       },
       outcome: {

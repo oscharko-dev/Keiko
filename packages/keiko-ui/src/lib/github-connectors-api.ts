@@ -51,12 +51,31 @@ export function rotateGitHubToken(
   });
 }
 
-/** Goes on with the paused token replacement that is about this connection, its old or new one. */
+/**
+ * Goes on with the paused token replacement `operation`, named from either of its connections,
+ * the old or the new one.
+ */
 export function resumeGitHubTokenRotation(
   identity: Identity,
+  operation: string,
 ): Promise<GitHubTokenRotationResponse> {
   return mutate(`${route(identity)}/rotation/resume`, "POST", {
     generation: identity.generation,
+    operation,
+  });
+}
+
+/**
+ * Ends the paused token replacement `operation` without the Pods it has not moved: they keep
+ * their working token. Nothing is asked of GitHub.
+ */
+export function endGitHubTokenRotation(
+  identity: Identity,
+  operation: string,
+): Promise<GitHubTokenRotationResponse> {
+  return mutate(`${route(identity)}/rotation/end`, "POST", {
+    generation: identity.generation,
+    operation,
   });
 }
 

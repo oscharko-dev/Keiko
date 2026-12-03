@@ -143,7 +143,12 @@ export interface GitHubPodView {
    * A token replacement of this Pod's connection paused before every Pod was decided. It can go
    * on without the token being entered again.
    */
-  readonly rotation?: { readonly moved: number; readonly total: number };
+  readonly rotation?: {
+    readonly moved: number;
+    readonly total: number;
+    /** The durable replacement this is: going on with it or ending it names it. */
+    readonly operation: string;
+  };
 }
 
 export interface GitHubPodListResponse {

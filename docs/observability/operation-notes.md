@@ -1588,7 +1588,11 @@ use the new token as `count`, or `refused` with the closed reason when no Pod mo
 a rate limit, or `different-account` when the new token belongs to another GitHub account than
 the one it would replace. A replacement a rate limit or an unreachable GitHub paused is `paused`
 with the number of Pods moved so far as `count` and the cause as `reason`; going on with it,
-by its repeat or from the card, is a further `rotate-token` line with the count reached then. A
+by its repeat or from the card, is a further `rotate-token` line with the count reached then.
+A replacement that moved none of its Pods without another reason, because they changed while it
+ran or a full store had a Pod that would keep the replaced token, is `refused` with `changed`.
+Ending a paused replacement from the card is one `end-rotation` line: `completed` with the number
+of Pods on the new token as `count`. A
 repeat of a finished replacement is answered from its record and records the same outcome again. The connection operation records the stored new token as `create` and each token
 the replacement removed as `delete` under the same correlation; a stored token that could not be
 removed is a refused `delete` with `storage-unavailable` and a server diagnostic, and it is
