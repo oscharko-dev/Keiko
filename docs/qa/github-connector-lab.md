@@ -255,6 +255,23 @@ independently verified both PRs against GitHub before and after the add. The aut
 read a PR body, a discussion comment and a source file inside one repository. It counted two
 hidden items in each result and found no request outside the Pod scope or change to either PR.
 
+## Jira regression check
+
+On 2026-12-03, after the Pod hub, the result cards and the Chat guards had changed, the Jira side
+was checked again at `0eacf01f4`:
+
+- All 31 Jira Chromium cases (`npm run test:e2e:jira-chat`) passed. In a checkout without Git
+  metadata two of them fail when they record their evidence revision; that is the environment.
+- Against the synthetic Jira Data Center lab, with a real local model: the licensed
+  read/write/HTTPS preflight passed; the ordinary Chat read passed buffered and through the real
+  browser, where the Jira Pod is created in the Knowledge Pods hub and bound through the Chat's
+  connector menu; a comment write passed in Full access (buffered) and in Ask for approval
+  (streamed). Each write added exactly one matching comment in Jira.
+- The Jira provider fingerprint is unchanged.
+
+The browser read's last two waits named a label the progress list no longer shows; they now wait
+for the finished progress step and the project key in the answer.
+
 ## Chat catalog budget
 
 The ordinary Chat route's verified mixed Jira and GitHub offer contains 26 tool definitions.
