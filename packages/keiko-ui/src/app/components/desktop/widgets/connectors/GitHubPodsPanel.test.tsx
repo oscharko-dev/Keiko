@@ -106,6 +106,8 @@ const LABELS = {
       "The token was not replaced because no Pod uses this connection any more. Reload the list.",
     unusedKept:
       "The new token is active. A connection that is no longer used could not be deleted; remove it in the Pod form with “Remove unused connection”.",
+    candidateKept:
+      "The previous token is still in use. The new token was stored but could not be deleted again; remove it in the Pod form with “Remove unused connection”.",
   },
   de: {
     edit: "GitHub-Pod bearbeiten",
@@ -135,6 +137,8 @@ const LABELS = {
       "Der Token wurde nicht ersetzt, weil kein Pod diese Verbindung mehr nutzt. Lade die Liste neu.",
     unusedKept:
       "Der neue Token ist aktiv. Eine nicht mehr genutzte Verbindung konnte nicht gelöscht werden; entferne sie im Pod-Formular über „Unbenutzte Verbindung entfernen“.",
+    candidateKept:
+      "Der bisherige Token ist weiter in Gebrauch. Der neue Token wurde gespeichert, konnte aber nicht wieder gelöscht werden; entferne ihn im Pod-Formular über „Unbenutzte Verbindung entfernen“.",
   },
 } as const;
 
@@ -702,6 +706,37 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(card.queryByText(labels.verified)).not.toBeInTheDocument();
   });
 
+  it("says that the new token is still stored when no Pod took it and it could not be deleted", async () => {
+    const candidate = { ...CONNECTION, id: "github:b802d506-b328-4edd-bd0e-62f13bb3d286" };
+    vi.mocked(saveGitHubConnection).mockResolvedValue({ status: "saved", connection: candidate });
+    vi.mocked(removeGitHubConnection).mockRejectedValue(new Error("Synthetic removal failure"));
+    const user = userEvent.setup();
+    await showPods(locale);
+    // The new token is refused for every Pod.
+    vi.mocked(updateGitHubPod).mockRejectedValue(new Error("Synthetic rebind failure"));
+    const card = await replaceTokenOnCard(user);
+    const alert = await card.findByRole("alert");
+    // Both outcomes are said: the replacement failed, and the stored candidate is still there.
+    expect(alert).toHaveTextContent(`${labels.failed} ${labels.candidateKept}`);
+    // Only the candidate was to be deleted; the working token is never touched.
+    expect(removeGitHubConnection).toHaveBeenCalledExactlyOnceWith(candidate);
+    expect(card.queryByText(labels.verified)).not.toBeInTheDocument();
+  });
+
+  it("says only why the replacement failed when the unused new token was deleted again", async () => {
+    const candidate = { ...CONNECTION, id: "github:b802d506-b328-4edd-bd0e-62f13bb3d286" };
+    vi.mocked(saveGitHubConnection).mockResolvedValue({ status: "saved", connection: candidate });
+    vi.mocked(removeGitHubConnection).mockResolvedValue({ ok: true });
+    const user = userEvent.setup();
+    await showPods(locale);
+    vi.mocked(updateGitHubPod).mockRejectedValue(new Error("Synthetic rebind failure"));
+    const card = await replaceTokenOnCard(user);
+    const alert = await card.findByRole("alert");
+    expect(alert).toHaveTextContent(labels.failed);
+    expect(alert).not.toHaveTextContent(labels.candidateKept);
+    expect(removeGitHubConnection).toHaveBeenCalledExactlyOnceWith(candidate);
+  });
+
   it("lets a Pod be renamed while the connections cannot be read", async () => {
     const user = userEvent.setup();
     // The connection list cannot be read, for example while the store is busy; the Pods can.
@@ -788,10 +823,10 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
   });
 
   it("names the day a token ends in the language Keiko is shown in", async () => {
-    // Noon UTC is the same calendar day in every time zone a test may run in.
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-03T12:00:00.000Z") });
+    // Noon in the zone the test runs in: the day shown is the 6th wherever that is.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 3, 12) });
     try {
-      const soon = { ...CONNECTION, expiresAt: "2026-12-06T12:00:00.000Z" };
+      const soon = { ...CONNECTION, expiresAt: new Date(2026, 11, 6, 12).toISOString() };
       await showPods(locale, { connections: [soon] });
       const [card] = await screen.findAllByTestId("github-pod");
       const line =

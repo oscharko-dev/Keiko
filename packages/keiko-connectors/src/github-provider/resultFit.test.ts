@@ -46,16 +46,52 @@ describe("fitGitHubResult", () => {
     expect(result).toMatchObject({ truncated: true, rule: GITHUB_READ_INCOMPLETE_RULE });
   });
 
-  it.each([1, 2, 5])("returns a complete result of %i rows at exactly its real size", (count) => {
-    const items = Array.from({ length: count }, (_, index) => file(index, 200));
-    const complete = { ...DATA, truncated: false, items };
-    // The ceiling is the real serialized size of the complete result, not an estimate of it.
-    const exact = bytes(complete);
-    expect(fitGitHubResult({ ...DATA, truncated: false }, items, exact)).toEqual(complete);
-    // One byte below, the complete result no longer fits: it is cut or refused, never returned.
-    const below = fitGitHubResult({ ...DATA, truncated: false }, items, exact - 1);
-    expect(below?.truncated ?? true).toBe(true);
-    if (below !== undefined) expect(bytes(below)).toBeLessThanOrEqual(exact - 1);
+  // A text of one byte is shorter than the mark that would replace it; one of 200 bytes is not.
+  const EXACT_SIZES = [1, 2, 5].flatMap((count) => [1, 200].map((patch) => [count, patch]));
+
+  it.each(EXACT_SIZES)(
+    "returns %i complete rows of %i-byte text at their real size",
+    (count, patch) => {
+      const items = Array.from({ length: count }, (_, index) => file(index, patch));
+      const complete = { ...DATA, truncated: false, items };
+      // The ceiling is the real serialized size of the complete result, not an estimate of it.
+      const exact = bytes(complete);
+      expect(fitGitHubResult({ ...DATA, truncated: false }, items, exact)).toEqual(complete);
+      // One byte below, the complete result no longer fits: it is cut or refused, never returned.
+      const below = fitGitHubResult({ ...DATA, truncated: false }, items, exact - 1);
+      expect(below?.truncated ?? true).toBe(true);
+      if (below !== undefined) expect(bytes(below)).toBeLessThanOrEqual(exact - 1);
+    },
+  );
+
+  it("never makes a row larger by leaving its text out", () => {
+    // Each text is shorter than the mark that replaces it, so no row can be made smaller.
+    const items = Array.from({ length: 5 }, (_, index) => file(index, 1));
+    const incomplete = {
+      ...DATA,
+      truncated: true,
+      rule: GITHUB_READ_INCOMPLETE_RULE,
+      items,
+    };
+    const exact = bytes(incomplete);
+    expect(fitGitHubResult({ ...DATA, truncated: true }, items, exact)).toEqual(incomplete);
+    // One byte below nothing can be saved, so the result is refused, not sent with rows missing.
+    expect(fitGitHubResult({ ...DATA, truncated: true }, items, exact - 1)).toBeUndefined();
+  });
+
+  it("gives the text of a later short row when an earlier long one had to be left out", () => {
+    const items = [file(0, 6000), file(1, 1)];
+    const result = fitGitHubResult({ ...DATA, truncated: false }, items, 1024);
+    const rows = result?.items as readonly CatalogJsonObject[];
+    expect(rows[0]).toMatchObject({ trimmed: true, patchState: "left-out" });
+    expect(rows[1]).toEqual(items[1]);
+    expect(bytes(result)).toBeLessThanOrEqual(1024);
+  });
+
+  it("returns nothing when the ceiling does not even hold an empty result", () => {
+    const empty = { ...DATA, truncated: true, rule: GITHUB_READ_INCOMPLETE_RULE, items: [] };
+    expect(fitGitHubResult({ ...DATA, truncated: true }, [], bytes(empty) - 1)).toBeUndefined();
+    expect(fitGitHubResult({ ...DATA, truncated: true }, [], bytes(empty))).toEqual(empty);
   });
 
   it("returns nothing when even the rows without their long text do not fit", () => {

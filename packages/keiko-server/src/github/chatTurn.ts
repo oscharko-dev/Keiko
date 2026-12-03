@@ -114,40 +114,65 @@ function pairs(prose: string, repository: string, number: number): boolean {
   const name = escaped(repository);
   const digits = String(number);
   const before = String.raw`(?<![a-z0-9._/-])${name}(?:['’]s)?[\s:,-]{0,3}${NUMBER_WORD}${digits}\b`;
-  const after = String.raw`${NUMBER_WORD}${digits}\s+(?:in|of|from|on|im|aus|von)\s+(?:the\s+|dem\s+)?${name}(?![a-z0-9_/-]|\.[a-z0-9_-])`;
+  const after = String.raw`(?<![a-z0-9])${NUMBER_WORD}${digits}\s+(?:in|of|from|on|im|aus|von)\s+(?:the\s+|dem\s+)?${name}(?![a-z0-9_/-]|\.[a-z0-9_-])`;
   return new RegExp(`${before}|${after}`, "iu").test(prose);
 }
 
-/** How a message's prose may name a repository: its written text, and the slug it stands for. */
-function repositoryCandidates(prose: string, pod: ResolvedGitHubPod): ReadonlyMap<string, string> {
-  const candidates = new Map<string, string>();
-  for (const slug of prose.match(SLUG_TEXT) ?? []) {
+/**
+ * How a message's prose may name a repository: a text it may write, and the repositories that
+ * text stands for. A bare name stands for every repository of the Pod that carries it, so a
+ * repository and its fork under another owner share one entry.
+ */
+function repositoryCandidates(
+  prose: string,
+  pod: ResolvedGitHubPod,
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const candidates = new Map<string, Set<string>>();
+  const add = (text: string, slug: string): void => {
+    const known = candidates.get(text);
+    if (known === undefined) candidates.set(text, new Set([slug]));
+    else known.add(slug);
+  };
+  for (const written of prose.match(SLUG_TEXT) ?? []) {
     if (candidates.size >= NAMED_REPOSITORIES_MAX) break;
-    candidates.set(slug, slug.toLowerCase());
+    const slug = written.toLowerCase();
+    add(slug, slug);
   }
   for (const { owner, name } of pod.pod.repositories) {
     const slug = `${owner}/${name}`.toLowerCase();
-    candidates.set(slug, slug);
-    candidates.set(name, slug);
+    add(slug, slug);
+    add(name.toLowerCase(), slug);
   }
   return candidates;
 }
 
+interface PairedRepositories {
+  /** The repositories the message pairs with the number, as lowercase slugs. */
+  readonly repositories: readonly string[];
+  /** The message pairs the number with a bare name that more than one repository carries. */
+  readonly ambiguous: boolean;
+}
+
 /**
- * The repositories the message itself pairs with a pull number, as lowercase slugs. A target
- * exists only where a repository and that number stand together; a caption, a link label or an
- * unrelated slash-separated phrase such as "CI/CD" names none.
+ * The repositories the message itself pairs with a pull number. A target exists only where a
+ * repository and that number stand together; a caption, a link label or an unrelated
+ * slash-separated phrase such as "CI/CD" names none. A bare name that two repositories of the Pod
+ * share names neither of them: which one is read must not depend on the order they are stored in.
  */
 function repositoriesPairedWith(
   prose: string,
-  candidates: ReadonlyMap<string, string>,
+  candidates: ReadonlyMap<string, ReadonlySet<string>>,
   number: number,
-): readonly string[] {
+): PairedRepositories {
   const paired = new Set<string>();
-  for (const [text, slug] of candidates) {
-    if (pairs(prose, text, number)) paired.add(slug);
+  let ambiguous = false;
+  for (const [text, slugs] of candidates) {
+    if (!pairs(prose, text, number)) continue;
+    const [only] = slugs;
+    if (slugs.size === 1 && only !== undefined) paired.add(only);
+    else ambiguous = true;
   }
-  return [...paired];
+  return { repositories: [...paired], ambiguous };
 }
 
 /** A message names at most this many further pull numbers whose repositories are looked up. */
@@ -155,7 +180,12 @@ const NAMED_NUMBERS_MAX = 16;
 
 // A named number and what a person lists after it: "PRs 8, 9 and 10". Every quantifier is bounded.
 const NUMBER_LIST = String.raw`\d{1,10}(?:\s{0,2}(?:,|and|und|&)\s{0,2}#?\d{1,10}){0,8}`;
-const NAMED_NUMBER = new RegExp(String.raw`(?<![a-z0-9])${NUMBER_WORD}(${NUMBER_LIST})\b`, "giu");
+// A word form such as "PR 8" must start a word, so "expr 8" names nothing. A "#" may follow a
+// repository directly: "owner/name#8".
+const NAMED_NUMBER = new RegExp(
+  String.raw`(?:(?<![a-z0-9])${NUMBER_WORD}|#)(${NUMBER_LIST})\b`,
+  "giu",
+);
 
 /** The other pull numbers the message itself names next to the link. */
 function namedNumbers(content: string, linked: number): readonly number[] {
@@ -184,8 +214,9 @@ const WORD_BREAK = /[^a-z0-9._/-]+/u;
 
 /**
  * The repositories the message itself names, as lowercase slugs: a written `owner/name`, or a
- * repository of the Pod named by its slug or its bare name. A read that names another repository
- * than the linked one is about a repository the person asked for only when it is among these.
+ * repository of the Pod named by its slug or by a bare name no other repository of the Pod
+ * carries. A read that names another repository than the linked one is about a repository the
+ * person asked for only when it is among these.
  */
 function namedRepositories(content: string, pod: ResolvedGitHubPod): readonly string[] {
   const prose = content.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ").toLowerCase();
@@ -195,9 +226,16 @@ function namedRepositories(content: string, pod: ResolvedGitHubPod): readonly st
     if (named.size >= NAMED_REPOSITORIES_MAX) break;
     named.add(slug);
   }
+  const carriers = new Map<string, number>();
+  for (const { name } of pod.pod.repositories) {
+    const bare = name.toLowerCase();
+    carriers.set(bare, (carriers.get(bare) ?? 0) + 1);
+  }
   for (const { owner, name } of pod.pod.repositories) {
     const slug = `${owner}/${name}`.toLowerCase();
-    if (words.has(slug) || words.has(name.toLowerCase())) named.add(slug);
+    const bare = name.toLowerCase();
+    // A bare name two repositories share names neither; only its written slug does.
+    if (words.has(slug) || (words.has(bare) && carriers.get(bare) === 1)) named.add(slug);
   }
   return [...named];
 }
@@ -223,14 +261,16 @@ export function explicitPull(
   const numbers = namedNumbers(content, only.number).slice(0, NAMED_NUMBERS_MAX);
   // "PR #9 in owner/other": the repository a person wrote beside a further number is that
   // number's target, not the Pod's default.
+  // A number written beside a name two repositories share is recorded with no repository: it
+  // has a target the message does not settle, so it must not fall back to the Pod's default.
   const paired: Record<string, readonly string[]> = {};
   for (const number of numbers) {
-    const repositories = repositoriesPairedWith(prose, candidates, number);
-    if (repositories.length > 0) paired[String(number)] = repositories;
+    const { repositories, ambiguous } = repositoriesPairedWith(prose, candidates, number);
+    if (repositories.length > 0 || ambiguous) paired[String(number)] = repositories;
   }
   return {
     ...only,
-    others: repositoriesPairedWith(prose, candidates, only.number).filter(
+    others: repositoriesPairedWith(prose, candidates, only.number).repositories.filter(
       (slug) => slug !== linked,
     ),
     numbers,

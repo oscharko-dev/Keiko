@@ -29,7 +29,9 @@ type GitHubPodOperation = "verify" | "rotate" | "rebind" | "remove";
 export type GitHubTokenReplacementNotice =
   | { readonly kind: "not-replaced" }
   | { readonly kind: "partly-replaced"; readonly moved: number; readonly total: number }
-  | { readonly kind: "unused-connection-kept" };
+  | { readonly kind: "unused-connection-kept" }
+  /** No Pod took the new token, and that stored token could not be deleted again. */
+  | { readonly kind: "candidate-kept"; readonly cause: GitHubConnectionFailure | "request" };
 
 type GitHubPodProblem = GitHubConnectionFailure | "request" | GitHubTokenReplacementNotice;
 type GitHubPodCardPanel = "confirm" | "rotate";
@@ -158,6 +160,18 @@ async function verifyConnection(connection: GitHubConnectionView): Promise<Outco
   return checked.status === "failed" ? { problem: checked } : { verified: true };
 }
 
+// No Pod took the new token, so the previous one is still in use and the new one is deleted
+// again. When that deletion fails, a stored token is left that no card shows: the person is told
+// both, why the Pods refused it and that it is still there.
+async function noneMoved(
+  candidate: GitHubConnectionView,
+  problem: GitHubPodProblem | undefined,
+): Promise<GitHubPodProblem> {
+  const cause =
+    problem === undefined || problem === "request" || "kind" in problem ? "request" : problem;
+  return (await discardConnection(candidate)) ? cause : { kind: "candidate-kept", cause };
+}
+
 // The new token becomes a connection of its own. A Pod moves onto it only after the server has
 // proven that Pod's repositories with it, so a Pod the new token cannot serve keeps its working
 // one. The previous connection goes once no Pod is left on it; the server decides that.
@@ -170,10 +184,7 @@ async function replaceToken(connection: GitHubConnectionView, token: string): Pr
   const saved = await saveGitHubConnection(connection.baseUrl, token);
   if (saved.status === "failed") return { problem: saved };
   const { moved, problem } = await moveAll(affected, saved.connection);
-  if (moved === 0) {
-    await discardConnection(saved.connection);
-    return { panel: undefined, problem: problem ?? "request" };
-  }
+  if (moved === 0) return { panel: undefined, problem: await noneMoved(saved.connection, problem) };
   // Some Pods could not be served by the new token and keep the previous one: say how many.
   if (problem !== undefined)
     return {

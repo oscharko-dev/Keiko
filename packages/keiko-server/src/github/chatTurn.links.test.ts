@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest";
+import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
+import { explicitPull } from "./chatTurn.js";
+import type { ResolvedGitHubPod } from "./podRuntime.js";
+
+const endpoints = githubConnectionEndpoints("https://github.com");
+if (endpoints === undefined) throw new TypeError("Invalid fixture URL");
+
+interface Repository {
+  readonly id: number;
+  readonly owner: string;
+  readonly name: string;
+}
+
+const UPSTREAM: Repository = { id: 1, owner: "upstream-organization", name: "primary" };
+const FORK: Repository = { id: 2, owner: "fork-owner", name: "primary" };
+const SECONDARY: Repository = { id: 3, owner: "upstream-organization", name: "secondary" };
+
+// Only the parts of a resolved Pod the link reader looks at.
+function podOf(repositories: readonly Repository[]): ResolvedGitHubPod {
+  return { pod: { repositories }, binding: { endpoints } } as unknown as ResolvedGitHubPod;
+}
+
+const LINK = "https://github.com/upstream-organization/secondary/pull/7";
+const read = (
+  message: string,
+  repositories: readonly Repository[] = [UPSTREAM, FORK, SECONDARY],
+): ReturnType<typeof explicitPull> => explicitPull(`${LINK} ${message}`, podOf(repositories));
+
+describe("what a message with one pull request link says about other targets", () => {
+  it("binds a further number to the repository written beside it", () => {
+    expect(read("and PR #9 in fork-owner/primary.")).toMatchObject({
+      repository: "upstream-organization/secondary",
+      number: 7,
+      numbers: [9],
+      paired: { "9": ["fork-owner/primary"] },
+    });
+  });
+
+  it("reads a number written directly after a repository", () => {
+    expect(read("and fork-owner/primary#9")).toMatchObject({
+      numbers: [9],
+      paired: { "9": ["fork-owner/primary"] },
+    });
+  });
+
+  it("gives a number beside a name two repositories share no repository", () => {
+    const reference = read("and PR #9 in primary");
+    // Recorded as paired, with no target: it must not fall back to the Pod's default.
+    expect(reference?.paired).toEqual({ "9": [] });
+    // The shared name names no repository for a read without a number either.
+    expect(reference?.repositories).toEqual([]);
+  });
+
+  it("does not let the order of the Pod's repositories decide a shared name", () => {
+    const forward = read("and PR #9 in primary", [UPSTREAM, FORK, SECONDARY]);
+    const backward = read("and PR #9 in primary", [SECONDARY, FORK, UPSTREAM]);
+    expect(backward?.paired).toEqual(forward?.paired);
+    expect(backward?.repositories).toEqual(forward?.repositories);
+  });
+
+  it("lets an owner-qualified name settle what the bare name leaves open", () => {
+    expect(
+      read("and PR #9 in primary, I mean PR #9 in upstream-organization/primary"),
+    ).toMatchObject({ paired: { "9": ["upstream-organization/primary"] } });
+  });
+
+  it("binds a bare name only one repository carries", () => {
+    expect(read("and PR #9 in primary", [UPSTREAM, SECONDARY])).toMatchObject({
+      paired: { "9": ["upstream-organization/primary"] },
+      repositories: ["upstream-organization/primary"],
+    });
+  });
+
+  it("keeps the linked number in the linked repository when a shared name stands beside it", () => {
+    expect(read("see PR 7 in primary")).toMatchObject({ others: [], numbers: [] });
+  });
+
+  it.each([
+    ["a longer name", "and PR #9 in secondary-archive", {}],
+    ["a file name", "and PR #9 in secondary.js", {}],
+    // A written "owner/name" is its own target; it is never the Pod's "secondary".
+    ["another slug", "and PR #9 in secondary/docs", { "9": ["secondary/docs"] }],
+  ])(
+    "does not pair a number with a repository that is only the start of %s",
+    (_label, message, paired) => {
+      expect(read(message, [UPSTREAM, SECONDARY])?.paired).toEqual(paired);
+    },
+  );
+
+  it("pairs a number with a repository at the end of a sentence", () => {
+    expect(read("and PR #9 in primary.", [UPSTREAM, SECONDARY])).toMatchObject({
+      paired: { "9": ["upstream-organization/primary"] },
+    });
+  });
+
+  it("names no number for a word that only ends in a pull request word", () => {
+    const reference = read("the expr 9 in primary is odd", [UPSTREAM, SECONDARY]);
+    expect(reference?.numbers).toEqual([]);
+    expect(reference?.paired).toEqual({});
+  });
+
+  it("does not pair a number with the repository that follows another repository's number", () => {
+    // "#9" belongs to the fork; "in primary" continues the sentence, not the number.
+    expect(
+      read("and fork-owner/primary#9 in secondary", [UPSTREAM, FORK, SECONDARY]),
+    ).toMatchObject({ paired: { "9": ["fork-owner/primary"] } });
+  });
+
+  it("looks up the repositories of a bounded number of further pull numbers", () => {
+    const many = Array.from({ length: 40 }, (_, index) => `PR #${String(100 + index)}`).join(", ");
+    expect(read(`and ${many}`)?.numbers).toHaveLength(16);
+  });
+});

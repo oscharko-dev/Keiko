@@ -288,6 +288,28 @@ describe("GitHub Chat catalog composition", () => {
       expect(chosen.calls).toBe(1);
     });
 
+    it("refuses a further number written beside a name two repositories share", async () => {
+      // The message pairs the number with a bare name a repository and its fork both carry.
+      const reference = {
+        repository: "synthetic/other",
+        number: 7,
+        others: [],
+        numbers: [12],
+        repositories: [],
+        paired: { "12": [] },
+      };
+      // Neither the Pod's default nor a repository the model picks settles what the person meant.
+      for (const args of [
+        { number: 12 },
+        { repository: "synthetic/sample", number: 12 },
+        { repository: "synthetic/other", number: 12 },
+      ]) {
+        const read = await readWith(reference, args);
+        expect(read.calls).toBe(0);
+        expect(read.data).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
+      }
+    });
+
     it("reads a second pull number the message itself named", async () => {
       const named = await readWith(
         { repository: "synthetic/other", number: 7, others: [], numbers: [12] },

@@ -22,31 +22,44 @@ function withoutLongText(item: CatalogJsonObject): CatalogJsonObject {
   };
 }
 
+// The smallest form a row may take: without its long text, but only where that saves bytes. A
+// row whose text is shorter than the mark that replaces it stays as it is.
+function smallest(item: CatalogJsonObject): {
+  readonly row: CatalogJsonObject;
+  readonly bytes: number;
+} {
+  const lean = withoutLongText(item);
+  const leanBytes = catalogJsonBytes(lean);
+  const full = catalogJsonBytes(item);
+  return leanBytes < full ? { row: lean, bytes: leanBytes } : { row: item, bytes: full };
+}
+
 function fitItems(
   base: CatalogJsonObject,
   items: readonly CatalogJsonObject[],
   maxBytes: number,
 ): Fitted {
-  // The identities of every row are reserved first; long text takes what is left, in order.
-  const lean = items.map(withoutLongText);
-  const leanBytes = lean.map((item) => catalogJsonBytes(item));
-  // What the rows after the current one need at least: each its lean form and the comma before
-  // it. The first row of the list has no comma before it.
-  let reserved = leanBytes.reduce((sum, size) => sum + size + 1, 0);
+  // The smallest form of every row is reserved first; long text takes what is left, in order.
+  const least = items.map((item) => smallest(item));
+  // What the rows after the current one need at least: each its smallest form and the comma
+  // before it. The first row of the list has no comma before it.
+  let reserved = least.reduce((sum, { bytes: size }) => sum + size + 1, 0);
   let bytes = catalogJsonBytes({ ...base, items: [] });
   const fitted: CatalogJsonObject[] = [];
+  // A ceiling below the result's own frame holds nothing, not even an empty list.
+  if (bytes > maxBytes) return { items: fitted, cut: true, dropped: true };
   let cut = false;
   for (const [index, item] of items.entries()) {
-    const own = leanBytes[index] ?? 0;
-    reserved -= own + 1;
+    const own = least[index] ?? { row: item, bytes: catalogJsonBytes(item) };
+    reserved -= own.bytes + 1;
     const comma = index === 0 ? 0 : 1;
     const full = catalogJsonBytes(item);
-    const choice = bytes + comma + full + reserved <= maxBytes ? item : (lean[index] ?? item);
-    const size = comma + (choice === item ? full : own);
+    const whole = bytes + comma + full + reserved <= maxBytes;
+    const size = comma + (whole ? full : own.bytes);
     if (bytes + size > maxBytes) return { items: fitted, cut: true, dropped: true };
-    cut ||= choice !== item;
+    cut ||= !whole && own.row !== item;
     bytes += size;
-    fitted.push(choice);
+    fitted.push(whole ? item : own.row);
   }
   return { items: fitted, cut, dropped: false };
 }
@@ -64,9 +77,10 @@ export function fitGitHubResult(
 ): CatalogJsonObject | undefined {
   const incomplete = { ...data, truncated: true, rule: GITHUB_READ_INCOMPLETE_RULE };
   if (data.truncated !== true) {
-    // A complete result is measured as it is sent: the rule costs it nothing.
-    const whole = fitItems(data, items, maxBytes);
-    if (!whole.cut) return { ...data, items: whole.items };
+    // A complete result is measured as it is sent, before any trimming is considered: the rule
+    // of an incomplete result costs it nothing.
+    const whole = { ...data, items: [...items] };
+    if (catalogJsonBytes(whole) <= maxBytes) return whole;
   }
   // Measured with the rule an incomplete result carries, so a cut made here still fits.
   const fitted = fitItems(incomplete, items, maxBytes);

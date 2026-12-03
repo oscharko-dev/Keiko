@@ -2493,6 +2493,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The new token now serves {moved} of {total} Pods. The others still use the previous token; check them one by one.",
   "githubPods.unusedConnectionKept":
     "The new token is active. A connection that is no longer used could not be deleted; remove it in the Pod form with “Remove unused connection”.",
+  "githubPods.candidateTokenKept":
+    "The previous token is still in use. The new token was stored but could not be deleted again; remove it in the Pod form with “Remove unused connection”.",
   "githubPods.operationFailed": "The action failed. Try again.",
   "githubPods.removeConfirm":
     "Remove this GitHub Pod? Connected Chats are disconnected. The token is removed with it when no other Pod uses it.",

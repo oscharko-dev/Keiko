@@ -236,7 +236,9 @@ function linkedArguments(args: CatalogJsonObject, reference: LinkedPull): Catalo
 // Another pull number is read only when the message names it. A repository the message wrote
 // beside that number is its target: one such repository is bound, a read that names a different
 // one is refused, and so is a number the message pairs with two repositories when the read does
-// not say which. A number written alone reads the Pod's default or a repository the message names.
+// not say which. A number paired with no repository stands beside a name several repositories
+// share: the message does not settle its target, so every read of it is refused. A number written
+// alone reads the Pod's default or a repository the message names.
 function namedNumberArguments(
   args: CatalogJsonObject,
   number: number,
@@ -244,8 +246,8 @@ function namedNumberArguments(
   asked: boolean,
 ): CatalogJsonObject | null {
   if (reference.numbers?.includes(number) !== true) return null;
-  const paired = reference.paired?.[String(number)] ?? [];
-  if (paired.length > 0) return pairedArguments(args, paired);
+  const paired = reference.paired?.[String(number)];
+  if (paired !== undefined) return pairedArguments(args, paired);
   return asked ? args : null;
 }
 

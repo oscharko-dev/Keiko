@@ -368,7 +368,7 @@ function RotateForm({
 // person can do about it.
 function replacementNotice(
   t: ReturnType<typeof useOptionalWidgetTranslate>,
-  notice: GitHubTokenReplacementNotice,
+  notice: Exclude<GitHubTokenReplacementNotice, { readonly kind: "candidate-kept" }>,
 ): string {
   if (notice.kind === "partly-replaced")
     return t("githubPods.tokenPartlyReplaced", { moved: notice.moved, total: notice.total });
@@ -384,15 +384,17 @@ function CardProblem({ ctrl }: { readonly ctrl: GitHubPodCardController }): Reac
   const settings = useSettingsTranslate();
   const { problem } = ctrl;
   if (problem === undefined) return null;
-  const text = (): string => {
-    if (problem === "request") return t("githubPods.operationFailed");
-    return "kind" in problem
-      ? replacementNotice(t, problem)
-      : githubFailureMessage(settings, problem);
+  const text = (shown: NonNullable<typeof problem>): string => {
+    if (shown === "request") return t("githubPods.operationFailed");
+    if (!("kind" in shown)) return githubFailureMessage(settings, shown);
+    // Both outcomes are said: why no Pod took the new token, and that it is still stored.
+    if (shown.kind === "candidate-kept")
+      return `${text(shown.cause)} ${t("githubPods.candidateTokenKept")}`;
+    return replacementNotice(t, shown);
   };
   return (
     <p className="acx-error" role="alert">
-      {text()}
+      {text(problem)}
     </p>
   );
 }
