@@ -85,6 +85,15 @@ export interface ConnectorCredentialRetirement {
   readonly recover: (correlationId?: string) => void;
   /** Called after an authentic delete failure, while the caller still owns the custody lease. */
   readonly defer: (reference: string, correlationId?: string) => void;
+  /**
+   * Persists the intent to retire a reference BEFORE the metadata that names it changes, while the
+   * caller owns the custody lease. A process that stops between the metadata commit and the vault
+   * deletion then leaves a journal entry for replay, not ciphertext nobody knows about. Throws when
+   * the intent cannot be written, so the caller keeps the only durable reference instead.
+   */
+  readonly intend: (reference: string) => void;
+  /** The reference was deleted, or stays active: its intent is no longer needed. */
+  readonly settle: (reference: string, correlationId?: string) => void;
 }
 
 class ConnectorCredentialRetirementBusyError extends Error {
@@ -153,9 +162,23 @@ export function createConnectorCredentialRetirement(
         recordRetirementRefusal(correlationId, error);
       }
     },
+    // The entry may already exist as an intent; a failed deletion is due for replay either way.
     defer: (reference, correlationId = ACTIVITY_LOG_UNKNOWN_CORRELATION_ID): void => {
       try {
-        if (options.journal.add(reference)) due = true;
+        options.journal.add(reference);
+        due = true;
+      } catch (error) {
+        recordRetirementRefusal(correlationId, error);
+      }
+    },
+    intend: (reference): void => {
+      options.journal.add(reference);
+    },
+    // An entry that cannot be removed is harmless: replay keeps an active reference and finds a
+    // deleted one already gone.
+    settle: (reference, correlationId = ACTIVITY_LOG_UNKNOWN_CORRELATION_ID): void => {
+      try {
+        options.journal.remove(reference);
       } catch (error) {
         recordRetirementRefusal(correlationId, error);
       }

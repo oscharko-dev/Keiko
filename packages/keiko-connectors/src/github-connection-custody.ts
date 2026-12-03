@@ -137,10 +137,12 @@ function cleanupSecret(
   correlationId: string,
   retirement: ConnectorCredentialRetirement | undefined,
 ): boolean {
-  return retireConnectorSecret(vault, ref, (error) => {
+  const retired = retireConnectorSecret(vault, ref, (error) => {
     retirement?.defer(ref, correlationId);
     recordCleanupFailure(correlationId, error);
   });
+  if (retired) retirement?.settle(ref, correlationId);
+  return retired;
 }
 
 function recoverRetiredSecrets(
@@ -187,12 +189,17 @@ function replaceStoredSecret(
   correlationId: string,
   retirement: ConnectorCredentialRetirement | undefined,
 ): void {
+  // Both references are journaled before anything changes. Whichever of them the metadata does not
+  // name after an interruption is the one replay deletes; the one it names is kept.
   replaceConnectorCredential({
     writeSecret: () => {
+      retirement?.intend(record.secretRef);
+      if (prior !== undefined) retirement?.intend(prior.secretRef);
       options.vault.set(record.secretRef, token);
     },
     commitMetadata: () => {
       options.metadata.write([...records.filter(({ view }) => view.id !== record.view.id), record]);
+      retirement?.settle(record.secretRef, correlationId);
     },
     rollbackSecret: () => {
       cleanupSecret(options, record.secretRef, correlationId, retirement);
@@ -379,6 +386,8 @@ function remove(
     const snapshot = options.metadata.snapshot() ?? [];
     const live = findRecord(snapshot, identity);
     if (live === undefined) throw new GitHubConnectionCustodyError("changed");
+    // The intent is durable before the row that names the token goes away.
+    retirement?.intend(live.secretRef);
     options.metadata.write(snapshot.filter(({ view }) => view.id !== identity.id));
     cleanupSecret(options, live.secretRef, context.correlationId, retirement);
   });

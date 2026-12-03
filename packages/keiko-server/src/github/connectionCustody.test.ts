@@ -28,10 +28,71 @@ const UNJOURNALED = [1, 2, 3].map(
   (id) => `github-pat:bd2c53ed-1244-4444-8444-41d7aba12c4${String(id)}`,
 );
 
+/**
+ * A process that stops right after its next metadata commit: the commit is durable, and nothing the
+ * process attempts afterwards reaches the vault or the journal.
+ */
+interface StoppableProcess {
+  stopAfterNextCommit: boolean;
+  stopped: boolean;
+}
+
+class ProcessStopped extends Error {}
+
+function alive(process: StoppableProcess | undefined): void {
+  if (process?.stopped === true) throw new ProcessStopped("The synthetic process has stopped.");
+}
+
+type Metadata = ReturnType<typeof createGitHubConnectionMetadataStore>;
+type Journal = ReturnType<typeof createConnectorCredentialRetirementJournal>;
+type Vault = ReturnType<typeof createLocalSecretVault>;
+
+function stoppableMetadata(metadata: Metadata, process: StoppableProcess | undefined): Metadata {
+  return {
+    ...metadata,
+    write: (records): void => {
+      alive(process);
+      metadata.write(records);
+      if (process?.stopAfterNextCommit !== true) return;
+      process.stopped = true;
+      alive(process);
+    },
+  };
+}
+
+function stoppableJournal(journal: Journal, process: StoppableProcess | undefined): Journal {
+  return {
+    list: () => journal.list(),
+    add: (reference): boolean => {
+      alive(process);
+      return journal.add(reference);
+    },
+    remove: (reference): void => {
+      alive(process);
+      journal.remove(reference);
+    },
+  };
+}
+
+function stoppableVault(vault: Vault, process: StoppableProcess | undefined): Vault {
+  if (process === undefined) return vault;
+  return new Proxy(vault, {
+    get(target, property, receiver): unknown {
+      const value: unknown = Reflect.get(target, property, receiver);
+      if (typeof value !== "function" || (property !== "set" && property !== "delete"))
+        return value;
+      return (...args: unknown[]): unknown => {
+        alive(process);
+        return Reflect.apply(value, target, args);
+      };
+    },
+  });
+}
+
 function fixture({ onTestFinished }: TestContext): {
   readonly configPath: string;
   readonly metadataPath: string;
-  readonly open: () => ReturnType<typeof createGitHubConnectionCustody>;
+  readonly open: (process?: StoppableProcess) => ReturnType<typeof createGitHubConnectionCustody>;
   readonly vault: ReturnType<typeof createLocalSecretVault>;
   readonly cleanup: ReturnType<typeof vi.fn>;
 } {
@@ -48,14 +109,17 @@ function fixture({ onTestFinished }: TestContext): {
   const endpoints = githubConnectionEndpoints("https://github.com");
   if (endpoints === undefined) throw new Error("Missing fixture GitHub endpoints");
   const cleanup = vi.fn();
-  const open = (): ReturnType<typeof createGitHubConnectionCustody> =>
+  const open = (process?: StoppableProcess): ReturnType<typeof createGitHubConnectionCustody> =>
     createGitHubConnectionCustody({
-      metadata: createGitHubConnectionMetadataStore(configPath),
-      vault,
-      retirementJournal: createConnectorCredentialRetirementJournal(
-        configPath,
-        "github-connection-retirements.json",
-        isGitHubSecretRef,
+      metadata: stoppableMetadata(createGitHubConnectionMetadataStore(configPath), process),
+      vault: stoppableVault(vault, process),
+      retirementJournal: stoppableJournal(
+        createConnectorCredentialRetirementJournal(
+          configPath,
+          "github-connection-retirements.json",
+          isGitHubSecretRef,
+        ),
+        process,
       ),
       verify: (_url, resolveToken) => {
         if (resolveToken() === undefined) throw new Error("Missing fixture candidate token");
@@ -191,4 +255,88 @@ it("keeps a journaled GitHub token until a metadata snapshot can protect the res
   expect(restored.execution.resolveForExecution(saved.connection, CORRELATION)).toBe(TOKEN);
   expect(remove).not.toHaveBeenCalled();
   expect(journal.list()).toEqual([]);
+});
+
+function journalOf(configPath: string): Journal {
+  return createConnectorCredentialRetirementJournal(
+    configPath,
+    "github-connection-retirements.json",
+    isGitHubSecretRef,
+  );
+}
+
+it("retires a removed GitHub token after the process stopped between the metadata commit and the vault deletion", async (context) => {
+  const { configPath, open, vault, cleanup } = fixture(context);
+  const saved = await open().custody.save("https://github.com", TOKEN, undefined, CONTEXT);
+  if (saved.status !== "saved") throw new Error("Missing saved fixture credential");
+  const [reference] = vault.list();
+  if (reference === undefined) throw new Error("Missing fixture ciphertext");
+  expect(journalOf(configPath).list()).toEqual([]);
+
+  const process = { stopAfterNextCommit: true, stopped: false };
+  expect(() => {
+    open(process).custody.remove(saved.connection, CONTEXT);
+  }).toThrow(ProcessStopped);
+  expect(vault.list()).toEqual([reference]);
+  expect(journalOf(configPath).list()).toEqual([reference]);
+
+  const restarted = open().custody;
+  expect(restarted.list(CORRELATION)).toEqual([]);
+  expect(vault.list()).toEqual([]);
+  expect(journalOf(configPath).list()).toEqual([]);
+  expect(cleanup).not.toHaveBeenCalled();
+});
+
+it("retires the replaced GitHub token and keeps the new one after the process stopped during a rotation", async (context) => {
+  const { configPath, open, vault } = fixture(context);
+  const saved = await open().custody.save("https://github.com", TOKEN, undefined, CONTEXT);
+  if (saved.status !== "saved") throw new Error("Missing saved fixture credential");
+  const [prior] = vault.list();
+  if (prior === undefined) throw new Error("Missing fixture ciphertext");
+
+  const process = { stopAfterNextCommit: true, stopped: false };
+  await expect(
+    open(process).custody.save("https://github.com", `${TOKEN}-rotated`, saved.connection, CONTEXT),
+  ).rejects.toThrow(ProcessStopped);
+  expect(vault.list()).toHaveLength(2);
+  expect([...journalOf(configPath).list()].sort()).toEqual([...vault.list()].sort());
+
+  const restarted = open();
+  const [rotated] = restarted.custody.list(CORRELATION);
+  if (rotated === undefined) throw new Error("Missing rotated fixture connection");
+  expect(rotated).toMatchObject({ id: saved.connection.id, generation: 2 });
+  expect(restarted.execution.resolveForExecution(rotated, CORRELATION)).toBe(`${TOKEN}-rotated`);
+  expect(vault.list()).toHaveLength(1);
+  expect(vault.list()).not.toContain(prior);
+  expect(journalOf(configPath).list()).toEqual([]);
+});
+
+it("keeps the token and its connection when the retirement intent cannot be written", async (context) => {
+  const { configPath, open, vault } = fixture(context);
+  const { custody, execution } = open();
+  const saved = await custody.save("https://github.com", TOKEN, undefined, CONTEXT);
+  if (saved.status !== "saved") throw new Error("Missing saved fixture credential");
+  const journalPath = join(configPath, "..", "credentials", "github-connection-retirements.json");
+  writeFileSync(journalPath, "{invalid", { mode: 0o600 });
+  expect(() => {
+    custody.remove(saved.connection, CONTEXT);
+  }).toThrow();
+  rmSync(journalPath);
+  expect(open().custody.list(CORRELATION)).toEqual([saved.connection]);
+  expect(execution.resolveForExecution(saved.connection, CORRELATION)).toBe(TOKEN);
+  expect(vault.list()).toHaveLength(1);
+});
+
+it("leaves no retirement intent behind after an ordinary save, rotation and removal", async (context) => {
+  const { configPath, open, vault } = fixture(context);
+  const { custody } = open();
+  const saved = await custody.save("https://github.com", TOKEN, undefined, CONTEXT);
+  if (saved.status !== "saved") throw new Error("Missing saved fixture credential");
+  expect(journalOf(configPath).list()).toEqual([]);
+  const rotated = await custody.save("https://github.com", `${TOKEN}-2`, saved.connection, CONTEXT);
+  if (rotated.status !== "saved") throw new Error("Missing rotated fixture credential");
+  expect(journalOf(configPath).list()).toEqual([]);
+  custody.remove(rotated.connection, CONTEXT);
+  expect(journalOf(configPath).list()).toEqual([]);
+  expect(vault.list()).toEqual([]);
 });
