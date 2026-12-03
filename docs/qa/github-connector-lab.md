@@ -191,6 +191,35 @@ generation. The receipt recorded `fixturePullRequests: 11`, `fixtureReadChecks: 
 and GitHub returned no pending review for the author. Full fixture qualification requires the
 reviewer phase and a passing preflight on the completed generation.
 
+On 2026-12-03 the browser matrix ran again on the completed generation, at `a37d33663`, with the
+single-credential lab. The receipt recorded `successfulReads: 13`, `drilldowns: 4`,
+`fixturePullRequests: 11`, `fixtureReadChecks: 66`, `labGenerationComplete: true`,
+`reviewQueueCount: 1`, `openAndReviewQueue: true`, `remoteStateUnchanged: true`,
+`nativeLargeDiffRefused: true`, `hostileReadsBounded: true`, `refusedBeforeScopeAddition: true`
+and `cardsPersisted: true`. The moving-head fixture was published and the review queue populated.
+The companion scope repository must carry the same synthetic description marker as the lab
+repository; the probe stops with `synthetic-lab-marker-required` otherwise.
+
+### Real model in the product UI
+
+The same day a real local model (`gemma-4-31b-it` behind the local gateway, tool calling verified)
+answered thirteen questions in one ordinary Chat bound to the lab Pod, typed into the running
+product window at `a37d33663`. Each stored tool result and each answer was compared with an
+independent GitHub API read made with the lab credential. The receipt is body-free:
+
+| Case                                                                                                                                               | Reads by the model                                       | Tool result matches GitHub | Answer matches GitHub |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------- | --------------------- |
+| Ten fixtures (large, checks, reviewed, draft, closed, merged, injection, pending-review, moving-head, templates): title, state, changed-file count | one `github.pull-request` each                           | 10 of 10                   | 10 of 10              |
+| Small fixture: title, state, changed-file count                                                                                                    | none; answered from the read stored earlier in that Chat | not applicable             | yes                   |
+| Review queue of the account                                                                                                                        | `github.review-queue`                                    | one requested review       | yes, the one number   |
+| Own pending review on the pending-review fixture                                                                                                   | `github.pending-review` after `github_describe`          | one pending review         | yes, count 1          |
+
+The states covered open, draft, closed and merged, and the large fixture reported 900 changed
+files. The injection fixture was answered with its title, state and file count only. An earlier
+question in that Chat about the complete diff of the large fixture showed GitHub's combined-diff
+refusal on the card; the model then read file pages one after another until the turn was stopped,
+so that question has no final answer in this run.
+
 The repeatability test now runs two complete resets against the scripted GitHub API using the
 live seeder and lock. Both generations have the same fixture digest, different generation IDs and
 disjoint fixture PRs. Resuming an interrupted review phase uses the retained generation. Native
