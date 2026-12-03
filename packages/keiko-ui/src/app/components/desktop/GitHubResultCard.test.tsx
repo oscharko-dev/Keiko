@@ -714,9 +714,21 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(dialog.getByRole("button", { name: "Copy diff" })).toBeVisible();
   });
 
-  it("shows a change that has no lines, such as a file mode, as the text GitHub sent", async () => {
+  it("names a changed file mode, with or without changed lines in the same file", async () => {
     const user = userEvent.setup();
-    const patch = "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755";
+    const patch = [
+      "diff --git a/run.sh b/run.sh",
+      "old mode 100644",
+      "new mode 100755",
+      "diff --git a/build.sh b/build.sh",
+      "old mode 100644",
+      "new mode 100755",
+      "--- a/build.sh",
+      "+++ b/build.sh",
+      "@@ -1 +1 @@",
+      "-echo old",
+      "+echo new",
+    ].join("\n");
     renderTranscript(
       readExchange({
         operation: "github.pull-request-diff",
@@ -727,8 +739,74 @@ describe("GitHub tool receipts in Chat history", () => {
     );
     await user.click(screen.getByRole("button", { name: "Show diff" }));
     const window = screen.getByRole("dialog");
-    expect(window).toHaveTextContent("old mode 100644");
-    expect(window).toHaveTextContent("new mode 100755");
+    const dialog = within(window);
+    // The structured view stays: the mode is said beside each file, the changed line is shown.
+    expect(
+      dialog.getByText("The file mode of run.sh changed from 100644 to 100755."),
+    ).toBeVisible();
+    expect(
+      dialog.getByText("The file mode of build.sh changed from 100644 to 100755."),
+    ).toBeVisible();
+    expect(window).toHaveTextContent("echo new");
+    expect(dialog.queryByTestId("github-diff-raw")).toBeNull();
+  });
+
+  it("shows a raw diff in one scroll surface that takes the keyboard focus", async () => {
+    const user = userEvent.setup();
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [
+          { patch: Array.from({ length: 400 }, (_, index) => `line ${String(index)}`).join("\n") },
+        ],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const dialog = within(screen.getByRole("dialog"));
+    // The window's body is the scroll surface: named, focusable, with no smaller scroller inside.
+    const surface = dialog.getByRole("region", { name: "Diff text" });
+    expect(surface).toHaveAttribute("tabindex", "0");
+    expect(surface.querySelector("pre")).not.toBeNull();
+    expect(surface.querySelector("[tabindex], [class*='cmpPatch']")).toBeNull();
+    surface.focus();
+    expect(surface).toHaveFocus();
+    expect(surface).toHaveTextContent("line 399");
+  });
+
+  it("announces an unchanged line once side by side and moves the focus with the file list", async () => {
+    const user = userEvent.setup();
+    const file = (name: string): string =>
+      [
+        `diff --git a/${name} b/${name}`,
+        `--- a/${name}`,
+        `+++ b/${name}`,
+        "@@ -1,2 +1,2 @@",
+        " kept line",
+        "-old line",
+        "+new line",
+      ].join("\n");
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch: [file("a.txt"), file("b.txt")].join("\n") }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const window = screen.getByRole("dialog");
+    const dialog = within(window);
+    await user.click(dialog.getByRole("button", { name: "Side by side" }));
+    const [kept] = [...window.querySelectorAll(".rv-split-row")].filter((row) =>
+      row.textContent.includes("kept line"),
+    );
+    const cells = [...(kept?.children ?? [])];
+    expect(cells.map((cell) => cell.getAttribute("aria-hidden"))).toEqual([null, "true"]);
+    const files = within(dialog.getByRole("navigation", { name: "Files in this diff" }));
+    await user.click(files.getByTitle("b.txt"));
+    expect(dialog.getByRole("region", { name: /b\.txt/u })).toHaveFocus();
   });
 
   it("shows a patch the diff parser cannot read as the text GitHub sent", async () => {

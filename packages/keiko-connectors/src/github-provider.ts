@@ -25,3 +25,7 @@ export {
 } from "./github-provider/repositoryScope.js";
 
 export { createGitHubChatProvider, githubChatDeclarations } from "./github-provider/chatCatalog.js";
+export type {
+  GitHubExpectedSnapshot,
+  GitHubListSnapshot,
+} from "./github-provider/fileListSnapshot.js";

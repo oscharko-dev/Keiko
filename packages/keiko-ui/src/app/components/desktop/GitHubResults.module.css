@@ -194,3 +194,24 @@
     display: none;
   }
 }
+
+/* The raw text fills the window's body, which scrolls; it has no smaller scroll area of its own. */
+.cmpDiffRaw {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cmpDiffBody:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent-text));
+  outline-offset: -2px;
+}
+
+/* A change the lines cannot show, such as a file made executable. */
+.cmpDiffMode {
+  margin: 0 0 var(--space-4);
+  padding: 6px 12px;
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  color: var(--text-secondary);
+}

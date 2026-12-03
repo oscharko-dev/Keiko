@@ -181,6 +181,24 @@ it("returns a comparison with its summary, commits and files through the managed
   }
 });
 
+const LIST_HEAD = "a".repeat(40);
+const LIST_BASE = "c".repeat(40);
+
+// The pull request's own read names its head and base; the file list links its rows at that head.
+function listResponse(url: string): Response {
+  if (!url.includes("/files"))
+    return Response.json({ number: 12, head: { sha: LIST_HEAD }, base: { sha: LIST_BASE } });
+  const file = {
+    filename: "src/fixture.ts",
+    status: "added",
+    patch: "+fixture",
+    contents_url: `https://api.github.com/repos/fixture/allowed/contents/src/fixture.ts?ref=${LIST_HEAD}`,
+  };
+  return Response.json([file], {
+    headers: { link: '<https://api.github.com/next>; rel="next"' },
+  });
+}
+
 // The same holds for the rule an incomplete result carries: the host must admit it.
 it("returns an incomplete page with its rule through the managed host", async () => {
   const write = vi.fn<(event: unknown) => void>();
@@ -188,9 +206,7 @@ it("returns an incomplete page with its rule through the managed host", async ()
     Promise.resolve(
       typeof url === "string" && url.endsWith("/user")
         ? Response.json({ id: 8, login: "synthetic-reviewer" })
-        : Response.json([{ filename: "src/fixture.ts", status: "added", patch: "+fixture" }], {
-            headers: { link: '<https://api.github.com/next>; rel="next"' },
-          }),
+        : listResponse(String(url)),
     ),
   );
   const gateway = {
@@ -226,8 +242,15 @@ it("returns an incomplete page with its rule through the managed host", async ()
       truncated: true,
       nextPage: 2,
       rule: expect.stringContaining("you read only this part") as unknown,
+      revision: LIST_HEAD,
+      baseRevision: LIST_BASE,
       items: [{ path: "src/fixture.ts" }],
     });
+    expect(fetchImpl.mock.calls.map(([url]) => String(url).replace(/\?.*$/u, ""))).toEqual([
+      "https://api.github.com/user",
+      "https://api.github.com/repositories/7/pulls/12",
+      "https://api.github.com/repositories/7/pulls/12/files",
+    ]);
   } finally {
     await host.close();
   }

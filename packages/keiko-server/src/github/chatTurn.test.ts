@@ -181,6 +181,10 @@ function githubRequest(input: Parameters<typeof fetch>[0]): URL {
   return new URL(typeof input === "string" || input instanceof URL ? input : input.url);
 }
 
+/** The head and base the fixture's pull requests stand at unless a test moves them. */
+const LISTED_HEAD = "a".repeat(40);
+const LISTED_BASE = "c".repeat(40);
+
 function githubResponse(path: string, pullBody: string): Response {
   if (path === "/user") return Response.json({ id: 88, login: "fixture-reviewer" });
   const repo = [REPOSITORY, SECOND_REPOSITORY].find(
@@ -203,6 +207,8 @@ function githubResponse(path: string, pullBody: string): Response {
       title: "Synthetic pull request",
       state: "open",
       body: pullBody,
+      head: { sha: LISTED_HEAD },
+      base: { sha: LISTED_BASE },
     });
   throw new Error("Unexpected GitHub request");
 }
@@ -591,13 +597,23 @@ const READ_SCENARIOS: readonly ReadScenario[] = [
   },
 ];
 
+// A route GitHub cannot address by ID is read only after the live repository ID was checked. A
+// page of changed files is read after the pull request's own read, which names the list it
+// belongs to; a page whose rows do not link the head is confirmed by that read once more.
+function expectedNativePaths(scenario: ReadScenario): readonly string[] {
+  if (scenario.identityChecked === true) return [PRIMARY_ROUTE, scenario.request];
+  if (!scenario.request.endsWith("/files")) return [scenario.request];
+  const pull = scenario.request.slice(0, -"/files".length);
+  return [pull, scenario.request, pull];
+}
+
 function assertNativeRequest(f: Fixture, scenario: ReadScenario): void {
   // A route GitHub cannot address by ID is read only after the live repository ID was checked.
   const paths = f.github.mock.calls.map(([request]) => githubRequest(request).pathname);
-  expect(paths).toEqual(
-    scenario.identityChecked === true ? [PRIMARY_ROUTE, scenario.request] : [scenario.request],
-  );
-  const [input, init] = f.github.mock.calls.at(-1) ?? [];
+  expect(paths).toEqual(expectedNativePaths(scenario));
+  const [input, init] =
+    f.github.mock.calls.find(([request]) => githubRequest(request).pathname === scenario.request) ??
+    [];
   if (input === undefined) throw new Error("Missing GitHub request");
   const url = githubRequest(input);
   expect(Object.fromEntries(url.searchParams)).toEqual(scenario.query);
@@ -846,7 +862,7 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     });
     expect(exchanges?.[1]?.result?.data).toMatchObject({ outcome: "succeeded" });
     const pages = f.github.mock.calls.map(([url]) => githubRequest(url).searchParams.get("page"));
-    expect(pages.at(-1)).toBe("150");
+    expect(pages).toContain("150");
   });
 
   it("accepts no expected head for the file list from the model on an ordinary read", async () => {
@@ -1519,22 +1535,28 @@ describe("GitHub Pods on the ordinary Chat route", () => {
 
   it("reports a changed pull request instead of continuing its file list at a new head", async () => {
     const files = `${PRIMARY_ROUTE}/pulls/7/files`;
-    const state = { head: "a".repeat(40) };
+    const state = { head: LISTED_HEAD };
+    const rows = (): Response =>
+      Response.json(
+        [
+          {
+            filename: "src/fixture.ts",
+            status: "modified",
+            patch: "+fixture",
+            contents_url: `https://api.github.com/repos/fixture-organization/primary/contents/src/fixture.ts?ref=${state.head}`,
+          },
+        ],
+        { headers: { link: `<https://api.github.com${files}?page=9>; rel="next"` } },
+      );
+    // The pull request's own read names the head its file list is at.
+    const pull = (): Response =>
+      Response.json({ number: 7, head: { sha: state.head }, base: { sha: LISTED_BASE } });
+    const replies = new Map([
+      [files, rows],
+      [`${PRIMARY_ROUTE}/pulls/7`, pull],
+    ]);
     const options: { -readonly [Key in keyof FixtureOptions]: FixtureOptions[Key] } = {
-      githubReply: (request) =>
-        request.pathname === files
-          ? Response.json(
-              [
-                {
-                  filename: "src/fixture.ts",
-                  status: "modified",
-                  patch: "+fixture",
-                  contents_url: `https://api.github.com/repos/fixture-organization/primary/contents/src/fixture.ts?ref=${state.head}`,
-                },
-              ],
-              { headers: { link: `<https://api.github.com${files}?page=9>; rel="next"` } },
-            )
-          : undefined,
+      githubReply: (request) => replies.get(request.pathname)?.(),
       actions: [
         { name: COMPACT_READ, arguments: { operation: "github.pull-request-files", number: 7 } },
       ],
@@ -1547,7 +1569,11 @@ describe("GitHub Pods on the ordinary Chat route", () => {
         .filter(({ role }) => role === "user")
         .at(-1)?.toolTranscript?.exchanges[0]?.result;
     const first = stored();
-    expect(first?.data).toMatchObject({ revision: state.head, nextPage: 2 });
+    expect(first?.data).toMatchObject({
+      revision: state.head,
+      baseRevision: LISTED_BASE,
+      nextPage: 2,
+    });
     const click = async (requestId: string): Promise<void> => {
       f.calls.length = 0;
       f.github.mockClear();

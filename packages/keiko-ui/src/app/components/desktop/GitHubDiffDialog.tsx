@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { copyTextToClipboard } from "@/lib/clipboard";
@@ -73,20 +73,53 @@ function useCopy(text: string): { readonly state: CopyState; readonly copy: () =
   return { state, copy };
 }
 
+interface FileMode {
+  readonly from: string;
+  readonly to: string;
+}
+
+const FILE_HEADER = "diff --git a/";
+const MODE = /^(old|new) mode (\d{6})$/u;
+
+// A changed file mode, such as a file made executable, stands in header lines of a combined diff
+// and has no line of its own in the structured view. It is read here and shown beside the file.
+function fileModes(patch: string): ReadonlyMap<string, FileMode> {
+  const modes = new Map<string, FileMode>();
+  let path: string | undefined;
+  let from: string | undefined;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith(FILE_HEADER)) {
+      const cut = line.lastIndexOf(" b/");
+      path = cut === -1 ? undefined : line.slice(cut + 3);
+      from = undefined;
+      continue;
+    }
+    const [, side, mode] = MODE.exec(line) ?? [];
+    if (side === "old") from = mode;
+    if (side === "new" && path !== undefined && from !== undefined && mode !== undefined)
+      modes.set(path, { from, to: mode });
+  }
+  return modes;
+}
+
 interface ParsedDiff {
   readonly files: ReturnType<typeof parseUnifiedDiff>["files"];
   /** The renderer itself showed only a part of the text it was given. */
   readonly truncated: boolean;
   /** The structured view would hide something, so the text GitHub sent is shown instead. */
   readonly raw: boolean;
+  readonly modes: ReadonlyMap<string, FileMode>;
 }
 
-// A file section without hunks that is not binary carries its change in header lines the
-// structured view does not show, for example a changed file mode.
+// A file section without lines that is neither binary nor a changed mode carries its change in
+// header lines the structured view cannot show.
 function parsedDiff(subject: GitHubDiffSubject): ParsedDiff {
   const { files, truncated } = parseUnifiedDiff(unifiedDiff(subject));
-  const raw = files.length === 0 || files.some((file) => file.hunks.length === 0 && !file.binary);
-  return { files, truncated, raw };
+  const modes = fileModes(subject.patch);
+  const hidden = files.some(
+    (file) => file.hunks.length === 0 && !file.binary && !modes.has(file.path),
+  );
+  return { files, truncated, raw: files.length === 0 || hidden, modes };
 }
 
 type DiffFile = ParsedDiff["files"][number];
@@ -211,6 +244,42 @@ function FileList({
   );
 }
 
+// The text GitHub sent, for a diff the structured view cannot show in full. The window's body
+// is the one scroll surface: it takes the focus, so the arrow and page keys move through it.
+function RawDiff({ patch }: { readonly patch: string }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return (
+    <section
+      className={styles.cmpDiffBody}
+      aria-label={t("githubResults.diffRawText")}
+      // A long text must be scrollable without a pointer.
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={0}
+      data-testid="github-diff-raw"
+    >
+      <pre className={styles.cmpDiffRaw}>
+        <code>{patch}</code>
+      </pre>
+    </section>
+  );
+}
+
+function FileModeNote({
+  path,
+  mode,
+}: {
+  readonly path: string;
+  readonly mode: FileMode | undefined;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (mode === undefined) return null;
+  return (
+    <p className={styles.cmpDiffMode}>
+      {t("githubResults.diffFileMode", { path, from: mode.from, to: mode.to })}
+    </p>
+  );
+}
+
 /** The one file of a diff the window is titled with, when it shows exactly that file. */
 function soleFile(subject: GitHubDiffSubject, diff: ParsedDiff): DiffFile | undefined {
   const [only] = diff.files;
@@ -228,17 +297,18 @@ function DiffBody({
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const sections = useRef(new Map<number, HTMLElement>());
-  if (diff.raw) {
-    return (
-      <div className={styles.cmpDiffBody}>
-        <pre className={styles.cmpPatch}>
-          <code>{subject.patch}</code>
-        </pre>
-      </div>
-    );
-  }
+  const presentation = useMemo(
+    () => ({ layout, intraline: true, plainUnknownLanguage: true }),
+    [layout],
+  );
+  if (diff.raw) return <RawDiff patch={subject.patch} />;
+  // The list moves the view and the focus: a keyboard or screen-reader user lands in the file.
   const jump = (index: number): void => {
-    sections.current.get(index)?.scrollIntoView({ block: "start" });
+    const section = sections.current.get(index);
+    if (section === undefined) return;
+    section.scrollIntoView({ block: "start" });
+    section.tabIndex = -1;
+    section.focus({ preventScroll: true });
   };
   // The window's title already names a single file; its heading inside stays for screen readers.
   const titled = soleFile(subject, diff) === undefined ? "" : ` ${styles.cmpDiffTitled ?? ""}`;
@@ -247,18 +317,20 @@ function DiffBody({
       {diff.files.length > 1 ? <FileList files={diff.files} onJump={jump} /> : null}
       <div className={`${styles.cmpDiffBody ?? ""}${titled}`}>
         {diff.files.map((file, index) => (
-          <DiffFileSection
-            key={`${file.path}:${String(index)}`}
-            file={file}
-            index={index}
-            sectionRef={(element) => {
-              if (element === null) sections.current.delete(index);
-              else sections.current.set(index, element);
-            }}
-            translate={t}
-            idPrefix="github-diff-file"
-            presentation={{ layout, intraline: true, plainUnknownLanguage: true }}
-          />
+          <Fragment key={`${file.path}:${String(index)}`}>
+            <DiffFileSection
+              file={file}
+              index={index}
+              sectionRef={(element) => {
+                if (element === null) sections.current.delete(index);
+                else sections.current.set(index, element);
+              }}
+              translate={t}
+              idPrefix="github-diff-file"
+              presentation={presentation}
+            />
+            <FileModeNote path={file.path} mode={diff.modes.get(file.path)} />
+          </Fragment>
         ))}
       </div>
     </div>

@@ -79,6 +79,8 @@ interface CellProps {
   readonly lang: string | undefined;
   readonly spans: ReadonlyMap<number, readonly ChangedSpan[]>;
   readonly labels: DiffViewLabels | undefined;
+  /** The same unchanged line already stands in the other column; it is announced once. */
+  readonly repeated?: boolean;
 }
 
 // The global names stay on the elements as stable hooks; the look comes from the module.
@@ -90,11 +92,11 @@ function cellClass(kind: DiffLine["kind"]): string {
   return kind === "ctx" ? CELL_CLASS : `${CELL_CLASS} rv-${kind}`;
 }
 
-function SplitCell({ cell, column, lang, spans, labels }: CellProps): ReactNode {
+function SplitCell({ cell, column, lang, spans, labels, repeated }: CellProps): ReactNode {
   if (cell === undefined) return <div className={EMPTY_CLASS} aria-hidden="true" />;
   const { line, index } = cell;
   return (
-    <div className={cellClass(line.kind)}>
+    <div className={cellClass(line.kind)} aria-hidden={repeated === true ? "true" : undefined}>
       <span className={`rv-sr-only ${CHROME_CLASS}`}>{lineKindLabel(line.kind, labels)}</span>
       <span className={`rv-num ${CHROME_CLASS}`}>
         {(column === "old" ? line.oldLine : line.newLine) ?? ""}
@@ -123,7 +125,14 @@ export function DiffSplitRows({ lines, lang, spans, labels }: RowsProps): ReactN
       key={`${String(row.old?.index ?? "-")}:${String(row.new?.index ?? "-")}`}
     >
       <SplitCell cell={row.old} column="old" lang={lang} spans={spans} labels={labels} />
-      <SplitCell cell={row.new} column="new" lang={lang} spans={spans} labels={labels} />
+      <SplitCell
+        cell={row.new}
+        column="new"
+        lang={lang}
+        spans={spans}
+        labels={labels}
+        repeated={row.old !== undefined && row.old.index === row.new?.index}
+      />
     </div>
   ));
 }

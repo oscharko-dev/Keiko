@@ -2712,6 +2712,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.diffLayoutUnified": "Untereinander",
   "githubResults.diffLayoutSplit": "Nebeneinander",
   "githubResults.diffFiles": "Dateien in diesem Diff",
+  "githubResults.diffRawText": "Diff-Text",
+  "githubResults.diffFileMode": "Der Dateimodus von {path} wurde von {from} auf {to} geändert.",
   "githubResults.diffRefused":
     "GitHub hat den kombinierten Diff abgelehnt. Frage nach der Dateiliste und dem Patch einer einzelnen Datei.",
   "githubResults.tokenExpired":

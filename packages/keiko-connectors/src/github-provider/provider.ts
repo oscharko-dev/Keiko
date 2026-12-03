@@ -16,7 +16,14 @@ import {
   type GitHubProbeResponse,
   type GitHubProbeResult,
 } from "../github-connection-verification.js";
-import { projectGitHubOperation } from "./projections.js";
+import {
+  githubPullSnapshot,
+  githubSnapshotExpected,
+  sameGitHubSnapshot,
+  type GitHubExpectedSnapshot,
+  type GitHubListSnapshot,
+} from "./fileListSnapshot.js";
+import { githubChangedFileRevisions, projectGitHubOperation } from "./projections.js";
 import {
   GITHUB_READ_INCOMPLETE_RULE,
   githubReadRefusal as refusal,
@@ -78,10 +85,15 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
     operation: GitHubReadTool,
   ) => CatalogJsonObject | null;
   /**
-   * The head commit the composing host expects a continued list to be at, from its own stored
-   * continuation. A list at another head is refused. The caller cannot supply it.
+   * The list a continued page of changed files must belong to, from the composing host's own
+   * stored continuation: the head and base it was offered at, or `"unverified"` when the host
+   * continues a page it holds no snapshot for. Another list, or an unverified one, is refused.
+   * The caller cannot supply it.
    */
-  readonly expectedRevision?: (context: Context, operation: GitHubReadTool) => string | undefined;
+  readonly expectedRevision?: (
+    context: Context,
+    operation: GitHubReadTool,
+  ) => GitHubExpectedSnapshot | undefined;
   /** A composing Chat may project an add button only for a link the person supplied. */
   readonly scopeAdd?: (repository: unknown, context: Context) => CatalogJsonObject | undefined;
   readonly request: (
@@ -220,6 +232,7 @@ type ReadProjection = NonNullable<ReturnType<typeof projectGitHubOperation>>;
 function continuation(
   projection: ReadProjection,
   nextPage: number | undefined,
+  snapshot: GitHubListSnapshot | undefined,
 ): Record<string, string | number> {
   return {
     ...(nextPage === undefined ? {} : { nextPage }),
@@ -227,7 +240,7 @@ function continuation(
     ...(projection.incompleteReason === undefined
       ? {}
       : { incompleteReason: projection.incompleteReason }),
-    ...(projection.revision === undefined ? {} : { revision: projection.revision }),
+    ...(snapshot === undefined ? {} : { revision: snapshot.head, baseRevision: snapshot.base }),
   };
 }
 
@@ -243,23 +256,11 @@ function projected(
   });
 }
 
-// A changed-file list continued from an earlier page must still be the list that page showed.
-// The head to compare with comes from the composing host's own continuation context, never from
-// the caller's arguments.
-function listMoved(result: ManagedMcpToolResult, expected: string | undefined): boolean {
-  const { revision } = result.data;
-  return (
-    result.isError !== true &&
-    expected !== undefined &&
-    typeof revision === "string" &&
-    revision !== expected.toLowerCase()
-  );
-}
-
 function succeeded(
   operation: GitHubReadOperation,
   response: GitHubReadResponse,
   options: Parameters<typeof projectGitHubOperation>[2],
+  snapshot?: GitHubListSnapshot,
 ): ManagedMcpToolResult {
   const projection = projected(operation, response, options);
   if (projection === undefined) {
@@ -281,7 +282,7 @@ function succeeded(
       projection.truncated ||
       response.more === true ||
       projection.nextCursor !== undefined,
-    ...continuation(projection, hasNext ? page + 1 : undefined),
+    ...continuation(projection, hasNext ? page + 1 : undefined, snapshot),
   };
   return {
     data: fitProjection(
@@ -296,12 +297,13 @@ function operationResult(
   operation: GitHubReadOperation,
   response: GitHubHttpReadResult,
   options: Parameters<typeof projectGitHubOperation>[2],
+  snapshot?: GitHubListSnapshot,
 ): ManagedMcpToolResult {
   if (response.kind === "stale-connection") return refusal("connection-changed");
   const failure = observedRemoteFailure(operation.tool, response);
   if (failure !== undefined) return failure;
   return response.kind === "response"
-    ? succeeded(operation, response, options)
+    ? succeeded(operation, response, options, snapshot)
     : refusal("github-response-unavailable");
 }
 
@@ -460,14 +462,104 @@ function selectedArguments<Context extends ManagedMcpInvocationContext>(
     : argumentsFor(selected, operation);
 }
 
-function atExpectedRevision<Context extends ManagedMcpInvocationContext>(
-  result: ManagedMcpToolResult,
-  options: GitHubReadProviderOptions<Context>,
-  context: Context,
+type SnapshotOutcome = GitHubListSnapshot | { readonly refused: ManagedMcpToolResult };
+
+const FILE_LIST: GitHubReadTool = "github.pull-request-files";
+
+/** Reads the pull request itself, by repository ID, for the head and base its file list is at. */
+async function snapshotRead<Context extends ManagedMcpInvocationContext>(
+  read: GitHubSlugRead<Context>,
+  number: number,
+): Promise<SnapshotOutcome> {
+  const { options, binding, repository, context, requestEffect } = read;
+  context.signal.throwIfAborted();
+  if (!context.beforeEffect()) return { refused: refusal("authorization-changed") };
+  const request = githubPullVerificationRequest(repository, number);
+  const response = await requestEffect(() => options.request(binding, request, context));
+  if (response.kind === "stale-connection") return { refused: refusal("connection-changed") };
+  const failure = observedRemoteFailure(FILE_LIST, response);
+  if (failure !== undefined) return { refused: failure };
+  const snapshot = response.kind === "response" ? githubPullSnapshot(response.body) : undefined;
+  return snapshot ?? { refused: refusal("github-response-unavailable") };
+}
+
+/** Only the changed-file list is bound to a snapshot; every other read has none. */
+async function listSnapshot<Context extends ManagedMcpInvocationContext>(
+  read: GitHubSlugRead<Context>,
   tool: GitHubReadTool,
-): ManagedMcpToolResult {
-  const expected = options.expectedRevision?.(context, tool);
-  return listMoved(result, expected) ? refusal("pull-request-changed") : result;
+  number: unknown,
+): Promise<SnapshotOutcome | undefined> {
+  return tool === FILE_LIST && typeof number === "number" ? snapshotRead(read, number) : undefined;
+}
+
+// The page itself says which head it is at: every added or changed row links it.
+function pageHeads(response: GitHubHttpReadResult): readonly string[] {
+  return response.kind === "response" ? githubChangedFileRevisions(response.body) : [];
+}
+
+/**
+ * A page of changed files is returned only as a page of the list the snapshot names. The list a
+ * continuation was offered for must be that list. The page itself must be at the snapshot's head:
+ * its rows say so, and a page whose rows cannot say it (only removed files, or none) is confirmed
+ * by reading the pull request once more. Anything else is a list that moved.
+ */
+async function boundPage<Context extends ManagedMcpInvocationContext>(
+  read: GitHubSlugRead<Context>,
+  page: { readonly result: ManagedMcpToolResult; readonly response: GitHubHttpReadResult },
+  snapshot: GitHubListSnapshot,
+  number: number,
+): Promise<ManagedMcpToolResult> {
+  const moved = refusal("pull-request-changed");
+  const expected = read.options.expectedRevision?.(read.context, FILE_LIST);
+  if (!githubSnapshotExpected(expected, snapshot)) return moved;
+  const heads = pageHeads(page.response);
+  if (heads.some((head) => head !== snapshot.head)) return moved;
+  if (heads.length > 0) return page.result;
+  const after = await snapshotRead(read, number);
+  if ("refused" in after) return after.refused;
+  return sameGitHubSnapshot(after, snapshot) ? page.result : moved;
+}
+
+// A read that is bound to no snapshot, and a refusal, pass as they are.
+function verifiedList<Context extends ManagedMcpInvocationContext>(
+  read: GitHubSlugRead<Context>,
+  page: { readonly result: ManagedMcpToolResult; readonly response: GitHubHttpReadResult },
+  snapshot: GitHubListSnapshot | undefined,
+  number: unknown,
+): ManagedMcpToolResult | Promise<ManagedMcpToolResult> {
+  if (snapshot === undefined || typeof number !== "number") return page.result;
+  return page.result.isError === true ? page.result : boundPage(read, page, snapshot, number);
+}
+
+// Everything after the target is established: the identity and snapshot reads a route needs, the
+// read itself and what its answer is checked against.
+async function dispatch<Context extends ManagedMcpInvocationContext>(
+  read: GitHubSlugRead<Context>,
+  operation: GitHubReadOperation,
+  args: CatalogJsonObject,
+): Promise<ManagedMcpToolResult> {
+  const { options, binding, repository, context, requestEffect } = read;
+  const identity = await verifiedIdentity(read, operation.tool);
+  if ("refused" in identity) return identity.refused;
+  const request = githubOperationRequest(operation, repository, args, identity.nodeId);
+  if (request === undefined) return refusal("invalid-arguments");
+  const snapshot = await listSnapshot(read, operation.tool, args.number);
+  if (snapshot !== undefined && "refused" in snapshot) return snapshot.refused;
+  context.signal.throwIfAborted();
+  if (!context.beforeEffect()) return refusal("authorization-changed");
+  const response = await requestEffect(() => options.request(binding, request, context));
+  const unverified =
+    operation.tool === "github.review-queue" ? await queueRefusal(read, response) : undefined;
+  if (unverified !== undefined) return unverified;
+  const projection = {
+    repository,
+    accountId: binding.accountId,
+    baseURL: binding.endpoints.webUrl,
+    arguments: args,
+    maxTextBytes: budget(options.maxTextBytes(context)),
+  };
+  const result = operationResult(operation, response, projection, snapshot);
+  return verifiedList(read, { result, response }, snapshot, args.number);
 }
 
 async function execute<Context extends ManagedMcpInvocationContext>(
@@ -483,25 +575,7 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   if (binding === undefined) return refusal("connector-scope-missing");
   const repository = resolveGitHubRepository(binding.scope, args.repository);
   if (repository === undefined) return outsideScope(options, args.repository, context);
-  const read = { options, binding, repository, context, requestEffect };
-  const identity = await verifiedIdentity(read, operation.tool);
-  if ("refused" in identity) return identity.refused;
-  const request = githubOperationRequest(operation, repository, args, identity.nodeId);
-  if (request === undefined) return refusal("invalid-arguments");
-  context.signal.throwIfAborted();
-  if (!context.beforeEffect()) return refusal("authorization-changed");
-  const response = await requestEffect(() => options.request(binding, request, context));
-  const unverified =
-    operation.tool === "github.review-queue" ? await queueRefusal(read, response) : undefined;
-  if (unverified !== undefined) return unverified;
-  const result = operationResult(operation, response, {
-    repository,
-    accountId: binding.accountId,
-    baseURL: binding.endpoints.webUrl,
-    arguments: args,
-    maxTextBytes: budget(options.maxTextBytes(context)),
-  });
-  return atExpectedRevision(result, options, context, operation.tool);
+  return dispatch({ options, binding, repository, context, requestEffect }, operation, args);
 }
 
 function observeResult(result: ManagedMcpToolResult): GitHubReadObservation {

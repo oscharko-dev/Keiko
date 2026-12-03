@@ -9,7 +9,7 @@ import type { OptionalWidgetTranslate as I18nTranslate } from "@/lib/optional-wi
 //
 // Behavior is preserved verbatim from ReviewWidget's prior local definitions; only the home moved.
 
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { reportClientDiagnostic } from "../../../../../../lib/client-diagnostics";
 
 import type { ChangedFile } from "../../../../../../lib/types";
@@ -100,7 +100,8 @@ function pieces(tokens: readonly SyntaxToken[], spans: readonly ChangedSpan[]): 
       const from = cuts[index] ?? offset;
       const part = text.slice(from - offset, (cuts[index + 1] ?? from) - offset);
       const changed = spans.some((span) => from >= span.start && from < span.end);
-      if (part.length > 0) out.push({ kind, text: part, changed });
+      // A token is cut into non-empty parts; a token that is empty itself stays as it was.
+      if (part.length > 0 || text.length === 0) out.push({ kind, text: part, changed });
     }
     offset += text.length;
   }
@@ -200,7 +201,12 @@ const NO_SPANS: ReadonlyMap<number, readonly ChangedSpan[]> = new Map();
 
 // The lines of one hunk in the layout and with the marking the surface asked for.
 function HunkLines({ hunk, lang, labels, viewLabels, presentation }: DiffHunkViewProps): ReactNode {
-  const spans = presentation?.intraline === true ? intralineSpans(hunk.lines) : NO_SPANS;
+  const intraline = presentation?.intraline === true;
+  // Comparing every replaced line is the costly part; a layout switch must not repeat it.
+  const spans = useMemo(
+    () => (intraline ? intralineSpans(hunk.lines) : NO_SPANS),
+    [hunk.lines, intraline],
+  );
   if (presentation?.layout === "split")
     return <DiffSplitRows lines={hunk.lines} lang={lang} spans={spans} labels={viewLabels} />;
   return hunk.lines.map((line, idx) => (

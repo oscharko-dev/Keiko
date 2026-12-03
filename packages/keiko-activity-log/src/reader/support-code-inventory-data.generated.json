@@ -155,6 +155,7 @@
     "keiko-connectors/github-provider",
     "keiko-connectors/github-provider/authoredText",
     "keiko-connectors/github-provider/chatCatalog",
+    "keiko-connectors/github-provider/fileListSnapshot",
     "keiko-connectors/github-provider/projections",
     "keiko-connectors/github-provider/provider",
     "keiko-connectors/github-provider/refusals",

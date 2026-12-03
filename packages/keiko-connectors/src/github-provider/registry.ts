@@ -284,6 +284,7 @@ export const GITHUB_READ_RESULT = {
     nextPage: CHANGED_FILES_PAGE,
     nextCursor: GITHUB_READ_INPUT_FIELDS.cursor,
     revision: SHA,
+    baseRevision: SHA,
     truncated: { type: "boolean" },
     incompleteReason: { type: "string", enum: ["compare-file-cap", "search-incomplete"] },
     nativeRefused: { type: "boolean" },

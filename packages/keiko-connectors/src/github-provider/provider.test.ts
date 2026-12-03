@@ -38,6 +38,15 @@ function fixture(maxTextBytes = 2048): {
   readonly binding: Mock<TestOptions["binding"]>;
   readonly request: Mock<TestOptions["request"]>;
   readonly activity: { readonly recordRead: Mock<TestOptions["activity"]["recordRead"]> };
+  /**
+   * What the pull request's own read answers while a test reads its changed files. With `at` set
+   * that read is answered here and counted, and `request` sees only the reads of the file list.
+   */
+  readonly snapshot: {
+    at: { readonly head: string; readonly base: string } | undefined;
+    expected: TestOptions["expectedRevision"];
+    reads: number;
+  };
 } {
   const endpoints = githubConnectionEndpoints("https://github.com");
   if (endpoints === undefined) throw new TypeError("Invalid fixture URL");
@@ -63,16 +72,36 @@ function fixture(maxTextBytes = 2048): {
     }),
   );
   const activity = { recordRead: vi.fn<TestOptions["activity"]["recordRead"]>() };
+  const snapshot: ReturnType<typeof fixture>["snapshot"] = {
+    at: undefined,
+    expected: undefined,
+    reads: 0,
+  };
+  const routed: TestOptions["request"] = (target, operation, invocation) => {
+    const { at } = snapshot;
+    if (at === undefined || operation.kind !== "rest" || !/\/pulls\/\d+$/u.test(operation.path))
+      return request(target, operation, invocation);
+    snapshot.reads += 1;
+    return Promise.resolve({
+      kind: "response",
+      status: 200,
+      headers: new Headers(),
+      body: { number: 42, head: { sha: at.head }, base: { sha: at.base } },
+    });
+  };
   const read = createGitHubReadProvider({
     binding,
-    request,
+    request: routed,
     activity,
     maxTextBytes: () => maxTextBytes,
+    expectedRevision: (invocation, operation) => snapshot.expected?.(invocation, operation),
   });
   const detail = read.tools().find(({ name }) => name === "github.pull-request");
   if (detail === undefined) throw new TypeError("Missing pull request read");
-  return { read, detail, binding, request, activity };
+  return { read, detail, binding, request, activity, snapshot };
 }
+
+const LISTED = { head: "a".repeat(40), base: "c".repeat(40) };
 
 describe("GitHub managed provider", () => {
   it("starts outside the server and lists closed read declarations before binding a connection", () => {
@@ -320,6 +349,7 @@ describe("GitHub managed read response shapes", () => {
     async (name, args, upstream, items) => {
       const f = fixture();
       const checked = name === "github.review-queue" || name === "github.review-threads";
+      if (name === "github.pull-request-files") f.snapshot.at = LISTED;
       if (checked) f.request.mockResolvedValueOnce(response(LIVE_IDENTITY));
       f.request.mockResolvedValueOnce(response(upstream));
       if (name === "github.review-queue") f.request.mockResolvedValueOnce(response(QUEUE_ITEM));
@@ -362,21 +392,32 @@ describe("GitHub managed read response shapes", () => {
     expect(GITHUB_READ_REFUSAL_RULES["github-diff-unavailable"]).toMatch(/Tell the person/u);
   });
 
-  const HEAD_A = "a".repeat(40);
+  const HEAD_A = LISTED.head;
   const HEAD_B = "b".repeat(40);
-  function changedFile(index: number, head = HEAD_A, patchBytes = 8000): Record<string, unknown> {
+  function changedFile(
+    index: number,
+    head = HEAD_A,
+    patchBytes = 8000,
+    status = "modified",
+  ): Record<string, unknown> {
     const filename = `src/file-${String(index).padStart(4, "0")}.txt`;
     return {
       filename,
-      status: "modified",
+      status,
       // Quotes and line feeds double in JSON, as a real patch does.
       patch: '"\n'.repeat(Math.floor(patchBytes / 2)),
       contents_url: `https://api.github.com/repos/fixture/allowed/contents/${filename}?ref=${head}`,
     };
   }
+  /** A fixture whose pull request stands at `LISTED` and whose file list the test supplies. */
+  function listed(maxTextBytes?: number): ReturnType<typeof fixture> {
+    const f = fixture(maxTextBytes);
+    f.snapshot.at = LISTED;
+    return f;
+  }
 
   it("keeps every changed-file identity across two upstream pages under the byte ceiling", async () => {
-    const f = fixture(100_000);
+    const f = listed(100_000);
     const files = tool(f, "github.pull-request-files");
     const upstream = Array.from({ length: 40 }, (_, index) => changedFile(index + 1));
     const seen: string[] = [];
@@ -398,7 +439,7 @@ describe("GitHub managed read response shapes", () => {
   });
 
   it("reaches GitHub's 3,000 changed files and keeps the ordinary ceiling for other lists", async () => {
-    const f = fixture();
+    const f = listed();
     const files = tool(f, "github.pull-request-files");
     f.request.mockResolvedValue({ ...response([changedFile(1, HEAD_A, 10)]), more: true });
     expect((await files.execute({ number: 42, page: 100 }, context)).data).toMatchObject({
@@ -417,44 +458,109 @@ describe("GitHub managed read response shapes", () => {
     expect(schema("github.pull-request-commits")).toMatchObject({ page: { maximum: 100 } });
   });
 
-  it("names the listed head and refuses a continued file list whose pull request moved", async () => {
-    const expected: { head?: string } = {};
-    const { binding, request } = fixture();
-    const read = createGitHubReadProvider({
-      binding,
-      request,
-      maxTextBytes: () => 2048,
-      activity: { recordRead: vi.fn() },
-      // The host's own continuation context names the head; the caller cannot.
-      expectedRevision: (_context, operation) =>
-        operation === "github.pull-request-files" ? expected.head : undefined,
+  it("names the head and base the pull request itself reports, whatever its rows link", async () => {
+    const f = listed();
+    const files = tool(f, "github.pull-request-files");
+    // A removed file links the commit it was removed from, not the head; it comes first here.
+    f.request.mockResolvedValueOnce({
+      ...response([changedFile(1, HEAD_B, 10, "removed"), changedFile(2, HEAD_A, 10)]),
+      more: true,
     });
-    const files = read.tools().find(({ name }) => name === "github.pull-request-files");
-    if (files === undefined) throw new Error("Missing changed-file read");
-    request.mockResolvedValueOnce({ ...response([changedFile(1, HEAD_A, 10)]), more: true });
     const first = await files.execute({ number: 42 }, context);
-    expect(first.data).toMatchObject({ revision: HEAD_A, nextPage: 2 });
-    expected.head = HEAD_A;
-    request.mockResolvedValueOnce(response([changedFile(21, HEAD_B, 10)]));
+    expect(first.data).toMatchObject({
+      outcome: "succeeded",
+      revision: LISTED.head,
+      baseRevision: LISTED.base,
+      nextPage: 2,
+    });
+    // One read of the pull request before the page; its rows confirm the head.
+    expect(f.snapshot.reads).toBe(1);
+    expect(f.request).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a new head", { head: HEAD_B, base: LISTED.base }],
+    ["a new base", { head: LISTED.head, base: HEAD_B }],
+  ])("refuses a continued file list whose pull request has %s", async (_label, now) => {
+    const f = listed();
+    const files = tool(f, "github.pull-request-files");
+    // The host's own continuation context names the list; the caller cannot.
+    f.snapshot.expected = (): typeof LISTED => LISTED;
+    f.request.mockResolvedValue(response([changedFile(21, LISTED.head, 10)]));
+    const same = await files.execute({ number: 42, page: 2 }, context);
+    expect(same.data).toMatchObject({ outcome: "succeeded", revision: LISTED.head });
+    f.request.mockResolvedValue(response([changedFile(21, now.head, 10)]));
+    f.snapshot.at = now;
     const moved = await files.execute({ number: 42, page: 2 }, context);
     expect(moved).toMatchObject({
       isError: true,
       data: { outcome: "refused", reason: "pull-request-changed" },
     });
     expect(moved.data).not.toHaveProperty("items");
-    request.mockResolvedValueOnce(response([changedFile(21, HEAD_A, 10)]));
-    const same = await files.execute({ number: 42, page: 2 }, context);
-    expect(same.data).toMatchObject({ outcome: "succeeded", revision: HEAD_A });
+  });
+
+  it("refuses a continuation whose list the host cannot name", async () => {
+    const f = listed();
+    f.snapshot.expected = (): "unverified" => "unverified";
+    f.request.mockResolvedValue(response([changedFile(21, HEAD_A, 10)]));
+    const result = await tool(f, "github.pull-request-files").execute(
+      { number: 42, page: 2 },
+      context,
+    );
+    expect(result.data).toMatchObject({ outcome: "refused", reason: "pull-request-changed" });
+  });
+
+  it("refuses a page whose rows are at another head than the pull request reported", async () => {
+    // The pull request moved between its own read and the read of the page.
+    const f = listed();
+    f.request.mockResolvedValue(response([changedFile(1, HEAD_B, 10)]));
+    const result = await tool(f, "github.pull-request-files").execute({ number: 42 }, context);
+    expect(result.data).toMatchObject({ outcome: "refused", reason: "pull-request-changed" });
+  });
+
+  it.each([
+    ["only removed files", [changedFile(1, HEAD_B, 10, "removed")]],
+    ["no files", []],
+  ])("confirms a page of %s by reading the pull request once more", async (_label, rows) => {
+    const f = listed();
+    const files = tool(f, "github.pull-request-files");
+    f.request.mockResolvedValue(response(rows));
+    const steady = await files.execute({ number: 42, page: 3 }, context);
+    expect(steady.data).toMatchObject({ outcome: "succeeded", revision: LISTED.head });
+    expect(f.snapshot.reads).toBe(2);
+    // The second read reports another head: the page cannot be placed in the first list.
+    let reads = 0;
+    f.request.mockImplementation(() => {
+      reads += 1;
+      f.snapshot.at = { head: HEAD_B, base: LISTED.base };
+      return Promise.resolve(response(rows));
+    });
+    f.snapshot.at = LISTED;
+    const moved = await files.execute({ number: 42, page: 3 }, context);
+    expect(reads).toBe(1);
+    expect(moved.data).toMatchObject({ outcome: "refused", reason: "pull-request-changed" });
+  });
+
+  it("returns no file list when the pull request's own read names no usable commits", async () => {
+    const f = fixture();
+    // No snapshot source: the pull request's read answers with the default body, without commits.
+    const result = await tool(f, "github.pull-request-files").execute({ number: 42 }, context);
+    expect(result.data).toMatchObject({
+      outcome: "refused",
+      reason: "github-response-unavailable",
+    });
+    expect(f.request).toHaveBeenCalledTimes(1);
   });
 
   it("takes no expected head from the caller of the changed-file read", async () => {
-    const f = fixture();
+    const f = listed();
     const files = tool(f, "github.pull-request-files");
     f.request.mockResolvedValue(response([changedFile(1, HEAD_A, 10)]));
     // A guessed commit is not an argument of this read, so nothing is requested or compared.
     const guessed = await files.execute({ number: 42, commit: HEAD_B }, context);
     expect(guessed.data).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
     expect(f.request).not.toHaveBeenCalled();
+    expect(f.snapshot.reads).toBe(0);
     const plain = await files.execute({ number: 42 }, context);
     expect(plain.data).toMatchObject({ outcome: "succeeded", revision: HEAD_A });
     // The genuine commit of the file read keeps its meaning.
@@ -471,6 +577,7 @@ describe("GitHub managed read response shapes", () => {
     const diff = await tool(f, "github.pull-request-diff").execute({ number: 42 }, context);
     expect(diff.data).toMatchObject({ truncated: true, items: [{ patch: "é".repeat(24_000) }] });
     const changes = tool(f, "github.pull-request-files");
+    f.snapshot.at = LISTED;
     f.request.mockResolvedValueOnce(response([{ filename: "binary-fixture.dat" }]));
     const missing = await changes.execute({ number: 42 }, context);
     expect(missing.data).toMatchObject({ nativeRefused: true, items: [{ patchState: "omitted" }] });
@@ -482,8 +589,10 @@ describe("GitHub managed read response shapes", () => {
       truncated: true,
       items: [{ patch: "a".repeat(8192), patchState: "trimmed" }],
     });
+    f.snapshot.at = undefined;
     f.request.mockResolvedValueOnce(response(Array.from({ length: 61 }, () => PULL)));
     const count = await tool(f, "github.pull-requests").execute({}, context);
+    f.snapshot.at = LISTED;
     expect(count.data.items).toHaveLength(60);
     expect(count.data.truncated).toBe(true);
     f.request.mockResolvedValueOnce(
@@ -707,6 +816,7 @@ it("routes repository listing through a Settings-only managed declaration", asyn
 describe("GitHub managed read repository identity", () => {
   it("addresses an ID-supporting REST read by the approved repository ID", async () => {
     const f = fixture();
+    f.snapshot.at = LISTED;
     await tool(f, "github.pull-request-files").execute({ number: 42 }, context);
     expect(f.request).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),

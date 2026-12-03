@@ -12,6 +12,8 @@ import {
   createGitHubChatProvider,
   githubChatDeclarations,
   githubRepositorySlug,
+  type GitHubExpectedSnapshot,
+  type GitHubListSnapshot,
   type GitHubReadBinding,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { GitHubConnectionRuntime } from "./wiring.js";
@@ -68,8 +70,8 @@ export interface GitHubCatalogContext extends ToolConsumerContext {
     | {
         readonly operation: string;
         readonly arguments: CatalogJsonObject;
-        /** The head the continued file list was read at; the provider refuses another one. */
-        readonly revision?: string;
+        /** The list the continued page of changed files was offered for: its head and base. */
+        readonly snapshot?: GitHubListSnapshot;
       }
     | { readonly unresolved: true }
     | undefined;
@@ -215,6 +217,18 @@ function explicitArguments(
   return reference === undefined ? args : linkedArguments(args, reference);
 }
 
+// A card continuation of the file list is admitted only for the list its card was offered for.
+// A stored card that holds no snapshot cannot be continued: the list it belongs to is unknown.
+function expectedSnapshot(
+  context: GitHubCatalogContext,
+  operation: string,
+): GitHubExpectedSnapshot | undefined {
+  const continued = context.continuation;
+  if (continued === undefined || !("operation" in continued)) return undefined;
+  if (continued.operation !== operation) return undefined;
+  return continued.snapshot ?? "unverified";
+}
+
 export function githubChatToolDefinitions(): readonly ToolDefinition[] {
   const declarations = githubChatDeclarations();
   return managedCatalogToolDefinitions(
@@ -235,14 +249,7 @@ export function createGitHubChatCatalogRuntime(
     binding: (context): GitHubReadBinding | undefined =>
       context.current() ? context.pod.binding : undefined,
     selectArguments: explicitArguments,
-    expectedRevision: (context, operation) => {
-      const continued = context.continuation;
-      return continued !== undefined &&
-        "operation" in continued &&
-        continued.operation === operation
-        ? continued.revision
-        : undefined;
-    },
+    expectedRevision: expectedSnapshot,
     scopeAdd,
     maxTextBytes: (context) => context.maxTextBytes,
     request: (_binding, operation, context) => {

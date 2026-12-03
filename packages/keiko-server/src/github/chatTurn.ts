@@ -227,8 +227,8 @@ interface ChainLink {
   readonly operation: string;
   readonly repository: string;
   readonly pointer: CatalogJsonObject;
-  /** The head commit a changed-file page was listed at; the continued page must match it. */
-  readonly revision?: string;
+  /** The head and base a changed-file page was listed at; the continued page must match. */
+  readonly snapshot?: { readonly head: string; readonly base: string };
   /** The message that asked for this read, and everything stored before it. */
   readonly asked: string;
   readonly before: readonly ChatMessage[];
@@ -255,18 +255,15 @@ function offeredPage(
   exchange: StoredExchange,
   kind: string,
   value: string,
-): Pick<ChainLink, "operation" | "repository" | "pointer" | "revision"> | undefined {
+): Pick<ChainLink, "operation" | "repository" | "pointer" | "snapshot"> | undefined {
   const data = resultRecord(exchange);
   const pointer = data === undefined ? undefined : continuationPointer(data, kind, value);
   if (data === undefined || pointer === undefined) return undefined;
-  const { operation, repository, revision } = data;
+  const { operation, repository, revision: head, baseRevision: base } = data;
   if (typeof operation !== "string" || typeof repository !== "string") return undefined;
-  return {
-    operation,
-    repository,
-    pointer,
-    ...(typeof revision === "string" ? { revision } : {}),
-  };
+  const snapshot =
+    typeof head === "string" && typeof base === "string" ? { head, base } : undefined;
+  return { operation, repository, pointer, ...(snapshot === undefined ? {} : { snapshot }) };
 }
 
 // The read a message continues: the one exchange of an earlier message with that invocation, which
@@ -312,8 +309,8 @@ function resolveContinuation(
       repository: target.repository,
       ...target.pointer,
     },
-    // The page the card shows was listed at this head; the provider refuses a list that moved.
-    ...(target.revision === undefined ? {} : { revision: target.revision }),
+    // The page the card shows belongs to this list; the provider refuses any other.
+    ...(target.snapshot === undefined ? {} : { snapshot: target.snapshot }),
   };
 }
 

@@ -40,8 +40,6 @@ interface ProjectedPage {
   readonly nativeRefused: boolean;
   readonly incompleteReason?: GitHubIncompleteReason;
   readonly nextCursor?: string;
-  /** The head commit a changed-file page was listed at, as GitHub names it on every row. */
-  readonly revision?: string;
 }
 
 function guardCredential(budget: ProjectionBudget, ...texts: readonly string[]): void {
@@ -347,17 +345,29 @@ function projectPayload(
     : scopedRows(tool, rows, context).map((row) => project(row, context));
 }
 
-// Every row of a changed-file page links its content at the pull request's head commit. That is
-// the revision of the list, read from the page itself and so without another request.
-function listedRevision(tool: GitHubReadTool, body: unknown): string | undefined {
-  if (tool !== "github.pull-request-files") return undefined;
-  for (const row of payloadRows(tool, body) ?? []) {
-    const link = row.contents_url;
-    const ref =
-      typeof link === "string" && URL.canParse(link) ? new URL(link).searchParams.get("ref") : null;
-    if (ref !== null && /^[0-9a-f]{40}$/u.test(ref)) return ref;
+const HEAD_LINKED = new Set(["added", "modified", "renamed", "copied", "changed"]);
+
+/**
+ * The commits the rows of a changed-file page link their content at. A row GitHub lists as added
+ * or changed links the pull request's head; a removed row links the commit it was removed from
+ * and says nothing about the head, so it is left out. The provider compares these with the head
+ * the pull request itself reports, to notice a list that moved while it was read.
+ */
+export function githubChangedFileRevisions(body: unknown): readonly string[] {
+  const refs = new Set<string>();
+  for (const row of Array.isArray(body) ? body : []) {
+    const ref = headLinkedRevision(record(row));
+    if (ref !== undefined) refs.add(ref);
   }
-  return undefined;
+  return [...refs];
+}
+
+function headLinkedRevision(row: UpstreamObject | undefined): string | undefined {
+  const link = row?.contents_url;
+  if (typeof link !== "string" || !URL.canParse(link)) return undefined;
+  if (typeof row?.status !== "string" || !HEAD_LINKED.has(row.status)) return undefined;
+  const ref = new URL(link).searchParams.get("ref");
+  return ref !== null && /^[0-9a-f]{40}$/iu.test(ref) ? ref.toLowerCase() : undefined;
 }
 
 function cursorFor(body: unknown, repository: GitHubRepository): string | undefined {
@@ -392,7 +402,6 @@ export function projectGitHubOperation(
   const nextCursor =
     tool === "github.review-threads" ? cursorFor(body, scope.repository) : undefined;
   const { incompleteReason } = budget;
-  const revision = listedRevision(tool, body);
   return {
     items,
     truncated: budget.trimmed || items.length < rows.length || incompleteReason !== undefined,
@@ -400,6 +409,5 @@ export function projectGitHubOperation(
     nativeRefused: items.some((item) => item.patchState === "omitted"),
     ...(incompleteReason === undefined ? {} : { incompleteReason }),
     ...(nextCursor === undefined ? {} : { nextCursor }),
-    ...(revision === undefined ? {} : { revision }),
   };
 }

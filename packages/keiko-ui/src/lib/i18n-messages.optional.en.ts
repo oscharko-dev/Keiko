@@ -2562,9 +2562,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.diffWindowPartial":
     "This window shows only a part of the diff. Copy takes the whole text.",
   "githubResults.diffLayout": "View",
-  "githubResults.diffLayoutUnified": "Unified",
+  "githubResults.diffLayoutUnified": "One column",
   "githubResults.diffLayoutSplit": "Side by side",
   "githubResults.diffFiles": "Files in this diff",
+  "githubResults.diffRawText": "Diff text",
+  "githubResults.diffFileMode": "The file mode of {path} changed from {from} to {to}.",
   "githubResults.diffRefused":
     "GitHub refused the combined diff. Ask for the file list and an individual file's patch.",
   "githubResults.tokenExpired": "GitHub refused the token. Check the connection in Settings.",
