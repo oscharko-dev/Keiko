@@ -143,8 +143,13 @@ pages, diffs, checks, reviews and comments against independent GitHub API calls.
 checks that the credential does not appear in model requests. The scripts emit body-free JSON
 with pass/fail states, counts and closed failure codes.
 
-The Settings probe verified the connection across a product restart. The Pod probe verified
-three browser binding paths and persistence, plus the missing tool-calling verification notice.
+A GitHub connection is created in the Pod form and nowhere else (owner decision 2026-12-03), so
+both probes drive that form. The connection probe (`settings-browser.mjs`, operation
+`github-settings-browser`) enters the URL and the token in the Pod form and reads the saved
+connection back after a product restart. The Pod probe creates the connection and the Pod in one
+form and verifies both browser binding paths, the Chat's connector menu and the workspace lasso,
+their persistence, and the missing tool-calling verification notice. Both passed against
+GitHub.com on 2026-12-03 with the single-credential lab.
 The read probe verified thirteen successful reads, all four follow-up drill-downs, and both pull
 request lists. GitHub returned an empty review queue for the account used. The probe also verified
 native large-diff refusal, bounded file results, injection handling, the out-of-scope refusal,

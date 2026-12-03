@@ -39,7 +39,7 @@ const RECEIPTS = [
   { operation: "github-settings-browser", deployment: "github-com", passed: true },
   {
     operation: "github-pod-browser",
-    bindings: 3,
+    bindings: 2,
     persisted: true,
     modelNotice: true,
     passed: true,

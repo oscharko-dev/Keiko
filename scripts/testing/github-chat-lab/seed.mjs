@@ -66,9 +66,17 @@ async function seedAuthor(session, roles) {
   return { api, author, repository, ledger, record };
 }
 
-async function completeSeed(session, prepared, { reviewerApi, reviewer }) {
+async function completeSeed(session, prepared, { reviewerApi, reviewer }, headPoll) {
   const { api, author, repository, ledger, record } = prepared;
-  await completeReviewFixtures(api, reviewerApi, repository, ledger.pending, reviewer, record);
+  await completeReviewFixtures(
+    api,
+    reviewerApi,
+    repository,
+    ledger.pending,
+    reviewer,
+    record,
+    headPoll,
+  );
   const fixtures = await verifyFixtureSet(
     reviewerApi,
     repository,
@@ -87,13 +95,13 @@ async function completeSeed(session, prepared, { reviewerApi, reviewer }) {
 }
 
 /** Seed or reset through the same locked path used by the command. */
-export async function seedGitHubLab(directory, mode, { fetchImpl, authorPoll } = {}) {
+export async function seedGitHubLab(directory, mode, { fetchImpl, authorPoll, headPoll } = {}) {
   requireLab(["author", "reset"].includes(mode), "usage-seed-author-or-reset");
   const session = mode === "author" ? loadLabAuthorSession(directory) : loadLabSession(directory);
   const result = await withLabLock(session.directory, async () => {
     const roles = await labRoles(session, { fetchImpl, review: mode === "reset", authorPoll });
     const prepared = await seedAuthor(session, roles);
-    if (mode === "reset") return completeSeed(session, prepared, roles);
+    if (mode === "reset") return completeSeed(session, prepared, roles, headPoll);
     return {
       fixtureCount: Object.keys(prepared.ledger.pending.pulls).length,
       accountCount: 1,

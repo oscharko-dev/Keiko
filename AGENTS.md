@@ -130,6 +130,9 @@ before you change that area.
   the left rail (New chat, Files, then the histories).
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
+- **Pods are configured in one place (2026-12-03):** Jira and GitHub Pods and their connections
+  are created and managed only in the Knowledge Pods hub; Settings has no connections tab and keeps
+  MCP servers only (ADR-0128 D2).
 - **Linux is a community tier (2026-11-12):** feature parity is promised for macOS and Windows
   only; on Linux a new OS feature reuses an existing implementation or fails closed. Linux stays the
   development and CI platform, and a red Linux job is fixed, never skipped

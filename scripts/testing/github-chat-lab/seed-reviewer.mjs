@@ -110,17 +110,25 @@ async function githubChecksReady(api, repo, fixture) {
   requireLab(false, "native-check-seeding-incomplete");
 }
 
-async function publishMovedFixture(api, repo, generation, record) {
+/** GitHub shows a moved branch on its pull request a moment after it accepts the ref update. */
+const HEAD_POLL = { attempts: 24, intervalMs: 2500 };
+
+async function movedPull(api, path, headSha, { attempts, intervalMs }) {
+  for (let attempt = 1; ; attempt += 1) {
+    const pull = expectGitHub(await api(path), 200, "moving-head-pull-read-refused");
+    if (pull.head?.sha === headSha && typeof pull.node_id === "string") return pull;
+    requireLab(attempt < attempts, "moving-head-pull-update-pending");
+    await delay(intervalMs);
+  }
+}
+
+async function publishMovedFixture(api, repo, generation, record, headPoll) {
   const original = generation.pulls["moving-head"];
   requireLab(original?.initialDraftObserved === true, "moving-head-fixture-incomplete");
   if (original.initialHeadSha !== undefined) return;
   const headSha = await advanceFixtureHead(api, repo, generation, original);
   const path = pullPath(repo, original);
-  const pull = expectGitHub(await api(path), 200, "moving-head-pull-read-refused");
-  requireLab(
-    pull.head?.sha === headSha && typeof pull.node_id === "string",
-    "moving-head-pull-update-pending",
-  );
+  const pull = await movedPull(api, path, headSha, headPoll);
   if (pull.draft === true) {
     const result = await graphql(
       api,
@@ -148,6 +156,7 @@ export async function completeReviewFixtures(
   generation,
   reviewer,
   record,
+  headPoll = HEAD_POLL,
 ) {
   await ensureReviewRequest(authorApi, repo, generation.pulls.small, reviewer);
   const pending = generation.pulls["pending-review"];
@@ -156,7 +165,7 @@ export async function completeReviewFixtures(
     commit_id: pending.headSha,
   });
   await seedExistingReviews(reviewerApi, repo, generation, reviewer);
-  await publishMovedFixture(authorApi, repo, generation, record);
+  await publishMovedFixture(authorApi, repo, generation, record, headPoll);
   await githubChecksReady(reviewerApi, repo, generation.pulls.checks);
 }
 

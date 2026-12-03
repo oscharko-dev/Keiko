@@ -34,7 +34,8 @@ function fixture() {
   writeFileSync(join(directory, "reviewer.token"), REVIEWER_TOKEN, { mode: 0o600 });
   return {
     gitHub,
-    reset: () => seedGitHubLab(directory, "reset", { fetchImpl: gitHub.fetchImpl }),
+    reset: (headPoll) =>
+      seedGitHubLab(directory, "reset", { fetchImpl: gitHub.fetchImpl, headPoll }),
     registry: () => readFixtureRegistry(directory, SYNTHETIC_LAB.id),
   };
 }
@@ -71,6 +72,25 @@ describe("reset with two distinct scripted GitHub identities", () => {
     const active = secondNumbers.map((number) => f.gitHub.data.pulls.get(number));
     expect(active.filter(({ state }) => state === "open")).toHaveLength(9);
     expect(f.gitHub.data.pulls.get(1000)?.state).toBe("open");
+  });
+
+  it("waits until GitHub shows the moved head on its pull request", async () => {
+    const f = fixture();
+    f.gitHub.interrupt("head-lag");
+    await expect(f.reset({ attempts: 2, intervalMs: 0 })).resolves.toMatchObject({
+      fixtureCount: 11,
+      complete: true,
+    });
+    expect(f.gitHub.data.laggingHead).toBeUndefined();
+  });
+
+  it("stops with a closed reason when the moved head never appears, and resumes", async () => {
+    const f = fixture();
+    f.gitHub.interrupt("head-lag");
+    await expect(f.reset({ attempts: 1, intervalMs: 0 })).rejects.toThrow(
+      "moving-head-pull-update-pending",
+    );
+    await expect(f.reset()).resolves.toMatchObject({ fixtureCount: 11, complete: true });
   });
 
   it.each([

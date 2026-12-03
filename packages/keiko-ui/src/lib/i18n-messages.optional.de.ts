@@ -2585,12 +2585,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.grounding.jiraAndGithub": "Nur Jira- und GitHub-Pod",
   "githubPods.create": "GitHub-Pod erstellen",
   "githubPods.edit": "GitHub-Pod bearbeiten",
-  "githubPods.editNamed": "{name} bearbeiten",
-  "githubPods.name": "Name",
+  "githubPods.namePlaceholder": "z. B. Team-Repositorys",
+  "githubPods.baseUrlPlaceholder": "https://github.com",
+  "githubPods.tokenHint":
+    "Erstelle ein persönliches Zugriffstoken in deinen GitHub-Einstellungen. Es wird nie wieder angezeigt.",
+  "githubPods.newConnection": "Neue Verbindung hinzufügen",
+  "githubPods.verifyConnection": "Verbindung prüfen",
+  "githubPods.verifying": "Wird geprüft …",
   "githubPods.connection": "GitHub-Verbindung",
-  "githubPods.chooseConnection": "Verbindung auswählen",
-  "githubPods.noConnections":
-    "Füge in den Einstellungen eine GitHub-Verbindung hinzu, um einen Pod zu erstellen.",
   "githubPods.connectionsFailed": "GitHub-Verbindungen konnten nicht geladen werden.",
   "githubPods.repositoriesFailed": "GitHub-Repositorys konnten nicht geladen werden.",
   "githubPods.repositories": "Repositorys",
@@ -2601,29 +2603,41 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.defaultRepository": "Standard-Repository",
   "githubPods.templateSource": "Quelle für Review-Vorlagen",
   "githubPods.defaultTemplate": "Vorlagenordner des Standard-Repositorys",
-  "githubPods.repoPermissions":
-    "Zugriff auf Pull Requests und Repository-Metadaten bestätigt. Weitere Berechtigungen wurden noch nicht geprüft.",
   "githubPods.empty": "Noch keine GitHub-Pods.",
   "githubPods.loadFailed": "GitHub-Pods konnten nicht geladen werden.",
   "githubPods.retry": "Erneut versuchen",
   "githubPods.save": "GitHub-Pod speichern",
   "githubPods.saveFailed":
     "Der GitHub-Pod konnte nicht gespeichert werden. Öffne ihn erneut und versuche es noch einmal.",
-  "githubPods.delete": "GitHub-Pod löschen",
-  "githubPods.deleteNamed": "{name} löschen",
-  "githubPods.deleteConfirm": "{name} löschen? Der Pod wird von Chats getrennt.",
-  "githubPods.deleteFailed": "Der GitHub-Pod konnte nicht gelöscht werden. Versuche es erneut.",
-  "githubPods.connect": "Mit Chat verbinden",
-  "githubPods.connectNamed": "{name} mit Chat verbinden",
   "githubPods.drag": "GitHub-Pod {name} ziehen",
   "githubPods.workspaceNamed": "{name} zur Arbeitsfläche hinzufügen",
   "githubPods.workspaceHint":
     "Ziehe diesen GitHub-Pod auf die Arbeitsfläche oder füge ihn mit dieser Schaltfläche hinzu. Verbinde seinen Anschluss mit einem Chat.",
-  "githubPods.noChats": "Keine offenen Chats in diesem Arbeitsbereich.",
-  "githubPods.chooseChat": "Offenen Chat auswählen",
-  "githubPods.connectFailed":
-    "Der GitHub-Pod konnte nicht mit dem ausgewählten Chat verbunden werden.",
-  "githubPods.connected": "GitHub-Pod mit Chat verbunden.",
+  "githubPods.state.connectionMissing": "Verbindung fehlt",
+  "githubPods.state.updateRequired": "Aktualisierung nötig",
+  "githubPods.state.tokenExpired": "Token abgelaufen",
+  "githubPods.hint.connectionMissing":
+    "Die Verbindung dieses Pods wurde entfernt. Bearbeite den Pod und wähle eine Verbindung.",
+  "githubPods.hint.updateRequired":
+    "Das Token dieser Verbindung wurde geändert. Aktualisiere die Verbindung, bevor du diesen Pod verwendest.",
+  "githubPods.hint.tokenExpired":
+    "Das Token ist abgelaufen. Ersetze es, bevor du diesen Pod verwendest.",
+  "githubPods.updateConnection": "Verbindung aktualisieren",
+  "githubPods.tokenExpires": "Token läuft am {time} ab",
+  "githubPods.account": "Angemeldet als {account} · {baseUrl}",
+  "githubPods.permissions.unknown": "Repository-Berechtigungen sind noch nicht bestätigt.",
+  "githubPods.permissions.classic":
+    "Ermittelte Berechtigungsbereiche des klassischen Tokens: {scopes}",
+  "githubPods.permissions.classicEmpty":
+    "GitHub hat keine Berechtigungsbereiche für das klassische Token gemeldet.",
+  "githubPods.rotateTitle": "GitHub-Token ersetzen",
+  "githubPods.rotateHint":
+    "Der Pod und seine Chat-Verbindungen bleiben erhalten. Keiko prüft das neue Token sofort.",
+  "githubPods.verified": "GitHub-Verbindung bestätigt.",
+  "githubPods.operationFailed": "Die Aktion ist fehlgeschlagen. Versuche es erneut.",
+  "githubPods.removeConfirm":
+    "Diesen GitHub-Pod entfernen? Verbundene Chats werden getrennt. Das Token wird mit entfernt, wenn kein anderer Pod es verwendet.",
+  "githubPods.removeUnusedConnection": "Unbenutzte Verbindung entfernen",
   "githubPods.loading": "Wird geladen …",
   "githubResults.read": "GitHub lesen",
   "githubResults.pullRequest": "GitHub-Pull-Request",

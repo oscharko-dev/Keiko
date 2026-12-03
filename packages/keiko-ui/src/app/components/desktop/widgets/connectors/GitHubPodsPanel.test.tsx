@@ -7,9 +7,13 @@ import type {
   GitHubPodView,
   GitHubRepositoryIdentity,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { updateChat } from "@/lib/api";
 import { LOCAL_KNOWLEDGE_CONNECTOR_DROP_EVENT } from "@/app/local-knowledge/connector-drag";
-import { listGitHubConnections } from "@/lib/github-connectors-api";
+import {
+  listGitHubConnections,
+  removeGitHubConnection,
+  saveGitHubConnection,
+  verifyGitHubConnection,
+} from "@/lib/github-connectors-api";
 import {
   createGitHubPod,
   listGitHubPods,
@@ -19,10 +23,14 @@ import {
 } from "@/lib/github-pods-api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages, type Locale } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
-import type { Chat } from "@/lib/types";
 import { GitHubPodsPanel } from "./GitHubPodsPanel";
 
-vi.mock("@/lib/github-connectors-api", () => ({ listGitHubConnections: vi.fn() }));
+vi.mock("@/lib/github-connectors-api", () => ({
+  listGitHubConnections: vi.fn(),
+  removeGitHubConnection: vi.fn(),
+  saveGitHubConnection: vi.fn(),
+  verifyGitHubConnection: vi.fn(),
+}));
 vi.mock("@/lib/github-pods-api", async (original) => ({
   ...(await original<typeof import("@/lib/github-pods-api")>()),
   createGitHubPod: vi.fn(),
@@ -30,17 +38,6 @@ vi.mock("@/lib/github-pods-api", async (original) => ({
   listGitHubRepositories: vi.fn(),
   removeGitHubPod: vi.fn(),
   updateGitHubPod: vi.fn(),
-}));
-vi.mock("@/lib/api", async (original) => ({
-  ...(await original<typeof import("@/lib/api")>()),
-  updateChat: vi.fn(),
-}));
-vi.mock("../../context/ChatSessionContext", async (original) => ({
-  ...(await original<typeof import("../../context/ChatSessionContext")>()),
-  useOptionalChatSessionActions: (): { readonly replaceChat: typeof replaceChat } => ({
-    replaceChat,
-  }),
-  useOptionalChatSessionCatalog: (): { readonly chats: readonly Chat[] } => ({ chats: [CHAT] }),
 }));
 
 const CONNECTION = {
@@ -75,51 +72,71 @@ const POD: GitHubPodView = {
   templateSource: { kind: "repository" },
 };
 const OTHER = { ...POD, id: "b802d506-b328-4edd-bd0e-62f13bb3d286", displayName: "Beta" };
-const CHAT: Chat = {
-  id: "fixture-chat",
-  projectPath: "/synthetic",
-  title: "Fixture Chat",
-  selectedModel: "fixture-model",
-  branchLabel: undefined,
-  status: "open",
-  connectedScope: undefined,
-  localKnowledgeScope: undefined,
-  createdAt: 1,
-  updatedAt: 2,
-};
-const replaceChat = vi.fn<(chat: Chat) => void>();
+const SCOPE = {
+  repositories: [ONE, TWO],
+  defaultRepositoryId: ONE.id,
+  templateSource: { kind: "repository" },
+} as const;
 const LABELS = {
   en: {
     edit: "Edit GitHub Pod",
     save: "Save GitHub Pod",
-    editRow: "Edit Alpha",
-    name: "Name",
+    more: "More actions: Alpha",
+    name: "Label",
     primary: "Default repository",
-    delete: "Delete Alpha",
-    confirm: "Delete Alpha? It will be disconnected from chats.",
-    deleteFailed: "The GitHub Pod could not be deleted. Try again.",
-    choose: "Choose an open Chat",
-    connect: "Connect Alpha to Chat",
-    connected: "GitHub Pod connected to Chat.",
+    remove: "Remove Pod",
+    keep: "Keep Pod",
+    confirm: /^Remove this GitHub Pod\?/u,
+    failed: "The action failed. Try again.",
+    verify: "Verify connection",
+    verified: "GitHub connection verified.",
+    replace: "Replace token",
+    newToken: "New API token",
+    saveToken: "Save token",
+    update: "Update connection",
+    updateChip: "Update required",
+    missing: "Connection missing",
+    expired: "Token expired",
+    account: "Signed in as synthetic-github · https://github.com",
+    connectionsFailed: "GitHub connections could not be loaded.",
+    retry: "Retry",
   },
   de: {
     edit: "GitHub-Pod bearbeiten",
     save: "GitHub-Pod speichern",
-    editRow: "Alpha bearbeiten",
-    name: "Name",
+    more: "Weitere Aktionen: Alpha",
+    name: "Bezeichnung",
     primary: "Standard-Repository",
-    delete: "Alpha löschen",
-    confirm: "Alpha löschen? Der Pod wird von Chats getrennt.",
-    deleteFailed: "Der GitHub-Pod konnte nicht gelöscht werden. Versuche es erneut.",
-    choose: "Offenen Chat auswählen",
-    connect: "Alpha mit Chat verbinden",
-    connected: "GitHub-Pod mit Chat verbunden.",
+    remove: "Pod entfernen",
+    keep: "Pod behalten",
+    confirm: /^Diesen GitHub-Pod entfernen\?/u,
+    failed: "Die Aktion ist fehlgeschlagen. Versuche es erneut.",
+    verify: "Verbindung prüfen",
+    verified: "GitHub-Verbindung bestätigt.",
+    replace: "Token ersetzen",
+    newToken: "Neues API-Token",
+    saveToken: "Token speichern",
+    update: "Verbindung aktualisieren",
+    updateChip: "Aktualisierung nötig",
+    missing: "Verbindung fehlt",
+    expired: "Token abgelaufen",
+    account: "Angemeldet als synthetic-github · https://github.com",
+    connectionsFailed: "GitHub-Verbindungen konnten nicht geladen werden.",
+    retry: "Erneut versuchen",
   },
 } as const;
 
-async function showPods(locale: Locale): Promise<ReturnType<typeof render>> {
-  vi.mocked(listGitHubPods).mockResolvedValue([POD, OTHER]);
-  vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [CONNECTION] });
+interface Fixture {
+  readonly pods?: readonly GitHubPodView[];
+  readonly connections?: readonly GitHubConnectionView[];
+}
+
+async function showPods(
+  locale: Locale,
+  { pods = [POD, OTHER], connections = [CONNECTION] }: Fixture = {},
+): Promise<ReturnType<typeof render>> {
+  vi.mocked(listGitHubPods).mockResolvedValue(pods);
+  vi.mocked(listGitHubConnections).mockResolvedValue({ connections });
   vi.mocked(listGitHubRepositories).mockResolvedValue({
     status: "listed",
     repositories: [ONE, TWO, THREE],
@@ -134,13 +151,32 @@ async function showPods(locale: Locale): Promise<ReturnType<typeof render>> {
   );
 }
 
+type User = ReturnType<typeof userEvent.setup>;
+
+/** Opens the "…" menu of the Alpha card and chooses one action, as a person does. */
+async function choose(user: User, more: string, action: string): Promise<HTMLElement> {
+  const trigger = await screen.findByRole("button", { name: more });
+  const card = trigger.closest("li");
+  if (card === null) throw new Error("The menu is outside a Pod card.");
+  await user.click(trigger);
+  await user.click(screen.getByRole("menuitem", { name: action }));
+  return card;
+}
+
+async function menuActions(user: User, more: string): Promise<readonly string[]> {
+  await user.click(await screen.findByRole("button", { name: more }));
+  const actions = screen.getAllByRole("menuitem").map((item) => item.textContent);
+  await user.keyboard("{Escape}");
+  return actions;
+}
+
 afterEach(() => {
   vi.resetAllMocks();
   localStorage.removeItem(I18N_STORAGE_KEY);
 });
 
 describe("GitHub Pods hub", () => {
-  it("keeps the typed name when choosing a connection and submits the selected paged scope", async () => {
+  it("keeps the typed label when choosing a connection and submits the selected paged scope", async () => {
     vi.mocked(listGitHubPods).mockResolvedValue([]);
     vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [CONNECTION] });
     vi.mocked(listGitHubRepositories)
@@ -152,18 +188,18 @@ describe("GitHub Pods hub", () => {
     });
     const user = userEvent.setup();
     render(<GitHubPodsPanel />);
-    await user.click(screen.getByRole("button", { name: "Create GitHub Pod" }));
+    await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
     const form = await screen.findByRole("form", { name: "Create GitHub Pod" });
     const edit = within(form);
-    await user.type(edit.getByLabelText("Name"), "Release review");
+    await user.type(edit.getByLabelText("Label"), "Release review");
     await user.selectOptions(edit.getByLabelText("GitHub connection"), CONNECTION.id);
-    expect(edit.getByLabelText("Name")).toHaveValue("Release review");
+    expect(edit.getByLabelText("Label")).toHaveValue("Release review");
     await user.click(await edit.findByRole("checkbox", { name: "org/one" }));
     await user.click(edit.getByRole("button", { name: "Load more repositories" }));
     await user.click(await edit.findByRole("checkbox", { name: "org/two" }));
     await user.selectOptions(edit.getByLabelText("Default repository"), String(TWO.id));
     await user.selectOptions(edit.getByLabelText("Review template source"), String(ONE.id));
-    await user.click(edit.getByRole("button", { name: "Save GitHub Pod" }));
+    await user.click(edit.getByRole("button", { name: "Create GitHub Pod" }));
     expect(createGitHubPod).toHaveBeenCalledExactlyOnceWith({
       displayName: "Release review",
       connection: { id: CONNECTION.id, generation: 1 },
@@ -173,26 +209,179 @@ describe("GitHub Pods hub", () => {
     });
     expect(await edit.findByRole("alert")).toBeVisible();
   });
+
+  async function connectInForm(user: User): Promise<ReturnType<typeof within>> {
+    vi.mocked(listGitHubPods).mockResolvedValue([]);
+    vi.mocked(listGitHubConnections)
+      .mockResolvedValueOnce({ connections: [] })
+      .mockResolvedValue({ connections: [CONNECTION] });
+    vi.mocked(saveGitHubConnection).mockResolvedValue({ status: "saved", connection: CONNECTION });
+    vi.mocked(listGitHubRepositories).mockResolvedValue({ status: "listed", repositories: [ONE] });
+    vi.mocked(removeGitHubConnection).mockResolvedValue({ ok: true });
+    render(<GitHubPodsPanel />);
+    await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
+    const edit = within(await screen.findByRole("form", { name: "Create GitHub Pod" }));
+    await user.type(edit.getByLabelText("Label"), "Release review");
+    expect(edit.getByLabelText("Base URL")).toHaveValue("https://github.com");
+    expect(edit.queryByLabelText("GitHub connection")).not.toBeInTheDocument();
+    await user.type(edit.getByLabelText("API token"), "synthetic-token");
+    await user.click(edit.getByRole("button", { name: "Verify connection" }));
+    await user.click(await edit.findByRole("checkbox", { name: "org/one" }));
+    return edit;
+  }
+
+  it("creates the connection and the Pod in one form, like a Jira Pod", async () => {
+    vi.mocked(createGitHubPod).mockResolvedValue({ status: "saved", pod: POD });
+    const user = userEvent.setup();
+    const edit = await connectInForm(user);
+    expect(saveGitHubConnection).toHaveBeenCalledExactlyOnceWith(
+      "https://github.com",
+      "synthetic-token",
+    );
+    expect(edit.queryByLabelText("API token")).not.toBeInTheDocument();
+    await user.click(edit.getByRole("button", { name: "Create GitHub Pod" }));
+    expect(createGitHubPod).toHaveBeenCalledExactlyOnceWith({
+      displayName: "Release review",
+      connection: { id: CONNECTION.id, generation: 1 },
+      repositories: [ONE],
+      defaultRepositoryId: ONE.id,
+      templateSource: { kind: "repository" },
+    });
+    await vi.waitFor(() => expect(screen.queryByRole("form")).not.toBeInTheDocument());
+    expect(removeGitHubConnection).not.toHaveBeenCalled();
+  });
+
+  it("removes a connection the form saved when the form closes without a Pod", async () => {
+    const user = userEvent.setup();
+    const edit = await connectInForm(user);
+    await user.click(edit.getByRole("button", { name: "Cancel" }));
+    expect(createGitHubPod).not.toHaveBeenCalled();
+    expect(removeGitHubConnection).toHaveBeenCalledExactlyOnceWith(CONNECTION);
+  });
+
+  it("removes a saved connection that no Pod uses from the form that lists it", async () => {
+    vi.mocked(listGitHubPods).mockResolvedValue([]);
+    vi.mocked(listGitHubConnections)
+      .mockResolvedValueOnce({ connections: [CONNECTION] })
+      .mockResolvedValue({ connections: [] });
+    vi.mocked(listGitHubRepositories).mockResolvedValue({ status: "listed", repositories: [ONE] });
+    vi.mocked(removeGitHubConnection).mockResolvedValue({ ok: true });
+    const user = userEvent.setup();
+    render(<GitHubPodsPanel />);
+    await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
+    const edit = within(await screen.findByRole("form", { name: "Create GitHub Pod" }));
+    await user.click(edit.getByRole("button", { name: "Remove unused connection" }));
+    expect(removeGitHubConnection).toHaveBeenCalledExactlyOnceWith({
+      id: CONNECTION.id,
+      generation: CONNECTION.generation,
+    });
+    expect(await edit.findByLabelText("API token")).toBeVisible();
+    expect(
+      edit.queryByRole("button", { name: "Remove unused connection" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("never offers to remove a connection that a Pod uses", async () => {
+    vi.mocked(listGitHubPods).mockResolvedValue([POD]);
+    vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [CONNECTION] });
+    vi.mocked(listGitHubRepositories).mockResolvedValue({ status: "listed", repositories: [ONE] });
+    const user = userEvent.setup();
+    render(<GitHubPodsPanel />);
+    await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
+    const edit = within(await screen.findByRole("form", { name: "Create GitHub Pod" }));
+    expect(await edit.findByRole("checkbox", { name: "org/one" })).toBeVisible();
+    expect(
+      edit.queryByRole("button", { name: "Remove unused connection" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("removes every connection the form saved except the one the Pod uses", async () => {
+    const second = { ...CONNECTION, id: "github:b802d506-b328-4edd-bd0e-62f13bb3d286" };
+    vi.mocked(createGitHubPod).mockResolvedValue({ status: "saved", pod: POD });
+    const user = userEvent.setup();
+    const edit = await connectInForm(user);
+    vi.mocked(saveGitHubConnection).mockResolvedValue({ status: "saved", connection: second });
+    vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [CONNECTION, second] });
+    await user.selectOptions(edit.getByLabelText("GitHub connection"), "new");
+    await user.type(edit.getByLabelText("API token"), "synthetic-second-token");
+    await user.click(edit.getByRole("button", { name: "Verify connection" }));
+    await user.click(await edit.findByRole("checkbox", { name: "org/one" }));
+    await user.click(edit.getByRole("button", { name: "Create GitHub Pod" }));
+    await vi.waitFor(() => expect(removeGitHubConnection).toHaveBeenCalledTimes(1));
+    expect(createGitHubPod).toHaveBeenCalledWith(
+      expect.objectContaining({ connection: { id: second.id, generation: 1 } }),
+    );
+    expect(removeGitHubConnection).toHaveBeenCalledExactlyOnceWith(CONNECTION);
+  });
+
+  it("removes a connection whose check ends after the form was closed", async () => {
+    vi.mocked(listGitHubPods).mockResolvedValue([]);
+    vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [] });
+    vi.mocked(removeGitHubConnection).mockResolvedValue({ ok: true });
+    type Saved = Awaited<ReturnType<typeof saveGitHubConnection>>;
+    let settle: (result: Saved) => void = () => undefined;
+    vi.mocked(saveGitHubConnection).mockReturnValue(
+      new Promise<Saved>((resolve) => {
+        settle = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    const { unmount } = render(<GitHubPodsPanel />);
+    await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
+    const edit = within(await screen.findByRole("form", { name: "Create GitHub Pod" }));
+    await user.type(edit.getByLabelText("API token"), "synthetic-token");
+    await user.click(edit.getByRole("button", { name: "Verify connection" }));
+    unmount();
+    expect(removeGitHubConnection).not.toHaveBeenCalled();
+    settle({ status: "saved", connection: CONNECTION });
+    await vi.waitFor(() =>
+      expect(removeGitHubConnection).toHaveBeenCalledExactlyOnceWith(CONNECTION),
+    );
+  });
+
+  it("shows a refused token in the form and keeps the form open", async () => {
+    vi.mocked(listGitHubPods).mockResolvedValue([]);
+    vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [] });
+    vi.mocked(saveGitHubConnection).mockResolvedValue({
+      status: "failed",
+      reason: "invalid-or-expired-token",
+    });
+    const user = userEvent.setup();
+    render(<GitHubPodsPanel />);
+    await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
+    const edit = within(await screen.findByRole("form", { name: "Create GitHub Pod" }));
+    await user.type(edit.getByLabelText("API token"), "synthetic-token");
+    await user.click(edit.getByRole("button", { name: "Verify connection" }));
+    expect(await edit.findByRole("alert")).toBeVisible();
+    expect(edit.getByLabelText("API token")).toHaveValue("");
+  });
 });
 
 describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
   const labels = LABELS[locale];
 
-  it("uses distinguishable row actions and retains an accessible Hub", async () => {
+  it("shows one visible action and one menu per Pod and retains an accessible Hub", async () => {
+    const user = userEvent.setup();
     const { container } = await showPods(locale);
-    for (const pod of [POD, OTHER]) {
-      const buttons = await screen.findAllByRole("button", {
-        name: new RegExp(pod.displayName, "u"),
-      });
-      expect(buttons).toHaveLength(5);
+    const cards = await screen.findAllByTestId("github-pod");
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      expect(within(card).getAllByRole("button")).toHaveLength(3);
+      expect(within(card).queryByTestId("github-pod-state")).not.toBeInTheDocument();
     }
+    expect(await menuActions(user, labels.more)).toEqual([
+      labels.verify,
+      labels.edit,
+      labels.replace,
+      labels.remove,
+    ]);
     expect(await axe(container)).toHaveNoViolations();
   });
 
   it("renames a Pod without resending the repository selection", async () => {
     const user = userEvent.setup();
     await showPods(locale);
-    await user.click(await screen.findByRole("button", { name: labels.editRow }));
+    await choose(user, labels.more, labels.edit);
     const edit = within(await screen.findByRole("form", { name: labels.edit }));
     const name = edit.getByLabelText(labels.name);
     await user.clear(name);
@@ -207,7 +396,7 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
   it("persists a changed repository set and an independently chosen default", async () => {
     const user = userEvent.setup();
     await showPods(locale);
-    await user.click(await screen.findByRole("button", { name: labels.editRow }));
+    await choose(user, labels.more, labels.edit);
     const edit = within(await screen.findByRole("form", { name: labels.edit }));
     await user.click(await edit.findByRole("checkbox", { name: "org/three" }));
     await user.selectOptions(edit.getByLabelText(labels.primary), String(THREE.id));
@@ -226,7 +415,7 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
   it("changes just the default repository in the accessible editor", async () => {
     const user = userEvent.setup();
     const { container } = await showPods(locale);
-    await user.click(await screen.findByRole("button", { name: labels.editRow }));
+    await choose(user, labels.more, labels.edit);
     const edit = within(await screen.findByRole("form", { name: labels.edit }));
     const primary = edit.getByLabelText(labels.primary);
     expect(await edit.findByRole("checkbox", { name: "org/one" })).toBeChecked();
@@ -239,57 +428,215 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
       expectedRevision: POD.revision,
       displayName: POD.displayName,
       connection: POD.connection,
-      repositories: [ONE, TWO],
+      ...SCOPE,
       defaultRepositoryId: TWO.id,
-      templateSource: { kind: "repository" },
     });
   });
 
-  it("requires a second human action to delete the selected Pod", async () => {
+  it("requires a second human action to remove a Pod and keeps a connection another Pod uses", async () => {
     vi.mocked(removeGitHubPod).mockResolvedValue({ ok: true });
     const user = userEvent.setup();
-    await showPods(locale);
-    await user.click(await screen.findByRole("button", { name: labels.delete }));
+    const { container } = await showPods(locale);
+    const card = within(await choose(user, labels.more, labels.remove));
     expect(removeGitHubPod).not.toHaveBeenCalled();
-    expect(screen.getByText(labels.confirm)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: labels.delete }));
+    expect(card.getByRole("alertdialog")).toHaveTextContent(labels.confirm);
+    expect(card.getByRole("button", { name: labels.keep })).toHaveFocus();
+    expect(await axe(container)).toHaveNoViolations();
+    await user.click(card.getByRole("button", { name: labels.remove }));
     expect(removeGitHubPod).toHaveBeenCalledExactlyOnceWith(POD);
+    expect(removeGitHubConnection).not.toHaveBeenCalled();
   });
 
-  it("announces a failed deletion accessibly and leaves the selected Pod available for retry", async () => {
+  it("keeps the Pod when the removal is declined", async () => {
+    const user = userEvent.setup();
+    await showPods(locale);
+    const card = within(await choose(user, labels.more, labels.remove));
+    await user.click(card.getByRole("button", { name: labels.keep }));
+    expect(card.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(removeGitHubPod).not.toHaveBeenCalled();
+    expect(card.getByRole("button", { name: labels.more })).toBeEnabled();
+  });
+
+  it("removes the stored token with the last Pod that uses it, token first", async () => {
+    vi.mocked(removeGitHubPod).mockResolvedValue({ ok: true });
+    vi.mocked(removeGitHubConnection).mockResolvedValue({ ok: true });
+    const user = userEvent.setup();
+    await showPods(locale, { pods: [POD] });
+    const card = within(await choose(user, labels.more, labels.remove));
+    await user.click(card.getByRole("button", { name: labels.remove }));
+    await vi.waitFor(() => expect(removeGitHubPod).toHaveBeenCalledExactlyOnceWith(POD));
+    expect(removeGitHubConnection).toHaveBeenCalledExactlyOnceWith(CONNECTION);
+    expect(vi.mocked(removeGitHubConnection).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(removeGitHubPod).mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("keeps the token when another window added a Pod on the same connection", async () => {
+    vi.mocked(removeGitHubPod).mockResolvedValue({ ok: true });
+    const user = userEvent.setup();
+    await showPods(locale, { pods: [POD] });
+    const card = within(await choose(user, labels.more, labels.remove));
+    vi.mocked(listGitHubPods).mockResolvedValue([POD, OTHER]);
+    await user.click(card.getByRole("button", { name: labels.remove }));
+    await vi.waitFor(() => expect(removeGitHubPod).toHaveBeenCalledExactlyOnceWith(POD));
+    expect(removeGitHubConnection).not.toHaveBeenCalled();
+  });
+
+  it("tries every Pod after a token replacement and reports the one that could not follow", async () => {
+    const renewed = { ...CONNECTION, generation: 2 };
+    vi.mocked(saveGitHubConnection).mockResolvedValue({ status: "saved", connection: renewed });
+    const user = userEvent.setup();
+    await showPods(locale);
+    vi.mocked(updateGitHubPod)
+      .mockRejectedValueOnce(new Error("Synthetic rebind failure"))
+      .mockResolvedValue({ status: "saved", pod: OTHER });
+    const card = within(await choose(user, labels.more, labels.replace));
+    await user.type(card.getByLabelText(labels.newToken), "synthetic-new-token");
+    await user.click(card.getByRole("button", { name: labels.saveToken }));
+    expect(await card.findByRole("alert")).toHaveTextContent(labels.failed);
+    expect(updateGitHubPod).toHaveBeenCalledTimes(2);
+    expect(updateGitHubPod).toHaveBeenLastCalledWith(OTHER.id, expect.anything());
+  });
+
+  it("announces a failed removal accessibly and leaves the Pod available for retry", async () => {
     vi.mocked(removeGitHubPod)
       .mockRejectedValueOnce(new Error("Synthetic Pod delete failure"))
       .mockResolvedValueOnce({ ok: true });
     const user = userEvent.setup();
     const { container } = await showPods(locale);
-    await user.click(await screen.findByRole("button", { name: labels.delete }));
-    expect(screen.getByText(labels.confirm)).toBeVisible();
+    const card = within(await choose(user, labels.more, labels.remove));
+    await user.click(card.getByRole("button", { name: labels.remove }));
+    expect(await card.findByRole("alert")).toHaveTextContent(labels.failed);
     expect(await axe(container)).toHaveNoViolations();
-    await user.click(screen.getByRole("button", { name: labels.delete }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(labels.deleteFailed);
-    expect(await axe(container)).toHaveNoViolations();
-    const retry = screen.getByRole("button", { name: labels.delete });
+    const retry = card.getByRole("button", { name: labels.remove });
     expect(retry).toBeEnabled();
-    expect(removeGitHubPod).toHaveBeenCalledExactlyOnceWith(POD);
     await user.click(retry);
     expect(removeGitHubPod).toHaveBeenNthCalledWith(2, POD);
   });
 
-  it("connects the selected Pod and selected chat through the canonical Hub action", async () => {
-    const updated: Chat = {
-      ...CHAT,
-      githubPodBinding: { podId: POD.id, bindingGeneration: 1, connectedAtMs: 1 },
-    };
-    vi.mocked(updateChat).mockResolvedValue({ chat: updated });
+  it("checks the connection from the card and shows the result", async () => {
+    vi.mocked(verifyGitHubConnection).mockResolvedValue({
+      status: "saved",
+      connection: CONNECTION,
+    });
     const user = userEvent.setup();
     await showPods(locale);
-    await user.click(await screen.findByRole("button", { name: labels.connect }));
-    await user.selectOptions(screen.getByLabelText(labels.choose), CHAT.id);
-    expect(updateChat).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: labels.connect }));
-    expect(await screen.findByText(labels.connected)).toBeVisible();
-    expect(updateChat).toHaveBeenCalledExactlyOnceWith(CHAT.id, { githubPodId: POD.id });
-    expect(replaceChat).toHaveBeenCalledExactlyOnceWith(updated);
+    const card = within(await choose(user, labels.more, labels.verify));
+    expect(await card.findByText(labels.verified)).toBeVisible();
+    expect(verifyGitHubConnection).toHaveBeenCalledExactlyOnceWith(CONNECTION);
+    expect(updateGitHubPod).not.toHaveBeenCalled();
+  });
+
+  it("shows why a connection check failed", async () => {
+    vi.mocked(verifyGitHubConnection).mockResolvedValue({
+      status: "failed",
+      reason: "invalid-or-expired-token",
+    });
+    const user = userEvent.setup();
+    await showPods(locale);
+    const card = within(await choose(user, labels.more, labels.verify));
+    expect(await card.findByRole("alert")).toBeVisible();
+    expect(card.queryByText(labels.verified)).not.toBeInTheDocument();
+  });
+
+  it("replaces the token and brings every Pod of the connection onto it", async () => {
+    const renewed = { ...CONNECTION, generation: 2 };
+    vi.mocked(saveGitHubConnection).mockResolvedValue({ status: "saved", connection: renewed });
+    const user = userEvent.setup();
+    const { container } = await showPods(locale);
+    const card = within(await choose(user, labels.more, labels.replace));
+    expect(card.getByText(labels.account, { exact: false })).toBeVisible();
+    expect(await axe(container)).toHaveNoViolations();
+    const token = card.getByLabelText(labels.newToken);
+    expect(token).toHaveFocus();
+    expect(card.getByRole("button", { name: labels.saveToken })).toBeDisabled();
+    await user.type(token, "synthetic-new-token");
+    await user.click(card.getByRole("button", { name: labels.saveToken }));
+    await vi.waitFor(() => expect(updateGitHubPod).toHaveBeenCalledTimes(2));
+    expect(saveGitHubConnection).toHaveBeenCalledExactlyOnceWith(
+      "https://github.com",
+      "synthetic-new-token",
+      CONNECTION,
+    );
+    for (const pod of [POD, OTHER]) {
+      expect(updateGitHubPod).toHaveBeenCalledWith(pod.id, {
+        expectedRevision: pod.revision,
+        connection: { id: CONNECTION.id, generation: 2 },
+        ...SCOPE,
+      });
+    }
+    expect(card.queryByLabelText(labels.newToken)).not.toBeInTheDocument();
+  });
+
+  it("keeps the token form open when GitHub refuses the new token", async () => {
+    vi.mocked(saveGitHubConnection).mockResolvedValue({
+      status: "failed",
+      reason: "invalid-or-expired-token",
+    });
+    const user = userEvent.setup();
+    await showPods(locale);
+    const card = within(await choose(user, labels.more, labels.replace));
+    await user.type(card.getByLabelText(labels.newToken), "synthetic-new-token");
+    await user.click(card.getByRole("button", { name: labels.saveToken }));
+    expect(await card.findByRole("alert")).toBeVisible();
+    expect(card.getByLabelText(labels.newToken)).toHaveValue("");
+    expect(updateGitHubPod).not.toHaveBeenCalled();
+  });
+
+  it("offers one repair action for a Pod whose connection changed", async () => {
+    const renewed = { ...CONNECTION, generation: 2 };
+    const stale = { ...POD, connectionCurrent: false };
+    const user = userEvent.setup();
+    await showPods(locale, { pods: [stale], connections: [renewed] });
+    const card = within((await screen.findAllByTestId("github-pod"))[0] as HTMLElement);
+    expect(card.getByTestId("github-pod-state")).toHaveTextContent(labels.updateChip);
+    expect(card.getAllByRole("button")[1]).toBeDisabled();
+    await user.click(card.getByRole("button", { name: labels.update }));
+    expect(updateGitHubPod).toHaveBeenCalledExactlyOnceWith(POD.id, {
+      expectedRevision: POD.revision,
+      connection: { id: CONNECTION.id, generation: 2 },
+      ...SCOPE,
+    });
+  });
+
+  it("sends a Pod whose connection was removed to its editor", async () => {
+    const user = userEvent.setup();
+    await showPods(locale, { pods: [{ ...POD, connectionCurrent: false }], connections: [] });
+    const card = within((await screen.findAllByTestId("github-pod"))[0] as HTMLElement);
+    expect(await card.findByTestId("github-pod-state")).toHaveTextContent(labels.missing);
+    expect(await menuActions(user, labels.more)).toEqual([labels.remove]);
+    await user.click(card.getByRole("button", { name: labels.edit }));
+    expect(await screen.findByRole("form", { name: labels.edit })).toBeVisible();
+  });
+
+  it("asks for a new token once the stored one has expired", async () => {
+    const expired = { ...CONNECTION, expiresAt: "2000-01-01T00:00:00.000Z" };
+    const user = userEvent.setup();
+    await showPods(locale, { connections: [expired] });
+    const card = within((await screen.findAllByTestId("github-pod"))[0] as HTMLElement);
+    expect(await card.findByTestId("github-pod-state")).toHaveTextContent(labels.expired);
+    await user.click(card.getByRole("button", { name: labels.replace }));
+    expect(card.getByLabelText(labels.newToken)).toHaveFocus();
+  });
+
+  it("offers a retry when the connections could not be read", async () => {
+    vi.mocked(listGitHubPods).mockResolvedValue([POD]);
+    vi.mocked(listGitHubConnections)
+      .mockRejectedValueOnce(new Error("Synthetic listing failure"))
+      .mockResolvedValue({ connections: [CONNECTION] });
+    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+    localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <GitHubPodsPanel />
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.connectionsFailed);
+    expect(await menuActions(user, labels.more)).toEqual([labels.edit, labels.remove]);
+    await user.click(screen.getByRole("button", { name: labels.retry }));
+    await vi.waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(await menuActions(user, labels.more)).toContain(labels.verify);
   });
 });
 

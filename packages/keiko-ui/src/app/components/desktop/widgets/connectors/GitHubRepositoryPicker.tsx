@@ -10,8 +10,8 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { listGitHubRepositories } from "@/lib/github-pods-api";
 import { bffRequestErrorKind } from "@/lib/http";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
-import { NATIVE_FIELDSET_RESET_STYLE } from "../../native-element-styles";
 import { useSettingsTranslate } from "../panels/settings-i18n";
+import styles from "./connectors.module.css";
 
 interface RepositoryPage {
   readonly repositories: readonly GitHubRepositoryIdentity[];
@@ -111,16 +111,14 @@ function RepositoryList({
   const atLimit = selection.size >= MAX_GITHUB_POD_REPOSITORIES;
   const rows = new Map([...selected, ...repositories].map((repo) => [repo.id, repo]));
   return [...rows.values()].map((repo) => (
-    <label key={repo.id} className="acx-field">
-      <span>
-        <input
-          type="checkbox"
-          checked={selection.has(repo.id)}
-          disabled={disabled || (atLimit && !selection.has(repo.id))}
-          onChange={() => onToggle(repo)}
-        />{" "}
-        {repositoryLabel(repo)}
-      </span>
+    <label key={repo.id} className={styles.cmpRepositoryRow}>
+      <input
+        type="checkbox"
+        checked={selection.has(repo.id)}
+        disabled={disabled || (atLimit && !selection.has(repo.id))}
+        onChange={() => onToggle(repo)}
+      />
+      <span>{repositoryLabel(repo)}</span>
     </label>
   ));
 }
@@ -153,8 +151,10 @@ export function GitHubRepositoryPicker({
   const t = useOptionalWidgetTranslate();
   const catalog = useRepositoryCatalog(connection);
   return (
-    <fieldset style={NATIVE_FIELDSET_RESET_STYLE} aria-busy={catalog.loading}>
-      <legend className="acx-label">{t("githubPods.repositories")}</legend>
+    <fieldset className={styles.cmpRepositoryPicker} aria-busy={catalog.loading}>
+      <legend className={`acx-label ${styles.cmpRepositoryLegend}`}>
+        {t("githubPods.repositories")}
+      </legend>
       <GitHubRepositoryFailure problem={catalog.error} />
       {catalog.loading ? <output>{t("githubPods.loading")}</output> : null}
       <EmptyRepositories catalog={catalog} selectedCount={selected.length} />
@@ -163,12 +163,14 @@ export function GitHubRepositoryPicker({
           {t("githubPods.repositoryLimit", { limit: MAX_GITHUB_POD_REPOSITORIES })}
         </output>
       ) : null}
-      <RepositoryList
-        repositories={catalog.page.repositories}
-        selected={selected}
-        onToggle={onToggle}
-        disabled={disabled}
-      />
+      <div className={styles.cmpRepositoryRows}>
+        <RepositoryList
+          repositories={catalog.page.repositories}
+          selected={selected}
+          onToggle={onToggle}
+          disabled={disabled}
+        />
+      </div>
       {catalog.error !== undefined || catalog.page.nextPage !== undefined ? (
         <button
           type="button"

@@ -78,46 +78,49 @@ export async function startProduct(directory, port, secret) {
   };
 }
 
-export async function openSettings(page) {
-  const settings = page.getByRole("region", { name: /^(?:Settings|Einstellungen)/u });
-  if (!(await settings.isVisible())) {
-    await page.getByRole("button", { name: /^(?:Settings|Einstellungen)$/u }).click();
-  }
-  await settings.getByRole("button", { name: /^(?:Connections|Verbindungen)$/u }).click();
-  const github = settings.getByRole("region", { name: "GitHub", exact: true });
-  await github.waitFor();
-  return github;
+export async function openPodHub(page) {
+  const panel = page.getByRole("region", { name: "GitHub Pods", exact: true });
+  // The rail button toggles the window, and a restored layout may already show it.
+  if (!(await panel.isVisible()))
+    await page.getByRole("button", { name: "Local Knowledge", exact: true }).click();
+  await panel.waitFor();
+  return panel;
 }
 
-export async function saveFromSettings(page, github, token) {
-  const password = github.getByLabel(/^(?:API token|API-Token)$/u);
-  const url = github.getByLabel(/^(?:Base URL|Basis-URL)$/u);
-  const save = github.getByRole("button", { name: /^(?:Verify and save|Prüfen und speichern)$/u });
+/** The Pod form is the one place a GitHub connection is created, as for a Jira Pod. */
+export async function openPodForm(page) {
+  const panel = await openPodHub(page);
+  await panel.getByRole("button", { name: "Create GitHub Pod", exact: true }).click();
+  const form = panel.getByRole("form", { name: "Create GitHub Pod", exact: true });
+  await form.waitFor();
+  return form;
+}
+
+export async function connectInPodForm(page, form, token) {
+  const password = form.getByLabel("API token", { exact: true });
   const [response] = await Promise.all([
     page.waitForResponse(
       (response) =>
         response.request().method() === "POST" && new URL(response.url()).pathname === LIST,
     ),
     (async () => {
-      await url.fill(PUBLIC_GITHUB_WEB);
+      await form.getByLabel("Base URL", { exact: true }).fill(PUBLIC_GITHUB_WEB);
       await password.fill(token);
-      await save.click();
+      await form.getByRole("button", { name: "Verify connection", exact: true }).click();
     })(),
   ]);
   const result = await response.json();
   check(response.status() !== 403, "settings-authority-refused");
   check(response.status() === 200 && result.status === "saved", "verify-and-save-failed");
   check(!JSON.stringify(result).includes(token), "response-retained-token");
-  await github
-    .getByRole("status")
-    .filter({ hasText: /verified|bestätigt/iu })
-    .waitFor();
-  check((await password.inputValue()) === "", "password-still-populated");
+  const picker = form.getByRole("group", { name: "Repositories" });
+  await picker.and(page.locator('[aria-busy="false"]')).waitFor();
+  check((await password.count()) === 0, "password-still-populated");
   return result.connection.id;
 }
 
-async function checkRestoredConnection(page, github, identity, token) {
-  await github.getByRole("heading", { level: 3 }).waitFor();
+// The connection is read back from the product, not from the open form, which predates the restart.
+async function checkRestoredConnection(page, identity, token) {
   const response = await page.request.get(LIST);
   const body = await response.text();
   check(response.ok(), "restart-list-refused");
@@ -167,12 +170,12 @@ async function main([statePath, tokenPath]) {
   const { browser, page } = await openBrowser(undefined, origin);
   try {
     await redeemWorkflowBrowserSession(page, { origin, secret });
-    const connection = await saveFromSettings(page, await openSettings(page), token);
+    const connection = await connectInPodForm(page, await openPodForm(page), token);
     await stop();
     stop = undefined;
     stop = await startProduct(directory, port, secret);
     await redeemWorkflowBrowserSession(page, { origin, secret });
-    await checkRestoredConnection(page, await openSettings(page), connection, token);
+    await checkRestoredConnection(page, connection, token);
     await stop();
     stop = undefined;
     checkPrivateState(directory, token);

@@ -140,13 +140,19 @@ connector execution imports no model-provider SDK.
 ### D2 — Credential custody: a dedicated secret vault, opaque `authRef`, write-only surface
 
 **GitHub connection custody (#4603).** GitHub uses the same connector custody transaction,
-lease and current-generation primitives as Jira. Its Settings route accepts a fine-grained or
+lease and current-generation primitives as Jira. Its connection route accepts a fine-grained or
 classic personal access token, stored in the dedicated `github-connector-credentials.vault`
 domain. A connection ID and a generation identify the public metadata. The token can only be
 resolved by the server-owned transport for the matching generation. Rotation advances the
 generation and unstored or retired credentials cannot authorize a request. Cleanup faults are
 classified in the Activity Log and reclaimed on a later authorized vault open. Existing Jira
 metadata, vault paths, authentication schemes and live-Pod intents keep their existing formats.
+
+A GitHub connection has no page of its own (owner decision 2026-12-03). The GitHub Pod form in the
+Knowledge Pods hub creates it, and the Pod's card checks it, replaces its token and removes it:
+the last Pod of a connection takes the stored token with it, token first. A connection the form
+saved and then left without a Pod is removed when the form closes, and the form offers to remove
+one that no Pod uses. Central Settings keeps MCP servers only; it has no connections tab.
 
 **Auth scheme is a closed enum, not a fork:** `AtlassianConnectorAuthScheme = "basic-api-token" |
 "bearer-pat"`. Cloud connectors use `basic-api-token`
@@ -2771,7 +2777,7 @@ The following capabilities remain deferred:
 
 ### D8 — Honest permissions posture
 
-GitHub Settings reports only the classic scopes present in GitHub's authentication response.
+The GitHub Pod card reports only the classic scopes present in GitHub's authentication response.
 An absent fine-grained permissions declaration remains **not yet verified**. The GitHub Pod's
 repository selection proves bounded metadata and pull-request read access. Other observations
 remain unproven until an operation can verify them. Keiko never turns incomplete observations

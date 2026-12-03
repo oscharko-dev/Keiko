@@ -35,8 +35,8 @@ import {
   readLabJson,
   requireLab,
 } from "./lab-session.mjs";
-import { createPod, openPodHub } from "./pods-browser.mjs";
-import { openSettings, saveFromSettings, selectPort, startProduct } from "./settings-browser.mjs";
+import { createPod } from "./pods-browser.mjs";
+import { selectPort, startProduct } from "./settings-browser.mjs";
 
 const CSRF = { "X-Keiko-CSRF": "1" };
 const POD_LABEL = "Browser GitHub";
@@ -181,7 +181,6 @@ async function setupChat(page, context, token, repository) {
     data: { modelId: BROWSER_MODEL_ID },
   });
   requireLab(ready.ok(), "browser-fixture-readiness-refused");
-  const connectionId = await saveFromSettings(page, await openSettings(page), token);
   const creation = await page.request.post("/api/chats", {
     headers: CSRF,
     data: {
@@ -193,8 +192,7 @@ async function setupChat(page, context, token, repository) {
   requireLab(creation.status() === 201, "read-chat-setup-refused");
   const { chat } = await creation.json();
   await page.reload();
-  const panel = await openPodHub(page);
-  const { podId } = await createPod(page, panel, connectionId, repository);
+  const { podId } = await createPod(page, token, repository);
   await page
     .getByRole("region", { name: /^Local Knowledge(?: —.*)?$/u })
     .getByRole("button", { name: "Minimize Local Knowledge window", exact: true })

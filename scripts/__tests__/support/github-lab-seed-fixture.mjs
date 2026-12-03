@@ -119,7 +119,13 @@ function moveHead(data, path, body) {
   if (!path.startsWith("refs/heads/") || body.force !== false)
     throw new Error("Unscripted git write");
   data.refs.set(branch, body.sha);
-  for (const pull of data.pulls.values()) if (pull.head.ref === branch) pull.head.sha = body.sha;
+  // GitHub may still report the previous head right after it accepted the ref update.
+  const lagging = interrupted(data, "head-lag");
+  for (const pull of data.pulls.values()) {
+    if (pull.head.ref !== branch) continue;
+    if (lagging) data.laggingHead = { number: pull.number, sha: pull.head.sha };
+    pull.head.sha = body.sha;
+  }
   return ok({});
 }
 
@@ -188,7 +194,14 @@ function pullActions(data, pull, path, request) {
   if (path !== undefined) throw new Error("Unscripted pull subroute");
   if (request.accept === "application/vnd.github.diff") return ok({}, 406);
   if (request.method === "PATCH") pull.state = request.body.state;
-  return ok(pull);
+  return request.method === "GET" ? readPull(data, pull) : ok(pull);
+}
+
+function readPull(data, pull) {
+  if (data.laggingHead?.number !== pull.number) return ok(pull);
+  const { sha } = data.laggingHead;
+  data.laggingHead = undefined;
+  return ok({ ...pull, head: { ...pull.head, sha } });
 }
 
 function mergePull(data, pull, body) {

@@ -19,12 +19,26 @@ import { browserFailure, runLabCommand } from "./lab-cli.mjs";
 import { checkedLabEvidence } from "./lab-evidence.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { labRepositoryName, privateLabRoot, readLabJson } from "./lab-session.mjs";
-import { openSettings, saveFromSettings, selectPort, startProduct } from "./settings-browser.mjs";
+import {
+  connectInPodForm,
+  openPodForm,
+  openPodHub,
+  selectPort,
+  startProduct,
+} from "./settings-browser.mjs";
 
 const POD_LABEL = "Browser GitHub";
 const OPERATION = "github-pod-browser";
 const SCOPES_ENDPOINT = "/api/github-connectors/pods";
-const CASES = ["Hub", "Context management", "Lasso"];
+const CASES = ["Context management", "Lasso"];
+
+const PROOF = {
+  operation: OPERATION,
+  bindings: CASES.length,
+  persisted: true,
+  modelNotice: true,
+  passed: true,
+};
 
 class PodProofError extends Error {}
 
@@ -59,17 +73,6 @@ async function setupChats(page, projectPath) {
   return chats;
 }
 
-function hubRail(page) {
-  return page.getByRole("button", { name: "Local Knowledge", exact: true });
-}
-
-export async function openPodHub(page) {
-  await hubRail(page).click();
-  const panel = page.getByRole("region", { name: "GitHub Pods", exact: true });
-  await panel.waitFor();
-  return panel;
-}
-
 async function selectRepository(form, repository) {
   const option = form.getByRole("checkbox", { name: repository, exact: true });
   const next = form.getByRole("button", { name: "Load more repositories" });
@@ -84,11 +87,11 @@ async function selectRepository(form, repository) {
   await option.check();
 }
 
-export async function createPod(page, panel, connectionId, repository) {
-  await panel.getByRole("button", { name: "Create GitHub Pod", exact: true }).click();
-  const form = panel.getByRole("form", { name: "Create GitHub Pod", exact: true });
-  await form.getByLabel("Name", { exact: true }).fill(POD_LABEL);
-  await form.getByLabel("GitHub connection", { exact: true }).selectOption(connectionId);
+/** Creates the connection and the Pod in the one Pod form, as a person does. */
+export async function createPod(page, token, repository) {
+  const form = await openPodForm(page);
+  await form.getByLabel("Label", { exact: true }).fill(POD_LABEL);
+  await connectInPodForm(page, form, token);
   await selectRepository(form, repository);
   const [response] = await Promise.all([
     page.waitForResponse(
@@ -96,7 +99,7 @@ export async function createPod(page, panel, connectionId, repository) {
         response.request().method() === "POST" &&
         new URL(response.url()).pathname === SCOPES_ENDPOINT,
     ),
-    form.getByRole("button", { name: "Save GitHub Pod", exact: true }).click(),
+    form.getByRole("button", { name: "Create GitHub Pod", exact: true }).click(),
   ]);
   const result = await response.json();
   requireProof(response.ok() && result.status === "saved", "pod-create-failed");
@@ -108,17 +111,12 @@ export async function createPod(page, panel, connectionId, repository) {
       pod.repositories[0].permissions.pullRequestWrite === "not-yet-verified",
     "pod-repository-read-proof-missing",
   );
-  const card = panel.getByTestId("github-pod").filter({ hasText: POD_LABEL });
+  const card = page
+    .getByRole("region", { name: "GitHub Pods", exact: true })
+    .getByTestId("github-pod")
+    .filter({ hasText: POD_LABEL });
   await card.waitFor();
   return { podId: pod.id, card };
-}
-
-async function bindFromHub(card, chat) {
-  const connect = card.getByRole("button", { name: `Connect ${POD_LABEL} to Chat`, exact: true });
-  await connect.click();
-  await card.getByLabel("Choose an open Chat", { exact: true }).selectOption(chat.id);
-  await connect.click();
-  await card.getByText("GitHub Pod connected to Chat.", { exact: true }).waitFor();
 }
 
 async function bindByLasso(page, card, chat, context) {
@@ -197,13 +195,9 @@ async function activateUnverifiedModel(page) {
 async function runBrowserWalk(page, context, token, repository) {
   await redeemWorkflowBrowserSession(page, context);
   await activateUnverifiedModel(page);
-  const connectionId = await saveFromSettings(page, await openSettings(page), token);
-  const [fromHub, fromContext, fromLasso] = await setupChats(page, context.projectPath);
-  const panel = await openPodHub(page);
-  const { podId, card } = await createPod(page, panel, connectionId, repository);
-  await bindFromHub(card, fromHub);
-  await currentBindings(page, context, [fromHub], podId);
-  await hubRail(page).click();
+  const [fromContext, fromLasso] = await setupChats(page, context.projectPath);
+  const { podId } = await createPod(page, token, repository);
+  await page.getByRole("button", { name: "Local Knowledge", exact: true }).click();
 
   const { region } = await focusWorkflowChat(page, context, fromContext.id);
   await connectPodFromPanel(page, region, POD_LABEL);
@@ -217,7 +211,7 @@ async function runBrowserWalk(page, context, token, repository) {
     context,
   );
   await page.reload();
-  await currentBindings(page, context, [fromHub, fromContext, fromLasso], podId);
+  await currentBindings(page, context, [fromContext, fromLasso], podId);
   await verifyContextAfterReload(page, context, fromLasso, podId);
   await page.locator(".conn-path:not(.conn-temp)").waitFor({ state: "attached" });
 }
@@ -262,10 +256,7 @@ async function main([statePath, tokenPath, sessionPath]) {
         await stop();
       }
       requireProof(observations.failures === 0, "unverified-model-transport-failed");
-      return checkedLabEvidence(
-        { operation: OPERATION, bindings: 3, persisted: true, modelNotice: true, passed: true },
-        [directory, token, origin, secret, repository],
-      );
+      return checkedLabEvidence(PROOF, [directory, token, origin, secret, repository]);
     },
     { verifyToolCalling: false },
   );
