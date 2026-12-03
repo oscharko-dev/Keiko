@@ -178,3 +178,20 @@ Existing linked decisions and executable gates remain the source to check before
     aborted after 349 s); `opencodeRuntimeAdapter.idleTimeout.test.ts` pins `timeout: false` on every
     generated facade call and fails on the earlier sources.
   - Retirement trigger: revisit when the sidecar no longer runs on Bun or Bun drops the idle default.
+
+- **A module-level value read across an import cycle crashes the UI bundle, not the tests.**
+  - Scope and symptom: two `keiko-ui` modules that import each other, where one reads the other's
+    export while it is evaluated (a top-level constant built from it). The Next.js bundle evaluates
+    the cycle in import order and throws "Cannot access … before initialization"; every window that
+    imports the module shows "This window hit an error". Vitest evaluates modules differently and
+    stays green, so only a built UI (the macOS customer-shape qualification) showed it.
+  - Cause and correction: keep shared constants and helpers in a leaf module that imports neither
+    side, and keep value imports between siblings acyclic. Reading the value inside a function at
+    render time would hide the crash, not remove the cycle.
+  - Evidence and validation: #4622, 2026-12-03 — the side-by-side diff view read `CHROME_CLASS`
+    from `diffView`, which imports it; the Coding Workbench failed to open in the built UI.
+    `diffModules.test.ts` in `widgets/cards/shared` pins that folder's value-import graph free of
+    cycles and fails on the earlier layout; `npm run qualify:coding-workbench:customer-shape`
+    passed locally on the repaired tree.
+  - Retirement trigger: revisit when a repository-wide cycle gate covers `keiko-ui`, or the bundler
+    stops evaluating modules eagerly in import order.
