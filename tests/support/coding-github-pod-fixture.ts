@@ -46,7 +46,8 @@ function responseFor(input: Parameters<typeof fetch>[0]): Response {
     case "/repos/workbench-fixture/outside/pulls":
     case "/repos/workbench-fixture/source/pulls":
       return Response.json([]);
-    case "/repos/workbench-fixture/source/pulls/7":
+    // Admission above names a repository by slug; a bound read addresses it by its immutable ID.
+    case `/repositories/${String(SOURCE.id)}/pulls/7`:
       return Response.json({
         number: 7,
         title: "Native relay fixture",

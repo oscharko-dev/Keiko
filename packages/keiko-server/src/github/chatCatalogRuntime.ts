@@ -44,9 +44,10 @@ export interface GitHubCatalogContext extends ToolConsumerContext {
   readonly current: () => boolean;
   readonly maxTextBytes: number;
   /**
-   * The pull request the person linked. `exclusive` is set when the message names that number
-   * nowhere outside the link, so a read of that number is about the linked repository whatever
-   * repository the model supplies. A number the message also names on its own stays the model's.
+   * The pull request the person linked. `exclusive` is set unless the message itself names a
+   * second target with that number: the number on its own together with another repository. A
+   * read of that number is then about the linked repository whatever repository the model
+   * supplies; a link label or a caption repeating the number is the same reference.
    */
   readonly explicitPull?:
     | { readonly repository: string; readonly number: number; readonly exclusive?: boolean }

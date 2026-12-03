@@ -20,7 +20,7 @@ interface ProjectionBudget {
 }
 
 /** A closed reason a successful read is nevertheless not the complete answer. */
-export type GitHubIncompleteReason = "compare-file-cap" | "search-incomplete";
+type GitHubIncompleteReason = "compare-file-cap" | "search-incomplete";
 
 /** GitHub lists at most this many changed files on the first page of a comparison. */
 const COMPARE_FILE_CAP = 300;

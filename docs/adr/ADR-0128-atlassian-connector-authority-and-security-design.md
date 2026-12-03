@@ -149,10 +149,16 @@ classified in the Activity Log and reclaimed on a later authorized vault open. E
 metadata, vault paths, authentication schemes and live-Pod intents keep their existing formats.
 
 A GitHub connection has no page of its own (owner decision 2026-12-03). The GitHub Pod form in the
-Knowledge Pods hub creates it, and the Pod's card checks it, replaces its token and removes it:
-the last Pod of a connection takes the stored token with it, token first. A connection the form
-saved and then left without a Pod is removed when the form closes, and the form offers to remove
-one that no Pod uses. Central Settings keeps MCP servers only; it has no connections tab.
+Knowledge Pods hub creates it, and the Pod's card checks it and replaces its token. Whether a
+connection is still in use is decided by the server alone, under the lease that serializes every
+Pod write: removing a Pod retires the stored token when no other Pod names the connection, and a
+request to remove a connection that a Pod names is refused as `connection-in-use`, whoever asks.
+A form that saved a connection and closed without a Pod asks for its removal, which therefore
+cannot delete a token a saved Pod uses. A token is replaced without overwriting the working one:
+the new token becomes a connection of its own, each Pod moves onto it only after its repositories
+were proven with it, and the previous connection goes once no Pod is left on it. A Pod removal
+is durable before its Chats are detached and is finished by a retry or the next listing. Central
+Settings keeps MCP servers only; it has no connections tab.
 
 **Auth scheme is a closed enum, not a fork:** `AtlassianConnectorAuthScheme = "basic-api-token" |
 "bearer-pat"`. Cloud connectors use `basic-api-token`

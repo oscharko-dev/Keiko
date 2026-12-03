@@ -84,16 +84,7 @@ function restPath(
     basehead: base === undefined || head === undefined ? undefined : `${base}...${head}`,
     path: file,
   };
-  return substituteRoute(idAddressed(template), segments);
-}
-
-const SLUG_ROUTE_PREFIX = "/repos/{owner}/{repo}";
-
-/** The repository ID survives a rename or transfer; a slug can later name another repository. */
-function idAddressed(template: string): string {
-  return template.startsWith(SLUG_ROUTE_PREFIX)
-    ? `/repositories/{repository_id}${template.slice(SLUG_ROUTE_PREFIX.length)}`
-    : template;
+  return substituteRoute(template, segments);
 }
 
 function substituteRoute(
@@ -183,7 +174,7 @@ export function githubOperationRequest(
       },
     };
   }
-  const path = restPath(operation.nativePath, repository, args);
+  const path = restPath(operation.wirePath, repository, args);
   if (path === undefined) return undefined;
   return {
     kind: "rest",

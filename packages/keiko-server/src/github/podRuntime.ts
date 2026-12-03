@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
+import {
+  GitHubConnectionCustodyError,
+  githubConnectionEndpoints,
+} from "@oscharko-dev/keiko-connectors";
 import {
   createGitHubRepositoryScope,
   githubRepositorySlug,
@@ -78,8 +81,24 @@ export interface GitHubPodRuntime {
     context: OperationContext,
     detach: () => void,
   ) => void;
-  /** Finishes removals an earlier request started; returns how many it completed. */
-  readonly finishRemovals: (ownerDigest: string, detach: (podId: string) => void) => number;
+  /**
+   * Finishes removals an earlier request started. `finished` is called after each one committed,
+   * so a refusal on a later one cannot hide an earlier completion.
+   */
+  readonly finishRemovals: (
+    ownerDigest: string,
+    correlationId: string,
+    detach: (podId: string) => void,
+    finished: (podId: string) => void,
+  ) => void;
+  /**
+   * Removes a connection only while no Pod names it, decided under the same lease as every Pod
+   * write. A connection in use is kept, whoever asks.
+   */
+  readonly removeUnusedConnection: (
+    identity: GitHubConnectionIdentity,
+    context: Pick<OperationContext, "correlationId" | "current">,
+  ) => "removed" | "in-use";
   readonly activityLog: GitHubConnectionRuntime["activityLog"];
 }
 
@@ -222,13 +241,15 @@ class PodRuntime implements GitHubPodRuntime {
     return this.#options.connections.withPodWriteLease(() => {
       assertCurrent(context);
       if (original !== undefined) this.#original(original.id, original.revision, context);
-      const pods = this.#store.read();
+      // The active rows and the started removals come from one validated snapshot; an unreadable
+      // file refuses the write instead of replacing it without its removal intents.
+      const { active: pods, removals } = this.#store.snapshot();
       if (original === undefined && pods.length >= MAX_GITHUB_PODS)
         throw new GitHubPodError("limit");
       const changesBinding = original?.generation !== record.generation;
       if (changesBinding && this.#connection(record.connection) === undefined)
         return { status: "failed", reason: "target-refused" };
-      this.#store.write([...pods.filter(({ id }) => id !== record.id), record]);
+      this.#store.write([...pods.filter(({ id }) => id !== record.id), record], removals);
       return { status: "saved", pod: this.#view(record) };
     });
   }
@@ -338,33 +359,74 @@ class PodRuntime implements GitHubPodRuntime {
     );
   }
 
+  // Under the write lease: a connection has no page of its own, so the last Pod that used it takes
+  // its stored token along. Another Pod on the same connection, also one whose own removal is
+  // still pending, keeps it.
+  #retireIfUnused(removed: GitHubStoredPod, correlationId: string): void {
+    const { active, removals } = this.#store.snapshot();
+    const shared = [...active, ...removals].some(
+      (pod) => pod.id !== removed.id && pod.connection.id === removed.connection.id,
+    );
+    if (!shared)
+      this.#options.connections.retireWithinPodWriteLease(removed.connection.id, correlationId);
+  }
+
   // The intent to remove is durable before the Chats are detached. A Pod whose removal was started
   // is no longer offered or resolved, and a removal that stopped half-way is finished by a retry
   // with the same revision or by `finishRemovals`, so a Pod never survives without its bindings.
   remove(podId: string, revision: number, context: OperationContext, detach: () => void): void {
     this.#options.connections.withPodWriteLease(() => {
       assertCurrent(context);
-      const started = this.#store
-        .removals()
-        .find((pod) => pod.id === podId && pod.ownerDigest === context.ownerDigest);
+      const pending = (): GitHubStoredPod | undefined =>
+        this.#store
+          .removals()
+          .find((pod) => pod.id === podId && pod.ownerDigest === context.ownerDigest);
+      const started = pending();
       if (started === undefined) {
         this.#original(podId, revision, context);
         this.#store.startRemoval(podId);
       } else if (started.revision !== revision) throw new GitHubPodError("changed");
+      const removed = started ?? pending();
       detach();
+      if (removed !== undefined) this.#retireIfUnused(removed, context.correlationId);
       this.#store.finishRemoval(podId);
     });
   }
 
-  finishRemovals(ownerDigest: string, detach: (podId: string) => void): number {
-    if (!isGitHubPodOwner(ownerDigest)) return 0;
-    return this.#options.connections.withPodWriteLease(() => {
-      const started = this.#store.removals().filter((pod) => pod.ownerDigest === ownerDigest);
-      for (const { id } of started) {
-        detach(id);
-        this.#store.finishRemoval(id);
+  finishRemovals(
+    ownerDigest: string,
+    correlationId: string,
+    detach: (podId: string) => void,
+    finished: (podId: string) => void,
+  ): void {
+    if (!isGitHubPodOwner(ownerDigest)) return;
+    const started = (): readonly GitHubStoredPod[] =>
+      this.#store.removals().filter((pod) => pod.ownerDigest === ownerDigest);
+    // Nothing to finish is the ordinary case and needs no write lease.
+    if (started().length === 0) return;
+    this.#options.connections.withPodWriteLease(() => {
+      for (const pod of started()) {
+        detach(pod.id);
+        this.#retireIfUnused(pod, correlationId);
+        this.#store.finishRemoval(pod.id);
+        finished(pod.id);
       }
-      return started.length;
+    });
+  }
+
+  removeUnusedConnection(
+    identity: GitHubConnectionIdentity,
+    context: Pick<OperationContext, "correlationId" | "current">,
+  ): "removed" | "in-use" {
+    return this.#options.connections.withPodWriteLease(() => {
+      if (!context.current()) throw new GitHubConnectionCustodyError("authorization-changed");
+      const { active, removals } = this.#store.snapshot();
+      if ([...active, ...removals].some((pod) => pod.connection.id === identity.id))
+        return "in-use";
+      if (this.#options.connections.read(identity) === undefined)
+        throw new GitHubConnectionCustodyError("changed");
+      this.#options.connections.retireWithinPodWriteLease(identity.id, context.correlationId);
+      return "removed";
     });
   }
 }

@@ -444,15 +444,17 @@ function PodEditorActions({
 
 function ConnectionChoice({
   props,
+  pods,
   busy,
   onRemoved,
 }: {
   readonly props: EditorProps;
+  readonly pods: readonly GitHubPodView[];
   readonly busy: boolean;
   readonly onRemoved: (connectionId: string) => void;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
-  const { connections, connection, pods } = props;
+  const { connections, connection } = props;
   const unused =
     connection !== undefined && !pods.some((pod) => pod.connection.id === connection.id);
   return (
@@ -507,7 +509,7 @@ function usePodForm(props: EditorProps): {
 }
 
 function PodEditorForm(props: EditorProps): ReactNode {
-  const { pod, onClose, connection, connections } = props;
+  const { pod, pods, onClose, connection, connections } = props;
   const t = useOptionalWidgetTranslate();
   const id = useId();
   const { cleanup, editor, account } = usePodForm(props);
@@ -536,6 +538,7 @@ function PodEditorForm(props: EditorProps): ReactNode {
       />
       <ConnectionChoice
         props={props}
+        pods={pods}
         busy={editor.busy || account.busy}
         onRemoved={(removed) => {
           cleanup.forget(removed);

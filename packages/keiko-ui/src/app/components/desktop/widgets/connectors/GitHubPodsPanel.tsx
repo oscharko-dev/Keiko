@@ -68,7 +68,6 @@ function GitHubPodList({
         <GitHubPodCard
           key={pod.id}
           pod={pod}
-          pods={catalog.pods}
           connection={connections.entries.find(({ id }) => id === pod.connection.id)}
           connectionsKnown={!connections.loading && !connections.failed}
           onEdit={() => onEdit(pod)}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { proveGitHubRepositories } from "./podRepositories.js";
+import { gitHubPodVerificationBudgetMs, proveGitHubRepositories } from "./podRepositories.js";
 
 type Body = Record<string, unknown> | unknown[];
 type ProbeResult =
@@ -189,6 +189,73 @@ describe("proveGitHubRepositories", () => {
     await drain(harness, () => done);
     expect(await outcome).toEqual({ status: "failed", reason: "repository-unavailable" });
     expect(harness.started.length).toBeLessThan(MAX_REPOSITORIES * 2);
+  });
+
+  it("lets a healthy maximum-size Pod finish when every request takes half its own timeout", async () => {
+    vi.useFakeTimers();
+    const slow = (path: string): Promise<ProbeResult> =>
+      new Promise((resolve) => {
+        setTimeout(() => {
+          resolve(read(path.endsWith("/pulls") ? [] : repositoryBody(path)));
+        }, 15_000);
+      });
+    const outcome = proveGitHubRepositories(slow, repositories(MAX_REPOSITORIES));
+    await vi.advanceTimersByTimeAsync(gitHubPodVerificationBudgetMs(MAX_REPOSITORIES, 4));
+    const result = await outcome;
+    expect("status" in result ? result : result.map(({ id }) => id)).toEqual(
+      repositories(MAX_REPOSITORIES).map(({ id }) => id),
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("derives the budget from the requests a verification of that size can make", () => {
+    // 50 repositories, four at a time: 13 rounds of two requests, each within its 30 s timeout.
+    expect(gitHubPodVerificationBudgetMs(MAX_REPOSITORIES, 4)).toBeGreaterThanOrEqual(
+      13 * 2 * 30_000,
+    );
+    expect(gitHubPodVerificationBudgetMs(1, 4)).toBeLessThan(
+      gitHubPodVerificationBudgetMs(MAX_REPOSITORIES, 4),
+    );
+  });
+
+  it("ends a verification whose request outlives every transport timeout", async () => {
+    vi.useFakeTimers();
+    const stalled = (): Promise<ProbeResult> => new Promise<ProbeResult>(() => undefined);
+    const hung = (
+      _path: string,
+      _params?: Record<string, string>,
+      signal?: AbortSignal,
+    ): Promise<ProbeResult> =>
+      Promise.race([
+        stalled(),
+        new Promise<ProbeResult>((resolve) => {
+          signal?.addEventListener("abort", () => {
+            resolve({ status: "failed", reason: "unreachable" });
+          });
+        }),
+      ]);
+    const outcome = proveGitHubRepositories(hung, repositories(4));
+    await vi.advanceTimersByTimeAsync(gitHubPodVerificationBudgetMs(4, 4));
+    expect(await outcome).toEqual({ status: "failed", reason: "unreachable" });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("starts no further provider request once one repository has refused the save", async () => {
+    const refused = `/repos/${OWNER}/repo-1`;
+    const harness = gatedProbe((path) =>
+      path === refused ? { status: "failed", reason: "repository-unavailable" } : undefined,
+    );
+    const outcome = proveGitHubRepositories(harness.probe, repositories(4));
+    // The refusal settles first; the three metadata reads of the siblings are still open.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect([...harness.pending()].sort((left, right) => left.localeCompare(right))).toEqual(
+      [2, 3, 4].map((id) => `/repos/${OWNER}/repo-${String(id)}`),
+    );
+    harness.releaseAll();
+    expect(await outcome).toEqual({ status: "failed", reason: "repository-unavailable" });
+    expect(harness.started.filter((path) => path.endsWith("/pulls"))).toEqual([]);
+    expect(harness.started).toHaveLength(4);
   });
 
   it("rejects an unusable repository identity with the closed reason", async () => {

@@ -205,6 +205,28 @@ function combinedApproval<Primary extends CatalogConsumer>(
   };
 }
 
+/**
+ * For a turn without an active GitHub scope. Earlier GitHub content can still be before the model,
+ * through the stored history, after the Pod was unbound or became unavailable. The primary
+ * authority then offers and admits no write either.
+ */
+export function withoutWritesAfterGitHub<Primary extends CatalogConsumer>(
+  primary: CatalogToolBinderInput<Primary>,
+  retained: () => boolean,
+): CatalogToolBinderInput<Primary> {
+  const { authorityPort } = primary;
+  const withheld = (action: ToolConsumerActionIdentity): boolean => mayWrite(action) && retained();
+  return {
+    ...primary,
+    authorityPort: {
+      preview: (capability, action) =>
+        withheld(action) ? INVALID : authorityPort.preview(capability, action),
+      admit: (capability, action) =>
+        withheld(action) ? INVALID : authorityPort.admit(capability, action),
+    },
+  };
+}
+
 /** One production binder shares the primary scope and its budget across both providers. */
 export function bindWithGitHub<Primary extends CatalogConsumer>(
   initial: RoundCatalog,
@@ -217,7 +239,10 @@ export function bindWithGitHub<Primary extends CatalogConsumer>(
   const combined = withGitHubProjection(initial, github);
   if (active === undefined) {
     return createCatalogToolBinder(
-      { ...primary, projection: combined.projection },
+      {
+        ...withoutWritesAfterGitHub(primary, github.retainsObservations),
+        projection: combined.projection,
+      },
       { ...options, catalog: combined.catalog },
     );
   }

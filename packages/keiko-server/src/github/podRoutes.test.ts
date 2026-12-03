@@ -27,6 +27,7 @@ import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import * as privateJson from "../private-json.js";
 import type { RouteContext, RouteResult } from "../routes.js";
 import { createInMemoryUiStore, type UiStore } from "../store/index.js";
+import { githubConnectionRoutes } from "./connectionRoutes.js";
 import { githubPodRoutes } from "./podRoutes.js";
 import { createGitHubPodRuntime, type GitHubPodRuntime } from "./podRuntime.js";
 import { createGitHubConnectionRuntime, type GitHubConnectionRuntime } from "./wiring.js";
@@ -392,6 +393,13 @@ describe("GitHub Pod human routes", () => {
     return { f, pod, chatId: chat.id, deletion };
   }
 
+  /** How many started removals a further pass would still finish. */
+  function pendingRemovals(f: Fixture, pods: GitHubPodRuntime): number {
+    const finished = vi.fn();
+    pods.finishRemovals(f.ownerDigest, CORRELATION, () => undefined, finished);
+    return finished.mock.calls.length;
+  }
+
   function removalActivities(f: Fixture): readonly Record<string, unknown>[] {
     f.sink.flush?.();
     return persistedActivityLogLines(readPersistedActivityLog(f.stateDir), "github.pod.activity")
@@ -408,7 +416,7 @@ describe("GitHub Pod human routes", () => {
     expect(f.restart().list(f.ownerDigest)).toEqual([]);
 
     expect((await invoke(f, deletion)).status).toBe(200);
-    expect(f.pods.finishRemovals(f.ownerDigest, () => undefined)).toBe(0);
+    expect(pendingRemovals(f, f.pods)).toBe(0);
     expect(removalActivities(f)).toEqual([
       expect.objectContaining({ action: "unbind", outcome: "completed" }),
       expect.objectContaining({
@@ -425,7 +433,7 @@ describe("GitHub Pod human routes", () => {
     const restarted = { ...f, pods: f.restart() };
     const listed = await invoke(restarted, { method: "GET", suffix: "/pods" });
     expect(listed).toMatchObject({ status: 200, body: { pods: [] } });
-    expect(restarted.pods.finishRemovals(f.ownerDigest, () => undefined)).toBe(0);
+    expect(pendingRemovals(f, restarted.pods)).toBe(0);
     expect(f.store.findChatById(chatId)?.githubPodBinding).toBeUndefined();
     expect(restarted.pods.get(f.ownerDigest, pod.id)).toBeUndefined();
     expect(removalActivities(f).at(-1)).toMatchObject({ action: "delete", outcome: "completed" });
@@ -452,6 +460,144 @@ describe("GitHub Pod human routes", () => {
       JSON.stringify({ ...stored, removing: ["ce709380-30d3-4f4a-9c44-507157a34269"] }),
     );
     expect((await invoke(f, { method: "GET", suffix: "/pods" })).status).toBe(503);
+  });
+
+  function invokeConnectionDelete(
+    f: Fixture,
+    identity: GitHubConnectionIdentity,
+  ): Promise<RouteResult> {
+    const route = githubConnectionRoutes.find(
+      (entry) => entry.method === "DELETE" && entry.pattern === `${BASE}/connections/:id`,
+    );
+    if (route === undefined) throw new Error("Expected the GitHub connection delete route.");
+    const req = new IncomingMessage(new Socket());
+    req.complete = true;
+    req.headers.cookie = f.cookie;
+    req.headers["content-type"] = "application/json";
+    req.push(Buffer.from(JSON.stringify({ generation: identity.generation })));
+    req.push(null);
+    return Promise.resolve(
+      route.handler(
+        {
+          req,
+          res: new ServerResponse(req),
+          params: { id: encodeURIComponent(identity.id) },
+          url: new URL(`${BASE}/connections/${identity.id}`, "http://127.0.0.1"),
+          correlationId: CORRELATION,
+        },
+        {
+          codingAppSessionChannel: f.channel,
+          githubConnections: f.connections,
+          githubPods: f.pods,
+          diagnostics: { record: f.diagnostic },
+        },
+      ),
+    );
+  }
+
+  function removePod(
+    f: Fixture,
+    pod: GitHubPodView,
+    revision = pod.revision,
+  ): Promise<RouteResult> {
+    return invoke(f, {
+      method: "DELETE",
+      suffix: "/pods/:id",
+      id: pod.id,
+      body: { expectedRevision: revision },
+    });
+  }
+
+  it("retires the stored token on the server with the last Pod that uses it, and not before", async () => {
+    const f = fixture();
+    const verified = await connection(f);
+    const first = await createPod(f, verified);
+    const created = await invoke(f, {
+      method: "POST",
+      suffix: "/pods",
+      body: {
+        displayName: "Second fixture Pod",
+        connection: verified,
+        repositories: [SECOND],
+        defaultRepositoryId: SECOND.id,
+      },
+    });
+    expect(created.status).toBe(200);
+    const second = f.pods.list(f.ownerDigest).find(({ id }) => id !== first.id);
+    if (second === undefined) throw new Error("Missing second fixture Pod.");
+
+    expect((await removePod(f, first)).status).toBe(200);
+    expect(f.connections.custody.list(CORRELATION).map(({ id }) => id)).toEqual([verified.id]);
+    expect((await removePod(f, second)).status).toBe(200);
+    expect(f.connections.custody.list(CORRELATION)).toEqual([]);
+    expect(f.connections.read(verified)).toBeUndefined();
+  });
+
+  it("keeps the token when a Pod removal is refused for a stale revision", async () => {
+    const f = fixture();
+    const verified = await connection(f);
+    const pod = await createPod(f, verified);
+    expect((await removePod(f, pod, pod.revision + 1)).status).toBe(409);
+    expect(f.pods.get(f.ownerDigest, pod.id)?.connectionCurrent).toBe(true);
+    expect(f.connections.custody.list(CORRELATION).map(({ id }) => id)).toEqual([verified.id]);
+  });
+
+  it("refuses to remove a connection that a Pod uses, whoever asks, and removes an unused one", async () => {
+    const f = fixture();
+    const verified = await connection(f);
+    const pod = await createPod(f, verified);
+    const refused = await invokeConnectionDelete(f, verified);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ error: { code: "GITHUB_CONNECTION_IN_USE" } });
+    expect(f.pods.get(f.ownerDigest, pod.id)?.connectionCurrent).toBe(true);
+    f.sink.flush?.();
+    const refusals = persistedActivityLogLines(
+      readPersistedActivityLog(f.stateDir),
+      "github.connection.activity",
+    ).filter((line) => line.includes('"reason":"connection-in-use"'));
+    expect(refusals).toHaveLength(1);
+
+    const unused = await connection(f);
+    expect(unused.id).not.toBe(verified.id);
+    expect((await invokeConnectionDelete(f, unused)).status).toBe(200);
+    expect(f.connections.custody.list(CORRELATION).map(({ id }) => id)).toEqual([verified.id]);
+  });
+
+  it("refuses a Pod write when the stored snapshot is unreadable and leaves the file as it is", async () => {
+    const { f, pod } = await interruptedRemoval();
+    const path = join(f.stateDir, "credentials", "github-pods.metadata.json");
+    const pending = JSON.parse(readFileSync(path, "utf8")) as { readonly removing: unknown };
+    expect(pending.removing).toEqual([pod.id]);
+    const unreadable = `${readFileSync(path, "utf8")}{`;
+    writeFileSync(path, unreadable);
+    // The interrupted removal already retired the Pod's own connection; a write needs a live one.
+    const created = await invoke(f, {
+      method: "POST",
+      suffix: "/pods",
+      body: {
+        displayName: "Synthetic replacement Pod",
+        connection: await connection(f),
+        repositories: [REPOSITORY],
+        defaultRepositoryId: REPOSITORY.id,
+      },
+    });
+    expect(created.status).toBe(503);
+    // The started removal is still in the file: no write replaced it with an empty removal set.
+    expect(readFileSync(path, "utf8")).toBe(unreadable);
+  });
+
+  it("lists Pods without taking the write lease when no removal is pending", async () => {
+    const f = fixture();
+    await createPod(f, await connection(f));
+    const lease = vi.spyOn(f.connections, "withPodWriteLease");
+    try {
+      const listed = await invoke(f, { method: "GET", suffix: "/pods" });
+      expect(listed.status).toBe(200);
+      expect(lease).not.toHaveBeenCalled();
+    } finally {
+      lease.mockRestore();
+    }
+    expect(removalActivities(f)).toEqual([]);
   });
 
   it("validates the default repository and template scope before fetching any candidate", async () => {

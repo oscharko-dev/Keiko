@@ -30,7 +30,6 @@ export interface GitHubPodCardProps {
   /** The saved connection behind the Pod; absent while unknown or once it was removed. */
   readonly connection: GitHubConnectionView | undefined;
   readonly connectionsKnown: boolean;
-  readonly pods: readonly GitHubPodView[];
   readonly onEdit: () => void;
 }
 
@@ -47,9 +46,11 @@ function gitHubPodState(
 ): GitHubPodState {
   if (working) return "working";
   if (props.connectionsKnown && props.connection === undefined) return "missing";
-  if (!props.pod.connectionCurrent) return "update";
+  // The server reports an expired token as a connection that is no longer current. Expiry is
+  // therefore decided first: only a new token repairs it, a rebind would use the expired one.
   const expiry = expiryTime(props.connection);
-  return expiry !== undefined && expiry <= now ? "expired" : "ready";
+  if (expiry !== undefined && expiry <= now) return "expired";
+  return props.pod.connectionCurrent ? "ready" : "update";
 }
 
 const CHIP: Record<
@@ -384,9 +385,9 @@ function CardPanel({
 }
 
 export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
-  const { pod, connection, pods, onEdit } = props;
+  const { pod, connection, onEdit } = props;
   const t = useOptionalWidgetTranslate();
-  const ctrl = useGitHubPodCard(pod, connection, pods);
+  const ctrl = useGitHubPodCard(pod, connection);
   const [now] = useState(() => Date.now());
   const state = gitHubPodState(props, ctrl.busy && ctrl.operation !== "remove", now);
   return (

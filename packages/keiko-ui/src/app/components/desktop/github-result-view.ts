@@ -67,7 +67,7 @@ export interface GitHubScopeAdd {
   readonly repository: string;
 }
 
-export type GitHubIncompleteReason = "compare-file-cap" | "search-incomplete";
+type GitHubIncompleteReason = "compare-file-cap" | "search-incomplete";
 
 function incompleteReason(value: unknown): GitHubIncompleteReason | undefined {
   return value === "compare-file-cap" || value === "search-incomplete" ? value : undefined;

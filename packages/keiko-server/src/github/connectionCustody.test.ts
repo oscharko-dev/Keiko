@@ -34,6 +34,8 @@ const UNJOURNALED = [1, 2, 3].map(
  */
 interface StoppableProcess {
   stopAfterNextCommit: boolean;
+  /** Stops instead of committing: the vault write before it is durable, the metadata is not. */
+  stopBeforeNextCommit?: boolean;
   stopped: boolean;
 }
 
@@ -51,6 +53,8 @@ function stoppableMetadata(metadata: Metadata, process: StoppableProcess | undef
   return {
     ...metadata,
     write: (records): void => {
+      alive(process);
+      if (process?.stopBeforeNextCommit === true) process.stopped = true;
       alive(process);
       metadata.write(records);
       if (process?.stopAfterNextCommit !== true) return;
@@ -339,4 +343,33 @@ it("leaves no retirement intent behind after an ordinary save, rotation and remo
   custody.remove(rotated.connection, CONTEXT);
   expect(journalOf(configPath).list()).toEqual([]);
   expect(vault.list()).toEqual([]);
+});
+
+it("retires a token journaled before any metadata existed once the same process creates the first snapshot", async (context) => {
+  const { configPath, open, vault, cleanup } = fixture(context);
+  const process = { stopAfterNextCommit: false, stopBeforeNextCommit: true, stopped: false };
+  await expect(
+    open(process).custody.save("https://github.com", TOKEN, undefined, CONTEXT),
+  ).rejects.toThrow(ProcessStopped);
+  const [orphan] = vault.list();
+  if (orphan === undefined) throw new Error("Missing interrupted fixture ciphertext");
+  expect(journalOf(configPath).list()).toEqual([orphan]);
+
+  // One process from here on. Without a snapshot the replay keeps the reference.
+  cleanup.mockClear();
+  const { custody } = open();
+  expect(custody.list(CORRELATION)).toEqual([]);
+  expect(vault.list()).toEqual([orphan]);
+  expect(cleanup).toHaveBeenCalledExactlyOnceWith(
+    CORRELATION,
+    expect.objectContaining({ code: "metadata-missing" }),
+  );
+  expect(custody.list(CORRELATION)).toEqual([]);
+  expect(cleanup).toHaveBeenCalledTimes(1);
+
+  const saved = await custody.save("https://github.com", `${TOKEN}-next`, undefined, CONTEXT);
+  if (saved.status !== "saved") throw new Error("Missing saved fixture credential");
+  expect(vault.list()).toHaveLength(1);
+  expect(vault.list()).not.toContain(orphan);
+  expect(journalOf(configPath).list()).toEqual([]);
 });

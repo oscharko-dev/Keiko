@@ -199,11 +199,16 @@ function finishStartedRemovals(
 ): void {
   const { correlationId, ownerDigest, signal } = authority;
   try {
-    const finished = pods.finishRemovals(ownerDigest, (podId) => {
-      detachDeletedPod(deps, pods, podId, correlationId);
-    });
-    for (let index = 0; index < finished; index += 1)
-      recordGitHubPodActivity(pods.activityLog, correlationId, "delete", "completed");
+    pods.finishRemovals(
+      ownerDigest,
+      correlationId,
+      (podId) => {
+        detachDeletedPod(deps, pods, podId, correlationId);
+      },
+      () => {
+        recordGitHubPodActivity(pods.activityLog, correlationId, "delete", "completed");
+      },
+    );
   } catch (error) {
     // An unreadable store fails the listing itself, which reports it once.
     if (error instanceof GitHubPodStorageError && error.phase === "read") throw error;

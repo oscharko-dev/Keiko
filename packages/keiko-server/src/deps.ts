@@ -1179,6 +1179,12 @@ export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
   readonly githubPods?: GitHubPodRuntime | undefined;
   readonly githubChatCatalog?: ManagedChatCatalogRuntime<GitHubCatalogConsumer> | undefined;
   readonly chatGitHubSupplement?: GitHubChatSource | undefined;
+  /**
+   * The Chat's stored history holds a GitHub result. Set for every Chat turn, whether or not a
+   * GitHub Pod is still bound: the conversation re-supplies that content either way, and no write
+   * is offered on its strength.
+   */
+  readonly chatRetainsGitHubObservations?: (() => boolean) | undefined;
   /** Existing server-owned local operator identity; never supplied by a browser or tool. */
   readonly serverPrincipal?: (() => string | undefined) | undefined;
   // Exact secret literals used by evidence persistence in addition to gateway redaction patterns.

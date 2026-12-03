@@ -94,6 +94,11 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
       `Bearer ${CODING_GITHUB_POD_FIXTURE_CREDENTIAL}`,
     );
     expect(f.fetchImpl).toHaveBeenCalledTimes(1);
+    // The relay reads the bound repository by its immutable ID, never by a slug that can move.
+    const [wire] = f.fetchImpl.mock.calls[0] ?? [];
+    if (wire === undefined) throw new Error("Missing relay read request");
+    const url = wire instanceof URL ? wire : new URL(typeof wire === "string" ? wire : wire.url);
+    expect(url.pathname).toMatch(/^\/repositories\/\d+\/pulls\/7$/u);
   });
 
   it("holds a closing run in capacity and joins concurrent closes", async ({ onTestFinished }) => {

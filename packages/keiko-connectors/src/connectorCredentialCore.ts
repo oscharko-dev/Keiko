@@ -94,6 +94,12 @@ export interface ConnectorCredentialRetirement {
   readonly intend: (reference: string) => void;
   /** The reference was deleted, or stays active: its intent is no longer needed. */
   readonly settle: (reference: string, correlationId?: string) => void;
+  /**
+   * Makes the next `recover` replay the journal again. For the moment a valid metadata snapshot
+   * first exists: a replay that had to keep its entries while the snapshot was unknown can now
+   * decide them. Not for ordinary reads, which must not retry the journal every time.
+   */
+  readonly rearm: () => void;
 }
 
 class ConnectorCredentialRetirementBusyError extends Error {
@@ -173,6 +179,9 @@ export function createConnectorCredentialRetirement(
     },
     intend: (reference): void => {
       options.journal.add(reference);
+    },
+    rearm: (): void => {
+      due = true;
     },
     // An entry that cannot be removed is harmless: replay keeps an active reference and finds a
     // deleted one already gone.

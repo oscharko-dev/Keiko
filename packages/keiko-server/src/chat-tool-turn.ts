@@ -172,7 +172,11 @@ import {
   unambiguousCitationLabels,
 } from "./atlassian/jiraCitationMarkers.js";
 
-import { withGitHubProjection, bindWithGitHub } from "./github/chatCatalogComposition.js";
+import {
+  withGitHubProjection,
+  bindWithGitHub,
+  withoutWritesAfterGitHub,
+} from "./github/chatCatalogComposition.js";
 import { GITHUB_CHAT_GUIDANCE } from "./github/chatCatalogRuntime.js";
 
 const TOOL_TURN_RULES =
@@ -2400,7 +2404,10 @@ export interface ConnectedFolderTurnReadout {
 
 /** Source-specific authority adapters use the same catalog/log/budget and invocation registry wiring. */
 export function bindChatToolCatalog<Consumer extends CatalogConsumer>(options: {
-  readonly deps: Pick<UiHandlerDeps, "diagnostics" | "chatGitHubSupplement">;
+  readonly deps: Pick<
+    UiHandlerDeps,
+    "diagnostics" | "chatGitHubSupplement" | "chatRetainsGitHubObservations"
+  >;
   readonly managed: ManagedProviderCatalog<Consumer>;
   readonly context: Consumer["context"];
   readonly consumerPort: CatalogConsumerPort<Consumer>;
@@ -2429,7 +2436,10 @@ export function bindChatToolCatalog<Consumer extends CatalogConsumer>(options: {
       options.invocationRegistry ?? createCodingToolInvocationRegistry({ now: Date.now }),
   };
   const github = deps.chatGitHubSupplement;
-  return github === undefined
-    ? createCatalogToolBinder(input, runtime)
-    : bindWithGitHub(managed, input, runtime, github);
+  if (github !== undefined) return bindWithGitHub(managed, input, runtime, github);
+  const retained = deps.chatRetainsGitHubObservations;
+  return createCatalogToolBinder(
+    retained === undefined ? input : withoutWritesAfterGitHub(input, retained),
+    runtime,
+  );
 }

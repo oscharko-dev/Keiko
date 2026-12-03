@@ -75,14 +75,48 @@ function holdsGitHubObservation(message: ChatMessage): boolean {
   );
 }
 
-// Independent of the link: a number the message also names on its own ("#7", "PR 7").
-function namedOutsideLinks(content: string, number: number): boolean {
-  const prose = content.replaceAll(/https:\/\/[^\s<>()[\]"`]+/giu, " ");
+/** True while an earlier message of the Chat holds a GitHub result; the current one is excluded. */
+export function chatRetainsGitHubObservations(
+  store: Pick<GitHubTurnDeps["store"], "listMessages">,
+  message: Pick<ChatMessage, "id" | "chatId">,
+): boolean {
+  return store
+    .listMessages(message.chatId)
+    .some((entry) => entry.id !== message.id && holdsGitHubObservation(entry));
+}
+
+const URL_TEXT = /https:\/\/[^\s<>()[\]"`]+/giu;
+// A Markdown link and its label are one reference to the linked pull request.
+const MARKDOWN_LINK = /\[[^\]]*\]\(\s*https:\/\/[^\s)]+\s*\)/giu;
+const SLUG_TEXT = /\b[a-z0-9][a-z0-9-]*\/[a-z0-9._-]+\b/giu;
+
+function wholeWord(prose: string, word: string): boolean {
+  const escaped = word.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
+  return new RegExp(String.raw`(?<![a-z0-9._-])${escaped}(?![a-z0-9._-])`, "iu").test(prose);
+}
+
+/**
+ * The message names a second target with the linked number: the number on its own ("#7", "PR 7")
+ * together with another repository, by slug or by the name of another repository of the Pod.
+ * A caption or a link label that only repeats the linked number is the same reference.
+ */
+function namesDistinctTarget(
+  content: string,
+  linked: { readonly repository: string; readonly number: number },
+  pod: ResolvedGitHubPod,
+): boolean {
+  const prose = content.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ");
   const reference = new RegExp(
-    String.raw`(?:#|\b(?:pr|pull(?:[\s-]+request)?)\s*#?\s*)${String(number)}\b`,
+    String.raw`(?:#|\b(?:pr|pull(?:[\s-]+request)?)\s*#?\s*)${String(linked.number)}\b`,
     "iu",
   );
-  return reference.test(prose);
+  if (!reference.test(prose)) return false;
+  const linkedSlug = linked.repository.toLowerCase();
+  const slugs = (prose.match(SLUG_TEXT) ?? []).map((slug) => slug.toLowerCase());
+  if (slugs.some((slug) => slug !== linkedSlug)) return true;
+  return pod.pod.repositories.some(
+    ({ owner, name }) => `${owner}/${name}`.toLowerCase() !== linkedSlug && wholeWord(prose, name),
+  );
 }
 
 function explicitPull(
@@ -90,7 +124,7 @@ function explicitPull(
   pod: ResolvedGitHubPod,
 ): GitHubCatalogContext["explicitPull"] {
   const found = new Map<string, NonNullable<ReturnType<typeof parseGitHubPullLink>>>();
-  for (const [link] of content.matchAll(/https:\/\/[^\s<>()[\]"`]+/giu)) {
+  for (const [link] of content.matchAll(URL_TEXT)) {
     const reference = parseGitHubPullLink(link.replace(/[,.!?;:]$/u, ""), pod.binding.endpoints);
     if (reference !== undefined && reference.number <= 2_147_483_647)
       found.set(`${reference.repository}#${String(reference.number)}`, reference);
@@ -99,7 +133,7 @@ function explicitPull(
   if (found.size !== 1 || only === undefined) return undefined;
   // The link is the only place the message names this pull request, so a read of that number is
   // about the linked repository whatever repository the model fills in.
-  return { ...only, exclusive: !namedOutsideLinks(content, only.number) };
+  return { ...only, exclusive: !namesDistinctTarget(content, only, pod) };
 }
 
 // What a result card puts into its follow-up message: the stored call and the page it continues.
@@ -165,11 +199,12 @@ function continuationOf(deps: GitHubTurnDeps, message: ChatMessage): Continuatio
     .listMessages(message.chatId)
     .flatMap((entry) => (entry.id === message.id ? [] : (entry.toolTranscript?.exchanges ?? [])));
   // The most recent matching call wins: a provider may reuse a call id in a later turn.
-  return exchanges
-    .filter((exchange) => exchange.call.id === callId)
-    .map((exchange) => continuationFrom(exchange, kind, value))
-    .filter((continuation) => continuation !== undefined)
-    .at(-1);
+  let latest: Continuation | undefined;
+  for (const exchange of exchanges) {
+    if (exchange.call.id !== callId) continue;
+    latest = continuationFrom(exchange, kind, value) ?? latest;
+  }
+  return latest;
 }
 
 function currentPod(deps: GitHubTurnDeps, chatId: string): ResolvedGitHubPod | undefined {
@@ -248,14 +283,13 @@ export async function prepareGitHubChatSource(
       deps.diagnostics,
       correlationIdOrUnknown(correlationId),
     );
-    const retained = (): boolean =>
-      deps.store
-        .listMessages(message.chatId)
-        .some((entry) => entry.id !== message.id && holdsGitHubObservation(entry));
-    const targets = { explicit: reference, continuation: continuationOf(deps, message) };
-    return scopedGitHubSource(deps, modelId, signal, pod, managed, targets, sourceAuthority, {
+    const retained = (): boolean => chatRetainsGitHubObservations(deps.store, message);
+    const targets = {
+      explicit: reference,
+      continuation: continuationOf(deps, message),
       retainsObservations: retained,
-    });
+    };
+    return scopedGitHubSource(deps, modelId, signal, pod, managed, targets, sourceAuthority);
   } catch (error) {
     recordGitHubChatSourceError(
       deps.diagnostics,
@@ -294,18 +328,20 @@ function preparedAuthority(
     : undefined;
 }
 
+/** What one turn's message and the chat's history establish before the model is asked. */
+interface TurnFacts extends Pick<GitHubChatSource, "retainsObservations"> {
+  readonly explicit: GitHubCatalogContext["explicitPull"];
+  readonly continuation: GitHubCatalogContext["continuation"];
+}
+
 function scopedGitHubSource(
   deps: GitHubTurnDeps,
   modelId: string,
   signal: AbortSignal,
   pod: ResolvedGitHubPod,
   managed: GitHubChatSource["managed"],
-  targets: {
-    readonly explicit: GitHubCatalogContext["explicitPull"];
-    readonly continuation: GitHubCatalogContext["continuation"];
-  },
+  targets: TurnFacts,
   sourceAuthority: SourceAuthority,
-  history: Pick<GitHubChatSource, "retainsObservations">,
 ): GitHubChatSource {
   let read = false;
   let active: ActiveGitHubSource | undefined;
@@ -341,7 +377,7 @@ function scopedGitHubSource(
       return active;
     },
     hasRead: () => read,
-    retainsObservations: history.retainsObservations,
+    retainsObservations: targets.retainsObservations,
   };
 }
 

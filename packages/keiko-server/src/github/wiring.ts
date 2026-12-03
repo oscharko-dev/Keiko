@@ -42,6 +42,8 @@ interface ReadContext {
 
 export interface GitHubConnectionRuntime {
   readonly withPodWriteLease: <T>(operation: () => T) => T;
+  /** Inside `withPodWriteLease` only: retires a connection that no Pod uses any more. */
+  readonly retireWithinPodWriteLease: (connectionId: string, correlationId: string) => boolean;
   readonly custody: GitHubConnectionCustody;
   readonly activityLog: ServerLogSink;
   readonly read: (identity: Identity) => GitHubStoredConnection | undefined;
@@ -194,6 +196,7 @@ export function createGitHubConnectionRuntime(
     activityLog: options.activityLog,
     read: execution.read,
     withPodWriteLease: execution.withCustodyLease,
+    retireWithinPodWriteLease: execution.retireWithinLease,
     request: createConnectionRequest(options, execution),
   };
 }

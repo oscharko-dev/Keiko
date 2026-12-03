@@ -121,26 +121,35 @@ export async function proveGitHubRepository(
 /** Repositories verified at once; the two requests of one repository stay serial. */
 export const GITHUB_POD_VERIFICATION_CONCURRENCY = 4;
 
+/** The transport's own timeout for one GitHub request; proving a repository takes two requests. */
+const GITHUB_POD_REQUEST_TIMEOUT_MS = 30_000;
+const REQUESTS_PER_REPOSITORY = 2;
+
 /**
- * One deadline for the whole verification. The supported maximum is 50 repositories, i.e. 100
- * requests; four at a time with a request taking 10 s on a slow VPN is about 250 s of healthy work.
- * Five minutes therefore never ends healthy work and only cuts a hung or runaway verification
- * (each transport request alone may take 30 s, renewed per request).
+ * The longest a verification of this size can take while every request still answers within its
+ * own transport timeout, plus one request of slack. It is derived from the work, not chosen: a
+ * healthy maximum-size Pod on a slow link always finishes inside it, and only a verification that
+ * outlives its own requests is ended.
  */
-export const GITHUB_POD_VERIFICATION_DEADLINE_MS = 300_000;
+export function gitHubPodVerificationBudgetMs(repositories: number, concurrency: number): number {
+  const rounds = Math.ceil(repositories / Math.max(1, concurrency));
+  return (rounds * REQUESTS_PER_REPOSITORY + 1) * GITHUB_POD_REQUEST_TIMEOUT_MS;
+}
 
 export interface ProveGitHubRepositoriesOptions {
   readonly concurrency?: number;
+  /** Replaces the derived budget; for tests. */
   readonly deadlineMs?: number;
   readonly signal?: AbortSignal;
 }
 
 const INTERRUPTED: GitHubConnectionFailure = { status: "failed", reason: "unreachable" };
 
-function guardedProbe(probe: Probe, signal: AbortSignal): Probe {
-  const interrupted = (): boolean => signal.aborted || probe.scope?.current?.() === false;
-  return (path, params) =>
-    interrupted() ? Promise.resolve(INTERRUPTED) : probe(path, params, signal);
+// The shared boundary of every provider request of one verification. A request already in flight
+// runs to its own end; no further one starts after an abort, a stale context or a terminal refusal.
+function guardedProbe(probe: Probe, signal: AbortSignal, refused: () => boolean): Probe {
+  const stopped = (): boolean => refused() || signal.aborted || probe.scope?.current?.() === false;
+  return (path, params) => (stopped() ? Promise.resolve(INTERRUPTED) : probe(path, params, signal));
 }
 
 async function proveOne(
@@ -152,53 +161,76 @@ async function proveOne(
   return proveGitHubRepository(probe, slug, repository.id);
 }
 
+type Proof = GitHubConnectionFailure | GitHubPodRepository;
+
+interface Verification {
+  readonly results: (Proof | undefined)[];
+  next: number;
+  /** The refusal that ended the verification; it stops every further provider request. */
+  terminal: GitHubConnectionFailure | undefined;
+}
+
+// An interruption is not a refusal of this repository; only a real one becomes the reason.
+function record(state: Verification, index: number, result: Proof, signal: AbortSignal): void {
+  state.results[index] = result;
+  if ("status" in result && state.terminal === undefined && !signal.aborted)
+    state.terminal = result;
+}
+
+function verificationResult(
+  state: Verification,
+): GitHubConnectionFailure | readonly GitHubPodRepository[] {
+  if (state.terminal !== undefined) return state.terminal;
+  const proven: GitHubPodRepository[] = [];
+  for (const result of state.results) {
+    if (result === undefined || "status" in result) return INTERRUPTED;
+    proven.push(result);
+  }
+  return proven;
+}
+
 /**
- * Proves every repository, a bounded number at a time, under one cancellation-aware deadline.
- * Results keep the input order. A failure, an abort of the caller's signal, a context that is no
- * longer current or the deadline stops further requests and yields a failure — never a partial
- * list. On a failure the lowest-index failure wins, as the former serial loop reported.
+ * Proves every repository, a bounded number at a time, inside the budget its own requests allow.
+ * Results keep the input order. The first refusal is terminal: it stops every further provider
+ * request and is the reason returned. An abort of the caller's signal, a context that is no longer
+ * current or the budget also stop further requests. None of them yields a partial list.
  */
 export async function proveGitHubRepositories(
   probe: Probe,
   repositories: readonly GitHubRepositoryIdentity[],
   options: ProveGitHubRepositoriesOptions = {},
 ): Promise<GitHubConnectionFailure | readonly GitHubPodRepository[]> {
+  const width = Math.min(
+    Math.max(1, options.concurrency ?? GITHUB_POD_VERIFICATION_CONCURRENCY),
+    Math.max(1, repositories.length),
+  );
   const stop = new AbortController();
-  const timer = setTimeout(() => {
-    stop.abort();
-  }, options.deadlineMs ?? GITHUB_POD_VERIFICATION_DEADLINE_MS);
+  const timer = setTimeout(
+    () => {
+      stop.abort();
+    },
+    options.deadlineMs ?? gitHubPodVerificationBudgetMs(repositories.length, width),
+  );
   const caller = options.signal ?? probe.scope?.signal;
   const signal = caller === undefined ? stop.signal : AbortSignal.any([caller, stop.signal]);
-  const guarded = guardedProbe(probe, signal);
-  const results = new Array<GitHubConnectionFailure | GitHubPodRepository | undefined>(
-    repositories.length,
-  );
-  let next = 0;
-  let failed = false;
-  const worker = async (): Promise<void> => {
-    while (!failed && next < repositories.length) {
-      const index = next++;
-      const repository = repositories[index];
-      if (repository === undefined) break;
-      const result = await proveOne(guarded, repository);
-      results[index] = result;
-      if ("status" in result) failed = true;
-    }
+  const state: Verification = {
+    results: new Array<Proof | undefined>(repositories.length),
+    next: 0,
+    terminal: undefined,
+  };
+  const guarded = guardedProbe(probe, signal, () => state.terminal !== undefined);
+  const work = async (): Promise<void> => {
+    const index = state.next;
+    const repository = repositories[index];
+    if (state.terminal !== undefined || signal.aborted || repository === undefined) return;
+    state.next = index + 1;
+    record(state, index, await proveOne(guarded, repository), signal);
+    return work();
   };
   try {
-    const width = Math.min(
-      Math.max(1, options.concurrency ?? GITHUB_POD_VERIFICATION_CONCURRENCY),
-      repositories.length,
-    );
-    await Promise.all(Array.from({ length: width }, worker));
+    await Promise.all(Array.from({ length: width }, work));
   } finally {
     clearTimeout(timer);
   }
-  const proven: GitHubPodRepository[] = [];
-  for (const result of results) {
-    if (result === undefined) return INTERRUPTED;
-    if ("status" in result) return result;
-    proven.push(result);
-  }
-  return proven;
+  return verificationResult(state);
 }

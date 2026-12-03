@@ -38,6 +38,62 @@ const argumentsFixture = {
   cursor: "fixture-cursor",
 };
 
+// The route each read is actually sent to, written out so that a change to any of them, or a
+// repository route that is not addressed by ID, fails here.
+const WIRE_PATHS: Readonly<Record<string, readonly [template: string, emitted: string]>> = {
+  "github.repositories": ["/user/repos", "/user/repos"],
+  "github.pull-requests": ["/repositories/{repository_id}/pulls", "/repositories/8/pulls"],
+  "github.review-queue": ["/search/issues", "/search/issues"],
+  "github.pull-request": [
+    "/repositories/{repository_id}/pulls/{pull_number}",
+    "/repositories/8/pulls/7",
+  ],
+  "github.pull-request-diff": [
+    "/repositories/{repository_id}/pulls/{pull_number}",
+    "/repositories/8/pulls/7",
+  ],
+  "github.pull-request-commits": [
+    "/repositories/{repository_id}/pulls/{pull_number}/commits",
+    "/repositories/8/pulls/7/commits",
+  ],
+  "github.pull-request-files": [
+    "/repositories/{repository_id}/pulls/{pull_number}/files",
+    "/repositories/8/pulls/7/files",
+  ],
+  "github.content": [
+    "/repositories/{repository_id}/contents/{path}",
+    "/repositories/8/contents/src/fixture.ts",
+  ],
+  "github.compare": [
+    "/repositories/{repository_id}/compare/{basehead}",
+    `/repositories/8/compare/${"b".repeat(40)}...${"c".repeat(40)}`,
+  ],
+  "github.check-runs": [
+    "/repositories/{repository_id}/commits/{ref}/check-runs",
+    `/repositories/8/commits/${"a".repeat(40)}/check-runs`,
+  ],
+  "github.commit-status": [
+    "/repositories/{repository_id}/commits/{ref}/status",
+    `/repositories/8/commits/${"a".repeat(40)}/status`,
+  ],
+  "github.reviews": [
+    "/repositories/{repository_id}/pulls/{pull_number}/reviews",
+    "/repositories/8/pulls/7/reviews",
+  ],
+  "github.pending-review": [
+    "/repositories/{repository_id}/pulls/{pull_number}/reviews",
+    "/repositories/8/pulls/7/reviews",
+  ],
+  "github.review-comments": [
+    "/repositories/{repository_id}/pulls/{pull_number}/comments",
+    "/repositories/8/pulls/7/comments",
+  ],
+  "github.issue-comments": [
+    "/repositories/{repository_id}/issues/{issue_number}/comments",
+    "/repositories/8/issues/7/comments",
+  ],
+};
+
 describe("GitHub registry against upstream API descriptions", () => {
   const restOperations = githubReadOperations().filter(
     ({ tool }) => tool !== "github.review-threads",
@@ -59,7 +115,14 @@ describe("GitHub registry against upstream API descriptions", () => {
         operation.nativePath.matchAll(/\{([a-z_]+)\}/gu),
         (match) => match[1],
       );
-      expect(request.path).not.toContain("{");
+      // The contract records the route that is sent, and the request emits exactly that route.
+      const [wirePath, emitted] = WIRE_PATHS[operation.tool] ?? [];
+      expect(operation.wirePath).toBe(wirePath);
+      expect(request.path).toBe(emitted);
+      // Only the repository segment differs from GitHub's documented route.
+      expect(
+        operation.wirePath.replace("/repositories/{repository_id}", "/repos/{owner}/{repo}"),
+      ).toBe(operation.nativePath);
       for (const source of manifest.sources) {
         expect(manifest.operations[identity], source.id).toHaveProperty([source.id]);
         const parameters = source.connectorRequests[identity];

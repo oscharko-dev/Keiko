@@ -23,7 +23,7 @@ import type { GitHubConnectionRuntime } from "./wiring.js";
 
 type SettingsDeps = Pick<
   UiHandlerDeps,
-  "codingAppSessionChannel" | "githubConnections" | "diagnostics"
+  "codingAppSessionChannel" | "githubConnections" | "githubPods" | "diagnostics"
 >;
 type Action = "create" | "update" | "verify" | "delete";
 const BASE = "/api/github-connectors/connections";
@@ -251,12 +251,43 @@ function refuseInvalid(
   return invalid(context);
 }
 
+// A connection is removed only while no Pod names it. The Pod runtime decides that under the same
+// lease as every Pod write, so no client can remove a token a saved Pod uses.
+function removeConnection(
+  context: RouteContext,
+  runtime: GitHubConnectionRuntime,
+  pods: SettingsDeps["githubPods"],
+  identity: { readonly id: string; readonly generation: number },
+  write: GitHubConnectionWriteContext,
+): RouteResult {
+  const correlation = write.correlationId;
+  if (pods === undefined) runtime.custody.remove(identity, write);
+  else if (pods.removeUnusedConnection(identity, write) === "in-use") {
+    recordGitHubConnectionActivity(
+      runtime.activityLog,
+      correlation,
+      "delete",
+      "refused",
+      "connection-in-use",
+    );
+    return failure(
+      409,
+      "GITHUB_CONNECTION_IN_USE",
+      "A GitHub Pod uses this connection. Remove the Pod instead.",
+      context,
+    );
+  }
+  recordGitHubConnectionActivity(runtime.activityLog, correlation, "delete", "completed");
+  return { status: 200, headers: NO_STORE, body: { ok: true } };
+}
+
 async function applyMutation(
   context: RouteContext,
   runtime: GitHubConnectionRuntime,
   action: Action,
   body: Record<string, unknown>,
   write: GitHubConnectionWriteContext,
+  pods: SettingsDeps["githubPods"],
 ): Promise<RouteResult> {
   const correlation = write.correlationId;
   const fields = actionFields(action);
@@ -268,9 +299,7 @@ async function applyMutation(
     if (action === "verify") {
       return recordSave(runtime, correlation, action, await runtime.custody.verify(edit, write));
     }
-    runtime.custody.remove(edit, write);
-    recordGitHubConnectionActivity(runtime.activityLog, correlation, action, "completed");
-    return { status: 200, headers: NO_STORE, body: { ok: true } };
+    return removeConnection(context, runtime, pods, edit, write);
   }
   if (action === "update" && edit === undefined) return refuseInvalid(context, runtime, action);
   const result = await runtime.custody.save(body.baseUrl, body.token, edit, write);
@@ -315,7 +344,7 @@ async function mutate(
       reportRefusal(runtime, context, action, "invalid-request");
       return body.response;
     }
-    return await applyMutation(context, runtime, action, body.value, write);
+    return await applyMutation(context, runtime, action, body.value, write, deps.githubPods);
   } catch (error) {
     if (error instanceof RequestBodyCancelledError)
       return reportInterrupted(context, runtime, action, correlationId, "request-cancelled");

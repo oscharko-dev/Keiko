@@ -297,6 +297,11 @@ function assertCurrentEdit(
 
 export interface GitHubConnectionExecution {
   readonly withCustodyLease: <T>(operation: () => T) => T;
+  /**
+   * Retires a connection whatever its generation. Only for a caller inside `withCustodyLease` that
+   * has established, under that lease, that nothing uses the connection any more.
+   */
+  readonly retireWithinLease: (connectionId: string, correlationId: string) => boolean;
   readonly read: (identity: EditIdentity) => GitHubStoredConnection | undefined;
   readonly resolveForExecution: (
     identity: EditIdentity,
@@ -332,10 +337,22 @@ async function save(
   assertCurrentEdit(options, edit);
   if (verified.status === "failed") return verified;
   retirement?.recover(context.correlationId);
-  return {
-    status: "saved",
-    connection: commitCandidate(options, verified, token, edit, context.correlationId, retirement),
-  };
+  // Without a snapshot the replay above had to keep every journaled reference. This save creates
+  // the first valid one, so the journal is decided once more, in this process.
+  const established = options.metadata.snapshot() === undefined;
+  const connection = commitCandidate(
+    options,
+    verified,
+    token,
+    edit,
+    context.correlationId,
+    retirement,
+  );
+  if (established) {
+    retirement?.rearm();
+    retirement?.recover(context.correlationId);
+  }
+  return { status: "saved", connection };
 }
 
 async function verifySaved(
@@ -374,6 +391,20 @@ async function verifySaved(
   });
 }
 
+// Call under the custody lease. The intent is durable before the row that names the token goes
+// away, so an interruption leaves a journal entry for replay, not ciphertext nobody knows about.
+function retireLocked(
+  options: GitHubConnectionCustodyOptions,
+  live: GitHubStoredConnection,
+  snapshot: readonly GitHubStoredConnection[],
+  correlationId: string,
+  retirement: ConnectorCredentialRetirement | undefined,
+): void {
+  retirement?.intend(live.secretRef);
+  options.metadata.write(snapshot.filter(({ view }) => view.id !== live.view.id));
+  cleanupSecret(options, live.secretRef, correlationId, retirement);
+}
+
 function remove(
   options: GitHubConnectionCustodyOptions,
   identity: EditIdentity,
@@ -386,11 +417,22 @@ function remove(
     const snapshot = options.metadata.snapshot() ?? [];
     const live = findRecord(snapshot, identity);
     if (live === undefined) throw new GitHubConnectionCustodyError("changed");
-    // The intent is durable before the row that names the token goes away.
-    retirement?.intend(live.secretRef);
-    options.metadata.write(snapshot.filter(({ view }) => view.id !== identity.id));
-    cleanupSecret(options, live.secretRef, context.correlationId, retirement);
+    retireLocked(options, live, snapshot, context.correlationId, retirement);
   });
+}
+
+/** For a caller that already holds the custody lease; false when the connection is already gone. */
+function retireWithinLease(
+  options: GitHubConnectionCustodyOptions,
+  connectionId: string,
+  correlationId: string,
+  retirement: ConnectorCredentialRetirement | undefined,
+): boolean {
+  const snapshot = options.metadata.snapshot() ?? [];
+  const live = snapshot.find(({ view }) => view.id === connectionId);
+  if (live === undefined) return false;
+  retireLocked(options, live, snapshot, correlationId, retirement);
+  return true;
 }
 
 export function createGitHubConnectionCustody(options: GitHubConnectionCustodyOptions): {
@@ -412,6 +454,8 @@ export function createGitHubConnectionCustody(options: GitHubConnectionCustodyOp
     },
     execution: {
       withCustodyLease: (operation) => withCustodyLease(options, operation),
+      retireWithinLease: (connectionId, correlationId) =>
+        retireWithinLease(options, connectionId, correlationId, retirement),
       read: (identity) => liveRecord(options, identity),
       resolveForExecution: (identity, correlationId): string | undefined => {
         retirement?.recover(correlationId);

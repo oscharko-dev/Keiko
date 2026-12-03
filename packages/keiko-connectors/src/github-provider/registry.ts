@@ -177,7 +177,14 @@ export interface GitHubReadOperation {
   readonly audience: "pod" | "settings";
   readonly effect: "remote-read";
   readonly permission: Permission;
+  /** GitHub's documented route, the identity checked against the published API descriptions. */
   readonly nativePath: string;
+  /**
+   * The route a read is sent to. A repository route is addressed by the repository's immutable ID
+   * (`/repositories/{repository_id}/…`), which GitHub serves as an alias of the documented slug
+   * route, so a slug that later names another repository cannot be read through a binding.
+   */
+  readonly wirePath: string;
   readonly method: "GET" | "POST";
   readonly identity: string;
   readonly contractDigest: string;
@@ -307,15 +314,20 @@ function inputSchema(
   return { type: "object", properties, required, additionalProperties: false };
 }
 
-function operation(tool: GitHubReadTool, definition: ReadDefinition): GitHubReadOperation {
-  const [title, nativePath, permission, required, optional = []] = definition;
-  const graph = tool === "github.review-threads";
-  const audience = tool === "github.repositories" ? "settings" : "pod";
-  const method = graph ? "POST" : "GET";
-  const identity = graph
-    ? `${nativePath} ${sha256Hex(GITHUB_REVIEW_THREADS_QUERY)}`
-    : `GET ${nativePath}`;
-  const descriptor = createToolDescriptor({
+function repositoryIdRoute(nativePath: string): string {
+  return nativePath.startsWith(REPO)
+    ? `/repositories/{repository_id}${nativePath.slice(REPO.length)}`
+    : nativePath;
+}
+
+function readDescriptor(
+  tool: GitHubReadTool,
+  title: string,
+  audience: GitHubReadOperation["audience"],
+  required: readonly InputField[],
+  optional: readonly InputField[],
+): ReturnType<typeof createToolDescriptor> {
+  return createToolDescriptor({
     toolRef: createToolRef(`keiko.${tool.replaceAll("-", ".")}`, 1),
     description: title,
     inputSchema:
@@ -341,8 +353,27 @@ function operation(tool: GitHubReadTool, definition: ReadDefinition): GitHubRead
     idempotency: "server-key-required",
     cancellation: "before-effect",
   });
+}
+
+function operation(tool: GitHubReadTool, definition: ReadDefinition): GitHubReadOperation {
+  const [title, nativePath, permission, required, optional = []] = definition;
+  const graph = tool === "github.review-threads";
+  const audience = tool === "github.repositories" ? "settings" : "pod";
+  const method = graph ? "POST" : "GET";
+  const identity = graph
+    ? `${nativePath} ${sha256Hex(GITHUB_REVIEW_THREADS_QUERY)}`
+    : `GET ${nativePath}`;
+  const descriptor = readDescriptor(tool, title, audience, required, optional);
+  const wirePath = repositoryIdRoute(nativePath);
   const contractDigest = sha256Hex(
-    canonicalise({ tool, identity, permission, audience, descriptor: descriptor.descriptorDigest }),
+    canonicalise({
+      tool,
+      identity,
+      wirePath,
+      permission,
+      audience,
+      descriptor: descriptor.descriptorDigest,
+    }),
   );
   const declaration = Object.freeze({ name: tool, title, risk: "read" as const, descriptor });
   return Object.freeze({
@@ -352,6 +383,7 @@ function operation(tool: GitHubReadTool, definition: ReadDefinition): GitHubRead
     permission,
     method,
     nativePath,
+    wirePath,
     identity,
     contractDigest,
     declaration,

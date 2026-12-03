@@ -82,7 +82,7 @@ interface StoredPods {
 }
 
 /** One parse of the file: the Pods a person has, and those whose removal must still be finished. */
-interface LoadedPods {
+export interface LoadedPods {
   readonly active: readonly GitHubStoredPod[];
   readonly removals: readonly GitHubStoredPod[];
 }
@@ -141,9 +141,18 @@ function validateFile(path: string): BigIntStats | undefined {
 export interface GitHubPodStore {
   /** The Pods a person has. A Pod whose removal was started is no longer one of them. */
   readonly read: () => readonly GitHubStoredPod[];
-  readonly write: (pods: readonly GitHubStoredPod[]) => void;
   /** The Pods whose removal was started and must still be finished. */
   readonly removals: () => readonly GitHubStoredPod[];
+  /** One validated parse of the file: what a replacing write must start from. */
+  readonly snapshot: () => LoadedPods;
+  /**
+   * Replaces the file. The caller passes the started removals of the snapshot it changed, so a
+   * write never has to guess them and never drops one because a second read failed.
+   */
+  readonly write: (
+    active: readonly GitHubStoredPod[],
+    removals?: readonly GitHubStoredPod[],
+  ) => void;
   /** Makes the intent to remove a Pod durable before anything outside this file changes. */
   readonly startRemoval: (podId: string) => void;
   readonly finishRemoval: (podId: string) => void;
@@ -195,21 +204,12 @@ function createPodFile(path: string): {
 export function createGitHubPodStore(configPath: string): GitHubPodStore {
   const path = resolve(connectorCredentialDirectory(configPath), "github-pods.metadata.json");
   const file = createPodFile(path);
-  // A write replaces the Pods a person has. Started removals are carried over; a file that cannot
-  // be read has none to carry, and the write replaces it as before.
-  const startedRemovals = (): readonly GitHubStoredPod[] => {
-    try {
-      return file.load().removals;
-    } catch (error) {
-      if (error instanceof GitHubPodStorageError && error.phase === "read") return [];
-      throw error;
-    }
-  };
   return {
     read: (): readonly GitHubStoredPod[] => file.load().active,
     removals: (): readonly GitHubStoredPod[] => file.load().removals,
-    write: (active): void => {
-      file.save({ active, removals: startedRemovals() });
+    snapshot: (): LoadedPods => file.load(),
+    write: (active, removals = []): void => {
+      file.save({ active, removals });
     },
     startRemoval: (podId): void => {
       const { active, removals } = file.load();

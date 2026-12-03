@@ -1571,7 +1571,8 @@ It carries no error message, upstream response, credential or endpoint.
 
 `github.connection.activity` records every refusal of a connection request, also the ones that
 never reach custody: a malformed or unsupported mutation and a rejected body as `invalid-request`,
-a request without a paired app session as `authorization-changed`.
+a request without a paired app session as `authorization-changed`, and a request to remove a
+connection that a Pod still names as `connection-in-use`.
 
 `github.pod.activity` records repository-selection and lifecycle outcomes, including binds and
 unbinds. A Pod request its client closed is refused with `request-cancelled` and answered 499; it

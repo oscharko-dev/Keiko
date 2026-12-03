@@ -499,15 +499,23 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
     );
   });
 
-  it("diagnoses a denied metadata write in a mutation", async ({ onTestFinished }) => {
+  // The retirement intent is written before the metadata it protects, so each private write is
+  // refused on its own here: both are connection storage, with one correlated diagnostic.
+  it.each([
+    ["metadata", "github-connections.metadata.json"],
+    ["retirement journal", "github-connection-retirements.json"],
+  ])("diagnoses a denied %s write in a mutation", async (_store, file) => {
     const f = fixture();
-    const save = vi.spyOn(privateJson, "savePrivateJson").mockImplementation(() => {
-      throw Object.assign(new Error(UPSTREAM_DETAIL), { code: "EACCES" });
+    const write = privateJson.savePrivateJson;
+    const save = vi.spyOn(privateJson, "savePrivateJson").mockImplementation((path, value) => {
+      if (path.endsWith(file)) throw Object.assign(new Error(UPSTREAM_DETAIL), { code: "EACCES" });
+      write(path, value);
     });
-    onTestFinished(() => {
+    try {
+      expect((await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN })).status).toBe(503);
+    } finally {
       save.mockRestore();
-    });
-    expect((await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN })).status).toBe(503);
+    }
     expectConnectionDiagnostic(
       f,
       "create",
@@ -515,6 +523,7 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
       "permission-denied",
       "github.connection.store-write",
     );
+    expect(f.runtime.custody.list()).toEqual([]);
   });
 
   it("reports an unexpected route error as internal", async ({ onTestFinished }) => {
