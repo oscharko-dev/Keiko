@@ -901,9 +901,12 @@ export class GitHubTokenRotation {
       if (proof === undefined || "status" in proof) continue;
       batches.set(at, [...(batches.get(at) ?? []), id]);
     }
-    const proven = [...batches]
-      .sort(([left], [right]) => left - right)
-      .map(([at, ids]) => ({ at, ids: ids.sort((left, right) => left - right) }));
+    const ordered = [...batches];
+    ordered.sort(([left], [right]) => left - right);
+    const proven = ordered.map(([at, ids]) => {
+      ids.sort((left, right) => left - right);
+      return { at, ids };
+    });
     this.#options.connections.withPodWriteLease(() => {
       this.#options.assertCurrent(attempt.context);
       this.#save({ ...this.#mine(attempt.key), proven });

@@ -6,7 +6,6 @@ import type {
   GitHubConnectionView,
   GitHubPodSelection,
   GitHubPodView,
-  GitHubRepositoryIdentity,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   createGitHubPod,
