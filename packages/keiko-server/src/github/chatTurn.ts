@@ -90,34 +90,45 @@ const URL_TEXT = /https:\/\/[^\s<>()[\]"`]+/giu;
 // Bounded and without nested brackets, so the match cannot backtrack over a long message.
 const MARKDOWN_LINK = /\[[^\][]{0,512}\]\(https:\/\/[^\s)]{1,2048}\)/giu;
 const SLUG_TEXT = /\b[a-z0-9][a-z0-9-]*\/[a-z0-9._-]+\b/giu;
+const NUMBER_WORD = String.raw`(?:#|pr\s*#?|pull(?:[\s-]+request)?\s*#?)\s*`;
 
-function wholeWord(prose: string, word: string): boolean {
-  const escaped = word.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
-  return new RegExp(`(?<![a-z0-9._-])${escaped}(?![a-z0-9._-])`, "iu").test(prose);
+function escaped(text: string): string {
+  return text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
+}
+
+// "primary's #7", "owner/name#7", "PR 7 in primary": a repository and the number in one phrase.
+function pairs(prose: string, repository: string, number: number): boolean {
+  const name = escaped(repository);
+  const digits = String(number);
+  const before = String.raw`(?<![a-z0-9._/-])${name}(?:['’]s)?[\s:,-]{0,3}${NUMBER_WORD}${digits}\b`;
+  const after = String.raw`${NUMBER_WORD}${digits}\s+(?:in|of|from|on|im|aus|von)\s+(?:the\s+|dem\s+)?${name}(?![a-z0-9._/-])`;
+  return new RegExp(`${before}|${after}`, "iu").test(prose);
 }
 
 /**
- * The message names a second target with the linked number: the number on its own ("#7", "PR 7")
- * together with another repository, by slug or by the name of another repository of the Pod.
- * A caption or a link label that only repeats the linked number is the same reference.
+ * The other repositories the message itself pairs with the linked number, as lowercase slugs. A
+ * second target exists only where a repository and that number stand together; a caption, a link
+ * label or an unrelated slash-separated phrase such as "CI/CD" names none.
  */
-function namesDistinctTarget(
+function pairedRepositories(
   content: string,
   linked: { readonly repository: string; readonly number: number },
   pod: ResolvedGitHubPod,
-): boolean {
+): readonly string[] {
   const prose = content.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ");
-  const reference = new RegExp(
-    String.raw`(?:#|\b(?:pr|pull(?:[\s-]+request)?)\s*#?\s*)${String(linked.number)}\b`,
-    "iu",
-  );
-  if (!reference.test(prose)) return false;
   const linkedSlug = linked.repository.toLowerCase();
-  const slugs = (prose.match(SLUG_TEXT) ?? []).map((slug) => slug.toLowerCase());
-  if (slugs.some((slug) => slug !== linkedSlug)) return true;
-  return pod.pod.repositories.some(
-    ({ owner, name }) => `${owner}/${name}`.toLowerCase() !== linkedSlug && wholeWord(prose, name),
-  );
+  const candidates = new Map<string, string>();
+  for (const slug of prose.match(SLUG_TEXT) ?? []) candidates.set(slug, slug.toLowerCase());
+  for (const { owner, name } of pod.pod.repositories) {
+    const slug = `${owner}/${name}`.toLowerCase();
+    candidates.set(slug, slug);
+    candidates.set(name, slug);
+  }
+  const paired = new Set<string>();
+  for (const [text, slug] of candidates) {
+    if (slug !== linkedSlug && pairs(prose, text, linked.number)) paired.add(slug);
+  }
+  return [...paired];
 }
 
 function explicitPull(
@@ -132,9 +143,9 @@ function explicitPull(
   }
   const [only] = found.values();
   if (found.size !== 1 || only === undefined) return undefined;
-  // The link is the only place the message names this pull request, so a read of that number is
-  // about the linked repository whatever repository the model fills in.
-  return { ...only, exclusive: !namesDistinctTarget(content, only, pod) };
+  // A read of the linked number is about the linked repository whatever repository the model fills
+  // in, except for a repository the message itself pairs with that number.
+  return { ...only, others: pairedRepositories(content, only, pod) };
 }
 
 // What a result card puts into its follow-up message: the server-minted invocation of the stored
@@ -142,10 +153,13 @@ function explicitPull(
 // provider's tool-call id does not.
 const CONTINUATION =
   /\[github-continue:([A-Za-z0-9-]{1,64}):(page|cursor)=([A-Za-z0-9_+/=-]{1,512})\]/u;
-const MAX_CONTINUATION_DEPTH = 100;
 
-type Continuation = NonNullable<GitHubCatalogContext["continuation"]>;
+type Continuation = Extract<
+  NonNullable<GitHubCatalogContext["continuation"]>,
+  { readonly operation: string }
+>;
 type StoredExchange = NonNullable<ChatMessage["toolTranscript"]>["exchanges"][number];
+const UNRESOLVED = { unresolved: true } as const;
 
 function continuationPointer(
   data: Readonly<Record<string, unknown>>,
@@ -178,69 +192,104 @@ function resultRecord(exchange: StoredExchange): Readonly<Record<string, unknown
   return data as Readonly<Record<string, unknown>>;
 }
 
-/**
- * The arguments the provider used for a stored read. When the read was itself a continuation, the
- * model's stored call may lack what the server restored, so the arguments are those of the
- * continuation its message asked for; otherwise they are the stored call's own.
- */
-function effectiveArguments(
-  history: readonly ChatMessage[],
-  owner: ChatMessage,
-  exchange: StoredExchange,
-  operation: string,
-  depth: number,
-): CatalogJsonObject {
-  const restored =
-    depth < MAX_CONTINUATION_DEPTH ? continuationIn(history, owner, depth + 1) : undefined;
-  return restored?.operation === operation ? restored.arguments : storedArguments(exchange.call);
+/** One step back along a chain of continued reads. */
+interface ChainLink {
+  readonly exchange: StoredExchange;
+  readonly operation: string;
+  readonly repository: string;
+  readonly pointer: CatalogJsonObject;
+  /** The message that asked for this read, and everything stored before it. */
+  readonly asked: string;
+  readonly before: readonly ChatMessage[];
 }
 
-// Only a completed GitHub read that itself offered this page or cursor can be continued.
-function continuationFrom(
+/** The one stored exchange of the history with that server-minted invocation. */
+function storedRead(
   history: readonly ChatMessage[],
-  owner: ChatMessage,
-  exchange: StoredExchange,
-  target: { readonly kind: string; readonly value: string; readonly depth: number },
-): Continuation | undefined {
-  const data = resultRecord(exchange);
-  const pointer =
-    data === undefined ? undefined : continuationPointer(data, target.kind, target.value);
-  if (data === undefined || pointer === undefined) return undefined;
-  const { operation, repository } = data;
-  if (typeof operation !== "string" || typeof repository !== "string") return undefined;
-  const prior = effectiveArguments(history, owner, exchange, operation, target.depth);
-  return { operation, arguments: { ...prior, repository, ...pointer } };
-}
-
-/** The read a message continues: the one exchange of an earlier message with that invocation. */
-function continuationIn(
-  history: readonly ChatMessage[],
-  message: ChatMessage,
-  depth: number,
-): Continuation | undefined {
-  const [, invocationId, kind, value] = CONTINUATION.exec(message.content) ?? [];
-  if (invocationId === undefined || kind === undefined || value === undefined) return undefined;
-  const earlier = history.slice(
-    0,
-    Math.max(
-      0,
-      history.findIndex(({ id }) => id === message.id),
-    ),
-  );
-  for (const owner of earlier) {
+  invocationId: string,
+):
+  | { readonly index: number; readonly owner: ChatMessage; readonly exchange: StoredExchange }
+  | undefined {
+  for (const [index, owner] of history.entries()) {
     const exchange = owner.toolTranscript?.exchanges.find(
       ({ result }) => result?.invocationId === invocationId,
     );
-    if (exchange !== undefined)
-      return continuationFrom(earlier, owner, exchange, { kind, value, depth });
+    if (exchange !== undefined) return { index, owner, exchange };
   }
   return undefined;
 }
 
-function continuationOf(deps: GitHubTurnDeps, message: ChatMessage): Continuation | undefined {
+/** The operation and repository a completed GitHub read reports, when it offered that pointer. */
+function offeredPage(
+  exchange: StoredExchange,
+  kind: string,
+  value: string,
+): Pick<ChainLink, "operation" | "repository" | "pointer"> | undefined {
+  const data = resultRecord(exchange);
+  const pointer = data === undefined ? undefined : continuationPointer(data, kind, value);
+  if (data === undefined || pointer === undefined) return undefined;
+  const { operation, repository } = data;
+  return typeof operation === "string" && typeof repository === "string"
+    ? { operation, repository, pointer }
+    : undefined;
+}
+
+// The read a message continues: the one exchange of an earlier message with that invocation, which
+// must be a completed GitHub read that itself offered this page or cursor.
+function chainLink(history: readonly ChatMessage[], content: string): ChainLink | undefined {
+  const [, invocationId, kind, value] = CONTINUATION.exec(content) ?? [];
+  if (invocationId === undefined || kind === undefined || value === undefined) return undefined;
+  const stored = storedRead(history, invocationId);
+  const offered = stored === undefined ? undefined : offeredPage(stored.exchange, kind, value);
+  if (stored === undefined || offered === undefined) return undefined;
+  return {
+    ...offered,
+    exchange: stored.exchange,
+    asked: stored.owner.content,
+    before: history.slice(0, stored.index),
+  };
+}
+
+/**
+ * The exact read a continuation message asks for. The arguments are those the provider used for the
+ * first read of the chain: a later page's stored call may lack what the server restored, so the
+ * chain is followed back to the read that was not itself a continuation of the same operation.
+ * Every step leads to a strictly earlier message, so the walk ends, however long the chain is. A
+ * reference that cannot be followed to that read yields nothing, and the turn then refuses.
+ */
+function resolveContinuation(
+  history: readonly ChatMessage[],
+  content: string,
+): Continuation | undefined {
+  const target = chainLink(history, content);
+  if (target === undefined) return undefined;
+  let root = target;
+  while (CONTINUATION.test(root.asked)) {
+    const earlier = chainLink(root.before, root.asked);
+    if (earlier === undefined) return undefined;
+    if (earlier.operation !== target.operation) break;
+    root = earlier;
+  }
+  return {
+    operation: target.operation,
+    arguments: {
+      ...storedArguments(root.exchange.call),
+      repository: target.repository,
+      ...target.pointer,
+    },
+  };
+}
+
+// An ordinary turn carries no reference and reads no history for this.
+function continuationOf(
+  deps: GitHubTurnDeps,
+  message: ChatMessage,
+): GitHubCatalogContext["continuation"] {
+  if (!CONTINUATION.test(message.content)) return undefined;
   const stored = deps.store.listMessages(message.chatId);
-  const history = stored.some(({ id }) => id === message.id) ? stored : [...stored, message];
-  return continuationIn(history, message, 0);
+  const index = stored.findIndex(({ id }) => id === message.id);
+  const earlier = index === -1 ? stored : stored.slice(0, index);
+  return resolveContinuation(earlier, message.content) ?? UNRESOLVED;
 }
 
 function currentPod(deps: GitHubTurnDeps, chatId: string): ResolvedGitHubPod | undefined {

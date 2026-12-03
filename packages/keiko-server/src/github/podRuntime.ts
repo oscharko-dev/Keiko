@@ -47,6 +47,19 @@ export interface ResolvedGitHubPod {
   readonly binding: GitHubReadBinding;
 }
 
+/**
+ * What a Pod removal reports while it runs under the write lease. Each step is called when it has
+ * happened, so a failure of a later step cannot hide an earlier one.
+ */
+export interface GitHubPodRemovalSteps {
+  /** Detach the Pod from its Chats; called before the Pod's row is dropped. */
+  readonly detach: (podId: string) => void;
+  /** The last Pod of a connection took its stored token along. */
+  readonly connectionRetired: () => void;
+  /** The Pod's row is gone. */
+  readonly finished: () => void;
+}
+
 export interface GitHubPodRuntime {
   readonly list: (ownerDigest: string) => readonly GitHubPodView[];
   readonly get: (ownerDigest: string, podId: string) => GitHubPodView | undefined;
@@ -79,17 +92,13 @@ export interface GitHubPodRuntime {
     podId: string,
     revision: number,
     context: OperationContext,
-    detach: () => void,
+    steps: GitHubPodRemovalSteps,
   ) => void;
-  /**
-   * Finishes removals an earlier request started. `finished` is called after each one committed,
-   * so a refusal on a later one cannot hide an earlier completion.
-   */
+  /** Finishes removals an earlier request started, reporting each step as it happens. */
   readonly finishRemovals: (
     ownerDigest: string,
     correlationId: string,
-    detach: (podId: string) => void,
-    finished: (podId: string) => void,
+    steps: GitHubPodRemovalSteps,
   ) => void;
   /**
    * Removes a connection only while no Pod names it, decided under the same lease as every Pod
@@ -362,19 +371,29 @@ class PodRuntime implements GitHubPodRuntime {
   // Under the write lease: a connection has no page of its own, so the last Pod that used it takes
   // its stored token along. Another Pod on the same connection, also one whose own removal is
   // still pending, keeps it.
-  #retireIfUnused(removed: GitHubStoredPod, correlationId: string): void {
+  // Under the write lease: a connection has no page of its own, so the last Pod that used it takes
+  // its stored token along. Another Pod on the same connection, also one whose own removal is
+  // still pending, keeps it. The retirement is reported the moment it happened, so it is on record
+  // even when a later step of the removal fails and only a replay finishes it.
+  #retireIfUnused(removed: GitHubStoredPod, correlationId: string, retired: () => void): void {
     const { active, removals } = this.#store.snapshot();
     const shared = [...active, ...removals].some(
       (pod) => pod.id !== removed.id && pod.connection.id === removed.connection.id,
     );
-    if (!shared)
-      this.#options.connections.retireWithinPodWriteLease(removed.connection.id, correlationId);
+    if (shared) return;
+    if (this.#options.connections.retireWithinPodWriteLease(removed.connection.id, correlationId))
+      retired();
   }
 
   // The intent to remove is durable before the Chats are detached. A Pod whose removal was started
   // is no longer offered or resolved, and a removal that stopped half-way is finished by a retry
   // with the same revision or by `finishRemovals`, so a Pod never survives without its bindings.
-  remove(podId: string, revision: number, context: OperationContext, detach: () => void): void {
+  remove(
+    podId: string,
+    revision: number,
+    context: OperationContext,
+    steps: GitHubPodRemovalSteps,
+  ): void {
     this.#options.connections.withPodWriteLease(() => {
       assertCurrent(context);
       const pending = (): GitHubStoredPod | undefined =>
@@ -387,18 +406,15 @@ class PodRuntime implements GitHubPodRuntime {
         this.#store.startRemoval(podId);
       } else if (started.revision !== revision) throw new GitHubPodError("changed");
       const removed = started ?? pending();
-      detach();
-      if (removed !== undefined) this.#retireIfUnused(removed, context.correlationId);
+      steps.detach(podId);
+      if (removed !== undefined)
+        this.#retireIfUnused(removed, context.correlationId, steps.connectionRetired);
       this.#store.finishRemoval(podId);
+      steps.finished();
     });
   }
 
-  finishRemovals(
-    ownerDigest: string,
-    correlationId: string,
-    detach: (podId: string) => void,
-    finished: (podId: string) => void,
-  ): void {
+  finishRemovals(ownerDigest: string, correlationId: string, steps: GitHubPodRemovalSteps): void {
     if (!isGitHubPodOwner(ownerDigest)) return;
     const started = (): readonly GitHubStoredPod[] =>
       this.#store.removals().filter((pod) => pod.ownerDigest === ownerDigest);
@@ -406,10 +422,10 @@ class PodRuntime implements GitHubPodRuntime {
     if (started().length === 0) return;
     this.#options.connections.withPodWriteLease(() => {
       for (const pod of started()) {
-        detach(pod.id);
-        this.#retireIfUnused(pod, correlationId);
+        steps.detach(pod.id);
+        this.#retireIfUnused(pod, correlationId, steps.connectionRetired);
         this.#store.finishRemoval(pod.id);
-        finished(pod.id);
+        steps.finished();
       }
     });
   }

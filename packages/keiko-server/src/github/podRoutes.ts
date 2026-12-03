@@ -28,8 +28,10 @@ import {
 } from "./podActivity.js";
 import { gitHubPodDisplayName, gitHubPodSelection, positivePodInteger } from "./podData.js";
 import { MAX_GITHUB_REPOSITORY_PAGE } from "./podRepositories.js";
-import { GitHubPodError, type GitHubPodRuntime } from "./podRuntime.js";
+import { recordGitHubConnectionActivity } from "./connectionActivity.js";
+import { GitHubPodError, type GitHubPodRemovalSteps, type GitHubPodRuntime } from "./podRuntime.js";
 import { GitHubPodStorageError } from "./podStore.js";
+import { gitHubStorageFailure } from "./storageFailure.js";
 
 type Deps = Pick<
   UiHandlerDeps,
@@ -125,13 +127,13 @@ function reportRouteError(
     reportFailure(ctx, pods, action, "storage-busy");
     return refusal(ctx, 503, "GITHUB_PODS_BUSY", "The GitHub Pod store is busy. Retry shortly.");
   }
-  const storage = error instanceof GitHubPodStorageError ? error : undefined;
+  const storage = gitHubStorageFailure(error);
   reportFailure(ctx, pods, action, storage === undefined ? "internal" : "storage-unavailable");
   emitServerDiagnostic(
     diagnostics ?? defaultServerDiagnosticSink,
     serverDiagnosticFromError({
       correlationId: correlationIdOrUnknown(ctx.correlationId),
-      operation: storage === undefined ? "github.pod.route" : `github.pod.store-${storage.phase}`,
+      operation: storage?.operation ?? "github.pod.route",
       source: "github-pod-routes",
       error,
       redact: () => "server-operation-failed",
@@ -189,6 +191,26 @@ async function withPodRequest(
   }
 }
 
+// A removed Pod is one line; a connection it took along is a second one, in the connection
+// operation, so a timeline tells a kept shared connection from a retired last one.
+function removalSteps(
+  deps: Deps,
+  pods: GitHubPodRuntime,
+  correlationId: string,
+): GitHubPodRemovalSteps {
+  return {
+    detach: (podId): void => {
+      detachDeletedPod(deps, pods, podId, correlationId);
+    },
+    connectionRetired: (): void => {
+      recordGitHubConnectionActivity(pods.activityLog, correlationId, "delete", "completed");
+    },
+    finished: (): void => {
+      recordGitHubPodActivity(pods.activityLog, correlationId, "delete", "completed");
+    },
+  };
+}
+
 // A removal that stopped after its intent became durable is finished by the next listing, so a
 // person who does not retry the failed request still ends with the Pod gone and its Chats detached.
 function finishStartedRemovals(
@@ -199,16 +221,7 @@ function finishStartedRemovals(
 ): void {
   const { correlationId, ownerDigest, signal } = authority;
   try {
-    pods.finishRemovals(
-      ownerDigest,
-      correlationId,
-      (podId) => {
-        detachDeletedPod(deps, pods, podId, correlationId);
-      },
-      () => {
-        recordGitHubPodActivity(pods.activityLog, correlationId, "delete", "completed");
-      },
-    );
+    pods.finishRemovals(ownerDigest, correlationId, removalSteps(deps, pods, correlationId));
   } catch (error) {
     // An unreadable store fails the listing itself, which reports it once.
     if (error instanceof GitHubPodStorageError && error.phase === "read") throw error;
@@ -412,10 +425,8 @@ async function updateExisting(
     return invalidRequest(ctx, pods, action === "update" ? updateAction(body) : action);
   if (action === "delete") {
     if (Object.keys(body).length !== 1) return invalidRequest(ctx, pods, action);
-    pods.remove(podId, expectedRevision, authority, () => {
-      detachDeletedPod(deps, pods, podId, authority.correlationId);
-    });
-    recordGitHubPodActivity(pods.activityLog, authority.correlationId, action, "completed");
+    const steps = removalSteps(deps, pods, authority.correlationId);
+    pods.remove(podId, expectedRevision, authority, steps);
     return result({ ok: true });
   }
   if (action === "add-repository") {

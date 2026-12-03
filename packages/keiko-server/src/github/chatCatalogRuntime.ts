@@ -44,21 +44,27 @@ export interface GitHubCatalogContext extends ToolConsumerContext {
   readonly current: () => boolean;
   readonly maxTextBytes: number;
   /**
-   * The pull request the person linked. `exclusive` is set unless the message itself names a
-   * second target with that number: the number on its own together with another repository. A
-   * read of that number is then about the linked repository whatever repository the model
-   * supplies; a link label or a caption repeating the number is the same reference.
+   * The pull request the person linked. A read of its number is about the linked repository
+   * whatever repository the model supplies, unless the model names one of `others`: the
+   * repositories the message itself pairs with that number, as lowercase slugs.
    */
   readonly explicitPull?:
-    | { readonly repository: string; readonly number: number; readonly exclusive?: boolean }
+    | {
+        readonly repository: string;
+        readonly number: number;
+        readonly others?: readonly string[];
+      }
     | undefined;
   /**
-   * The earlier read a person continues from its result card. The card names the stored call and
+   * The earlier read a person continues from its result card. The card names the stored read and
    * the page; the exact arguments, including a path or a check name with any characters, come
-   * from that stored call and never from the message text.
+   * from the stored chain and never from the message text. A reference that cannot be resolved
+   * is `unresolved`: every read of that turn is then refused before any request.
    */
   readonly continuation?:
-    { readonly operation: string; readonly arguments: CatalogJsonObject } | undefined;
+    | { readonly operation: string; readonly arguments: CatalogJsonObject }
+    | { readonly unresolved: true }
+    | undefined;
   readonly observeRead?: () => void;
 }
 
@@ -171,16 +177,28 @@ function scopeAdd(
   };
 }
 
+// A read of the linked number is about the linked repository, unless the model names a repository
+// the message itself paired with that number.
+function linkedArguments(
+  args: CatalogJsonObject,
+  reference: NonNullable<GitHubCatalogContext["explicitPull"]>,
+): CatalogJsonObject {
+  if (args.number !== reference.number) return args;
+  const supplied = typeof args.repository === "string" ? args.repository.toLowerCase() : undefined;
+  if (supplied !== undefined && reference.others?.includes(supplied) === true) return args;
+  return { ...args, repository: reference.repository };
+}
+
 function explicitArguments(
   args: CatalogJsonObject,
   context: GitHubCatalogContext,
   operation: string,
-): CatalogJsonObject {
-  if (context.continuation?.operation === operation) return context.continuation.arguments;
+): CatalogJsonObject | null {
+  const continued = context.continuation;
+  if (continued !== undefined && "unresolved" in continued) return null;
+  if (continued?.operation === operation) return continued.arguments;
   const reference = context.explicitPull;
-  if (reference === undefined || args.number !== reference.number) return args;
-  if (args.repository !== undefined && reference.exclusive !== true) return args;
-  return { ...args, repository: reference.repository };
+  return reference === undefined ? args : linkedArguments(args, reference);
 }
 
 export function githubChatToolDefinitions(): readonly ToolDefinition[] {

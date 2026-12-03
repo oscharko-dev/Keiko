@@ -15,7 +15,8 @@ export type GitHubOperationRequest =
     }
   | { readonly kind: "review-threads"; readonly variables: CatalogJsonObject };
 
-const GITHUB_READ_PAGE_SIZE = 20;
+/** How many items one page of a paged read asks GitHub for. */
+export const GITHUB_READ_PAGE_SIZE = 20;
 
 const PAGED = new Set<GitHubReadTool>([
   "github.pull-requests",

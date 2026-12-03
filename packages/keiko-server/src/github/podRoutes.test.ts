@@ -396,7 +396,11 @@ describe("GitHub Pod human routes", () => {
   /** How many started removals a further pass would still finish. */
   function pendingRemovals(f: Fixture, pods: GitHubPodRuntime): number {
     const finished = vi.fn();
-    pods.finishRemovals(f.ownerDigest, CORRELATION, () => undefined, finished);
+    pods.finishRemovals(f.ownerDigest, CORRELATION, {
+      detach: () => undefined,
+      connectionRetired: () => undefined,
+      finished,
+    });
     return finished.mock.calls.length;
   }
 
@@ -531,6 +535,87 @@ describe("GitHub Pod human routes", () => {
     expect((await removePod(f, second)).status).toBe(200);
     expect(f.connections.custody.list(CORRELATION)).toEqual([]);
     expect(f.connections.read(verified)).toBeUndefined();
+  });
+
+  function connectionRetirements(f: Fixture): number {
+    f.sink.flush?.();
+    return persistedActivityLogLines(
+      readPersistedActivityLog(f.stateDir),
+      "github.connection.activity",
+    ).filter((line) => line.includes('"action":"delete"') && line.includes('"outcome":"completed"'))
+      .length;
+  }
+
+  it("records a retired connection for the last Pod only, in the connection operation", async () => {
+    const f = fixture();
+    const verified = await connection(f);
+    const first = await createPod(f, verified);
+    const created = await invoke(f, {
+      method: "POST",
+      suffix: "/pods",
+      body: {
+        displayName: "Second fixture Pod",
+        connection: verified,
+        repositories: [SECOND],
+        defaultRepositoryId: SECOND.id,
+      },
+    });
+    expect(created.status).toBe(200);
+    const second = f.pods.list(f.ownerDigest).find(({ id }) => id !== first.id);
+    if (second === undefined) throw new Error("Missing second fixture Pod.");
+    expect((await removePod(f, first)).status).toBe(200);
+    expect(connectionRetirements(f)).toBe(0);
+    expect((await removePod(f, second)).status).toBe(200);
+    expect(connectionRetirements(f)).toBe(1);
+  });
+
+  it("keeps the retirement on record when the removal is only finished by a replay", async () => {
+    const { f } = await interruptedRemoval();
+    // The token went with the first attempt, whose last write then failed.
+    expect(f.connections.custody.list(CORRELATION)).toEqual([]);
+    expect(connectionRetirements(f)).toBe(1);
+    expect((await invoke(f, { method: "GET", suffix: "/pods" })).status).toBe(200);
+    expect(connectionRetirements(f)).toBe(1);
+    expect(removalActivities(f).at(-1)).toMatchObject({ action: "delete", outcome: "completed" });
+  });
+
+  it("answers 503 with the connection store's diagnostic when the token cannot be retired, and stays retryable", async () => {
+    const f = fixture();
+    const verified = await connection(f);
+    const pod = await createPod(f, verified);
+    const write = privateJson.savePrivateJson;
+    const denied = vi.spyOn(privateJson, "savePrivateJson").mockImplementation((path, value) => {
+      if (path.endsWith("github-connections.metadata.json"))
+        throw Object.assign(new Error("Synthetic connection metadata EACCES"), { code: "EACCES" });
+      write(path, value);
+    });
+    try {
+      expect((await removePod(f, pod)).status).toBe(503);
+    } finally {
+      denied.mockRestore();
+    }
+    expect(f.diagnostic.mock.calls.map(([record]) => record.operation)).toEqual([
+      "github.connection.store-write",
+    ]);
+    expect(f.connections.custody.list(CORRELATION).map(({ id }) => id)).toEqual([verified.id]);
+    expect((await removePod(f, pod)).status).toBe(200);
+    expect(f.connections.custody.list(CORRELATION)).toEqual([]);
+    expect(f.pods.list(f.ownerDigest)).toEqual([]);
+  });
+
+  it("keeps a connection and answers 503 while Pod ownership cannot be read", async () => {
+    const f = fixture();
+    const verified = await connection(f);
+    await createPod(f, verified);
+    const path = join(f.stateDir, "credentials", "github-pods.metadata.json");
+    const stored = readFileSync(path, "utf8");
+    writeFileSync(path, `${stored}{`);
+    const refused = await invokeConnectionDelete(f, verified);
+    expect(refused.status).toBe(503);
+    expect(f.diagnostic.mock.calls.map(([record]) => record.operation)).toEqual([
+      "github.pod.store-read",
+    ]);
+    expect(f.connections.custody.list(CORRELATION).map(({ id }) => id)).toEqual([verified.id]);
   });
 
   it("keeps the token when a Pod removal is refused for a stale revision", async () => {

@@ -384,11 +384,33 @@ function CardPanel({
   return null;
 }
 
+/** The longest delay a timer takes; a later end is approached in steps. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+// The current time, kept current across the moment a shown token ends: a card that stays open must
+// turn to "token expired" when that moment passes, not only when it is mounted again.
+function useClockUntil(expiry: number | undefined): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (expiry === undefined || expiry <= now) return;
+    const timer = setTimeout(
+      () => {
+        setNow(Date.now());
+      },
+      Math.min(expiry - now + 1, MAX_TIMER_MS),
+    );
+    return (): void => {
+      clearTimeout(timer);
+    };
+  }, [expiry, now]);
+  return now;
+}
+
 export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
   const { pod, connection, onEdit } = props;
   const t = useOptionalWidgetTranslate();
   const ctrl = useGitHubPodCard(pod, connection);
-  const [now] = useState(() => Date.now());
+  const now = useClockUntil(expiryTime(connection));
   const state = gitHubPodState(props, ctrl.busy && ctrl.operation !== "remove", now);
   return (
     <li className={`acx-card ${styles.cmpPodCard}`} data-testid="github-pod">

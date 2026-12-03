@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -633,6 +633,43 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(card.queryByRole("button", { name: labels.update })).not.toBeInTheDocument();
     await user.click(card.getByRole("button", { name: labels.replace }));
     expect(card.getByLabelText(labels.newToken)).toHaveFocus();
+    expect(updateGitHubPod).not.toHaveBeenCalled();
+  });
+
+  it("turns to Replace token when the shown token ends while the card stays open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const soon = { ...CONNECTION, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+      await showPods(locale, { connections: [soon] });
+      const card = within((await screen.findAllByTestId("github-pod"))[0] as HTMLElement);
+      expect(card.queryByTestId("github-pod-state")).not.toBeInTheDocument();
+      // The token ends, and the server then reports the connection as no longer current.
+      vi.mocked(listGitHubPods).mockResolvedValue([
+        { ...POD, connectionCurrent: false },
+        { ...OTHER, connectionCurrent: false },
+      ]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(61_000);
+        window.dispatchEvent(new Event("keiko:github-connectors-changed"));
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(await card.findByTestId("github-pod-state")).toHaveTextContent(labels.expired);
+      expect(card.getByRole("button", { name: labels.replace })).toBeVisible();
+      expect(card.queryByRole("button", { name: labels.update })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stores no candidate token when the Pods cannot be read for a replacement", async () => {
+    const user = userEvent.setup();
+    await showPods(locale);
+    vi.mocked(listGitHubPods).mockRejectedValue(new Error("Synthetic Pod listing failure"));
+    const card = within(await choose(user, labels.more, labels.replace));
+    await user.type(card.getByLabelText(labels.newToken), "synthetic-new-token");
+    await user.click(card.getByRole("button", { name: labels.saveToken }));
+    expect(await card.findByRole("alert")).toHaveTextContent(labels.failed);
+    expect(saveGitHubConnection).not.toHaveBeenCalled();
     expect(updateGitHubPod).not.toHaveBeenCalled();
   });
 

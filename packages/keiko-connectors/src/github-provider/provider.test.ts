@@ -684,6 +684,62 @@ describe("GitHub managed review threads bind content to the repository node", ()
 describe("GitHub managed review queue binds every item to the repository", () => {
   const second = { ...QUEUE_ITEM, number: 43, node_id: "PR_second" };
 
+  /** A full page of twenty items, each of which verifies when asked. */
+  function fullPage(count: number): readonly { number: number; node_id: string }[] {
+    return Array.from({ length: count }, (_, index) => ({
+      ...QUEUE_ITEM,
+      number: 100 + index,
+      node_id: `PR_${String(index)}`,
+    }));
+  }
+
+  it("verifies a full page a few reads at a time, never as one burst", async () => {
+    const f = fixture();
+    const page = fullPage(20);
+    let inFlight = 0;
+    let peak = 0;
+    f.request
+      .mockResolvedValueOnce(response(LIVE_IDENTITY))
+      .mockResolvedValueOnce(response({ items: page }))
+      .mockImplementation(async (_binding, request) => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await Promise.resolve();
+        inFlight -= 1;
+        const number = Number((request as { path: string }).path.split("/").at(-1));
+        return response(page.find((item) => item.number === number));
+      });
+    const result = await tool(f, "github.review-queue").execute({}, context);
+    expect(result.data.items).toHaveLength(20);
+    expect(f.request).toHaveBeenCalledTimes(22);
+    expect(peak).toBeLessThanOrEqual(4);
+  });
+
+  it("dispatches no verification read for a page larger than the one it asked for", async () => {
+    const f = fixture();
+    f.request
+      .mockResolvedValueOnce(response(LIVE_IDENTITY))
+      .mockResolvedValueOnce(response({ items: fullPage(60) }));
+    const result = await tool(f, "github.review-queue").execute({}, context);
+    expect(result.data).toMatchObject({ outcome: "refused" });
+    expect(result.data.items).toBeUndefined();
+    expect(f.request).toHaveBeenCalledTimes(2);
+  });
+
+  it("schedules no further verification read after the first refusal", async () => {
+    const f = fixture();
+    const page = fullPage(20);
+    f.request
+      .mockResolvedValueOnce(response(LIVE_IDENTITY))
+      .mockResolvedValueOnce(response({ items: page }))
+      .mockResolvedValue(response({ ...QUEUE_ITEM, node_id: "PR_another_repository" }));
+    const result = await tool(f, "github.review-queue").execute({}, context);
+    expect(result.data).toMatchObject({ outcome: "refused", reason: "repository-unavailable" });
+    expect(result.data.items).toBeUndefined();
+    // Identity, search, and at most one read per worker before the refusal is known.
+    expect(f.request.mock.calls.length).toBeLessThanOrEqual(2 + 4);
+  });
+
   it("verifies each item by an ID-addressed pull read", async () => {
     const f = fixture();
     f.request

@@ -19,6 +19,8 @@ import { createRequestCancellation } from "../request-cancellation.js";
 import { errorBody } from "../route-error.js";
 import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
 import { recordGitHubConnectionActivity } from "./connectionActivity.js";
+import { GitHubPodStorageError } from "./podStore.js";
+import { gitHubStorageFailure } from "./storageFailure.js";
 import type { GitHubConnectionRuntime } from "./wiring.js";
 
 type SettingsDeps = Pick<
@@ -75,6 +77,16 @@ function reportRefusal(
   );
 }
 
+// The connection store names its closed kind. The Pod store is read to protect a connection in
+// use and written when a removal is finished: a failed read could not open it, a failed write
+// could not make it durable.
+function storageErrorKind(error: unknown): Parameters<typeof recordGitHubConnectionActivity>[5] {
+  if (error instanceof GitHubConnectionStorageError) return error.kind;
+  if (error instanceof GitHubPodStorageError)
+    return error.phase === "read" ? "open-failed" : "durability-failed";
+  return "internal";
+}
+
 function reportUnexpectedError(
   context: RouteContext,
   runtime: GitHubConnectionRuntime,
@@ -83,7 +95,7 @@ function reportUnexpectedError(
   error: unknown,
 ): RouteResult {
   const correlationId = correlationIdOrUnknown(context.correlationId);
-  const storage = error instanceof GitHubConnectionStorageError ? error : undefined;
+  const storage = gitHubStorageFailure(error);
   const reason = storage === undefined ? "internal" : "storage-unavailable";
   recordGitHubConnectionActivity(
     runtime.activityLog,
@@ -91,16 +103,13 @@ function reportUnexpectedError(
     action,
     "refused",
     reason,
-    storage?.kind ?? "internal",
+    storageErrorKind(error),
   );
   emitServerDiagnostic(
     diagnostics ?? defaultServerDiagnosticSink,
     serverDiagnosticFromError({
       correlationId,
-      operation:
-        storage === undefined
-          ? "github.connection.route"
-          : `github.connection.store-${storage.phase}`,
+      operation: storage?.operation ?? "github.connection.route",
       source: "github-connection-routes",
       error,
       redact: () => "server-operation-failed",

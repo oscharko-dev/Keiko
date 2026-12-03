@@ -30,6 +30,7 @@ import {
 import {
   githubOperationRequest,
   githubPullVerificationRequest,
+  GITHUB_READ_PAGE_SIZE,
   githubReadNeedsIdentityCheck,
   githubRepositoryIdentityRequest,
   type GitHubOperationRequest,
@@ -66,13 +67,14 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   readonly maxTextBytes: (context: Context) => number;
   /**
    * The composing host may replace the requested arguments, for example with the exact arguments
-   * of the read a person continues. What it returns is validated like a request.
+   * of the read a person continues. What it returns is validated like a request; `null` refuses
+   * the read before any request, for a target the host cannot establish.
    */
   readonly selectArguments?: (
     requested: CatalogJsonObject,
     context: Context,
     operation: GitHubReadTool,
-  ) => CatalogJsonObject;
+  ) => CatalogJsonObject | null;
   /** A composing Chat may project an add button only for a link the person supplied. */
   readonly scopeAdd?: (repository: unknown, context: Context) => CatalogJsonObject | undefined;
   readonly request: (
@@ -352,6 +354,9 @@ async function queueItemRefusal<Context extends ManagedMcpInvocationContext>(
  * A search matches a repository by name. Every item it returned must be confirmed as the approved
  * repository's own pull request, or the whole read is refused with no content.
  */
+/** Verification reads of one search page run a few at a time, never as one burst. */
+const QUEUE_VERIFICATION_CONCURRENCY = 4;
+
 async function queueRefusal<Context extends ManagedMcpInvocationContext>(
   read: GitHubSlugRead<Context>,
   response: GitHubHttpReadResult,
@@ -360,8 +365,24 @@ async function queueRefusal<Context extends ManagedMcpInvocationContext>(
     return undefined;
   const items = queueItems(response.body);
   if (items === undefined) return undefined;
-  const checked = await Promise.all(items.map((item) => queueItemRefusal(read, item)));
-  return checked.find((refused) => refused !== undefined);
+  // A page larger than the one asked for is not an answer to this request: nothing is dispatched.
+  if (items.length > GITHUB_READ_PAGE_SIZE) return refusal("github-response-unavailable");
+  const state: { next: number; refused: ManagedMcpToolResult | undefined } = {
+    next: 0,
+    refused: undefined,
+  };
+  // The first refusal is terminal: no further verification read is scheduled after it.
+  const work = async (): Promise<void> => {
+    if (state.refused !== undefined || state.next >= items.length) return;
+    const item = items[state.next];
+    state.next += 1;
+    const refused = await queueItemRefusal(read, item);
+    state.refused ??= refused;
+    return work();
+  };
+  const width = Math.min(QUEUE_VERIFICATION_CONCURRENCY, items.length);
+  await Promise.all(Array.from({ length: width }, work));
+  return state.refused;
 }
 
 function selectedArguments<Context extends ManagedMcpInvocationContext>(
@@ -373,6 +394,7 @@ function selectedArguments<Context extends ManagedMcpInvocationContext>(
   const verified = argumentsFor(input, operation);
   if (verified === undefined) return undefined;
   const selected = options.selectArguments?.(verified, context, operation.tool);
+  if (selected === null) return undefined;
   return selected === undefined || selected === verified
     ? verified
     : argumentsFor(selected, operation);

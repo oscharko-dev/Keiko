@@ -119,7 +119,7 @@ describe("GitHub Chat catalog composition", () => {
 
   describe("single explicit pull-request link", () => {
     async function readWith(
-      explicitPull: { repository: string; number: number; exclusive?: boolean } | undefined,
+      explicitPull: { repository: string; number: number; others?: readonly string[] } | undefined,
       args: Record<string, string | number>,
     ): Promise<{ data: unknown; calls: number }> {
       const request = vi.fn<GitHubConnectionRuntime["request"]>().mockResolvedValue({
@@ -157,9 +157,9 @@ describe("GitHub Chat catalog composition", () => {
       }
     }
 
-    it("binds an exclusive link over a mismatched model-supplied repository", async () => {
+    it("binds the link over a repository the model supplies and the message did not pair", async () => {
       const outcome = await readWith(
-        { repository: "synthetic/other", number: 12, exclusive: true },
+        { repository: "synthetic/other", number: 12, others: [] },
         { repository: "synthetic/sample", number: 12 },
       );
       expect(outcome.calls).toBe(0);
@@ -169,13 +169,19 @@ describe("GitHub Chat catalog composition", () => {
       });
     });
 
-    it("keeps an independently specified target when the request has several targets", async () => {
-      const outcome = await readWith(
-        { repository: "synthetic/other", number: 12 },
+    it("admits only a repository the message itself paired with that number", async () => {
+      const paired = await readWith(
+        { repository: "synthetic/other", number: 12, others: ["synthetic/sample"] },
+        { repository: "Synthetic/Sample", number: 12 },
+      );
+      expect(paired.calls).toBe(1);
+      expect(paired.data).toMatchObject({ operation: "github.pull-request" });
+      const unpaired = await readWith(
+        { repository: "synthetic/other", number: 12, others: ["synthetic/third"] },
         { repository: "synthetic/sample", number: 12 },
       );
-      expect(outcome.calls).toBe(1);
-      expect(outcome.data).toMatchObject({ operation: "github.pull-request" });
+      expect(unpaired.calls).toBe(0);
+      expect(unpaired.data).toMatchObject({ reason: "repository-outside-scope" });
     });
   });
 });

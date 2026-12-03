@@ -178,7 +178,11 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
       invoke(relay, RUN, "tools/call", { ...read, name: "github.submit-review" }),
     ).resolves.toMatchObject({ isError: true });
     const detachChats = vi.fn<() => void>();
-    f.pods.remove(f.view.id, f.view.revision, f.context, detachChats);
+    f.pods.remove(f.view.id, f.view.revision, f.context, {
+      detach: detachChats,
+      connectionRetired: () => undefined,
+      finished: () => undefined,
+    });
     expect(detachChats).toHaveBeenCalledOnce();
     await expect(invoke(relay, RUN, "tools/call", read)).rejects.toMatchObject({
       reason: "not-admitted",

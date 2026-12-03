@@ -150,10 +150,11 @@ async function verifyConnection(connection: GitHubConnectionView): Promise<Outco
 // proven that Pod's repositories with it, so a Pod the new token cannot serve keeps its working
 // one. The previous connection goes once no Pod is left on it; the server decides that.
 async function replaceToken(connection: GitHubConnectionView, token: string): Promise<Outcome> {
-  const saved = await saveGitHubConnection(connection.baseUrl, token);
-  if (saved.status === "failed") return { problem: saved };
+  // The Pods are read before anything is stored: a failed listing then leaves no candidate behind.
   const pods = await listGitHubPods();
   const affected = pods.filter((pod) => pod.connection.id === connection.id);
+  const saved = await saveGitHubConnection(connection.baseUrl, token);
+  if (saved.status === "failed") return { problem: saved };
   const { moved, problem } = await moveAll(affected, saved.connection);
   if (moved === 0) await discardConnection(saved.connection);
   else if (problem === undefined) await discardConnection(connection);
