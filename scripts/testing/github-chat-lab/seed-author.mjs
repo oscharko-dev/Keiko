@@ -20,6 +20,7 @@ import {
   fixtureTree,
   largeFileBody,
 } from "./fixtures.mjs";
+import { AUTHOR_WORKFLOW_NAME, tokenPullAuthor } from "./lab-roles.mjs";
 import { labRepositoryName, requireLab } from "./lab-session.mjs";
 
 const CHECK_WORKFLOW_NAME = "keiko-lab-checks.yml";
@@ -27,8 +28,15 @@ const PREVIOUS_CHECK_WORKFLOW_DIGESTS = new Set([
   "28daafe81a8b154844f57f3cc3b1b941632e8f93d59a064492ce9145f122f8ff",
   "1e664cbc754629cf6fe9f776dd48c3cc873fa07512ed553efcb5b6b1b6347c2c",
 ]);
+const PREVIOUS_AUTHOR_WORKFLOW_DIGESTS = new Set([
+  "87b0158a47d21ef111c329cc3be854236c28d415230bb84999194252cf790dad",
+]);
 const WORKFLOW_BODY = readFileSync(
   new URL("./check-fixture.workflow.yml", import.meta.url),
+  "utf8",
+);
+const AUTHOR_WORKFLOW_BODY = readFileSync(
+  new URL("./author-fixture.workflow.yml", import.meta.url),
   "utf8",
 );
 
@@ -98,6 +106,17 @@ async function branchSha(api, repo, branch) {
   const ref = expectGitHub(value, 200, "fixture-branch-read-refused");
   requireLab(COMMIT_SHA.test(ref?.object?.sha), "fixture-branch-invalid");
   return ref.object.sha;
+}
+
+/** Runs before every Actions-author seed, so a resumed generation also gets the current file. */
+export async function ensureAuthorWorkflow(api, repository) {
+  await ensureExactContent(
+    api,
+    repository,
+    `.github/workflows/${AUTHOR_WORKFLOW_NAME}`,
+    AUTHOR_WORKFLOW_BODY,
+    PREVIOUS_AUTHOR_WORKFLOW_DIGESTS,
+  );
 }
 
 export async function prepareDefaultBranch(api, repository) {
@@ -185,7 +204,7 @@ async function existingFixturePull(api, repo, branch, key, author) {
   return expectGitHub(await api(`${root(repo)}/pulls/${number}`), 200, "fixture-pull-read-refused");
 }
 
-async function openFixturePull(api, repo, generation, fixture, author) {
+async function openFixturePull(api, repo, generation, fixture, author, openPull) {
   const branch = fixtureBranch(generation.id, fixture.key);
   const existing = await existingFixturePull(api, repo, branch, fixture.key, author);
   if (existing !== undefined) return existing;
@@ -205,20 +224,13 @@ async function openFixturePull(api, repo, generation, fixture, author) {
     );
     await createBranch(api, repo, branch, commit);
   }
-  return expectGitHub(
-    await api(`${root(repo)}/pulls`, {
-      method: "POST",
-      data: {
-        head: branch,
-        base,
-        title: fixtureTitle(fixture.key),
-        body: fixtureBody(fixture.key),
-        draft: fixture.key === "moving-head" || fixture.state === "draft",
-      },
-    }),
-    201,
-    "fixture-pull-create-refused",
-  );
+  return openPull(repo, {
+    head: branch,
+    base,
+    title: fixtureTitle(fixture.key),
+    body: fixtureBody(fixture.key),
+    draft: fixture.key === "moving-head" || fixture.state === "draft",
+  });
 }
 
 async function mergeability(api, path) {
@@ -335,14 +347,25 @@ async function recoverObservedDraft(api, repo, generation, author, record) {
   record("moving-head", observedMovingDraft(pull));
 }
 
-export async function seedAuthorFixtures(api, repo, generation, author, record) {
+/**
+ * `api` performs repository changes. `openPull` decides whose pull requests the fixtures are:
+ * the credential holder's by default, or the workflow identity's in the Actions author mode.
+ */
+export async function seedAuthorFixtures(
+  api,
+  repo,
+  generation,
+  author,
+  record,
+  openPull = tokenPullAuthor(api),
+) {
   for (const fixture of FIXTURES) {
     if (generation.pulls[fixture.key] !== undefined) {
       if (fixture.key === "moving-head")
         await recoverObservedDraft(api, repo, generation, author, record);
       continue;
     }
-    const pull = await openFixturePull(api, repo, generation, fixture, author);
+    const pull = await openFixturePull(api, repo, generation, fixture, author, openPull);
     requireLab(
       Number.isSafeInteger(pull?.number) && COMMIT_SHA.test(pull.head?.sha),
       "fixture-create-invalid",

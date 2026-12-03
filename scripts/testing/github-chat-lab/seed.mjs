@@ -1,11 +1,22 @@
 import { createHash, randomBytes } from "node:crypto";
-import { assertLabRepository, githubActor, labApi } from "./lab-api.mjs";
+import { assertLabRepository } from "./lab-api.mjs";
 import { readFixtureRegistry, saveFixtureRegistry } from "./fixture-registry.mjs";
 import { runLabCommand } from "./lab-cli.mjs";
 import { checkedLabEvidence } from "./lab-evidence.mjs";
-import { loadLabAuthorSession, loadLabSession, requireLab } from "./lab-session.mjs";
+import { labRoles } from "./lab-roles.mjs";
+import {
+  labSessionSecrets,
+  loadLabAuthorSession,
+  loadLabSession,
+  requireLab,
+} from "./lab-session.mjs";
 import { withLabLock } from "./lab-lock.mjs";
-import { prepareDefaultBranch, provisionRepository, seedAuthorFixtures } from "./seed-author.mjs";
+import {
+  ensureAuthorWorkflow,
+  prepareDefaultBranch,
+  provisionRepository,
+  seedAuthorFixtures,
+} from "./seed-author.mjs";
 import {
   archivePreviousGeneration,
   completeReviewFixtures,
@@ -32,16 +43,6 @@ function recordFixture(directory, ledger) {
   };
 }
 
-async function authenticateRoles(session, review, fetchImpl) {
-  const authorApi = labApi(session.authorToken, { fetchImpl });
-  const author = await githubActor(authorApi, "author");
-  if (!review) return { authorApi, author };
-  const reviewerApi = labApi(session.reviewerToken, { fetchImpl });
-  const reviewer = await githubActor(reviewerApi, "reviewer");
-  requireLab(author.id !== reviewer.id, "distinct-lab-accounts-required");
-  return { authorApi, author, reviewerApi, reviewer };
-}
-
 async function assertReviewerAccess(roles, repository) {
   if (roles.reviewerApi === undefined) return;
   const visible = await assertLabRepository(roles.reviewerApi, repository.full_name);
@@ -56,10 +57,12 @@ async function seedAuthor(session, roles) {
   const repository = await provisionRepository(api, session.repository);
   requireLab(repository.permissions?.push === true, "author-repository-write-required");
   await assertReviewerAccess(roles, repository);
+  if (roles.actionsAuthor) await ensureAuthorWorkflow(api, repository);
   const ledger = await pendingGeneration(api, session, repository);
   const record = recordFixture(session.directory, ledger);
-  await seedAuthorFixtures(api, repository, ledger.pending, author, record);
-  await seedAuthorReview(api, repository, ledger.pending, author);
+  await seedAuthorFixtures(api, repository, ledger.pending, author, record, roles.openPull);
+  // The thread comments belong to whoever holds the operating credential.
+  await seedAuthorReview(api, repository, ledger.pending, roles.operator);
   return { api, author, repository, ledger, record };
 }
 
@@ -84,11 +87,11 @@ async function completeSeed(session, prepared, { reviewerApi, reviewer }) {
 }
 
 /** Seed or reset through the same locked path used by the command. */
-export async function seedGitHubLab(directory, mode, { fetchImpl } = {}) {
+export async function seedGitHubLab(directory, mode, { fetchImpl, authorPoll } = {}) {
   requireLab(["author", "reset"].includes(mode), "usage-seed-author-or-reset");
   const session = mode === "author" ? loadLabAuthorSession(directory) : loadLabSession(directory);
   const result = await withLabLock(session.directory, async () => {
-    const roles = await authenticateRoles(session, mode === "reset", fetchImpl);
+    const roles = await labRoles(session, { fetchImpl, review: mode === "reset", authorPoll });
     const prepared = await seedAuthor(session, roles);
     if (mode === "reset") return completeSeed(session, prepared, roles);
     return {
@@ -97,12 +100,10 @@ export async function seedGitHubLab(directory, mode, { fetchImpl } = {}) {
       complete: false,
     };
   });
-  return checkedLabEvidence({ operation: OPERATION, passed: true, ...result }, [
-    session.directory,
-    session.repository,
-    session.authorToken,
-    session.reviewerToken,
-  ]);
+  return checkedLabEvidence(
+    { operation: OPERATION, passed: true, ...result },
+    labSessionSecrets(session),
+  );
 }
 
 async function main([mode, directory]) {

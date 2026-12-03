@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { assertLabRepository, githubActor, labApi } from "./lab-api.mjs";
+import { assertLabRepository } from "./lab-api.mjs";
 import { readFixtureRegistry } from "./fixture-registry.mjs";
 import { FIXTURES } from "./fixtures.mjs";
 import { runLabCommand, runReadReceipt } from "./lab-cli.mjs";
 import { checkedLabEvidence } from "./lab-evidence.mjs";
+import { labRoles } from "./lab-roles.mjs";
 import { loadLabSession, requireLab } from "./lab-session.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { preflight } from "./preflight.mjs";
@@ -46,15 +47,14 @@ export async function verifySampleJourney({ reader, repository, generation, run 
 }
 
 async function authorDraftAccess(session, signal) {
-  const authorApi = labApi(session.authorToken, { signal });
-  const author = await githubActor(authorApi, "author");
+  const { authorApi, operator } = await labRoles(session, { signal, review: false });
   const repository = await assertLabRepository(authorApi, session.repository);
   const registry = readFixtureRegistry(session.directory, repository.id);
   requireLab(registry.pending !== undefined, "author-fixture-set-missing");
   return {
     reader: authorApi,
-    accountId: author.id,
-    credential: session.authorToken,
+    accountId: operator.id,
+    credential: session.authorToken ?? session.reviewerToken,
     repository,
     generation: registry.pending,
   };

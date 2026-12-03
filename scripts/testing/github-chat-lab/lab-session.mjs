@@ -100,17 +100,45 @@ function readToken(directory, actor) {
   return token;
 }
 
+/** `"author": "github-actions"` in the session: the repository's workflow identity opens the fixtures. */
+export const ACTIONS_AUTHOR = "github-actions";
+const SESSION_KEYS = new Set(["version", "syntheticOnly", "organization", "repository", "author"]);
+
+function validSession(session) {
+  return (
+    session !== null &&
+    typeof session === "object" &&
+    Object.keys(session).every((key) => SESSION_KEYS.has(key)) &&
+    session.version === 1 &&
+    session.syntheticOnly === true &&
+    (session.author === undefined || session.author === ACTIONS_AUTHOR)
+  );
+}
+
 export function loadLabAuthorSession(input) {
   const directory = privateLabRoot(input);
   const session = readLabJson(directory, "session.json", "invalid-private-session");
-  requireLab(session?.version === 1 && session.syntheticOnly === true, "invalid-private-session");
+  requireLab(validSession(session), "invalid-private-session");
   const repository = sessionRepository(session);
+  if (session.author === ACTIONS_AUTHOR) {
+    // No author credential exists in this mode. The reviewer's credential operates the lab, and a
+    // leftover author credential would suggest an account that is never used.
+    requireLab(!existsSync(join(directory, "author.token")), "invalid-private-session");
+    const reviewerToken = readToken(directory, "reviewer");
+    return { directory, repository, author: ACTIONS_AUTHOR, reviewerToken };
+  }
   return { directory, repository, authorToken: readToken(directory, "author") };
 }
 
 export function loadLabSession(input) {
   const session = loadLabAuthorSession(input);
+  if (session.author === ACTIONS_AUTHOR) return session;
   const reviewerToken = readToken(session.directory, "reviewer");
   requireLab(session.authorToken !== reviewerToken, "distinct-lab-credentials-required");
   return { ...session, reviewerToken };
+}
+
+/** Values that must never appear in emitted evidence. */
+export function labSessionSecrets(session) {
+  return [session.directory, session.repository, session.authorToken, session.reviewerToken];
 }

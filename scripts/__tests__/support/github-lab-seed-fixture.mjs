@@ -16,6 +16,10 @@ export const AUTHOR_TOKEN = "synthetic-author-fixture-token";
 export const REVIEWER_TOKEN = "synthetic-reviewer-fixture-token";
 const AUTHOR = { id: 201, login: "fixture-author" };
 const REVIEWER = { id: 202, login: "fixture-reviewer" };
+/** The identity GitHub gives pull requests that a repository workflow opens. */
+export const ACTIONS_BOT = { id: 203, login: "github-actions[bot]", type: "Bot" };
+const ACTIONS_BOT_ROUTE = "/users/github-actions%5Bbot%5D";
+const AUTHOR_WORKFLOW = "keiko-lab-author.yml/";
 const ROOT = `/repos/${SYNTHETIC_LAB.full_name}`;
 const SHA = (n) => n.toString(16).padStart(40, "0");
 const BASE = SHA(1);
@@ -41,6 +45,12 @@ function createData() {
     pulls: new Map(),
     statuses: new Map(),
     checks: new Map(),
+    authorDispatches: [],
+    authorRuns: [],
+    // Tests replace these to script a foreign pull-request owner or a malformed bot account.
+    actionsBot: ACTIONS_BOT,
+    workflowIdentity: ACTIONS_BOT,
+    authorWorkflowMissing: false,
     interruption: undefined,
   };
 }
@@ -117,7 +127,9 @@ function createPull(data, { actor, body }) {
   const sha = data.refs.get(body.head);
   const number = 1 + data.pulls.size;
   const tree = data.commits.get(sha)?.tree.sha;
-  if (actor.id !== AUTHOR.id || tree === undefined) throw new Error("Unscripted pull creation");
+  // A reviewer credential never opens a fixture: GitHub would make that pull request its own.
+  if (![AUTHOR.id, ACTIONS_BOT.id].includes(actor.id) || tree === undefined)
+    throw new Error("Unscripted pull creation");
   const pull = {
     number,
     title: body.title,
@@ -153,6 +165,9 @@ function review(data, pull, request) {
   if (method === "GET") return ok(pull.reviews);
   const state = { APPROVE: "APPROVED", COMMENT: "COMMENTED", REQUEST_CHANGES: "CHANGES_REQUESTED" };
   if (body.commit_id !== pull.head.sha) throw new Error("Unscripted review commit");
+  // GitHub refuses an approval or a change request on one's own pull request.
+  if (["APPROVE", "REQUEST_CHANGES"].includes(body.event) && actor.id === pull.user.id)
+    return ok({ message: "Synthetic own pull request" }, 422);
   const value = { user: actor, state: state[body.event] ?? "PENDING" };
   pull.reviews.push(value);
   for (const comment of body.comments ?? []) {
@@ -187,6 +202,8 @@ function mergePull(data, pull, body) {
 function requestReview(pull, request) {
   if (request.method === "GET") return ok({ users: pull.requested });
   if (request.body.reviewers[0] !== REVIEWER.login) throw new Error("Unscripted reviewer");
+  // GitHub refuses a review request addressed to the pull request's author.
+  if (pull.user.id === REVIEWER.id) return ok({ message: "Synthetic author request" }, 422);
   pull.requested.push(REVIEWER);
   return ok({}, 201);
 }
@@ -221,6 +238,57 @@ function checkFixture(data, body) {
     { name: CHECK_NAMES[2], status: "queued", conclusion: null },
   ]);
   return new globalThis.Response(null, { status: 204 });
+}
+
+const ACCEPTED = () => new globalThis.Response(null, { status: 204 });
+const STALLED_RUNS = { "author-run": "in_progress", "author-run-failed": "completed" };
+
+function recordAuthorRun(data, head, status, conclusion) {
+  data.authorRuns.push({
+    display_title: `keiko-lab-author ${head}`,
+    status,
+    conclusion,
+    created_at: new Date().toISOString(),
+  });
+}
+
+/** The author workflow runs with the repository's own identity and opens one pull request. */
+function authorFixture(data, body) {
+  if (data.authorWorkflowMissing || interrupted(data, "author-unregistered")) return missing();
+  if (interrupted(data, "author-dispatch")) return ok({ message: "Synthetic refusal" }, 403);
+  const { head, base, title, body: text, draft } = body.inputs;
+  if (![head, base, title, text].every((value) => typeof value === "string"))
+    throw new Error("Unscripted author workflow input");
+  if (draft !== "true" && draft !== "false") throw new Error("Unscripted author workflow draft");
+  data.authorDispatches.push(body.inputs);
+  const stalled = STALLED_RUNS[data.interruption];
+  if (stalled !== undefined) {
+    recordAuthorRun(data, head, stalled, stalled === "completed" ? "failure" : null);
+    return ACCEPTED();
+  }
+  recordAuthorRun(data, head, "completed", "success");
+  if (![...data.pulls.values()].some((pull) => pull.head.ref === head)) {
+    createPull(data, {
+      actor: data.workflowIdentity,
+      body: { head, base, title, body: text, draft: draft === "true" },
+    });
+  }
+  return ACCEPTED();
+}
+
+function authorWorkflow(data, path, request) {
+  if (path === "dispatches") return authorFixture(data, request.body);
+  if (path !== "runs" || request.method !== "GET") throw new Error("Unscripted author workflow");
+  const since = request.url.searchParams.get("created");
+  if (request.url.searchParams.get("event") !== "workflow_dispatch" || !since?.startsWith(">="))
+    throw new Error("Unscripted author run query");
+  return ok({ workflow_runs: data.authorRuns.filter((run) => run.created_at >= since.slice(2)) });
+}
+
+function workflowDispatch(data, path, request) {
+  if (path.startsWith(AUTHOR_WORKFLOW))
+    return authorWorkflow(data, path.slice(AUTHOR_WORKFLOW.length), request);
+  return checkFixture(data, request.body);
 }
 
 function compare(data, path) {
@@ -264,7 +332,7 @@ function readCheckState(data, path) {
 const REPO_ROUTES = [
   ["contents/", contents],
   ["git/", gitObject],
-  ["actions/workflows/", (data, _path, request) => checkFixture(data, request.body)],
+  ["actions/workflows/", workflowDispatch],
   ["compare/", compare],
   ["statuses/", storeStatus],
   ["commits/", readCheckState],
@@ -295,6 +363,7 @@ export function scriptedGitHubSeed() {
     };
     const path = url.pathname;
     if (path === "/user") return Promise.resolve(ok(actor));
+    if (path === ACTIONS_BOT_ROUTE) return Promise.resolve(ok(data.actionsBot));
     if (path === "/rate_limit")
       return Promise.resolve(
         ok({ resources: { core: { remaining: 1000 }, graphql: { remaining: 1000 } } }),

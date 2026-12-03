@@ -3,7 +3,8 @@
 ## Set up the private session
 
 Create a private state directory outside every checkout and temporary directory, with mode
-`0700`. Keep these three files in that directory with mode `0600`.
+`0700`. Keep these three files in that directory with mode `0600`. The single-credential variant
+below needs no `author.token`.
 
 | File             | Contents                                                                                      |
 | ---------------- | --------------------------------------------------------------------------------------------- |
@@ -23,17 +24,34 @@ with `repo` can access the private repository. The author's classic token also n
 create the lab workflow. Apply organization approval or SSO authorization in GitHub as required.
 The checked-in workflow uses a repository-scoped GitHub Actions credential to create checks.
 
-The [owner's live qualification decision](https://github.com/oscharko-dev/Keiko/pull/4622#issuecomment-7357118551)
-uses the synthetic repository's GitHub Actions bot as the fixture author and the existing GitHub
-account as reviewer. This produces native pending, approved and changes-requested reviews under
-different identities. The author job would need the repository-only permission to create pull
-requests and an explicit workflow dispatch for the checks.
+### One credential: the GitHub Actions author
 
-On 2026-12-02 GitHub returned 409 to the repository-only permissions update. Independent readback
-confirmed that the default workflow permission remained read-only and pull-request creation and
-approval remained disabled. The live author workflow stopped at this prerequisite under the
-organization's inherited policy. The two-token commands below support the existing qualification
-harness and the scripted two-identity tests. The live reset and reviewer proofs remain open.
+The lab also runs with a single credential. Add `"author":"github-actions"` to `session.json` and
+keep only `reviewer.token`. The repository's own workflow identity then opens every fixture pull
+request, and the reviewer account requests, holds and submits the reviews. The pull requests are
+not the reviewer's own, so GitHub accepts a pending review, an approval and a change request from
+that account. This follows the
+[owner's live qualification decision](https://github.com/oscharko-dev/Keiko/pull/4622#issuecomment-7357118551).
+
+| Step                                                     | Performed by                            |
+| -------------------------------------------------------- | --------------------------------------- |
+| Branches, commits, statuses, check dispatch, merge       | the reviewer's credential               |
+| Opening each fixture pull request                        | the lab workflow `keiko-lab-author.yml` |
+| Review request, pending review, approval, change request | the reviewer's credential               |
+
+The seeder installs `keiko-lab-author.yml` next to the check workflow, dispatches it once per
+fixture and waits until the pull request exists under the workflow identity. The workflow accepts
+only fixture branches, fixture titles and the marked private lab repository, and it receives its
+inputs through the environment. It needs **Allow GitHub Actions to create and approve pull
+requests** on the lab repository. An organization can forbid that setting for its repositories;
+GitHub then answers 409 to the repository update, and the organization setting has to permit it
+first. Switch it on for the lab repository only. The reviewer's classic token needs `repo` and
+`workflow`. An account that is only a collaborator on the lab repositories keeps that token away
+from every other repository.
+
+A fixture generation belongs to the identity that opened it. When the author identity changes,
+close the pending generation's pull requests and remove `pending` from the private registry before
+the next reset. The seeder otherwise stops with `fixture-pull-identity-mismatch`.
 
 ## Seed, preflight and read back
 

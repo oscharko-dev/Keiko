@@ -3,7 +3,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { privateJson } from "../jira-chat-lab/private-json.mjs";
 import { checkedLabEvidence } from "./lab-evidence.mjs";
 import { withLabLock } from "./lab-lock.mjs";
-import { labFailure, loadLabAuthorSession, loadLabSession, requireLab } from "./lab-session.mjs";
+import {
+  labFailure,
+  labSessionSecrets,
+  loadLabAuthorSession,
+  loadLabSession,
+  requireLab,
+} from "./lab-session.mjs";
 import { withResourceGuard } from "./resources.mjs";
 
 function defaultFailure(error) {
@@ -59,7 +65,7 @@ export async function runReadReceipt(args, { operation, evidenceFile, usage, run
     const data = await withResourceGuard((signal) => run(session, signal, draft));
     const result = checkedLabEvidence(
       { operation, passed: true, preflightComplete: !draft, ...data },
-      [session.directory, session.repository, session.authorToken, session.reviewerToken],
+      labSessionSecrets(session),
     );
     privateJson(join(session.directory, evidenceFile), result);
     return result;

@@ -1,0 +1,103 @@
+name: Synthetic GitHub lab author
+run-name: keiko-lab-author ${{ inputs.head }}
+on:
+  workflow_dispatch:
+    inputs:
+      head:
+        required: true
+        type: string
+      base:
+        required: true
+        type: string
+      title:
+        required: true
+        type: string
+      body:
+        required: true
+        type: string
+      draft:
+        required: true
+        type: string
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: keiko-lab-author-${{ inputs.head }}
+jobs:
+  author:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Open one synthetic fixture pull request as the workflow identity
+        env:
+          FIXTURE_HEAD: ${{ inputs.head }}
+          FIXTURE_BASE: ${{ inputs.base }}
+          FIXTURE_TITLE: ${{ inputs.title }}
+          FIXTURE_BODY: ${{ inputs.body }}
+          FIXTURE_DRAFT: ${{ inputs.draft }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          const {
+            FIXTURE_HEAD: head,
+            FIXTURE_BASE: base,
+            FIXTURE_TITLE: title,
+            FIXTURE_BODY: body,
+            FIXTURE_DRAFT: draft,
+            GITHUB_REPOSITORY: repo,
+            GH_TOKEN: token,
+          } = process.env;
+          const slug = typeof repo === "string" ? repo : "";
+          const parts = slug.split("/");
+          const [owner, name] = parts;
+          if (parts.length !== 2
+            || !/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i.test(owner)
+            || !/^[a-z0-9][a-z0-9._-]{0,99}$/i.test(name)
+            || !name.toLowerCase().split("-").includes("lab")) {
+            throw new Error("Synthetic fixture identity required");
+          }
+          const fixtureBranch = /^keiko-lab\/[0-9a-f]{24}\/[a-z][a-z-]{0,39}$/;
+          if (!fixtureBranch.test(head)
+            || typeof title !== "string"
+            || !title.startsWith("Keiko synthetic fixture: ")
+            || title.length > 120
+            || typeof body !== "string"
+            || body.length > 4000
+            || (draft !== "true" && draft !== "false")) {
+            throw new Error("Synthetic fixture pull request required");
+          }
+          const headers = {
+            authorization: "Bearer " + token,
+            accept: "application/vnd.github+json",
+            "x-github-api-version": "2022-11-28",
+            "content-type": "application/json",
+          };
+          const api = "https://api.github.com/repos/" + repo;
+          const repository = await fetch(api, { headers, redirect: "error" });
+          if (!repository.ok) throw new Error("Could not verify the synthetic repository");
+          const target = await repository.json();
+          if (target.private !== true || target.full_name !== repo || target.fork || target.archived) {
+            throw new Error("Private synthetic fixture required");
+          }
+          if (target.description !== "Synthetic GitHub connector qualification lab") {
+            throw new Error("Synthetic lab marker required");
+          }
+          const mergedBase = /^keiko-lab\/[0-9a-f]{24}\/merged-base$/;
+          if (base !== target.default_branch && !mergedBase.test(base)) {
+            throw new Error("Synthetic fixture base required");
+          }
+          const selector = encodeURIComponent(owner + ":" + head);
+          const existing = await fetch(api + "/pulls?state=all&head=" + selector, { headers, redirect: "error" });
+          if (!existing.ok) throw new Error("Could not read synthetic pull requests");
+          const pulls = await existing.json();
+          if (!Array.isArray(pulls) || pulls.length > 1) throw new Error("Ambiguous synthetic pull request");
+          if (pulls.length === 1) process.exit(0);
+          const response = await fetch(api + "/pulls", {
+            method: "POST",
+            headers,
+            redirect: "error",
+            body: JSON.stringify({ head, base, title, body, draft: draft === "true" }),
+          });
+          if (response.status !== 201) throw new Error("Could not open the synthetic pull request");
+          await response.body?.cancel();
+          JS

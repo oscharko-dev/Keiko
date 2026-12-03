@@ -1,8 +1,9 @@
-import { assertLabRepository, expectGitHub, githubActor, labApi } from "./lab-api.mjs";
+import { assertLabRepository, expectGitHub } from "./lab-api.mjs";
 import { activeFixtureGeneration, readFixtureRegistry } from "./fixture-registry.mjs";
 import { runLabCommand } from "./lab-cli.mjs";
 import { checkedLabEvidence } from "./lab-evidence.mjs";
-import { loadLabSession, requireLab } from "./lab-session.mjs";
+import { labRoles } from "./lab-roles.mjs";
+import { labSessionSecrets, loadLabSession, requireLab } from "./lab-session.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { verifyFixtureSet } from "./readback.mjs";
 
@@ -31,11 +32,10 @@ async function repositoryFor(api, selected, actor) {
 }
 
 async function inspectLabAccess(session, { fetchImpl, signal } = {}) {
-  const authorApi = labApi(session.authorToken, { fetchImpl, signal });
-  const reviewerApi = labApi(session.reviewerToken, { fetchImpl, signal });
-  const author = await githubActor(authorApi, "author");
-  const reviewer = await githubActor(reviewerApi, "reviewer");
-  requireLab(author.id !== reviewer.id, "distinct-lab-accounts-required");
+  const { authorApi, reviewerApi, author, reviewer } = await labRoles(session, {
+    fetchImpl,
+    signal,
+  });
   const repository = await repositoryFor(authorApi, session.repository, "author");
   const reviewerRepository = await repositoryFor(reviewerApi, session.repository, "reviewer");
   requireLab(repository.id === reviewerRepository.id, "lab-repository-identity-mismatch");
@@ -73,7 +73,7 @@ async function main(args) {
         accountCount: 2,
         fixtureCount: verdict.fixtures.length,
       },
-      [session.directory, session.repository, session.authorToken, session.reviewerToken],
+      labSessionSecrets(session),
     );
   });
 }
