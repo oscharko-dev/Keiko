@@ -76,6 +76,8 @@ async function rename(page, card, context, identity) {
   assert.equal(afterReload.livePod.podId, identity.livePod.podId);
   return { credential: renamed, reloaded: true };
 }
+// Replacing the token verifies the new one as part of the save (Jira Pod Release 1): the Pod
+// leaves the save verified, under a new authentication generation, and stays so across a reload.
 async function rotate(page, card, context, identity) {
   await menuAction(card, "Replace token");
   const token = readPrivateFile(join(context.session.directory, "secrets", "editor-token")).trim();
@@ -88,17 +90,13 @@ async function rotate(page, card, context, identity) {
   const rotated = (await credentials(context)).find((item) => item.authRef === identity.authRef);
   assert.equal(rotated.livePod.podId, identity.livePod.podId);
   assert.ok(rotated.livePod.authenticationGeneration > identity.livePod.authenticationGeneration);
-  assert.equal(rotated.livePod.verificationStatus, "unverified");
-  await card.getByText("Verify the connection before using this Pod.", { exact: true }).waitFor();
-  await card
-    .getByTestId("acx-pod-state")
-    .filter({ hasText: /^Not verified yet$/u })
-    .waitFor();
+  assert.equal(rotated.livePod.verificationStatus, "ok");
+  await card.getByText("Connection verified", { exact: true }).waitFor();
   const hub = await reloadHub(page);
   const persisted = hub.getByTestId("acx-connector").filter({ hasText: "Renamed browser Jira" });
-  await persisted
-    .getByText("Verify the connection before using this Pod.", { exact: true })
-    .waitFor();
+  await assertVerifiedPod(page, persisted, rotated);
+  // A verified Pod is quiet: it shows no repair state after the reload.
+  assert.equal(await persisted.getByTestId("acx-pod-state").count(), 0);
   const afterReload = (await credentials(context)).find(
     (item) => item.authRef === identity.authRef,
   );
@@ -107,14 +105,13 @@ async function rotate(page, card, context, identity) {
     afterReload.livePod.authenticationGeneration,
     rotated.livePod.authenticationGeneration,
   );
-  assert.equal(afterReload.livePod.verificationStatus, "unverified");
+  assert.equal(afterReload.livePod.verificationStatus, "ok");
   return { credential: rotated, reloaded: true };
 }
+// A person can still check the connection at any time through the card's menu; the check keeps
+// the authentication generation of the replaced token.
 async function reverify(page, card, context, identity) {
-  // The token replacement left the Pod unverified, so "Verify connection" is the visible action.
-  const result = await verifyPodAction(page, () =>
-    card.getByRole("button", { name: "Verify connection", exact: true }).click(),
-  );
+  const result = await verifyPodAction(page, () => menuAction(card, "Verify connection"));
   assert.equal(result.authRef, identity.authRef);
   await assertVerifiedPod(page, card, identity);
   const verified = (await credentials(context)).find((item) => item.authRef === identity.authRef);

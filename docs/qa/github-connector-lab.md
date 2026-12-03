@@ -257,20 +257,31 @@ hidden items in each result and found no request outside the Pod scope or change
 
 ## Jira regression check
 
-On 2026-12-03, after the Pod hub, the result cards and the Chat guards had changed, the Jira side
-was checked again at `0eacf01f4`:
+The Jira side was checked twice on 2026-12-03 after the Pod hub, the result cards, the Chat guards
+and the shared modal shell had changed: at `0eacf01f4` and again at `fd8cb10b2`.
 
-- All 31 Jira Chromium cases (`npm run test:e2e:jira-chat`) passed. In a checkout without Git
-  metadata two of them fail when they record their evidence revision; that is the environment.
-- Against the synthetic Jira Data Center lab, with a real local model: the licensed
-  read/write/HTTPS preflight passed; the ordinary Chat read passed buffered and through the real
-  browser, where the Jira Pod is created in the Knowledge Pods hub and bound through the Chat's
-  connector menu; a comment write passed in Full access (buffered) and in Ask for approval
-  (streamed). Each write added exactly one matching comment in Jira.
+- All 31 Jira Chromium cases (`npm run test:e2e:jira-chat`) passed both times. In a checkout
+  without Git metadata two of them fail when they record their evidence revision; that is the
+  environment.
+- Against the synthetic Jira Data Center lab, with a real local model, at `fd8cb10b2`: the licensed
+  read/write/HTTPS preflight passed. The ordinary Chat read passed through the real browser, with
+  the Jira Pod created in the Knowledge Pods hub and bound through the Chat's connector menu.
+  A comment write passed through the browser in all three modes and by all three binding paths:
+  Ask for approval with the connector menu, Full access with the Pod dragged onto the canvas, and
+  Supervised workspace with the keyboard ports. Each write added exactly one matching comment in
+  Jira, read back independently.
+- The Pod lifecycle passed through the hub's visible controls in the same browser run: rename,
+  replace the token, verify again, remove; the Chat lost its binding and the credential was gone.
 - The Jira provider fingerprint is unchanged.
 
-The browser read's last two waits named a label the progress list no longer shows; they now wait
-for the finished progress step and the project key in the answer.
+Three checks of the lab's browser scripts had fallen behind the product on `dev` and were brought
+up to it; none of them was a change of this branch:
+
+- the read's last waits named a label the progress list no longer shows;
+- the lifecycle expected a Pod to be unverified after a token replacement, while the save has
+  verified the new token itself since Jira Pod Release 1;
+- the canvas binding looked for a node title that `dev` no longer renders and relied on the left
+  rail closing the hub on a second click, which it stopped doing with the rail redesign.
 
 ## Large pull requests and the diff window
 
