@@ -51,6 +51,13 @@ export interface GitHubCatalogContext extends ToolConsumerContext {
   readonly explicitPull?:
     | { readonly repository: string; readonly number: number; readonly exclusive?: boolean }
     | undefined;
+  /**
+   * The earlier read a person continues from its result card. The card names the stored call and
+   * the page; the exact arguments, including a path or a check name with any characters, come
+   * from that stored call and never from the message text.
+   */
+  readonly continuation?:
+    { readonly operation: string; readonly arguments: CatalogJsonObject } | undefined;
   readonly observeRead?: () => void;
 }
 
@@ -166,7 +173,9 @@ function scopeAdd(
 function explicitArguments(
   args: CatalogJsonObject,
   context: GitHubCatalogContext,
+  operation: string,
 ): CatalogJsonObject {
+  if (context.continuation?.operation === operation) return context.continuation.arguments;
   const reference = context.explicitPull;
   if (reference === undefined || args.number !== reference.number) return args;
   if (args.repository !== undefined && reference.exclusive !== true) return args;

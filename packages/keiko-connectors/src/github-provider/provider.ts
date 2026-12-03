@@ -63,7 +63,15 @@ export interface GitHubReadBinding {
 export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationContext> {
   readonly binding: (context: Context) => GitHubReadBinding | undefined;
   readonly maxTextBytes: (context: Context) => number;
-  readonly selectArguments?: (requested: CatalogJsonObject, context: Context) => CatalogJsonObject;
+  /**
+   * The composing host may replace the requested arguments, for example with the exact arguments
+   * of the read a person continues. What it returns is validated like a request.
+   */
+  readonly selectArguments?: (
+    requested: CatalogJsonObject,
+    context: Context,
+    operation: GitHubReadTool,
+  ) => CatalogJsonObject;
   /** A composing Chat may project an add button only for a link the person supplied. */
   readonly scopeAdd?: (repository: unknown, context: Context) => CatalogJsonObject | undefined;
   readonly request: (
@@ -278,6 +286,20 @@ async function identityRefusal<Context extends ManagedMcpInvocationContext>(
     : refusal("repository-unavailable");
 }
 
+function selectedArguments<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  operation: GitHubReadOperation,
+  input: CatalogJsonObject,
+  context: Context,
+): CatalogJsonObject | undefined {
+  const verified = argumentsFor(input, operation);
+  if (verified === undefined) return undefined;
+  const selected = options.selectArguments?.(verified, context, operation.tool);
+  return selected === undefined || selected === verified
+    ? verified
+    : argumentsFor(selected, operation);
+}
+
 async function execute<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
   operation: GitHubReadOperation,
@@ -285,9 +307,8 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   context: Context,
   requestEffect: GitHubRequestEffect,
 ): Promise<ManagedMcpToolResult> {
-  const verified = argumentsFor(input, operation);
-  if (verified === undefined) return refusal("invalid-arguments");
-  const args = options.selectArguments?.(verified, context) ?? verified;
+  const args = selectedArguments(options, operation, input, context);
+  if (args === undefined) return refusal("invalid-arguments");
   const binding = options.binding(context);
   if (binding === undefined) return refusal("connector-scope-missing");
   const repository = resolveGitHubRepository(binding.scope, args.repository);

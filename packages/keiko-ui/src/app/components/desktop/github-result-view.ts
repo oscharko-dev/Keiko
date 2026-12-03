@@ -91,6 +91,11 @@ export interface GitHubResultView {
 export interface GitHubReadContinuation {
   readonly operation: string;
   readonly parameters: Readonly<Record<string, string | number>>;
+  /**
+   * Names the stored call and the page it continues. The server restores that call's exact
+   * arguments from it, so a path or a check name never has to be written into the message.
+   */
+  readonly reference: string | undefined;
 }
 
 const PAGED_READS = new Set([
@@ -127,31 +132,21 @@ function isPullRequestNumber(value: number | undefined): value is number {
   return value !== undefined && value >= 1 && value <= 2_147_483_647;
 }
 
-function validPathFilter(value: unknown): value is string {
-  if (typeof value !== "string" || value.length > 512) return false;
-  return value
-    .split("/")
-    .every(
-      (segment) => segment !== "." && segment !== ".." && /^[A-Za-z0-9._@+-]+$/u.test(segment),
-    );
+// A path and a check name are authored text. They are never written into a user-role message; a
+// read that used one is continued only through its reference.
+function usesAuthoredFilter(args: GitHubResultRecord): boolean {
+  const { path, checkName } = args;
+  return (path !== undefined && path !== "") || checkName !== undefined;
 }
 
-function continuationNameFilters(
-  args: GitHubResultRecord,
-): Readonly<Record<string, string>> | undefined {
-  const { path, checkName } = args;
-  const filters: Record<string, string> = {};
-  // These values go into a user-role message, unlike the provider's general path and name inputs.
-  if (path !== undefined && path !== "") {
-    if (!validPathFilter(path)) return undefined;
-    filters.path = path;
-  }
-  if (checkName !== undefined) {
-    if (typeof checkName !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/@+-]{0,127}$/u.test(checkName))
-      return undefined;
-    filters.checkName = checkName;
-  }
-  return filters;
+function continuationReference(
+  exchange: ChatToolExchange,
+  pointer: Readonly<Record<string, string | number>>,
+): string | undefined {
+  const { id } = exchange.call;
+  const [target] = Object.entries(pointer);
+  if (target === undefined || !/^[A-Za-z0-9_.:-]{1,128}$/u.test(id)) return undefined;
+  return `[github-continue:${id}:${target[0]}=${String(target[1])}]`;
 }
 
 function retainedFilters(args: GitHubResultRecord): Readonly<Record<string, string | number>> {
@@ -176,11 +171,13 @@ function readContinuation(
   const operation = gitHubResultText(data.operation);
   if (operation === undefined) return undefined;
   const pointer = continuationPointer(operation, data);
-  const names = continuationNameFilters(exchange.call.arguments);
-  if (pointer === undefined || names === undefined) return undefined;
+  if (pointer === undefined) return undefined;
+  const reference = continuationReference(exchange, pointer);
+  if (reference === undefined && usesAuthoredFilter(exchange.call.arguments)) return undefined;
   return {
     operation,
-    parameters: { repository, ...retainedFilters(exchange.call.arguments), ...names, ...pointer },
+    parameters: { repository, ...retainedFilters(exchange.call.arguments), ...pointer },
+    reference,
   };
 }
 

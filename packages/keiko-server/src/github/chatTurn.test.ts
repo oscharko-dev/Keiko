@@ -1237,6 +1237,78 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     expect(f.jira).not.toHaveBeenCalled();
   });
 
+  it("continues a read from its card with the stored arguments, whatever characters they hold", async () => {
+    const checkName = "Build, scan, SBOM, smoke – Prüfung";
+    const checks = `${PRIMARY_ROUTE}/commits/${REVIEWED_COMMIT}/check-runs`;
+    const options: { -readonly [Key in keyof FixtureOptions]: FixtureOptions[Key] } = {
+      actions: [
+        {
+          name: COMPACT_READ,
+          arguments: { operation: "github.check-runs", commit: REVIEWED_COMMIT, checkName },
+        },
+      ],
+      githubReply: ({ pathname }) =>
+        pathname === checks
+          ? Response.json(
+              { check_runs: [{ id: 501, name: checkName, conclusion: "failure" }] },
+              { headers: { link: `<https://api.github.com${checks}?page=2>; rel="next"` } },
+            )
+          : undefined,
+    };
+    const f = await fixture(options);
+    expect((await send(f, "Read the failing check")).status).toBe(200);
+    const stored = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user")
+      ?.toolTranscript?.exchanges[0];
+    expect(stored?.result?.data).toMatchObject({ outcome: "succeeded", nextPage: 2 });
+    const reference = `[github-continue:${stored?.call.id ?? ""}:page=2]`;
+
+    f.calls.length = 0;
+    f.github.mockClear();
+    // The follow-up names the stored call; the model repeats only what the message safely holds.
+    options.actions = [
+      {
+        name: COMPACT_READ,
+        arguments: { operation: "github.check-runs", commit: REVIEWED_COMMIT, page: 2 },
+      },
+    ];
+    const next = await send(
+      f,
+      `Read the next GitHub results using github.check-runs. ${reference}`,
+      "github-chat-continuation",
+    );
+    expect(next.status, JSON.stringify(next.body)).toBe(200);
+    const [input] = f.github.mock.calls.at(-1) ?? [];
+    if (input === undefined) throw new Error("Missing continued GitHub request");
+    const url = githubRequest(input);
+    expect(url.pathname).toBe(checks);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      per_page: "20",
+      page: "2",
+      check_name: checkName,
+    });
+  });
+
+  it("ignores a continuation reference that no stored read offered", async () => {
+    const f = await fixture({
+      actions: [
+        {
+          name: COMPACT_READ,
+          arguments: { operation: "github.check-runs", commit: REVIEWED_COMMIT, page: 3 },
+        },
+      ],
+      githubReply: ({ pathname }) =>
+        pathname.endsWith("/check-runs") ? Response.json({ check_runs: [] }) : undefined,
+    });
+    const reply = await send(f, "Read more. [github-continue:unknown-call:page=3]");
+    expect(reply.status).toBe(200);
+    const [input] = f.github.mock.calls.at(-1) ?? [];
+    if (input === undefined) throw new Error("Missing GitHub request");
+    expect(Object.fromEntries(githubRequest(input).searchParams)).toEqual({
+      per_page: "20",
+      page: "3",
+    });
+  });
+
   it("keeps a single linked pull request authoritative over a repository the model supplies", async () => {
     const f = await fixture({
       actions: [

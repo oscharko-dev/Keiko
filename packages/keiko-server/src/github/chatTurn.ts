@@ -1,4 +1,5 @@
 import type { EditorAgentGovernedAuthorityReference } from "@oscharko-dev/keiko-contracts";
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { parseGitHubPullLink } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ChatMessage } from "../store/index.js";
 import type { UiHandlerDeps } from "../deps.js";
@@ -101,6 +102,76 @@ function explicitPull(
   return { ...only, exclusive: !namedOutsideLinks(content, only.number) };
 }
 
+// What a result card puts into its follow-up message: the stored call and the page it continues.
+const CONTINUATION =
+  /\[github-continue:([A-Za-z0-9_.:-]{1,128}):(page|cursor)=([A-Za-z0-9_+/=-]{1,512})\]/u;
+
+type Continuation = NonNullable<GitHubCatalogContext["continuation"]>;
+type StoredExchange = NonNullable<ChatMessage["toolTranscript"]>["exchanges"][number];
+
+function continuationPointer(
+  data: Readonly<Record<string, unknown>>,
+  kind: string,
+  value: string,
+): CatalogJsonObject | undefined {
+  if (kind === "cursor") return data.nextCursor === value ? { cursor: value } : undefined;
+  return String(data.nextPage) === value && typeof data.nextPage === "number"
+    ? { page: data.nextPage }
+    : undefined;
+}
+
+/** The flat scalar arguments of a stored call; a read has no other kind. */
+function storedArguments(call: StoredExchange["call"]): CatalogJsonObject {
+  const kept: Record<string, string | number | boolean> = {};
+  for (const [key, value] of Object.entries(call.arguments)) {
+    if (key === "operation") continue;
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+      kept[key] = value;
+  }
+  return kept;
+}
+
+function resultRecord(exchange: StoredExchange): Readonly<Record<string, unknown>> | undefined {
+  const result = exchange.result;
+  const github = result?.toolRef?.canonicalId.startsWith("keiko.github.") === true;
+  const data = result?.data;
+  if (result?.status !== "completed" || !github) return undefined;
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return undefined;
+  return data as Readonly<Record<string, unknown>>;
+}
+
+// Only a completed GitHub read that itself offered this page or cursor can be continued.
+function continuationFrom(
+  exchange: StoredExchange,
+  kind: string,
+  value: string,
+): Continuation | undefined {
+  const data = resultRecord(exchange);
+  const pointer = data === undefined ? undefined : continuationPointer(data, kind, value);
+  if (data === undefined || pointer === undefined) return undefined;
+  const { operation, repository } = data;
+  if (typeof operation !== "string" || typeof repository !== "string") return undefined;
+  return {
+    operation,
+    arguments: { ...storedArguments(exchange.call), repository, ...pointer },
+  };
+}
+
+function continuationOf(deps: GitHubTurnDeps, message: ChatMessage): Continuation | undefined {
+  const match = CONTINUATION.exec(message.content);
+  const [, callId, kind, value] = match ?? [];
+  if (callId === undefined || kind === undefined || value === undefined) return undefined;
+  const exchanges = deps.store
+    .listMessages(message.chatId)
+    .flatMap((entry) => (entry.id === message.id ? [] : (entry.toolTranscript?.exchanges ?? [])));
+  // The most recent matching call wins: a provider may reuse a call id in a later turn.
+  return exchanges
+    .filter((exchange) => exchange.call.id === callId)
+    .map((exchange) => continuationFrom(exchange, kind, value))
+    .filter((continuation) => continuation !== undefined)
+    .at(-1);
+}
+
 function currentPod(deps: GitHubTurnDeps, chatId: string): ResolvedGitHubPod | undefined {
   const chat = deps.store.findChatById(chatId);
   const podId = chat?.githubPodBinding?.podId;
@@ -181,7 +252,8 @@ export async function prepareGitHubChatSource(
       deps.store
         .listMessages(message.chatId)
         .some((entry) => entry.id !== message.id && holdsGitHubObservation(entry));
-    return scopedGitHubSource(deps, modelId, signal, pod, managed, reference, sourceAuthority, {
+    const targets = { explicit: reference, continuation: continuationOf(deps, message) };
+    return scopedGitHubSource(deps, modelId, signal, pod, managed, targets, sourceAuthority, {
       retainsObservations: retained,
     });
   } catch (error) {
@@ -228,7 +300,10 @@ function scopedGitHubSource(
   signal: AbortSignal,
   pod: ResolvedGitHubPod,
   managed: GitHubChatSource["managed"],
-  explicit: GitHubCatalogContext["explicitPull"],
+  targets: {
+    readonly explicit: GitHubCatalogContext["explicitPull"];
+    readonly continuation: GitHubCatalogContext["continuation"];
+  },
   sourceAuthority: SourceAuthority,
   history: Pick<GitHubChatSource, "retainsObservations">,
 ): GitHubChatSource {
@@ -245,7 +320,8 @@ function scopedGitHubSource(
     const context: GitHubCatalogContext = {
       ...activeContext(deps, turn, authority, signal, pod, sourceAuthority),
       maxTextBytes: textAllowance(deps, modelId),
-      explicitPull: explicit,
+      explicitPull: targets.explicit,
+      continuation: targets.continuation,
       observeRead: (): void => {
         read = true;
       },

@@ -297,10 +297,12 @@ function GitHubNextPage({
   const t = useOptionalWidgetTranslate();
   const actions = useOptionalChatSessionActions();
   const [state, setState] = useState<"available" | "pending" | "failed">("available");
-  const text = t("githubResults.followUpPrompt", {
+  const prompt = t("githubResults.followUpPrompt", {
     operation: continuation.operation,
     parameters: JSON.stringify(continuation.parameters),
   });
+  const text =
+    continuation.reference === undefined ? prompt : `${prompt} ${continuation.reference}`;
   const request = (): void => {
     if (actions === null || state === "pending") return;
     setState("pending");
