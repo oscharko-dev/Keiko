@@ -1040,3 +1040,10 @@ export of `c681425b0`, including real BFF outage recovery. The three producer re
 refreshed there and pass `npm run check:update-ui-evidence`; the fourteen committed captures were
 kept. The same image recorded the editor bundle evidence for that commit, and
 `npm run check:editor-release-evidence` passed there.
+
+The review repairs that followed (result card notices and continuation, Pod card states) changed
+the optional locale catalogs and the result view again. The same Linux arm64 gates image, Node
+26.13.1, regenerated both records from a clean export of `dc4584cda` on 2026-12-03: all nine
+updater Chromium cases passed in 1.6 minutes, the three producer records were refreshed and pass
+`npm run check:update-ui-evidence`, the fourteen captures were kept, and the editor bundle evidence
+recorded there passes `npm run check:editor-release-evidence`.
