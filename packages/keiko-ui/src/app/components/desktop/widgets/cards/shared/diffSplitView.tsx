@@ -125,8 +125,9 @@ const SRC_CLASS = `rv-src ${local("cmp-diff-split-src")}`.trim();
 
 function cellClass(kind: DiffLine["kind"]): string {
   if (kind === "ctx") return CELL_CLASS;
+  const lineClass = "rv-" + kind;
   const changed = local("cmp-diff-split-" + kind);
-  return `${CELL_CLASS} rv-${kind} ${changed}`.trim();
+  return [CELL_CLASS, lineClass, changed].filter((name) => name !== "").join(" ");
 }
 
 function SplitCell({ cell, column, lang, spans, labels, repeated }: CellProps): ReactNode {

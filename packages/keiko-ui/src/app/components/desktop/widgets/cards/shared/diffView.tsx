@@ -14,8 +14,7 @@ import { reportClientDiagnostic } from "../../../../../../lib/client-diagnostics
 
 import type { ChangedFile } from "../../../../../../lib/types";
 import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
-import { langOf, highlightLines } from "./syntaxHighlight";
-import type { Token } from "./syntaxHighlight";
+import { langOf } from "./syntaxHighlight";
 import { intralineSpans, type ChangedSpan } from "./diffIntraline";
 import { DiffSplitRows } from "./diffSplitView";
 import {
@@ -26,7 +25,6 @@ import {
   type DiffViewLabels,
 } from "./diffLineContent";
 import selectableTextStyles from "./selectableText.module.css";
-import presentationStyles from "./diffPresentation.module.css";
 export type { DiffViewLabels } from "./diffLineContent";
 import type {
   GitEditorDiffFile as DiffFile,
