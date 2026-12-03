@@ -303,7 +303,13 @@ export function explicitPull(
           (slug) => slug !== linked,
         ),
     numbers,
-    paired: pairedNumbers(prose, candidates, numbers),
+    // With several links, a repository written beside a linked number is one more target of
+    // that number, exactly as it is beside the one link of a message.
+    paired: pairedNumbers(
+      prose,
+      candidates,
+      several ? [...new Set([...links.map((link) => link.number), ...numbers])] : numbers,
+    ),
     repositories: namedRepositories(content, pod),
     ...(several ? { links: links.map(({ repository, number }) => ({ repository, number })) } : {}),
   };

@@ -119,6 +119,15 @@ describe("what a message with one pull request link says about other targets", (
     expect(reference?.others).toEqual([]);
   });
 
+  it("keeps a repository written beside a linked number as one more target of it", () => {
+    const second = "https://github.com/fork-owner/primary/pull/8";
+    const reference = read(`and ${second}, and also upstream-organization/primary#7`);
+    expect(reference?.links).toHaveLength(2);
+    expect(reference?.paired).toEqual({ "7": ["upstream-organization/primary"] });
+    // The linked number stays a linked one; it is not counted among the further numbers.
+    expect(reference?.numbers).toEqual([]);
+  });
+
   it("records one link written twice as one target without a list", () => {
     const reference = read(`and again ${LINK}`);
     expect(reference).toMatchObject({ repository: "upstream-organization/secondary", number: 7 });

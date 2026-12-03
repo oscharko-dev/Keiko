@@ -96,6 +96,42 @@ export function checkedLabEvidence(value, privateValues = []) {
   return value;
 }
 
+// GitHub's web and API hosts as a host, not as part of a longer name such as "notgithub.com".
+const GITHUB_HOST = /(?<![a-z0-9.-])(?:api\.)?github\.com(?![a-z0-9-])/iu;
+
+function* loggedTexts(value) {
+  if (typeof value === "string") yield value;
+  if (value === null || typeof value !== "object") return;
+  for (const [field, item] of Object.entries(value)) {
+    yield field;
+    yield* loggedTexts(item);
+  }
+}
+
+function loggedEvent(line) {
+  try {
+    return JSON.parse(line);
+  } catch {
+    // A line that is no event is still read: as the text it is.
+    return line;
+  }
+}
+
+/**
+ * Whether a persisted Activity Log names GitHub's web or API host: in any field name or value of
+ * any event, or in a line that is no event. This reads what was written to check that the
+ * destination of a connection was not disclosed. It validates and admits no URL.
+ */
+export function activityLogNamesGitHubHost(lines) {
+  for (const line of lines.split("\n")) {
+    if (line.trim() === "") continue;
+    for (const text of loggedTexts(loggedEvent(line))) {
+      if (GITHUB_HOST.test(text)) return true;
+    }
+  }
+  return false;
+}
+
 const CREDENTIAL = /\b(?:gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,})\b/u;
 const ABSOLUTE_PATH =
   /(?:^|[\s"'\x60(=])(?:\/(?:Users|home|tmp|private|var|etc|opt|mnt)\/|[A-Za-z]:[\\/])/mu;

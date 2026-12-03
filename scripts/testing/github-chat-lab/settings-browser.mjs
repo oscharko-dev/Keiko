@@ -17,7 +17,7 @@ import { redeemWorkflowBrowserSession } from "../jira-chat-lab/browser-workflow-
 import { assertLabDirectoryOutsideTemporary } from "../jira-chat-lab/lab-directory.mjs";
 import { readPrivateFile } from "../jira-chat-lab/lab-client.mjs";
 import { browserFailure, runLabCommand } from "./lab-cli.mjs";
-import { checkedLabEvidence } from "./lab-evidence.mjs";
+import { activityLogNamesGitHubHost, checkedLabEvidence } from "./lab-evidence.mjs";
 
 const STATIC = fileURLToPath(new URL("../../../dist/ui/static", import.meta.url));
 const HASHES = fileURLToPath(new URL("../../../dist/ui/csp-hashes.json", import.meta.url));
@@ -139,7 +139,8 @@ function checkPrivateState(directory, token) {
   check(files.length > 0, "activity-log-missing");
   const lines = files.map(({ path }) => readFileSync(path, "utf8")).join("\n");
   check(lines.includes('"op":"github.connection.activity"'), "connection-activity-missing");
-  check(!lines.includes(token) && !lines.includes(PUBLIC_GITHUB_WEB), "activity-log-disclosure");
+  // The log names neither the token nor where the connection goes, web or API, in any event.
+  check(!lines.includes(token) && !activityLogNamesGitHubHost(lines), "activity-log-disclosure");
   const vault = join(directory, "credentials", "github-connector-credentials.vault");
   check((statSync(vault).mode & 0o077) === 0, "vault-permissions");
   check(!readFileSync(vault, "utf8").includes(token), "vault-unencrypted");

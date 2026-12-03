@@ -281,8 +281,8 @@ function oneOf(args: CatalogJsonObject, repositories: readonly string[]): Catalo
 }
 
 // A turn with several pasted links is held to all of them. A linked number is read in the
-// repository of its link; when two links share a number, the read must say which of their
-// repositories it means. A read without a number names one of the linked repositories, or a
+// repository of its link, or in a repository the message itself writes beside that number; when
+// the number then has more than one target, the read must say which repository it means. A read without a number names one of the linked repositories, or a
 // repository the message names; without a name it reads the linked repository only when every
 // link is in the same one. A further number is read only when the message names it. Nothing falls
 // back to the Pod's default for a target the links settle.
@@ -296,8 +296,11 @@ function severalLinkedArguments(
   const named = supplied !== undefined && reference.repositories?.includes(supplied) === true;
   if (typeof args.number !== "number") return named ? args : oneOf(args, linked);
   const { number } = args;
-  const targets = links.filter((link) => link.number === number).map((link) => link.repository);
-  if (targets.length > 0) return oneOf(args, targets);
+  const linkedTargets = links
+    .filter((link) => link.number === number)
+    .map((link) => link.repository);
+  if (linkedTargets.length > 0)
+    return oneOf(args, [...linkedTargets, ...(reference.paired?.[String(number)] ?? [])]);
   const asked = supplied === undefined || named || oneOf(args, linked) !== null;
   return namedNumberArguments(args, number, reference, asked);
 }

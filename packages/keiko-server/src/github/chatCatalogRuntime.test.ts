@@ -357,6 +357,28 @@ describe("GitHub Chat catalog composition", () => {
         expect(foreign.data).toMatchObject(invalid);
       });
 
+      it("reads a linked number in a repository the message wrote beside it", async () => {
+        // The first link is outside the Pod; the message also writes "synthetic/sample#7".
+        const written = {
+          ...two,
+          repository: OUTSIDE,
+          links: [
+            { repository: OUTSIDE, number: 7 },
+            { repository: "synthetic/third", number: 8 },
+          ],
+          paired: { "7": [IN_POD] },
+        };
+        const explicit = await readWith(written, { repository: IN_POD, number: 7 });
+        expect(explicit.calls).toBe(1);
+        // The number now has two targets, so a read that names none does not pick one.
+        const open = await readWith(written, { number: 7 });
+        expect(open.calls).toBe(0);
+        expect(open.data).toMatchObject(invalid);
+        const foreign = await readWith(written, { repository: "synthetic/fourth", number: 7 });
+        expect(foreign.calls).toBe(0);
+        expect(foreign.data).toMatchObject(invalid);
+      });
+
       it("holds a read without a number to a linked or a named repository", async () => {
         const list = "github.pull-requests";
         // Two linked repositories and no name: the read does not say which one it means.

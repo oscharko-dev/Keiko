@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { URL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { checkedLabEvidence, checkedLabGuide } from "../testing/github-chat-lab/lab-evidence.mjs";
+import {
+  activityLogNamesGitHubHost,
+  checkedLabEvidence,
+  checkedLabGuide,
+} from "../testing/github-chat-lab/lab-evidence.mjs";
 
 const REPO = "example-team/synthetic-lab-project";
 const PROFILE = "/Users/synthetic/Private QA/browser-profile";
@@ -93,6 +97,33 @@ describe("private GitHub lab receipts", () => {
         cases: [{ tool: "github.pull-request", state: "verified", itemCount: 1, body: TOKEN }],
       }),
     ).toThrow("unsafe-lab-evidence");
+  });
+});
+
+describe("destination disclosure in a persisted Activity Log", () => {
+  const event = (extra) =>
+    JSON.stringify({ op: "github.connection.activity", correlationId: "c", extra });
+
+  it.each([
+    ["the web host in a value", event({ target: "https://github.com/settings" })],
+    [
+      "the API host in a nested value",
+      event({ request: { url: ["https://api.github.com/user"] } }),
+    ],
+    ["the host without a scheme", event({ host: "GitHub.com" })],
+    ["the host in a field name", event({ "api.github.com": 1 })],
+    ["a line that is no event", "connected to github.com:443"],
+  ])("finds %s", (_label, line) => {
+    expect(activityLogNamesGitHubHost(`${event({ action: "create" })}\n${line}\n`)).toBe(true);
+  });
+
+  it.each([
+    ["an ordinary body-free event", event({ action: "create", outcome: "completed" })],
+    ["a longer host that only ends like it", event({ host: "notgithub.com" })],
+    ["a host that only starts like it", event({ host: "github.community" })],
+    ["an empty log", ""],
+  ])("does not report %s", (_label, line) => {
+    expect(activityLogNamesGitHubHost(`${line}\n`)).toBe(false);
   });
 });
 

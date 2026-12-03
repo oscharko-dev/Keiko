@@ -75,6 +75,26 @@ function CreateButton({
 
 const ACTIONS_BUTTON = 'button[aria-haspopup="menu"]';
 
+// The actions buttons of the cards, the one at `position` first and then the nearest ones. A
+// card whose panel is open shows no such button.
+function actionsNearest(list: HTMLUListElement | null, position: number): HTMLElement[] {
+  const buttons = Array.from(list?.children ?? [], (card, index) => ({
+    button: card.querySelector<HTMLElement>(ACTIONS_BUTTON),
+    distance: Math.abs(index - position),
+  }));
+  buttons.sort((left, right) => left.distance - right.distance);
+  return buttons.flatMap(({ button }) => (button === null ? [] : [button]));
+}
+
+// The first of these that really takes the focus keeps it. A button that is disabled while its
+// card works exists and takes none, so the next one is tried.
+function focusFirst(candidates: readonly (HTMLElement | null)[]): void {
+  for (const candidate of candidates) {
+    candidate?.focus();
+    if (candidate !== null && document.activeElement === candidate) return;
+  }
+}
+
 // A removed card takes the keyboard focus it held with it. The list hands that focus to the card
 // that took its place, to the last card when it was the last, and to Create when no card is left.
 // A focus the person moved out of the list before the card went is left where it is.
@@ -108,8 +128,7 @@ function useFocusAfterRemoval(
       before.findIndex((pod) => pod.id === id),
       pods.length - 1,
     );
-    const next = list.current?.children[position]?.querySelector<HTMLElement>(ACTIONS_BUTTON);
-    (next ?? fallback.current)?.focus();
+    focusFirst([...actionsNearest(list.current, position), fallback.current]);
   }, [pods, list, fallback]);
 }
 

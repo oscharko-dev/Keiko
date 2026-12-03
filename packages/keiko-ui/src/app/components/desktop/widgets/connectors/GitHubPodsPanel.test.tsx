@@ -532,6 +532,30 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     });
   });
 
+  it("hands the focus on when the neighbouring card is busy and its actions take none", async () => {
+    vi.mocked(removeGitHubPod).mockResolvedValue({ ok: true });
+    // The check of the other card never ends, so its actions stay disabled.
+    vi.mocked(verifyGitHubConnection).mockReturnValue(new Promise(() => undefined));
+    const user = userEvent.setup();
+    await showPods(locale);
+    const [, neighbour] = await screen.findAllByTestId("github-pod");
+    const actions = labels.more.replace(POD.displayName, OTHER.displayName);
+    await user.click(within(neighbour as HTMLElement).getByRole("button", { name: actions }));
+    await user.click(screen.getByRole("menuitem", { name: labels.verify }));
+    expect(within(neighbour as HTMLElement).getByRole("button", { name: actions })).toBeDisabled();
+    const card = within(await choose(user, labels.more, labels.remove));
+    card.getByRole("button", { name: labels.remove }).focus();
+    vi.mocked(listGitHubPods).mockResolvedValue([OTHER]);
+    await user.keyboard("{Enter}");
+    await vi.waitFor(() => {
+      expect(screen.getAllByTestId("github-pod")).toHaveLength(1);
+    });
+    // The only other card cannot take the focus, so it goes to Create and not to the page.
+    await vi.waitFor(() => {
+      expect(screen.getByRole("button", { name: labels.create })).toHaveFocus();
+    });
+  });
+
   it("hands the focus to Create when the last Pod is removed", async () => {
     vi.mocked(removeGitHubPod).mockResolvedValue({ ok: true });
     const user = userEvent.setup();
