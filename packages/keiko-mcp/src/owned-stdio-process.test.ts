@@ -66,6 +66,16 @@ it("drains a native provider's final response and preserves its exit status", as
   expect(io.input.listenerCount("end")).toBe(0);
 });
 
+// #4621: a provider started without `windowsHide` by a process that owns no console gets a console
+// window of its own on Windows.
+it("starts the provider without a console window", () => {
+  provider();
+  expect(vi.mocked(spawn).mock.calls.at(-1)?.[2]).toMatchObject({
+    shell: false,
+    windowsHide: true,
+  });
+});
+
 it("bounds draining when a native descendant retains the output pipe", () => {
   vi.useFakeTimers();
   const io = provider();

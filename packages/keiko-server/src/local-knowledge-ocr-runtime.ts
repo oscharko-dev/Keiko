@@ -102,7 +102,11 @@ export function runLocalTesseractCommand(
       settled: false,
       error: undefined,
     };
-    const child = spawn(request.command, request.args, { stdio: ["pipe", "pipe", "pipe"] });
+    // Hidden: the server owns no console on Windows, and every image would flash one (#4621).
+    const child = spawn(request.command, request.args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
     const finish = (result: TesseractCommandResult): void => {
       if (state.settled) return;
       state.settled = true;

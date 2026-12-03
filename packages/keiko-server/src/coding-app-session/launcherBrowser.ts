@@ -155,10 +155,18 @@ function openNativeBrowser(target: LauncherBrowserTarget, url: string): Promise<
       });
       return;
     }
+    // The server owns no console on Windows, so an opener started without `windowsHide` would get
+    // a console window of its own on every "Connect browser" click (#4621).
     execFile(
       command.command,
       command.args,
-      { shell: false, timeout: command.timeoutMs ?? 5_000, maxBuffer: 1024, env },
+      {
+        shell: false,
+        timeout: command.timeoutMs ?? 5_000,
+        maxBuffer: 1024,
+        env,
+        windowsHide: true,
+      },
       (error) => {
         if (error === null) resolve();
         else reject(new TypeError("Browser opener failed"));
