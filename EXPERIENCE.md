@@ -195,3 +195,20 @@ Existing linked decisions and executable gates remain the source to check before
     passed locally on the repaired tree.
   - Retirement trigger: revisit when a repository-wide cycle gate covers `keiko-ui`, or the bundler
     stops evaluating modules eagerly in import order.
+
+- **An injected reader in an effect's dependencies loops in the UI bundle, not the tests.**
+  - Scope and symptom: a `keiko-ui` hook that takes its reader as a defaulted parameter
+    (`useX(list = listX)`) and lists that reader in a `useEffect` dependency array. The production
+    bundle may inline a single-use default into a new function on every render, so the effect reads
+    again after every answer: the GitHub Pods panel in Local Knowledge requested
+    `/api/github-connectors/connections` about 840 times a second. Vitest keeps the module
+    reference stable and stays green.
+  - Cause and correction: call the injected reader through `useEffectEvent` and depend only on the
+    values that ask for a new read (a revision, an event). Never let a function's identity trigger a
+    request.
+  - Evidence and validation: #4622, 2026-12-03 — the #1300 browser capture never reached network
+    idle with the Local Knowledge window open. `useGitHubConnections.test.ts`,
+    `useJiraPodChoices.test.ts` and `useMcpServerChoices.test.ts` render each hook with a new reader
+    on every render and fail on the earlier sources.
+  - Retirement trigger: revisit when a lint rule rejects function parameters in effect dependency
+    arrays across `keiko-ui`.

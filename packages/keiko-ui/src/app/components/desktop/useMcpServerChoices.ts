@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import type { McpSettingsSnapshot } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { bffFetchJson } from "@/lib/http";
 import {
@@ -45,10 +45,12 @@ export function useMcpServerChoices(fetchSnapshot = readMcpServers): {
   }>({});
   const [version, setVersion] = useState(0);
   const redemptions = useCodingAppSessionRedemptions();
+  // An effect event: a reader that is a new function on every render never reads again by itself.
+  const read = useEffectEvent((signal: AbortSignal) => fetchSnapshot(signal));
   useEffect(() => {
     const controller = new AbortController();
     void codingAppSessionPairingSettled(controller.signal)
-      .then(() => fetchSnapshot(controller.signal))
+      .then(() => read(controller.signal))
       .then((snapshot) => {
         if (!controller.signal.aborted) setState({ servers: serverChoices(snapshot) });
       })
@@ -56,7 +58,7 @@ export function useMcpServerChoices(fetchSnapshot = readMcpServers): {
         if (!controller.signal.aborted) setState((current) => ({ ...current, failed: true }));
       });
     return (): void => controller.abort();
-  }, [fetchSnapshot, version, redemptions]);
+  }, [version, redemptions]);
   return {
     servers: state.servers ?? [],
     loading: state.servers === undefined && state.failed !== true,
