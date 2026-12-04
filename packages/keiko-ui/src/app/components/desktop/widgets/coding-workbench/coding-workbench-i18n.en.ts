@@ -497,6 +497,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.blocked.workspace": "Keiko is still checking the task workspace.",
   "codingWorkbench.composer.blocked.runtime": "Keiko is still checking the coding runtime.",
   "codingWorkbench.composer.blocked.run": "Keiko is still checking the current run state.",
+  "codingWorkbench.composer.blocked.modelSelection":
+    "No coding model is selected yet. Pick one with Choose coding model. If none is offered, activate a model under Settings > Models first.",
   "codingWorkbench.editorBridge.reconnecting": "Edits are paused: reconnecting the editor bridge.",
   "codingWorkbench.questions.sectionLabel": "Runtime questions",
   "codingWorkbench.questions.eyebrow": "Input needed",

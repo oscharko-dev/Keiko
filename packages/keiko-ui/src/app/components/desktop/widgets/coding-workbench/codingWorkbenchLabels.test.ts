@@ -1397,12 +1397,30 @@ describe("startBlockedReason readiness chain", () => {
     const state: CodingWorkbenchRuntimeState = {
       ...pairedState(),
       requestedMode: "supervised-coding",
+      selectedModelId: "model-1",
       source: readySource,
       workspace: readyWorkspace,
       runtime: readyRuntime,
       run: readyRun,
     };
     expect(startBlockedReason(state, t, false)).toBe("codingWorkbench.composer.blocked.notReady");
+  });
+
+  // #4630: after a long idle period a model's tool-calling proof lapses and nothing is selected.
+  // Every resource then reads ready, yet Start stays withheld; the composer must say why.
+  it("names the missing model selection once every resource read as ready", () => {
+    const state: CodingWorkbenchRuntimeState = {
+      ...pairedState(),
+      requestedMode: "supervised-coding",
+      selectedModelId: null,
+      source: readySource,
+      workspace: readyWorkspace,
+      runtime: readyRuntime,
+      run: readyRun,
+    };
+    expect(startBlockedReason(state, t, false)).toBe(
+      "codingWorkbench.composer.blocked.modelSelection",
+    );
   });
 
   // `pairing: "unknown"` is the boot-time default; it must return the "pairing" sentence, not the
