@@ -979,7 +979,8 @@ before candidate checkout, including by the aggregate; they do not judge the sig
 using the obsolete PR base/head. Merge groups, protected pushes and manual dispatch retain their
 existing paths (ADR-0139 D4).
 
-Only the repository owner account `oscharko` may authorize and execute a merge into `dev`, including
+Only the repository owner account `oscharko` and the integrator account `HendrikD2005` may authorize
+and execute a merge into `dev`, including
 enabling GitHub native auto-merge. Agents acting under that account operate within the owner's
 explicit authorization. Contributors may prepare PRs and repair findings, but accepting their task
 does not grant integration authority. No additional approving review is required, so owner-authored

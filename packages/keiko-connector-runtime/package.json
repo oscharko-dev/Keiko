@@ -1,6 +1,6 @@
 {
   "name": "@oscharko-dev/keiko-connector-runtime",
-  "version": "1.5.14",
+  "version": "1.5.15",
   "type": "module",
   "license": "Apache-2.0",
   "description": "Internal governed HTTP implementation for Atlassian connectors, built on gatewayFetch.",
@@ -25,10 +25,10 @@
     "node": ">=26.13.1 <27"
   },
   "dependencies": {
-    "@oscharko-dev/keiko-contracts": "1.5.14",
-    "@oscharko-dev/keiko-security": "1.5.14",
-    "@oscharko-dev/keiko-connectors": "1.5.14",
-    "@oscharko-dev/keiko-model-gateway": "1.5.14"
+    "@oscharko-dev/keiko-contracts": "1.5.15",
+    "@oscharko-dev/keiko-security": "1.5.15",
+    "@oscharko-dev/keiko-connectors": "1.5.15",
+    "@oscharko-dev/keiko-model-gateway": "1.5.15"
   },
   "private": true
 }

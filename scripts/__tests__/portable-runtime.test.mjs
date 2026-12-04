@@ -1189,9 +1189,12 @@ function completeWindowsVerificationInput(input) {
   };
 }
 
+// The suite runs after `npm run build`: `npm test` and every coverage script build first. A rebuild
+// here rewrote every `packages/*/dist` file in place while other workers loaded them, and Vitest kept
+// a module it read empty for the rest of the run (dev CI, 2026-12-04). `prepare:bin` only sets the
+// bin mode and fails closed when the build output is missing.
 function preparePackageSurfaceForTest() {
   if (packageSurfacePreparedForTest) return;
-  runFixtureCommand("npm", ["run", "build"], process.cwd());
   runFixtureCommand("npm", ["run", "prepare:bin"], process.cwd());
   packageSurfacePreparedForTest = true;
 }
