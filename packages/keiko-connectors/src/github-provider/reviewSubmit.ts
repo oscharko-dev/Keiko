@@ -10,7 +10,12 @@ import type { GitHubReviewWriteRequest, GitHubRestReadRequest } from "./requests
 import type { GitHubReadRefusal } from "./refusals.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 import { gitHubReviewContentDigest, normalizeGitHubReviewText } from "./reviewBody.js";
-import { fetchFactPages, type FactRow } from "./reviewFactsReads.js";
+import {
+  fetchFactPages,
+  fetchGitHubReviewAnchors,
+  type FactRow,
+  type GitHubInlineAnchor,
+} from "./reviewFactsReads.js";
 import {
   gitHubJsonObject,
   gitHubReviewReadReply,
@@ -146,19 +151,62 @@ function nativeReviewPath(
   };
 }
 
-function normalizeComment(row: unknown): GitHubReviewInlineComment | undefined {
+interface NativeInlineComment {
+  readonly id: number;
+  readonly path: string;
+  readonly body: string;
+  readonly anchor: GitHubInlineAnchor | undefined;
+}
+
+function restInlineAnchor(comment: FactRow): GitHubInlineAnchor | undefined {
+  const { side, original_start_line: start } = comment;
+  const line = nativeId(comment.original_line);
+  return line !== undefined &&
+    (side === "LEFT" || side === "RIGHT") &&
+    (start === undefined || start === null || start === line)
+    ? { line, side }
+    : undefined;
+}
+
+function parseInlineComment(
+  row: unknown,
+  draftHead: string,
+  reviewId: number,
+  confidential?: (text: string) => boolean,
+): NativeInlineComment | undefined {
   const comment = gitHubJsonObject(row);
-  const position = nativeId(comment?.original_line ?? comment?.line);
+  const id = nativeId(comment?.id);
   if (
-    position === undefined ||
-    typeof comment?.path !== "string" ||
+    id === undefined ||
+    comment?.pull_request_review_id !== reviewId ||
+    comment.original_commit_id !== draftHead ||
+    typeof comment.path !== "string" ||
     typeof comment.body !== "string"
   )
     return undefined;
-  const side = comment.side;
-  return side === "LEFT" || side === "RIGHT"
-    ? { line: position, path: comment.path, side, body: comment.body }
-    : undefined;
+  if (confidential !== undefined && [comment.path, comment.body].some(confidential))
+    return undefined;
+  return { id, path: comment.path, body: comment.body, anchor: restInlineAnchor(comment) };
+}
+
+async function resolveInlineAnchors(
+  read: GitHubReviewRead,
+  draft: GitHubReviewDraft,
+  comments: ReadonlyMap<number, NativeInlineComment>,
+): Promise<readonly GitHubReviewInlineComment[] | undefined> {
+  const wanted = new Map<number, string>();
+  for (const [id, comment] of comments) {
+    if (comment.anchor === undefined) wanted.set(id, comment.path);
+  }
+  const anchors =
+    wanted.size === 0 ? undefined : await fetchGitHubReviewAnchors(read, draft, wanted);
+  const verified: GitHubReviewInlineComment[] = [];
+  for (const { id, path, body, anchor } of comments.values()) {
+    const position = anchor ?? anchors?.get(id);
+    if (position === undefined) return undefined;
+    verified.push({ path, body, ...position });
+  }
+  return verified;
 }
 
 async function nativeComments(
@@ -166,15 +214,17 @@ async function nativeComments(
   draft: GitHubReviewDraft,
   id: number,
 ): Promise<readonly GitHubReviewInlineComment[] | undefined> {
-  const comments: GitHubReviewInlineComment[] = [];
+  const comments = new Map<number, NativeInlineComment>();
   for (let page = 1; page <= 2; page += 1) {
     const reply = gitHubReviewReadReply(await read(nativeReviewPath(draft, id, true, page)));
     if ("reason" in reply || !Array.isArray(reply.body)) return undefined;
-    const part = reply.body.map(normalizeComment);
-    if (part.some((comment) => comment === undefined)) return undefined;
-    for (const comment of part) if (comment !== undefined) comments.push(comment);
-    if (reply.more !== true) return comments;
-    if (part.length === 0) return undefined;
+    for (const row of reply.body) {
+      const comment = parseInlineComment(row, draft.head, id, reply.exposesCredential);
+      if (comment === undefined || comments.has(comment.id)) return undefined;
+      comments.set(comment.id, comment);
+    }
+    if (reply.more !== true) return resolveInlineAnchors(read, draft, comments);
+    if (reply.body.length === 0) return undefined;
   }
   return undefined;
 }
@@ -228,6 +278,7 @@ async function reviewMatches(
     row === undefined ||
     candidate(draft, event, row) !== id ||
     typeof row.body !== "string" ||
+    normalizeGitHubReviewText(row.body) !== draft.body ||
     result.exposesCredential?.(row.body) === true
   )
     return false;

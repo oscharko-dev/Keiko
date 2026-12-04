@@ -15,6 +15,7 @@ export {
   type GitHubReadTool,
 } from "./github-provider/registry.js";
 export {
+  GITHUB_REVIEW_THREAD_ANCHORS_QUERY,
   gitHubReviewWriteWire,
   type GitHubOperationRequest,
   type GitHubReviewWriteRequest,

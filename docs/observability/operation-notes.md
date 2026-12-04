@@ -1626,7 +1626,9 @@ correlation and carry no fact values, file or check names, links, or review text
 check, receives confirmation, submits a review or reply, and verifies the published text. The
 phase identifies the count. Refusals and uncertain outcomes carry a closed reason. Readback records
 an advisory when the verified effect belongs to a superseded head or the current head cannot be
-verified. The GitHub transport records a `write` phase when the connector attempts the provider
+verified. When GitHub omits an inline comment's line or side from the REST review, readback joins
+its native comment ID to the original anchor in the pull request's review threads. The fallback
+requests anchor metadata only. The GitHub transport records a `write` phase when the connector attempts the provider
 request. These events carry no body, inline text, repository, account, endpoint, credential, or
 approval preview.
 

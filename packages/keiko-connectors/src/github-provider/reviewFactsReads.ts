@@ -1,3 +1,4 @@
+import type { GitHubReviewInlineComment } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { githubReadOperations, type GitHubReadTool } from "./registry.js";
 import type { GitHubReadRefusal } from "./refusals.js";
 import {
@@ -104,7 +105,7 @@ export async function fetchFactPages(
 
 async function threadRepositoryId(
   read: GitHubReviewRead,
-  pull: GitHubReviewPull,
+  pull: Pick<GitHubReviewPull, "repository">,
 ): Promise<string | FactReadFailure> {
   const response = gitHubReviewReadReply(
     await read(githubRepositoryIdentityRequest(pull.repository)),
@@ -120,11 +121,11 @@ async function threadRepositoryId(
     : BAD_RESPONSE;
 }
 
-function verifiedThreadConnection(body: unknown, repositoryId: number): FactRow | undefined {
+function verifiedThreadPull(body: unknown, repositoryId: number): FactRow | undefined {
   const response = gitHubJsonObject(body);
   const node = gitHubJsonObject(gitHubJsonObject(response?.data)?.node);
   if (node?.databaseId !== repositoryId || response?.errors !== undefined) return undefined;
-  return gitHubJsonObject(gitHubJsonObject(node.pullRequest)?.reviewThreads);
+  return gitHubJsonObject(node.pullRequest);
 }
 
 function threadCursor(info: FactRow | undefined): string | null | undefined {
@@ -144,7 +145,7 @@ function threadPage(
       readonly next: string | null;
     }
   | undefined {
-  const connection = verifiedThreadConnection(body, repositoryId);
+  const connection = gitHubJsonObject(verifiedThreadPull(body, repositoryId)?.reviewThreads);
   const next = threadCursor(gitHubJsonObject(connection?.pageInfo));
   const threads = factRows(connection?.nodes)?.map((row) => row.isResolved);
   return next !== undefined && threads?.every((state) => typeof state === "boolean") === true
@@ -182,4 +183,80 @@ export async function fetchThreadFacts(
     cursor = page.next;
   }
   return PAGE_LIMIT;
+}
+export type GitHubInlineAnchor = Pick<GitHubReviewInlineComment, "line" | "side">;
+
+function originalAnchor(row: FactRow): GitHubInlineAnchor | undefined {
+  const { diffSide, originalLine, originalStartLine } = row;
+  if (
+    (diffSide !== "LEFT" && diffSide !== "RIGHT") ||
+    typeof originalLine !== "number" ||
+    !Number.isSafeInteger(originalLine) ||
+    originalLine < 1 ||
+    (originalStartLine !== null && originalStartLine !== originalLine)
+  )
+    return undefined;
+  return { side: diffSide, line: originalLine };
+}
+
+function collectAnchors(
+  rows: readonly FactRow[],
+  wanted: ReadonlyMap<number, string>,
+  found: Map<number, GitHubInlineAnchor>,
+): void {
+  for (const row of rows) {
+    const root = factRows(gitHubJsonObject(row.comments)?.nodes)?.[0];
+    const id = root?.databaseId;
+    if (typeof id !== "number" || typeof row.path !== "string" || wanted.get(id) !== row.path)
+      continue;
+    const anchor = originalAnchor(row);
+    if (anchor !== undefined) found.set(id, anchor);
+  }
+}
+
+async function anchorThreadPage(
+  read: GitHubReviewRead,
+  pull: Pick<GitHubReviewPull, "repository" | "number">,
+  repository: string,
+  cursor: string | null,
+): Promise<{ readonly rows: readonly FactRow[]; readonly next: string | null } | undefined> {
+  const response = gitHubReviewReadReply(
+    await read({
+      kind: "review-threads",
+      anchors: true,
+      variables: { repository, number: pull.number, first: 50, cursor },
+    }),
+  );
+  if ("reason" in response) return undefined;
+  const verified = verifiedThreadPull(response.body, pull.repository.id);
+  if (verified?.number !== pull.number) return undefined;
+  const connection = gitHubJsonObject(verified.reviewThreads);
+  const rows = factRows(connection?.nodes);
+  const next = threadCursor(gitHubJsonObject(connection?.pageInfo));
+  return rows === undefined || next === undefined ? undefined : { rows, next };
+}
+
+/** GitHub's review-comments REST result may omit both the line and side. Join the root comment ID
+ * to the native thread on the same pull request to recover the original, single-line anchor. */
+export async function fetchGitHubReviewAnchors(
+  read: GitHubReviewRead,
+  pull: Pick<GitHubReviewPull, "repository" | "number">,
+  wanted: ReadonlyMap<number, string>,
+): Promise<ReadonlyMap<number, GitHubInlineAnchor> | undefined> {
+  const node = await threadRepositoryId(read, pull);
+  if (typeof node !== "string") return undefined;
+  const found = new Map<number, GitHubInlineAnchor>();
+  const cursors = new Set<string>();
+  let cursor: string | null = null;
+  for (let page = 0; page < MAX_SOURCE_PAGES; page += 1) {
+    const result = await anchorThreadPage(read, pull, node, cursor);
+    if (result === undefined) return undefined;
+    const { rows, next } = result;
+    collectAnchors(rows, wanted, found);
+    if (found.size === wanted.size) return found;
+    if (next === null || cursors.has(next) || rows.length === 0) return undefined;
+    cursors.add(next);
+    cursor = next;
+  }
+  return undefined;
 }

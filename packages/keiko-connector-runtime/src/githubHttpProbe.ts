@@ -11,6 +11,7 @@ import {
   type GitHubVerifiedCandidate,
 } from "@oscharko-dev/keiko-connectors";
 import {
+  GITHUB_REVIEW_THREAD_ANCHORS_QUERY,
   GITHUB_REVIEW_THREADS_QUERY,
   gitHubReviewWriteWire,
   type GitHubHttpReadResult,
@@ -250,13 +251,15 @@ function operationWire(
   target: GitHubTargetAdmission,
 ): GitHubWireRequest | undefined {
   if (request.kind === "review-threads") {
+    const query =
+      request.anchors === true ? GITHUB_REVIEW_THREAD_ANCHORS_QUERY : GITHUB_REVIEW_THREADS_QUERY;
     return {
       url: target.endpoints.graphqlUrl,
       method: "POST",
       accept: "json",
       sendCredential: true,
       maxResponseBytes: READ_MAX_BYTES,
-      body: JSON.stringify({ query: GITHUB_REVIEW_THREADS_QUERY, variables: request.variables }),
+      body: JSON.stringify({ query, variables: request.variables }),
     };
   }
   if (
