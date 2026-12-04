@@ -2692,7 +2692,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubReview.approvalExpired":
     "Die Bestätigung ist vor einer Entscheidung abgelaufen. Keiko hat nichts auf GitHub veröffentlicht.",
   "githubReview.approvalRevoked":
-    "Die Bestätigung wurde vor der Veröffentlichung widerrufen. Keiko hat nichts auf GitHub veröffentlicht.",
+    "Keiko hat nichts auf GitHub veröffentlicht. Wähle auf der Entwurfskarte erneut ein Votum.",
   "githubReview.publicationOutcomeUnknown":
     "Keiko konnte das Ergebnis nicht verifizieren. Dieser Entwurf bleibt gesperrt. Prüfe den Pull Request auf GitHub. Falls nichts angekommen ist, kannst du einen neuen Entwurf vorbereiten.",
   "githubReview.approvalOutcomeUnknown":
@@ -2705,6 +2705,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubReview.commentOnly": "Nur kommentieren (keine Freigabe)",
   "githubReview.exactText": "Exakter Text",
   "githubReview.details": "Details",
+  "githubReview.provenanceTemplate": "Review-Vorlage",
+  "githubReview.provenanceRevision": "Version der Vorlage",
+  "githubReview.provenanceValidation": "Vorlagenprüfung",
+  "githubReview.provenanceDisclosure": "Hinweis",
+  "githubReview.provenanceNone": "Keine",
+  "githubReview.preparedByKeiko": "Mit Keiko erstellt",
   "githubReview.fileComments": "Kommentare zu Dateien: {count}",
   "githubReview.consequenceReview":
     "Nach der Bestätigung erscheint das Review auf GitHub unter deinem Konto.",

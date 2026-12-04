@@ -1,12 +1,13 @@
 "use client";
 
-import { useId, type ReactNode } from "react";
+import { Fragment, useId, type ReactNode } from "react";
 import type { GitHubReviewConfirmation as Review } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   useOptionalWidgetTranslate as useTranslate,
   type WidgetMessageKey,
 } from "@/lib/optional-widget-i18n";
 import styles from "./GitHubResults.module.css";
+import disclosure from "./JiraChatTools.module.css";
 import { SafeMarkdown } from "./SafeMarkdown";
 import { splitGitHubReviewProvenance } from "./github-result-view";
 
@@ -102,7 +103,7 @@ function InlineReviewComment({
   });
   const body = visibleApprovalText(comment.body, true);
   return (
-    <details open={initiallyOpen}>
+    <details className={disclosure.cmpResultMore} open={initiallyOpen}>
       <summary>{label}</summary>
       <ApprovalText visible={{ text: body.text, count: body.count + path.count }} label={label} />
     </details>
@@ -112,7 +113,7 @@ function InlineReviewComment({
 export function GitHubReviewConfirmation({ review }: { readonly review: Review }): ReactNode {
   const t = useTranslate();
   const exact = visibleApprovalText(review.body, true);
-  const { body } = splitGitHubReviewProvenance(exact.text);
+  const { body, provenance } = splitGitHubReviewProvenance(exact.text);
   const reply = review.replyTo;
   const action =
     reply === undefined
@@ -130,26 +131,29 @@ export function GitHubReviewConfirmation({ review }: { readonly review: Review }
           reply === undefined ? "githubReview.consequenceReview" : "githubReview.consequenceReply",
         )}
       </p>
-      <p>
-        {t("githubReview.head")} <code>{review.head.slice(0, 7)}</code>
-      </p>
       {reply === undefined ? null : <ReplyTarget reply={reply} />}
       <HiddenCharacters count={exact.count} />
       <SafeMarkdown source={body} />
-      <details>
+      <details className={disclosure.cmpResultMore}>
         <summary>{t("githubReview.exactText")}</summary>
         <ApprovalText visible={exact} label={t("githubReview.text")} markHidden={false} />
       </details>
-      <ReviewMetadata review={review} />
+      <ReviewMetadata review={review} provenance={provenance} />
       <InlineReviewComments comments={review.comments} />
     </div>
   );
 }
 
-function ReviewMetadata({ review }: { readonly review: Review }): ReactNode {
+function ReviewMetadata({
+  review,
+  provenance,
+}: {
+  readonly review: Review;
+  readonly provenance: string | undefined;
+}): ReactNode {
   const t = useTranslate();
   return (
-    <details>
+    <details className={disclosure.cmpResultMore}>
       <summary>{t("githubReview.details")}</summary>
       <dl className={styles.cmpReviewMetadata}>
         <dt>{t("githubReview.head")}</dt>
@@ -157,12 +161,55 @@ function ReviewMetadata({ review }: { readonly review: Review }): ReactNode {
           <code className={styles.cmpDiffRaw}>{review.head}</code>
         </dd>
         {review.base === undefined ? null : <BaseRevision base={review.base} />}
+        {provenance === undefined ? null : (
+          <GitHubReviewProvenanceFields provenance={provenance} includeHead={false} />
+        )}
         <dt>{t("githubReview.digest")}</dt>
         <dd>
           <code className={styles.cmpDiffRaw}>{review.digest}</code>
         </dd>
       </dl>
     </details>
+  );
+}
+
+const PROVENANCE_FIELDS = [
+  ["Head ", "githubReview.head"],
+  ["Template ", "githubReview.provenanceTemplate"],
+  ["Template revision ", "githubReview.provenanceRevision"],
+  ["Check ", "githubReview.provenanceValidation"],
+] as const satisfies readonly (readonly [string, WidgetMessageKey])[];
+
+export function GitHubReviewProvenanceFields({
+  provenance,
+  includeHead = true,
+}: {
+  readonly provenance: string;
+  readonly includeHead?: boolean;
+}): ReactNode {
+  const t = useTranslate();
+  const values = provenance.split(" | ").slice(1);
+  return (
+    <>
+      {PROVENANCE_FIELDS.flatMap(([prefix, label], index) => {
+        if (prefix === "Head " && !includeHead) return [];
+        const field = values[index];
+        if (field?.startsWith(prefix) !== true) return [];
+        const value = field.slice(prefix.length);
+        return (
+          <Fragment key={label}>
+            <dt>{t(label)}</dt>
+            <dd>{value === "none" ? t("githubReview.provenanceNone") : value}</dd>
+          </Fragment>
+        );
+      })}
+      {values.includes("Prepared with Keiko") ? (
+        <>
+          <dt>{t("githubReview.provenanceDisclosure")}</dt>
+          <dd>{t("githubReview.preparedByKeiko")}</dd>
+        </>
+      ) : null}
+    </>
   );
 }
 

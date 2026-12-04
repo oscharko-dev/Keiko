@@ -478,6 +478,7 @@
   "github.operation.read": "bff",
   "github.pod.activity": "bff",
   "github.review.facts": "bff",
+  "github.review.summary-answer": "bff",
   "github.review.template": "bff",
   "github.review.workflow": "bff",
   "github.transport.failed": "bff",

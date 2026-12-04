@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "029eb48f773378e916d72647e9c44a8792895d7c997abdb79a101a6924bddf91"
+    "catalogDigest": "e2b1741e5b1252bf8c91bb51783b03c83aac5a6984e13528303bbbcd0f942b6e"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 756,
-    "proofCount": 782,
-    "resolvedProofCount": 782,
+    "operationCount": 757,
+    "proofCount": 783,
+    "resolvedProofCount": 783,
     "failureClassCount": 427,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -162,6 +162,7 @@
         "github.operation.read",
         "github.pod.activity",
         "github.review.facts",
+        "github.review.summary-answer",
         "github.review.template",
         "github.review.workflow",
         "github.transport.failed",
@@ -2847,6 +2848,7 @@
     "github.review.facts.body-free": [
       "packages/keiko-server/src/github/chatCatalogRuntime.test.ts"
     ],
+    "github.review.summary-answer.body-free": ["packages/keiko-server/src/github/chatTurn.test.ts"],
     "github.review.template.body-free": [
       "packages/keiko-server/src/github/chatCatalogRuntime.test.ts"
     ],

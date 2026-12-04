@@ -108,6 +108,8 @@ it("keeps verified risk links, records omitted inputs and recomputes the exact p
   });
   if ("reason" in result) throw new Error(result.reason);
   expect(result.body).toContain(`Linked risk. ([src/main.ts](${HREF}))`);
+  expect(result.body).toContain("- Changed files:");
+  expect(result.body).toContain("\n- Checks are green");
   expect(result.body).not.toContain("Unsupported risk.");
   expect(result.body).not.toContain("Unplaced");
   expect(result).toMatchObject({

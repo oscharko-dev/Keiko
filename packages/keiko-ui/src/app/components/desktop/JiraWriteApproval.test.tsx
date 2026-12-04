@@ -447,6 +447,22 @@ it.each([
   expect(screen.queryByText(/changed in Jira/u)).toBeNull();
 });
 
+it("shows a verified pre-claim revocation with a way to retry from the GitHub draft", () => {
+  render(
+    <JiraWriteApproval
+      approval={{ ...gitHubApproval, state: "revoked", revokedBeforeClaim: true as const }}
+      call={{ ...call, name: "github_submit_review" }}
+      turnState="cancelled"
+    />,
+  );
+  expect(
+    screen.getByText(
+      "Keiko did not publish anything on GitHub. To try again, choose a verdict on the draft card.",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/could not verify the outcome/u)).toBeNull();
+});
+
 it("labels exact confirmation text and exposes hidden characters without changing the approval", async () => {
   const review = {
     ...gitHubApproval.githubReview,
@@ -461,7 +477,8 @@ it("labels exact confirmation text and exposes hidden characters without changin
       turnState="cancelled"
     />,
   );
-  expect(screen.getByText("a".repeat(7))).toBeVisible();
+  expect(screen.queryByText("a".repeat(7))).toBeNull();
+  expect(screen.getByText("a".repeat(40))).not.toBeVisible();
   expect(screen.getByText("Base branch")).not.toBeVisible();
   const user = userEvent.setup();
   await user.click(screen.getByText("Details", { selector: "summary" }));

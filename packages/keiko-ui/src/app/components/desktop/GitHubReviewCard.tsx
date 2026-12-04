@@ -21,6 +21,7 @@ import styles from "./JiraChatTools.module.css";
 import githubStyles from "./GitHubResults.module.css";
 import { SafeMarkdown } from "./SafeMarkdown";
 import { GitHubNextPage } from "./GitHubResultCard";
+import { GitHubReviewProvenanceFields } from "./GitHubReviewConfirmation";
 
 function Summary({
   review,
@@ -38,7 +39,7 @@ function Summary({
       />
       {review.missing > 0 ? <p>{t("githubReview.factsMissing")}</p> : null}
       {review.evidence.length === 0 ? null : (
-        <details>
+        <details className={styles.cmpResultMore}>
           <summary>{t("grounded.knowledge.sources")}</summary>
           <ul className={styles.cmpResultItems}>
             {review.evidence.map(({ id, label, href }) => (
@@ -78,9 +79,11 @@ function Draft({
     <>
       <SafeMarkdown source={body} />
       {provenance === undefined ? null : (
-        <details>
+        <details className={styles.cmpResultMore}>
           <summary>{t("githubReview.details")}</summary>
-          <p className={githubStyles.cmpDiffRaw}>{provenance}</p>
+          <dl className={githubStyles.cmpReviewMetadata}>
+            <GitHubReviewProvenanceFields provenance={provenance} />
+          </dl>
         </details>
       )}
       {review.omissions.length === 0 ? null : (
@@ -91,7 +94,7 @@ function Draft({
         </ul>
       )}
       {review.findings.length > 0 ? (
-        <details open>
+        <details className={styles.cmpResultMore} open>
           <summary>{t("githubReview.findings")}</summary>
           <ul className={styles.cmpResultProblems}>
             {[...new Set(review.findings)].map((finding) => (
@@ -252,7 +255,7 @@ function Templates({
       {review.errors.length === 0 ? null : (
         <>
           <p>{t("githubReview.templateProblem")}</p>
-          <details>
+          <details className={styles.cmpResultMore}>
             <summary>{t("githubReview.templateErrors")}</summary>
             <ul className={styles.cmpResultProblems}>
               {[...new Set(review.errors)].map((error) => (
@@ -281,7 +284,10 @@ export function GitHubReviewCard({
   const t = useTranslate();
   const heading = useId();
   return (
-    <section className={styles.cmpCard} aria-labelledby={heading}>
+    <section
+      className={styles.cmpCard + " " + githubStyles.cmpReviewCard}
+      aria-labelledby={heading}
+    >
       <h4 id={heading} className={githubStyles.cmpHeading}>
         {t(view.title)}
       </h4>

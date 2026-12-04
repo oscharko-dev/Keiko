@@ -177,8 +177,15 @@ import {
   bindWithGitHub,
   withoutWritesAfterGitHub,
 } from "./github/chatCatalogComposition.js";
-import { GITHUB_CHAT_GUIDANCE } from "./github/chatCatalogRuntime.js";
+import { gitHubChatGuidance } from "./github/chatCatalogRuntime.js";
 import type { GitHubPublicationAction } from "./github/chatReviews.js";
+import type { GitHubReviewLanguage } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { recordGitHubReviewAnswer } from "./github/reviewActivity.js";
+import {
+  GITHUB_REVIEW_ANSWER_FORMAT,
+  gitHubReviewAnswerRepair,
+  renderGitHubChatReviewAnswer,
+} from "./github/reviewSummaryAnswer.js";
 
 const TOOL_TURN_RULES =
   "When the user requests an operation supported by an offered tool, invoke the matching tool. If the Chat's mode requires an action approval, Keiko presents the approval control and waits for the decision before the effect; asking for permission in prose does not replace it. Invoke modifying tools only when the user has actually requested that change. Server authority, mode, approval and budget checks remain binding.";
@@ -193,7 +200,7 @@ function chatToolInstructions(
 ): GatewayMessage {
   const guidance = [
     primary,
-    github === undefined ? undefined : GITHUB_CHAT_GUIDANCE,
+    github === undefined ? undefined : gitHubChatGuidance(github.reviewLanguage),
     github?.active()?.context.reviews?.guidance(),
   ]
     .filter((entry) => entry !== undefined)
@@ -204,6 +211,7 @@ function chatToolInstructions(
 }
 
 type AnswerCorrectionLog =
+  | { readonly correctionKind: "github-review-evidence" }
   | {
       readonly correctionKind: "knowledge-coverage";
       readonly pendingKnowledgePageCount: number;
@@ -344,6 +352,7 @@ export interface ChatToolTurnOptions<Context extends ToolConsumerContext> {
   /** Rules shared by every offered tool of a source, said once instead of in each description. */
   readonly guidance?: string;
   readonly githubPublication?: () => GitHubPublicationAction | undefined;
+  readonly githubReviewLanguage?: GitHubReviewLanguage | undefined;
   readonly setGitHubReviewConsent?: NonNullable<
     UiHandlerDeps["chatGitHubSupplement"]
   >["setReviewConsent"];
@@ -575,6 +584,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   private correction: GatewayMessage | undefined;
   /** A correction about a claimed action is answered without any tool: it can never write. */
   private correctionWithoutTools = false;
+  private correctionResponseFormat: GatewayCallRequest["responseFormat"];
   /** The claimed actions a correction round was asked about (#4355). */
   private claimedKinds: readonly (
     "announced-create" | "tool-call-as-text" | "approval-not-requested" | "report-download-missing"
@@ -1265,7 +1275,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
         call: (round, abort): Promise<NormalizedResponse> =>
           collectToolRound(callStream({ ...round, stream: true }, abort)),
       },
-      request,
+      { ...request, stream: true },
       signal,
       undefined,
       retryFollows,
@@ -1414,12 +1424,21 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     return deps.store.findMessageById(message.id)?.toolTranscript?.exchanges.length ?? 0;
   }
 
-  private knowledgeAnswer(answer: NormalizedResponse): NormalizedResponse {
+  private renderModelAnswer(answer: NormalizedResponse): NormalizedResponse {
+    const { deps, correlationId, githubReviewLanguage } = this.options;
     const coverage = knowledgeTurnCoverage(this.settledExchanges, {
       incidentalReadCallIds: [...this.incidentalKnowledgeReadCallIds],
     });
-    logKnowledgeCoverage(this.options.correlationId, coverage);
-    return answer;
+    logKnowledgeCoverage(correlationId, coverage);
+    const language = githubReviewLanguage ?? deps.chatGitHubSupplement?.reviewLanguage ?? "en";
+    const review = renderGitHubChatReviewAnswer(this.settledExchanges, answer, language);
+    if (review === undefined) return answer;
+    recordGitHubReviewAnswer(
+      deps.activityLog ?? processServerLogSink(),
+      correlationId,
+      review.observation,
+    );
+    return { ...answer, content: review.content, structuredOutput: null };
   }
 
   /**
@@ -1434,10 +1453,9 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
       return undefined;
     const expired = this.endedByDeadline(signal);
     if ((signal.aborted || this.options.context.signal.aborted) && !expired) return undefined;
-    // The correction round failed: the original answer is published unchanged, and a false claim
-    // in it is marked in the stored turn.
+    // A false claim in the original answer is marked in the stored turn.
     this.settleClaimNotice(answer);
-    this.endedAnswer = this.knowledgeAnswer(answer);
+    this.endedAnswer = this.renderModelAnswer(answer);
     return this.endedAnswer;
   }
 
@@ -1716,7 +1734,12 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
         offered,
       },
     };
-    if (this.correctionWithoutTools) return { ...round, toolCatalog: undefined };
+    if (this.correctionWithoutTools)
+      return {
+        ...round,
+        toolCatalog: undefined,
+        responseFormat: round.responseFormat ?? this.correctionResponseFormat,
+      };
     return this.fittedRoundOutput(round, offered);
   }
   private fittedRoundOutput(
@@ -2040,7 +2063,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
       };
       if (this.correctAnswer(answer, request)) return undefined;
       this.settleClaimNotice(answer);
-      return this.knowledgeAnswer(answer);
+      return this.renderModelAnswer(answer);
     }
     requireDispatch(
       response.toolCalls.length <= this.limits.maxToolCalls - this.counters.toolCalls,
@@ -2175,7 +2198,8 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   private correctAnswer(answer: NormalizedResponse, request: GatewayCallRequest): boolean {
     if (this.uncorrectedAnswer !== undefined) return false;
     if (this.counters.iterations >= this.limits.maxIterations) return false;
-    const correction = this.answerCorrection(answer, request);
+    const correction =
+      this.reviewEvidenceCorrection(answer) ?? this.answerCorrection(answer, request);
     if (correction === undefined) return false;
     // The claim check of every later answer reads the text the first detection saw.
     this.claimContext = this.detectionContext(request);
@@ -2184,7 +2208,12 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     this.continuation.push({ role: "assistant", content: answer.content });
     this.correction = { role: "system", content: correction.content };
     const kinds = correction.logs.map((log) => log.correctionKind);
-    this.correctionWithoutTools = !correctionRoundOffersTools(kinds);
+    const reviewRepair = kinds.includes("github-review-evidence");
+    this.correctionWithoutTools = reviewRepair || !correctionRoundOffersTools(kinds);
+    this.correctionResponseFormat = this.reviewEvidenceFormat(
+      reviewRepair && request.stream !== true,
+      request.modelId,
+    );
     this.claimedKinds = correction.logs.flatMap((log) =>
       log.correctionKind === "announced-create" ||
       log.correctionKind === "tool-call-as-text" ||
@@ -2201,6 +2230,29 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
         ...log,
       });
     return true;
+  }
+
+  private reviewEvidenceCorrection(
+    answer: NormalizedResponse,
+  ): { readonly content: string; readonly logs: readonly AnswerCorrectionLog[] } | undefined {
+    const content = gitHubReviewAnswerRepair(this.settledExchanges, answer);
+    return content === undefined
+      ? undefined
+      : { content, logs: [{ correctionKind: "github-review-evidence" }] };
+  }
+
+  private reviewEvidenceFormat(
+    reviewRepair: boolean,
+    modelId: string,
+  ): GatewayCallRequest["responseFormat"] {
+    if (!reviewRepair) return undefined;
+    const config = this.options.deps.gatewayConfig?.current();
+    const capability = config === undefined ? undefined : findConfiguredCapability(config, modelId);
+    return capability?.kind === "chat" &&
+      capability.structuredOutput &&
+      capability.supportsResponseFormat === true
+      ? GITHUB_REVIEW_ANSWER_FORMAT
+      : undefined;
   }
 
   /** What the person and the turn already said: a key named there is not a claimed creation. */
@@ -2348,6 +2400,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   private clearCorrection(): void {
     this.correction = undefined;
     this.correctionWithoutTools = false;
+    this.correctionResponseFormat = undefined;
     this.correctionAdmissionPending = false;
   }
 }

@@ -283,6 +283,24 @@ it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const
   },
 );
 
+it("records that a GitHub confirmation revoked while pending never claimed publication", async () => {
+  const f = fixture("autonomous-delivery", "Publish as a comment", (approval) => {
+    expect(approval.state).toBe("pending");
+    expect(f.registry.revokeChatWriteApproval(approval.approvalId)).toBe(true);
+    expect(f.registry.getChatWriteApproval(approval.approvalId)?.approval).toMatchObject({
+      state: "revoked",
+      revokedBeforeClaim: true,
+    });
+    return Promise.resolve();
+  });
+  const draft = stage(f.session);
+  await expect(f.session.submit(draft.id, draft.digest, "COMMENT", DIGEST)).resolves.toMatchObject({
+    outcome: "refused",
+    reason: "approval-stale",
+  });
+  expect(f.write).not.toHaveBeenCalled();
+});
+
 it("keeps a model-initiated publish without a draft or person's command read-only", async () => {
   const f = fixture("autonomous-delivery", "Summarize the pull request.");
   expect(f.reviews.allows(SUBMIT)).toBe(false);

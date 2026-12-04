@@ -17,6 +17,7 @@ import {
   GITHUB_REVIEW_LANGUAGES,
   MARKDOWN_TEMPLATE_PARSE_ERROR_CODES,
   type GitHubPodTemplateSource,
+  type GitHubReviewLanguage,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 
 const TEMPLATE = defineActivityLogOperation({
@@ -110,6 +111,45 @@ const SUMMARY = defineActivityLogOperation({
   analyzerProjection: "timeline",
   failureClasses: ["github-operation-read"],
   proofIds: ["github.review.facts.body-free"],
+  releaseImpact: "minor",
+});
+
+export interface GitHubReviewAnswerObservation {
+  readonly outcome: "linked" | "facts-only" | "facts-unavailable";
+  readonly language: GitHubReviewLanguage;
+  readonly accepted: number;
+  readonly omitted: number;
+}
+
+const SUMMARY_ANSWER = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "github.review.summary-answer",
+  category: "gateway",
+  owner: "keiko-server",
+  emitter: "github.reviewActivity.recordGitHubReviewAnswer",
+  fields: {
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["linked", "facts-only", "facts-unavailable"],
+    },
+    language: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: GITHUB_REVIEW_LANGUAGES,
+    },
+    accepted: { type: "integer", dataClass: "count", required: true },
+    omitted: { type: "integer", dataClass: "count", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "end",
+  diagnosticWhen: [{ field: "outcome", values: ["facts-unavailable"] }],
+  analyzerProjection: "timeline",
+  failureClasses: ["github-operation-read"],
+  proofIds: ["github.review.summary-answer.body-free"],
   releaseImpact: "minor",
 });
 
@@ -315,6 +355,20 @@ function recordVerifiedEffect(
       reason: "storage-unavailable",
       count: 1,
     });
+}
+
+export function recordGitHubReviewAnswer(
+  log: ServerLogSink,
+  correlationId: string,
+  observation: GitHubReviewAnswerObservation,
+): void {
+  log.write(
+    activityLogEvent(
+      SUMMARY_ANSWER,
+      { correlationId, level: observation.outcome === "facts-unavailable" ? "warn" : "info" },
+      { ...observation },
+    ),
+  );
 }
 
 export function recordGitHubReviewFacts(

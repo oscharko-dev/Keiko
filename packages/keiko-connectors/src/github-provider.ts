@@ -26,6 +26,11 @@ export {
   type GitHubTemplateSourceOptions,
 } from "./github-provider/reviewTemplateTool.js";
 export {
+  renderGitHubReviewEvidence,
+  type GitHubReviewEvidenceStatement,
+} from "./github-provider/reviewBody.js";
+export type { GitHubReviewEvidenceLink } from "./github-provider/reviewFacts.js";
+export {
   GITHUB_REVIEW_SUMMARY,
   type GitHubReviewFactsObservation,
 } from "./github-provider/reviewSummaryTool.js";

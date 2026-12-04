@@ -2540,7 +2540,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.approvalExpired":
     "The approval expired before a decision. Keiko did not publish anything on GitHub.",
   "githubReview.approvalRevoked":
-    "The approval was revoked before publication. Keiko did not publish anything on GitHub.",
+    "Keiko did not publish anything on GitHub. To try again, choose a verdict on the draft card.",
   "githubReview.publicationOutcomeUnknown":
     "Keiko could not verify the outcome. This draft stays locked. Check the pull request on GitHub. If nothing arrived, you can prepare a new draft.",
   "githubReview.approvalOutcomeUnknown":
@@ -2553,6 +2553,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.commentOnly": "Comment only (no approval)",
   "githubReview.exactText": "Exact text",
   "githubReview.details": "Details",
+  "githubReview.provenanceTemplate": "Review template",
+  "githubReview.provenanceRevision": "Template revision",
+  "githubReview.provenanceValidation": "Template validation",
+  "githubReview.provenanceDisclosure": "Disclosure",
+  "githubReview.provenanceNone": "None",
+  "githubReview.preparedByKeiko": "Prepared with Keiko",
   "githubReview.fileComments": "File comments: {count}",
   "githubReview.consequenceReview":
     "After you confirm, this review appears on GitHub under your account.",

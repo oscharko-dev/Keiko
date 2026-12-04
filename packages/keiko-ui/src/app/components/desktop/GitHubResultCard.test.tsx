@@ -411,6 +411,31 @@ it("gives an uncertain matching review one explanation and a link to the pull re
   expect(screen.queryByText("Publication verified on GitHub.")).toBeNull();
 });
 
+it("shows provenance as a labelled disclosure on the staged review", async () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.stage-review",
+      outcome: "staged",
+      body:
+        "A synthetic preview.\n\nReview provenance | Head " +
+        "a".repeat(40) +
+        " | Template revision checklist v1 | Template revision " +
+        "b".repeat(40) +
+        " | Check conforms | Prepared with Keiko",
+      ...DRAFT_BINDING,
+    }),
+    POD_ID,
+  );
+  expect(screen.getByText("Review template")).not.toBeVisible();
+  expect(screen.getByText("a".repeat(40))).not.toBeVisible();
+  await userEvent.click(screen.getByText("Details", { selector: "summary" }));
+  expect(screen.getByText("Review template")).toBeVisible();
+  expect(screen.getByText("revision checklist v1")).toBeVisible();
+  expect(screen.getByText("Template revision")).toBeVisible();
+  expect(screen.getByText("b".repeat(40))).toBeVisible();
+  expect(screen.queryByText(/Review provenance \|/u)).toBeNull();
+});
+
 it.each([
   ["Comment only", "COMMENT"],
   ["Approve the pull request", "APPROVE"],

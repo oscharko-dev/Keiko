@@ -11,13 +11,17 @@ import {
   type GitHubReviewSectionText,
   type GitHubReviewTemplateFinding,
 } from "./reviewTemplateCheck.js";
-import { renderGitHubReviewFacts, type GitHubReviewFacts } from "./reviewFacts.js";
+import {
+  renderGitHubReviewFacts,
+  type GitHubReviewEvidenceLink,
+  type GitHubReviewFacts,
+} from "./reviewFacts.js";
 import { gitHubReviewProse } from "./reviewProse.js";
 import { compareGitHubText } from "./authoredText.js";
 import type { GitHubReviewTemplateCandidate } from "./reviewTemplates.js";
 import type { GitHubTemplateNotice } from "./reviewTurnState.js";
 
-interface GitHubReviewRisk {
+export interface GitHubReviewEvidenceStatement {
   readonly text: string;
   readonly evidence: readonly string[];
 }
@@ -26,7 +30,7 @@ export interface GitHubReviewContent {
   readonly summary: string;
   readonly details?: string;
   readonly sections: readonly GitHubReviewSectionText[];
-  readonly risks: readonly GitHubReviewRisk[];
+  readonly risks: readonly GitHubReviewEvidenceStatement[];
   readonly comments: readonly GitHubReviewInlineComment[];
 }
 
@@ -111,14 +115,13 @@ function containsEscapedDocument(input: GitHubReviewContent): boolean {
   ].some(escapedBreaksOnly);
 }
 
-function linkedRisks(
-  facts: GitHubReviewFacts,
-  risks: readonly GitHubReviewRisk[],
+export function renderGitHubReviewEvidence(
+  links: ReadonlyMap<string, GitHubReviewEvidenceLink>,
+  statements: readonly GitHubReviewEvidenceStatement[],
 ): readonly string[] {
-  const links = new Map(facts.evidence.map((link) => [link.id, link]));
-  return risks.flatMap((risk) => {
-    const text = gitHubReviewProse(risk.text);
-    const evidence = [...new Set(risk.evidence)].flatMap((key) => {
+  return statements.flatMap((statement) => {
+    const text = gitHubReviewProse(statement.text);
+    const evidence = [...new Set(statement.evidence)].flatMap((key) => {
       const link = links.get(key);
       if (link === undefined) return [];
       const label = gitHubReviewProse(link.label).replaceAll("]", String.raw`\]`);
@@ -213,8 +216,13 @@ export function reviewDraftBody(options: BodyOptions): GitHubReviewDraftBody | B
   if (summary === "") return { reason: "empty-summary" };
   const language = options.template?.template.language ?? options.language;
   const factBlock = renderGitHubReviewFacts(options.facts, language);
-  const risks = linkedRisks(options.facts, input.risks);
-  const summaryBlock = [summary, factBlock, risks.join("\n")]
+  const links = new Map(options.facts.evidence.map((link) => [link.id, link]));
+  const risks = renderGitHubReviewEvidence(links, input.risks);
+  const factList = factBlock
+    .split("\n")
+    .map((line) => "- " + line)
+    .join("\n");
+  const summaryBlock = [summary, factList, risks.join("\n")]
     .filter((part) => part.length > 0)
     .join("\n\n");
   const document = reviewDocument(options, summaryBlock);

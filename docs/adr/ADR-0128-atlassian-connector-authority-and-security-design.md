@@ -1276,8 +1276,17 @@ Template guidance is advisory and comes from a selected default-branch revision,
 organization template repository, or the user's Markdown skills. Each committed source accepts up
 to 50 eligible Markdown files in its configured folder and up to 24,000 bytes per template.
 A malformed higher-priority source yields a closed template refusal and untemplated provenance.
-The Chat host sets the fact block language from the selected UI locale and presents the verified
-file and check links with the block. The published review carries the visible Keiko disclosure. At dispatch, the journal stores the exact effect identity. Keiko
+The Chat host uses the selected UI locale for the fact block. It renders a model-proposed change
+or risk statement only after every cited evidence ID resolves to an unambiguous file or check from
+the current turn's summary results. An unsupported explanation can receive one tool-free
+correction. The fact card remains usable when the model supplies no linked explanation, and the
+host can report a verified check failure when the result includes a link for every counted check.
+Choosing a verdict from the draft card sends the bound choice and preserves files staged in the
+composer for the next message. A pending approval withdrawn before it was claimed proves
+that the attempt sent no publication.
+
+The published review carries the visible Keiko disclosure. At dispatch, the journal stores the
+exact effect identity. Keiko
 records the native ID from GitHub's creation acknowledgement through the built-in managed
 protocol identity before reading back the effect. A dependent local table preserves receipts by
 invocation without changing the existing Jira journal records. It

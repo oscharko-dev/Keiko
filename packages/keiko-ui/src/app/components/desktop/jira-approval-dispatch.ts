@@ -23,12 +23,23 @@ function outcomeOf(result: NonNullable<ChatToolExchange["result"]>): unknown {
  */
 const NEVER_DISPATCHED: ReadonlySet<string> = new Set(["rejected"]);
 
+export function gitHubReviewRevokedBeforeClaim(
+  approval: ChatToolWriteApprovalView | undefined,
+): boolean {
+  return (
+    approval?.kind === "mcp-chat-write" &&
+    approval.state === "revoked" &&
+    approval.revokedBeforeClaim === true
+  );
+}
+
 export function jiraApprovalDispatch(input: {
   readonly approval: ChatToolWriteApprovalView;
   readonly result: ChatToolExchange["result"];
   readonly turnState: ChatTurnState | undefined;
 }): JiraApprovalDispatch {
   const { approval, result, turnState } = input;
+  if (gitHubReviewRevokedBeforeClaim(approval)) return "not-dispatched";
   if (result !== undefined)
     return outcomeOf(result) === "not-dispatched" ? "not-dispatched" : "unknown";
   if (approval.state === "pending")

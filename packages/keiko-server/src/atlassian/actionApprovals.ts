@@ -491,9 +491,19 @@ export class AtlassianActionApprovalRegistry {
   }
 
   private revokeWriteApproval(record: RetainedChatWriteApproval, correlationId?: string): boolean {
-    if (!new Set(["pending", "approved", "claimed"]).has(record.entry.approval.state)) return false;
+    const { entry } = record;
+    const { approval } = entry;
+    if (!new Set(["pending", "approved", "claimed"]).has(approval.state)) return false;
+    const revoked = { ...approval, state: "revoked" } as const;
+    const beforeClaim =
+      approval.state === "pending" &&
+      revoked.kind === "mcp-chat-write" &&
+      revoked.githubReview !== undefined;
     this.retainWriteApproval(
-      { ...record.entry, approval: { ...record.entry.approval, state: "revoked" } },
+      {
+        ...entry,
+        approval: beforeClaim ? { ...revoked, revokedBeforeClaim: true as const } : revoked,
+      },
       correlationId ?? record.correlationId,
     );
     return true;

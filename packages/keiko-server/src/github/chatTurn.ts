@@ -14,7 +14,7 @@ import { correlationIdOrUnknown } from "../correlation.js";
 import type { ManagedProviderCatalog } from "../tool-catalog/managedProviderCatalog.js";
 import type { GitHubCatalogConsumer, GitHubCatalogContext } from "./chatCatalogRuntime.js";
 import {
-  GITHUB_CHAT_GUIDANCE,
+  gitHubChatGuidance,
   githubCatalogAdmission,
   githubCatalogConsumer,
 } from "./chatCatalogRuntime.js";
@@ -55,6 +55,7 @@ interface ActiveGitHubSource {
 }
 export interface GitHubChatSource {
   readonly managed: ManagedProviderCatalog<GitHubCatalogConsumer>;
+  readonly reviewLanguage: GitHubReviewLanguage;
   readonly prepare: (turn: AcceptedJiraChatTurn) => Prepared | undefined;
   readonly accept: (
     turn: AcceptedJiraChatTurn,
@@ -700,6 +701,7 @@ function scopedGitHubSource(
     active: () => active,
     setReviewConsent,
     activateStandalone: activation,
+    reviewLanguage: targets.reviewLanguage,
     hasRead: () => read,
     retainsObservations: targets.retainsObservations,
   };
@@ -735,7 +737,10 @@ export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
       context,
       correlationId: context.correlationId,
       budget: authority.envelope.budget,
-      guidance: [GITHUB_CHAT_GUIDANCE, context.reviews?.guidance()].filter(Boolean).join(" "),
+      guidance: [gitHubChatGuidance(context.reviewLanguage ?? "en"), context.reviews?.guidance()]
+        .filter(Boolean)
+        .join(" "),
+      githubReviewLanguage: context.reviewLanguage,
       setGitHubReviewConsent: github.setReviewConsent,
       githubPublication: () => context.reviews?.publication?.(),
       bind: (current, budgetPort, invocationRegistry) =>

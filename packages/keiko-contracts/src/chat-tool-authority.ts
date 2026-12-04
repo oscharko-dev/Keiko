@@ -468,6 +468,8 @@ export interface McpChatToolWriteApprovalView {
   readonly expiresAt: number;
   readonly state: ChatToolWriteApprovalState;
   readonly githubReview?: GitHubReviewConfirmation;
+  /** A GitHub confirmation withdrawn while still pending cannot have dispatched a write. */
+  readonly revokedBeforeClaim?: true;
 }
 export type ChatToolWriteApprovalView =
   JiraChatToolWriteApprovalView | McpChatToolWriteApprovalView;
@@ -580,14 +582,18 @@ function validateWriteApprovalKeys(
     const github =
       value.operation === "github.submit-review" ||
       value.operation === "github.reply-to-review-comment";
+    const keys = github ? [...MCP_WRITE_APPROVAL_KEYS, "githubReview"] : MCP_WRITE_APPROVAL_KEYS;
+    const revokedBeforeClaim = github && Object.hasOwn(value, "revokedBeforeClaim");
     validateKeys(
       value,
-      github ? [...MCP_WRITE_APPROVAL_KEYS, "githubReview"] : MCP_WRITE_APPROVAL_KEYS,
+      revokedBeforeClaim ? [...keys, "revokedBeforeClaim"] : keys,
       errors,
       "chatWriteApproval",
     );
     if (github && !isGitHubReviewConfirmation(value.githubReview))
       errors.push("chatWriteApproval.githubReview is invalid");
+    if (revokedBeforeClaim && (value.revokedBeforeClaim !== true || value.state !== "revoked"))
+      errors.push("chatWriteApproval.revokedBeforeClaim is invalid");
     return;
   }
   if (!Object.hasOwn(value, "attachment") && uploadWriteApproval(value))

@@ -1036,6 +1036,7 @@ interface SendAttemptRequest {
   readonly modelId: string;
   readonly signal: AbortSignal;
   readonly canonicalTarget: CanonicalVoiceSendTarget | undefined;
+  readonly attachmentSnapshot: readonly PendingAttachment[];
   readonly forceBuffered: boolean;
   readonly clientTurnId: string | undefined;
   readonly correlationId?: string;
@@ -3361,6 +3362,15 @@ async function refreshScopeRefusedChat(
   }
 }
 
+/** Card actions carry only their typed choice and leave the composer's files staged. */
+function attachmentsForSend(
+  options: SendMessageOptions | undefined,
+  pending: readonly PendingAttachment[],
+): readonly PendingAttachment[] {
+  if (options?.githubReviewPublication !== undefined) return [];
+  return options?.canonicalVoiceTarget?.attachments ?? pending;
+}
+
 function clearsComposerDraft(options: SendMessageOptions | undefined): boolean {
   return options?.text === undefined || options.clearDraftOnAdmission === true;
 }
@@ -5146,13 +5156,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   const executeSendAttempt = useCallback(
     async (request: SendAttemptRequest): Promise<SendAttemptExecution> => {
-      const { chat, canonicalTarget, signal } = request;
+      const { chat, canonicalTarget, signal, attachmentSnapshot: staged } = request;
       const grounded = hasGroundingScope(chat);
       // #2843 — the ONLY route without an attachment channel is the grounded one: it derives context
       // from the repository / Knowledge Pod scope instead. A spoken turn is not a second reason to
       // drop supplemental context; ADR-0154 D1/D5 require it to carry the same context a typed turn
       // would, and the queue-captured snapshot binds exactly the files staged at handoff.
-      const staged = canonicalTarget?.attachments ?? pendingAttachments;
       const documentBundle = grounded
         ? { entries: [] as readonly ConversationDocumentContextWire[], disclosures: [] }
         : await buildDocumentContext(staged, signal);
@@ -5202,7 +5211,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       buildAttachmentDescriptors,
       buildDocumentContext,
       buildMemoryRequest,
-      pendingAttachments,
       sendGrounded,
       sendUngrounded,
       sendUngroundedBuffered,
@@ -5542,6 +5550,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   const sendMessage = useCallback(
     async (options?: SendMessageOptions): Promise<SendMessageOutcome> => {
+      const attachmentSnapshot = attachmentsForSend(options, pendingAttachments);
       const admission = admitCurrentSource(
         resolveSendMessageAdmission({
           options,
@@ -5550,7 +5559,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           selectedModel: state.selectedModel,
           models: state.models,
           selectionUnavailable,
-          pendingAttachmentCount: pendingAttachments.length,
+          pendingAttachmentCount: attachmentSnapshot.length,
           sendInFlight: isInFlight(sendStatusRef.current),
         }),
       );
@@ -5610,6 +5619,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           modelId,
           signal: controller.signal,
           canonicalTarget,
+          attachmentSnapshot,
           forceBuffered: options?.forceBuffered === true,
           githubReviewPublication: options?.githubReviewPublication,
           expectedSkillSelectionRevision,

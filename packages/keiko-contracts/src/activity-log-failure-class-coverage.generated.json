@@ -40685,7 +40685,7 @@
       "lifecycleOperations": {
         "start": [],
         "state": [],
-        "end": ["github.operation.read", "github.review.facts"],
+        "end": ["github.operation.read", "github.review.facts", "github.review.summary-answer"],
         "failure": [],
         "loss": []
       },
@@ -40697,10 +40697,18 @@
         {
           "op": "github.review.facts",
           "mode": "correlation"
+        },
+        {
+          "op": "github.review.summary-answer",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["github.operation.read", "github.review.facts"],
+      "resourceSignals": [
+        "github.operation.read",
+        "github.review.facts",
+        "github.review.summary-answer"
+      ],
       "replayReferences": [],
       "operations": [
         {
@@ -40820,6 +40828,48 @@
             "causeChain": false
           },
           "proofIds": ["github.review.facts.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.review.summary-answer",
+          "owner": "keiko-server",
+          "category": "gateway",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "accepted",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "language",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "omitted",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.review.summary-answer.body-free"],
           "replayReferences": [],
           "missingObligations": []
         }
