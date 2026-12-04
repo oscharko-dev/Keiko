@@ -664,6 +664,29 @@ describe("prepare approved sidecar payloads", () => {
       expect(download.pauses).toEqual([]);
     });
 
+    it("does not retry an unapproved redirect that ends in a server error", async () => {
+      let cancelled = 0;
+      const download = await runDownload([
+        () =>
+          Promise.resolve({
+            ok: false,
+            status: 503,
+            url: "https://raw.githubusercontent.com/anomalyco/opencode/immutable/archive.zip",
+            body: {
+              cancel: () => {
+                cancelled += 1;
+                return Promise.resolve();
+              },
+            },
+            headers: new globalThis.Headers(),
+          }),
+      ]);
+      await expect(download.run).rejects.toThrow(/redirect target host is not approved/u);
+      expect(download.calls()).toBe(1);
+      expect(download.pauses).toEqual([]);
+      expect(cancelled).toBe(1);
+    });
+
     it("does not retry a digest mismatch", async () => {
       const download = await runDownload([
         () =>

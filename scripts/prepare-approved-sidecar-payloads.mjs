@@ -199,6 +199,16 @@ async function downloadVerifiedOnce(url, expected, destination, allowedFinalHost
     redirect: "follow",
     signal: globalThis.AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
   });
+  // The redirect checks come first: an unapproved redirect is refused, never retried, even when
+  // the host it reached answers with a transient status.
+  const finalUrl = response.url === "" ? url : response.url;
+  try {
+    assertApprovedResponseUrl(finalUrl, context, allowedFinalHosts);
+    assertImmutableSchemaRedirect(url, finalUrl, context);
+  } catch (error) {
+    await discardBody(response);
+    throw error;
+  }
   if (!response.ok) {
     const message = `download failed for approved input: HTTP ${String(response.status)}`;
     await discardBody(response);
@@ -206,9 +216,6 @@ async function downloadVerifiedOnce(url, expected, destination, allowedFinalHost
       throw new TransientDownloadError(message, retryAfterMs(response));
     fail(message);
   }
-  const finalUrl = response.url === "" ? url : response.url;
-  assertApprovedResponseUrl(finalUrl, context, allowedFinalHosts);
-  assertImmutableSchemaRedirect(url, finalUrl, context);
   if (response.body === null || response.body === undefined) fail("approved input has no body");
   const digest = await streamToFile(response.body, destination, maxBytes);
   if (digest !== sha256) {
