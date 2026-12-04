@@ -526,6 +526,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.blocked.workspace": "Keiko prüft noch den Task-Workspace.",
   "codingWorkbench.composer.blocked.runtime": "Keiko prüft noch die Coding-Runtime.",
   "codingWorkbench.composer.blocked.run": "Keiko prüft noch den aktuellen Laufstatus.",
+  "codingWorkbench.composer.blocked.modelSelection":
+    "Es ist noch kein Coding-Modell ausgewählt. Wähle eines über Coding-Modell auswählen. Wird keines angeboten, aktiviere zuerst ein Modell unter Einstellungen > Modelle.",
   "codingWorkbench.editorBridge.reconnecting":
     "Bearbeitungen sind pausiert: Die Editor-Bridge wird neu verbunden.",
   "codingWorkbench.questions.sectionLabel": "Laufzeitfragen",
