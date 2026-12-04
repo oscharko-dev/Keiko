@@ -573,29 +573,29 @@ function validateWriteApprovalNames(value: Record<string, unknown>, errors: stri
     errors.push("chatWriteApproval.transition is invalid");
   if (value.operation !== "jira.transition") errors.push("chatWriteApproval.operation is invalid");
 }
-function validateWriteApprovalKeys(
-  value: Record<string, unknown>,
-  mcp: boolean,
-  errors: string[],
-): void {
-  if (mcp) {
-    const github =
-      value.operation === "github.submit-review" ||
-      value.operation === "github.reply-to-review-comment";
-    const keys = github ? [...MCP_WRITE_APPROVAL_KEYS, "githubReview"] : MCP_WRITE_APPROVAL_KEYS;
-    const revokedBeforeClaim = github && Object.hasOwn(value, "revokedBeforeClaim");
-    validateKeys(
-      value,
-      revokedBeforeClaim ? [...keys, "revokedBeforeClaim"] : keys,
-      errors,
-      "chatWriteApproval",
-    );
-    if (github && !isGitHubReviewConfirmation(value.githubReview))
-      errors.push("chatWriteApproval.githubReview is invalid");
-    if (revokedBeforeClaim && (value.revokedBeforeClaim !== true || value.state !== "revoked"))
-      errors.push("chatWriteApproval.revokedBeforeClaim is invalid");
+function validateMcpWriteApprovalKeys(value: Record<string, unknown>, errors: string[]): void {
+  const github =
+    value.operation === "github.submit-review" ||
+    value.operation === "github.reply-to-review-comment";
+  if (!github) {
+    validateKeys(value, MCP_WRITE_APPROVAL_KEYS, errors, "chatWriteApproval");
     return;
   }
+  const keys = [...MCP_WRITE_APPROVAL_KEYS, "githubReview"];
+  const revokedBeforeClaim = Object.hasOwn(value, "revokedBeforeClaim");
+  validateKeys(
+    value,
+    revokedBeforeClaim ? [...keys, "revokedBeforeClaim"] : keys,
+    errors,
+    "chatWriteApproval",
+  );
+  if (!isGitHubReviewConfirmation(value.githubReview))
+    errors.push("chatWriteApproval.githubReview is invalid");
+  if (revokedBeforeClaim && (value.revokedBeforeClaim !== true || value.state !== "revoked"))
+    errors.push("chatWriteApproval.revokedBeforeClaim is invalid");
+}
+
+function validateJiraWriteApprovalKeys(value: Record<string, unknown>, errors: string[]): void {
   if (!Object.hasOwn(value, "attachment") && uploadWriteApproval(value))
     errors.push("chatWriteApproval.attachment is required");
   validateKeys(
@@ -616,8 +616,12 @@ export function validateChatToolWriteApprovalView(
   if (!isRecord(value)) return invalid("chatWriteApproval must be an object");
   const errors: string[] = [];
   const mcp = value.kind === "mcp-chat-write";
-  validateWriteApprovalKeys(value, mcp, errors);
-  if (!mcp && value.kind !== "jira-chat-write") errors.push("chatWriteApproval.kind is invalid");
+  if (mcp) {
+    validateMcpWriteApprovalKeys(value, errors);
+  } else {
+    validateJiraWriteApprovalKeys(value, errors);
+    if (value.kind !== "jira-chat-write") errors.push("chatWriteApproval.kind is invalid");
+  }
   for (const key of ["approvalId", "chatId", "invocationId"])
     validateSafeId(value[key], `chatWriteApproval.${key}`, errors, 128);
   validateWriteApprovalSubject(value, errors);

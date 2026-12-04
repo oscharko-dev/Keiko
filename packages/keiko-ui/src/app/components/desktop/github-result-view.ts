@@ -248,27 +248,38 @@ function summaryRisks(values: unknown, url: string | undefined): readonly GitHub
   });
 }
 
-/** A risk annotation updates the same pull request, revision, and fact page within this turn. */
+function summaryCardSnapshot(
+  exchange: ChatToolExchange,
+): { readonly key: string; readonly annotated: boolean } | undefined {
+  if (!isGitHubToolExchange(exchange) || exchange.result?.status !== "completed") return undefined;
+  const data = record(exchange.result.data);
+  if (data?.operation !== "github.review-summary" || data.outcome !== "succeeded") return undefined;
+  if (typeof data.revision !== "string" || typeof data.factBlock !== "string") return undefined;
+  return {
+    key: JSON.stringify([
+      data.repository,
+      data.number,
+      data.revision,
+      data.summaryPage,
+      data.factBlock,
+    ]),
+    annotated: Array.isArray(data.riskStatements),
+  };
+}
+
+/** Fold earlier copies of the facts an annotation carries. Later reads remain visible. */
 export function annotatedGitHubSummaryCards(
   exchanges: readonly ChatToolExchange[],
 ): ReadonlySet<string> {
-  const preferred = new Map<string, string>();
-  const candidates = new Map<string, string[]>();
-  for (const exchange of exchanges) {
-    if (!isGitHubToolExchange(exchange) || exchange.result?.status !== "completed") continue;
-    const data = record(exchange.result.data);
-    if (data?.operation !== "github.review-summary" || typeof data.revision !== "string") continue;
-    const key = JSON.stringify([data.repository, data.number, data.revision, data.summaryPage]);
-    const ids = candidates.get(key) ?? [];
-    ids.push(exchange.call.id);
-    candidates.set(key, ids);
-    if (Array.isArray(data.riskStatements)) preferred.set(key, exchange.call.id);
+  const annotated = new Set<string>();
+  const folded = new Set<string>();
+  for (const exchange of exchanges.toReversed()) {
+    const snapshot = summaryCardSnapshot(exchange);
+    if (snapshot === undefined) continue;
+    if (annotated.has(snapshot.key)) folded.add(exchange.call.id);
+    if (snapshot.annotated) annotated.add(snapshot.key);
   }
-  return new Set(
-    [...preferred].flatMap(
-      ([key, preferredId]) => candidates.get(key)?.filter((id) => id !== preferredId) ?? [],
-    ),
-  );
+  return folded;
 }
 
 function reviewResult(

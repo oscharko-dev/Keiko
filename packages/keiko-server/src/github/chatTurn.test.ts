@@ -543,6 +543,49 @@ function savedAnswer(f: Fixture): string | undefined {
   return f.deps.store.listMessages(f.chatId).find(({ role }) => role === "assistant")?.content;
 }
 
+it("keeps the original uncited explanation separate from the summary and staged review", async () => {
+  const prose = "Risk: a rollback may require manual intervention in src/deploy.ts.";
+  const f = await fixture({
+    actions: [SUMMARY_READ],
+    githubReply: (request) =>
+      request.pathname.includes("/contents/")
+        ? new Response(null, { status: 404 })
+        : reviewSummaryReply(request),
+    followUp: {
+      name: "github_stage_review",
+      arguments: {
+        number: 7,
+        summary: "The deployment setup changed.",
+        risks: [{ text: prose, evidence: [] }],
+      },
+    },
+    finalText: prose,
+  });
+  const result = await send(f, "Explain pull request #7 and prepare a review draft.");
+  expect(result.status).toBe(200);
+  expect(savedAnswer(f)).toBe(prose);
+  const exchanges = f.deps.store
+    .listMessages(f.chatId)
+    .flatMap(({ toolTranscript }) => toolTranscript?.exchanges ?? []);
+  const summary = exchanges.find(
+    ({ result }) => result?.toolRef?.canonicalId === "keiko.github.read",
+  );
+  expect(summary?.result?.data).toMatchObject({
+    operation: "github.review-summary",
+    outcome: "succeeded",
+  });
+  expect(summary?.result?.data).toHaveProperty("evidence", expect.any(Array));
+  expect(summary?.result?.data).not.toHaveProperty("riskStatements");
+  const draft = lastNativeResult(f)?.data;
+  expect(draft).toMatchObject({
+    operation: "github.stage-review",
+    outcome: "staged",
+    omittedRisks: 1,
+  });
+  expect(draft).toHaveProperty("body", expect.stringContaining("The deployment setup changed."));
+  expect(draft).not.toHaveProperty("body", expect.stringContaining(prose));
+});
+
 it("omits a Chat card risk without evidence and a file risk with only a check citation", async () => {
   const misbound = "A rollback may need manual work in src/deploy.ts.";
   const f = await fixture({

@@ -133,7 +133,9 @@ export function GitHubReviewConfirmation({ review }: { readonly review: Review }
       </p>
       {reply === undefined ? null : <ReplyTarget reply={reply} />}
       <HiddenCharacters count={exact.count} />
-      <SafeMarkdown source={body} />
+      <div className={styles.cmpReviewPreview}>
+        <SafeMarkdown source={body} />
+      </div>
       <details className={disclosure.cmpResultMore}>
         <summary>{t("githubReview.exactText")}</summary>
         <ApprovalText visible={exact} label={t("githubReview.text")} markHidden={false} />

@@ -227,6 +227,10 @@
   margin: 0;
 }
 
+.cmpReviewPreview {
+  margin-block-start: var(--space-2);
+}
+
 .cmpReviewMetadata {
   display: grid;
   margin: var(--space-2) 0 0;

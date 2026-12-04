@@ -692,14 +692,13 @@ function scopedGitHubSource(
     );
     active = { context, authority, sourceAuthority, setReviewConsent };
   }
-  const activation = standaloneActivation(deps, prepare, accept, () => active);
   return {
     managed,
     prepare,
     accept,
     active: () => active,
     setReviewConsent,
-    activateStandalone: activation,
+    activateStandalone: standaloneActivation(deps, prepare, accept, () => active),
     reviewLanguage: targets.reviewLanguage,
     hasRead: () => read,
     retainsObservations: targets.retainsObservations,

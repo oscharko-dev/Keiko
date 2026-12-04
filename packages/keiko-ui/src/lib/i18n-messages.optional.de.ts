@@ -2692,7 +2692,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubReview.approvalExpired":
     "Die Bestätigung ist vor einer Entscheidung abgelaufen. Keiko hat nichts auf GitHub veröffentlicht.",
   "githubReview.approvalRevoked":
-    "Keiko hat nichts auf GitHub veröffentlicht. Wähle auf der Entwurfskarte erneut ein Votum.",
+    "Keiko hat nichts auf GitHub veröffentlicht. Triff deine Entscheidung erneut auf der Entwurfskarte.",
   "githubReview.publicationOutcomeUnknown":
     "Keiko konnte das Ergebnis nicht verifizieren. Dieser Entwurf bleibt gesperrt. Prüfe den Pull Request auf GitHub. Falls nichts angekommen ist, kannst du einen neuen Entwurf vorbereiten.",
   "githubReview.approvalOutcomeUnknown":
@@ -2716,10 +2716,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Nach der Bestätigung erscheint das Review auf GitHub unter deinem Konto.",
   "githubReview.consequenceReply":
     "Nach der Bestätigung erscheint die Antwort auf GitHub unter deinem Konto.",
-  "githubReview.summaryRisks": "Risiken",
-  "githubReview.summaryNoRisks": "Es wurden keine Risiken genannt.",
+  "githubReview.summaryRisks": "Geprüfte Risiken",
+  "githubReview.summaryNoRisks": "Kein Risiko mit verlinktem Beleg genannt.",
   "githubReview.summaryOmittedRisks":
-    "Keiko hat {count} Risikoangaben ausgelassen, weil ihre Belege nicht geprüft werden konnten.",
+    "Keiko hat Risikoangaben ohne verifizierbare Links ausgelassen ({count}).",
   "githubReview.notPublished": "Nicht veröffentlicht",
   "githubReview.publishReview": "Review veröffentlichen",
   "githubReview.publishReply": "Antwort veröffentlichen",

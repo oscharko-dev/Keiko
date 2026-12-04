@@ -2276,7 +2276,6 @@
     "keiko-server/github/reviewDraftStore",
     "keiko-server/github/reviewIntent",
     "keiko-server/github/reviewJournal",
-    "keiko-server/github/reviewSummaryAnswer",
     "keiko-server/github/rotationStore",
     "keiko-server/github/storageFailure",
     "keiko-server/github/tokenRotation",

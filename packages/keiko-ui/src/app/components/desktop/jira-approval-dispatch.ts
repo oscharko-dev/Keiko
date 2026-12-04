@@ -23,9 +23,7 @@ function outcomeOf(result: ChatToolExchange["result"]): unknown {
  */
 const NEVER_DISPATCHED: ReadonlySet<string> = new Set(["rejected"]);
 
-export function gitHubReviewRevokedBeforeClaim(
-  approval: ChatToolWriteApprovalView | undefined,
-): boolean {
+function gitHubReviewRevokedBeforeClaim(approval: ChatToolWriteApprovalView | undefined): boolean {
   return (
     approval?.kind === "mcp-chat-write" &&
     approval.githubReview !== undefined &&

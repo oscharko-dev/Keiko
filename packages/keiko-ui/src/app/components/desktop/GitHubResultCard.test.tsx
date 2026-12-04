@@ -251,7 +251,8 @@ it("keeps a GitHub folder name literal in the review summary", () => {
   );
   const card = screen.getByRole("region", { name: "Pull request summary" });
   expect(within(card).getByText(FOLDER_WITH_BACKTICK, { selector: "code" })).toBeVisible();
-  expect(within(card).getByText("No risks named.")).toBeVisible();
+  const risks = within(card).getByRole("region", { name: "Verified risks" });
+  expect(within(risks).getByText("No risk with linked evidence was named.")).toBeVisible();
 });
 
 it("links each GitHub file and check named by the summary evidence to its canonical target", async () => {
@@ -336,14 +337,49 @@ it("replaces the first fact card with the annotated summary for the same revisio
   );
   const summary = screen.getByRole("region", { name: "Pull request summary" });
   expect(within(summary).getByText("GitHub reports no checks.")).toBeVisible();
-  const risks = within(summary).getByRole("region", { name: "Risks" });
+  const risks = within(summary).getByRole("region", { name: "Verified risks" });
   expect(within(risks).getByText("Routing needs a closer look.")).toBeVisible();
   expect(within(risks).getByRole("link", { name: /src\/app\/\[id\]\/page\.tsx/u })).toHaveAttribute(
     "href",
     pull + "/files#diff-" + "c".repeat(64),
   );
-  expect(within(risks).getByText(/left out 1 risk/u)).toBeVisible();
-  expect(within(risks).queryByText("No risks named.")).toBeNull();
+  expect(
+    within(risks).getByText("Keiko left out risk statements without verifiable links (1)."),
+  ).toBeVisible();
+  expect(within(risks).queryByText("No risk with linked evidence was named.")).toBeNull();
+});
+
+it("keeps a later fact read visible after an annotation for the same revision", () => {
+  const data = {
+    operation: "github.review-summary",
+    repository: "fixture/project",
+    number: 33,
+    revision: "a".repeat(40),
+    summaryPage: 1,
+    summaryUrl: "https://github.com/fixture/project/pull/33",
+    outcome: "succeeded",
+  };
+  const annotation = readExchange({
+    ...data,
+    factBlock: "All checks passed.",
+    riskStatements: [],
+    omittedRisks: 0,
+  });
+  const refresh = readExchange({ ...data, factBlock: "A deployment check failed." });
+  render(
+    <I18nProvider>
+      <JiraChatTools
+        transcript={{
+          schemaVersion: 1,
+          exchanges: [annotation, { ...refresh, call: { ...refresh.call, id: "latest-facts" } }],
+        }}
+        turnState="completed"
+      />
+    </I18nProvider>,
+  );
+  expect(screen.getAllByRole("region", { name: "Pull request summary" })).toHaveLength(2);
+  expect(screen.getByText("All checks passed.")).toBeVisible();
+  expect(screen.getByText("A deployment check failed.")).toBeVisible();
 });
 
 it("shows the same literal folder name in the confirmation preview", () => {
