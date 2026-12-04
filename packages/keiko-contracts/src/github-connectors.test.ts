@@ -1,0 +1,183 @@
+import { describe, expect, it } from "vitest";
+import { validateChatToolWriteApprovalView } from "./chat-tool-authority.js";
+import {
+  GITHUB_REVIEW_BODY_MAX,
+  GITHUB_REVIEW_EVENTS,
+  GITHUB_REVIEW_INLINE_MAX,
+  isGitHubReviewBody,
+  isGitHubReviewConfirmation,
+  isGitHubReviewPublicationChoice,
+  type GitHubReviewConfirmation,
+  type GitHubReviewInlineComment,
+  type GitHubReviewReplyTarget,
+} from "./github-connectors.js";
+
+const DIGEST = "b".repeat(64);
+const INLINE = {
+  path: "src/app/[id]/page.tsx",
+  line: 12,
+  side: "RIGHT",
+  body: "Please describe the new route.",
+} as const satisfies GitHubReviewInlineComment;
+const REVIEW = {
+  repository: "fixture/project",
+  repositoryId: 123,
+  number: 7,
+  head: "a".repeat(40),
+  event: "COMMENT",
+  body: "The route is ready for review.",
+  comments: [],
+  digest: DIGEST,
+} as const satisfies GitHubReviewConfirmation;
+const REPLY = {
+  id: 33,
+  author: "fixture-reviewer",
+  path: INLINE.path,
+  line: null,
+  excerpt: "Please check this path.",
+} as const satisfies GitHubReviewReplyTarget;
+
+describe("the GitHub review confirmation shown before publication", () => {
+  it.each(GITHUB_REVIEW_EVENTS)("accepts %s with a base and either side of the diff", (event) => {
+    expect(
+      isGitHubReviewConfirmation({
+        ...REVIEW,
+        event,
+        base: { sha: "c".repeat(40), ref: "dev" },
+        comments: [INLINE, { ...INLINE, side: "LEFT" }],
+      }),
+    ).toBe(true);
+  });
+
+  it("accepts a legacy review and both forms of a native reply preview", () => {
+    expect(isGitHubReviewConfirmation(REVIEW)).toBe(true);
+    expect(isGitHubReviewConfirmation({ ...REVIEW, replyTo: REPLY })).toBe(true);
+    const clipped = { ...REPLY, line: 12, excerptTruncated: true, bodyDigest: DIGEST };
+    expect(isGitHubReviewConfirmation({ ...REVIEW, replyTo: clipped })).toBe(true);
+  });
+
+  it.each([
+    ["an extra field", { privateField: true }],
+    ["a numeric repository", { repository: 123 }],
+    ["an invalid repository slug", { repository: "fixture/project/main" }],
+    ["a fractional repository ID", { repositoryId: 12.5 }],
+    ["a zero pull request number", { number: 0 }],
+    ["a string pull request number", { number: "7" }],
+    ["a numeric head", { head: 12 }],
+    ["an abbreviated head", { head: "ab12" }],
+    ["an invalid verdict", { event: "DISMISS" }],
+    ["a non-record base", { base: "dev" }],
+    ["a base with an extra field", { base: { sha: REVIEW.head, ref: "dev", extra: true } }],
+    ["a numeric base revision", { base: { sha: 123, ref: "dev" } }],
+    ["an abbreviated base revision", { base: { sha: "abc", ref: "dev" } }],
+    ["an empty base ref", { base: { sha: REVIEW.head, ref: "" } }],
+    ["a missing body", { body: undefined }],
+    ["a numeric digest", { digest: 123 }],
+    ["a malformed digest", { digest: "short" }],
+    ["a non-array comment list", { comments: {} }],
+    [
+      "too many inline comments",
+      { comments: Array.from({ length: GITHUB_REVIEW_INLINE_MAX + 1 }, () => INLINE) },
+    ],
+  ] as const)("rejects %s in the confirmation", (_label, patch) => {
+    expect(isGitHubReviewConfirmation({ ...REVIEW, ...patch })).toBe(false);
+  });
+
+  it.each([
+    ["a non-record comment", "line 12"],
+    ["an extra field", { ...INLINE, unexpected: true }],
+    ["a blank path", { ...INLINE, path: "" }],
+    ["a fractional line", { ...INLINE, line: 1.5 }],
+    ["an unknown side", { ...INLINE, side: "CENTRE" }],
+    ["an empty comment", { ...INLINE, body: "" }],
+  ] as const)("rejects an inline review that contains %s", (_label, comment) => {
+    expect(isGitHubReviewConfirmation({ ...REVIEW, comments: [comment] })).toBe(false);
+  });
+
+  it.each([
+    ["a non-record reply target", 33],
+    ["an extra field", { ...REPLY, extra: true }],
+    ["a false truncation marker", { ...REPLY, excerptTruncated: false }],
+    ["a numeric body digest", { ...REPLY, bodyDigest: 1 }],
+    ["a malformed body digest", { ...REPLY, bodyDigest: "short" }],
+    ["a non-text excerpt", { ...REPLY, excerpt: 112 }],
+    ["an oversized excerpt", { ...REPLY, excerpt: "a".repeat(641) }],
+    ["a zero native comment ID", { ...REPLY, id: 0 }],
+    ["an empty author", { ...REPLY, author: "" }],
+    ["an invalid path", { ...REPLY, path: 12 }],
+    ["a zero anchor line", { ...REPLY, line: 0 }],
+  ] as const)("rejects a reply confirmation that contains %s", (_label, replyTo) => {
+    expect(isGitHubReviewConfirmation({ ...REVIEW, replyTo })).toBe(false);
+  });
+
+  it("accepts reply context only for a comment and rejects non-object confirmations", () => {
+    expect(isGitHubReviewConfirmation({ ...REVIEW, event: "APPROVE", replyTo: REPLY })).toBe(false);
+    expect(isGitHubReviewConfirmation(null)).toBe(false);
+    expect(isGitHubReviewConfirmation([REVIEW])).toBe(false);
+  });
+});
+
+it("applies the review body limit to Unicode code points", () => {
+  expect(isGitHubReviewBody("x".repeat(GITHUB_REVIEW_BODY_MAX))).toBe(true);
+  expect(isGitHubReviewBody("🙂".repeat(GITHUB_REVIEW_BODY_MAX))).toBe(true);
+  expect(isGitHubReviewBody("🙂" + "x".repeat(GITHUB_REVIEW_BODY_MAX))).toBe(false);
+  expect(isGitHubReviewBody("🙂".repeat(GITHUB_REVIEW_BODY_MAX + 1))).toBe(false);
+  expect(isGitHubReviewBody("")).toBe(false);
+  expect(isGitHubReviewBody(7)).toBe(false);
+});
+
+describe("the verdict chosen on a staged GitHub draft", () => {
+  const choice = { draftId: "draft_7", digest: DIGEST, event: "APPROVE" };
+  it("round-trips an exact draft, digest and verdict", () => {
+    expect(isGitHubReviewPublicationChoice(choice)).toBe(true);
+  });
+  it.each([
+    ["a null choice", null],
+    ["an array", []],
+    ["extra data", { ...choice, extra: true }],
+    ["a numeric draft identifier", { ...choice, draftId: 7 }],
+    ["a path as the draft identifier", { ...choice, draftId: "outside/path" }],
+    ["a numeric digest", { ...choice, digest: 1 }],
+    ["a malformed digest", { ...choice, digest: "z".repeat(64) }],
+    ["an invalid verdict", { ...choice, event: "DISMISS" }],
+  ] as const)("rejects %s as a publication choice", (_label, value) => {
+    expect(isGitHubReviewPublicationChoice(value)).toBe(false);
+  });
+});
+
+describe("GitHub write approval receipts in Chat", () => {
+  const approval = {
+    kind: "mcp-chat-write",
+    approvalId: "approval-1",
+    chatId: "chat-1",
+    invocationId: "action-1",
+    configurationDigest: DIGEST,
+    actionDigest: DIGEST,
+    requestedAt: 1_700_000_000_000,
+    expiresAt: 1_700_000_600_000,
+    state: "pending",
+  };
+
+  it.each([
+    ["github.submit-review", REVIEW],
+    ["github.reply-to-review-comment", { ...REVIEW, replyTo: REPLY }],
+  ] as const)("requires the exact confirmation on %s", (operation, githubReview) => {
+    expect(validateChatToolWriteApprovalView({ ...approval, operation, githubReview }).ok).toBe(
+      true,
+    );
+    expect(validateChatToolWriteApprovalView({ ...approval, operation }).ok).toBe(false);
+  });
+
+  it("admits a pre-claim withdrawal receipt only on a revoked GitHub action", () => {
+    const view = { ...approval, operation: "github.submit-review", githubReview: REVIEW };
+    const revoked = { ...view, state: "revoked", revokedBeforeClaim: true };
+    expect(validateChatToolWriteApprovalView(revoked)).toEqual({ ok: true, value: revoked });
+    expect(validateChatToolWriteApprovalView({ ...revoked, state: "claimed" }).ok).toBe(false);
+    expect(validateChatToolWriteApprovalView({ ...revoked, revokedBeforeClaim: false }).ok).toBe(
+      false,
+    );
+    expect(validateChatToolWriteApprovalView({ ...revoked, operation: "configured_tool" }).ok).toBe(
+      false,
+    );
+  });
+});
