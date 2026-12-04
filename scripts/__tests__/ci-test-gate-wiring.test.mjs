@@ -645,3 +645,16 @@ describe("native host regression coverage", () => {
     expect(provision).toBeLessThan(job.indexOf(step));
   });
 });
+
+describe("secret-scanning queue credential custody", () => {
+  it("reads alerts only through the dev-bound environment secret and keeps the job token narrow", () => {
+    expect(secretScanningQueueWorkflow).toMatch(/^permissions: \{\}$/mu);
+    expect(secretScanningQueueWorkflow).toMatch(/^ {4}environment: secret-scanning-read$/mu);
+    expect(secretScanningQueueWorkflow).toMatch(
+      /^ {4}permissions:\n {6}contents: read\n {6}issues: write\n {4}steps:$/mu,
+    );
+    const credentialUses = secretScanningQueueWorkflow.match(/secrets\.[A-Z_]+/gu) ?? [];
+    expect(credentialUses).toEqual(["secrets.SECRET_SCANNING_READ_TOKEN", "secrets.GITHUB_TOKEN"]);
+    expect(secretScanningQueueWorkflow).not.toMatch(/security-events:/u);
+  });
+});
