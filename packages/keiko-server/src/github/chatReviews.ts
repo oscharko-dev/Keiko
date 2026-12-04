@@ -7,10 +7,11 @@ import type {
 import type {
   GitHubReviewConfirmation,
   GitHubReviewEvent,
+  GitHubReviewLanguage,
+  GitHubReviewPublicationChoice,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   GITHUB_REPLY_TO_REVIEW_COMMENT,
-  GITHUB_STAGE_REVIEW,
   GITHUB_SUBMIT_REVIEW,
   gitHubReviewEffectKey,
   checkGitHubReviewJournal,
@@ -64,7 +65,17 @@ interface ChatReviewOptions {
   readonly correlationId: string;
   readonly current: () => boolean;
   readonly consent: () => GitHubWaitForConsent | undefined;
+  readonly reviewLanguage?: GitHubReviewLanguage | undefined;
+  readonly publicationChoice?: GitHubReviewPublicationChoice | undefined;
 }
+
+export type GitHubPublicationAction =
+  | { readonly kind: "message"; readonly content: string }
+  | {
+      readonly kind: "submit";
+      readonly choice: GitHubReviewPublicationChoice;
+      readonly language: GitHubReviewLanguage;
+    };
 
 export interface GitHubChatReviews {
   readonly forInvocation: (
@@ -73,6 +84,7 @@ export interface GitHubChatReviews {
     beforeEffect: () => boolean,
   ) => GitHubReviewToolSession;
   readonly guidance: () => string | undefined;
+  readonly publication?: () => GitHubPublicationAction | undefined;
   readonly allows: (operation: string) => boolean;
 }
 
@@ -316,6 +328,16 @@ async function observeReview(
   return reportWorkflow(options, "readback", result);
 }
 
+function publicationEvent(
+  options: ChatReviewOptions,
+  id: string,
+  digest: string,
+): GitHubReviewEvent | undefined {
+  const choice = options.publicationChoice;
+  if (choice === undefined) return requestedReviewEvent(options.message.content);
+  return choice.draftId === id && choice.digest === digest ? choice.event : undefined;
+}
+
 async function submitReview(
   options: ChatReviewOptions,
   drafts: Drafts,
@@ -327,7 +349,7 @@ async function submitReview(
 ): Promise<GitHubReviewSubmitResult> {
   const ports = chatWritePorts(options, GITHUB_SUBMIT_REVIEW, signal);
   const draft = drafts.find(id, digest);
-  const event = requestedReviewEvent(options.message.content);
+  const event = publicationEvent(options, id, digest);
   if (draft === undefined || event === undefined)
     return reportWorkflow(options, "confirm", NOT_CONFIRMED);
   if (ports === undefined)
@@ -400,12 +422,53 @@ function reviewGuidance(options: ChatReviewOptions, current: GitHubReviewDraft):
       outcome: "completed",
       count: 1,
     });
-  const event = requestedReviewEvent(options.message.content);
-  const draft = `The open GitHub review draft is ${current.id} with digest ${current.digest}.`;
-  if (event === undefined)
-    return `${draft} If the person asks how to publish, offer these commands: Publish as a comment, Approve the pull request, or Request changes.`;
-  const input = JSON.stringify({ draftId: current.id, digest: current.digest, event });
-  return `${draft} The person explicitly requested ${event}. Invoke github_submit_review now with ${input}. Keiko shows the exact draft and waits for their decision in the approval card.`;
+  return `A review draft is open for ${current.repository.owner}/${current.repository.name} #${String(current.number)}. The person can choose how to publish from the draft card. Keep answers free of internal tool names and identifiers.`;
+}
+
+function publicationAction(
+  options: ChatReviewOptions,
+  drafts: Drafts,
+): GitHubPublicationAction | undefined {
+  const selected = options.publicationChoice;
+  const event = selected?.event ?? requestedReviewEvent(options.message.content);
+  if (event === undefined) return undefined;
+  const language = options.reviewLanguage ?? "en";
+  const draft =
+    selected === undefined ? drafts.latest() : drafts.find(selected.draftId, selected.digest);
+  if (draft !== undefined)
+    return { kind: "submit", choice: { draftId: draft.id, digest: draft.digest, event }, language };
+  reportWorkflow(options, "confirm", NOT_CONFIRMED);
+  return { kind: "message", content: publicationDraftMissing(language, selected !== undefined) };
+}
+
+function publicationDraftMissing(language: GitHubReviewLanguage, selected: boolean): string {
+  if (selected) {
+    return language === "de"
+      ? "Dieser Review-Entwurf ist nicht mehr verfügbar. Soll ich einen neuen vorbereiten?"
+      : "This review draft is no longer available. Would you like me to prepare a new one?";
+  }
+  return language === "de"
+    ? "Es gibt noch keinen Review-Entwurf. Soll ich einen vorbereiten?"
+    : "There is no review draft yet. Would you like me to prepare one?";
+}
+
+function allowsReviewOperation(
+  options: ChatReviewOptions,
+  drafts: Drafts,
+  operation: string,
+): boolean {
+  const text = options.message.content;
+  if (operation === "github.stage-review") return true;
+  if (operation === GITHUB_SUBMIT_REVIEW) {
+    const choice = options.publicationChoice;
+    return choice === undefined
+      ? requestedReviewEvent(text) !== undefined && drafts.latest() !== undefined
+      : drafts.find(choice.draftId, choice.digest) !== undefined;
+  }
+  return (
+    operation === GITHUB_REPLY_TO_REVIEW_COMMENT &&
+    requestedChatReplyComment(text, options.effectiveMode) !== undefined
+  );
 }
 
 export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatReviews {
@@ -417,17 +480,8 @@ export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatR
   );
   const log = deps.githubConnections?.activityLog;
   return {
-    allows: (operation): boolean => {
-      const text = options.message.content;
-      if (operation === GITHUB_STAGE_REVIEW)
-        return /\b(?:draft|stage|prepare|entwurf|entwirf|bereite|verfasse)\b/iu.test(text);
-      if (operation === GITHUB_SUBMIT_REVIEW)
-        return requestedReviewEvent(text) !== undefined && drafts.latest() !== undefined;
-      return (
-        operation === GITHUB_REPLY_TO_REVIEW_COMMENT &&
-        requestedChatReplyComment(text, options.effectiveMode) !== undefined
-      );
-    },
+    publication: () => publicationAction(options, drafts),
+    allows: (operation) => allowsReviewOperation(options, drafts, operation),
     guidance: (): string | undefined => {
       const current = drafts.latest();
       return current === undefined ? undefined : reviewGuidance(options, current);

@@ -75,7 +75,10 @@ function releaseNativeCallBinding(message: unknown):
 
 /** The credential relay already bounds and authenticates this request. Strip the producer's
  * identity before the SDK validates the unchanged model-facing tool schema and arguments. */
-export async function bindGitHubNativeCall(request: Request): Promise<{
+export async function bindGitHubNativeCall(
+  request: Request,
+  recordInvalidJson?: () => void,
+): Promise<{
   readonly request: Request;
   readonly identity?: GitHubNativeCall;
 }> {
@@ -85,6 +88,7 @@ export async function bindGitHubNativeCall(request: Request): Promise<{
     input = await request.clone().json();
   } catch {
     // The existing MCP SDK owns rejection of malformed JSON.
+    recordInvalidJson?.();
     return { request };
   }
   const binding = releaseNativeCallBinding(input);

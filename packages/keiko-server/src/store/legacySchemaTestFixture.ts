@@ -36,6 +36,16 @@ interface VersionRollback {
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
   {
+    version: 90,
+    sql: `ALTER TABLE chat_tool_mutations ADD COLUMN github_native_effect_id INTEGER
+      CHECK (github_native_effect_id IS NULL OR github_native_effect_id BETWEEN 1 AND 9007199254740991);
+      UPDATE chat_tool_mutations SET github_native_effect_id = (
+        SELECT native_effect_id FROM chat_tool_github_receipts
+        WHERE chat_tool_github_receipts.invocation_id = chat_tool_mutations.invocation_id
+      );
+      DROP TABLE chat_tool_github_receipts;`,
+  },
+  {
     version: 89,
     sql: `ALTER TABLE chat_tool_mutations DROP COLUMN github_native_effect_id;
       ${migrationSql(88)}`,

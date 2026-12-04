@@ -226,6 +226,7 @@ const EXPECTED_TABLES = new Set([
   "chat_history_fragments_docsize",
   "chat_history_fragments_config",
   "chat_tool_mutations",
+  "chat_tool_github_receipts",
   "chat_tool_read_grants",
   "chat_drafts",
   "coding_workbench_drafts",
@@ -841,6 +842,20 @@ describe("forbidden-fields — durable chat mutation metadata", () => {
           "native_mcp_action_digest",
           "batch_digest",
         ]),
+      );
+      expect(columnNames(inspector, "chat_tool_github_receipts")).toEqual([
+        "invocation_id",
+        "native_effect_id",
+      ]);
+      expect(inspector.prepare("PRAGMA foreign_key_list(chat_tool_github_receipts)").all()).toEqual(
+        [
+          expect.objectContaining({
+            table: "chat_tool_mutations",
+            from: "invocation_id",
+            to: "invocation_id",
+            on_delete: "CASCADE",
+          }),
+        ],
       );
       // Authentication generation is an integer invalidation counter, never a credential value.
       const generation = inspector

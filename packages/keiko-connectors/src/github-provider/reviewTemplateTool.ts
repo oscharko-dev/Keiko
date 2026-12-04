@@ -10,19 +10,16 @@ import { GITHUB_READ_INPUT_FIELDS, GITHUB_READ_REPOSITORY } from "./registry.js"
 import { GITHUB_READ_REFUSAL_SCHEMA, githubReadRefusal } from "./refusals.js";
 import {
   resolveGitHubReviewAccess,
-  type GitHubReviewAccess,
   type GitHubReviewPull,
   type GitHubReviewRead,
 } from "./reviewPull.js";
 import {
   loadGitHubReviewTemplates,
-  MAX_GITHUB_TEMPLATE_PAGES,
   type GitHubReviewTemplateCandidate,
   type GitHubReviewTemplateSelection,
-  type GitHubReviewTemplateSnapshot,
 } from "./reviewTemplates.js";
 
-import type { GitHubReviewTurnState } from "./reviewTurnState.js";
+import type { GitHubReviewTurnState, GitHubTemplateNotice } from "./reviewTurnState.js";
 
 export const GITHUB_REVIEW_TEMPLATES = "github.review-templates";
 const MAX_RESULT_BYTES = 60_000;
@@ -31,11 +28,8 @@ const STRING = { type: "string" } as const;
 export const GITHUB_TEMPLATE_NAME_INPUT = { type: "string", maxLength: 120 } as const;
 const NATURAL = { type: "integer", minimum: 0 } as const;
 const WITH_NO_TEMPLATE =
-  "Tell the person when no applicable template can be used. Continue the review without a template.";
-const WITH_PARTIAL_TEMPLATES =
-  "This template list is incomplete. Use the next page or read one named template on this page.";
-const WITH_PACKED_TEMPLATES =
-  "Some templates did not fit in the result. Read the template you need by exact name.";
+  "Continue the review without a template. Keiko explains the reason on the draft.";
+const SELECT_NAMED_TEMPLATE = "Read the selected template by exact name for its section guidance.";
 const WITH_UNAVAILABLE_TEMPLATES =
   "Keiko could not verify the highest-priority template source. Ask the person to retry or choose to proceed without a template.";
 
@@ -64,8 +58,7 @@ const CANDIDATE = object(
 
 export const GITHUB_TEMPLATE_RULES = [
   WITH_NO_TEMPLATE,
-  WITH_PARTIAL_TEMPLATES,
-  WITH_PACKED_TEMPLATES,
+  SELECT_NAMED_TEMPLATE,
   WITH_UNAVAILABLE_TEMPLATES,
 ] as const;
 export const GITHUB_TEMPLATE_RESULT_FIELDS = {
@@ -79,8 +72,6 @@ export const GITHUB_TEMPLATE_RESULT_FIELDS = {
   truncated: { type: "boolean" },
   diagnosticsTruncated: { type: "boolean" },
   templateCount: NATURAL,
-  nextPage: NATURAL,
-  pageReference: STRING,
 } as const;
 
 const GITHUB_TEMPLATE_RESULT = object(
@@ -112,7 +103,7 @@ export const GITHUB_REVIEW_TEMPLATE_DECLARATION = {
         repository: GITHUB_READ_REPOSITORY,
         number: GITHUB_READ_INPUT_FIELDS.number,
         template: GITHUB_TEMPLATE_NAME_INPUT,
-        page: { ...NATURAL, minimum: 1, maximum: MAX_GITHUB_TEMPLATE_PAGES },
+        page: { ...NATURAL, minimum: 1, maximum: 100 },
       },
       ["number"],
     ),
@@ -134,14 +125,12 @@ export const GITHUB_REVIEW_TEMPLATE_DECLARATION = {
 
 export interface GitHubTemplateSourceOptions {
   readonly directory?: string;
-  readonly page?: number;
-  readonly snapshot?: GitHubReviewTemplateSnapshot;
   readonly organizationRepositoryId?: number;
   readonly personal?: Parameters<typeof loadGitHubReviewTemplates>[0]["personal"];
   readonly observe?: Parameters<typeof loadGitHubReviewTemplates>[0]["observe"];
 }
 
-async function reviewTemplatesForPull(
+export async function reviewTemplatesForPull(
   read: GitHubReviewRead,
   binding: GitHubReadBinding,
   pull: GitHubReviewPull,
@@ -155,8 +144,6 @@ async function reviewTemplatesForPull(
     {
       request: read,
       ...(source.directory === undefined ? {} : { directory: source.directory }),
-      ...(source.page === undefined ? {} : { page: source.page }),
-      ...(source.snapshot === undefined ? {} : { snapshot: source.snapshot }),
       ...(source.personal === undefined ? {} : { personal: source.personal }),
       ...(source.observe === undefined ? {} : { observe: source.observe }),
       ...(organization === undefined ? {} : { organization }),
@@ -166,139 +153,76 @@ async function reviewTemplatesForPull(
   );
 }
 
-function candidate({ template, source }: GitHubReviewTemplateCandidate): CatalogJsonObject {
+function candidate(
+  { template, source }: GitHubReviewTemplateCandidate,
+  named: boolean,
+): CatalogJsonObject {
   return {
     name: template.name,
     version: template.version,
     language: template.language,
     source: source.kind,
     summarySection: template.summarySection,
-    sections: template.sections.map(({ heading, guidance }) => ({ heading, guidance })),
+    sections: named
+      ? template.sections.map(({ heading, guidance }) => ({ heading, guidance }))
+      : [],
     untrusted: true,
     ...(source.kind === "personal" ? { revision: source.revision } : { commit: source.commit }),
   };
 }
 
+export function templateNotice(
+  selection: GitHubReviewTemplateSelection,
+): GitHubTemplateNotice | null {
+  return selection.errors[0]?.code ?? selection.unavailable[0] ?? null;
+}
+
+function templateRule(selection: GitHubReviewTemplateSelection, count: number): string {
+  if (selection.unavailable.length > 0) return WITH_UNAVAILABLE_TEMPLATES;
+  return count === 0 ? WITH_NO_TEMPLATE : SELECT_NAMED_TEMPLATE;
+}
+
 function safeResult(
   selection: GitHubReviewTemplateSelection,
   pull: GitHubReviewPull,
-  nextPage: number | undefined,
+  named: boolean,
 ): {
   readonly data: CatalogJsonObject;
   readonly offered: readonly GitHubReviewTemplateCandidate[];
+  readonly notice: GitHubTemplateNotice | null;
 } {
   const errors = selection.errors.slice(0, MAX_TEMPLATE_ERRORS).map(({ code, key, line }) => ({
     code,
     ...(key === undefined ? {} : { key: key.slice(0, 128) }),
     ...(line === undefined ? {} : { line }),
   }));
-  const base = {
+  const templates = selection.templates.map((entry) => candidate(entry, named));
+  const data = {
     outcome: "succeeded",
     operation: GITHUB_REVIEW_TEMPLATES,
     number: pull.number,
     repository: `${pull.repository.owner}/${pull.repository.name}`,
     errors,
     unavailable: selection.unavailable,
-    templateCount: selection.templates.length,
+    templateCount: templates.length,
+    templates,
+    truncated: false,
+    diagnosticsTruncated: selection.diagnosticsTruncated || errors.length < selection.errors.length,
+    rule: templateRule(selection, templates.length),
   } as const;
-  const { offered, templates, tooLarge, full } = fittedTemplates(selection.templates, base);
-  const truncated = selection.truncated || full;
-  const diagnosticsTruncated =
-    selection.diagnosticsTruncated || errors.length < selection.errors.length;
-  const rule =
-    selection.unavailable.length > 0
-      ? WITH_UNAVAILABLE_TEMPLATES
-      : templateResultRule(nextPage !== undefined, truncated, templates.length);
+  if (new TextEncoder().encode(JSON.stringify(data)).byteLength <= MAX_RESULT_BYTES)
+    return { data, offered: named ? selection.templates : [], notice: templateNotice(selection) };
   return {
-    offered,
     data: {
-      ...base,
-      errors: tooLarge
-        ? [
-            { code: "limit-exceeded", key: "template", line: 1 },
-            ...errors.slice(0, MAX_TEMPLATE_ERRORS - 1),
-          ]
-        : errors,
-      templates,
-      truncated,
-      diagnosticsTruncated,
-      ...(nextPage === undefined ? {} : { nextPage }),
-      ...(rule === undefined ? {} : { rule }),
+      ...data,
+      errors: [{ code: "limit-exceeded", key: "template", line: 1 }],
+      templates: [],
+      templateCount: 0,
+      rule: WITH_NO_TEMPLATE,
     },
+    offered: [],
+    notice: "limit-exceeded",
   };
-}
-
-function templateResultRule(
-  hasNextPage: boolean,
-  truncated: boolean,
-  visible: number,
-): (typeof GITHUB_TEMPLATE_RULES)[number] | undefined {
-  if (hasNextPage) return WITH_PARTIAL_TEMPLATES;
-  if (truncated) return WITH_PACKED_TEMPLATES;
-  return visible === 0 ? WITH_NO_TEMPLATE : undefined;
-}
-
-function fittedTemplates(
-  candidates: readonly GitHubReviewTemplateCandidate[],
-  base: CatalogJsonObject,
-): {
-  readonly offered: readonly GitHubReviewTemplateCandidate[];
-  readonly templates: readonly CatalogJsonObject[];
-  readonly tooLarge: boolean;
-  readonly full: boolean;
-} {
-  const encoder = new TextEncoder();
-  const allowance = MAX_RESULT_BYTES - encoder.encode(JSON.stringify(base)).byteLength;
-  const offered: GitHubReviewTemplateCandidate[] = [];
-  const templates: CatalogJsonObject[] = [];
-  let bytes = 0;
-  let tooLarge = false;
-  let full = false;
-  for (const available of candidates) {
-    const projected = candidate(available);
-    const size = encoder.encode(JSON.stringify(projected)).byteLength + 1;
-    if (size > allowance) {
-      tooLarge = true;
-    } else if (bytes + size <= allowance) {
-      offered.push(available);
-      templates.push(projected);
-      bytes += size;
-    } else full = true;
-  }
-  return { offered, templates, tooLarge, full };
-}
-
-function templatePageNumber(page: unknown): number {
-  return typeof page === "number" &&
-    Number.isSafeInteger(page) &&
-    page >= 1 &&
-    page <= MAX_GITHUB_TEMPLATE_PAGES
-    ? page
-    : 1;
-}
-
-function templatePageState<Context extends ManagedMcpInvocationContext>(
-  options: GitHubReadProviderOptions<Context>,
-  context: Context,
-  turn: GitHubReviewTurnState,
-  access: GitHubReviewAccess,
-  index: number,
-  name: string | undefined,
-):
-  | {
-      readonly state: ReturnType<GitHubReviewTurnState["target"]>;
-      readonly snapshot: GitHubReviewTemplateSnapshot | undefined;
-    }
-  | undefined {
-  const state = turn.target(options.reviewSnapshotOwner?.(context), access);
-  const token = options.reviewPageReference?.(context);
-  if (token === undefined) return { state, snapshot: state?.listing(index, name) };
-  const previous = turn.openPage(access, token, index);
-  if (previous?.kind !== "templates") return undefined;
-  const repository = previous.snapshot.listing?.repository.id;
-  return access.binding.scope.repositories.some(({ id }) => id === repository)
-    ? { state, snapshot: previous.snapshot }
-    : undefined;
 }
 
 async function execute<Context extends ManagedMcpInvocationContext>(
@@ -311,27 +235,18 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   if ("reason" in access) return githubReadRefusal(access.reason);
   const { binding, pull, read } = access;
   const { template, page } = access.args;
-  const index = templatePageNumber(page);
-  const name = typeof template === "string" ? template : undefined;
   const source = options.reviewTemplates?.(context);
-  const target = templatePageState(options, context, turn, access, index, name);
-  if (target === undefined) return expiredTemplatePage(source);
-  const { state, snapshot } = target;
-  const selection = await reviewTemplatesForPull(
-    read,
-    binding,
-    pull,
-    {
-      ...source,
-      page: index,
-      ...(snapshot === undefined ? {} : { snapshot }),
-    },
-    name,
-  );
-  const next = nextTemplatePage(selection, index);
-  const { data, offered } = safeResult(selection, pull, next);
-  state?.rememberOffers(offered);
-  return templatePageResult(data, next, snapshot, turn, access);
+  if (legacyTemplatePage(page, options.reviewPageReference?.(context)))
+    return expiredTemplatePage(source);
+  const name = typeof template === "string" ? template : undefined;
+  const selection = await reviewTemplatesForPull(read, binding, pull, source ?? {}, name);
+  const { data, offered, notice } = safeResult(selection, pull, name !== undefined);
+  turn.target(options.reviewSnapshotOwner?.(context), access)?.rememberOffers(offered, notice);
+  return { data };
+}
+
+function legacyTemplatePage(page: unknown, reference: string | undefined): boolean {
+  return reference !== undefined || (typeof page === "number" && page > 1);
 }
 
 function expiredTemplatePage(
@@ -345,29 +260,6 @@ function expiredTemplatePage(
     reason: "review-page-expired",
   });
   return githubReadRefusal("review-page-expired");
-}
-
-function templatePageResult(
-  data: CatalogJsonObject,
-  next: number | undefined,
-  snapshot: GitHubReviewTemplateSnapshot | undefined,
-  turn: GitHubReviewTurnState,
-  access: GitHubReviewAccess,
-): ManagedMcpToolResult {
-  if (snapshot?.listing === undefined || next === undefined) return { data };
-  const pageReference = turn.savePage(access, { kind: "templates", page: next, snapshot });
-  return { data: { ...data, pageReference } };
-}
-
-function nextTemplatePage(
-  selection: GitHubReviewTemplateSelection,
-  index: number,
-): number | undefined {
-  return selection.truncated &&
-    selection.unavailable.length === 0 &&
-    index < MAX_GITHUB_TEMPLATE_PAGES
-    ? index + 1
-    : undefined;
 }
 
 export function createGitHubReviewTemplateTool<Context extends ManagedMcpInvocationContext>(

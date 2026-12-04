@@ -1045,6 +1045,7 @@ async function prepareDesktopChatProviderStream(
       admitted.userMessage,
       controller.signal,
       correlationId,
+      prepared.request,
     );
     deps = scopeChatToolTurn(deps, toolTurn);
     memory =

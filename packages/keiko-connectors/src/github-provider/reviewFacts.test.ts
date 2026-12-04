@@ -124,7 +124,7 @@ function templateBody(index: number): string {
 }
 
 function templateRequests(
-  count = 60,
+  count = 40,
   text = templateBody,
 ): { readonly request: GitHubReviewRead; readonly reads: number[] } {
   const directory = Array.from({ length: count }, (_, index) => templateFile(index));
@@ -147,7 +147,7 @@ function templateRequests(
   return { request, reads };
 }
 
-it("keeps capped diagnostics separate from a real template continuation", async () => {
+it("reports capped template diagnostics without a continuation", async () => {
   const unknownKeys = Array.from(
     { length: 13 },
     (_, index) => `unknown${String(index)}: invalid`,
@@ -181,14 +181,10 @@ it("keeps capped diagnostics separate from a real template continuation", async 
   expect(data).toMatchObject({ diagnosticsTruncated: true, truncated: false });
 });
 
-it("stages only an offered template and makes the 60-file search explicitly pageable", async () => {
-  const { request, reads } = templateRequests();
-  const invocation: ManagedMcpInvocationContext = {
-    invocationId: "template-test",
-    correlationId: "template-test",
-    signal: new AbortController().signal,
-    beforeEffect: () => true,
-  };
+function reviewToolFixture(request: GitHubReviewRead): {
+  readonly stage: ManagedMcpTool<ManagedMcpInvocationContext>;
+  readonly list: ManagedMcpTool<ManagedMcpInvocationContext>;
+} {
   const tools = createGitHubReadProvider({
     binding: () => binding,
     request: (_binding, operation) => request(operation),
@@ -208,72 +204,75 @@ it("stages only an offered template and makes the 60-file search explicitly page
   const stage = tools.find(({ name }) => name === "github.stage-review");
   const list = tools.find(({ name }) => name === "github.review-templates");
   if (stage === undefined || list === undefined) throw new TypeError("GitHub tool unavailable");
+  return { stage, list };
+}
+
+function reviewInvocation(): ManagedMcpInvocationContext {
+  return {
+    invocationId: "template-test",
+    correlationId: "template-test",
+    signal: new AbortController().signal,
+    beforeEffect: () => true,
+  };
+}
+
+it("stages only a named template offered for that turn", async () => {
+  const { request, reads } = templateRequests();
+  const { stage, list } = reviewToolFixture(request);
+  const invocation = reviewInvocation();
   const args = { number: 2, summary: "Change summary", template: "Team Review 25" };
-  await expect(stage.execute({ ...args, template: "Unknown" }, invocation)).resolves.toMatchObject({
-    data: { outcome: "refused", reason: "template-not-selected", nextPage: 1 },
+  const result = await list.execute({ number: args.number, template: args.template }, invocation);
+  expect(result.data).toMatchObject({
+    templates: [
+      {
+        name: args.template,
+        commit: base,
+        sections: [{ heading: "Summary" }, { heading: "Risks" }],
+      },
+    ],
   });
-  expect(reads).toHaveLength(0);
-  const query = { number: args.number, template: args.template };
-  await expect(list.execute(query, invocation)).resolves.toMatchObject({
-    data: { templates: [], nextPage: 2 },
-  });
-  expect(reads).toHaveLength(20);
-  await expect(list.execute({ ...query, page: 2 }, invocation)).resolves.toMatchObject({
-    data: { templates: [{ name: args.template, commit: base }] },
-  });
-  expect(reads).toHaveLength(40);
+  expect(result.data).not.toHaveProperty("nextPage");
   await expect(stage.execute(args, { ...invocation })).resolves.toMatchObject({
     data: { outcome: "refused", reason: "template-not-selected" },
   });
   await expect(stage.execute(args, invocation)).resolves.toMatchObject({
     data: { outcome: "staged", findings: [{ kind: "empty", heading: "Risks" }] },
   });
+  expect(reads).toHaveLength(80);
+});
+
+it("lists template names without attaching guidance and expires legacy page requests", async () => {
+  const { request, reads } = templateRequests();
+  const { list } = reviewToolFixture(request);
+  const invocation = reviewInvocation();
+  const { data } = await list.execute({ number: 2 }, invocation);
+  expect(data.templateCount).toBe(40);
+  expect(data).toHaveProperty(
+    "templates",
+    expect.arrayContaining([
+      expect.objectContaining({ name: "Team Review 25", sections: [], commit: base }),
+    ]),
+  );
+  expect(data).not.toHaveProperty("nextPage");
+  await expect(list.execute({ number: 2, page: 2 }, invocation)).resolves.toMatchObject({
+    data: { reason: "review-page-expired" },
+  });
   expect(reads).toHaveLength(40);
 });
 
-it("continues a template card in a new turn at the pinned repository and revision", async () => {
-  const { request, reads } = templateRequests();
-  type Context = ManagedMcpInvocationContext & { readonly pageReference?: string };
-  const initial: Context = {
-    invocationId: "template-test",
-    correlationId: "template-test",
-    signal: new AbortController().signal,
-    beforeEffect: () => true,
-  };
-  let generation = binding.scope.generation;
-  let reviewScope = "fixture-pod:1";
-  const templates = createGitHubReadProvider<Context>({
-    binding: () => ({ ...binding, reviewScope, scope: { ...binding.scope, generation } }),
-    request: (_binding, operation) => request(operation),
-    maxTextBytes: () => 2048,
-    activity: { recordRead: vi.fn() },
-    reviewSnapshotOwner: (context) => context,
-    reviewPageReference: (context) => context.pageReference,
-    reviewTemplates: () => ({}),
-  })
-    .tools()
-    .find(({ name }) => name === "github.review-templates");
-  if (templates === undefined) throw new TypeError("GitHub template read unavailable");
-  const args = { number: 2, template: "Team Review 25" };
-  const first = await templates.execute(args, initial);
-  const pageReference = first.data.pageReference;
-  if (typeof pageReference !== "string") throw new TypeError("Missing card continuation");
-  const next = { ...args, page: 2 };
-  const followed = { ...initial, pageReference, invocationId: "template-follow-up" };
-  await expect(templates.execute(next, followed)).resolves.toMatchObject({
-    data: { templates: [{ name: args.template, commit: base }] },
-  });
-  expect(reads).toHaveLength(40);
-  reviewScope = "other-fixture-pod:1";
-  await expect(templates.execute(next, followed)).resolves.toMatchObject({
-    data: { reason: "review-page-expired" },
-  });
-  reviewScope = "fixture-pod:1";
-  generation += 1;
-  await expect(templates.execute(next, followed)).resolves.toMatchObject({
-    data: { reason: "review-page-expired" },
-  });
-  expect(reads).toHaveLength(40);
+it("adds a closed template refusal to the draft even when the model never asks about templates", async () => {
+  const { request } = templateRequests(1, () =>
+    templateBody(0).replace("version: 1", "version: invalid"),
+  );
+  const { stage } = reviewToolFixture(request);
+  const { data } = await stage.execute(
+    { number: 2, summary: "Change summary." },
+    reviewInvocation(),
+  );
+  expect(data).toMatchObject({ outcome: "staged", findings: [] });
+  expect(data.body).toEqual(expect.stringContaining("\n\nNo template applied: invalid-value\n\n"));
+  expect(data.body).toEqual(expect.stringContaining("Template none"));
+  expect(data.body).not.toEqual(expect.stringContaining("version: invalid"));
 });
 
 it("keeps a summary card's facts across turns and expires its page when the head moves", async () => {
@@ -477,6 +476,63 @@ describe("GitHub review facts", () => {
     },
   );
 
+  it("counts a check run and its mirrored commit status once, keeping equal names on different targets", async () => {
+    const target = "https://ci.example.test/pipeline/42";
+    const fallback = upstream();
+    const read: GitHubReviewRead = (operation) => {
+      if (operation.kind === "rest" && operation.path.endsWith("/check-runs"))
+        return reply({
+          check_runs: [
+            {
+              id: 21,
+              name: "Build",
+              status: "completed",
+              conclusion: "failure",
+              details_url: target,
+            },
+          ],
+        });
+      if (operation.kind === "rest" && operation.path.endsWith("/status"))
+        return reply({
+          statuses: [
+            { id: 34, context: "Build", state: "pending", target_url: target },
+            { id: 35, context: "Build", state: "success", target_url: target + "/second" },
+          ],
+        });
+      return fallback(operation);
+    };
+    const facts = await readGitHubReviewFacts(read, binding, pull);
+    expect(facts).toMatchObject({ checkCounts: { passed: 1, failed: 1, pending: 0 } });
+    if ("reason" in facts) throw new Error("Expected review facts");
+    expect(facts.evidence.map(({ id }) => id)).toEqual(
+      expect.arrayContaining(["run-21", "status-35"]),
+    );
+    expect(facts.evidence.map(({ id }) => id)).not.toContain("status-34");
+  });
+
+  it("renders a lower bound for unfinished review threads in both languages", () => {
+    const facts = {
+      url: "https://github.com/team/product/pull/2",
+      head,
+      fileCount: 0,
+      additions: 0,
+      deletions: 0,
+      areas: [],
+      checkCounts: null,
+      threads: null,
+      decisions: null,
+      evidence: [],
+      gaps: { threads: "page-limit" },
+      partial: [{ source: "threads", readCount: 50 }],
+    } as const;
+    expect(renderGitHubReviewFacts(facts, "en")).toContain(
+      "Review conversations: unavailable. At least 50 threads.",
+    );
+    expect(renderGitHubReviewFacts(facts, "de")).toContain(
+      "Review-Diskussionen: nicht verfügbar. Mindestens 50 Diskussionen gelesen.",
+    );
+  });
+
   it("caps an indefinitely paginated source and preserves distinct closed failures", async () => {
     let active = 0;
     let largest = 0;
@@ -502,7 +558,7 @@ describe("GitHub review facts", () => {
     });
     if ("reason" in facts) throw new Error("Expected partial review facts");
     expect(renderGitHubReviewFacts(facts, "en")).toContain(
-      "Keiko read 10 check runs. GitHub has additional results.",
+      "Check result unavailable. At least 10 check runs. GitHub has additional results.",
     );
     expect(checks).toBe(10);
     expect(largest).toBe(1);

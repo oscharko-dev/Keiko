@@ -123,20 +123,39 @@ function checkState(row: FactRow, kind: "run" | "status"): CheckState {
   return CONCLUSIONS.get(state) ?? "unknown";
 }
 
+type NativeCheckSource = "run" | "status";
+
+interface CheckEntry {
+  readonly state: CheckState;
+  readonly link?: GitHubReviewEvidenceLink;
+  readonly identity?: string;
+}
+
+function sharedCheckIdentity(row: FactRow, kind: NativeCheckSource): string | undefined {
+  const name = kind === "run" ? row.name : row.context;
+  const target = kind === "run" ? row.details_url : row.target_url;
+  if (typeof name !== "string" || name.length === 0 || typeof target !== "string") return undefined;
+  // The APIs have no shared native ID. An exact label and HTTPS target identify a check that a
+  // provider publishes through both APIs. A label shared by unrelated targets means two checks.
+  if (!target.startsWith("https://") || target.length > 2048) return undefined;
+  return JSON.stringify([name, target]);
+}
+
 function checkEntries(
   rows: NativeRows,
   url: string,
-  kind: "run" | "status",
-): readonly { readonly link?: GitHubReviewEvidenceLink; readonly state: CheckState }[] {
+  kind: NativeCheckSource,
+): readonly CheckEntry[] {
   return rows.all.map((row) => {
     const name = kind === "run" ? row.name : row.context;
     const label = typeof name === "string" && !rows.confidential(name) ? cleanLabel(name) : "";
-    const state = checkState(row, kind);
+    const identity = sharedCheckIdentity(row, kind);
+    const entry = { state: checkState(row, kind), ...(identity === undefined ? {} : { identity }) };
     if (label === "" || typeof row.id !== "number" || !Number.isSafeInteger(row.id) || row.id < 1)
-      return { state };
+      return entry;
     const id = String(row.id);
     return {
-      state,
+      ...entry,
       link: {
         id: `${kind}-${id}`,
         label,
@@ -152,7 +171,12 @@ function checkEvidence(
   url: string,
 ): Pick<GitHubReviewFacts, "checkCounts" | "evidence"> {
   if (runs === undefined || statuses === undefined) return { checkCounts: null, evidence: [] };
-  const checks = [...checkEntries(runs, url, "run"), ...checkEntries(statuses, url, "status")];
+  const runEntries = checkEntries(runs, url, "run");
+  const runIdentities = new Set(runEntries.map(({ identity }) => identity));
+  const distinctStatuses = checkEntries(statuses, url, "status").filter(
+    ({ identity }) => identity === undefined || !runIdentities.has(identity),
+  );
+  const checks = [...runEntries, ...distinctStatuses];
   const checkCounts = { passed: 0, failed: 0, pending: 0, skipped: 0, unknown: 0 };
   for (const check of checks) checkCounts[check.state] += 1;
   return {
@@ -268,6 +292,7 @@ const COPY = {
     decisions: "Review decisions",
     unavailable: "unavailable",
     read: "Keiko read",
+    atLeast: "At least",
     moreRows: "GitHub has additional results",
     sources: {
       files: "file entries",
@@ -303,6 +328,7 @@ const COPY = {
     decisions: "Review-Entscheidungen",
     unavailable: "nicht verfügbar",
     read: "Keiko hat",
+    atLeast: "Mindestens",
     moreRows: "GitHub hat weitere Ergebnisse",
     sources: {
       files: "Dateieinträge gelesen",
@@ -318,6 +344,12 @@ type Copy = (typeof COPY)[GitHubReviewLanguage];
 const CHECK_STATE_PRIORITY = ["failed", "pending", "unknown", "passed", "skipped"] as const;
 const DEFAULT_AREA_PAGE = Object.freeze({ offset: 0, size: 50 });
 
+function lowerBoundText(partial: readonly ReviewPartialCount[], copy: Copy): string {
+  return partial
+    .map(({ source, readCount }) => `${copy.atLeast} ${String(readCount)} ${copy.sources[source]}`)
+    .join(". ");
+}
+
 function checksText(counts: CheckCounts | null, copy: Copy): string {
   if (counts === null) return copy.unknown;
   if (Object.values(counts).every((count) => count === 0)) return copy.none;
@@ -331,25 +363,36 @@ export function renderGitHubReviewFacts(
   areaPage: { readonly offset: number; readonly size: number } = DEFAULT_AREA_PAGE,
 ): string {
   const copy = COPY[language];
+  const partial = facts.partial ?? [];
   const threads = facts.threads;
   const threadText =
     threads === null
       ? copy.unavailable
       : `${String(threads.open)} ${copy.open}, ${String(threads.resolved)} ${copy.resolved}`;
   const choices = facts.decisions;
+  const partsOfChecks = partial.filter(({ source }) => source === "runs" || source === "statuses");
+  const partsOfThreads = partial.filter(({ source }) => source === "threads");
   return [
     `${copy.files}: ${String(facts.fileCount)}. ${copy.additions}: ${String(facts.additions)}. ${copy.deletions}: ${String(facts.deletions)}.`,
     `${copy.areas}: ${areasText(facts.areas, areaPage, copy)}.`,
-    `${checksText(facts.checkCounts, copy)}.`,
-    `${copy.threads}: ${threadText}.`,
+    factLine(checksText(facts.checkCounts, copy), partsOfChecks, copy),
+    factLine(`${copy.threads}: ${threadText}`, partsOfThreads, copy),
     choices === null
       ? `${copy.decisions}: ${copy.unavailable}.`
       : `${copy.approvals}: ${String(choices.approved)}. ${copy.changeRequests}: ${String(choices.changesRequested)}.`,
-    ...(facts.partial ?? []).map(
-      ({ source, readCount }) =>
-        `${copy.read} ${String(readCount)} ${copy.sources[source]}. ${copy.moreRows}.`,
-    ),
+    ...partial
+      .filter(({ source }) => source === "files" || source === "reviews")
+      .map(
+        ({ source, readCount }) =>
+          `${copy.read} ${String(readCount)} ${copy.sources[source]}. ${copy.moreRows}.`,
+      ),
   ].join("\n");
+}
+
+function factLine(text: string, partial: readonly ReviewPartialCount[], copy: Copy): string {
+  return partial.length === 0
+    ? `${text}.`
+    : `${text}. ${lowerBoundText(partial, copy)}. ${copy.moreRows}.`;
 }
 
 function areasText(

@@ -1,3 +1,4 @@
+import { isGitHubToolExchange } from "./github-result-view";
 import {
   CHAT_TOOL_BATCH_TOOL_NAME,
   type ChatToolExchange,
@@ -198,6 +199,8 @@ interface LabelledExchange {
 function sourceToolLabels(
   exchange: LabelledExchange,
 ): (typeof KNOWLEDGE_TOOLS)[string] | undefined {
+  if (isGitHubToolExchange(exchange))
+    return { label: "githubResults.read", details: "githubResults.viewResult" };
   return KNOWLEDGE_TOOLS[exchange.call.name] ?? connectedFolderToolLabels(exchange);
 }
 /** A saved alias alone cannot turn an external payload into a Knowledge receipt. */

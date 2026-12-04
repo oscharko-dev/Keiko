@@ -42,7 +42,7 @@
       }
     },
     "keiko-connectors": {
-      "files": 401,
+      "files": 405,
       "uncoveredFiles": 5,
       "uncoveredLines": 730,
       "totalLines": 18100,

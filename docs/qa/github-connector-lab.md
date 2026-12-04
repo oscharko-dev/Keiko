@@ -585,3 +585,45 @@ verified head. All 143 count comparisons passed and neither run reported a missi
 | `pending-review` | 13 of 13          | `7aee5a449350590274ec9f624f7c303fca910e6f95f0c29f75b81ad53c92fb2b` |
 | `moving-head`    | 13 of 13          | `5572330aad90b09c8773f6e5003a8854ab6885aa7393aeca79eeea681df4fe7b` |
 | `templates`      | 13 of 13          | `703aae861951de9a970fc4c92922adc4aea3b4a6ac44da5b395351738f1960db` |
+
+### Review-card and publication audit follow-up
+
+On 2026-12-04, ordinary Chat in Chromium used the verified local `keiko-gemma4-31b-8bit`
+model with the authorized synthetic GitHub Lab Pod. In Full access, entering a publication
+request before creating a draft returned the host's localized next step. A subsequent natural
+language request created the draft. Selecting a verdict from the draft card opened a confirmation
+for its exact draft, revision and verdict.
+
+| Ordinary Chat walkthrough | Visible before the decision              | Native review count change         | Terminal receipt                                       |
+| ------------------------- | ---------------------------------------- | ---------------------------------- | ------------------------------------------------------ |
+| English comment           | Exact confirmation                       | +1 after the keyboard confirmation | Exact normalized body and head matched native readback |
+| German comment            | Exact confirmation and German fact block | 0 after the keyboard decline       | `confirmation-declined`                                |
+
+Both walkthroughs measured the summary, draft, pending confirmation and result cards at 454
+pixels in the ordinary Chat window and 686 pixels after resizing it. Each exercised the app's Light
+and Dark modes. The exact text and full identifiers stayed reachable in collapsed details. The
+review preview was readable before either details control was opened. The captures mask the
+authored text. The English keyboard publication also verified the review count before confirmation
+was unchanged.
+
+A hermetic confirmation check removes the mandatory review requirement from a temporary build.
+The check then fails in all three modes before it can observe a confirmation. With the production
+policy restored, the pending card precedes the one-use claim in all three modes. A separate
+regression verifies that visible and hidden GitHub instructions produce zero write calls in Full
+access. The existing Workbench fixture covers the same confirmation requirement in the three
+modes. The targeted Jira migration matrix retains the original journal shape. The GitHub receipt
+migration retains the native acknowledgement under its original invocation and its activity log
+intercepts malformed relay JSON with a correlated `invalid-json` reason.
+
+#### Ordinary Chat screen captures
+
+| Language and card    | Default window, light                                                           | Default window, dark                                                          | Wide window, light                                                        | Wide window, dark                                                       |
+| -------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| English summary      | [Default, light](github-review-card-evidence/en-summary-default-light.png)      | [Default, dark](github-review-card-evidence/en-summary-default-dark.png)      | [Wide, light](github-review-card-evidence/en-summary-wide-light.png)      | [Wide, dark](github-review-card-evidence/en-summary-wide-dark.png)      |
+| English draft        | [Default, light](github-review-card-evidence/en-draft-default-light.png)        | [Default, dark](github-review-card-evidence/en-draft-default-dark.png)        | [Wide, light](github-review-card-evidence/en-draft-wide-light.png)        | [Wide, dark](github-review-card-evidence/en-draft-wide-dark.png)        |
+| English confirmation | [Default, light](github-review-card-evidence/en-confirmation-default-light.png) | [Default, dark](github-review-card-evidence/en-confirmation-default-dark.png) | [Wide, light](github-review-card-evidence/en-confirmation-wide-light.png) | [Wide, dark](github-review-card-evidence/en-confirmation-wide-dark.png) |
+| English result       | [Default, light](github-review-card-evidence/en-result-default-light.png)       | [Default, dark](github-review-card-evidence/en-result-default-dark.png)       | [Wide, light](github-review-card-evidence/en-result-wide-light.png)       | [Wide, dark](github-review-card-evidence/en-result-wide-dark.png)       |
+| German summary       | [Default, light](github-review-card-evidence/de-summary-default-light.png)      | [Default, dark](github-review-card-evidence/de-summary-default-dark.png)      | [Wide, light](github-review-card-evidence/de-summary-wide-light.png)      | [Wide, dark](github-review-card-evidence/de-summary-wide-dark.png)      |
+| German draft         | [Default, light](github-review-card-evidence/de-draft-default-light.png)        | [Default, dark](github-review-card-evidence/de-draft-default-dark.png)        | [Wide, light](github-review-card-evidence/de-draft-wide-light.png)        | [Wide, dark](github-review-card-evidence/de-draft-wide-dark.png)        |
+| German confirmation  | [Default, light](github-review-card-evidence/de-confirmation-default-light.png) | [Default, dark](github-review-card-evidence/de-confirmation-default-dark.png) | [Wide, light](github-review-card-evidence/de-confirmation-wide-light.png) | [Wide, dark](github-review-card-evidence/de-confirmation-wide-dark.png) |
+| German result        | [Default, light](github-review-card-evidence/de-result-default-light.png)       | [Default, dark](github-review-card-evidence/de-result-default-dark.png)       | [Wide, light](github-review-card-evidence/de-result-wide-light.png)       | [Wide, dark](github-review-card-evidence/de-result-wide-dark.png)       |

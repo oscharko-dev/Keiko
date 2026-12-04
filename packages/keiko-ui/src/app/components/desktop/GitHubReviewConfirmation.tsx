@@ -8,9 +8,10 @@ import {
 } from "@/lib/optional-widget-i18n";
 import styles from "./GitHubResults.module.css";
 import { SafeMarkdown } from "./SafeMarkdown";
+import { splitGitHubReviewProvenance } from "./github-result-view";
 
 const EVENTS: Readonly<Record<Review["event"], WidgetMessageKey>> = {
-  COMMENT: "githubReview.comment",
+  COMMENT: "githubReview.commentOnly",
   APPROVE: "githubReview.approve",
   REQUEST_CHANGES: "githubReview.requestChanges",
 };
@@ -40,9 +41,11 @@ function HiddenCharacters({ count }: { readonly count: number }): ReactNode {
 function ApprovalText({
   visible,
   label,
+  markHidden = true,
 }: {
   readonly visible: ReturnType<typeof visibleApprovalText>;
   readonly label: string;
+  readonly markHidden?: boolean;
 }): ReactNode {
   const heading = useId();
   return (
@@ -50,10 +53,10 @@ function ApprovalText({
       <h5 id={heading} className="sr-only">
         {label}
       </h5>
+      {markHidden ? <HiddenCharacters count={visible.count} /> : null}
       <pre className={styles.cmpDiffRaw} aria-labelledby={heading}>
         {visible.text}
       </pre>
-      <HiddenCharacters count={visible.count} />
     </>
   );
 }
@@ -85,7 +88,9 @@ function ReplyTarget({ reply }: { readonly reply: NonNullable<Review["replyTo"]>
 
 function InlineReviewComment({
   comment,
+  initiallyOpen,
 }: {
+  readonly initiallyOpen: boolean;
   readonly comment: Review["comments"][number];
 }): ReactNode {
   const t = useTranslate();
@@ -97,7 +102,7 @@ function InlineReviewComment({
   });
   const body = visibleApprovalText(comment.body, true);
   return (
-    <details open>
+    <details open={initiallyOpen}>
       <summary>{label}</summary>
       <ApprovalText visible={{ text: body.text, count: body.count + path.count }} label={label} />
     </details>
@@ -106,17 +111,46 @@ function InlineReviewComment({
 
 export function GitHubReviewConfirmation({ review }: { readonly review: Review }): ReactNode {
   const t = useTranslate();
-  const body = visibleApprovalText(review.body, true);
+  const exact = visibleApprovalText(review.body, true);
+  const { body } = splitGitHubReviewProvenance(exact.text);
+  const reply = review.replyTo;
   const action =
-    review.replyTo === undefined
+    reply === undefined
       ? t(EVENTS[review.event])
-      : t("githubReview.reply", { id: String(review.replyTo.id) });
+      : t("githubReview.reply", { author: visibleApprovalText(reply.author).text });
   return (
-    <>
+    <div className={styles.cmpReviewContent}>
       <p>
-        {action} · {review.repository} #{review.number}
+        <strong>{action}</strong>
+        {" – "}
+        {review.repository} #{review.number}
       </p>
-      {review.replyTo === undefined ? null : <ReplyTarget reply={review.replyTo} />}
+      <p>
+        {t(
+          reply === undefined ? "githubReview.consequenceReview" : "githubReview.consequenceReply",
+        )}
+      </p>
+      <p>
+        {t("githubReview.head")} <code>{review.head.slice(0, 7)}</code>
+      </p>
+      {reply === undefined ? null : <ReplyTarget reply={reply} />}
+      <HiddenCharacters count={exact.count} />
+      <SafeMarkdown source={body} />
+      <details>
+        <summary>{t("githubReview.exactText")}</summary>
+        <ApprovalText visible={exact} label={t("githubReview.text")} markHidden={false} />
+      </details>
+      <ReviewMetadata review={review} />
+      <InlineReviewComments comments={review.comments} />
+    </div>
+  );
+}
+
+function ReviewMetadata({ review }: { readonly review: Review }): ReactNode {
+  const t = useTranslate();
+  return (
+    <details>
+      <summary>{t("githubReview.details")}</summary>
       <dl className={styles.cmpReviewMetadata}>
         <dt>{t("githubReview.head")}</dt>
         <dd>
@@ -128,15 +162,21 @@ export function GitHubReviewConfirmation({ review }: { readonly review: Review }
           <code className={styles.cmpDiffRaw}>{review.digest}</code>
         </dd>
       </dl>
-      <ApprovalText visible={body} label={t("githubReview.text")} />
-      <details>
-        <summary>{t("githubReview.preview")}</summary>
-        <SafeMarkdown source={body.text} />
-      </details>
-      {review.comments.map((comment, index) => (
+    </details>
+  );
+}
+
+function InlineReviewComments({ comments }: { readonly comments: Review["comments"] }): ReactNode {
+  const t = useTranslate();
+  if (comments.length === 0) return null;
+  return (
+    <>
+      <p>{t("githubReview.fileComments", { count: String(comments.length) })}</p>
+      {comments.map((comment, index) => (
         <InlineReviewComment
           key={`${comment.path}:${comment.side}:${String(comment.line)}:${String(index)}`}
           comment={comment}
+          initiallyOpen={index < 3}
         />
       ))}
     </>

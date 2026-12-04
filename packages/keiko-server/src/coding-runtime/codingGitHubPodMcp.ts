@@ -24,6 +24,7 @@ import type { GitHubPodRuntime, ResolvedGitHubPod } from "../github/podRuntime.j
 import { recordGitHubRead } from "../github/readActivity.js";
 import { gitHubTemplateOptions, recordGitHubReviewFacts } from "../github/reviewActivity.js";
 import type { GitHubConnectionRuntime } from "../github/wiring.js";
+import { recordMcpRelay } from "../mcp/mcpCredentialRelay.js";
 import type { UiStore } from "../store/types.js";
 import type { CodingJiraConnections, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
 import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
@@ -334,7 +335,14 @@ class CodingGitHubPodService implements CodingGitHubPods {
     if (!beforeEffect()) throw denied();
     const entry = runEntry();
     await entry.host.admit(context.correlationId);
-    const nativeCall = await bindGitHubNativeCall(request);
+    const nativeCall = await bindGitHubNativeCall(request, () => {
+      recordMcpRelay(this.#log, context.correlationId, {
+        action: "request",
+        method: "POST",
+        outcome: "refused",
+        reason: "invalid-json",
+      });
+    });
     const invocation: CodingGitHubManagedContext = {
       ...context,
       ...(nativeCall.identity === undefined ? {} : { githubNativeCall: nativeCall.identity }),

@@ -2,6 +2,7 @@ import { compareGitHubText } from "./authoredText.js";
 import { Buffer, isUtf8 } from "node:buffer";
 import {
   GITHUB_REVIEW_TEMPLATE_DIRECTORY,
+  GITHUB_REVIEW_TEMPLATE_BYTES_MAX,
   normalizeGitHubReviewHeading,
   parseGitHubReviewTemplate,
   type GitHubReviewTemplate,
@@ -67,31 +68,15 @@ export interface GitHubTemplateObservation {
 interface TemplateOptions {
   readonly request: GitHubReviewTemplateRequest;
   readonly directory?: string;
-  readonly page?: number;
-  readonly snapshot?: GitHubReviewTemplateSnapshot;
   readonly organization?: GitHubRepository;
   readonly personal?: () => readonly GitHubPersonalTemplate[];
   readonly observe?: (observation: GitHubTemplateObservation) => void;
-}
-
-/** Host-owned state. A later page uses the resolved default-branch commit and exact file list. */
-export interface GitHubReviewTemplateSnapshot {
-  listing?: TemplateListing;
-}
-
-interface TemplateListing extends Omit<RemoteSource, "path"> {
-  readonly paths: readonly string[];
-  readonly firstPage: number;
-  nextPage: number;
-  matched: boolean;
 }
 
 export interface GitHubReviewTemplateSelection {
   readonly templates: readonly GitHubReviewTemplateCandidate[];
   readonly errors: readonly GitHubTemplateParseError[];
   readonly unavailable: readonly GitHubReadRefusal[];
-  /** Files remain in the pinned source listing. */
-  readonly truncated: boolean;
   readonly diagnosticsTruncated: boolean;
 }
 
@@ -99,16 +84,14 @@ interface SelectionWork {
   readonly templates: GitHubReviewTemplateCandidate[];
   readonly errors: GitHubTemplateParseError[];
   readonly unavailable: GitHubReadRefusal[];
-  truncated: boolean;
   diagnosticsTruncated: boolean;
 }
 
 const SHA = /^[a-f0-9]{40}$/iu;
 const FILE = /^[\p{L}\p{M}\p{N} _.-]{1,180}\.md$/iu;
 const NATIVE_DIRECTORY_LIMIT = 1000;
-const TEMPLATE_FILES_PER_PAGE = 20;
-export const MAX_GITHUB_TEMPLATE_PAGES =
-  2 * Math.ceil(NATIVE_DIRECTORY_LIMIT / TEMPLATE_FILES_PER_PAGE);
+export const GITHUB_REVIEW_TEMPLATE_FILES_MAX = 50;
+const MAX_ENCODING_BYTES = Math.ceil(GITHUB_REVIEW_TEMPLATE_BYTES_MAX / 3) * 4;
 const MAX_ERRORS = 20;
 
 function unavailable(work: SelectionWork, reason: GitHubReadRefusal): void {
@@ -160,7 +143,7 @@ async function templatePaths(
   directory: string,
   commit: string,
   work: SelectionWork,
-): Promise<readonly string[]> {
+): Promise<readonly string[] | "limit-exceeded"> {
   const operation = githubContentRequest(repository, directory, commit);
   if (operation === undefined) {
     unavailable(work, "invalid-arguments");
@@ -173,23 +156,30 @@ async function templatePaths(
     unavailable(work, result.reason);
     return [];
   }
-  if (!Array.isArray(result.body) || result.body.length >= NATIVE_DIRECTORY_LIMIT) {
+  if (!Array.isArray(result.body)) {
     unavailable(work, "github-response-unavailable");
     return [];
   }
-  return files(result.body, directory);
+  return result.body.length >= NATIVE_DIRECTORY_LIMIT
+    ? "limit-exceeded"
+    : files(result.body, directory);
 }
 
-function decodedBody(value: unknown, path: string): string | undefined {
+function decodedBody(
+  value: unknown,
+  path: string,
+): string | { readonly oversized: true } | undefined {
   const file = gitHubJsonObject(value);
-  if (
-    file?.type !== "file" ||
-    file.path !== path ||
-    file.encoding !== "base64" ||
-    typeof file.content !== "string"
-  )
-    return undefined;
-  const value64 = file.content.replaceAll(/\s/gu, "");
+  if (file?.type !== "file" || file.path !== path) return undefined;
+  if (typeof file.size === "number" && file.size > GITHUB_REVIEW_TEMPLATE_BYTES_MAX)
+    return { oversized: true };
+  if (file.encoding !== "base64" || typeof file.content !== "string") return undefined;
+  return decodeTemplateContent(file.content);
+}
+
+function decodeTemplateContent(content: string): ReturnType<typeof decodedBody> {
+  const value64 = content.replaceAll(/\s/gu, "");
+  if (value64.length > MAX_ENCODING_BYTES) return { oversized: true };
   const bytes = Buffer.from(value64, "base64");
   if (bytes.toString("base64") !== value64 || !isUtf8(bytes)) return undefined;
   return bytes.toString("utf8");
@@ -241,7 +231,27 @@ async function remoteTemplate(
   }
   const body = decodedBody(response.body, source.path);
   if (body === undefined) unavailable(work, "github-response-unavailable");
-  else parseTemplate(body, source, options, work, response.exposesCredential);
+  else if (typeof body === "string")
+    parseTemplate(body, source, options, work, response.exposesCredential);
+  else rejectTemplateLimit(options, work, source.kind, "template");
+}
+
+function rejectTemplateLimit(
+  options: TemplateOptions,
+  work: SelectionWork,
+  source: TemplateSource,
+  key: "directory" | "template",
+): void {
+  if (work.errors.length === MAX_ERRORS) work.diagnosticsTruncated = true;
+  else
+    work.errors.push({ code: "limit-exceeded", key, ...(key === "template" ? { line: 1 } : {}) });
+  recordTemplateObservation(options, {
+    phase: "parse",
+    source,
+    outcome: "refused",
+    count: 1,
+    reason: "limit-exceeded",
+  });
 }
 
 async function remoteTemplates(
@@ -253,71 +263,37 @@ async function remoteTemplates(
   const failures = work.unavailable.length;
   const commit = await defaultCommit(options.request, repository, work);
   const directory = options.directory ?? GITHUB_REVIEW_TEMPLATE_DIRECTORY;
-  if (commit === undefined) {
-    observeRemotePage(options, kind, work.unavailable.slice(failures), 0);
+  const paths =
+    commit === undefined
+      ? []
+      : await templatePaths(options.request, repository, directory, commit, work);
+  if (paths === "limit-exceeded" || paths.length > GITHUB_REVIEW_TEMPLATE_FILES_MAX) {
+    rejectTemplateLimit(options, work, kind, "directory");
     return;
   }
-  const paths = await templatePaths(options.request, repository, directory, commit, work);
-  if (work.unavailable.length !== failures) {
-    observeRemotePage(options, kind, work.unavailable.slice(failures), 0);
-    return;
-  }
-  const firstPage = options.page ?? 1;
-  const listing: TemplateListing = {
-    kind,
-    repository,
-    commit,
-    paths,
-    firstPage,
-    nextPage: firstPage,
-    matched: false,
-  };
-  if (options.snapshot !== undefined) options.snapshot.listing = listing;
-  await listedPage(options, work, listing);
-}
-
-async function listedPage(
-  options: TemplateOptions,
-  work: SelectionWork,
-  listing: TemplateListing,
-): Promise<void> {
-  const failures = work.unavailable.length;
-  const end = ((options.page ?? 1) - listing.firstPage + 1) * TEMPLATE_FILES_PER_PAGE;
-  const { paths, kind, repository, commit } = listing;
-  const page = paths.slice(end - TEMPLATE_FILES_PER_PAGE, end);
-  work.truncated ||= end < paths.length;
-  await remotePage({ kind, repository, commit }, page, options, work);
-  if (work.unavailable.length === failures) listing.nextPage += 1;
-  observeRemotePage(options, kind, work.unavailable.slice(failures), page.length);
-}
-
-async function remotePage(
-  source: Omit<RemoteSource, "path">,
-  paths: readonly string[],
-  options: TemplateOptions,
-  work: SelectionWork,
-): Promise<void> {
-  const failures = work.unavailable.length;
-  for (const path of paths) {
-    await remoteTemplate({ ...source, path }, options, work);
-    if (work.unavailable.length > failures) return;
-  }
-}
-
-function observeRemotePage(
-  options: TemplateOptions,
-  kind: RemoteSource["kind"],
-  failures: readonly GitHubReadRefusal[],
-  count: number,
-): void {
-  const reason = failures.at(-1);
+  if (commit !== undefined)
+    await readRemoteTemplates(options, { repository, kind, commit }, work, paths, failures);
+  const reason = work.unavailable.slice(failures).at(-1);
   recordTemplateObservation(options, {
     phase: "read",
     source: kind,
     outcome: reason === undefined ? "completed" : "unavailable",
-    count,
+    count: paths.length,
     ...(reason === undefined ? {} : { reason }),
   });
+}
+
+async function readRemoteTemplates(
+  options: TemplateOptions,
+  source: Omit<RemoteSource, "path">,
+  work: SelectionWork,
+  paths: readonly string[],
+  failures: number,
+): Promise<void> {
+  for (const path of paths) {
+    if (work.unavailable.length > failures) break;
+    await remoteTemplate({ ...source, path }, options, work);
+  }
 }
 
 function matches(
@@ -353,7 +329,6 @@ function selected(
     templates: work.unavailable.length === 0 && work.errors.length === 0 ? templates : [],
     errors: work.errors,
     unavailable: work.unavailable,
-    truncated: work.truncated,
     diagnosticsTruncated: work.diagnosticsTruncated,
   };
 }
@@ -379,13 +354,10 @@ export async function loadGitHubReviewTemplates(
     templates: [],
     errors: [],
     unavailable: [],
-    truncated: false,
     diagnosticsTruncated: false,
   };
-  await loadTemplatePage(options, subject, name, work);
+  if (await selectRemoteSources(options, subject, work, name)) personalTemplates(options, work);
   const choice = selected(work, subject, name);
-  const listing = options.snapshot?.listing;
-  if (listing !== undefined && choice.templates.length > 0) listing.matched = true;
   recordTemplateObservation(options, {
     phase: "select",
     source: choice.templates[0]?.source.kind ?? "none",
@@ -393,42 +365,6 @@ export async function loadGitHubReviewTemplates(
     count: choice.templates.length,
   });
   return choice;
-}
-
-async function loadTemplatePage(
-  options: TemplateOptions,
-  subject: GitHubTemplateSubject,
-  name: string | undefined,
-  work: SelectionWork,
-): Promise<void> {
-  if ((options.page ?? 1) > 1) {
-    const listing = options.snapshot?.listing;
-    if (listing === undefined || listing.nextPage !== options.page)
-      unavailable(work, "github-response-unavailable");
-    else await continueTemplateSource(options, subject, name, work, listing);
-  } else {
-    if (options.snapshot !== undefined) delete options.snapshot.listing;
-    const canTryPersonal = await selectRemoteSources(options, subject, work, name);
-    if (canTryPersonal) personalTemplates(options, work);
-  }
-}
-
-async function continueTemplateSource(
-  options: TemplateOptions,
-  subject: GitHubTemplateSubject,
-  name: string | undefined,
-  work: SelectionWork,
-  listing: TemplateListing,
-): Promise<void> {
-  await listedPage(options, work, listing);
-  if (listing.matched || !canFallBack(selected(work, subject, name))) return;
-  const organization =
-    listing.kind === "repository" ? usableOrganization(options, subject.repository) : undefined;
-  if (organization !== undefined) {
-    await remoteTemplates(options, organization, "organization-repository", work);
-    if (!canFallBack(selected(work, subject, name))) return;
-  }
-  personalTemplates(options, work);
 }
 
 async function selectRemoteSources(
@@ -447,10 +383,7 @@ async function selectRemoteSources(
 
 function canFallBack(choice: GitHubReviewTemplateSelection): boolean {
   return (
-    choice.templates.length === 0 &&
-    choice.errors.length === 0 &&
-    choice.unavailable.length === 0 &&
-    !choice.truncated
+    choice.templates.length === 0 && choice.errors.length === 0 && choice.unavailable.length === 0
   );
 }
 

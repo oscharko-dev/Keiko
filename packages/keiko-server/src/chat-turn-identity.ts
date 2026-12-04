@@ -4,6 +4,7 @@ import type {
   ConversationMemoryRequestWire,
   DiscussionMode,
 } from "@oscharko-dev/keiko-contracts";
+import type { GitHubReviewPublicationChoice } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import type { ConversationAttachment } from "./conversation-validation.js";
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
@@ -20,6 +21,8 @@ export interface CanonicalChatTurnMemorySemantics {
 }
 
 interface CanonicalChatTurnCommonSemantics {
+  readonly uiLanguage?: "de";
+  readonly githubReviewPublication?: GitHubReviewPublicationChoice;
   readonly expectedSkillSelectionRevision?: number | null | undefined;
   readonly content: string;
   readonly modelId: string;

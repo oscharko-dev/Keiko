@@ -3,6 +3,8 @@ import { foldToolOperationName } from "@oscharko-dev/keiko-contracts/runtime/gov
 import {
   GITHUB_REVIEW_INLINE_MAX,
   isGitHubPodId,
+  isGitHubReviewPublicationChoice,
+  type GitHubReviewPublicationChoice,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { WidgetMessageKey } from "@/lib/optional-widget-i18n";
 
@@ -53,7 +55,14 @@ const OPERATION_BY_ALIAS = new Map(
   [...OPERATIONS.keys()].map((operation) => [foldToolOperationName(operation), operation]),
 );
 
-export function isGitHubToolExchange(exchange: Pick<ChatToolExchange, "call">): boolean {
+type ToolSource = {
+  readonly call: Pick<ChatToolExchange["call"], "name">;
+  readonly result?: ChatToolExchange["result"];
+};
+
+export function isGitHubToolExchange(exchange: ToolSource): boolean {
+  const ref = exchange.result?.toolRef;
+  if (ref !== undefined && ref !== null) return ref.canonicalId.startsWith("keiko.github.");
   const name = foldToolOperationName(exchange.call.name);
   return (
     name === "github_read" ||
@@ -61,6 +70,16 @@ export function isGitHubToolExchange(exchange: Pick<ChatToolExchange, "call">): 
     name === "github_describe" ||
     OPERATION_BY_ALIAS.has(name)
   );
+}
+
+export function isGitHubCatalogLookup(exchange: ToolSource): boolean {
+  const ref = exchange.result?.toolRef;
+  if (ref !== undefined && ref !== null)
+    return (
+      ref.canonicalId === "keiko.github.discover" || ref.canonicalId === "keiko.github.describe"
+    );
+  const name = foldToolOperationName(exchange.call.name);
+  return name === "github_discover" || name === "github_describe";
 }
 
 function record(value: unknown): GitHubResultRecord | undefined {
@@ -121,6 +140,7 @@ export type GitHubReviewResult =
       readonly block: string;
       readonly url?: string;
       readonly missing: number;
+      readonly evidence: readonly GitHubReviewEvidenceView[];
     }
   | {
       readonly kind: "templates";
@@ -133,6 +153,7 @@ export type GitHubReviewResult =
   | {
       readonly kind: "draft";
       readonly body: string;
+      readonly binding?: Omit<GitHubReviewPublicationChoice, "event">;
       readonly findings: readonly string[];
       readonly omissions: readonly { label: WidgetMessageKey; count: number }[];
     }
@@ -148,7 +169,14 @@ export type GitHubReviewResult =
       readonly message: WidgetMessageKey;
       readonly maximum?: number;
       readonly matchingEffectObserved?: true;
+      readonly url?: string;
     };
+
+interface GitHubReviewEvidenceView {
+  readonly id: string;
+  readonly label: string;
+  readonly href: string;
+}
 
 interface GitHubReviewTemplateView {
   readonly name: string;
@@ -211,11 +239,35 @@ function reviewResult(
       kind: "summary",
       block: data.factBlock,
       missing: gitHubResultCount(data.factSourcesMissing) ?? 0,
+      evidence: summaryEvidence(data.evidence, url),
       ...(url === undefined ? {} : { url }),
     };
   }
   if (data.operation !== "github.review-templates") return undefined;
   return templateResult(data);
+}
+
+function evidenceTarget(id: string, pullUrl: string): string | undefined {
+  const file = /^file-([0-9a-f]{64})$/u.exec(id)?.[1];
+  if (file !== undefined) return `${pullUrl}/files#diff-${file}`;
+  const run = /^run-([1-9]\d{0,15})$/u.exec(id)?.[1];
+  if (run !== undefined) return `${pullUrl}/checks?check_run_id=${run}`;
+  return /^status-[1-9]\d{0,15}$/u.test(id) ? `${pullUrl}/checks` : undefined;
+}
+
+function summaryEvidence(
+  evidence: unknown,
+  pullUrl: string | undefined,
+): readonly GitHubReviewEvidenceView[] {
+  if (!Array.isArray(evidence) || pullUrl === undefined) return [];
+  return evidence.flatMap((entry: unknown) => {
+    const row = record(entry);
+    const id = gitHubResultText(row?.id);
+    const label = gitHubResultText(row?.label);
+    if (id === undefined || label === undefined) return [];
+    const href = evidenceTarget(id, pullUrl);
+    return href !== undefined && href === row?.href ? [{ id, label, href }] : [];
+  });
 }
 
 const REVIEW_WORKFLOW = new Set([
@@ -239,7 +291,7 @@ const REVIEW_REFUSAL_GROUPS = [
   ["githubReview.closedPull", ["closed-pull-request"]],
   ["githubReview.adjustInlineAnchor", ["inline-anchor-invalid"]],
   ["githubReview.movedHead", ["pull-request-changed"]],
-  ["githubReview.approvalOutcomeUnknown", ["outcome-unknown"]],
+  ["githubReview.publicationOutcomeUnknown", ["outcome-unknown"]],
   ["githubReview.alreadyPublished", ["review-already-published", "reply-already-published"]],
   ["githubReview.turnBlocked", ["reply-already-attempted", "turn-blocked"]],
   ["githubReview.turnCapacity", ["turn-capacity"]],
@@ -267,9 +319,11 @@ function workflowRefusal(data: GitHubResultRecord): GitHubReviewResult {
     };
   const message =
     REVIEW_REFUSALS.get(data.reason) ?? gitHubReadRefusalHint(gitHubResultText(data.reason));
+  const url = uncertainPullHref(data.url);
   return {
     kind: "refused",
     message: message ?? "githubReview.refusedNextStep",
+    ...(url === undefined ? {} : { url }),
     ...(data.reason === "outcome-unknown" && data.matchingEffectObserved === true
       ? { matchingEffectObserved: true as const }
       : {}),
@@ -297,9 +351,13 @@ function workflowResult(data: GitHubResultRecord): GitHubReviewResult | undefine
   if (data.outcome === "published" || data.outcome === "observed") return publishedReview(data);
   if (data.outcome !== "staged" || typeof data.body !== "string") return undefined;
   const findings = Array.isArray(data.findings) ? data.findings.flatMap(reviewFinding) : [];
+  const binding = { draftId: data.draftId, digest: data.digest, event: "COMMENT" };
   return {
     kind: "draft",
     body: data.body,
+    ...(isGitHubReviewPublicationChoice(binding)
+      ? { binding: { draftId: binding.draftId, digest: binding.digest } }
+      : {}),
     findings,
     omissions: draftOmissions(data.omitted),
   };
@@ -322,6 +380,25 @@ function reviewFinding(value: unknown): readonly string[] {
   return kind === undefined
     ? []
     : [[kind, gitHubResultText(finding?.heading)].filter(Boolean).join(" · ")];
+}
+
+function uncertainPullHref(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const url = safeGitHubUrl(value);
+  return url !== undefined && /\/(?:[A-Za-z0-9._-]+\/){2}pull\/[1-9]\d*$/u.test(url.pathname)
+    ? url.toString()
+    : undefined;
+}
+
+/** The fixed final provenance line remains available apart from the readable review. */
+export function splitGitHubReviewProvenance(text: string): {
+  readonly body: string;
+  readonly provenance?: string;
+} {
+  const end = text.lastIndexOf("\n\nReview provenance | ");
+  return end < 0 || text.indexOf("\n", end + 2) >= 0
+    ? { body: text }
+    : { body: text.slice(0, end), provenance: text.slice(end + 2) };
 }
 
 function publicationHref(value: unknown): string | undefined {

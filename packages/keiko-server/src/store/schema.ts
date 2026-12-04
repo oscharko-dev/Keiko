@@ -14,7 +14,7 @@ import {
   migrateWorkspaceRootObjectIdentities,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 89;
+export const SCHEMA_VERSION = 90;
 
 interface Migration {
   readonly version: number;
@@ -3698,6 +3698,20 @@ export const MIGRATIONS: readonly Migration[] = [
     sql: `ALTER TABLE chat_tool_mutations DROP COLUMN github_review_history_fingerprint;
       ALTER TABLE chat_tool_mutations ADD COLUMN github_native_effect_id INTEGER
         CHECK (github_native_effect_id IS NULL OR github_native_effect_id BETWEEN 1 AND 9007199254740991);`,
+  },
+  {
+    version: 90,
+    // Keep provider-specific receipt data with the owning invocation and preserve the shared
+    // journal shape. Retain acknowledgements already saved by V89 installations.
+    sql: `CREATE TABLE chat_tool_github_receipts (
+      invocation_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_tool_mutations(invocation_id) ON DELETE CASCADE,
+      native_effect_id INTEGER NOT NULL CHECK (native_effect_id BETWEEN 1 AND 9007199254740991)
+    ) STRICT;
+    INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id)
+      SELECT invocation_id, github_native_effect_id FROM chat_tool_mutations
+      WHERE github_native_effect_id IS NOT NULL AND source_kind = 'configured-mcp'
+        AND server_name = 'keiko-github' AND protocol_outcome = 'success';
+    ALTER TABLE chat_tool_mutations DROP COLUMN github_native_effect_id;`,
   },
 ];
 

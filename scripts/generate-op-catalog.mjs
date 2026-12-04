@@ -875,6 +875,12 @@ function typedRegistryProgram(repoRoot) {
         "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors": [
           "packages/keiko-contracts/src/atlassian-connectors.ts",
         ],
+        "@oscharko-dev/keiko-contracts/runtime/github-connectors": [
+          "packages/keiko-contracts/src/github-connectors.ts",
+        ],
+        "@oscharko-dev/keiko-connectors/github-provider": [
+          "packages/keiko-connectors/src/github-provider.ts",
+        ],
         "@oscharko-dev/keiko-contracts/runtime/activity-log-diagnostic-fields": [
           "packages/keiko-contracts/src/activity-log-diagnostic-fields.ts",
         ],

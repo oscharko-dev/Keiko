@@ -2,12 +2,8 @@ import { expect, it, vi, type Mock } from "vitest";
 import { GITHUB_REVIEW_INLINE_MAX } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { GitHubConnectionStorageError } from "../github-connection-custody.js";
 import { gitHubReviewContentDigest } from "./reviewBody.js";
-import {
-  publishGitHubReview,
-  validateGitHubReviewPublication,
-  type GitHubReviewDraft,
-  type GitHubReviewSubmitPorts,
-} from "./reviewSubmit.js";
+import { publishGitHubReview, validateGitHubReviewPublication } from "./reviewSubmit.js";
+import type { GitHubReviewDraft, GitHubReviewSubmitPorts } from "./reviewPublication.js";
 import type { GitHubHttpReadResult } from "./provider.js";
 import { gitHubReviewWorkflowMessage } from "./reviewTools.js";
 
@@ -158,6 +154,7 @@ it("reconciles the acknowledged review after the first native readback is lost",
   await expect(publishGitHubReview(current, draft, "APPROVE")).resolves.toEqual({
     outcome: "refused",
     reason: "outcome-unknown",
+    url: draft.pullUrl,
   });
   await expect(
     publishGitHubReview(current, { ...draft, id: "second-draft" }, "APPROVE"),
@@ -186,7 +183,7 @@ it("keeps an edited historical review out of immediate and later readback", asyn
     return ports.read(operation);
   };
   const current = { ...ports, read, write };
-  const uncertain = { outcome: "refused", reason: "outcome-unknown" };
+  const uncertain = { outcome: "refused", reason: "outcome-unknown", url: draft.pullUrl };
   await expect(publishGitHubReview(current, draft, "APPROVE")).resolves.toEqual(uncertain);
   await expect(publishGitHubReview(current, draft, "APPROVE")).resolves.toEqual({
     ...uncertain,
@@ -216,7 +213,7 @@ it("keeps a concurrent identical review unconfirmed without this attempt's nativ
     return ports.read(operation);
   };
   const current = { ...ports, read, write };
-  const uncertain = { outcome: "refused", reason: "outcome-unknown" };
+  const uncertain = { outcome: "refused", reason: "outcome-unknown", url: draft.pullUrl };
   await expect(publishGitHubReview(current, draft, "APPROVE")).resolves.toEqual(uncertain);
   await expect(publishGitHubReview(current, draft, "APPROVE")).resolves.toEqual({
     ...uncertain,
@@ -424,7 +421,7 @@ it.each([
 it("leaves an applied review unknown if the creation receipt was lost", async () => {
   const { ports, write, loseResponseWithStatus, nextTurn } = fixture();
   loseResponseWithStatus(503);
-  const unknown = { outcome: "refused", reason: "outcome-unknown" };
+  const unknown = { outcome: "refused", reason: "outcome-unknown", url: draft.pullUrl };
   await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual(unknown);
   nextTurn();
   await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
@@ -504,6 +501,7 @@ it("keeps a write read-only across turns when connection storage fails during re
   await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toEqual({
     outcome: "refused",
     reason: "outcome-unknown",
+    url: draft.pullUrl,
   });
   expect(ports.failureLog.record).toHaveBeenCalledWith(fault);
   blocked = false;
@@ -524,10 +522,12 @@ it.each([503, 408, 429])(
     await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
       outcome: "refused",
       reason: "outcome-unknown",
+      url: draft.pullUrl,
     });
     await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
       outcome: "refused",
       reason: "outcome-unknown",
+      url: draft.pullUrl,
     });
     expect(write).toHaveBeenCalledTimes(1);
     expect(consume).toHaveBeenCalledTimes(1);
@@ -893,6 +893,7 @@ it.each([{ nativeCount: 200 }, { repeatedId: true }])(
     await expect(publishGitHubReview(ports, anchored, "APPROVE")).resolves.toEqual({
       outcome: "refused",
       reason: "outcome-unknown",
+      url: draft.pullUrl,
     });
     expect(write).toHaveBeenCalledOnce();
   },
@@ -902,7 +903,7 @@ it("does not verify a comment when the native thread names the wrong side", asyn
   const { ports, write, read, anchored } = inlineReadback("RIGHT", "LEFT");
   await expect(
     publishGitHubReview({ ...ports, read, write }, anchored, "APPROVE"),
-  ).resolves.toEqual({ outcome: "refused", reason: "outcome-unknown" });
+  ).resolves.toEqual({ outcome: "refused", reason: "outcome-unknown", url: draft.pullUrl });
   expect(write).toHaveBeenCalledTimes(1);
 });
 

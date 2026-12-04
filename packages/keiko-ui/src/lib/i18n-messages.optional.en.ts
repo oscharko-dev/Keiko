@@ -2494,7 +2494,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.permissionToPublish":
     "This GitHub connection cannot write pull requests. Check the GitHub Pod's permissions and verify the connection.",
   "githubReview.providerRejected":
-    "GitHub rejected the publication. Check the pull request and your permissions before starting a new turn.",
+    "Check that the pull request is open and that your GitHub account can review it. Then open the draft again.",
   "githubReview.pendingReview":
     "You already have a pending review on GitHub. Finish or discard it there before retrying.",
   "githubReview.ownReview":
@@ -2503,17 +2503,17 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.adjustInlineAnchor":
     "An inline comment is outside the current diff. Update its file or line and stage the review again.",
   "githubReview.movedHead":
-    "The pull request changed. Read the new revision and stage a new review.",
+    "The pull request changed. Leave it as is, or read the new revision and prepare a fresh draft.",
   "githubReview.alreadyPublished":
     "This text is already on the pull request. Open GitHub to verify it.",
   "githubReview.turnBlocked":
-    "Check whether the earlier action reached GitHub before starting another write.",
-  "githubReview.turnCapacity":
-    "This turn has reached its write limit. Start a new turn for the review.",
+    "Check whether the previous action reached GitHub before asking Keiko to publish again.",
+  "githubReview.turnCapacity": "Start a new Chat message to prepare the next review.",
   "githubReview.storageUnavailable":
     "Keiko could not save the action safely. Check local storage before retrying.",
   "githubReview.needsSummary": "Add a short summary of the change before staging the review.",
-  "githubReview.lineBreaks": "Use actual line breaks in the review text.",
+  "githubReview.lineBreaks":
+    "Some line breaks could not be read. Ask Keiko to prepare the draft again.",
   "githubReview.shorterDraft": "Shorten the review text and stage it again.",
   "githubReview.adjustDraft":
     "Open the current draft and check the pull request and review details.",
@@ -2521,7 +2521,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.inlineLimit":
     "Keiko can verify and show up to {maximum} inline comments in one review. Split the draft into smaller reviews.",
   "githubReview.refusedNextStep":
-    "Keiko could not complete this action. Check the pull request in GitHub and try again.",
+    "Open the draft or pull request to check what changed before trying again.",
   "githubReview.draft": "Staged GitHub review",
   "githubReview.published": "GitHub review published",
   "githubReview.revisionChangedAfterApproval": "The pull request revision changed after approval.",
@@ -2533,33 +2533,65 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.verifiedPrevious": "Earlier GitHub review verified",
   "githubReview.verifiedPreviousReply": "Earlier GitHub reply verified",
   "githubReview.replyPublished": "GitHub reply published",
-  "githubReview.confirm": "Confirm GitHub review",
-  "githubReview.confirmReply": "Confirm GitHub reply",
+  "githubReview.confirm": "Publish this review?",
+  "githubReview.confirmReply": "Publish this reply?",
+  "githubReview.approvalExpiredState": "Confirmation expired.",
+  "githubReview.approvalRevokedState": "Confirmation withdrawn.",
   "githubReview.approvalExpired":
     "The approval expired before a decision. Keiko did not publish anything on GitHub.",
   "githubReview.approvalRevoked":
     "The approval was revoked before publication. Keiko did not publish anything on GitHub.",
+  "githubReview.publicationOutcomeUnknown":
+    "Keiko could not verify the outcome. This draft stays locked. Check the pull request on GitHub. If nothing arrived, you can prepare a new draft.",
   "githubReview.approvalOutcomeUnknown":
     "Keiko could not verify the outcome. Check the pull request on GitHub before trying again.",
-  "githubReview.comment": "Publish as a comment",
+  "githubReview.comment": "Comment only",
   "githubReview.approve": "Approve the pull request",
   "githubReview.requestChanges": "Request changes",
-  "githubReview.reply": "Reply to comment {id}",
-  "githubReview.head": "Commit",
+  "githubReview.reply": "Reply to a comment by {author}",
+  "githubReview.head": "Reviewed commit",
+  "githubReview.commentOnly": "Comment only (no approval)",
+  "githubReview.exactText": "Exact text",
+  "githubReview.details": "Details",
+  "githubReview.fileComments": "File comments: {count}",
+  "githubReview.consequenceReview":
+    "After you confirm, this review appears on GitHub under your account.",
+  "githubReview.consequenceReply":
+    "After you confirm, this reply appears on GitHub under your account.",
+  "githubReview.publishReview": "Publish review",
+  "githubReview.publishReply": "Publish reply",
+  "githubReview.declinePublication": "Do not publish",
+  "githubReview.approvalWaiting": "Waiting for your decision.",
+  "githubReview.approvalAccepted": "Decision received. Preparing to publish.",
+  "githubReview.approvalSending": "Decision received. Sending to GitHub.",
+  "githubReview.approvalNotPublished": "You chose to leave this unpublished.",
+  "githubReview.approvalUnavailable":
+    "Keiko could not open this confirmation. Open the draft again.",
+  "githubReview.approvalWorking": "Checking your decision…",
+  "githubReview.publishStartFailed":
+    "Keiko could not open the confirmation. Try again from this draft.",
+  "githubReview.publicationVerified": "Publication verified on GitHub.",
+  "githubReview.matchFoundUnconfirmed":
+    "The outcome is unclear. The same text is on GitHub. Open the pull request to check it.",
+  "githubReview.templateProblem":
+    "Keiko could not use this template. You can continue with a review without a template.",
   "githubReview.preview": "Rendered preview",
   "githubReview.text": "Review text",
   "githubReview.replyExcerpt": "Original comment excerpt",
   "githubReview.replyExcerptShortened": "The original comment is shortened here.",
-  "githubReview.hiddenCharacters": "Hidden characters shown by Unicode code: {count}",
+  "githubReview.hiddenCharacters":
+    "The text contains {count} hidden characters. They are marked below as ‹U+…›.",
   "githubReview.digest": "Content digest",
-  "githubReview.inline": "Inline comment on {path}, {side}, line {line}",
-  "githubReview.left": "original file",
-  "githubReview.right": "changed file",
+  "githubReview.inline": "Comment on line {line} in {path} ({side})",
+  "githubReview.left": "previous version",
+  "githubReview.right": "new version",
   "githubReview.findings": "Template checklist",
-  "githubReview.omittedUntemplatedSections": "Sections omitted from the freeform draft: {count}",
+  "githubReview.omittedUntemplatedSections":
+    "Sections left out because the draft has no matching template: {count}",
   "githubReview.omittedTemplatedDetails": "Freeform details omitted from the templated draft",
-  "githubReview.omittedUnknownSections": "Sections outside the template omitted: {count}",
-  "githubReview.omittedDuplicateSections": "Duplicate sections omitted: {count}",
+  "githubReview.omittedUnknownSections":
+    "Sections left out because they do not match the template: {count}",
+  "githubReview.omittedDuplicateSections": "Repeated sections left out: {count}",
   "githubReview.openPublished": "Open on GitHub",
   "githubPods.empty": "No GitHub Pods yet.",
   "githubPods.loadFailed": "GitHub Pods could not be loaded.",
@@ -2609,6 +2641,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Remove this GitHub Pod? Connected Chats are disconnected. The token is removed with it when no other Pod uses it.",
   "githubPods.removeUnusedConnection": "Remove unused connection",
   "githubPods.loading": "Loading…",
+  "githubResults.viewResult": "View GitHub result",
+  "githubResults.catalogChecking": "Checking available GitHub actions",
+  "githubResults.catalogChecked": "Keiko checked the available GitHub actions",
   "githubResults.read": "Read GitHub",
   "githubResults.pullRequest": "GitHub pull request",
   "githubResults.pullRequests": "GitHub pull requests",

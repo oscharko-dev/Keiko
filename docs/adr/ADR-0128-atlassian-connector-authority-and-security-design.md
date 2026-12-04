@@ -1273,9 +1273,14 @@ The exact submission confirmation binds the operation, repository identity, pull
 kind, head commit, base branch and commit, and digest of the normalized body and inline comments. Chat and Workbench use
 their existing approval channels. A draft can be composed and checked without publishing it.
 Template guidance is advisory and comes from a selected default-branch revision, a scoped
-organization template repository, or the user's Markdown skills. The published review carries
-the visible Keiko disclosure. At dispatch, the journal stores the exact effect identity. Keiko
-records the native ID from GitHub's creation acknowledgement before it reads back the effect. It
+organization template repository, or the user's Markdown skills. Each committed source accepts up
+to 50 eligible Markdown files in its configured folder and up to 24,000 bytes per template.
+A malformed higher-priority source yields a closed template refusal and untemplated provenance.
+The Chat host sets the fact block language from the selected UI locale and presents the verified
+file and check links with the block. The published review carries the visible Keiko disclosure. At dispatch, the journal stores the exact effect identity. Keiko
+records the native ID from GitHub's creation acknowledgement through the built-in managed
+protocol identity before reading back the effect. A dependent local table preserves receipts by
+invocation without changing the existing Jira journal records. It
 verifies that review by account, head, event, normalized body and inline anchors. Without the
 acknowledged ID, a matching review can belong to another client. The outcome stays uncertain and
 the original write stays read-only. Replies apply the same receipt rule and verify the parent,

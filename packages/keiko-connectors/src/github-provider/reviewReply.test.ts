@@ -5,8 +5,8 @@ import {
   publishGitHubReviewReply,
   validateGitHubReviewReplyPublication,
   type GitHubReviewReply,
-  type GitHubReviewSubmitPorts,
-} from "./reviewSubmit.js";
+} from "./reviewReply.js";
+import type { GitHubReviewSubmitPorts } from "./reviewPublication.js";
 
 const REPOSITORY = { id: 8, owner: "team", name: "product" };
 const HEAD = "a".repeat(40);

@@ -7,6 +7,7 @@ import {
   useConnectorWindows,
   useWorkspaceConnectorWindows,
 } from "./connector-windows-context";
+import { isGitHubToolExchange } from "./github-result-view";
 import { JiraChatTools } from "./JiraChatTools";
 import {
   ClaimNoticeLine,
@@ -1233,11 +1234,25 @@ function ChatBubbleImpl({
   if (isRunSummary) {
     return <RunSummaryCard message={message} onOpenResult={onOpenRunResult} />;
   }
+  const separateGitHubTools =
+    isUser && message.toolTranscript?.exchanges.some(isGitHubToolExchange) === true;
+  const tools = (
+    <JiraChatTools
+      transcript={message.toolTranscript}
+      messageId={message.id}
+      turnState={message.turnState}
+      chatId={message.chatId}
+      currentGitHubPodId={currentGitHubPodId(activeChat, message.chatId)}
+      showPending={isUser && message.turnState === "pending"}
+      waitingForDecision={waitingForDecision}
+    />
+  );
   return (
     <article
       ref={bubbleRef}
       className={isUser ? `chat-msg ${styles.cmpUserMessage}` : "chat-msg"}
       data-role={message.role}
+      data-github-tools={separateGitHubTools ? "true" : undefined}
       data-layout={layout}
       tabIndex={isUser ? undefined : -1}
     >
@@ -1264,15 +1279,7 @@ function ChatBubbleImpl({
         />
         <ClaimNoticeLine text={claimNoticeText} />
         <ContextElisionLine text={contextElisionText} />
-        <JiraChatTools
-          transcript={message.toolTranscript}
-          messageId={message.id}
-          turnState={message.turnState}
-          chatId={message.chatId}
-          currentGitHubPodId={currentGitHubPodId(activeChat, message.chatId)}
-          showPending={isUser && message.turnState === "pending"}
-          waitingForDecision={waitingForDecision}
-        />
+        {separateGitHubTools ? null : tools}
         <ResponseVersionSelector
           message={message}
           selectedVersion={selectedResponseVersion}
@@ -1321,6 +1328,7 @@ function ChatBubbleImpl({
           citationPreview={citationPreview}
         />
       </div>
+      {separateGitHubTools ? <div className={styles.cmpGitHubTools}>{tools}</div> : null}
     </article>
   );
 }

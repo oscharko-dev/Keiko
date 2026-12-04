@@ -1,5 +1,26 @@
 import type { ChatToolAuthorityEnvelope } from "@oscharko-dev/keiko-contracts";
-import type { GitHubReviewEvent } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  isGitHubReviewPublicationChoice,
+  type GitHubReviewEvent,
+  type GitHubReviewLanguage,
+  type GitHubReviewPublicationChoice,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+
+export interface GitHubChatReviewRequest {
+  readonly uiLanguage?: GitHubReviewLanguage | undefined;
+  readonly githubReviewPublication?: GitHubReviewPublicationChoice | undefined;
+}
+
+export function githubChatReviewRequest(
+  body: Record<string, unknown>,
+): GitHubChatReviewRequest | undefined {
+  const choice = body.githubReviewPublication;
+  if (choice !== undefined && !isGitHubReviewPublicationChoice(choice)) return undefined;
+  return {
+    ...(body.uiLanguage === "de" ? { uiLanguage: "de" } : {}),
+    ...(choice === undefined ? {} : { githubReviewPublication: choice }),
+  };
+}
 
 type ReviewMode = ChatToolAuthorityEnvelope["effectiveMode"];
 
@@ -27,7 +48,7 @@ export function requestedReviewEvent(text: string): GitHubReviewEvent | undefine
   )
     return "COMMENT";
   if (
-    /^(?:approve(?: it| the (?:pr|pull request))?|genehmige(?: den pull request)?)\.?$/u.test(
+    /^(?:approve(?: it| the (?:pr|pull request))?|genehmige(?: den pull request)?|gib (?:den pull request )?frei|pull request freigeben)\.?$/u.test(
       command,
     )
   )

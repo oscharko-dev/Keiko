@@ -1,5 +1,7 @@
 "use client";
 
+import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { isCodingWorkbenchBuiltInAgent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { isCodingWorkbenchDraftWindowId } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { anyToolStarted } from "./codingWorkbenchRecovery";
@@ -3073,6 +3075,7 @@ function PermissionPrompt({
         <ResearchDestination state={research} t={t} />
       ) : null}
       <ApprovalDecisionControls
+        github={approvalReview.review?.nativeAction?.githubReview}
         busy={state.mutation.status === "pending"}
         evidenceBound={evidenceBound}
         unboundNoteKey={unboundNoteKey(native, approvalReview)}
@@ -3221,20 +3224,41 @@ function ApprovalReviewContent({
 /** Ties the disabled Approve button to the note that says why, for a screen reader. */
 const APPROVAL_EVIDENCE_NOTE_ID = "coding-workbench-approval-evidence-note";
 
+function usePermissionButtonLabels(
+  github: GitHubReviewConfirmation | undefined,
+  t: CodingWorkbenchTranslate,
+): { readonly approve: string; readonly deny: string } {
+  const reviewT = useOptionalWidgetTranslate();
+  const approve =
+    github === undefined
+      ? t("codingWorkbench.approval.approve")
+      : reviewT(
+          github.replyTo === undefined ? "githubReview.publishReview" : "githubReview.publishReply",
+        );
+  const deny =
+    github === undefined
+      ? t("codingWorkbench.approval.deny")
+      : reviewT("githubReview.declinePublication");
+  return { approve, deny };
+}
+
 function ApprovalDecisionControls({
   busy,
+  github,
   evidenceBound,
   unboundNoteKey,
   onDecision,
   t,
 }: {
   readonly busy: boolean;
+  readonly github: GitHubReviewConfirmation | undefined;
   readonly evidenceBound: boolean;
   /** Why Approve is unavailable: the evidence has not loaded, or it names nothing to approve. */
   readonly unboundNoteKey: CodingWorkbenchMessageKey;
   readonly onDecision: (decision: CodingWorkbenchRuntimeApprovalDecision) => void;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  const { approve, deny } = usePermissionButtonLabels(github, t);
   return (
     <>
       {evidenceBound ? null : (
@@ -3251,7 +3275,7 @@ function ApprovalDecisionControls({
           {...(evidenceBound ? {} : { "aria-describedby": APPROVAL_EVIDENCE_NOTE_ID })}
           onClick={() => onDecision("approved")}
         >
-          {t("codingWorkbench.approval.approve")}
+          {approve}
         </button>
         <button
           className={styles.button}
@@ -3260,7 +3284,7 @@ function ApprovalDecisionControls({
           aria-busy={busy}
           onClick={() => onDecision("denied")}
         >
-          {t("codingWorkbench.approval.deny")}
+          {deny}
         </button>
       </div>
     </>

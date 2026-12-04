@@ -1,3 +1,4 @@
+import type { GitHubReviewPublicationChoice } from "./github-connectors.js";
 import type { JiraHumanInputView } from "./jira-human-input.js";
 import type { ModelCapability, NormalizedToolCall } from "./gateway.js";
 import type { ToolResultEnvelope } from "./governed-tool-catalog.js";
@@ -1725,6 +1726,8 @@ export function isGroundingScopeIdentity(value: unknown): value is string {
 }
 
 export interface DesktopChatSendRequestWire {
+  readonly uiLanguage?: "en" | "de" | undefined;
+  readonly githubReviewPublication?: GitHubReviewPublicationChoice | undefined;
   readonly chatId: string;
   readonly projectPath: string;
   readonly content: string;
@@ -1878,6 +1881,8 @@ export interface AgentBugInvestigationInput {
 // underlying ConnectedContextPack — never the raw excerpts.
 
 export interface GroundedAskRequest {
+  readonly uiLanguage?: "en" | "de" | undefined;
+  readonly githubReviewPublication?: GitHubReviewPublicationChoice | undefined;
   readonly chatId: string;
   readonly content: string;
   // Same semantic-turn idempotency contract as DesktopChatSendRequestWire. Reusing an id with a

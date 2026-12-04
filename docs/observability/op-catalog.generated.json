@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "75a8d0b2604a0213dc8ae3e51516d013e2c905d1843430a3b0ca149a5fefd5ad",
+    "catalogDigest": "029eb48f773378e916d72647e9c44a8792895d7c997abdb79a101a6924bddf91",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -13541,6 +13541,7 @@
               "origin-not-allowed",
               "capability-invalid",
               "body-too-large",
+              "invalid-json",
               "redirect-refused",
               "response-too-large",
               "upstream-failed",
@@ -13635,8 +13636,8 @@
         "failureClasses": ["coding-runtime-mcp-relay"],
         "proofIds": ["coding-runtime.mcp-relay.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/mcp/mcpCredentialRelay.ts:185",
-        "emitterSites": ["packages/keiko-server/src/mcp/mcpCredentialRelay.ts:275"]
+        "registrationSite": "packages/keiko-server/src/mcp/mcpCredentialRelay.ts:186",
+        "emitterSites": ["packages/keiko-server/src/mcp/mcpCredentialRelay.ts:276"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36404,6 +36405,12 @@
             "required": false,
             "values": ["files", "runs", "statuses", "reviews", "threads"]
           },
+          "language": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["en", "de"]
+          },
           "reason": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -36418,24 +36425,24 @@
               "github-response-unavailable",
               "invalid-arguments",
               "invalid-or-expired-token",
-              "internal",
               "missing-permission",
               "not-github-api",
-              "page-limit",
-              "page-out-of-range",
-              "review-page-expired",
-              "primary-rate-limit",
               "pull-request-changed",
+              "primary-rate-limit",
               "redirect-refused",
               "repository-outside-scope",
               "repository-unavailable",
+              "review-page-expired",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
               "tls-untrusted",
               "unknown-operation",
               "unreachable",
-              "unsupported-enterprise-server"
+              "unsupported-enterprise-server",
+              "internal",
+              "page-limit",
+              "page-out-of-range"
             ]
           }
         },
@@ -36451,10 +36458,10 @@
         "failureClasses": ["github-operation-read"],
         "proofIds": ["github.review.facts.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:96",
+        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:69",
         "emitterSites": [
-          "packages/keiko-server/src/github/reviewActivity.ts:376",
-          "packages/keiko-server/src/github/reviewActivity.ts:392"
+          "packages/keiko-server/src/github/reviewActivity.ts:327",
+          "packages/keiko-server/src/github/reviewActivity.ts:349"
         ]
       },
       {
@@ -36514,8 +36521,8 @@
               "invalid-or-expired-token",
               "missing-permission",
               "not-github-api",
-              "primary-rate-limit",
               "pull-request-changed",
+              "primary-rate-limit",
               "redirect-refused",
               "repository-outside-scope",
               "repository-unavailable",
@@ -36524,9 +36531,9 @@
               "sso-authorization-required",
               "target-refused",
               "tls-untrusted",
+              "unknown-operation",
               "unreachable",
               "unsupported-enterprise-server",
-              "unknown-operation",
               "not-a-template",
               "front-matter-unterminated",
               "malformed-line",
@@ -36553,8 +36560,8 @@
         "failureClasses": ["github-review-template"],
         "proofIds": ["github.review.template.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:17",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:412"]
+        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:22",
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:369"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36668,8 +36675,8 @@
         "failureClasses": ["github-review-workflow"],
         "proofIds": ["github.review.workflow.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:165",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:267"]
+        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:116",
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:218"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -109637,6 +109644,12 @@
                   "required": false
                 },
                 {
+                  "name": "language",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -129736,14 +129749,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2077",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2111",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-tool-turn.ts:484",
+      "site": "packages/keiko-server/src/chat-tool-turn.ts:486",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -129985,14 +129998,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:339",
+      "site": "packages/keiko-server/src/grounded-qa.ts:340",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:3509",
+      "site": "packages/keiko-server/src/grounded-qa.ts:3523",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -130516,7 +130529,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2478",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2512",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -130614,7 +130627,7 @@
     {
       "op": "chat.memory.auto-maintenance",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1476",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1510",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -130711,7 +130724,7 @@
     {
       "op": "chat.tool-turn.state-unreadable",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-tool-runtime.ts:164",
+      "site": "packages/keiko-server/src/chat-tool-runtime.ts:181",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131458,7 +131471,7 @@
     {
       "op": "coding-runtime.mcp-relay",
       "category": "security",
-      "site": "packages/keiko-server/src/mcp/mcpCredentialRelay.ts:188",
+      "site": "packages/keiko-server/src/mcp/mcpCredentialRelay.ts:189",
       "package": "keiko-server"
     },
     {
@@ -133621,19 +133634,19 @@
     {
       "op": "github.review.facts",
       "category": "gateway",
-      "site": "packages/keiko-server/src/github/reviewActivity.ts:99",
+      "site": "packages/keiko-server/src/github/reviewActivity.ts:72",
       "package": "keiko-server"
     },
     {
       "op": "github.review.template",
       "category": "gateway",
-      "site": "packages/keiko-server/src/github/reviewActivity.ts:20",
+      "site": "packages/keiko-server/src/github/reviewActivity.ts:25",
       "package": "keiko-server"
     },
     {
       "op": "github.review.workflow",
       "category": "gateway",
-      "site": "packages/keiko-server/src/github/reviewActivity.ts:168",
+      "site": "packages/keiko-server/src/github/reviewActivity.ts:119",
       "package": "keiko-server"
     },
     {
@@ -133646,7 +133659,7 @@
     {
       "op": "grounded.memory",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:3942",
+      "site": "packages/keiko-server/src/grounded-qa.ts:3960",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

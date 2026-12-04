@@ -1,36 +1,35 @@
 import { randomUUID } from "node:crypto";
 import { compareGitHubText } from "./authoredText.js";
-import { normalizeGitHubReviewHeading } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  normalizeGitHubReviewHeading,
+  type GitHubTemplateParseError,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { GitHubReviewFacts } from "./reviewFacts.js";
 import type { GitHubReviewAccess } from "./reviewPull.js";
-import type {
-  GitHubReviewTemplateCandidate,
-  GitHubReviewTemplateSnapshot,
-} from "./reviewTemplates.js";
+import type { GitHubReviewTemplateCandidate } from "./reviewTemplates.js";
+import type { GitHubReadRefusal } from "./refusals.js";
 
 const MAX_TARGETS = 8;
-const MAX_LISTINGS = 8;
 const MAX_OFFERED_TEMPLATES = 80;
 // Result cards can outlive their model turn. Keep a bounded, read-only continuation window.
 const MAX_CONTINUATIONS = 24;
 
-interface GitHubReviewTargetState {
+export type GitHubTemplateNotice = GitHubTemplateParseError["code"] | GitHubReadRefusal;
+
+export interface GitHubReviewTargetState {
   facts?: GitHubReviewFacts;
-  readonly listing: (
-    page: number,
-    name: string | undefined,
-  ) => GitHubReviewTemplateSnapshot | undefined;
-  readonly rememberOffers: (templates: readonly GitHubReviewTemplateCandidate[]) => void;
+  templateNotice?: GitHubTemplateNotice | null;
+  readonly rememberOffers: (
+    templates: readonly GitHubReviewTemplateCandidate[],
+    notice: GitHubTemplateNotice | null,
+  ) => void;
   readonly offered: (name: string) => GitHubReviewTemplateCandidate | undefined;
 }
 
-type ReviewPage =
-  | { readonly page: number; readonly kind: "summary"; readonly facts: GitHubReviewFacts }
-  | {
-      readonly page: number;
-      readonly kind: "templates";
-      readonly snapshot: GitHubReviewTemplateSnapshot;
-    };
+interface ReviewPage {
+  readonly page: number;
+  readonly facts: GitHubReviewFacts;
+}
 
 export interface GitHubReviewTurnState {
   readonly target: (
@@ -61,13 +60,11 @@ function rememberRecent<Key, Value>(
 }
 
 function targetState(): GitHubReviewTargetState {
-  const listings = new Map<string | undefined, GitHubReviewTemplateSnapshot>();
   const offered = new Map<string, GitHubReviewTemplateCandidate>();
-  return {
-    listing(page, name): GitHubReviewTemplateSnapshot | undefined {
-      return page > 1 ? listings.get(name) : rememberRecent(listings, name, {}, MAX_LISTINGS);
-    },
-    rememberOffers(templates): void {
+  const state: GitHubReviewTargetState = {
+    rememberOffers(templates, notice): void {
+      state.templateNotice = notice;
+      if (notice !== null) offered.clear();
       for (const candidate of templates) {
         const key = normalizeGitHubReviewHeading(candidate.template.name);
         rememberRecent(offered, key, candidate, MAX_OFFERED_TEMPLATES);
@@ -75,6 +72,7 @@ function targetState(): GitHubReviewTargetState {
     },
     offered: (name) => offered.get(normalizeGitHubReviewHeading(name)),
   };
+  return state;
 }
 
 function targetKey({ binding, pull }: GitHubReviewAccess): string {
@@ -105,25 +103,14 @@ export function createGitHubReviewTurnState(): GitHubReviewTurnState {
     },
     savePage(access, page): string {
       const token = randomUUID();
-      rememberRecent(
-        pages,
-        token,
-        { target: targetKey(access), page: copyPage(page) },
-        MAX_CONTINUATIONS,
-      );
+      rememberRecent(pages, token, { target: targetKey(access), page }, MAX_CONTINUATIONS);
       return token;
     },
     openPage(access, token, page): ReviewPage | undefined {
       const stored = pages.get(token);
       return stored?.page.page === page && stored.target === targetKey(access)
-        ? copyPage(stored.page)
+        ? stored.page
         : undefined;
     },
   };
-}
-
-function copyPage(page: ReviewPage): ReviewPage {
-  if (page.kind === "summary") return page;
-  const listing = page.snapshot.listing;
-  return listing === undefined ? page : { ...page, snapshot: { listing: { ...listing } } };
 }

@@ -1,4 +1,5 @@
 import type { EditorAgentGovernedAuthorityReference } from "@oscharko-dev/keiko-contracts";
+import type { GitHubReviewLanguage } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { parseGitHubPullLink } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ChatMessage } from "../store/index.js";
@@ -25,6 +26,8 @@ import {
 import type { ResolvedGitHubPod } from "./podRuntime.js";
 import { createGitHubChatReviews } from "./chatReviews.js";
 import type { GitHubWaitForConsent } from "./reviewApproval.js";
+
+import type { GitHubChatReviewRequest } from "./reviewIntent.js";
 
 type GitHubTurnDeps = Pick<
   UiHandlerDeps,
@@ -544,6 +547,7 @@ export async function prepareGitHubChatSource(
   message: ChatMessage,
   signal: AbortSignal,
   correlationId: string | undefined,
+  reviewRequest?: GitHubChatReviewRequest,
 ): Promise<GitHubChatSource | undefined> {
   if (deps.githubChatCatalog === undefined || !chatModelSupportsTools(deps, modelId))
     return undefined;
@@ -559,6 +563,8 @@ export async function prepareGitHubChatSource(
     const retained = chatRetainsGitHubObservations(deps.store, message);
     const targets = {
       message,
+      reviewLanguage: reviewRequest?.uiLanguage ?? "en",
+      publicationChoice: reviewRequest?.githubReviewPublication,
       explicit: reference,
       continuation: continuationOf(deps, message),
       retainsObservations: retained,
@@ -604,6 +610,8 @@ function preparedAuthority(
 
 /** What one turn's message and the chat's history establish before the model is asked. */
 interface TurnFacts extends Pick<GitHubChatSource, "retainsObservations"> {
+  readonly reviewLanguage: GitHubReviewLanguage;
+  readonly publicationChoice: GitHubChatReviewRequest["githubReviewPublication"];
   readonly message: ChatMessage;
   readonly explicit: GitHubCatalogContext["explicitPull"];
   readonly continuation: GitHubCatalogContext["continuation"];
@@ -624,6 +632,7 @@ function reviewContext(
   return {
     ...base,
     maxTextBytes,
+    reviewLanguage: targets.reviewLanguage,
     observeRead,
     personalReviewTemplates: deps.store.markdownSkills.githubReviewTemplates,
     explicitPull: targets.explicit,
@@ -639,6 +648,8 @@ function reviewContext(
       correlationId,
       current,
       consent,
+      reviewLanguage: targets.reviewLanguage,
+      publicationChoice: targets.publicationChoice,
     }),
   };
 }
@@ -726,6 +737,7 @@ export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
       budget: authority.envelope.budget,
       guidance: [GITHUB_CHAT_GUIDANCE, context.reviews?.guidance()].filter(Boolean).join(" "),
       setGitHubReviewConsent: github.setReviewConsent,
+      githubPublication: () => context.reviews?.publication?.(),
       bind: (current, budgetPort, invocationRegistry) =>
         bindChatToolCatalog<GitHubCatalogConsumer>({
           deps,

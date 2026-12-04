@@ -134,6 +134,7 @@ export const GITHUB_REVIEW_SUMMARY_DECLARATION = {
 export interface GitHubReviewFactsObservation {
   readonly outcome: "completed" | "incomplete" | "refused";
   readonly unavailable: number;
+  readonly language?: GitHubReviewLanguage;
   readonly pagination?: SummaryPagination;
   readonly gaps?: GitHubReviewFactGaps;
   readonly reason?: GitHubReadRefusal | "page-out-of-range" | "internal";
@@ -222,10 +223,10 @@ function summaryData(
   facts: GitHubReviewFacts,
   args: CatalogJsonObject,
   repository: string,
+  language: GitHubReviewLanguage,
 ):
   | { readonly data: CatalogJsonObject; readonly pagination: SummaryPagination }
   | { readonly reason: "github-response-unavailable" | "page-out-of-range" } {
-  const language = args.language === "de" ? "de" : "en";
   const requested = requestedPage(args.page);
   const evidenceCount = facts.evidence.length;
   const summary: SummaryPaging = {
@@ -271,13 +272,32 @@ async function pinnedFacts(
   const { args, binding, pull, read } = access;
   if (token !== undefined) {
     const restored = turn.openPage(access, token, requestedPage(args.page));
-    return restored?.kind === "summary" ? restored.facts : { reason: "review-page-expired" };
+    return restored?.facts ?? { reason: "review-page-expired" };
   }
   if (requestedPage(args.page) > 1 && state !== undefined)
     return state.facts ?? { reason: "github-response-unavailable" };
   const facts = await readGitHubReviewFacts(read, binding, pull);
   if (state !== undefined && !("reason" in facts)) state.facts = facts;
   return facts;
+}
+
+export function effectiveReviewLanguage<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  context: Context,
+  language: CatalogJsonValue | undefined,
+): GitHubReviewLanguage {
+  return options.reviewLanguage?.(context) ?? (language === "de" ? "de" : "en");
+}
+
+function refusedPage(
+  reason: "github-response-unavailable" | "page-out-of-range",
+): ManagedMcpToolResult {
+  return reason === "github-response-unavailable"
+    ? githubReadRefusal(reason)
+    : {
+        isError: true,
+        data: { outcome: "refused", ...GITHUB_REVIEW_PAGE_REFUSAL, truncated: false },
+      };
 }
 
 async function execute<Context extends ManagedMcpInvocationContext>(
@@ -297,24 +317,20 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   const facts = await pinnedFacts(access, state, turn, options.reviewPageReference?.(context));
   if ("reason" in facts) return githubReadRefusal(facts.reason);
   const { owner, name } = access.pull.repository;
-  const result = summaryData(facts, access.args, `${owner}/${name}`);
-  if ("reason" in result) {
-    if (result.reason === "github-response-unavailable") return githubReadRefusal(result.reason);
-    return {
-      isError: true,
-      data: { outcome: "refused", ...GITHUB_REVIEW_PAGE_REFUSAL, truncated: false },
-    };
-  }
+  const language = effectiveReviewLanguage(options, context, access.args.language);
+  const result = summaryData(facts, access.args, `${owner}/${name}`, language);
+  if ("reason" in result) return refusedPage(result.reason);
   const unavailable = sourceGaps(facts);
   options.recordReviewFacts?.(context.correlationId, {
     outcome: unavailable === 0 ? "completed" : "incomplete",
     unavailable,
+    language,
     gaps: facts.gaps,
     pagination: result.pagination,
   });
   const page = result.data.nextPage;
   if (typeof page !== "number") return { data: result.data };
-  const pageReference = turn.savePage(access, { kind: "summary", page, facts });
+  const pageReference = turn.savePage(access, { page, facts });
   return { data: { ...result.data, pageReference } };
 }
 

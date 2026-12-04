@@ -348,6 +348,21 @@ function nextDelimiter(
   return { position: positions[nextCursor] ?? -1, cursor: nextCursor };
 }
 
+function linkCodeSpans(text: string): readonly SafeMarkdownNode[] | undefined {
+  const spans = indexCodeSpanEnds(text);
+  if (spans.size === 0) return undefined;
+  const nodes: SafeMarkdownNode[] = [];
+  let start = 0;
+  let pos = 0;
+  while (pos < text.length) {
+    const end = tryInlineCode(nodes, text, pos, start, spans);
+    if (end !== -1) start = end;
+    pos = end === -1 ? pos + 1 : end;
+  }
+  flushText(nodes, text, start, text.length);
+  return nodes;
+}
+
 /** Try to parse [text](href) link starting at pos. Returns new pos or -1. */
 function tryLink(
   nodes: SafeMarkdownNode[],
@@ -369,7 +384,13 @@ function tryLink(
   const href = raw.slice(bracketClose + 2, parenClose);
   flushText(nodes, raw, textStart, pos);
   if (isSafeHref(href) && !containsDangerousHtml(linkText) && !containsDangerousHtml(href)) {
-    nodes.push({ kind: "link", text: linkText, href });
+    const children = linkCodeSpans(linkText);
+    nodes.push({
+      kind: "link",
+      text: linkText,
+      href,
+      ...(children === undefined ? {} : { children }),
+    });
   } else {
     nodes.push({ kind: "text", text: `[${linkText}](${href})` });
   }

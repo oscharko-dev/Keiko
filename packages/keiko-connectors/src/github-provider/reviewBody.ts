@@ -15,6 +15,7 @@ import { renderGitHubReviewFacts, type GitHubReviewFacts } from "./reviewFacts.j
 import { gitHubReviewProse } from "./reviewProse.js";
 import { compareGitHubText } from "./authoredText.js";
 import type { GitHubReviewTemplateCandidate } from "./reviewTemplates.js";
+import type { GitHubTemplateNotice } from "./reviewTurnState.js";
 
 interface GitHubReviewRisk {
   readonly text: string;
@@ -52,6 +53,7 @@ interface BodyOptions {
   readonly facts: GitHubReviewFacts;
   readonly input: GitHubReviewContent;
   readonly template?: GitHubReviewTemplateCandidate;
+  readonly templateNotice?: GitHubTemplateNotice;
 }
 
 interface BodyRefusal {
@@ -194,6 +196,15 @@ function reviewDocument(
   };
 }
 
+function templateRefusalNotice(
+  options: BodyOptions,
+  language: GitHubReviewLanguage,
+): string | undefined {
+  if (options.template !== undefined || options.templateNotice === undefined) return undefined;
+  const label = language === "de" ? "Keine Vorlage angewendet" : "No template applied";
+  return `${label}: ${options.templateNotice}`;
+}
+
 export function reviewDraftBody(options: BodyOptions): GitHubReviewDraftBody | BodyRefusal {
   const input = options.input;
   if (input.comments.length > GITHUB_REVIEW_INLINE_MAX) return { reason: "keiko-limit" };
@@ -209,7 +220,10 @@ export function reviewDraftBody(options: BodyOptions): GitHubReviewDraftBody | B
   const document = reviewDocument(options, summaryBlock);
   if ("reason" in document) return document;
   const provenance = provenanceLine(options, document.findings.length);
-  const body = normalizeGitHubReviewText(`${document.markdown}\n\n${provenance}`);
+  const notice = templateRefusalNotice(options, language);
+  const body = normalizeGitHubReviewText(
+    [document.markdown, notice, provenance].filter(Boolean).join("\n\n"),
+  );
   const comments = input.comments.map((comment) => ({
     ...comment,
     body: gitHubReviewProse(comment.body),

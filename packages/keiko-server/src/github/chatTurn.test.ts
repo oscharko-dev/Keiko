@@ -446,6 +446,7 @@ function send(
   f: Fixture,
   content: string,
   clientTurnId = "github-chat-human-turn",
+  requestOptions: Readonly<Record<string, unknown>> = {},
 ): ReturnType<typeof handleSendDesktopChat> {
   return handleSendDesktopChat(
     {
@@ -456,6 +457,7 @@ function send(
           modelId: MODEL,
           content,
           clientTurnId,
+          ...requestOptions,
           memory: { enabled: false, budgetTokens: 0, mode: "governed-assist", context: {} },
         }),
       }),
@@ -467,6 +469,43 @@ function send(
     f.deps,
   );
 }
+
+it("answers a German approval request without a draft before any model or GitHub call", async () => {
+  const f = await fixture();
+  const result = await send(f, "Gib frei", "missing-review-draft", { uiLanguage: "de" });
+  expect(result.status).toBe(200);
+  expect(result.body).toHaveProperty(
+    "messages",
+    expect.arrayContaining([
+      expect.objectContaining({
+        role: "assistant",
+        content: "Es gibt noch keinen Review-Entwurf. Soll ich einen vorbereiten?",
+      }),
+    ]),
+  );
+  expect(f.calls).toHaveLength(0);
+  expect(f.github).not.toHaveBeenCalled();
+});
+
+it("refuses a stale draft-card choice without applying it to any other draft", async () => {
+  const f = await fixture({ autonomous: true });
+  const result = await send(f, "Approve the pull request", "stale-review-draft", {
+    githubReviewPublication: { draftId: "stale-draft", digest: "a".repeat(64), event: "APPROVE" },
+  });
+  expect(result.status).toBe(200);
+  expect(result.body).toHaveProperty(
+    "messages",
+    expect.arrayContaining([
+      expect.objectContaining({
+        role: "assistant",
+        content:
+          "This review draft is no longer available. Would you like me to prepare a new one?",
+      }),
+    ]),
+  );
+  expect(f.calls).toHaveLength(0);
+  expect(f.github).not.toHaveBeenCalled();
+});
 
 const REVIEWED_COMMIT = "8ca91d7a5af11dab2867b202d833462869e71a11";
 // Reads address the repository by its immutable ID; only admission still names it by slug.
@@ -1359,7 +1398,8 @@ describe("GitHub Pods on the ordinary Chat route", () => {
       ["jira", estimated.length],
       ["github", offer.filter(({ name }) => name.startsWith("github_")).length],
     ]);
-    expect(offer).toHaveLength(estimated.length + 6);
+    expect(offer).toHaveLength(estimated.length + 7);
+    expect(offer.some(({ name }) => name === "github_stage_review")).toBe(true);
     expect(meter.tokens).toBeGreaterThan(0);
   });
 

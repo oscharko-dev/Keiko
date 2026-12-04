@@ -80,6 +80,9 @@ function dispatchGitHubEffect(
   return journalRefusal(store.checkRetryableEffect(intent)) ?? "identity-conflict";
 }
 
+// The shared journal's source kind selects managed-protocol acknowledgement and recovery.
+// Chat and Workbench reach the built-in GitHub server through that protocol. Its closed
+// server and operation names plus the admitted configuration digest identify the GitHub effect.
 function effectIntent(
   identity: Identity,
   invocationId: string,

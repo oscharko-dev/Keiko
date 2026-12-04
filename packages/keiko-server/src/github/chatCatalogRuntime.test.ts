@@ -198,6 +198,39 @@ it("keeps summary pages on one fact snapshot and marks the omitted folders", asy
   }
 });
 
+it("renders German fact text for a German Chat even when the model asks for English", async () => {
+  const events: ServerLogEvent[] = [];
+  const request = vi.fn<GitHubConnectionRuntime["request"]>(async (_identity, operation) => {
+    await Promise.resolve();
+    if (operation.kind !== "rest") return templateResponse({});
+    if (operation.path.endsWith("/pulls/12")) return templatePull();
+    if (operation.path.endsWith("/files")) return templateResponse([{ filename: "src/change.ts" }]);
+    if (operation.path.endsWith("/check-runs")) return templateResponse({ check_runs: [] });
+    if (operation.path.endsWith("/status")) return templateResponse({ statuses: [] });
+    return templateResponse([]);
+  });
+  const runtime = reviewRuntime(request, events);
+  try {
+    const managed = await runtime.get();
+    const tool = managed.handlerBindings.find(
+      ({ catalogAction }) => catalogAction === "github.read",
+    );
+    if (tool === undefined) throw new Error("Missing GitHub read dispatcher");
+    const result = await tool.execute(
+      { operation: "github_review_summary", number: 12, language: "en" },
+      { ...invocation(), reviewLanguage: "de" },
+    );
+    expect(result.data).toHaveProperty(
+      "factBlock",
+      expect.stringContaining("Geänderte Dateien: 1."),
+    );
+    expect(result.data).not.toHaveProperty("factBlock", expect.stringContaining("Changed files"));
+    expect(events.map(formatActivityLogProofLine).join("\n")).toContain('"language":"de"');
+  } finally {
+    await runtime.close();
+  }
+});
+
 it("reports a 100 KiB committed template as a closed limit error in the managed result", async () => {
   const request = vi
     .fn<GitHubConnectionRuntime["request"]>()

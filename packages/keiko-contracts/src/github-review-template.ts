@@ -26,7 +26,7 @@ export {
 export const GITHUB_REVIEW_TEMPLATE_MARKER = "github-review-template";
 export const GITHUB_REVIEW_TEMPLATE_DIRECTORY = ".github/review-templates";
 const GITHUB_REVIEW_TEMPLATE_VERSION = 1;
-const GITHUB_REVIEW_TEMPLATE_BYTES_MAX = 24_000;
+export const GITHUB_REVIEW_TEMPLATE_BYTES_MAX = 24_000;
 export const GITHUB_REVIEW_LANGUAGES = ["en", "de"] as const;
 export type GitHubReviewLanguage = (typeof GITHUB_REVIEW_LANGUAGES)[number];
 

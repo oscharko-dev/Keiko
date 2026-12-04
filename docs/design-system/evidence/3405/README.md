@@ -1074,3 +1074,8 @@ The English and German verified-reply labels were added during the review. The o
 Chromium cases passed in 1.3 minutes on macOS arm64 with the approved Node 26.13.1 release,
 including real BFF outage recovery. The three updater records bind the revised catalogs. The
 committed captures remain from the earlier Linux run.
+
+The audit follow-up added English and German wording for the publication decision and the review
+receipt. The complete nine-case producer passed in 1.6 minutes on Linux arm64 with Node 26.13.1,
+including real BFF outage recovery. The updater freshness and editor release checks passed. The
+three producer records bind the revised catalogs, and the published captures retain their renderer.

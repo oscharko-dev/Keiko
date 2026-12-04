@@ -6,7 +6,11 @@ import {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { WidgetMessageKey } from "@/lib/optional-widget-i18n";
 import { jiraToolLabel, jiraToolState } from "./jira-tool-presentation";
-import { gitHubResultTitle, isGitHubToolExchange } from "./github-result-view";
+import {
+  gitHubResultTitle,
+  isGitHubCatalogLookup,
+  isGitHubToolExchange,
+} from "./github-result-view";
 import { batchStepCount } from "./jira-tool-progress";
 import { connectedFolderStepLabel } from "./connected-folder-tool-presentation";
 
@@ -26,6 +30,10 @@ export interface ChatProcessingStep {
   readonly label: WidgetMessageKey;
   readonly state: ChatProcessingState;
   readonly toolName?: string;
+  readonly githubResult?: {
+    readonly args: ChatToolExchange["call"]["arguments"];
+    readonly result: NonNullable<ChatToolExchange["result"]>["data"];
+  };
   /** A counted progress such as `24/131`, shown beside the label while a call counts its work. */
   readonly progress?: string;
 }
@@ -143,6 +151,10 @@ const DOCUMENT_VIEWS = new Map<string, WidgetMessageKey>([
 ]);
 
 function exchangeLabel(exchange: ChatToolExchange): WidgetMessageKey {
+  if (isGitHubCatalogLookup(exchange))
+    return exchange.result?.status === "completed"
+      ? "githubResults.catalogChecked"
+      : "githubResults.catalogChecking";
   return isGitHubToolExchange(exchange)
     ? (gitHubResultTitle(exchange) ?? "githubResults.read")
     : configuredExchangeLabel(exchange);
@@ -195,6 +207,9 @@ export function chatProcessingSteps(
         id: `tool:${exchange.call.id}`,
         label: exchangeLabel(exchange),
         toolName: exchange.call.name,
+        ...(isGitHubCatalogLookup(exchange) && exchange.result?.status === "completed"
+          ? { githubResult: { args: exchange.call.arguments, result: exchange.result.data } }
+          : {}),
         state: waitingForDecision && state === "active" ? "upcoming" : state,
       };
     }),

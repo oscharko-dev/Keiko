@@ -1,7 +1,22 @@
 "use client";
-import { useId, type ReactNode } from "react";
-import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
-import type { GitHubResultView, GitHubReviewResult } from "./github-result-view";
+import { useId, useRef, useState, type ReactNode } from "react";
+import {
+  useOptionalWidgetTranslate as useTranslate,
+  type WidgetMessageKey,
+} from "@/lib/optional-widget-i18n";
+import { bffRequestErrorKind } from "@/lib/http";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import {
+  GITHUB_REVIEW_EVENTS,
+  type GitHubReviewEvent,
+  type GitHubReviewPublicationChoice,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { useOptionalChatSessionActions } from "./context/ChatSessionContext";
+import {
+  splitGitHubReviewProvenance,
+  type GitHubResultView,
+  type GitHubReviewResult,
+} from "./github-result-view";
 import styles from "./JiraChatTools.module.css";
 import githubStyles from "./GitHubResults.module.css";
 import { SafeMarkdown } from "./SafeMarkdown";
@@ -22,6 +37,26 @@ function Summary({
           .join("\n")}
       />
       {review.missing > 0 ? <p>{t("githubReview.factsMissing")}</p> : null}
+      {review.evidence.length === 0 ? null : (
+        <details>
+          <summary>{t("grounded.knowledge.sources")}</summary>
+          <ul className={styles.cmpResultItems}>
+            {review.evidence.map(({ id, label, href }) => (
+              <li key={id}>
+                <a
+                  href={href}
+                  className={`sm-link ${githubStyles.cmpEvidenceLink}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {label}
+                  <span className="sr-only"> {t("githubResults.newTab")}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {review.url === undefined ? null : (
         <a href={review.url} className="sm-link" target="_blank" rel="noopener noreferrer">
           {t("githubReview.openPullRequest")}
@@ -38,9 +73,16 @@ function Draft({
   readonly review: Extract<GitHubReviewResult, { kind: "draft" }>;
 }): ReactNode {
   const t = useTranslate();
+  const { body, provenance } = splitGitHubReviewProvenance(review.body);
   return (
     <>
-      <SafeMarkdown source={review.body} />
+      <SafeMarkdown source={body} />
+      {provenance === undefined ? null : (
+        <details>
+          <summary>{t("githubReview.details")}</summary>
+          <p className={githubStyles.cmpDiffRaw}>{provenance}</p>
+        </details>
+      )}
       {review.omissions.length === 0 ? null : (
         <ul className={styles.cmpResultProblems}>
           {review.omissions.map(({ label, count }) => (
@@ -62,6 +104,68 @@ function Draft({
   );
 }
 
+const PUBLICATION_LABELS: Readonly<Record<GitHubReviewEvent, WidgetMessageKey>> = {
+  COMMENT: "githubReview.comment",
+  APPROVE: "githubReview.approve",
+  REQUEST_CHANGES: "githubReview.requestChanges",
+};
+
+function recordPublicationStartFailure(error: unknown): void {
+  reportClientDiagnostic("GitHub draft publication could not start.", {
+    kind: "other",
+    errorKind: bffRequestErrorKind(error),
+  });
+}
+
+function DraftPublicationActions({
+  binding,
+}: {
+  readonly binding: Omit<GitHubReviewPublicationChoice, "event">;
+}): ReactNode {
+  const t = useTranslate();
+  const actions = useOptionalChatSessionActions();
+  const busy = useRef(false);
+  const [state, setState] = useState<"available" | "pending" | "failed">("available");
+  if (actions === null) return null;
+  const choose = (event: GitHubReviewEvent): void => {
+    if (busy.current) return;
+    busy.current = true;
+    setState("pending");
+    void actions
+      .sendMessage({
+        text: t(PUBLICATION_LABELS[event]),
+        githubReviewPublication: { ...binding, event },
+        reportOutcome: true,
+      })
+      .then(
+        (result) => setState(result.status === "completed" ? "available" : "failed"),
+        (error: unknown) => {
+          recordPublicationStartFailure(error);
+          setState("failed");
+        },
+      )
+      .finally(() => {
+        busy.current = false;
+      });
+  };
+  return (
+    <div className={styles.cmpActions}>
+      {GITHUB_REVIEW_EVENTS.map((event) => (
+        <button
+          key={event}
+          type="button"
+          className="lk-btn lk-btn-ghost"
+          onClick={() => choose(event)}
+          disabled={state === "pending"}
+        >
+          {t(PUBLICATION_LABELS[event])}
+        </button>
+      ))}
+      {state === "failed" ? <p role="alert">{t("githubReview.publishStartFailed")}</p> : null}
+    </div>
+  );
+}
+
 function PublishedReview({
   review,
 }: {
@@ -69,7 +173,8 @@ function PublishedReview({
 }): ReactNode {
   const t = useTranslate();
   return (
-    <>
+    <div role="status" aria-live="polite">
+      <p>{t("githubReview.publicationVerified")}</p>
       {review.revisionChanged ? <p>{t("githubReview.revisionChangedAfterApproval")}</p> : null}
       {review.revisionUnverified ? <p>{t("githubReview.publishedRevisionUnverified")}</p> : null}
       {review.journalUnavailable ? <p>{t("githubReview.localReceiptUnavailable")}</p> : null}
@@ -79,7 +184,7 @@ function PublishedReview({
           <span className="sr-only"> {t("githubResults.newTab")}</span>
         </a>
       )}
-    </>
+    </div>
   );
 }
 
@@ -94,12 +199,24 @@ function ReviewContent({ review }: { readonly review: GitHubReviewResult }): Rea
       return <Draft review={review} />;
     case "refused":
       return (
-        <>
-          {review.matchingEffectObserved === true ? (
-            <p>{t("githubReview.alreadyPublished")}</p>
-          ) : null}
-          <output>{t(review.message, { maximum: String(review.maximum ?? 0) })}</output>
-        </>
+        <div>
+          <output aria-live="polite">
+            {t(
+              review.matchingEffectObserved === true
+                ? "githubReview.matchFoundUnconfirmed"
+                : review.message,
+              { maximum: String(review.maximum ?? 0) },
+            )}
+          </output>
+          {review.url === undefined ? null : (
+            <p>
+              <a href={review.url} className="sm-link" target="_blank" rel="noopener noreferrer">
+                {t("githubReview.openPullRequest")}
+                <span className="sr-only"> {t("githubResults.newTab")}</span>
+              </a>
+            </p>
+          )}
+        </div>
       );
     case "published":
       return <PublishedReview review={review} />;
@@ -133,16 +250,19 @@ function Templates({
         </ul>
       )}
       {review.errors.length === 0 ? null : (
-        <details>
-          <summary>{t("githubReview.templateErrors")}</summary>
-          <ul className={styles.cmpResultProblems}>
-            {[...new Set(review.errors)].map((error) => (
-              <li key={error}>
-                <code>{error}</code>
-              </li>
-            ))}
-          </ul>
-        </details>
+        <>
+          <p>{t("githubReview.templateProblem")}</p>
+          <details>
+            <summary>{t("githubReview.templateErrors")}</summary>
+            <ul className={styles.cmpResultProblems}>
+              {[...new Set(review.errors)].map((error) => (
+                <li key={error}>
+                  <code>{error}</code>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </>
       )}
       {review.diagnosticsTruncated ? <p>{t("githubReview.templateDiagnosticsShortened")}</p> : null}
     </>
@@ -166,6 +286,11 @@ export function GitHubReviewCard({
         {t(view.title)}
       </h4>
       <ReviewContent review={review} />
+      {review.kind === "draft" &&
+      review.binding !== undefined &&
+      currentGitHubPodId !== undefined ? (
+        <DraftPublicationActions binding={review.binding} />
+      ) : null}
       <ReviewContinuation view={view} review={review} maySend={currentGitHubPodId !== undefined} />
     </section>
   );

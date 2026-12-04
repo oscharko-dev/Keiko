@@ -14,12 +14,14 @@ import {
   GITHUB_REVIEW_EVENTS,
   GITHUB_REVIEW_INLINE_MAX,
   isGitHubReviewBody,
+  type GitHubReviewLanguage,
   type GitHubReviewEvent,
   type GitHubReviewInlineComment,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { GITHUB_READ_INPUT_FIELDS, GITHUB_READ_REPOSITORY } from "./registry.js";
+import { isGitHubReadRefusal } from "./refusals.js";
 import type { GitHubReadProviderOptions } from "./provider.js";
 import {
   gitHubReviewContentDigest,
@@ -34,17 +36,26 @@ import {
   resolveGitHubReviewAccess,
   type GitHubReviewAccess,
 } from "./reviewPull.js";
+import { validateGitHubReviewAnchors } from "./reviewAnchors.js";
+import type { GitHubReviewReply } from "./reviewReply.js";
+import type {
+  GitHubReviewDraft,
+  GitHubReviewSubmitFailure,
+  GitHubReviewSubmitResult,
+} from "./reviewPublication.js";
+import { effectiveReviewLanguage, GITHUB_REVIEW_LANGUAGE_INPUT } from "./reviewSummaryTool.js";
 import {
-  validateGitHubReviewAnchors,
-  type GitHubReviewDraft,
-  type GitHubReviewReply,
-  type GitHubReviewSubmitFailure,
-  type GitHubReviewSubmitResult,
-} from "./reviewSubmit.js";
-import { GITHUB_REVIEW_LANGUAGE_INPUT } from "./reviewSummaryTool.js";
-import { GITHUB_TEMPLATE_NAME_INPUT } from "./reviewTemplateTool.js";
+  GITHUB_TEMPLATE_NAME_INPUT,
+  reviewTemplatesForPull,
+  templateNotice,
+  type GitHubTemplateSourceOptions,
+} from "./reviewTemplateTool.js";
 import { GITHUB_REVIEW_FINDINGS_MAX } from "./reviewTemplateCheck.js";
-import type { GitHubReviewTurnState } from "./reviewTurnState.js";
+import type {
+  GitHubReviewTargetState,
+  GitHubReviewTurnState,
+  GitHubTemplateNotice,
+} from "./reviewTurnState.js";
 import type { GitHubReviewTemplateCandidate } from "./reviewTemplates.js";
 
 export const GITHUB_STAGE_REVIEW = "github.stage-review";
@@ -160,7 +171,6 @@ const RESULT = object(
       },
       [],
     ),
-    nextPage: COUNT,
   },
   ["operation", "outcome"],
 );
@@ -245,9 +255,9 @@ const READ_MESSAGES: Readonly<Record<string, string>> = {
   "inline-anchor-invalid":
     "An inline comment cannot be placed on this revision. Update its file or line and stage the review again.",
   "pull-request-changed":
-    "The pull request moved. Read its new revision and stage a new review before asking for confirmation.",
+    "The pull request changed. Leave it as is, or read the new revision and prepare a fresh draft for your confirmation.",
   "outcome-unknown":
-    "Keiko could not verify the outcome. Open the pull request on GitHub to check what arrived.",
+    "Keiko could not verify the outcome. This draft stays locked. Check on GitHub. If nothing arrived, you can prepare a new draft.",
   "review-rejected":
     "GitHub rejected the review. Check its current state, your permissions, and any inline comments before preparing a new review.",
   "reply-target-unavailable":
@@ -266,7 +276,7 @@ const READ_MESSAGES: Readonly<Record<string, string>> = {
   "keiko-limit": `Keiko can verify and show up to ${String(GITHUB_REVIEW_INLINE_MAX)} inline comments in one review. Split the draft into smaller reviews.`,
   "invalid-arguments": "Use the declared fields to prepare the review.",
   "template-not-selected":
-    "Read the named template with the GitHub review-templates operation. Follow its next page when needed, or ask the person to proceed without a template.",
+    "Read the template by exact name, or ask the person to proceed without a template.",
 };
 
 export function gitHubReviewWorkflowMessage(reason: GitHubReviewSubmitFailure): string {
@@ -276,14 +286,13 @@ export function gitHubReviewWorkflowMessage(reason: GitHubReviewSubmitFailure): 
   );
 }
 
-function refusal(operation: string, reason: string, nextPage?: number): ManagedMcpToolResult {
+function refusal(operation: string, reason: string): ManagedMcpToolResult {
   return {
     isError: true,
     data: {
       operation,
       outcome: "refused",
       reason,
-      ...(nextPage === undefined ? {} : { nextPage }),
       ...(reason === "keiko-limit" ? { maximum: GITHUB_REVIEW_INLINE_MAX } : {}),
       message:
         READ_MESSAGES[reason] ??
@@ -343,25 +352,54 @@ async function stageReview<Context extends ManagedMcpInvocationContext>(
 ): Promise<ManagedMcpToolResult> {
   const access = await resolveGitHubReviewAccess(options, GITHUB_STAGE_REVIEW, args, context);
   if ("reason" in access) return refusal(GITHUB_STAGE_REVIEW, access.reason);
-  const { read, binding, pull } = access;
-  const name = access.args.template;
-  const template =
-    typeof name === "string"
-      ? turn.target(options.reviewSnapshotOwner?.(context), access)?.offered(name)
-      : undefined;
-  if (typeof name === "string" && template === undefined) {
-    options.reviewTemplates?.(context).observe?.({
-      phase: "select",
-      source: "none",
-      outcome: "advisory",
-      count: 0,
-      reason: "template-not-selected",
-    });
-    return refusal(GITHUB_STAGE_REVIEW, "template-not-selected", 1);
-  }
-  const facts = await readGitHubReviewFacts(read, binding, pull);
+  const state = turn.target(options.reviewSnapshotOwner?.(context), access);
+  const selection = await stageTemplate(access, state, options.reviewTemplates?.(context));
+  if ("reason" in selection) return refusal(GITHUB_STAGE_REVIEW, selection.reason);
+  const facts = await readGitHubReviewFacts(access.read, access.binding, access.pull);
   if ("reason" in facts) return refusal(GITHUB_STAGE_REVIEW, facts.reason);
-  return stageBody(session, access, context, facts, template);
+  const language = effectiveReviewLanguage(options, context, access.args.language);
+  return stageBody(session, access, context, facts, { ...selection, language });
+}
+
+interface DraftTemplateSelection {
+  readonly template: GitHubReviewTemplateCandidate | undefined;
+  readonly notice: GitHubTemplateNotice | null;
+}
+
+async function stageTemplate(
+  access: GitHubReviewAccess,
+  state: GitHubReviewTargetState | undefined,
+  source: GitHubTemplateSourceOptions | undefined,
+): Promise<
+  DraftTemplateSelection | { readonly reason: GitHubReviewSubmitFailure | "template-not-selected" }
+> {
+  const notice = await stageTemplateNotice(access, state, source);
+  const name = access.args.template;
+  if (typeof name !== "string") return { template: undefined, notice };
+  if (notice !== null) {
+    return isGitHubReadRefusal(notice) ? { reason: notice } : { template: undefined, notice };
+  }
+  const offered = state?.offered(name);
+  if (offered !== undefined) return { template: offered, notice };
+  source?.observe?.({
+    phase: "select",
+    source: "none",
+    outcome: "advisory",
+    count: 0,
+    reason: "template-not-selected",
+  });
+  return { reason: "template-not-selected" };
+}
+
+async function stageTemplateNotice(
+  { read, binding, pull }: GitHubReviewAccess,
+  state: GitHubReviewTargetState | undefined,
+  source: GitHubTemplateSourceOptions | undefined,
+): Promise<GitHubTemplateNotice | null> {
+  if (state?.templateNotice !== undefined) return state.templateNotice;
+  return source === undefined
+    ? null
+    : templateNotice(await reviewTemplatesForPull(read, binding, pull, source));
 }
 
 async function stageBody(
@@ -369,16 +407,17 @@ async function stageBody(
   access: GitHubReviewAccess,
   context: ManagedMcpInvocationContext,
   facts: GitHubReviewFacts,
-  template: GitHubReviewTemplateCandidate | undefined,
+  selection: DraftTemplateSelection & { readonly language: GitHubReviewLanguage },
 ): Promise<ManagedMcpToolResult> {
   const { args, pull } = access;
   const input = content(args);
   const draft = reviewDraftBody({
     head: pull.snapshot.head,
     facts,
-    language: args.language === "de" ? "de" : "en",
+    language: selection.language,
     input,
-    ...(template === undefined ? {} : { template }),
+    ...(selection.template === undefined ? {} : { template: selection.template }),
+    ...(selection.notice === null ? {} : { templateNotice: selection.notice }),
   });
   if ("reason" in draft) {
     if (draft.reason === "keiko-limit") session.stageLimitReached?.(input.comments.length);
@@ -437,14 +476,12 @@ function submissionResult(
 ): ManagedMcpToolResult {
   if (result.outcome !== "refused") return { data: { operation, ...result } };
   const failure = refusal(operation, result.reason);
-  if (result.matchingEffectObserved !== true) return failure;
   return {
     ...failure,
     data: {
       ...failure.data,
-      matchingEffectObserved: true,
-      message:
-        "The same text is already on GitHub. Keiko could not verify the outcome of this attempt.",
+      ...(result.url === undefined ? {} : { url: result.url }),
+      ...(result.matchingEffectObserved === true ? { matchingEffectObserved: true } : {}),
     },
   };
 }

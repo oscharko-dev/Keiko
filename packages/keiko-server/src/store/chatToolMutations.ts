@@ -533,7 +533,7 @@ class MutationStore implements ChatToolMutationStore {
   gitHubNativeEffectId(invocationId: string): number | undefined {
     const row = this.db
       .prepare(
-        "SELECT github_native_effect_id AS effectId FROM chat_tool_mutations WHERE invocation_id = ?",
+        "SELECT native_effect_id AS effectId FROM chat_tool_github_receipts WHERE invocation_id = ?",
       )
       .get(invocationId);
     return typeof row?.effectId === "number" ? row.effectId : undefined;
@@ -608,15 +608,21 @@ class MutationStore implements ChatToolMutationStore {
         return { record: current, event: "replayed" };
       }
       if (current.phase !== "dispatched") throw journalConflict();
+      if (gitHubNativeEffectId !== undefined) {
+        this.db
+          .prepare(
+            "INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id) VALUES (?, ?)",
+          )
+          .run(invocationId, gitHubNativeEffectId);
+      }
       this.db
         .prepare(
-          "UPDATE chat_tool_mutations SET phase = ?, protocol_outcome = ?, updated_at = ?, github_native_effect_id = ? WHERE invocation_id = ?",
+          "UPDATE chat_tool_mutations SET phase = ?, protocol_outcome = ?, updated_at = ? WHERE invocation_id = ?",
         )
         .run(
           success ? "acknowledged" : "dispatched",
           protocolOutcome,
           timestamp(this.now, current.updatedAt),
-          gitHubNativeEffectId ?? null,
           invocationId,
         );
       return { record: this.requireRecord(invocationId), event: "response" };

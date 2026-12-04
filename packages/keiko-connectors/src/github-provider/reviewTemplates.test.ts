@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  loadGitHubReviewTemplates,
-  type GitHubReviewTemplateRequest,
-  type GitHubReviewTemplateSnapshot,
-} from "./reviewTemplates.js";
+import { loadGitHubReviewTemplates, type GitHubReviewTemplateRequest } from "./reviewTemplates.js";
 
 const primary = { id: 8, owner: "team", name: "product" };
 const organization = { id: 9, owner: "team", name: "standards" };
@@ -42,39 +38,38 @@ function getFile(body: string): ReturnType<typeof response> {
 }
 
 describe("GitHub review template source", () => {
-  it("sets a visible page boundary after twenty sorted file reads", async () => {
-    const names = Array.from(
-      { length: 30 },
-      (_, index) => `review-${String(index).padStart(2, "0")}.md`,
-    );
-    const rows = names.map((name) => ({
-      name,
-      path: `.github/review-templates/${name}`,
-      type: "file",
-    }));
+  it.each([50, 51])("bounds a template folder with %i eligible files", async (count) => {
+    const rows = Array.from({ length: count }, (_, index) => {
+      const name = `review-${String(index).padStart(2, "0")}.md`;
+      return { name, path: `.github/review-templates/${name}`, type: "file" };
+    });
     const request = vi.fn<GitHubReviewTemplateRequest>(async (operation) => {
       await Promise.resolve();
       if (operation.path.endsWith("/commits")) return response([{ sha: revision }]);
+      expect(operation.query.get("ref")).toBe(revision);
       if (operation.path.endsWith("/review-templates")) return response(rows);
       const path = operation.path.slice(operation.path.indexOf(".github/"));
+      const name = path.split("/").at(-1) ?? "";
+      const body = template.replace("Default review", name);
       return response({
         type: "file",
         path,
         encoding: "base64",
-        content: Buffer.from(template).toString("base64"),
+        content: Buffer.from(body).toString("base64"),
       });
     });
-    const snapshot: GitHubReviewTemplateSnapshot = {};
-    const first = await loadGitHubReviewTemplates(
-      { request, personal: () => [], snapshot },
-      subject,
-    );
-    expect(first.truncated).toBe(true);
-    expect(request).toHaveBeenCalledTimes(22);
-    request.mockClear();
-    const last = await loadGitHubReviewTemplates({ request, page: 2, snapshot }, subject);
-    expect(last.truncated).toBe(false);
-    expect(request).toHaveBeenCalledTimes(10);
+    const personal = vi.fn(() => []);
+    const choice = await loadGitHubReviewTemplates({ request, personal, organization }, subject);
+    if (count === 50) {
+      expect(choice.templates).toHaveLength(50);
+      expect(choice.templates.at(-1)?.template.name).toBe("review-49.md");
+      expect(request).toHaveBeenCalledTimes(52);
+    } else {
+      expect(choice.templates).toEqual([]);
+      expect(choice.errors).toEqual([{ code: "limit-exceeded", key: "directory" }]);
+      expect(request).toHaveBeenCalledTimes(2);
+    }
+    expect(personal).not.toHaveBeenCalled();
   });
 
   it.each([403, 429, 503])(
@@ -90,7 +85,7 @@ describe("GitHub review template source", () => {
     },
   );
 
-  it("moves to the organization after the last unmatched repository page", async () => {
+  it("moves to the organization after checking every repository template", async () => {
     const rows = (size: number): readonly object[] =>
       Array.from({ length: size }, (_, index) => {
         const name = `review-${String(index).padStart(2, "0")}.md`;
@@ -116,50 +111,10 @@ describe("GitHub review template source", () => {
         }),
       );
     };
-    const options = { request, organization, snapshot: {} };
-    expect(await loadGitHubReviewTemplates(options, subject)).toMatchObject({
-      templates: [],
-      truncated: true,
-    });
-    const second = await loadGitHubReviewTemplates({ ...options, page: 2 }, subject);
-    expect(second.templates).toHaveLength(20);
-    expect(second.templates[0]?.source.kind).toBe("organization-repository");
-    const last = await loadGitHubReviewTemplates({ ...options, page: 3 }, subject);
-    expect(last).toMatchObject({ truncated: false });
-    expect(last.templates).toHaveLength(10);
-    expect(last.templates[0]?.template.name).toBe("review-20.md");
-  });
-
-  it("keeps a second page of organization templates reachable after an empty repository directory", async () => {
-    const rows = Array.from({ length: 30 }, (_, index) => {
-      const name = `review-${String(index).padStart(2, "0")}.md`;
-      return { name, path: `.github/review-templates/${name}`, type: "file" };
-    });
-    let updated = false;
-    const nextRevision = "c".repeat(40);
-    const request: GitHubReviewTemplateRequest = (operation) => {
-      if (operation.path.endsWith("/commits"))
-        return Promise.resolve(response([{ sha: updated ? nextRevision : revision }]));
-      if (operation.path.endsWith("/review-templates"))
-        return Promise.resolve(operation.path.includes("/8/") ? response([], 404) : response(rows));
-      const file = operation.path.slice(operation.path.indexOf(".github/"));
-      expect(operation.query.get("ref")).toBe(revision);
-      const name = file.split("/").at(-1) ?? "";
-      const content = Buffer.from(template.replace("Default review", name)).toString("base64");
-      return Promise.resolve(response({ type: "file", path: file, encoding: "base64", content }));
-    };
-    const snapshot: GitHubReviewTemplateSnapshot = {};
-    const first = await loadGitHubReviewTemplates({ request, organization, snapshot }, subject);
-    expect(first).toMatchObject({ truncated: true });
-    expect(first.templates).toHaveLength(20);
-    updated = true;
-    const last = await loadGitHubReviewTemplates(
-      { request, organization, page: 2, snapshot },
-      subject,
-    );
-    expect(last).toMatchObject({ truncated: false });
-    expect(last.templates).toHaveLength(10);
-    expect(last.templates[0]?.template.name).toBe("review-20.md");
+    const choice = await loadGitHubReviewTemplates({ request, organization }, subject);
+    expect(choice.templates).toHaveLength(30);
+    expect(choice.templates.at(-1)?.source.kind).toBe("organization-repository");
+    expect(choice.templates.at(-1)?.template.name).toBe("review-29.md");
   });
 
   it("reports a failed personal store without throwing", async () => {
@@ -191,14 +146,38 @@ describe("GitHub review template source", () => {
       errors: [{ code: "limit-exceeded", key: "template", line: 1 }],
     });
   });
-  it("pins the default commit and selects the repository ahead of organization and personal sources", async () => {
+  it("checks GitHub's declared file size before it needs encoded content", async () => {
     const request = vi
       .fn<GitHubReviewTemplateRequest>()
       .mockResolvedValueOnce(response([{ sha: revision }]))
       .mockResolvedValueOnce(response([{ path, name: "default.md", type: "file" }]))
-      .mockResolvedValueOnce(getFile(template));
+      .mockResolvedValueOnce(response({ path, type: "file", size: 24_001, encoding: "none" }));
+    const result = await loadGitHubReviewTemplates({ request }, subject);
+    expect(result).toMatchObject({
+      templates: [],
+      errors: [{ code: "limit-exceeded", key: "template", line: 1 }],
+    });
+  });
+
+  it("loads the default branch template even when the pull request head defines a different one", async () => {
+    const head = "b".repeat(40);
+    const request = vi.fn<GitHubReviewTemplateRequest>(async (operation) => {
+      await Promise.resolve();
+      if (operation.path.endsWith("/commits")) return response([{ sha: revision }]);
+      if (operation.path.endsWith("/review-templates"))
+        return response([{ path, name: "default.md", type: "file" }]);
+      return getFile(
+        operation.query.get("ref") === head
+          ? template.replace("Default review", "Untrusted head review")
+          : template,
+      );
+    });
     const personal = vi.fn(() => []);
-    const loaded = await loadGitHubReviewTemplates({ request, personal, organization }, subject);
+    const loaded = await loadGitHubReviewTemplates(
+      { request, personal, organization },
+      { ...subject, ...{ snapshot: { head, base: revision } } },
+    );
+    expect(loaded.templates[0]?.template.name).toBe("Default review");
     expect(loaded.templates[0]?.template.sections.map(({ heading }) => heading)).toEqual([
       "Summary",
       "Risks",
@@ -229,7 +208,7 @@ describe("GitHub review template source", () => {
       )
       .mockResolvedValueOnce(getFile(template.replace("version: 1", "version: unknown")));
     const personal = vi.fn(() => [{ body: template, digest: "b".repeat(64), revision: 3 }]);
-    const loaded = await loadGitHubReviewTemplates({ request, personal }, subject);
+    const loaded = await loadGitHubReviewTemplates({ request, personal, organization }, subject);
     expect(request).toHaveBeenCalledTimes(3);
     expect(loaded.errors).toEqual([{ code: "invalid-value", key: "version", line: 4 }]);
     expect(loaded.templates).toEqual([]);

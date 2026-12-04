@@ -1,8 +1,10 @@
 import { isRecord } from "./contract-validation-primitives.js";
+export { MARKDOWN_TEMPLATE_PARSE_ERROR_CODES } from "./markdown-template-format.js";
 
 export {
   GITHUB_REVIEW_LANGUAGES,
   GITHUB_REVIEW_TEMPLATE_DIRECTORY,
+  GITHUB_REVIEW_TEMPLATE_BYTES_MAX,
   GITHUB_REVIEW_TEMPLATE_MARKER,
   describeGitHubTemplateParseErrors,
   isGitHubReviewTemplateDocument,
@@ -23,6 +25,27 @@ export const MAX_GITHUB_POD_REPOSITORIES = 50;
 
 export const GITHUB_REVIEW_EVENTS = ["COMMENT", "APPROVE", "REQUEST_CHANGES"] as const;
 export type GitHubReviewEvent = (typeof GITHUB_REVIEW_EVENTS)[number];
+/** The explicit verdict chosen on a staged draft card. The server still requires confirmation. */
+export interface GitHubReviewPublicationChoice {
+  readonly draftId: string;
+  readonly digest: string;
+  readonly event: GitHubReviewEvent;
+}
+
+export function isGitHubReviewPublicationChoice(
+  value: unknown,
+): value is GitHubReviewPublicationChoice {
+  if (!isRecord(value) || Object.keys(value).length !== 3) return false;
+  const { draftId, digest, event } = value;
+  return (
+    typeof draftId === "string" &&
+    /^[A-Za-z0-9_-]{1,64}$/u.test(draftId) &&
+    typeof digest === "string" &&
+    /^[a-f0-9]{64}$/u.test(digest) &&
+    REVIEW_EVENTS.has(event)
+  );
+}
+
 export const GITHUB_REVIEW_BODY_MAX = 65_536;
 /** Bounds per-anchor diff verification and the exact confirmation document. */
 export const GITHUB_REVIEW_INLINE_MAX = 512;

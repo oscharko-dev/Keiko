@@ -1619,12 +1619,13 @@ no heading, instruction, filename, branch, repository, credential or review text
 
 `github.review.facts` records whether the review summary was complete, incomplete, or refused.
 `unavailable` counts missing fact groups. The result event records the page number, evidence offset,
-links on the page and total link count. A page may carry fewer than twenty entries to fit the result
+links on the page, total link count, and the closed fact-block language. Chat supplies its UI language
+to the managed provider. A page may carry fewer than twenty entries to fit the result
 budget. The next page starts at the first unread entry. An incomplete result also records a closed refusal for
 each affected source (`files`, `runs`, `statuses`, `reviews` or `threads`). These events share a
 correlation and carry no fact values, file or check names, links, or review text.
-An expired review-page snapshot uses the closed `review-page-expired` reason in template and
-summary receipts. The continuation reference stays out of the Activity Log.
+An expired summary snapshot or a legacy template continuation uses the closed
+`review-page-expired` reason. The continuation reference stays out of the Activity Log.
 
 `github.review.workflow` records when Keiko stages or recalls a draft, runs its advisory template
 check, receives confirmation, submits a review or reply, and verifies the published text. The
@@ -1636,7 +1637,8 @@ arguments that match a live grant and a missing or mismatched native identity re
 `confirmation-conflict` before provider dispatch. Readback records an advisory when the head or
 base revision changed or the current revision cannot be verified. The native creation receipt
 records a `response` event on the mutation journal before readback. The associated native ID is
-retained locally in that mutation row and stays out of the Activity Log. A missing receipt leaves
+retained locally by that mutation invocation in the GitHub receipt table and stays out of the
+Activity Log. A missing receipt leaves
 the journal outcome `unknown`. A receipt without exact readback leaves the journal outcome
 `succeeded-unconfirmed`. Both use `outcome-unknown` in the review workflow. Exact readback settles
 the existing mutation row under its original effect identity. When GitHub omits an inline comment's
@@ -1647,6 +1649,9 @@ byte-truncated page restarts the scan with a smaller page size before exact read
 Cancellation or a refusal during outbound admission records `not-dispatched` in the mutation
 journal when the transport can prove the request stayed local. Once the write may have been sent,
 its outcome remains uncertain until readback settles it.
+When the Workbench GitHub relay cannot decode its request, `coding-runtime.mcp-relay`
+records a correlated `invalid-json` refusal. The managed MCP SDK supplies the protocol parse error.
+The ledger contains the closed reason and method.
 Connection metadata and credential storage faults before release keep their body-free diagnostic
 and settle the mutation as `not-dispatched`.
 `github.transport.write` marks the release of a request after its

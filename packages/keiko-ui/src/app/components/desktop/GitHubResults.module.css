@@ -3,6 +3,10 @@
   font-size: var(--text-body);
 }
 
+.cmpEvidenceLink {
+  overflow-wrap: anywhere;
+}
+
 .cmpEntry {
   display: grid;
   gap: var(--space-2);
@@ -202,10 +206,22 @@
   overflow-wrap: anywhere;
 }
 
+.cmpReviewContent {
+  container-type: inline-size;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 .cmpReviewMetadata {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: var(--space-1) var(--space-3);
+}
+
+@container (max-width: 480px) {
+  .cmpReviewMetadata {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .cmpReviewMetadata dd {

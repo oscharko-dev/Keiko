@@ -157,6 +157,71 @@ describe("private Markdown skill routes (#4023)", () => {
     expect(JSON.stringify(listed.body)).not.toContain("missing assumptions");
   });
 
+  const reviewTemplate = [
+    "---",
+    "keiko: github-review-template",
+    "name: Shared Review",
+    "version: 1",
+    "language: en",
+    "summarySection: Summary",
+    "---",
+    "## Summary",
+    "Describe the change plainly.",
+    "## Risks",
+  ].join("\n");
+
+  it("imports, selects, and round-trips the declared GitHub review template", async () => {
+    const { deps, cookie } = fixture();
+    const input = {
+      fileName: "unrelated-file-name.md",
+      contentBase64: Buffer.from(reviewTemplate).toString("base64"),
+    };
+    expect((await handleImportMarkdownSkill(context(cookie, input), deps)).status).toBe(201);
+    const template = deps.store.markdownSkills.githubReviewTemplates()[0];
+    if (template === undefined) throw new Error("Missing GitHub review template");
+    expect(template).toMatchObject({ name: "Shared Review", revision: 1, body: reviewTemplate });
+    const output = await handleExportMarkdownSkill(context(cookie, {}, template.id, 1), deps);
+    expect(output.body).toEqual({ fileName: "skill.md", content: reviewTemplate });
+    const exported: unknown = output.body;
+    if (
+      typeof exported !== "object" ||
+      exported === null ||
+      !("content" in exported) ||
+      typeof exported.content !== "string"
+    )
+      throw new Error("Missing exported template");
+    const reimported = await handleImportMarkdownSkill(
+      context(cookie, {
+        fileName: "roundtrip.md",
+        contentBase64: Buffer.from(exported.content).toString("base64"),
+      }),
+      deps,
+    );
+    expect(reimported.body).toMatchObject({
+      skill: { id: template.id, digest: template.digest, revision: 1 },
+    });
+    expect(deps.store.markdownSkills.githubReviewTemplates()).toEqual([template]);
+  });
+
+  it.each([
+    [reviewTemplate.replace("version: 1", "version: invalid"), "template-invalid-value", 4],
+    ["# Review\nkeiko: github-review-template\n## Summary", "template-marker-misplaced", undefined],
+  ] as const)("refuses an invalid or misplaced GitHub template", async (content, reason, line) => {
+    const { deps, cookie } = fixture();
+    const result = await handleImportMarkdownSkill(
+      context(cookie, {
+        fileName: "attempt.md",
+        contentBase64: Buffer.from(content).toString("base64"),
+      }),
+      deps,
+    );
+    expect(result.status).toBe(400);
+    expect(result.body).toMatchObject({
+      error: { code: "INVALID_REQUEST", reason, ...(line === undefined ? {} : { line }) },
+    });
+    expect(deps.store.markdownSkills.githubReviewTemplates()).toEqual([]);
+  });
+
   it("persists explicit selection with optimistic concurrency and truthful unavailable state", async () => {
     const { deps, cookie } = fixture();
     const project = deps.store.createProject(process.cwd());

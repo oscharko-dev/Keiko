@@ -93,6 +93,43 @@ it("extracts private call identity only from a GitHub write in the matching nati
 });
 
 describe("bound GitHub Pod in the native Coding MCP relay", () => {
+  it("keeps malformed JSON with the SDK and records the relay refusal without its body", async ({
+    onTestFinished,
+  }) => {
+    const f = await createCodingGitHubPodFixture(RUN, onTestFinished);
+    const binding = f.native.resolve(f.view.id);
+    if (binding === undefined) throw new Error("Missing GitHub Pod binding");
+    const relay = f.native.connections(undefined, binding, {
+      runId: RUN,
+      currentScopes: () => ["source-control.read", "source-control.write"],
+    });
+    const body = "{ malformed synthetic request";
+    const response = await relay.serve(
+      CODING_GITHUB_SERVER_NAME,
+      new Request("https://relay.example.test/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body,
+      }),
+      {
+        correlationId: RUN,
+        invocationId: "parse-fault",
+        signal: new AbortController().signal,
+        beforeEffect: () => true,
+      },
+    );
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("Parse error");
+    expect(f.activity.events.find(({ op }) => op === "coding-runtime.mcp-relay")).toMatchObject({
+      correlationId: RUN,
+      extra: { action: "request", outcome: "refused", reason: "invalid-json", method: "POST" },
+    });
+    expect(JSON.stringify(f.activity.events)).not.toContain(body);
+  });
+
   it("refuses a correctly shaped submit on the writable relay without a grant", async ({
     onTestFinished,
   }) => {

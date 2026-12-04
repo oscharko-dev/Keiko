@@ -42,6 +42,35 @@ const APPROVAL_KEYS: Readonly<Record<ChatToolWriteApprovalView["state"], WidgetM
   expired: "chat.jira.writeApproval.expired",
   revoked: "chat.jira.writeApproval.revoked",
 };
+const GITHUB_APPROVAL_KEYS: Readonly<Record<ChatToolWriteApprovalView["state"], WidgetMessageKey>> =
+  {
+    pending: "githubReview.approvalWaiting",
+    approved: "githubReview.approvalAccepted",
+    claimed: "githubReview.approvalSending",
+    rejected: "githubReview.approvalNotPublished",
+    expired: "githubReview.approvalExpiredState",
+    revoked: "githubReview.approvalRevokedState",
+  };
+
+function gitHubApproval(approval: ChatToolWriteApprovalView): boolean {
+  return approval.kind === "mcp-chat-write" && approval.githubReview !== undefined;
+}
+
+function writeDecisionLabels(approval: ChatToolWriteApprovalView): {
+  readonly approve: WidgetMessageKey;
+  readonly reject: WidgetMessageKey;
+} {
+  if (approval.kind !== "mcp-chat-write" || approval.githubReview === undefined)
+    return { approve: "chat.jira.writeApproval.allow", reject: "chat.jira.writeApproval.deny" };
+  return {
+    approve:
+      approval.githubReview.replyTo === undefined
+        ? "githubReview.publishReview"
+        : "githubReview.publishReply",
+    reject: "githubReview.declinePublication",
+  };
+}
+
 interface ApprovalProps {
   readonly approval: ChatToolWriteApprovalView;
   readonly call: ChatToolExchange["call"];
@@ -64,6 +93,7 @@ function WriteApprovalActions({
 }): ReactNode {
   const t = useTranslate();
   const pending = state.view.state === "pending" && turnState === "pending";
+  const labels = writeDecisionLabels(state.view);
   return (
     <>
       {state.failed ? <p role="alert">{t("chat.jira.writeApproval.failed")}</p> : null}
@@ -71,8 +101,8 @@ function WriteApprovalActions({
         <JiraDecisionActions
           disabled={!state.verified || state.busy || state.uncertain}
           approveDisabled={empty}
-          approve={t("chat.jira.writeApproval.allow")}
-          reject={t("chat.jira.writeApproval.deny")}
+          approve={t(labels.approve)}
+          reject={t(labels.reject)}
           submit={state.submit}
         />
       ) : null}
@@ -177,7 +207,11 @@ function ApprovalHeader({
   const t = useTranslate();
   return (
     <>
-      <strong>{t(approvalTitleKey(approval))}</strong>
+      {gitHubApproval(approval) ? (
+        <h4>{t(approvalTitleKey(approval))}</h4>
+      ) : (
+        <strong>{t(approvalTitleKey(approval))}</strong>
+      )}
       {approval.kind === "mcp-chat-write" && approval.githubReview !== undefined ? null : (
         <p>{approvalOperationLabel(approval, call, t)}</p>
       )}
@@ -335,9 +369,12 @@ function approvalStatusKey(
   verified: boolean,
   state: ApprovalState,
   ended: boolean,
+  github: boolean,
 ): WidgetMessageKey {
-  if (!verified) return "chat.jira.writeApproval.unavailable";
-  return APPROVAL_KEYS[ended && state === "pending" ? "expired" : state];
+  if (!verified)
+    return github ? "githubReview.approvalUnavailable" : "chat.jira.writeApproval.unavailable";
+  const keys = github ? GITHUB_APPROVAL_KEYS : APPROVAL_KEYS;
+  return keys[ended && state === "pending" ? "expired" : state];
 }
 
 /** The state line and the hint under it; both follow the same evidence of what was dispatched. */
@@ -352,7 +389,7 @@ function approvalPresentation(
   // A turn that ended while the approval waited counts as lapsed, like the state line says.
   const lapsed = ended && state.view.state === "pending" ? "expired" : state.view.state;
   return {
-    status: approvalStatusKey(state.verified, shown, ended),
+    status: approvalStatusKey(state.verified, shown, ended, gitHubApproval(state.settled)),
     hint: state.verified && !state.busy ? approvalHint(lapsed, dispatch, state.settled) : undefined,
   };
 }
@@ -362,15 +399,18 @@ function ApprovalStatus({
   busy,
   status,
   hint,
+  github,
 }: {
   readonly busy: boolean;
+  readonly github: boolean;
   readonly status: WidgetMessageKey;
   readonly hint: WidgetMessageKey | undefined;
 }): ReactNode {
   const t = useTranslate();
+  const working = github ? "githubReview.approvalWorking" : "chat.jira.writeApproval.working";
   return (
     <output aria-live="polite">
-      {t(busy ? "chat.jira.writeApproval.working" : status)}
+      {t(busy ? working : status)}
       {hint === undefined ? null : <p>{t(hint)}</p>}
     </output>
   );
@@ -386,6 +426,25 @@ function useApprovalNames(approval: ChatToolWriteApprovalView): JiraNames {
   );
 }
 
+function useWriteApprovalDecision(
+  approval: ChatToolWriteApprovalView,
+  decide: NonNullable<ApprovalProps["decide"]>,
+  observe: NonNullable<ApprovalProps["observe"]>,
+  turnState: ApprovalProps["turnState"],
+  deselection: readonly string[],
+): ReturnType<typeof useJiraDecision<ChatToolWriteApprovalView>> {
+  const refresh = useCallback(() => observe(approval.approvalId), [observe, approval.approvalId]);
+  // A finished turn has no decision left to make, and its stored state is the whole story.
+  const ended = turnState !== undefined && turnState !== "pending";
+  return useJiraDecision({
+    key: `${approval.approvalId}:${approval.actionDigest}`,
+    current: approval,
+    decide: (decision) =>
+      isDraft(approval) ? decide(approval, decision, deselection) : decide(approval, decision),
+    ...(ended ? {} : { observe: refresh }),
+  });
+}
+
 export function JiraWriteApproval({
   approval,
   call,
@@ -396,17 +455,8 @@ export function JiraWriteApproval({
   loadDraft,
 }: ApprovalProps): ReactNode {
   const t = useTranslate();
-  const refresh = useCallback(() => observe(approval.approvalId), [observe, approval.approvalId]);
   const [deselection, toggle] = useDeselection();
-  // A finished turn has no decision left to make, and its stored state is the whole story.
-  const ended = turnState !== undefined && turnState !== "pending";
-  const state = useJiraDecision({
-    key: `${approval.approvalId}:${approval.actionDigest}`,
-    current: approval,
-    decide: (decision) =>
-      isDraft(approval) ? decide(approval, decision, deselection) : decide(approval, decision),
-    ...(ended ? {} : { observe: refresh }),
-  });
+  const state = useWriteApprovalDecision(approval, decide, observe, turnState, deselection);
   const decidable = state.view.state === "pending" && turnState === "pending";
   const card = useRevealWhileDecidable(decidable);
   const { staged, draft, blocked } = useDraftReview(approval, state.view, {
@@ -429,7 +479,12 @@ export function JiraWriteApproval({
           toggle={toggle}
         />
         <JiraAttachmentReview approval={approval} />
-        <ApprovalStatus busy={state.busy} status={status} hint={hint} />
+        <ApprovalStatus
+          busy={state.busy}
+          status={status}
+          hint={hint}
+          github={gitHubApproval(approval)}
+        />
         <WriteApprovalActions state={state} turnState={turnState} empty={blocked} />
       </section>
     </JiraNamesContext.Provider>

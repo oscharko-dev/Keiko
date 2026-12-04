@@ -1,3 +1,4 @@
+import type { GitHubReviewLanguage } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
   ManagedMcpInvocationContext,
@@ -105,6 +106,7 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   ) => Promise<GitHubHttpReadResult>;
   readonly activity: GitHubReadActivity;
   readonly reviewTemplates?: (context: Context) => GitHubTemplateSourceOptions;
+  readonly reviewLanguage?: (context: Context) => GitHubReviewLanguage;
   readonly recordReviewFacts?: (correlationId: string, facts: GitHubReviewFactsObservation) => void;
   readonly reviewSnapshotOwner?: (context: Context) => object | undefined;
   /** Resolved by the host from an earlier result card belonging to this chat. */
