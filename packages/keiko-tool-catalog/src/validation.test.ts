@@ -45,7 +45,8 @@ describe("bounded hostile declaration capture", () => {
     1n,
     Symbol("private"),
     (): number => 1,
-    new Date(),
+    // A fixed instant: the title prints the value, and the current time would change every run.
+    new Date(0),
     /x/u,
     new Map(),
     new Set(),

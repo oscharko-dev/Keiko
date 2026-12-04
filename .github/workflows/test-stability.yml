@@ -34,8 +34,11 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
+      # The release-history and support-inventory suites read the release tags, which only a full
+      # clone carries; the coverage shards in ci.yml check out the same way.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -51,8 +54,10 @@ jobs:
         uses: ./.github/actions/setup-sandbox-isolation
       - name: Provision the USearch HNSW runtime (Epic #2556)
         run: npm run provision:usearch
-      - name: Build internal packages
-        run: npm run build:packages
+      # The release-publish suites stage the root `dist`, so this builds what `npm test` and the
+      # coverage shards build (`npm run build`, which includes `build:packages`), not less.
+      - name: Build the packages and the root bundle
+        run: npm run build
       - name: Run the shard three times in shuffled order and compare verdicts
         env:
           NODE_OPTIONS: --max-old-space-size=3072

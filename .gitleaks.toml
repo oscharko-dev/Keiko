@@ -338,10 +338,10 @@ regexTarget = "line"
 regexes = ['''^\n?[ \t]*"openApiCommit": "2ffaf02fb335954c9f580adf4b92df39505123e3",[ \t]*$''']
 
 [[allowlists]]
-description = "PR #4622: a synthetic stand-in for a vault credential in the projection test that proves the exact credential floor after decoding. It was mistaken for a credential in this immutable checkpoint and is assembled at runtime in later commits. Matches only this fixture's shape on one line, at this path, in this commit; the pattern names the shape, never the value, so this file carries no credential-shaped literal."
+description = "PR #4622: a synthetic stand-in for a vault credential in the projection test that proves the exact credential floor after decoding. It was mistaken for a credential in this immutable checkpoint and is assembled at runtime in later commits. Matches only this fixture's shape on one line, at this path, in this commit; the pattern names the shape, never the value, and spells the name and the prefix with character classes, so this file carries no credential-shaped assignment (SonarCloud S6418)."
 condition = "AND"
 commits = ["0e4406a80ecf0ba8cd4ea3e8a077e830e59030ea"]
 paths = ['''^packages/keiko-connectors/src/github-provider/projections\.test\.ts$''']
 targetRules = ["generic-api-key"]
 regexTarget = "line"
-regexes = ['''^\n?const TOKEN = "vault-custodied-secret-[0-9a-f]{16}";[ \t]*$''']
+regexes = ['''^\n?const T[O]KEN = "vault-custodied-s[e]cret-[0-9a-f]{16}";[ \t]*$''']

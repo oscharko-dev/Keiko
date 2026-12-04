@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_LAB_CONNECTION } from "../testing/jira-chat-lab/lab-client.mjs";
 import {
   projectAgileWitness,
@@ -20,6 +20,12 @@ const lazyDriver = vi.hoisted(() => ({ loads: 0, send: vi.fn() }));
 vi.mock("../testing/jira-chat-lab/browser-workflow-turn.mjs", () => {
   lazyDriver.loads += 1;
   return { sendBrowserTurn: lazyDriver.send };
+});
+// The step imports the real driver at call time. A fresh registry and a zero count per test keep
+// one test's load from deciding another test's "never loaded" or "loaded once" assertion.
+beforeEach(() => {
+  vi.resetModules();
+  lazyDriver.loads = 0;
 });
 afterEach(() => {
   vi.clearAllMocks();

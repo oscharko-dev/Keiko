@@ -16,7 +16,14 @@ import { activateChatModel } from "./support/chat-model-activation.js";
 // integration suites cover parser, turn-manager, and BFF persistence behavior; this smoke proves the
 // user-facing surface is a single Realtime dialogue mode and the composer stays text-capable.
 
-import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from "@playwright/test";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,8 +32,12 @@ import type { Chat, ChatMessage, GroundedAnswer } from "@oscharko-dev/keiko-cont
 import { evidenceScreenshotPath } from "./support/evidence.js";
 import { openChatComposer } from "./support/chat-composer.js";
 import { fakeDictationMediaInit } from "./support/dictation-media.js";
+import { repetitionTag } from "./support/repetition.js";
 
-const MEMORY_CAPTURE_TRANSCRIPT = "KEIKO_E2E_JOURNAL_CAPTURE: I dictate my release notes.";
+// Each repetition states its own fact (see repetitionTag).
+function memoryCaptureTranscript(info: TestInfo): string {
+  return `KEIKO_E2E_JOURNAL_CAPTURE: I dictate my release notes in round ${repetitionTag(info)}.`;
+}
 const GROUNDING_PARITY_TRANSCRIPT = "Where is repositoryParityStatus defined?";
 const GROUNDING_PARITY_CLAIM = "repositoryParityStatus is defined in the repository fixture";
 const GROUNDING_PARITY_ANSWER = `${GROUNDING_PARITY_CLAIM} [src/repository-parity.ts:2].`;
@@ -1017,12 +1028,14 @@ async function dialogueTurnFlow(page: Page, request: APIRequestContext): Promise
   await expect(restoredConversation.getByText(/KEIKO_E2E_STREAM_OK/u)).toHaveCount(1);
 }
 
-async function voiceMemoryCaptureFlow(page: Page, request: APIRequestContext): Promise<void> {
+async function voiceMemoryCaptureFlow(
+  page: Page,
+  request: APIRequestContext,
+  transcript: string,
+): Promise<void> {
   const since = Date.now() - 1_000;
   await activateChatModel(request);
-  await page.addInitScript(
-    fakeRealtimeInit({ emitTranscript: true, transcript: MEMORY_CAPTURE_TRANSCRIPT }),
-  );
+  await page.addInitScript(fakeRealtimeInit({ emitTranscript: true, transcript }));
   await stubCapability(page, FULL_REALTIME_WEBRTC_CAPABILITY);
   const chatSends = captureVoiceChatSends(page);
   await page.route("**/api/voice/speak", (route) =>
@@ -1042,12 +1055,10 @@ async function voiceMemoryCaptureFlow(page: Page, request: APIRequestContext): P
   const dialogSwitch = page.getByRole("switch", { name: "Voice dialogue mode" });
   await dialogSwitch.click();
   const conversation = page.getByRole("log", { name: "Conversation" });
-  await expect(conversation.getByText(MEMORY_CAPTURE_TRANSCRIPT, { exact: true })).toHaveCount(1);
+  await expect(conversation.getByText(transcript, { exact: true })).toHaveCount(1);
   await expect(conversation.getByText(/KEIKO_E2E_STREAM_OK/u)).toHaveCount(1);
-  await expect
-    .poll(() => persistedMemoryCaptureCount(request, since, MEMORY_CAPTURE_TRANSCRIPT))
-    .toBe(1);
-  expectCanonicalVoiceSend(chatSends, MEMORY_CAPTURE_TRANSCRIPT);
+  await expect.poll(() => persistedMemoryCaptureCount(request, since, transcript)).toBe(1);
+  expectCanonicalVoiceSend(chatSends, transcript);
 
   await dialogSwitch.click();
   await expect(dialogSwitch).toHaveAttribute("aria-checked", "false");
@@ -1483,8 +1494,9 @@ test("voice dialogue @smoke — Ogg from an Azure-style stream falls back to bro
 test("voice dialogue @smoke — turn-based identity memory stays in the private user scope", async ({
   page,
   request,
-}) => {
-  const transcript = "Hallo Keiko, ich bin Vinaq.";
+}, testInfo) => {
+  const name = `Vinaq${repetitionTag(testInfo)}`;
+  const transcript = `Hallo Keiko, ich bin ${name}.`;
   await page.addInitScript(BATCH_AUDIO_INIT);
   await stubCapability(page, BATCH_VOICE_CAPABILITY);
   await page.route("**/api/voice/transcribe", (route) =>
@@ -1503,8 +1515,8 @@ test("voice dialogue @smoke — turn-based identity memory stays in the private 
   ).toBeVisible();
   await page.getByRole("switch", { name: "Voice dialogue mode" }).click();
   await page.getByRole("button", { name: "Finish speaking" }).click();
-  await expect.poll(() => memoryRecordCountByScope(request, "user", "Vinaq")).toBe(1);
-  expect(await memoryRecordCountByScope(request, "project", "Vinaq")).toBe(0);
+  await expect.poll(() => memoryRecordCountByScope(request, "user", name)).toBe(1);
+  expect(await memoryRecordCountByScope(request, "project", name)).toBe(0);
   expect(sends.canonicalContents()).toEqual([transcript]);
   expect(sends.canonicalPayloads()[0]).toMatchObject({
     memory: { enabled: true, surface: "voice" },
@@ -1514,8 +1526,8 @@ test("voice dialogue @smoke — turn-based identity memory stays in the private 
 test("voice dialogue @smoke — canonical speech reaches Memoria Viva exactly once", async ({
   page,
   request,
-}) => {
-  await voiceMemoryCaptureFlow(page, request);
+}, testInfo) => {
+  await voiceMemoryCaptureFlow(page, request, memoryCaptureTranscript(testInfo));
 });
 
 test("voice dialogue @smoke — Composer and Voice preserve persisted grounding parity", async ({

@@ -5,7 +5,7 @@
 // was requested: vitest runs mock factories lazily on first import, so the flags
 // stay false unless something actually loads the graph. This pins the ~80ms
 // startup (measured; ~440-490ms before) structurally rather than by timing.
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CliIo } from "./runner.js";
 
 const loaded = {
@@ -73,6 +73,13 @@ function makeIo(): { io: CliIo; out: () => string } {
 }
 
 describe("GEN-PERF-CLI-001 — CLI barrel loads no heavy module graph", () => {
+  // Each test starts from a fresh module registry with no heavy graph recorded, so a test that
+  // loads one cannot leak its flag into the next one, and the barrel is really evaluated anew.
+  beforeEach(() => {
+    vi.resetModules();
+    for (const key of Object.keys(loaded) as (keyof typeof loaded)[]) loaded[key] = false;
+  });
+
   it("evaluating the public barrel requests none of the heavy packages", async () => {
     await import("./index.js");
     expect(loaded).toEqual({
