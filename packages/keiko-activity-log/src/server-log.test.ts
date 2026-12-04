@@ -724,12 +724,12 @@ describe("server activity log", () => {
     resetFsKnobs();
     // Spy first: the reset below flushes whatever an earlier test's throttle suppressed, and that
     // last-resort notice belongs in the spy, not in the runner's output.
-    vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const stderrWrite = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     // The failure notice is throttled process-wide, so a test that asserts on it must start from a
     // slate no earlier test can have used up.
     resetServerLogFailureNotices();
     // That flush belongs to the earlier test: each test counts only the writes it causes.
-    vi.mocked(process.stderr.write).mockClear();
+    stderrWrite.mockClear();
   });
 
   afterEach(() => {

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import {
   activityLogEvent,
   activityLogEventRegistration,
@@ -238,8 +238,8 @@ describe("server logger bound context", () => {
 // Every test in this suite provokes a logging failure, and a failure now produces a throttled
 // stderr notice. Silencing it keeps the run's output clean; the tests that assert on the notice
 // take the same spy back.
-function silenceStderr(): void {
-  vi.spyOn(process.stderr, "write").mockReturnValue(true);
+function silenceStderr(): MockInstance<typeof process.stderr.write> {
+  return vi.spyOn(process.stderr, "write").mockReturnValue(true);
 }
 
 function stderrNotice(call: unknown): Record<string, unknown> {
@@ -248,11 +248,11 @@ function stderrNotice(call: unknown): Record<string, unknown> {
 
 describe("server logger failure isolation", () => {
   beforeEach(() => {
-    silenceStderr();
+    const stderrWrite = silenceStderr();
     resetServerLogFailureNotices();
     // The reset flushes what an earlier test's throttle suppressed into the spy; each test counts
     // only the writes it causes.
-    vi.mocked(process.stderr.write).mockClear();
+    stderrWrite.mockClear();
   });
 
   afterEach(() => {
