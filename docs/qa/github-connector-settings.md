@@ -1,9 +1,15 @@
-# GitHub connector settings
+# GitHub connector connections
 
-Open **Settings → Connections → GitHub**. Enter the GitHub web URL and a personal access token,
-then select **Verify and save**. The account and deployment appear after GitHub confirms the
-credential. The form clears the token when you submit it. To rotate a token, select **Edit**, supply
-the replacement and save. **Verify connection** checks the saved credential.
+GitHub connections are created and managed only in the **Knowledge Pods** hub, in the same form and
+card pattern as Jira Pods (owner decision 2026-12-03, ADR-0128 D2). Settings has no connections tab.
+
+In the Knowledge Pods hub, select **Create GitHub Pod**. Name the Pod, then either choose an existing
+GitHub connection or select **Add a new connection** and enter the GitHub web URL and a personal
+access token. **Verify connection** checks the credential; the account and deployment appear after
+GitHub confirms it. The form clears the token when you submit it. Choose the Pod's repositories and
+its default repository, then select **Save GitHub Pod**. To replace a token, open the Pod's menu and
+select **Update connection**; Keiko verifies the new token at once and moves every Pod that uses the
+connection to it.
 
 | Deployment                           | Web URL                                                           | API roots                                          |
 | ------------------------------------ | ----------------------------------------------------------------- | -------------------------------------------------- |
@@ -39,7 +45,7 @@ Fine-grained permissions start as **Not yet verified**. A failed repository read
 repository was omitted from the token, approval is pending, or the account lacks access. When
 GitHub asks for single sign-on, authorize the token for that organization before retrying.
 
-Settings verifies the GitHub identity without selecting a repository. A 404 from an identity or
+Verifying a connection checks the GitHub identity without selecting a repository. A 404 from an identity or
 server metadata probe means the configured URL did not answer as a supported GitHub API. The
 repository-unavailable result applies to GitHub Pod repository selection and scoped reads, where
 a specific repository has been requested.
@@ -57,18 +63,18 @@ package uses metadata and vault ports, so the custody core remains host-agnostic
 unique connection ids and secret references. `validateFile` and `bindTargetAdmission` in
 `atlassian/credentialMetadataStore.ts` preserve the auth-reference-keyed envelope and its Data Center
 target admissions. `withGitHubConnectionStorage` and `GitHubConnectionStorageError` preserve the phase
-and closed error kind for GitHub Settings. `AtlassianCredentialMetadataStoreError` distinguishes an
+and closed error kind for GitHub connections. `AtlassianCredentialMetadataStoreError` distinguishes an
 unreadable file from invalid JSON and an invalid schema, and carries the closed kind to Jira's cleanup
 diagnostic.
 
-`GitHubConnectionCustodyError` in `github-connection-custody.ts` carries a closed Settings conflict,
+`GitHubConnectionCustodyError` in `github-connection-custody.ts` carries a closed connection conflict,
 authorization, capacity or contention code. `AtlassianCredentialCustodyError` in
 `atlassian-credential-custody.ts` retains field-level auth-scheme validation and the credential
 lookup, generation and vault errors that Jira's `custodyErrorResult` in `atlassian/credentialRoutes.ts`
 uses for its existing response contract.
 
 The orchestration stays in the adapters because each connector has its own point at which a credential
-becomes usable or stops being usable. GitHub's `save` and `verifySaved` recheck the Settings session and
+becomes usable or stops being usable. GitHub's `save` and `verifySaved` recheck the session and
 generation on both sides of their GitHub probe. `remove` withdraws the selected generation from metadata
 before retiring its ciphertext. Jira stores the selected auth scheme in `createCredential`, rotates
 the authentication generation in `updateLivePod`, and uses a separate verification revision in
@@ -88,7 +94,7 @@ finalization finish. `privateCustodyVault` and `lazyVaultPort` forward the lease
 Jira's lazy opening and error mapping.
 
 Recovery visits only the references Keiko added to its retirement journal after a failed deletion or
-rollback. It checks pending entries on the first authorized custody access, including the Settings
+rollback. It checks pending entries on the first authorized custody access, including the connection
 list, and after a new local journal entry. A replay that a busy lease or a storage fault interrupted
 is tried again by the next custody access once a wait has passed: 5 seconds, doubling up to 5
 minutes, and back to the start after a clean replay. Reads in between never touch the journal.

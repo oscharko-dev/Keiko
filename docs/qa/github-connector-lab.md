@@ -312,10 +312,11 @@ What the lab and the tests pin for a pull request too large to read at once:
 The ordinary Chat route's verified mixed Jira and GitHub offer contains 26 tool definitions.
 The production gateway bridge measured 16,263 serialized bytes and estimated 4,879 catalog
 tokens. The six GitHub definitions account for 2,447 bytes and about 755 estimated catalog
-tokens. The full first prompt, 1,024 answer tokens and 256 safety-margin tokens total 7,096
-against the existing 8,192-token overflow pin. The instruction about trimmed results added on
-2026-12-03 lengthens that prompt by roughly 60 tokens (an estimate, not remeasured); the pin test
-still passes. Larger Jira schemas reach mixed turns through
+tokens. Remeasured on 2026-12-04 at `dev` 3f079163e, after the instruction about trimmed results
+was added on 2026-12-03: the catalog is unchanged, and the full first prompt (5,915 tokens), 1,024
+answer tokens and 256 safety-margin tokens total 7,195 against the existing 8,192-token overflow
+pin (7,096 before the instruction). The pin test, "advertises and executes both base catalogs in one
+bound model request" in `packages/keiko-server/src/github/chatTurn.test.ts`, passes. Larger Jira schemas reach mixed turns through
 the same Jira discovery tools. The Jira-only catalog retains its existing default selection.
 
 ## Standalone MCP client
