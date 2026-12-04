@@ -1525,7 +1525,9 @@ jobs:
         # as non-Windows-relevant. Every non-PR event receives the full fail-open matrix.
         os: ${{ fromJSON(needs.change-scope.outputs.cross-platform-os) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Healthy Windows legs took 27-43 min (2026-12-03/04) and a slow hosted runner runs every step
+    # about 1.7x longer, so 45 min ended healthy work; 75 min still stops a hung leg.
+    timeout-minutes: 75
     permissions:
       contents: read
     steps:

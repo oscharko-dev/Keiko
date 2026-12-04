@@ -176,6 +176,27 @@ describe("GitHub managed provider", () => {
     },
   );
 
+  it("names conversation comments and review comments apart, so a model cannot read one as the other", async () => {
+    const f = fixture();
+    f.request.mockResolvedValueOnce({
+      kind: "response",
+      status: 200,
+      headers: new Headers(),
+      body: {
+        id: 902,
+        number: 43,
+        title: "Reviewed",
+        state: "open",
+        comments: 1,
+        review_comments: 2,
+      },
+    });
+    const result = await f.detail.execute({ number: 43 }, context);
+    const [item] = (result.data as { items: Record<string, unknown>[] }).items;
+    expect(item).toMatchObject({ commentCount: 1, reviewCommentCount: 2 });
+    expect(item).not.toHaveProperty("reviewCount");
+  });
+
   it("makes one exact default-repository read and counts hidden content in its projection", async () => {
     const f = fixture();
     await expect(f.detail.execute({ number: 42 }, context)).resolves.toMatchObject({

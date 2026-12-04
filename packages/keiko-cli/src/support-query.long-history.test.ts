@@ -216,6 +216,9 @@ describe("support query over a long history (#3531)", () => {
     annotate,
   }) => {
     expect(historyBytes).toBeGreaterThan(2 * RSS_GROWTH_BUDGET_MB * 1024 * 1024);
+    // The cold query must build every manifest itself, whichever test ran before it on this
+    // history (ACTIVITY_LOG_MANIFEST_DIRECTORY_NAME in the reader's manifest store).
+    rmSync(join(stateDir, "activity-log-manifests"), { recursive: true, force: true });
     const emptyStateDir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-long-history-empty-"));
     const baseline = runBuiltQuery(emptyStateDir);
     rmSync(emptyStateDir, { recursive: true, force: true });
@@ -251,6 +254,13 @@ describe("support query over a long history (#3531)", () => {
 
   it("never opens a manifest-pruned segment body (instrumented reads)", () => {
     const files = listActivityLogStoreFiles(stateDir);
+    // Builds whatever manifests this history still lacks, so the measured pass below reuses all of
+    // them whichever test ran first.
+    ensureSegmentManifests(stateDir, files, new ActivityLogScanner(stateDir), {
+      trigger: "query",
+      persist: true,
+      rebuild: false,
+    });
     const pass = ensureSegmentManifests(stateDir, files, new ActivityLogScanner(stateDir), {
       trigger: "query",
       persist: true,

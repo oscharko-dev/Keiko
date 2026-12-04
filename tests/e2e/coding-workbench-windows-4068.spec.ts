@@ -83,7 +83,11 @@ for (const refusal of [
 
 test("restores the unsent task text after a reload through the real draft route @smoke", async ({
   page,
-}) => {
+}, testInfo) => {
+  // The draft persists in the run's state directory, so a repeated run finds the previous text
+  // already restored. Typing that same text changes nothing and saves nothing; each repetition
+  // therefore types its own text.
+  const draft = `Investigate the flaky import (run ${String(testInfo.repeatEachIndex)}.${String(testInfo.retry)})`;
   const fixture = await installLiveCodingWorkbenchRuntime(page);
   await page.goto(`/${editorM11PairingFragment("coding-workbench-draft-4068")}`);
   await expect.poll(() => page.url()).not.toContain("keiko-app-session");
@@ -94,7 +98,7 @@ test("restores the unsent task text after a reload through the real draft route 
       response.request().method() === "PUT" &&
       new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/"),
   );
-  await page.getByLabel("Task instructions").fill("Investigate the flaky import");
+  await page.getByLabel("Task instructions").fill(draft);
   expect((await saved).status()).toBe(200);
 
   const restored = page.waitForResponse(
@@ -104,6 +108,6 @@ test("restores the unsent task text after a reload through the real draft route 
   );
   await page.reload();
   expect((await restored).status()).toBe(200);
-  await expect(page.getByLabel("Task instructions")).toHaveValue("Investigate the flaky import");
+  await expect(page.getByLabel("Task instructions")).toHaveValue(draft);
   fixture.assertValidRequests();
 });

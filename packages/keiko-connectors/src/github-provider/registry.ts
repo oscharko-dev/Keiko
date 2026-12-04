@@ -237,7 +237,7 @@ const COUNT_FIELDS = [
   "hiddenContentCount",
   "line",
   "fileCount",
-  "reviewCount",
+  "reviewCommentCount",
   "commentCount",
   "commitCount",
   "aheadBy",

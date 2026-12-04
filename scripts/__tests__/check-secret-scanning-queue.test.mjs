@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
+  ghFailureReason,
+  missingCiCredential,
+  runGh,
   EXIT_ERROR,
   EXIT_UNTRIAGED,
   alertQueries,
@@ -204,5 +207,88 @@ describe("check-secret-scanning-queue entry point", () => {
 
   it("returns a non-zero exit code when an alert is untriaged", () => {
     expect(main(seams({ readDocument: () => "# no dispositions\n" }))).toBe(EXIT_UNTRIAGED);
+  });
+});
+
+describe("check-secret-scanning-queue failure reasons", () => {
+  it("names a refused token without echoing GitHub's message", () => {
+    expect(ghFailureReason("gh: Bad credentials (HTTP 401)")).toEqual({
+      status: "401",
+      reason: "token-not-authorized",
+    });
+    // 403 is both a token without the alert permission and GitHub's secondary rate limit.
+    expect(ghFailureReason("gh: Resource not accessible by integration (HTTP 403)")).toEqual({
+      status: "403",
+      reason: "token-refused-or-rate-limited",
+    });
+  });
+
+  it("names a listing that is unavailable for the repository", () => {
+    expect(ghFailureReason("gh: Not Found (HTTP 404)")).toEqual({
+      status: "404",
+      reason: "not-available-for-repository",
+    });
+  });
+
+  it("keeps an unrecognized failure a plain request failure", () => {
+    expect(ghFailureReason("")).toEqual({ status: "unknown", reason: "request-failed" });
+    expect(ghFailureReason(undefined)).toEqual({ status: "unknown", reason: "request-failed" });
+    expect(ghFailureReason("gh: server error (HTTP 502)")).toEqual({
+      status: "502",
+      reason: "request-failed",
+    });
+    expect(ghFailureReason("HTTP 4031 seconds")).toEqual({
+      status: "unknown",
+      reason: "request-failed",
+    });
+  });
+
+  it("names the missing credential in GitHub Actions before any request", () => {
+    const spawn = vi.fn();
+    expect(() =>
+      runGh("q", { env: { GITHUB_ACTIONS: "true" }, spawn, executable: () => "gh" }),
+    ).toThrow(
+      "no secret-scanning read credential is configured (SECRET_SCANNING_READ_TOKEN in the secret-scanning-read environment)",
+    );
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("reports a refused listing by exit code, status and reason, never GitHub's text", () => {
+    const stderr = "gh: Resource not accessible by integration: private-detail (HTTP 403)";
+    const spawn = vi.fn(() => ({ status: 1, stdout: "", stderr }));
+    let error;
+    try {
+      runGh("q", { env: { GITHUB_ACTIONS: "true", GH_TOKEN: "x" }, spawn, executable: () => "gh" });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error?.message).toBe(
+      "GitHub API request failed (exit 1, HTTP 403: token-refused-or-rate-limited)",
+    );
+    expect(error?.message).not.toContain("private-detail");
+    expect(spawn).toHaveBeenCalledWith(
+      "gh",
+      ghArguments("q"),
+      expect.objectContaining({ encoding: "utf8" }),
+    );
+  });
+
+  it("reads every page of a successful listing", () => {
+    const spawn = vi.fn(() => ({
+      status: 0,
+      stdout: JSON.stringify([[alert(1, "a")], [alert(2, "b")]]),
+      stderr: "",
+    }));
+    expect(runGh("q", { env: {}, spawn, executable: () => "gh" })).toEqual([
+      alert(1, "a"),
+      alert(2, "b"),
+    ]);
+  });
+
+  it("requires the dedicated read credential in GitHub Actions only", () => {
+    expect(missingCiCredential({ GITHUB_ACTIONS: "true" })).toBe(true);
+    expect(missingCiCredential({ GITHUB_ACTIONS: "true", GH_TOKEN: "" })).toBe(true);
+    expect(missingCiCredential({ GITHUB_ACTIONS: "true", GH_TOKEN: "x" })).toBe(false);
+    expect(missingCiCredential({})).toBe(false);
   });
 });

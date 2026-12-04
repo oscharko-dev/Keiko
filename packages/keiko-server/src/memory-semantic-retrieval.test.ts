@@ -26,6 +26,7 @@ import { UI_HOST } from "./server.js";
 import { defaultServerDiagnosticSink, type ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { buildCspHeader } from "./csp.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
+import { resetChatAutoMaintenanceCursorForTests } from "./chat-handlers.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
 import {
   buildConversationRetrievalSignals,
@@ -385,6 +386,8 @@ async function createChat(): Promise<string> {
 }
 
 beforeEach(async () => {
+  // Any earlier chat in this file would otherwise have spent the process-wide maintenance interval.
+  resetChatAutoMaintenanceCursorForTests();
   staticRoot = mkdtempSync(join(realpathSync(tmpdir()), "keiko-sem-static-"));
   tmp = mkdtempSync(join(realpathSync(tmpdir()), "keiko-sem-"));
   projectDir = join(tmp, "repo");

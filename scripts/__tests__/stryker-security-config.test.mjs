@@ -37,6 +37,35 @@ describe("security mutation Stryker configuration", () => {
     expect(config.concurrency).toBe(16);
   });
 
+  // The Activity Log writer refuses every claim off the main thread (ADR-0179: a worker shares the
+  // pid but not the process-wide owner slot), so a test that opens a writer fails in a worker
+  // thread. Stryker's Vitest runner defaults to the `threads` pool, and the scheduled dry run of
+  // 2026-12-04 died on exactly that refusal (debugLaunchPlan's npm-closure test, OpenCode's V2
+  // transport-failure evidence). Both mutation configs run the tests in forked processes, as the
+  // ordinary suite does.
+  it.each(["stryker.security.conf.json", "stryker.debug-launch.security.conf.json"])(
+    "runs %s in forked processes, where a test may own the Activity Log writer",
+    async (path) => {
+      const config = JSON.parse(await readFile(path, "utf8"));
+
+      expect(config.vitest.pool).toBe("forks");
+    },
+  );
+
+  // Stryker's default type-check preprocessor writes `// @ts-nocheck` into every JavaScript and
+  // TypeScript file it copies into the sandbox. Vitest only strips types and never checks them, so
+  // the header buys nothing, while it changes the bytes of files the tests hash: the dry run of
+  // 2026-12-04 failed "pins helpers built from the helper source this repository carries" because
+  // native/secure-workspace-read/test-protocol.mjs no longer matched its pinned digest.
+  it.each(["stryker.security.conf.json", "stryker.debug-launch.security.conf.json"])(
+    "copies %s's sandbox files byte for byte",
+    async (path) => {
+      const config = JSON.parse(await readFile(path, "utf8"));
+
+      expect(config.disableTypeChecks).toBe(false);
+    },
+  );
+
   // Stryker's default dry-run budget is five minutes, and the covered matrix outgrew it: the
   // scheduled lane died at exactly 5:01 with "Initial test run timed out!" on six consecutive days
   // (2026-09-07..09-12), BEFORE a single mutant ran -- so the issue it filed reported a "mutation
@@ -48,6 +77,21 @@ describe("security mutation Stryker configuration", () => {
 
     expect(config.dryRunTimeoutMinutes).toBeGreaterThan(5);
     expect(config.dryRunTimeoutMinutes).toBe(20);
+  });
+
+  // A `*.built.test.ts` file runs the built package in a child process, so it never sees the source a
+  // mutation run instruments; inside the sandbox that source is necessarily newer than dist/, and
+  // redaction-yaml.stack.built.test.ts refuses to run against a dist/ older than its source.
+  it("keeps the security tests that run the built package out of the mutation dry run", async () => {
+    const config = await loadSecurityMutationConfig();
+    const pattern = "packages/keiko-security/src/**/!(*.built).test.ts";
+    const built = "packages/keiko-security/src/redaction-yaml.stack.built.test.ts";
+
+    expect(config.testFiles).toContain(pattern);
+    expect(config.testFiles).not.toContain("packages/keiko-security/src/**/*.test.ts");
+    expect(globSync(built)).toEqual([built]);
+    expect(globSync(pattern)).not.toContain(built);
+    expect(globSync(pattern)).toContain("packages/keiko-security/src/redaction-yaml.stack.test.ts");
   });
 
   it("keeps the OpenCode functional pipeline out of the mutation dry-run", async () => {
