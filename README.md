@@ -128,6 +128,13 @@ Connected folders do not need Git metadata or a `package.json`. Run `npx keiko i
 - The UI can create a local runtime config during first-run setup. To list models, Keiko calls the gateway model list endpoint you configured — credentials stay in your local config.
 - Keiko serves loopback only: `npx keiko start` and the UI validate a loopback host value, and the server always binds `127.0.0.1`. `npx keiko start --port <n>` sets the Port to bind (default: 1983).
 
+## What's new in 1.5.15
+
+- **GitHub in Knowledge Pods.** Connect github.com, GitHub Enterprise Cloud or GitHub Enterprise Server with a token in the Knowledge Pods hub; Keiko checks the connection when you save it. A GitHub Pod names the repositories it may read. Bind it to a Chat or a Coding Workbench run and ask about pull requests: description, changed files, diffs, checks, reviews, comments and your review queue. Keiko only reads, stays inside the Pod's repositories, and says when GitHub trimmed or refused part of an answer.
+- **Windows: no console windows.** Server child processes start without opening a console window.
+- **Window layout kept.** Windows you placed keep their layout when the workspace is resized.
+- **Security update.** DOMPurify 3.5.1.
+
 ## What's new in 1.5.14
 
 - **Dialog headers are back in shape.** The New window and relationship dialogs show their icon, title, subtitle and close button in one row again, and the close button has its size, hover and focus ring. The rules were lost when the window launcher was removed in 1.5.13.

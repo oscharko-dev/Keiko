@@ -671,6 +671,21 @@ the Linux gates container (Node 26.13.1) on a copy that carries the real commit,
 equivalence harness, browser capture, editor capture and the accessibility proof (0 serious or
 critical violations).
 
+## Release 1.5.15 input metadata — 2026-12-04
+
+The release changes the version fields of `package.json`, `package-lock.json` and
+`packages/keiko-ui/package.json`. No stylesheet or capture reads them. The diff of the three files
+against `dev` was checked: every changed line is a `version` field or an internal
+`@oscharko-dev/*` version specifier, so the version-only exception above applies. Only those three
+input digests were updated in the four proofs; the other digests, captures, the rendered CSS digest,
+the measurements, the tolerances and the accessibility records are unchanged, and no producer was
+rerun.
+
+PR #4629 uses the same exception when merging this release into the GitHub connector integration.
+The three declared manifests differ from its measured Linux run only in internal version fields and
+specifiers. The shared source hash generator updated those three input digests in all four proofs.
+The proofs retain the captures and verification results from that Linux run.
+
 ## Release 1.5.14 input metadata — 2026-12-01
 
 The release changes the version fields of `package.json`, `package-lock.json` and

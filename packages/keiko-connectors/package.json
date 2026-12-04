@@ -1,6 +1,6 @@
 {
   "name": "@oscharko-dev/keiko-connectors",
-  "version": "1.5.14",
+  "version": "1.5.15",
   "type": "module",
   "license": "Apache-2.0",
   "description": "Internal host-agnostic Atlassian connector adapters and Jira provider. Concrete egress and persistence are injected through ports. Bundled with Keiko.",
@@ -73,9 +73,9 @@
     "node": ">=26.13.1 <27"
   },
   "dependencies": {
-    "@oscharko-dev/keiko-contracts": "1.5.14",
-    "@oscharko-dev/keiko-security": "1.5.14",
-    "@oscharko-dev/keiko-tool-catalog": "1.5.14",
+    "@oscharko-dev/keiko-contracts": "1.5.15",
+    "@oscharko-dev/keiko-security": "1.5.15",
+    "@oscharko-dev/keiko-tool-catalog": "1.5.15",
     "marked": "18.4.0"
   },
   "private": true

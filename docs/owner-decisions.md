@@ -156,6 +156,15 @@ belongs to the central gateway configuration. Local pod storage does not imply l
 providers. Preserve existing model-use policy, containment and audit guards; see
 [Knowledge Pods](local-knowledge/knowledge-pods.md).
 
+## Second `dev` integrator (2026-12-04)
+
+The GitHub account `HendrikD2005` may merge pull requests into `dev` and arm native auto-merge, under
+the same preconditions as the owner account `oscharko`: every required check green on the exact
+current head and every review conversation resolved. No other account integrates into `dev`.
+Branch protection on `dev` allows pushes only from these two accounts; it grants no bypass of a
+required check or review rule. Publishing a release and dismissing a review stay with `oscharko`
+(ADR-0135).
+
 ## Pods are configured in one place (2026-12-03)
 
 A Jira Pod and a GitHub Pod are created, checked, renewed and removed in the Knowledge Pods hub
