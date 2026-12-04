@@ -1,8 +1,15 @@
+import { Buffer } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
 import { Lexer, type Token, type Tokens } from "marked";
+import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
 import { readGitHubReviewFacts, renderGitHubReviewFacts } from "./reviewFacts.js";
-import type { GitHubReadBinding, GitHubHttpReadResult } from "./provider.js";
+import type { GitHubReviewToolSession } from "./reviewTools.js";
+import {
+  createGitHubReadProvider,
+  type GitHubReadBinding,
+  type GitHubHttpReadResult,
+} from "./provider.js";
 import type { GitHubReviewRead } from "./reviewPull.js";
 
 const repository = { id: 8, owner: "team", name: "product" };
@@ -87,6 +94,98 @@ function upstream(readback = upstreamPull): GitHubReviewRead {
     return reply({ id: 8, full_name: "team/product", node_id: "NODE_team_product" });
   };
 }
+
+function templateFile(index: number): { name: string; path: string; type: string } {
+  const name = `review-${String(index).padStart(2, "0")}.md`;
+  return { name, path: `.github/review-templates/${name}`, type: "file" };
+}
+
+function templateBody(index: number): string {
+  return [
+    "---",
+    "keiko: github-review-template",
+    `name: Team Review ${String(index)}`,
+    "version: 1",
+    "language: en",
+    "summarySection: Summary",
+    "---",
+    "## Summary",
+    "Describe the change.",
+    "## Risks",
+    "List only linked risks.",
+  ].join("\n");
+}
+
+function templateRequests(): { readonly request: GitHubReviewRead; readonly reads: number[] } {
+  const directory = Array.from({ length: 60 }, (_, index) => templateFile(index));
+  const reads: number[] = [];
+  const facts = upstream();
+  const request: GitHubReviewRead = (operation) => {
+    if (operation.kind !== "rest") return facts(operation);
+    if (operation.path.endsWith("/commits")) return reply([{ sha: base }]);
+    if (operation.path.endsWith("/review-templates")) return reply(directory);
+    const index = directory.findIndex(({ path }) => operation.path.endsWith(path));
+    const file = directory[index];
+    if (file === undefined) return facts(operation);
+    reads.push(index);
+    return reply({
+      ...file,
+      encoding: "base64",
+      content: Buffer.from(templateBody(index)).toString("base64"),
+    });
+  };
+  return { request, reads };
+}
+
+it("stages only an offered template and makes the 60-file search explicitly pageable", async () => {
+  const { request, reads } = templateRequests();
+  const invocation: ManagedMcpInvocationContext = {
+    invocationId: "template-test",
+    correlationId: "template-test",
+    signal: new AbortController().signal,
+    beforeEffect: () => true,
+  };
+  const tools = createGitHubReadProvider({
+    binding: () => binding,
+    request: (_binding, operation) => request(operation),
+    maxTextBytes: () => 2048,
+    activity: { recordRead: vi.fn() },
+    reviewSnapshotOwner: (context: ManagedMcpInvocationContext) => context,
+    reviewTemplates: () => ({}),
+    reviewSession: () => ({
+      stage: (draft): ReturnType<GitHubReviewToolSession["stage"]> => ({
+        ...draft,
+        id: "synthetic-draft",
+      }),
+      submit: vi.fn(),
+      reply: vi.fn(),
+    }),
+  }).tools();
+  const stage = tools.find(({ name }) => name === "github.stage-review");
+  const list = tools.find(({ name }) => name === "github.review-templates");
+  if (stage === undefined || list === undefined) throw new TypeError("GitHub tool unavailable");
+  const args = { number: 2, summary: "Change summary", template: "Team Review 25" };
+  await expect(stage.execute({ ...args, template: "Unknown" }, invocation)).resolves.toMatchObject({
+    data: { outcome: "refused", reason: "template-not-selected", nextPage: 1 },
+  });
+  expect(reads).toHaveLength(0);
+  const query = { number: args.number, template: args.template };
+  await expect(list.execute(query, invocation)).resolves.toMatchObject({
+    data: { templates: [], nextPage: 2 },
+  });
+  expect(reads).toHaveLength(20);
+  await expect(list.execute({ ...query, page: 2 }, invocation)).resolves.toMatchObject({
+    data: { templates: [{ name: args.template, commit: base }] },
+  });
+  expect(reads).toHaveLength(40);
+  await expect(stage.execute(args, { ...invocation })).resolves.toMatchObject({
+    data: { outcome: "refused", reason: "template-not-selected" },
+  });
+  await expect(stage.execute(args, invocation)).resolves.toMatchObject({
+    data: { outcome: "staged", findings: [{ kind: "empty", heading: "Risks" }] },
+  });
+  expect(reads).toHaveLength(40);
+});
 
 describe("GitHub review facts", () => {
   it("joins every GitHub fact source and renders the same result from the same head", async () => {

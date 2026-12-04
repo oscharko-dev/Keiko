@@ -87,18 +87,27 @@ export function gitHubTemplateSource(value: unknown): GitHubPodTemplateSource | 
   if (record === undefined) return undefined;
   const { directory } = record;
   if (directory !== undefined && !isGitHubReviewTemplateDirectory(directory)) return undefined;
-  const options =
-    directory === undefined || directory === GITHUB_REVIEW_TEMPLATE_DIRECTORY ? {} : { directory };
-  const keys = Object.keys(record);
-  const extra = directory === undefined ? 0 : 1;
-  if (record.kind === "repository" && keys.length === 1 + extra)
-    return { ...DEFAULT_GITHUB_TEMPLATE_SOURCE, ...options };
+  const source = templateSourceKind(
+    record,
+    Object.keys(record).length - Number(directory !== undefined),
+  );
+  if (source === undefined) return undefined;
+  return directory === undefined || directory === GITHUB_REVIEW_TEMPLATE_DIRECTORY
+    ? source
+    : { ...source, directory };
+}
+
+function templateSourceKind(
+  record: Readonly<Record<string, unknown>>,
+  keys: number,
+): GitHubPodTemplateSource | undefined {
+  if (record.kind === "repository" && keys === 1) return DEFAULT_GITHUB_TEMPLATE_SOURCE;
   if (
     record.kind === "organization-repository" &&
-    keys.length === 2 + extra &&
+    keys === 2 &&
     positivePodInteger(record.repositoryId)
   )
-    return { kind: "organization-repository", repositoryId: record.repositoryId, ...options };
+    return { kind: "organization-repository", repositoryId: record.repositoryId };
   return undefined;
 }
 

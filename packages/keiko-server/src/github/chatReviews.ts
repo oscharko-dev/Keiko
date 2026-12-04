@@ -203,8 +203,10 @@ function chatWritePorts(
     read: (query) => runtime.request(pod.pod.connection, query, request),
     write: (query, current) => send(pod.pod.connection, query, { ...request, current }),
     journal,
-    failure: (error): void => {
-      recordGitHubChatSourceError(deps.diagnostics, correlationId, "authority", error);
+    failureLog: {
+      record: (error): void => {
+        recordGitHubChatSourceError(deps.diagnostics, correlationId, "authority", error);
+      },
     },
   };
 }

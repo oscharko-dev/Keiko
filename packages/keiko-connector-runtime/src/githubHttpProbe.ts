@@ -491,11 +491,11 @@ export async function verifyGatewayGitHubConnection(
     return verification.status === "verified" ? { ...verification, target } : verification;
   } catch (error) {
     options.signal?.throwIfAborted();
-    return gatewayVerificationFailure(options, error);
+    return recordGatewayVerificationFailure(options, error);
   }
 }
 
-function gatewayVerificationFailure(
+function recordGatewayVerificationFailure(
   options: GitHubGatewayVerificationOptions,
   error: unknown,
 ): GitHubVerifiedCandidate {

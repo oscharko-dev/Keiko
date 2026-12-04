@@ -35114,6 +35114,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "limit-exceeded",
           "unsafe-pattern",
           "no-rules",
+          "template-not-selected",
         ],
       },
     },

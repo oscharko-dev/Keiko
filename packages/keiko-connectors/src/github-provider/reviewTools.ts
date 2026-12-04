@@ -41,8 +41,12 @@ import {
   type GitHubReviewSubmitResult,
 } from "./reviewSubmit.js";
 import { GITHUB_REVIEW_LANGUAGE_INPUT } from "./reviewSummaryTool.js";
-import { GITHUB_TEMPLATE_NAME_INPUT, reviewTemplatesForPull } from "./reviewTemplateTool.js";
-import { MAX_GITHUB_TEMPLATE_PAGES, type GitHubReviewTemplateSnapshot } from "./reviewTemplates.js";
+import {
+  GITHUB_TEMPLATE_NAME_INPUT,
+  offeredGitHubReviewTemplate,
+  type GitHubReviewTemplateOffers,
+} from "./reviewTemplateTool.js";
+import type { GitHubReviewTemplateCandidate } from "./reviewTemplates.js";
 
 export const GITHUB_STAGE_REVIEW = "github.stage-review";
 export const GITHUB_SUBMIT_REVIEW = "github.submit-review";
@@ -144,6 +148,7 @@ const RESULT = object(
     factBlock: TEXT,
     findings: { type: "array", maxItems: 50, items: ISSUE },
     omittedRisks: COUNT,
+    nextPage: COUNT,
   },
   ["operation", "outcome"],
 );
@@ -182,7 +187,7 @@ function declaration(
 export const GITHUB_REVIEW_WORKFLOW = [
   declaration(
     GITHUB_STAGE_REVIEW,
-    "Stage a pull-request review in Keiko with linked risks and optional template sections. Staging sends nothing to GitHub.",
+    "Stage a Keiko review draft. Before staging with a template, read it with the GitHub review-templates operation.",
     STAGE_INPUT,
     "read",
   ),
@@ -234,7 +239,7 @@ const READ_MESSAGES: Readonly<Record<string, string>> = {
     "The review exceeds GitHub's body limit. Shorten it and stage it again before confirming.",
   "invalid-arguments": "Use the declared fields to prepare the review.",
   "template-not-selected":
-    "Choose an available review template or ask Keiko to stage a review without a template.",
+    "Read the named template with the GitHub review-templates operation. Follow its next page when needed, or ask the person to proceed without a template.",
 };
 
 export function gitHubReviewWorkflowMessage(reason: GitHubReviewSubmitFailure): string {
@@ -244,13 +249,14 @@ export function gitHubReviewWorkflowMessage(reason: GitHubReviewSubmitFailure): 
   );
 }
 
-function refusal(operation: string, reason: string): ManagedMcpToolResult {
+function refusal(operation: string, reason: string, nextPage?: number): ManagedMcpToolResult {
   return {
     isError: true,
     data: {
       operation,
       outcome: "refused",
       reason,
+      ...(nextPage === undefined ? {} : { nextPage }),
       message:
         READ_MESSAGES[reason] ??
         "Check the GitHub Pod and pull request. Keiko could not complete this operation.",
@@ -302,6 +308,7 @@ function content(args: CatalogJsonObject): GitHubReviewContent {
 
 async function stageReview<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
+  offers: GitHubReviewTemplateOffers,
   session: GitHubReviewToolSession,
   args: CatalogJsonObject,
   context: Context,
@@ -309,42 +316,24 @@ async function stageReview<Context extends ManagedMcpInvocationContext>(
   const access = await resolveGitHubReviewAccess(options, GITHUB_STAGE_REVIEW, args, context);
   if ("reason" in access) return refusal(GITHUB_STAGE_REVIEW, access.reason);
   const { read, binding, pull } = access;
+  const name = access.args.template;
+  const template =
+    typeof name === "string"
+      ? offeredGitHubReviewTemplate(offers, options.reviewSnapshotOwner?.(context), access, name)
+      : undefined;
+  if (typeof name === "string" && template === undefined) {
+    options.reviewTemplates?.(context).observe?.({
+      phase: "select",
+      source: "none",
+      outcome: "advisory",
+      count: 0,
+      reason: "template-not-selected",
+    });
+    return refusal(GITHUB_STAGE_REVIEW, "template-not-selected", 1);
+  }
   const facts = await readGitHubReviewFacts(read, binding, pull);
   if ("reason" in facts) return refusal(GITHUB_STAGE_REVIEW, facts.reason);
-  const selection = await stageTemplate(options, access, context);
-  if (selection?.unavailable[0] !== undefined)
-    return refusal(GITHUB_STAGE_REVIEW, selection.unavailable[0]);
-  if (selection?.templates.length === 0)
-    return refusal(GITHUB_STAGE_REVIEW, "template-not-selected");
-  return stageBody(session, access, context, facts, selection);
-}
-
-async function stageTemplate<Context extends ManagedMcpInvocationContext>(
-  options: GitHubReadProviderOptions<Context>,
-  access: GitHubReviewAccess,
-  context: Context,
-): Promise<Awaited<ReturnType<typeof reviewTemplatesForPull>> | undefined> {
-  const { args, read, binding, pull } = access;
-  if (typeof args.template !== "string") return undefined;
-  const source = options.reviewTemplates?.(context);
-  const snapshot: GitHubReviewTemplateSnapshot = {};
-  for (let page = 1; page <= MAX_GITHUB_TEMPLATE_PAGES; page += 1) {
-    const selection = await reviewTemplatesForPull(
-      read,
-      binding,
-      pull,
-      { ...source, snapshot, page },
-      args.template,
-    );
-    if (
-      selection.templates.length > 0 ||
-      selection.unavailable.length > 0 ||
-      !selection.truncated ||
-      page === MAX_GITHUB_TEMPLATE_PAGES
-    )
-      return selection;
-  }
-  return undefined;
+  return stageBody(session, access, context, facts, template);
 }
 
 async function stageBody(
@@ -352,10 +341,9 @@ async function stageBody(
   access: GitHubReviewAccess,
   context: ManagedMcpInvocationContext,
   facts: GitHubReviewFacts,
-  selection: Awaited<ReturnType<typeof reviewTemplatesForPull>> | undefined,
+  template: GitHubReviewTemplateCandidate | undefined,
 ): Promise<ManagedMcpToolResult> {
   const { args, pull } = access;
-  const template = selection?.templates[0];
   const draft = reviewDraftBody({
     head: pull.snapshot.head,
     facts,
@@ -420,6 +408,7 @@ function submissionResult(
 
 async function runWorkflow<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
+  offers: GitHubReviewTemplateOffers,
   name: string,
   args: CatalogJsonObject,
   context: Context,
@@ -427,7 +416,7 @@ async function runWorkflow<Context extends ManagedMcpInvocationContext>(
   const session = options.reviewSession?.(context);
   if (session === undefined || !context.beforeEffect())
     return refusal(name, "confirmation-required");
-  if (name === GITHUB_STAGE_REVIEW) return stageReview(options, session, args, context);
+  if (name === GITHUB_STAGE_REVIEW) return stageReview(options, offers, session, args, context);
   if (name === GITHUB_SUBMIT_REVIEW) return submitWorkflow(session, args);
   return replyWorkflow(options, session, args, context);
 }
@@ -492,9 +481,10 @@ export function gitHubReviewEvent(value: unknown): GitHubReviewEvent | undefined
 
 export function createGitHubReviewWorkflowTools<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
+  offers: GitHubReviewTemplateOffers,
 ): readonly ManagedMcpTool<Context>[] {
   return GITHUB_REVIEW_WORKFLOW.map((definition) => ({
     ...definition,
-    execute: (args, context) => runWorkflow(options, definition.name, args, context),
+    execute: (args, context) => runWorkflow(options, offers, definition.name, args, context),
   }));
 }

@@ -77,6 +77,7 @@ const TEMPLATE = defineActivityLogOperation({
         "limit-exceeded",
         "unsafe-pattern",
         "no-rules",
+        "template-not-selected",
       ],
     },
   },

@@ -1612,9 +1612,10 @@ transport records without retaining the repository name, pull request number, au
 credential.
 
 `github.review.template` records the phase of a template operation, its source tier, a closed
-outcome, the read refusal or parse error code, and the count of paths, parse findings or matches. The phase identifies
-which count was recorded. Events share the review's correlation. They contain no heading,
-instruction, filename, branch, repository, credential or review text.
+outcome, the read refusal or parse error code, and the count of paths, parse findings or matches.
+The selection phase records `template-not-selected` when a draft requests a named template that
+the current review session has yet to read. Events share the review's correlation. They contain
+no heading, instruction, filename, branch, repository, credential or review text.
 
 `github.review.facts` records whether the review summary was complete, incomplete, or refused.
 `unavailable` counts missing fact groups. An incomplete result also records a closed refusal for

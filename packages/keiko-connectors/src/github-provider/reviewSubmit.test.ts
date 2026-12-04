@@ -62,7 +62,7 @@ function fixture(): {
     current: () => true,
     consume,
     write,
-    failure: vi.fn(),
+    failureLog: { record: vi.fn() },
     journal: {
       state: (key) => (seen.has(key) ? "attempted" : "fresh"),
       owns: (key) => seen.has(key),

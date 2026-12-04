@@ -60,7 +60,7 @@ export interface GitHubTemplateObservation {
   readonly source: TemplateSource | "none";
   readonly outcome: "completed" | "unavailable" | "refused" | "advisory";
   readonly count: number;
-  readonly reason?: GitHubReadRefusal | GitHubTemplateParseError["code"];
+  readonly reason?: GitHubReadRefusal | GitHubTemplateParseError["code"] | "template-not-selected";
 }
 
 interface TemplateOptions {
@@ -109,6 +109,13 @@ const MAX_ERRORS = 20;
 
 function unavailable(work: SelectionWork, reason: GitHubReadRefusal): void {
   if (!work.unavailable.includes(reason)) work.unavailable.push(reason);
+}
+
+function recordTemplateObservation(
+  options: TemplateOptions,
+  observation: GitHubTemplateObservation,
+): void {
+  options.observe?.(observation);
 }
 
 async function defaultCommit(
@@ -207,7 +214,7 @@ function parseTemplate(
     work.errors.push(...parsed.errors.slice(0, remaining));
     work.truncated ||= parsed.errors.length > remaining;
   }
-  options.observe?.({
+  recordTemplateObservation(options, {
     phase: "parse",
     source: source.kind,
     outcome: parsed.ok ? "completed" : "refused",
@@ -300,7 +307,7 @@ function observeRemotePage(
   count: number,
 ): void {
   const reason = failures.at(-1);
-  options.observe?.({
+  recordTemplateObservation(options, {
     phase: "read",
     source: kind,
     outcome: reason === undefined ? "completed" : "unavailable",
@@ -368,7 +375,7 @@ export async function loadGitHubReviewTemplates(
   const choice = selected(work, subject, name);
   const listing = options.snapshot?.listing;
   if (listing !== undefined && choice.templates.length > 0) listing.matched = true;
-  options.observe?.({
+  recordTemplateObservation(options, {
     phase: "select",
     source: choice.templates[0]?.source.kind ?? "none",
     outcome: choice.templates.length === 0 ? "advisory" : "completed",
@@ -439,7 +446,7 @@ function personalTemplates(options: TemplateOptions, work: SelectionWork): void 
   } catch {
     const reason = "github-response-unavailable";
     unavailable(work, reason);
-    options.observe?.({
+    recordTemplateObservation(options, {
       phase: "read",
       source: "personal",
       outcome: "unavailable",

@@ -78,7 +78,9 @@ export interface GitHubReviewSubmitPorts {
   /** Checks the current submission admission and consumes its exact one-use proof at dispatch. */
   readonly current: () => boolean;
   readonly consume: () => boolean;
-  readonly failure: (error: unknown) => void;
+  readonly failureLog: {
+    readonly record: (error: unknown) => void;
+  };
 }
 
 const STATES: Readonly<Record<GitHubReviewEvent, string>> = {
@@ -399,7 +401,7 @@ async function sendReview(
     if (id !== undefined && (await reviewMatches(ports.read, draft, event, id)))
       return published(draft, id, false);
   } catch (error) {
-    ports.failure(error);
+    ports.failureLog.record(error);
   }
   return reconcileIfAvailable(ports, draft, event, pull);
 }
@@ -438,7 +440,7 @@ async function reconcileIfAvailable(
   try {
     return await reconcile(ports.read, draft, event, pull);
   } catch (error) {
-    ports.failure(error);
+    ports.failureLog.record(error);
     return refused("outcome-unknown");
   }
 }
@@ -495,7 +497,7 @@ async function reviewHeadAfterPublication(
       };
     }
   } catch (error) {
-    ports.failure(error);
+    ports.failureLog.record(error);
   }
   return { ...result, revisionState: "unverified" };
 }
@@ -552,7 +554,7 @@ async function findReply(
       ? replyResult(reply, id, true)
       : refused("outcome-unknown");
   } catch (error) {
-    ports.failure(error);
+    ports.failureLog.record(error);
     return refused("outcome-unknown");
   }
 }
@@ -579,7 +581,7 @@ async function sendReply(
       if (row?.id === id && replyMatches(reply, row)) return replyResult(reply, id, false);
     }
   } catch (error) {
-    ports.failure(error);
+    ports.failureLog.record(error);
   }
   return findReply(ports, reply);
 }

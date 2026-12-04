@@ -196,8 +196,10 @@ function journalFor(
       toolName: operation,
       operation,
     }),
-    failure: (error): void => {
-      recordGitHubChatSourceError(undefined, runId, "authority", error);
+    failureLog: {
+      record: (error): void => {
+        recordGitHubChatSourceError(undefined, runId, "authority", error);
+      },
     },
   };
 }

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5d8803c268740337f6d264c442fb2693a606f1634f36f0dd12164bd07fb4fa01",
+    "catalogDigest": "147996cb9e25e704569556ea7982e02f5ba5adc6499a8fdc8947bb5014cb9425",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36427,10 +36427,10 @@
         "failureClasses": ["github-operation-read"],
         "proofIds": ["github.review.facts.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:92",
+        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:93",
         "emitterSites": [
-          "packages/keiko-server/src/github/reviewActivity.ts:296",
-          "packages/keiko-server/src/github/reviewActivity.ts:306"
+          "packages/keiko-server/src/github/reviewActivity.ts:297",
+          "packages/keiko-server/src/github/reviewActivity.ts:307"
         ]
       },
       {
@@ -36511,7 +36511,8 @@
               "invalid-value",
               "limit-exceeded",
               "unsafe-pattern",
-              "no-rules"
+              "no-rules",
+              "template-not-selected"
             ]
           }
         },
@@ -36528,7 +36529,7 @@
         "proofIds": ["github.review.template.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:15",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:326"]
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:327"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36606,8 +36607,8 @@
         "failureClasses": ["github-review-workflow"],
         "proofIds": ["github.review.workflow.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:154",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:226"]
+        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:155",
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:227"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -133455,7 +133456,7 @@
     {
       "op": "github.review.facts",
       "category": "gateway",
-      "site": "packages/keiko-server/src/github/reviewActivity.ts:95",
+      "site": "packages/keiko-server/src/github/reviewActivity.ts:96",
       "package": "keiko-server"
     },
     {
@@ -133467,7 +133468,7 @@
     {
       "op": "github.review.workflow",
       "category": "gateway",
-      "site": "packages/keiko-server/src/github/reviewActivity.ts:157",
+      "site": "packages/keiko-server/src/github/reviewActivity.ts:158",
       "package": "keiko-server"
     },
     {

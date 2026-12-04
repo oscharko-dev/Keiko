@@ -47,6 +47,7 @@ import {
 } from "./repositoryScope.js";
 import {
   createGitHubReviewTemplateTool,
+  type GitHubReviewTemplateOffers,
   type GitHubTemplateSourceOptions,
 } from "./reviewTemplateTool.js";
 import {
@@ -589,12 +590,13 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
       },
     }),
   );
+  const offers: GitHubReviewTemplateOffers = new WeakMap();
   const review =
-    options.reviewTemplates === undefined ? [] : [createGitHubReviewTemplateTool(options)];
+    options.reviewTemplates === undefined ? [] : [createGitHubReviewTemplateTool(options, offers)];
   const summary =
     options.recordReviewFacts === undefined ? [] : [createGitHubReviewSummaryTool(options)];
   const workflows =
-    options.reviewSession === undefined ? [] : createGitHubReviewWorkflowTools(options);
+    options.reviewSession === undefined ? [] : createGitHubReviewWorkflowTools(options, offers);
   const tools = Object.freeze([...reads, ...review, ...summary, ...workflows]);
   return Object.freeze({ id: "github", tools: () => tools });
 }

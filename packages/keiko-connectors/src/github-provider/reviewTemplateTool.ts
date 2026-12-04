@@ -1,4 +1,5 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { normalizeGitHubReviewHeading } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type {
   ManagedMcpInvocationContext,
   ManagedMcpTool,
@@ -24,6 +25,8 @@ import {
 
 export const GITHUB_REVIEW_TEMPLATES = "github.review-templates";
 const MAX_RESULT_BYTES = 60_000;
+const MAX_OFFERED_TEMPLATES = 80;
+const MAX_TEMPLATE_ERRORS = 20;
 const STRING = { type: "string" } as const;
 export const GITHUB_TEMPLATE_NAME_INPUT = { type: "string", maxLength: 120 } as const;
 const NATURAL = { type: "integer", minimum: 0 } as const;
@@ -175,9 +178,11 @@ function safeResult(
   selection: GitHubReviewTemplateSelection,
   pull: GitHubReviewPull,
   page: number,
-): CatalogJsonObject {
-  const templates: CatalogJsonObject[] = [];
-  const errors = selection.errors.slice(0, 20).map(({ code, key, line }) => ({
+): {
+  readonly data: CatalogJsonObject;
+  readonly offered: readonly GitHubReviewTemplateCandidate[];
+} {
+  const errors = selection.errors.slice(0, MAX_TEMPLATE_ERRORS).map(({ code, key, line }) => ({
     code,
     ...(key === undefined ? {} : { key: key.slice(0, 128) }),
     ...(line === undefined ? {} : { line }),
@@ -191,17 +196,8 @@ function safeResult(
     unavailable: selection.unavailable,
     templateCount: selection.templates.length,
   } as const;
-  let bytes = new TextEncoder().encode(JSON.stringify(base)).byteLength;
-  for (const available of selection.templates) {
-    const projected = candidate(available);
-    bytes += new TextEncoder().encode(JSON.stringify(projected)).byteLength + 1;
-    if (bytes > MAX_RESULT_BYTES) break;
-    templates.push(projected);
-  }
-  const truncated =
-    selection.truncated ||
-    templates.length < selection.templates.length ||
-    errors.length < selection.errors.length;
+  const { offered, templates, tooLarge, full } = fittedTemplates(selection.templates, base);
+  const truncated = selection.truncated || full || errors.length < selection.errors.length;
   const rule =
     selection.unavailable.length > 0
       ? WITH_UNAVAILABLE_TEMPLATES
@@ -211,12 +207,60 @@ function safeResult(
           ? WITH_NO_TEMPLATE
           : undefined;
   return {
-    ...base,
-    templates,
-    truncated,
-    ...(selection.truncated ? { nextPage: page + 1 } : {}),
-    ...(rule === undefined ? {} : { rule }),
+    offered,
+    data: {
+      ...base,
+      errors: tooLarge
+        ? [
+            { code: "limit-exceeded", key: "template", line: 1 },
+            ...errors.slice(0, MAX_TEMPLATE_ERRORS - 1),
+          ]
+        : errors,
+      templates,
+      truncated,
+      ...(selection.truncated ? { nextPage: page + 1 } : {}),
+      ...(rule === undefined ? {} : { rule }),
+    },
   };
+}
+
+function fittedTemplates(
+  candidates: readonly GitHubReviewTemplateCandidate[],
+  base: CatalogJsonObject,
+): {
+  readonly offered: readonly GitHubReviewTemplateCandidate[];
+  readonly templates: readonly CatalogJsonObject[];
+  readonly tooLarge: boolean;
+  readonly full: boolean;
+} {
+  const encoder = new TextEncoder();
+  const allowance = MAX_RESULT_BYTES - encoder.encode(JSON.stringify(base)).byteLength;
+  const offered: GitHubReviewTemplateCandidate[] = [];
+  const templates: CatalogJsonObject[] = [];
+  let bytes = 0;
+  let tooLarge = false;
+  let full = false;
+  for (const available of candidates) {
+    const projected = candidate(available);
+    const size = encoder.encode(JSON.stringify(projected)).byteLength + 1;
+    if (size > allowance) {
+      tooLarge = true;
+    } else if (bytes + size <= allowance) {
+      offered.push(available);
+      templates.push(projected);
+      bytes += size;
+    } else full = true;
+  }
+  return { offered, templates, tooLarge, full };
+}
+
+function templatePageNumber(page: unknown): number {
+  return typeof page === "number" &&
+    Number.isSafeInteger(page) &&
+    page >= 1 &&
+    page <= MAX_GITHUB_TEMPLATE_PAGES
+    ? page
+    : 1;
 }
 
 async function execute<Context extends ManagedMcpInvocationContext>(
@@ -224,26 +268,16 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   context: Context,
   args: CatalogJsonObject,
   snapshots: TemplateSnapshots,
+  offers: GitHubReviewTemplateOffers,
 ): Promise<ManagedMcpToolResult> {
   const access = await resolveGitHubReviewAccess(options, GITHUB_REVIEW_TEMPLATES, args, context);
   if ("reason" in access) return githubReadRefusal(access.reason);
   const { binding, pull, read } = access;
   const { template, page } = access.args;
-  const index =
-    typeof page === "number" &&
-    Number.isSafeInteger(page) &&
-    page >= 1 &&
-    page <= MAX_GITHUB_TEMPLATE_PAGES
-      ? page
-      : 1;
+  const index = templatePageNumber(page);
   const name = typeof template === "string" ? template : undefined;
-  const snapshot = templateSnapshot(
-    snapshots,
-    options.reviewSnapshotOwner?.(context),
-    access,
-    index,
-    name,
-  );
+  const owner = options.reviewSnapshotOwner?.(context);
+  const snapshot = templateSnapshot(snapshots, owner, access, index, name);
   const selection = await reviewTemplatesForPull(
     read,
     binding,
@@ -255,10 +289,64 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     },
     name,
   );
-  return { data: safeResult(selection, pull, index) };
+  const { data, offered } = safeResult(selection, pull, index);
+  if (owner !== undefined) rememberOfferedTemplates(offers, owner, access, offered);
+  return { data };
 }
 
 type TemplateSnapshots = WeakMap<object, Map<string, GitHubReviewTemplateSnapshot>>;
+export type GitHubReviewTemplateOffers = WeakMap<
+  object,
+  Map<string, GitHubReviewTemplateCandidate>
+>;
+
+function templateTarget(access: GitHubReviewAccess): string {
+  const { binding, pull } = access;
+  return JSON.stringify([
+    binding.accountId,
+    binding.endpoints.restUrl,
+    binding.scope.generation,
+    pull.repository.id,
+    pull.number,
+    pull.snapshot.head,
+    pull.snapshot.base,
+    pull.branch,
+    [...pull.labels].sort(),
+  ]);
+}
+
+function offerKey(target: string, name: string): string {
+  return JSON.stringify([target, normalizeGitHubReviewHeading(name)]);
+}
+
+function rememberOfferedTemplates(
+  offers: GitHubReviewTemplateOffers,
+  owner: object,
+  access: GitHubReviewAccess,
+  templates: readonly GitHubReviewTemplateCandidate[],
+): void {
+  const current = offers.get(owner) ?? new Map<string, GitHubReviewTemplateCandidate>();
+  const target = templateTarget(access);
+  for (const available of templates) {
+    const key = offerKey(target, available.template.name);
+    current.delete(key);
+    current.set(key, available);
+    const oldest = current.keys().next().value;
+    if (current.size > MAX_OFFERED_TEMPLATES && oldest !== undefined) current.delete(oldest);
+  }
+  offers.set(owner, current);
+}
+
+export function offeredGitHubReviewTemplate(
+  offers: GitHubReviewTemplateOffers,
+  owner: object | undefined,
+  access: GitHubReviewAccess,
+  name: string,
+): GitHubReviewTemplateCandidate | undefined {
+  return owner === undefined
+    ? undefined
+    : offers.get(owner)?.get(offerKey(templateTarget(access), name));
+}
 
 function templateSnapshot(
   snapshots: TemplateSnapshots,
@@ -268,14 +356,7 @@ function templateSnapshot(
   name: string | undefined,
 ): GitHubReviewTemplateSnapshot | undefined {
   if (owner === undefined) return undefined;
-  const { pull } = access;
-  const key = JSON.stringify([
-    pull.repository.id,
-    pull.number,
-    pull.snapshot.head,
-    pull.snapshot.base,
-    name,
-  ]);
+  const key = JSON.stringify([templateTarget(access), name]);
   const current = snapshots.get(owner) ?? new Map<string, GitHubReviewTemplateSnapshot>();
   if (page > 1) return current.get(key);
   const snapshot: GitHubReviewTemplateSnapshot = {};
@@ -286,12 +367,13 @@ function templateSnapshot(
 
 export function createGitHubReviewTemplateTool<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
+  offers: GitHubReviewTemplateOffers,
 ): ManagedMcpTool<Context> {
   const snapshots: TemplateSnapshots = new WeakMap();
   return {
     ...GITHUB_REVIEW_TEMPLATE_DECLARATION,
     async execute(args, context): Promise<ManagedMcpToolResult> {
-      const result = await execute(options, context, args, snapshots);
+      const result = await execute(options, context, args, snapshots, offers);
       return { ...result, data: { ...result.data, operation: GITHUB_REVIEW_TEMPLATES } };
     },
   };
