@@ -709,3 +709,13 @@ Linux gates container (Node 26.13.1) on a copy that carries the real commit `e04
 passed: equivalence harness (427 probes, 0 gated differences), browser capture (108 scenarios,
 zero page errors and unexpected API requests), editor capture (14 of 14 reference captures) and
 the accessibility proof (0 serious or critical violations, 0 unresolved incomplete findings).
+
+## DOMPurify 3.5.1 lockfile rerun — 2026-12-04
+
+The `dev` repair after PR #4622 raises the root DOMPurify override to 3.5.1 (GHSA-hrxw-jjj6-2g2j), a
+non-version change of `package.json` and `package-lock.json` that the UI loads, so the version-only
+exception does not apply. All four producers were rerun in the Linux gates container (Node 26.13.1)
+on a copy that carries the real commit `e984b9daa`, and each passed: equivalence harness (427
+probes, 0 gated differences), browser capture (108 scenarios, zero page errors and unexpected API
+requests), editor capture (14 of 14 reference captures) and the accessibility proof (0 serious or
+critical violations, 0 unresolved incomplete findings).

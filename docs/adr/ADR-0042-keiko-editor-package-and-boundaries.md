@@ -157,7 +157,7 @@ base branch):
    instantiating Monaco. #1207 measures and enforces these budgets; #1209 records release evidence.
 7. **Monaco DOMPurify supply-chain control (#1196 host mount).** Mounting Monaco in `keiko-ui` brings
    `monaco-editor`'s declared `dompurify@3.4.15` dependency into keiko-ui's audit closure. The control
-   is a root `overrides: { dompurify: "3.4.18" }` pinning the reviewed DOMPurify line; `monaco-editor` uses the reviewed `0.57.0` pin and the old
+   is a root `overrides: { dompurify: "3.5.1" }` pinning the reviewed DOMPurify line; `monaco-editor` uses the reviewed `0.57.0` pin and the old
    `npm audit fix` downgrade path is not taken. The override does not replace Monaco's vendored
    DOMPurify copy, which is `3.4.15` in `monaco-editor@0.57.0`. Governed providers
    may explicitly enable hover, completion, parameter hints, code-action lightbulbs, and inlay hints;
@@ -305,5 +305,5 @@ patches without explicit local action.
 
 The 2026-10-23 Dependabot consolidation (#4062) updates the shared Monaco runtime to 0.57.0.
 The UI and editor retain one matching pin and the existing worker integration; the root
-DOMPurify security override is 3.4.18 since GHSA-qm7q-q8h9-jg8q (2026-12-03). This version update does not restore retired Editor
+DOMPurify security override is 3.5.1 since GHSA-hrxw-jjj6-2g2j (2026-12-04; 3.4.18 since GHSA-qm7q-q8h9-jg8q on 2026-12-03). This version update does not restore retired Editor
 agent execution or change package boundaries.
