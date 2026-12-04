@@ -255,6 +255,23 @@ independently verified both PRs against GitHub before and after the add. The aut
 read a PR body, a discussion comment and a source file inside one repository. It counted two
 hidden items in each result and found no request outside the Pod scope or change to either PR.
 
+### Real model on 2026-12-04
+
+On 2026-12-04 the same real local model (`gemma-4-31b-it`) ran on this branch, against the lab
+generation on GitHub.com. Every answer was compared with an independent GitHub API read made with
+the lab credential. The receipts are body-free and kept in the private lab directory.
+
+| Run                                                                                                                              | Outcome                                                                                                                                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One Chat bound through the connector menu, sixteen questions: all eleven fixtures, four follow-ups, the PR list and review queue | 16 of 16 turns completed on their own. The follow-ups read one file's diff, one whole file, the review threads, and the failed check from the earlier read without a new call |
+| The pull request projection named GitHub's `review_comments` `reviewCount`                                                       | defect: a model can read that number as the number of reviews. It is now `reviewCommentCount`, next to `commentCount`, pinned by a provider test                              |
+| The reviewed fixture again, after the fix                                                                                        | answer: three reviews (`COMMENTED`, `APPROVED`, `CHANGES_REQUESTED`) and no conversation comments, as GitHub reports                                                          |
+| Pod dragged from the hub onto the canvas, connected to the Chat by mouse clicks on the two ports, app reloaded                   | the binding (Pod and generation 1) held before and after the reload. The connector switch was still on. The checks fixture was answered correctly                             |
+| Coding Workbench run, Ask for approval, the GitHub Pod switched on in the Workbench's Connectors menu                            | the run bound the Pod, read `github.pull-request` and `github.check-runs` through it, and unbound it. Title, state and failed check matched GitHub. No file changed           |
+
+In the Coding run the model also asked to run `git remote get-url origin`. Ask for approval offered
+that command for approval, the lab declined it, and the model finished through the Pod alone.
+
 ## Jira regression check
 
 The Jira side was checked twice on 2026-12-03 after the Pod hub, the result cards, the Chat guards
@@ -273,6 +290,17 @@ and the shared modal shell had changed: at `0eacf01f4` and again at `fd8cb10b2`.
 - The Pod lifecycle passed through the hub's visible controls in the same browser run: rename,
   replace the token, verify again, remove; the Chat lost its binding and the credential was gone.
 - The Jira provider fingerprint is unchanged.
+
+On 2026-12-04, at the `dev` revision `3f079163e` with this branch's test-only changes, the Jira side
+was checked again:
+
+- All 31 Jira Chromium cases passed: 30 in the full run, and the deadline case alone. In the full run
+  that case had lost its trace file, because a parallel Playwright run in the same checkout cleared
+  `test-results/`.
+- All connector and Atlassian package tests passed: 374 files, 16,592 tests.
+- Since the live Jira lab run at `fd8cb10b2`, the only change to Jira product code is the Pod list
+  reader in `useJiraPodChoices.ts`. It no longer reloads after every answer. The Chromium cases
+  above cover that reader.
 
 Three checks of the lab's browser scripts had fallen behind the product on `dev` and were brought
 up to it; none of them was a change of this branch:
