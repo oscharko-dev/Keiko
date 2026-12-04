@@ -47,9 +47,13 @@ import {
 } from "./repositoryScope.js";
 import {
   createGitHubReviewTemplateTool,
-  type GITHUB_REVIEW_TEMPLATES,
   type GitHubTemplateSourceOptions,
 } from "./reviewTemplateTool.js";
+import {
+  createGitHubReviewSummaryTool,
+  type GitHubReviewFactsObservation,
+} from "./reviewSummaryTool.js";
+import type { GitHubReviewReadTool } from "./reviewPull.js";
 
 export type GitHubHttpReadResult =
   | Exclude<GitHubProbeResult, GitHubProbeResponse>
@@ -83,7 +87,7 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   readonly selectArguments?: (
     requested: CatalogJsonObject,
     context: Context,
-    operation: GitHubReadTool | typeof GITHUB_REVIEW_TEMPLATES,
+    operation: GitHubReadTool | GitHubReviewReadTool,
   ) => CatalogJsonObject | null;
   /** Binds the pages of one changed-file list to each other; see `GitHubFileListBinding`. */
   readonly fileList?: GitHubFileListBinding<Context>;
@@ -96,6 +100,7 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   ) => Promise<GitHubHttpReadResult>;
   readonly activity: GitHubReadActivity;
   readonly reviewTemplates?: (context: Context) => GitHubTemplateSourceOptions;
+  readonly recordReviewFacts?: (correlationId: string, facts: GitHubReviewFactsObservation) => void;
 }
 
 type GitHubReadFailure =
@@ -583,6 +588,8 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
   );
   const review =
     options.reviewTemplates === undefined ? [] : [createGitHubReviewTemplateTool(options)];
-  const tools = Object.freeze([...reads, ...review]);
+  const summary =
+    options.recordReviewFacts === undefined ? [] : [createGitHubReviewSummaryTool(options)];
+  const tools = Object.freeze([...reads, ...review, ...summary]);
   return Object.freeze({ id: "github", tools: () => tools });
 }

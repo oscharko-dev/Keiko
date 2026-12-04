@@ -20,6 +20,10 @@ export {
   type GitHubTemplateSourceOptions,
 } from "./github-provider/reviewTemplateTool.js";
 export {
+  GITHUB_REVIEW_SUMMARY,
+  type GitHubReviewFactsObservation,
+} from "./github-provider/reviewSummaryTool.js";
+export {
   type GitHubPersonalTemplate,
   type GitHubTemplateObservation,
 } from "./github-provider/reviewTemplates.js";

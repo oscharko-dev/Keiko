@@ -21,6 +21,8 @@ const OPERATIONS = new Map<string, WidgetMessageKey>([
   ["github.review-comments", "githubResults.reviewComments"],
   ["github.issue-comments", "githubResults.comments"],
   ["github.review-threads", "githubResults.reviewThreads"],
+  ["github.review-templates", "githubReview.templates"],
+  ["github.review-summary", "githubReview.summary"],
 ]);
 
 const OPERATION_BY_ALIAS = new Map(
@@ -86,6 +88,55 @@ export interface GitHubResultView {
   readonly more: boolean;
   readonly continuation: GitHubReadContinuation | undefined;
   readonly scopeAdd: GitHubScopeAdd | undefined;
+  readonly review?: GitHubReviewResult | undefined;
+}
+
+export type GitHubReviewResult =
+  | {
+      readonly kind: "summary";
+      readonly block: string;
+      readonly url?: string;
+      readonly missing: number;
+    }
+  | {
+      readonly kind: "templates";
+      readonly names: readonly string[];
+      readonly errors: readonly string[];
+    };
+
+function templateError(entry: unknown): readonly string[] {
+  const error = record(entry);
+  const code = gitHubResultText(error?.code);
+  const key = gitHubResultText(error?.key);
+  const line = gitHubResultCount(error?.line);
+  return code === undefined
+    ? []
+    : [[code, key, line].filter((part) => part !== undefined).join(" · ")];
+}
+
+function reviewResult(
+  data: GitHubResultRecord,
+  repository: string | undefined,
+): GitHubReviewResult | undefined {
+  if (data.outcome !== "succeeded") return undefined;
+  if (data.operation === "github.review-summary" && typeof data.factBlock === "string") {
+    const url = gitHubPullRequestHref({ url: data.summaryUrl, number: data.number }, repository);
+    return {
+      kind: "summary",
+      block: data.factBlock,
+      missing: gitHubResultCount(data.factSourcesMissing) ?? 0,
+      ...(url === undefined ? {} : { url }),
+    };
+  }
+  if (data.operation !== "github.review-templates") return undefined;
+  const names = Array.isArray(data.templates)
+    ? data.templates.flatMap((entry: unknown) => {
+        const name = gitHubResultText(record(entry)?.name);
+        return name === undefined ? [] : [name];
+      })
+    : [];
+  const errors = Array.isArray(data.errors) ? data.errors.flatMap(templateError) : [];
+  return { kind: "templates", names, errors };
 }
 
 export interface GitHubReadContinuation {
@@ -245,6 +296,7 @@ export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView |
       gitHubResultText(data.nextCursor) !== undefined,
     continuation: readContinuation(exchange, data, repository),
     scopeAdd: result?.status === "failed" ? scopeAddOf(data) : undefined,
+    review: reviewResult(data, repository),
   };
 }
 

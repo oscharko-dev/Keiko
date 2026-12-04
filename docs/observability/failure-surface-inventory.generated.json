@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "44fb4080c4f28f24a26082ffe25a3251ac99b37abdcea9a3e6d91006abc9b5ce"
+    "catalogDigest": "d4a3f5c7db2dc081c363278a8d6e2183a8905984729899561352a68cb450f307"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 753,
-    "proofCount": 779,
-    "resolvedProofCount": 779,
+    "operationCount": 754,
+    "proofCount": 780,
+    "resolvedProofCount": 780,
     "failureClassCount": 426,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -161,6 +161,7 @@
         "github.connection.activity",
         "github.operation.read",
         "github.pod.activity",
+        "github.review.facts",
         "github.review.template",
         "github.transport.failed",
         "http.request.body.cancelled",
@@ -2839,6 +2840,9 @@
     "github.pod.activity.body-free": [
       "packages/keiko-server/src/github/podRoutes.test.ts",
       "packages/keiko-server/src/github/podSupportAnalysis.test.ts"
+    ],
+    "github.review.facts.body-free": [
+      "packages/keiko-server/src/github/chatCatalogRuntime.test.ts"
     ],
     "github.review.template.body-free": [
       "packages/keiko-server/src/github/chatCatalogRuntime.test.ts"

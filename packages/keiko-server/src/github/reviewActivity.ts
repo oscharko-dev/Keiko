@@ -5,6 +5,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type {
   GitHubPersonalTemplate,
+  GitHubReviewFactsObservation,
   GitHubTemplateObservation,
   GitHubTemplateSourceOptions,
 } from "@oscharko-dev/keiko-connectors/github-provider";
@@ -22,7 +23,7 @@ const TEMPLATE = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["read", "parse", "select", "check"],
+      values: ["read", "parse", "select"],
     },
     source: {
       type: "string",
@@ -37,6 +38,46 @@ const TEMPLATE = defineActivityLogOperation({
       values: ["completed", "unavailable", "refused", "advisory"],
     },
     count: { type: "integer", dataClass: "count", required: true },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "access-forbidden",
+        "authorization-changed",
+        "connection-changed",
+        "connector-scope-missing",
+        "credential-reflected",
+        "github-diff-unavailable",
+        "github-response-unavailable",
+        "invalid-arguments",
+        "invalid-or-expired-token",
+        "missing-permission",
+        "not-github-api",
+        "primary-rate-limit",
+        "pull-request-changed",
+        "redirect-refused",
+        "repository-outside-scope",
+        "repository-unavailable",
+        "secondary-rate-limit",
+        "sso-authorization-required",
+        "target-refused",
+        "tls-untrusted",
+        "unreachable",
+        "unsupported-enterprise-server",
+        "unknown-operation",
+        "not-a-template",
+        "front-matter-unterminated",
+        "malformed-line",
+        "unknown-key",
+        "duplicate-key",
+        "missing-key",
+        "invalid-value",
+        "limit-exceeded",
+        "unsafe-pattern",
+        "no-rules",
+      ],
+    },
   },
   causal: "correlation",
   lifecycle: "end",
@@ -46,6 +87,45 @@ const TEMPLATE = defineActivityLogOperation({
   proofIds: ["github.review.template.body-free"],
   releaseImpact: "minor",
 });
+
+const SUMMARY = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "github.review.facts",
+  category: "gateway",
+  owner: "keiko-server",
+  emitter: "github.reviewActivity.recordGitHubReviewFacts",
+  fields: {
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["completed", "incomplete", "refused"],
+    },
+    unavailable: { type: "integer", dataClass: "count", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "end",
+  diagnosticWhen: [{ field: "outcome", values: ["incomplete", "refused"] }],
+  analyzerProjection: "timeline",
+  failureClasses: ["github-operation-read"],
+  proofIds: ["github.review.facts.body-free"],
+  releaseImpact: "minor",
+});
+
+export function recordGitHubReviewFacts(
+  log: ServerLogSink,
+  correlationId: string,
+  facts: GitHubReviewFactsObservation,
+): void {
+  log.write(
+    activityLogEvent(
+      SUMMARY,
+      { correlationId, level: facts.outcome === "completed" ? "info" : "warn" },
+      { ...facts },
+    ),
+  );
+}
 
 export function recordGitHubReviewTemplate(
   log: ServerLogSink,

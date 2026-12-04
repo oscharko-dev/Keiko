@@ -477,6 +477,7 @@
   "github.connection.activity": "bff",
   "github.operation.read": "bff",
   "github.pod.activity": "bff",
+  "github.review.facts": "bff",
   "github.review.template": "bff",
   "github.transport.failed": "bff",
   "harness.context.compacted": "tools-workflows",

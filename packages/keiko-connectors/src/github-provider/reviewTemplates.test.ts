@@ -38,6 +38,79 @@ function getFile(body: string): ReturnType<typeof response> {
 }
 
 describe("GitHub review template source", () => {
+  it("sets a visible page boundary after twenty sorted file reads", async () => {
+    const names = Array.from(
+      { length: 30 },
+      (_, index) => `review-${String(index).padStart(2, "0")}.md`,
+    );
+    const rows = names.map((name) => ({
+      name,
+      path: `.github/review-templates/${name}`,
+      type: "file",
+    }));
+    const request = vi.fn<GitHubReviewTemplateRequest>(async (operation) => {
+      await Promise.resolve();
+      if (operation.path.endsWith("/commits")) return response([{ sha: revision }]);
+      if (operation.path.endsWith("/review-templates")) return response(rows);
+      const path = operation.path.slice(operation.path.indexOf(".github/"));
+      return response({
+        type: "file",
+        path,
+        encoding: "base64",
+        content: Buffer.from(template).toString("base64"),
+      });
+    });
+    const first = await loadGitHubReviewTemplates({ request, personal: () => [] }, subject);
+    expect(first.truncated).toBe(true);
+    expect(request).toHaveBeenCalledTimes(22);
+    request.mockClear();
+    const last = await loadGitHubReviewTemplates({ request, page: 2 }, subject);
+    expect(last.truncated).toBe(false);
+    expect(request).toHaveBeenCalledTimes(12);
+  });
+
+  it.each([403, 429, 503])(
+    "never substitutes another source after repository HTTP %d",
+    async (status) => {
+      const request = vi.fn<GitHubReviewTemplateRequest>().mockResolvedValue(response({}, status));
+      const personal = vi.fn(() => []);
+      const result = await loadGitHubReviewTemplates({ request, organization, personal }, subject);
+      expect(result.templates).toEqual([]);
+      expect(result.unavailable).toHaveLength(1);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(personal).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reports a failed personal store without throwing", async () => {
+    const request = vi
+      .fn<GitHubReviewTemplateRequest>()
+      .mockResolvedValueOnce(response([{ sha: revision }]))
+      .mockResolvedValueOnce(response({}, 404));
+    const result = await loadGitHubReviewTemplates(
+      {
+        request,
+        personal: () => {
+          throw new Error("Synthetic storage failure");
+        },
+      },
+      subject,
+    );
+    expect(result).toMatchObject({ templates: [], unavailable: ["github-response-unavailable"] });
+  });
+
+  it("refuses an oversized Markdown document explicitly", async () => {
+    const request = vi
+      .fn<GitHubReviewTemplateRequest>()
+      .mockResolvedValueOnce(response([{ sha: revision }]))
+      .mockResolvedValueOnce(response([{ path, name: "default.md", type: "file" }]))
+      .mockResolvedValueOnce(getFile(template + "x".repeat(100 * 1024)));
+    const result = await loadGitHubReviewTemplates({ request }, subject);
+    expect(result).toMatchObject({
+      templates: [],
+      errors: [{ code: "limit-exceeded", key: "template", line: 1 }],
+    });
+  });
   it("pins the default commit and selects the repository ahead of organization and personal sources", async () => {
     const request = vi
       .fn<GitHubReviewTemplateRequest>()

@@ -24,6 +24,12 @@ import {
   GITHUB_TEMPLATE_RESULT_FIELDS,
   GITHUB_TEMPLATE_RULES,
 } from "./reviewTemplateTool.js";
+import {
+  GITHUB_REVIEW_LANGUAGE_INPUT,
+  GITHUB_REVIEW_SUMMARY,
+  GITHUB_REVIEW_SUMMARY_DECLARATION,
+  GITHUB_REVIEW_SUMMARY_FIELDS,
+} from "./reviewSummaryTool.js";
 
 const BASE: readonly GitHubReadTool[] = [
   "github.pull-requests",
@@ -36,6 +42,11 @@ const OPERATIONS = [
     tool: GITHUB_REVIEW_TEMPLATES,
     identity: GITHUB_REVIEW_TEMPLATES,
     declaration: GITHUB_REVIEW_TEMPLATE_DECLARATION,
+  },
+  {
+    tool: GITHUB_REVIEW_SUMMARY,
+    identity: GITHUB_REVIEW_SUMMARY,
+    declaration: GITHUB_REVIEW_SUMMARY_DECLARATION,
   },
 ];
 const BASE_OPERATIONS = BASE.flatMap((name) =>
@@ -105,7 +116,7 @@ function declaration(
 
 const DISCOVER = declaration(
   "github.discover",
-  "Find GitHub reads for files, diffs, commits, checks, reviews, review templates and conversations.",
+  "Find GitHub reads for files, diffs, checks, reviews, review templates and review summaries.",
   object({}),
   DISCOVERY_RESULT,
 );
@@ -125,6 +136,7 @@ const READ = declaration(
       ...GITHUB_READ_INPUT_FIELDS,
       page: GITHUB_READ_ANY_PAGE,
       template: GITHUB_TEMPLATE_NAME_INPUT,
+      language: GITHUB_REVIEW_LANGUAGE_INPUT,
     },
     ["operation"],
   ),
@@ -132,9 +144,14 @@ const READ = declaration(
     {
       ...GITHUB_READ_RESULT.properties,
       ...GITHUB_TEMPLATE_RESULT_FIELDS,
+      ...GITHUB_REVIEW_SUMMARY_FIELDS,
       operation: {
         type: "string",
-        enum: [...GITHUB_READ_RESULT.properties.operation.enum, GITHUB_REVIEW_TEMPLATES],
+        enum: [
+          ...GITHUB_READ_RESULT.properties.operation.enum,
+          GITHUB_REVIEW_TEMPLATES,
+          GITHUB_REVIEW_SUMMARY,
+        ],
       },
       rule: {
         type: "string",

@@ -56,15 +56,17 @@ export interface GitHubReviewTemplateCandidate {
 type TemplateSource = GitHubReviewTemplateRevision["kind"];
 
 export interface GitHubTemplateObservation {
-  readonly phase: "read" | "parse" | "select" | "check";
+  readonly phase: "read" | "parse" | "select";
   readonly source: TemplateSource | "none";
   readonly outcome: "completed" | "unavailable" | "refused" | "advisory";
   readonly count: number;
+  readonly reason?: GitHubReadRefusal | GitHubTemplateParseError["code"];
 }
 
 interface TemplateOptions {
   readonly request: GitHubReviewTemplateRequest;
   readonly directory?: string;
+  readonly page?: number;
   readonly organization?: GitHubRepository;
   readonly personal?: () => readonly GitHubPersonalTemplate[];
   readonly observe?: (observation: GitHubTemplateObservation) => void;
@@ -74,17 +76,21 @@ export interface GitHubReviewTemplateSelection {
   readonly templates: readonly GitHubReviewTemplateCandidate[];
   readonly errors: readonly GitHubTemplateParseError[];
   readonly unavailable: readonly GitHubReadRefusal[];
+  readonly truncated: boolean;
 }
 
 interface SelectionWork {
   readonly templates: GitHubReviewTemplateCandidate[];
   readonly errors: GitHubTemplateParseError[];
   readonly unavailable: GitHubReadRefusal[];
+  truncated: boolean;
 }
 
 const SHA = /^[a-f0-9]{40}$/iu;
 const FILE = /^[\p{L}\p{M}\p{N} _.-]{1,180}\.md$/iu;
 const NATIVE_DIRECTORY_LIMIT = 1000;
+const TEMPLATE_FILES_PER_PAGE = 20;
+const MAX_ERRORS = 20;
 
 function unavailable(work: SelectionWork, reason: GitHubReadRefusal): void {
   if (!work.unavailable.includes(reason)) work.unavailable.push(reason);
@@ -181,12 +187,17 @@ function parseTemplate(
         errors: [{ code: "unsafe-pattern" as const, key: "template", line: 1 }],
       };
   if (parsed.ok) work.templates.push({ template: parsed.template, source });
-  else work.errors.push(...parsed.errors);
+  else {
+    const remaining = MAX_ERRORS - work.errors.length;
+    work.errors.push(...parsed.errors.slice(0, remaining));
+    work.truncated ||= parsed.errors.length > remaining;
+  }
   options.observe?.({
     phase: "parse",
     source: source.kind,
     outcome: parsed.ok ? "completed" : "refused",
     count: parsed.ok ? 1 : parsed.errors.length,
+    ...(parsed.ok ? {} : { reason: parsed.errors[0]?.code ?? "invalid-value" }),
   });
 }
 
@@ -220,15 +231,22 @@ async function remoteTemplates(
     commit === undefined
       ? []
       : await templatePaths(options.request, repository, directory, commit, work);
+  const end = (options.page ?? 1) * TEMPLATE_FILES_PER_PAGE;
+  const page = paths.slice(end - TEMPLATE_FILES_PER_PAGE, end);
+  work.truncated ||= end < paths.length;
   if (commit !== undefined) {
-    for (const path of paths)
+    for (const path of page) {
       await remoteTemplate({ kind, repository, path, commit }, options, work);
+      if (work.unavailable.length > failures) break;
+    }
   }
+  const reason = work.unavailable.length > failures ? work.unavailable.at(-1) : undefined;
   options.observe?.({
     phase: "read",
     source: kind,
-    outcome: work.unavailable.length > failures ? "unavailable" : "completed",
-    count: paths.length,
+    outcome: reason === undefined ? "completed" : "unavailable",
+    count: page.length,
+    ...(reason === undefined ? {} : { reason }),
   });
 }
 
@@ -261,7 +279,12 @@ function selected(
     seen.add(key);
     return true;
   });
-  return { templates, errors: work.errors, unavailable: work.unavailable };
+  return {
+    templates: work.unavailable.length === 0 ? templates : [],
+    errors: work.errors,
+    unavailable: work.unavailable,
+    truncated: work.truncated,
+  };
 }
 
 function usableOrganization(
@@ -281,18 +304,16 @@ export async function loadGitHubReviewTemplates(
   subject: GitHubTemplateSubject,
   name?: string,
 ): Promise<GitHubReviewTemplateSelection> {
-  const work: SelectionWork = { templates: [], errors: [], unavailable: [] };
+  const work: SelectionWork = { templates: [], errors: [], unavailable: [], truncated: false };
   await remoteTemplates(options, subject.repository, "repository", work);
   let choice = selected(work, subject, name);
   const organization = usableOrganization(options, subject.repository);
-  if (choice.templates.length === 0 && organization !== undefined) {
+  if (canFallBack(options, choice) && organization !== undefined) {
     await remoteTemplates(options, organization, "organization-repository", work);
     choice = selected(work, subject, name);
   }
-  if (choice.templates.length === 0) {
-    for (const { body, digest, revision } of options.personal?.() ?? []) {
-      parseTemplate(body, { kind: "personal", digest, revision }, options, work);
-    }
+  if (canFallBack(options, choice)) {
+    personalTemplates(options, work);
     choice = selected(work, subject, name);
   }
   options.observe?.({
@@ -302,4 +323,31 @@ export async function loadGitHubReviewTemplates(
     count: choice.templates.length,
   });
   return choice;
+}
+
+function canFallBack(options: TemplateOptions, choice: GitHubReviewTemplateSelection): boolean {
+  return (
+    (options.page ?? 1) === 1 &&
+    choice.templates.length === 0 &&
+    choice.unavailable.length === 0 &&
+    !choice.truncated
+  );
+}
+
+function personalTemplates(options: TemplateOptions, work: SelectionWork): void {
+  try {
+    for (const { body, digest, revision } of options.personal?.() ?? []) {
+      parseTemplate(body, { kind: "personal", digest, revision }, options, work);
+    }
+  } catch {
+    const reason = "github-response-unavailable";
+    unavailable(work, reason);
+    options.observe?.({
+      phase: "read",
+      source: "personal",
+      outcome: "unavailable",
+      reason,
+      count: 0,
+    });
+  }
 }

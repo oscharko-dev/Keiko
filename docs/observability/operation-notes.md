@@ -1612,9 +1612,13 @@ transport records without retaining the repository name, pull request number, au
 credential.
 
 `github.review.template` records the phase of a template operation, its source tier, a closed
-outcome and the count of paths, parse findings, matches or checker findings. The phase identifies
+outcome, the read refusal or parse error code, and the count of paths, parse findings or matches. The phase identifies
 which count was recorded. Events share the review's correlation. They contain no heading,
 instruction, filename, branch, repository, credential or review text.
+
+`github.review.facts` records whether the review summary was complete, incomplete, or refused.
+`unavailable` counts unavailable fact sources for an incomplete result. Review fact values,
+file and check names, links, and review text are excluded from this Activity Log event.
 
 `atlassian.credential.cleanup` records a failed vault rollback and the recovery of orphaned
 credential entries. Refusals carry a closed error kind. Recovery records the affected count

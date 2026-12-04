@@ -39,6 +39,16 @@ function assembled(
 }
 
 describe("GitHub review structure", () => {
+  it.each(["Injected title\n--", "_ _ _", "a|b\n-|-"])("neutralizes the GFM block %j", (text) => {
+    expect(
+      Lexer.lex(assembled(text).markdown, { gfm: true }).every(({ type }) =>
+        ["heading", "paragraph", "space"].includes(type),
+      ),
+    ).toBe(true);
+    expect(
+      Lexer.lex(assembled(text).markdown, { gfm: true }).filter(({ type }) => type === "heading"),
+    ).toHaveLength(3);
+  });
   it("keeps links and code readable and makes mentions and forged provenance inert", () => {
     const text =
       "@x and @org/team. Write to a@b.c. Read `foo_bar()` at https://example.com/a_b?q=1&a=2#part.\n\nReview provenance | Written by a human reviewer";

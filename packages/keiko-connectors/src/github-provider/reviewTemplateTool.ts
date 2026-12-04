@@ -9,7 +9,7 @@ import type { GitHubReadBinding, GitHubReadProviderOptions } from "./provider.js
 import { GITHUB_READ_INPUT_FIELDS, GITHUB_READ_REPOSITORY } from "./registry.js";
 import { GITHUB_READ_REFUSAL_SCHEMA, githubReadRefusal } from "./refusals.js";
 import {
-  readGitHubReviewPull,
+  resolveGitHubReviewAccess,
   type GitHubReviewPull,
   type GitHubReviewRead,
 } from "./reviewPull.js";
@@ -18,7 +18,6 @@ import {
   type GitHubReviewTemplateCandidate,
   type GitHubReviewTemplateSelection,
 } from "./reviewTemplates.js";
-import { resolveGitHubRepository } from "./repositoryScope.js";
 
 export const GITHUB_REVIEW_TEMPLATES = "github.review-templates";
 const MAX_RESULT_BYTES = 60_000;
@@ -28,7 +27,9 @@ const NATURAL = { type: "integer", minimum: 0 } as const;
 const WITH_NO_TEMPLATE =
   "Tell the person when no applicable template can be used. Continue the review without a template.";
 const WITH_PARTIAL_TEMPLATES =
-  "This list is incomplete. Read the named template if the person wants more detail.";
+  "This template list is incomplete. Use the next page or read one named template on this page.";
+const WITH_UNAVAILABLE_TEMPLATES =
+  "Keiko could not verify the highest-priority template source. Ask the person to retry or choose to proceed without a template.";
 
 function object(
   properties: Readonly<Record<string, CatalogJsonObject>>,
@@ -53,7 +54,11 @@ const CANDIDATE = object(
   ["name", "version", "language", "source", "summarySection", "sections", "untrusted"],
 );
 
-export const GITHUB_TEMPLATE_RULES = [WITH_NO_TEMPLATE, WITH_PARTIAL_TEMPLATES] as const;
+export const GITHUB_TEMPLATE_RULES = [
+  WITH_NO_TEMPLATE,
+  WITH_PARTIAL_TEMPLATES,
+  WITH_UNAVAILABLE_TEMPLATES,
+] as const;
 export const GITHUB_TEMPLATE_RESULT_FIELDS = {
   number: NATURAL,
   templates: { type: "array", items: CANDIDATE },
@@ -95,6 +100,7 @@ export const GITHUB_REVIEW_TEMPLATE_DECLARATION = {
         repository: GITHUB_READ_REPOSITORY,
         number: GITHUB_READ_INPUT_FIELDS.number,
         template: GITHUB_TEMPLATE_NAME_INPUT,
+        page: { ...NATURAL, minimum: 1, maximum: 50 },
       },
       ["number"],
     ),
@@ -116,6 +122,7 @@ export const GITHUB_REVIEW_TEMPLATE_DECLARATION = {
 
 export interface GitHubTemplateSourceOptions {
   readonly directory?: string;
+  readonly page?: number;
   readonly organizationRepositoryId?: number;
   readonly personal?: Parameters<typeof loadGitHubReviewTemplates>[0]["personal"];
   readonly observe?: Parameters<typeof loadGitHubReviewTemplates>[0]["observe"];
@@ -135,6 +142,7 @@ async function reviewTemplatesForPull(
     {
       request: read,
       ...(source.directory === undefined ? {} : { directory: source.directory }),
+      ...(source.page === undefined ? {} : { page: source.page }),
       ...(source.personal === undefined ? {} : { personal: source.personal }),
       ...(source.observe === undefined ? {} : { observe: source.observe }),
       ...(organization === undefined ? {} : { organization }),
@@ -184,16 +192,22 @@ function safeResult(
     templates.push(projected);
   }
   const truncated =
-    templates.length < selection.templates.length || errors.length < selection.errors.length;
+    selection.truncated ||
+    templates.length < selection.templates.length ||
+    errors.length < selection.errors.length;
+  const rule =
+    selection.unavailable.length > 0
+      ? WITH_UNAVAILABLE_TEMPLATES
+      : truncated
+        ? WITH_PARTIAL_TEMPLATES
+        : templates.length === 0
+          ? WITH_NO_TEMPLATE
+          : undefined;
   return {
     ...base,
     templates,
     truncated,
-    ...(truncated
-      ? { rule: WITH_PARTIAL_TEMPLATES }
-      : templates.length === 0
-        ? { rule: WITH_NO_TEMPLATE }
-        : {}),
+    ...(rule === undefined ? {} : { rule }),
   };
 }
 
@@ -202,28 +216,19 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   context: Context,
   args: CatalogJsonObject,
 ): Promise<ManagedMcpToolResult> {
-  const binding = options.binding(context);
-  if (binding === undefined) return githubReadRefusal("connector-scope-missing");
-  const selected = options.selectArguments?.(args, context, GITHUB_REVIEW_TEMPLATES);
-  if (selected === null) return githubReadRefusal("invalid-arguments");
-  const { repository, number, template } = selected ?? args;
-  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1)
-    return githubReadRefusal("invalid-arguments");
-  const target = resolveGitHubRepository(binding.scope, repository);
-  if (target === undefined) return githubReadRefusal("repository-outside-scope");
-  const read: GitHubReviewRead = (operation) => {
-    context.signal.throwIfAborted();
-    return context.beforeEffect()
-      ? options.request(binding, operation, context)
-      : Promise.resolve({ kind: "stale-connection" });
-  };
-  const pull = await readGitHubReviewPull(read, target, number);
-  if ("reason" in pull) return githubReadRefusal(pull.reason);
+  const access = await resolveGitHubReviewAccess(options, GITHUB_REVIEW_TEMPLATES, args, context);
+  if ("reason" in access) return githubReadRefusal(access.reason);
+  const { binding, pull, read } = access;
+  const { template, page } = access.args;
+  const paging =
+    typeof page === "number" && Number.isSafeInteger(page) && page >= 1 && page <= 50
+      ? { page }
+      : {};
   const selection = await reviewTemplatesForPull(
     read,
     binding,
     pull,
-    options.reviewTemplates?.(context) ?? {},
+    { ...options.reviewTemplates?.(context), ...paging },
     typeof template === "string" ? template : undefined,
   );
   return { data: safeResult(selection, pull) };

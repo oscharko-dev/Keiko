@@ -1,6 +1,5 @@
 import { readMarkdownH2Sections } from "./jira-description-sections.js";
 import { isGitHubOwnerAndRepo } from "./github-issue-reference.js";
-import { MARKDOWN_SKILL_LIMITS } from "./markdown-skills.js";
 import {
   MARKDOWN_TEMPLATE_LIMITS,
   MarkdownTemplateReader,
@@ -27,6 +26,7 @@ export {
 export const GITHUB_REVIEW_TEMPLATE_MARKER = "github-review-template";
 export const GITHUB_REVIEW_TEMPLATE_DIRECTORY = ".github/review-templates";
 const GITHUB_REVIEW_TEMPLATE_VERSION = 1;
+const GITHUB_REVIEW_TEMPLATE_BYTES_MAX = 24_000;
 export const GITHUB_REVIEW_LANGUAGES = ["en", "de"] as const;
 export type GitHubReviewLanguage = (typeof GITHUB_REVIEW_LANGUAGES)[number];
 
@@ -259,7 +259,7 @@ function readTemplate(
 
 /** Parses the same template for the personal skill library and a committed repository revision. */
 export function parseGitHubReviewTemplate(markdown: string): GitHubReviewTemplateParseResult {
-  if (new TextEncoder().encode(markdown).byteLength > MARKDOWN_SKILL_LIMITS.importBytes) {
+  if (new TextEncoder().encode(markdown).byteLength > GITHUB_REVIEW_TEMPLATE_BYTES_MAX) {
     return { ok: false, errors: [{ code: "limit-exceeded", key: "template", line: 1 }] };
   }
   const lines = splitTemplateDocument(markdown);

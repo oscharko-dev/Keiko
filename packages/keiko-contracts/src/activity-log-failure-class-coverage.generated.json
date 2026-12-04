@@ -40685,7 +40685,7 @@
       "lifecycleOperations": {
         "start": [],
         "state": [],
-        "end": ["github.operation.read"],
+        "end": ["github.operation.read", "github.review.facts"],
         "failure": [],
         "loss": []
       },
@@ -40693,10 +40693,14 @@
         {
           "op": "github.operation.read",
           "mode": "correlation"
+        },
+        {
+          "op": "github.review.facts",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["github.operation.read"],
+      "resourceSignals": ["github.operation.read", "github.review.facts"],
       "replayReferences": [],
       "operations": [
         {
@@ -40744,6 +40748,36 @@
             "causeChain": false
           },
           "proofIds": ["github.operation.read.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.review.facts",
+          "owner": "keiko-server",
+          "category": "gateway",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "unavailable",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.review.facts.body-free"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -40922,6 +40956,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "source",

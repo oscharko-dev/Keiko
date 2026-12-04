@@ -1,6 +1,7 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import { GitHubResultCard } from "./GitHubResultCard";
+import { GitHubReviewCard } from "./GitHubReviewCard";
 import { gitHubResultTitle, gitHubResultView, isGitHubToolExchange } from "./github-result-view";
 import { JiraHumanInput } from "./JiraHumanInput";
 import { JiraWriteApproval } from "./JiraWriteApproval";
@@ -754,7 +755,11 @@ function ToolExchangeCards({
   const t = useTranslate();
   const github = gitHubResultView(exchange);
   if (github !== undefined)
-    return <GitHubResultCard view={github} currentGitHubPodId={currentGitHubPodId} />;
+    return github.review === undefined ? (
+      <GitHubResultCard view={github} currentGitHubPodId={currentGitHubPodId} />
+    ) : (
+      <GitHubReviewCard view={github} review={github.review} />
+    );
   const read = reads.cards.get(exchange.call.id);
   // A single page keeps its readable Knowledge card; several pages read as one counted card.
   const singleReadable = read?.pageCount === 1 && knowledgeToolOutcomeView(exchange) !== undefined;

@@ -80,9 +80,9 @@ function wikiHeading(line: string): Heading | undefined {
 }
 
 /** The level a setext underline gives the line above it: `=` is 1, `-` is 2. */
-function setextLevel(line: string): number | undefined {
+function setextLevel(line: string, minimum = 3): number | undefined {
   const text = line.trim();
-  if (text.length < 3 || leadingSpaces(line) > 3) return undefined;
+  if (text.length < minimum || leadingSpaces(line) > 3) return undefined;
   const char = text.charAt(0);
   if (char !== "=" && char !== "-") return undefined;
   for (const other of text) if (other !== char) return undefined;
@@ -162,7 +162,9 @@ class SectionReader {
     }
     if (this.syntax === "github-markdown" && this.html(line)) return;
     const underline =
-      this.syntax === "jira-wiki" || this.pending === undefined ? undefined : setextLevel(line);
+      this.syntax === "jira-wiki" || this.pending === undefined
+        ? undefined
+        : setextLevel(line, this.syntax === "github-markdown" ? 1 : 3);
     if (underline !== undefined && this.pending !== undefined) {
       const title = this.pending.trim();
       this.pending = undefined;

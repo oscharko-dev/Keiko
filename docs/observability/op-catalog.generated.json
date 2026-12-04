@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "44fb4080c4f28f24a26082ffe25a3251ac99b37abdcea9a3e6d91006abc9b5ce",
+    "catalogDigest": "d4a3f5c7db2dc081c363278a8d6e2183a8905984729899561352a68cb450f307",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36351,6 +36351,51 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "github.review.facts",
+        "category": "gateway",
+        "owner": "keiko-server",
+        "emitter": "github.reviewActivity.recordGitHubReviewFacts",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["completed", "incomplete", "refused"]
+          },
+          "unavailable": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "end",
+        "diagnosticWhen": [
+          {
+            "field": "outcome",
+            "values": ["incomplete", "refused"]
+          }
+        ],
+        "analyzerProjection": "timeline",
+        "failureClasses": ["github-operation-read"],
+        "proofIds": ["github.review.facts.body-free"],
+        "releaseImpact": "minor",
+        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:91",
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:122"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "github.review.template",
         "category": "gateway",
         "owner": "keiko-server",
@@ -36370,7 +36415,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["read", "parse", "select", "check"]
+            "values": ["read", "parse", "select"]
           },
           "source": {
             "type": "string",
@@ -36388,6 +36433,46 @@
             "type": "integer",
             "dataClass": "count",
             "required": true
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "access-forbidden",
+              "authorization-changed",
+              "connection-changed",
+              "connector-scope-missing",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "pull-request-changed",
+              "redirect-refused",
+              "repository-outside-scope",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "unknown-operation",
+              "not-a-template",
+              "front-matter-unterminated",
+              "malformed-line",
+              "unknown-key",
+              "duplicate-key",
+              "missing-key",
+              "invalid-value",
+              "limit-exceeded",
+              "unsafe-pattern",
+              "no-rules"
+            ]
           }
         },
         "causal": "correlation",
@@ -36402,8 +36487,8 @@
         "failureClasses": ["github-review-template"],
         "proofIds": ["github.review.template.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:13",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:56"]
+        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:14",
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:136"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -56852,15 +56937,15 @@
         "requiredLifecycleOperations": {
           "start": [],
           "state": [],
-          "end": ["github.operation.read"],
+          "end": ["github.operation.read", "github.review.facts"],
           "failure": [],
           "loss": []
         },
-        "requiredCausalOperations": ["github.operation.read"],
+        "requiredCausalOperations": ["github.operation.read", "github.review.facts"],
         "requiredLossOperations": [],
-        "requiredProofOperations": ["github.operation.read"],
+        "requiredProofOperations": ["github.operation.read", "github.review.facts"],
         "requiredReplayProofIds": [],
-        "requiredResourceOperations": ["github.operation.read"],
+        "requiredResourceOperations": ["github.operation.read", "github.review.facts"],
         "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
@@ -109223,7 +109308,7 @@
           "lifecycleOperations": {
             "start": [],
             "state": [],
-            "end": ["github.operation.read"],
+            "end": ["github.operation.read", "github.review.facts"],
             "failure": [],
             "loss": []
           },
@@ -109231,10 +109316,14 @@
             {
               "op": "github.operation.read",
               "mode": "correlation"
+            },
+            {
+              "op": "github.review.facts",
+              "mode": "correlation"
             }
           ],
           "lossSignals": [],
-          "resourceSignals": ["github.operation.read"],
+          "resourceSignals": ["github.operation.read", "github.review.facts"],
           "replayReferences": [],
           "operations": [
             {
@@ -109282,6 +109371,36 @@
                 "causeChain": false
               },
               "proofIds": ["github.operation.read.body-free"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "github.review.facts",
+              "owner": "keiko-server",
+              "category": "gateway",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "unavailable",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["github.review.facts.body-free"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -109460,6 +109579,12 @@
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
                 },
                 {
                   "name": "source",
@@ -133102,9 +133227,15 @@
       "package": "keiko-server"
     },
     {
+      "op": "github.review.facts",
+      "category": "gateway",
+      "site": "packages/keiko-server/src/github/reviewActivity.ts:94",
+      "package": "keiko-server"
+    },
+    {
       "op": "github.review.template",
       "category": "gateway",
-      "site": "packages/keiko-server/src/github/reviewActivity.ts:16",
+      "site": "packages/keiko-server/src/github/reviewActivity.ts:17",
       "package": "keiko-server"
     },
     {
@@ -135380,6 +135511,7 @@
     "github.connection.activity",
     "github.operation.read",
     "github.pod.activity",
+    "github.review.facts",
     "github.review.template",
     "github.transport.failed",
     "grounded.entailment",
