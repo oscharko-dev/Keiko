@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { Lexer, type Token, type Tokens } from "marked";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
 import { readGitHubReviewFacts, renderGitHubReviewFacts } from "./reviewFacts.js";
 import type { GitHubReadBinding, GitHubHttpReadResult } from "./provider.js";
@@ -114,5 +115,54 @@ describe("GitHub review facts", () => {
     await expect(readGitHubReviewFacts(reader, binding, pull)).resolves.toEqual({
       reason: "pull-request-changed",
     });
+  });
+
+  it("keeps hostile folder names literal and excludes non-addressable checks from evidence", async () => {
+    const names = ["@acme", "[x](y)", "*a*", "x`y"];
+    const read: GitHubReviewRead = (operation) => {
+      if (operation.kind === "rest" && operation.path.endsWith("/files"))
+        return reply(names.map((name) => ({ filename: `${name}/README.md` })));
+      if (operation.kind === "rest" && operation.path.endsWith("/check-runs"))
+        return reply({ check_runs: [{ name: "CI", status: "queued" }] });
+      return upstream({ ...upstreamPull, changed_files: names.length })(operation);
+    };
+    const facts = await readGitHubReviewFacts(read, binding, { ...pull, files: names.length });
+    if ("reason" in facts) throw new Error("Fact block unavailable");
+    const tokens = Lexer.lexInline(renderGitHubReviewFacts(facts, "en"), { gfm: true });
+    expect(
+      tokens
+        .filter((token: Token): token is Tokens.Codespan => token.type === "codespan")
+        .map(({ text }) => text)
+        .sort(),
+    ).toEqual([...names].sort());
+    expect(tokens.map(({ type }) => type)).not.toContain("link");
+    expect(facts.checkCounts?.pending).toBe(1);
+    expect(facts.evidence.some(({ id }) => id === "run-")).toBe(false);
+  });
+
+  it("caps an indefinitely paginated source and preserves distinct closed failures", async () => {
+    let active = 0;
+    let largest = 0;
+    let checks = 0;
+    const read: GitHubReviewRead = async (operation) => {
+      active += 1;
+      largest = Math.max(largest, active);
+      await Promise.resolve();
+      active -= 1;
+      if (operation.kind === "rest" && operation.path.endsWith("/check-runs")) {
+        checks += 1;
+        return reply({ check_runs: [{ id: checks }] }, true);
+      }
+      if (operation.kind === "rest" && operation.path.endsWith("/status"))
+        return { kind: "response", status: 403, headers: new Headers(), body: {} };
+      return upstream()(operation);
+    };
+    const facts = await readGitHubReviewFacts(read, binding, pull);
+    expect(facts).toMatchObject({
+      checkCounts: null,
+      gaps: { runs: "page-limit", statuses: "access-forbidden" },
+    });
+    expect(checks).toBe(10);
+    expect(largest).toBe(1);
   });
 });

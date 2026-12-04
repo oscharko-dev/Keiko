@@ -362,7 +362,9 @@ function relayServer(
           active,
           name: tool.name,
           argumentsValue: args,
-          mutation: allowed.get(tool.name) === "write",
+          // GitHub's local host owns exact native approval and the durable GitHub effect key.
+          // It consumes those at the GitHub request boundary, after local preflight and readback.
+          mutation: allowed.get(tool.name) === "write" && connection.localProvider !== "github",
           signal: sdkContext.mcpReq.signal,
           sessionId: sdkContext.mcpReq._meta?.["ai.opencode/sessionID"],
         });

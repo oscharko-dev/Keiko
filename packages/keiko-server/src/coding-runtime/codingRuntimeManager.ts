@@ -3558,6 +3558,7 @@ function nativeActionReviewFacts(
       permission: action.permission,
       resources: action.resources,
       ...(action.jira === undefined ? {} : { jira: action.jira }),
+      ...(action.githubReview === undefined ? {} : { githubReview: action.githubReview }),
     },
     paths,
     pathsTruncated: false,

@@ -29,7 +29,9 @@ import {
   GITHUB_REVIEW_SUMMARY,
   GITHUB_REVIEW_SUMMARY_DECLARATION,
   GITHUB_REVIEW_SUMMARY_FIELDS,
+  GITHUB_REVIEW_PAGE_REFUSAL,
 } from "./reviewSummaryTool.js";
+import { GITHUB_REVIEW_WORKFLOW } from "./reviewTools.js";
 
 const BASE: readonly GitHubReadTool[] = [
   "github.pull-requests",
@@ -153,9 +155,17 @@ const READ = declaration(
           GITHUB_REVIEW_SUMMARY,
         ],
       },
+      reason: {
+        type: "string",
+        enum: [...GITHUB_READ_REFUSAL_SCHEMA.reason.enum, GITHUB_REVIEW_PAGE_REFUSAL.reason],
+      },
       rule: {
         type: "string",
-        enum: [...GITHUB_READ_REFUSAL_SCHEMA.rule.enum, ...GITHUB_TEMPLATE_RULES],
+        enum: [
+          ...GITHUB_READ_REFUSAL_SCHEMA.rule.enum,
+          ...GITHUB_TEMPLATE_RULES,
+          GITHUB_REVIEW_PAGE_REFUSAL.rule,
+        ],
       },
     },
     GITHUB_READ_RESULT.required,
@@ -163,7 +173,13 @@ const READ = declaration(
 );
 
 export function githubChatDeclarations(): readonly ManagedMcpToolDeclaration[] {
-  return [...BASE_OPERATIONS.map(({ declaration }) => declaration), DISCOVER, DESCRIBE, READ];
+  return [
+    ...BASE_OPERATIONS.map(({ declaration }) => declaration),
+    DISCOVER,
+    DESCRIBE,
+    READ,
+    ...GITHUB_REVIEW_WORKFLOW,
+  ];
 }
 
 function discover(): ManagedMcpToolResult {
@@ -238,6 +254,10 @@ export function createGitHubChatProvider<Context extends ManagedMcpInvocationCon
       execute: (args, context) => projectCatalog(context, () => describe(args.operation)),
     },
     { ...READ, execute: (args, context) => read(tools, args, context) },
+    ...GITHUB_REVIEW_WORKFLOW.flatMap(({ name }) => {
+      const tool = tools.get(name);
+      return tool === undefined ? [] : [tool];
+    }),
   ];
   return { id: provider.id, tools: () => curated };
 }

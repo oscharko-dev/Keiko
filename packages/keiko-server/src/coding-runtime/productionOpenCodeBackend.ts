@@ -731,7 +731,12 @@ function nativeConnectorInputs(
   contextGeometry: OpenCodeRuntimeCompositionInput["contextGeometry"],
 ): Pick<
   OpenCodeRuntimeCompositionInput,
-  "mcpServers" | "mcpGrantedServers" | "mcpRelay" | "jiraWritePreflight" | "jiraWriteReview"
+  | "mcpServers"
+  | "mcpGrantedServers"
+  | "mcpRelay"
+  | "jiraWritePreflight"
+  | "jiraWriteReview"
+  | "githubWriteReview"
 > {
   const jira = boundJira(input, run, contextGeometry);
   const github = boundGitHub(input, run);
@@ -740,6 +745,7 @@ function nativeConnectorInputs(
     ...mcpRelayFor(input, jira, github),
     ...jiraWritePreflightFor(jira),
     ...jiraWriteReviewFor(jira),
+    githubWriteReview: github?.pods.reviewAdmission?.(github.binding, github.authority),
   };
 }
 
@@ -767,6 +773,7 @@ function nativeRunInputs(
   | "nativeWebSearch"
   | "jiraWritePreflight"
   | "jiraWriteReview"
+  | "githubWriteReview"
   | "externalReadRoots"
   | "configDocuments"
   | "agentModelCatalog"

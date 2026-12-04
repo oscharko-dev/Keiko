@@ -1617,8 +1617,15 @@ which count was recorded. Events share the review's correlation. They contain no
 instruction, filename, branch, repository, credential or review text.
 
 `github.review.facts` records whether the review summary was complete, incomplete, or refused.
-`unavailable` counts unavailable fact sources for an incomplete result. Review fact values,
-file and check names, links, and review text are excluded from this Activity Log event.
+`unavailable` counts missing fact groups. An incomplete result also records a closed refusal for
+each affected source (`files`, `runs`, `statuses`, `reviews` or `threads`). These events share a
+correlation and carry no fact values, file or check names, links, or review text.
+
+`github.review.workflow` records when Keiko stages or recalls a draft, runs its advisory template
+check, receives confirmation, submits a review or reply, and verifies the published text. The
+phase identifies the count. Refusals and uncertain outcomes carry a closed reason. The GitHub
+transport records a `write` phase when the connector attempts the provider request. These events
+carry no body, inline text, repository, account, endpoint, credential, or approval preview.
 
 `atlassian.credential.cleanup` records a failed vault rollback and the recovery of orphaned
 credential entries. Refusals carry a closed error kind. Recovery records the affected count

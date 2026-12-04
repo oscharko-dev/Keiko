@@ -882,7 +882,6 @@ export function decideOpenCodeNativePolicy(
     classification.scope,
     classification.risk,
   );
-  if (effect === "allowed") return { effect: "allow", classification };
   if (effect === "denied")
     return {
       effect: "deny",
@@ -890,7 +889,14 @@ export function decideOpenCodeNativePolicy(
       message: `Keiko refused this action: ${classification.label} is not permitted in the current autonomy mode.`,
       classification,
     };
+  if (effect === "allowed" && !managedGitHubReviewSubmission(input))
+    return { effect: "allow", classification };
   return reviewableAsk(input, classification);
+}
+
+function managedGitHubReviewSubmission(input: OpenCodeNativePolicyInput): boolean {
+  const tool = input.mcp?.actions.get(input.request.permission)?.mutation;
+  return tool?.serverName === "keiko-github" && tool.toolName === "github.submit-review";
 }
 
 /**

@@ -12,8 +12,10 @@ import {
 } from "@oscharko-dev/keiko-connectors";
 import {
   GITHUB_REVIEW_THREADS_QUERY,
+  gitHubReviewWriteWire,
   type GitHubHttpReadResult,
   type GitHubOperationRequest,
+  type GitHubReviewWriteRequest,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import {
   ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
@@ -60,12 +62,23 @@ const GITHUB_TRANSPORT_FAILURE = defineActivityLogOperation({
   owner: "keiko-connector-runtime",
   emitter: "githubHttpProbe.recordGitHubTransportFailure",
   fields: {
-    phase: { type: "string", dataClass: "closed-enum", required: true, values: ["read", "verify"] },
+    phase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["read", "verify", "write"],
+    },
     reason: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["invalid-or-expired-token", "target-refused", "tls-untrusted", "unreachable"],
+      values: [
+        "invalid-or-expired-token",
+        "target-refused",
+        "tls-untrusted",
+        "unreachable",
+        "credential-in-body",
+      ],
     },
   },
   causal: "correlation",
@@ -102,9 +115,11 @@ interface GitHubWireRequest {
   readonly sendCredential: boolean;
   readonly maxResponseBytes: number;
   readonly body?: string;
+  readonly write?: true;
 }
 
 class InvalidGitHubToken extends Error {}
+class GitHubCredentialInBody extends Error {}
 
 function probeHeaders(response: Response): Headers {
   const headers = new Headers();
@@ -168,6 +183,12 @@ async function dispatch(
         token = options.resolveToken();
         if (token === undefined) throw new GitHubConnectionCustodyError("changed");
         if (!isSafeConnectorToken(token)) throw new InvalidGitHubToken();
+        if (
+          request.write === true &&
+          request.body !== undefined &&
+          reflectedCredential(request.body, new Headers(), token)
+        )
+          throw new GitHubCredentialInBody();
         headers.set("Authorization", `Bearer ${token}`);
       }
       return headers;
@@ -340,6 +361,40 @@ export async function requestGatewayGitHubRead(
   if (!targetCurrent(target)) return { kind: "transport-failure", reason: "target-refused" };
   const request = operationWire(operation, target);
   if (request === undefined) return { kind: "transport-failure", reason: "target-refused" };
+  return requestGitHubOperation(options, target, request, "read");
+}
+
+/** Sends only a typed review operation prepared by the provider after confirmation. */
+export function requestGatewayGitHubWrite(
+  options: GitHubGatewayHttpOptions,
+  target: GitHubTargetAdmission,
+  operation: GitHubReviewWriteRequest,
+): Promise<GitHubHttpReadResult> {
+  const native = gitHubReviewWriteWire(operation);
+  if (!targetCurrent(target) || native === undefined)
+    return Promise.resolve({ kind: "transport-failure", reason: "target-refused" });
+  return requestGitHubOperation(
+    options,
+    target,
+    {
+      url: `${target.endpoints.restUrl}${native.path}`,
+      method: "POST",
+      accept: "json",
+      sendCredential: true,
+      maxResponseBytes: READ_MAX_BYTES,
+      body: native.body,
+      write: true,
+    },
+    "write",
+  );
+}
+
+async function requestGitHubOperation(
+  options: GitHubGatewayHttpOptions,
+  target: GitHubTargetAdmission,
+  request: GitHubWireRequest,
+  phase: "read" | "write",
+): Promise<GitHubHttpReadResult> {
   const timeout = AbortSignal.timeout(30_000);
   const signal =
     options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]);
@@ -349,13 +404,14 @@ export async function requestGatewayGitHubRead(
     options.signal?.throwIfAborted();
     return result;
   } catch (error) {
-    return recordGitHubReadFailure(options, error);
+    return recordGitHubOperationFailure(options, error, phase);
   }
 }
 
-function recordGitHubReadFailure(
+function recordGitHubOperationFailure(
   options: GitHubGatewayHttpOptions,
   error: unknown,
+  phase: "read" | "write",
 ): GitHubHttpReadResult {
   options.signal?.throwIfAborted();
   if (error instanceof GitHubConnectionCustodyError) {
@@ -365,7 +421,9 @@ function recordGitHubReadFailure(
   }
   if (error instanceof GitHubConnectionStorageError) throw error;
   const reason = gatewayFailureReason(error);
-  recordGitHubTransportFailure(options, "read", reason);
+  recordGitHubTransportFailure(options, phase, reason);
+  if (reason === "credential-in-body")
+    return { kind: "transport-failure", reason: "credential-reflected" };
   if (reason === "invalid-or-expired-token")
     return { kind: "response", status: 401, headers: new Headers(), body: undefined };
   return { kind: "transport-failure", reason };
@@ -373,6 +431,7 @@ function recordGitHubReadFailure(
 
 function gatewayFailureReason(error: unknown): TransportFailure {
   if (error instanceof InvalidGitHubToken) return "invalid-or-expired-token";
+  if (error instanceof GitHubCredentialInBody) return "credential-in-body";
   if (error instanceof OutboundHttpEgressError && error.code === "PROXY_BLOCKED_BY_POLICY")
     return "target-refused";
   return isConnectorTlsFailure(error) ? "tls-untrusted" : "unreachable";
@@ -428,13 +487,23 @@ export async function verifyGatewayGitHubConnection(
     return verification.status === "verified" ? { ...verification, target } : verification;
   } catch (error) {
     options.signal?.throwIfAborted();
-    if (
-      error instanceof GitHubConnectionCustodyError ||
-      error instanceof GitHubConnectionStorageError
-    )
-      throw error;
-    const reason = gatewayFailureReason(error);
-    recordGitHubTransportFailure(options, "verify", reason);
-    return { status: "failed", reason };
+    return gatewayVerificationFailure(options, error);
   }
+}
+
+function gatewayVerificationFailure(
+  options: GitHubGatewayVerificationOptions,
+  error: unknown,
+): GitHubVerifiedCandidate {
+  if (
+    error instanceof GitHubConnectionCustodyError ||
+    error instanceof GitHubConnectionStorageError
+  )
+    throw error;
+  const reason = gatewayFailureReason(error);
+  recordGitHubTransportFailure(options, "verify", reason);
+  return {
+    status: "failed",
+    reason: reason === "credential-in-body" ? "credential-reflected" : reason,
+  };
 }

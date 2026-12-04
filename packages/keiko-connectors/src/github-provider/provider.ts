@@ -54,6 +54,7 @@ import {
   type GitHubReviewFactsObservation,
 } from "./reviewSummaryTool.js";
 import type { GitHubReviewReadTool } from "./reviewPull.js";
+import { createGitHubReviewWorkflowTools, type GitHubReviewToolSession } from "./reviewTools.js";
 
 export type GitHubHttpReadResult =
   | Exclude<GitHubProbeResult, GitHubProbeResponse>
@@ -101,6 +102,8 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   readonly activity: GitHubReadActivity;
   readonly reviewTemplates?: (context: Context) => GitHubTemplateSourceOptions;
   readonly recordReviewFacts?: (correlationId: string, facts: GitHubReviewFactsObservation) => void;
+  readonly reviewSnapshotOwner?: (context: Context) => object | undefined;
+  readonly reviewSession?: (context: Context) => GitHubReviewToolSession | undefined;
 }
 
 type GitHubReadFailure =
@@ -590,6 +593,8 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
     options.reviewTemplates === undefined ? [] : [createGitHubReviewTemplateTool(options)];
   const summary =
     options.recordReviewFacts === undefined ? [] : [createGitHubReviewSummaryTool(options)];
-  const tools = Object.freeze([...reads, ...review, ...summary]);
+  const workflows =
+    options.reviewSession === undefined ? [] : createGitHubReviewWorkflowTools(options);
+  const tools = Object.freeze([...reads, ...review, ...summary, ...workflows]);
   return Object.freeze({ id: "github", tools: () => tools });
 }

@@ -1,0 +1,145 @@
+import { expect, it, vi, type Mock } from "vitest";
+import { gitHubReviewContentDigest } from "./reviewBody.js";
+import {
+  publishGitHubReview,
+  type GitHubReviewDraft,
+  type GitHubReviewSubmitPorts,
+} from "./reviewSubmit.js";
+import type { GitHubHttpReadResult } from "./provider.js";
+
+const head = "a".repeat(40);
+const body = "A review with independently collected facts.";
+const draft: GitHubReviewDraft = {
+  id: "fixed-draft",
+  repository: { id: 8, owner: "team", name: "product" },
+  number: 2,
+  head,
+  body,
+  comments: [],
+  digest: gitHubReviewContentDigest(body, []),
+  accountId: 15,
+  pullUrl: "https://github.com/team/product/pull/2",
+  instance: "https://api.github.com",
+};
+
+const upstreamPull = {
+  number: 2,
+  state: "open",
+  head: { sha: head },
+  base: { sha: "b".repeat(40), ref: "main" },
+  user: { id: 5 },
+  changed_files: 1,
+  additions: 1,
+  deletions: 1,
+};
+
+function reply(body: unknown): Promise<GitHubHttpReadResult> {
+  return Promise.resolve({ kind: "response", status: 200, headers: new Headers(), body });
+}
+
+function fixture(): {
+  readonly ports: GitHubReviewSubmitPorts;
+  readonly write: Mock<GitHubReviewSubmitPorts["write"]>;
+  readonly consume: Mock<GitHubReviewSubmitPorts["consume"]>;
+} {
+  let review: unknown;
+  const seen = new Set<string>();
+  const consume = vi.fn(() => true);
+  const write = vi.fn<GitHubReviewSubmitPorts["write"]>((operation) => {
+    expect(operation).toMatchObject({ kind: "create-review", head, body });
+    review = { id: 42, user: { id: draft.accountId }, commit_id: head, state: "APPROVED", body };
+    return Promise.reject(new Error("Synthetic lost response"));
+  });
+  const ports: GitHubReviewSubmitPorts = {
+    current: () => true,
+    consume,
+    write,
+    failure: vi.fn(),
+    journal: {
+      attempted: (key) => seen.has(key),
+      begin: (key, guard) => {
+        if (seen.has(key) || !guard()) return false;
+        seen.add(key);
+        return true;
+      },
+      settled: vi.fn(),
+    },
+    read: (operation) => {
+      if (operation.kind !== "rest") throw new Error("Unexpected operation");
+      if (operation.path.endsWith("/reviews")) return reply(review === undefined ? [] : [review]);
+      if (operation.path.endsWith("/reviews/42")) return reply(review);
+      if (operation.path.endsWith("/comments")) return reply([]);
+      return reply(upstreamPull);
+    },
+  };
+  return { ports, write, consume };
+}
+
+it("does not write without a current confirmation or if one cannot be consumed", async () => {
+  const { ports, write, consume } = fixture();
+  await expect(
+    publishGitHubReview({ ...ports, current: () => false }, draft, "APPROVE"),
+  ).resolves.toEqual({ outcome: "refused", reason: "confirmation-required" });
+  consume.mockReturnValue(false);
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
+    outcome: "refused",
+    reason: "confirmation-required",
+  });
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("reconciles one review after GitHub applied the write and lost the response", async () => {
+  const { ports, write, consume } = fixture();
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
+    outcome: "published",
+    reviewId: 42,
+    reconciled: true,
+  });
+  await expect(
+    publishGitHubReview(ports, { ...draft, id: "second-draft" }, "APPROVE"),
+  ).resolves.toMatchObject({ outcome: "published", reviewId: 42, reconciled: true });
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(consume).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["pull-request-changed", { ...upstreamPull, head: { sha: "f".repeat(40) } }],
+  ["closed-pull-request", { ...upstreamPull, state: "closed" }],
+  ["own-pull-request", { ...upstreamPull, user: { id: draft.accountId } }],
+] as const)("reports %s before consuming a confirmation", async (reason, pull) => {
+  const { ports, write, consume } = fixture();
+  await expect(
+    publishGitHubReview({ ...ports, read: () => reply(pull) }, draft, "APPROVE"),
+  ).resolves.toEqual({ outcome: "refused", reason });
+  expect(write).not.toHaveBeenCalled();
+  expect(consume).not.toHaveBeenCalled();
+});
+
+it("leaves a pending review untouched and refuses an anchor outside a complete hunk", async () => {
+  const { ports, write, consume } = fixture();
+  const pending: GitHubReviewSubmitPorts["read"] = (operation) =>
+    operation.kind === "rest" && operation.path.endsWith("/reviews")
+      ? reply([{ state: "PENDING", user: { id: draft.accountId } }])
+      : ports.read(operation);
+  await expect(
+    publishGitHubReview({ ...ports, read: pending }, draft, "APPROVE"),
+  ).resolves.toMatchObject({ reason: "review-already-pending" });
+  const files: GitHubReviewSubmitPorts["read"] = (operation) =>
+    operation.kind === "rest" && operation.path.endsWith("/files")
+      ? reply([
+          {
+            filename: "README.md",
+            patch: "+leading text\n@@ -1,0 +1,1 @@\n+real line\n+out-of-hunk line",
+          },
+        ])
+      : ports.read(operation);
+  const comments = [
+    { path: "README.md", side: "RIGHT", line: 2, body: "Please clarify." },
+  ] as const;
+  const anchored = { ...draft, comments, digest: gitHubReviewContentDigest(draft.body, comments) };
+  await expect(
+    publishGitHubReview({ ...ports, read: files }, anchored, "APPROVE"),
+  ).resolves.toMatchObject({ reason: "inline-anchor-invalid" });
+  expect(write).not.toHaveBeenCalled();
+  expect(consume).not.toHaveBeenCalled();
+});

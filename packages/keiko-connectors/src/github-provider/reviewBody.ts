@@ -1,0 +1,185 @@
+import type {
+  GitHubReviewInlineComment,
+  GitHubReviewLanguage,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { sha256Hex, canonicalise } from "@oscharko-dev/keiko-security/hashing";
+import {
+  assembleGitHubReviewSections,
+  checkGitHubReviewTemplate,
+  GITHUB_REVIEW_BODY_MAX,
+  type GitHubReviewSectionText,
+  type GitHubReviewTemplateFinding,
+} from "./reviewTemplateCheck.js";
+import { renderGitHubReviewFacts, type GitHubReviewFacts } from "./reviewFacts.js";
+import { gitHubReviewProse } from "./reviewProse.js";
+import type { GitHubReviewTemplateCandidate } from "./reviewTemplates.js";
+
+export const GITHUB_REVIEW_ESCAPED_BREAKS = String.raw`The text contains escaped line breaks (\n) and no real line break; send real line breaks instead.`;
+
+export interface GitHubReviewRisk {
+  readonly text: string;
+  readonly evidence: readonly string[];
+}
+
+export interface GitHubReviewContent {
+  readonly summary: string;
+  readonly details?: string;
+  readonly sections: readonly GitHubReviewSectionText[];
+  readonly risks: readonly GitHubReviewRisk[];
+  readonly comments: readonly GitHubReviewInlineComment[];
+}
+
+export interface GitHubReviewDraftBody {
+  readonly body: string;
+  readonly comments: readonly GitHubReviewInlineComment[];
+  readonly factBlock: string;
+  readonly findings: readonly GitHubReviewTemplateFinding[];
+  readonly omittedRisks: number;
+  readonly provenance: string;
+}
+
+interface BodyOptions {
+  readonly head: string;
+  readonly language: GitHubReviewLanguage;
+  readonly facts: GitHubReviewFacts;
+  readonly input: GitHubReviewContent;
+  readonly template?: GitHubReviewTemplateCandidate;
+}
+
+interface BodyRefusal {
+  readonly reason: "empty-summary" | "escaped-line-breaks" | "too-long" | "invalid-arguments";
+}
+
+export function normalizeGitHubReviewText(value: string): string {
+  return value.replaceAll(/\r\n?/gu, "\n").trim();
+}
+
+function escapedBreaksOnly(value: string): boolean {
+  return !/[\r\n]/u.test(value) && (value.match(/\\n/gu)?.length ?? 0) >= 2;
+}
+
+function containsEscapedDocument(input: GitHubReviewContent): boolean {
+  return [
+    input.summary,
+    input.details ?? "",
+    ...input.sections.map(({ text }) => text),
+    ...input.risks.map(({ text }) => text),
+    ...input.comments.map(({ body }) => body),
+  ].some(escapedBreaksOnly);
+}
+
+function linkedRisks(
+  facts: GitHubReviewFacts,
+  risks: readonly GitHubReviewRisk[],
+): readonly string[] {
+  const links = new Map(facts.evidence.map((link) => [link.id, link]));
+  return risks.flatMap((risk) => {
+    const text = gitHubReviewProse(risk.text);
+    const evidence = [...new Set(risk.evidence)].flatMap((key) => {
+      const link = links.get(key);
+      if (link === undefined) return [];
+      const label = gitHubReviewProse(link.label).replaceAll("]", String.raw`\]`);
+      return [`[${label}](${link.href})`];
+    });
+    return text.length === 0 || evidence.length === 0
+      ? []
+      : [`- ${text.replaceAll("\n", " ")} (${evidence.join(", ")})`];
+  });
+}
+
+function provenanceLine(options: BodyOptions, findingCount: number): string {
+  const candidate = options.template;
+  const disclosure = "Prepared with Keiko";
+  if (candidate?.template.provenance === "disclosure")
+    return `Review provenance | Head ${options.head} | ${disclosure}`;
+  const source = candidate?.source;
+  const commit =
+    source === undefined
+      ? "none"
+      : source.kind === "personal"
+        ? `local revision ${String(source.revision)} ${source.digest}`
+        : source.commit;
+  const template =
+    candidate === undefined
+      ? "none"
+      : `${gitHubReviewProse(candidate.template.name)} v${String(candidate.template.version)}`;
+  const check =
+    candidate === undefined
+      ? "not-applied"
+      : findingCount === 0
+        ? "conforms"
+        : `advisory ${String(findingCount)}`;
+  return `Review provenance | Template ${template} | Template revision ${commit} | Head ${options.head} | Check ${check} | ${disclosure}`;
+}
+
+function reviewDocument(
+  options: BodyOptions,
+  summary: string,
+): { markdown: string; findings: readonly GitHubReviewTemplateFinding[] } | BodyRefusal {
+  const candidate = options.template;
+  if (candidate === undefined) {
+    const detail = gitHubReviewProse(options.input.details ?? "");
+    return { markdown: detail === "" ? summary : `${summary}\n\n${detail}`, findings: [] };
+  }
+  const heading = candidate.template.summarySection;
+  const document = assembleGitHubReviewSections(candidate.template, options.input.sections, {
+    heading,
+    markdown: summary,
+  });
+  if (!document.ok)
+    return { reason: document.reason === "too-long" ? "too-long" : "invalid-arguments" };
+  return { markdown: document.markdown, findings: document.findings };
+}
+
+export function reviewDraftBody(options: BodyOptions): GitHubReviewDraftBody | BodyRefusal {
+  const input = options.input;
+  if (containsEscapedDocument(input)) return { reason: "escaped-line-breaks" };
+  const summary = gitHubReviewProse(input.summary);
+  if (summary === "") return { reason: "empty-summary" };
+  const language = options.template?.template.language ?? options.language;
+  const factBlock = renderGitHubReviewFacts(options.facts, language);
+  const risks = linkedRisks(options.facts, input.risks);
+  const summaryBlock = [summary, factBlock, risks.join("\n")]
+    .filter((part) => part.length > 0)
+    .join("\n\n");
+  const document = reviewDocument(options, summaryBlock);
+  if ("reason" in document) return document;
+  const provenance = provenanceLine(options, document.findings.length);
+  const body = normalizeGitHubReviewText(`${document.markdown}\n\n${provenance}`);
+  const comments = input.comments.map((comment) => ({
+    ...comment,
+    body: gitHubReviewProse(comment.body),
+  }));
+  if (
+    [body, ...comments.map((comment) => comment.body)].some(
+      (text) => Array.from(text).length > GITHUB_REVIEW_BODY_MAX,
+    )
+  )
+    return { reason: "too-long" };
+  if (comments.some((comment) => comment.body.length === 0)) return { reason: "invalid-arguments" };
+  const findings =
+    options.template === undefined
+      ? []
+      : checkGitHubReviewTemplate(options.template.template, body, provenance);
+  return {
+    body,
+    comments,
+    factBlock,
+    findings,
+    omittedRisks: input.risks.length - risks.length,
+    provenance,
+  };
+}
+
+/** GitHub returns inline comments by native identity rather than draft list order. */
+export function gitHubReviewContentDigest(
+  body: string,
+  comments: readonly GitHubReviewInlineComment[],
+): string {
+  const normalized = comments
+    .map(({ path, side, line, body }) =>
+      canonicalise({ path, side, line, body: normalizeGitHubReviewText(body) }),
+    )
+    .sort();
+  return sha256Hex(canonicalise({ body: normalizeGitHubReviewText(body), comments: normalized }));
+}

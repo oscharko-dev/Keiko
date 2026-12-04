@@ -2,7 +2,10 @@ import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { bindPodRelayLifetime, createPodRelayDisposer } from "./connector-pod-relay.js";
 import {
   createGitHubReadProvider,
+  GITHUB_REVIEW_WORKFLOW,
   githubPodReadOperations,
+  type GitHubReadProviderOptions,
+  type GitHubTemplateSourceOptions,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type {
   ExternalMcpConnection,
@@ -18,8 +21,15 @@ import { localConnectorPodOwnerDigest } from "../connector-pod-lifecycle.js";
 import { recordGitHubPodBinding } from "../github/podActivity.js";
 import type { GitHubPodRuntime, ResolvedGitHubPod } from "../github/podRuntime.js";
 import { recordGitHubRead } from "../github/readActivity.js";
+import { gitHubTemplateOptions, recordGitHubReviewFacts } from "../github/reviewActivity.js";
 import type { GitHubConnectionRuntime } from "../github/wiring.js";
+import type { UiStore } from "../store/types.js";
 import type { CodingJiraConnections, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
+import {
+  createCodingGitHubReviews,
+  type CodingGitHubManagedContext,
+  type CodingGitHubReviewAdmission,
+} from "./codingGitHubReviews.js";
 
 export const CODING_GITHUB_SERVER_NAME = "keiko-github";
 
@@ -34,10 +44,15 @@ interface Deps {
   readonly serverPrincipal?: (() => string | undefined) | undefined;
   readonly githubPods?: GitHubPodRuntime | undefined;
   readonly githubConnections?: GitHubConnectionRuntime | undefined;
+  readonly store?: UiStore | undefined;
 }
 
-type RunAuthority = Pick<CodingJiraRunAuthority, "runId" | "signal" | "currentScopes">;
-type Host = ReturnType<typeof createManagedMcpHost<ManagedMcpInvocationContext>>;
+export type CodingGitHubRunAuthority = Pick<
+  CodingJiraRunAuthority,
+  "runId" | "signal" | "currentScopes" | "currentInputAuthority"
+>;
+type Host = ReturnType<typeof createManagedMcpHost<CodingGitHubManagedContext>>;
+type Reviews = ReturnType<typeof createCodingGitHubReviews>;
 type Endpoint = ReturnType<typeof createMcpRelayEndpoint>;
 
 interface Entry {
@@ -45,6 +60,7 @@ interface Entry {
   readonly lifetime: AbortController;
   readonly host: Host;
   readonly endpoint: Endpoint;
+  readonly reviews: Reviews | undefined;
 }
 
 type CodingGitHubBindOutcome =
@@ -57,15 +73,24 @@ export interface CodingGitHubPods {
   readonly connections: (
     base: CodingJiraConnections | undefined,
     binding: CodingGitHubPodBinding,
-    authority: RunAuthority,
+    authority: CodingGitHubRunAuthority,
   ) => CodingJiraConnections;
+  readonly reviewAdmission?: (
+    binding: CodingGitHubPodBinding,
+    authority: CodingGitHubRunAuthority,
+  ) => CodingGitHubReviewAdmission;
   readonly closeRun: (runId: string) => Promise<void>;
   readonly close: () => Promise<void>;
 }
 
 const MAX_LIVE_PODS = 32;
 const TOOLS = Object.freeze(
-  Object.fromEntries(githubPodReadOperations().map(({ tool }) => [tool, "read" as const])),
+  Object.fromEntries([
+    ...githubPodReadOperations().map(({ tool }) => [tool, "read" as const] as const),
+    ...GITHUB_REVIEW_WORKFLOW.map(({ name, risk }) => [name, risk] as const),
+    ["github.review-templates", "read"] as const,
+    ["github.review-summary", "read"] as const,
+  ]),
 );
 
 export function codingGitHubServerDefinition(binding: CodingGitHubPodBinding): McpServerDefinition {
@@ -84,7 +109,7 @@ function denied(): ManagedMcpError {
 }
 
 function scopesCurrent(
-  authority: RunAuthority,
+  authority: CodingGitHubRunAuthority,
   correlationId: string,
   phase: "discovery" | "effect",
 ): boolean {
@@ -111,6 +136,61 @@ function nativeTools(host: Host): ExternalMcpConnection["tools"] {
     inputSchema: descriptor.inputSchema,
     outputSchema: descriptor.resultSchema,
   }));
+}
+
+function nativeConnection(
+  host: Host,
+  reviews: Reviews | undefined,
+  current: (context: ManagedMcpInvocationContext) => ResolvedGitHubPod | undefined,
+  signal: AbortSignal,
+): ExternalMcpConnection {
+  return {
+    localProvider: "github",
+    signal,
+    get tools(): ExternalMcpConnection["tools"] {
+      return nativeTools(host);
+    },
+    call: async (name, args, context): ReturnType<ExternalMcpConnection["call"]> => {
+      if (current(context) === undefined) throw denied();
+      const githubWrite = TOOLS[name] === "write" ? reviews?.consume(name, args) : undefined;
+      if (TOOLS[name] === "write" && githubWrite === undefined) throw denied();
+      return githubCall(
+        host,
+        name,
+        args,
+        { ...context, ...(githubWrite === undefined ? {} : { githubWrite }) },
+        current,
+      );
+    },
+    close: () => host.close(),
+  };
+}
+
+async function githubCall(
+  host: Host,
+  name: string,
+  args: Parameters<Host["call"]>[1],
+  context: CodingGitHubManagedContext,
+  current: (context: ManagedMcpInvocationContext) => ResolvedGitHubPod | undefined,
+): Promise<Awaited<ReturnType<ExternalMcpConnection["call"]>>> {
+  try {
+    const result = await host.call(name, args, context);
+    if (current(context) === undefined) throw denied();
+    return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
+  } catch (error) {
+    if (
+      !(error instanceof ManagedMcpError) ||
+      error.structuredResult === undefined ||
+      current(context) === undefined
+    )
+      throw error;
+    const result = error.structuredResult;
+    return {
+      isError: true,
+      content: [{ type: "text", text: JSON.stringify(result) }],
+      structuredContent: result,
+    };
+  }
 }
 
 class CodingGitHubPodService implements CodingGitHubPods {
@@ -181,7 +261,7 @@ class CodingGitHubPodService implements CodingGitHubPods {
   connections(
     base: CodingJiraConnections | undefined,
     binding: CodingGitHubPodBinding,
-    authority: RunAuthority,
+    authority: CodingGitHubRunAuthority,
   ): CodingJiraConnections {
     // Once the relay observes a run's generation, a later close cannot re-open that generation.
     let entry: Entry | undefined;
@@ -206,9 +286,27 @@ class CodingGitHubPodService implements CodingGitHubPods {
     };
   }
 
+  reviewAdmission(
+    binding: CodingGitHubPodBinding,
+    authority: CodingGitHubRunAuthority,
+  ): CodingGitHubReviewAdmission {
+    const reviews = (): Reviews | undefined => {
+      if (
+        authority.currentScopes("effect")?.includes("source-control.write") !== true ||
+        this.#current(binding) === undefined
+      )
+        return undefined;
+      return this.#entry(binding, authority).reviews;
+    };
+    return {
+      preview: (args) => reviews()?.preview(args),
+      authorize: (request) => reviews()?.authorize(request) === true,
+    };
+  }
+
   async #serve(
     binding: CodingGitHubPodBinding,
-    authority: RunAuthority,
+    authority: CodingGitHubRunAuthority,
     runEntry: () => Entry,
     request: Request,
     context: ManagedMcpInvocationContext,
@@ -227,7 +325,7 @@ class CodingGitHubPodService implements CodingGitHubPods {
     });
   }
 
-  #entry(binding: CodingGitHubPodBinding, authority: RunAuthority): Entry {
+  #entry(binding: CodingGitHubPodBinding, authority: CodingGitHubRunAuthority): Entry {
     const existing = this.#runs.get(authority.runId);
     if (existing !== undefined) {
       if (!sameBinding(existing.binding, binding) || existing.lifetime.signal.aborted)
@@ -245,7 +343,7 @@ class CodingGitHubPodService implements CodingGitHubPods {
 
   #open(
     binding: CodingGitHubPodBinding,
-    authority: RunAuthority,
+    authority: CodingGitHubRunAuthority,
     dependencies: GitHubConnectionRuntime,
   ): Entry {
     const lifetime = bindPodRelayLifetime(authority.signal);
@@ -259,40 +357,39 @@ class CodingGitHubPodService implements CodingGitHubPods {
         return undefined;
       return this.#current(binding);
     };
-    const host = this.#host(binding, dependencies, current);
+    const store = this.#deps?.store;
+    const reviews =
+      store === undefined
+        ? undefined
+        : createCodingGitHubReviews({
+            store,
+            binding,
+            authority,
+            transport: dependencies,
+            current: () => !lifetime.signal.aborted && this.#current(binding) !== undefined,
+          });
+    const host = this.#host(binding, dependencies, current, reviews, lifetime);
     const endpoint = createMcpRelayEndpoint(
-      {
-        signal: lifetime.signal,
-        get tools(): ExternalMcpConnection["tools"] {
-          return nativeTools(host);
-        },
-        call: async (name, args, context) => {
-          if (current(context) === undefined) throw denied();
-          const result = await host.call(name, args, context);
-          if (current(context) === undefined) throw denied();
-          return {
-            content: [{ type: "text", text: JSON.stringify(result) }],
-            structuredContent: result,
-          };
-        },
-        close: () => host.close(),
-      },
+      nativeConnection(host, reviews, current, lifetime.signal),
       TOOLS,
     );
-    return { binding, lifetime, host, endpoint };
+    return { binding, lifetime, host, endpoint, reviews };
   }
 
   #host(
     binding: CodingGitHubPodBinding,
     dependencies: GitHubConnectionRuntime,
     current: (context: ManagedMcpInvocationContext) => ResolvedGitHubPod | undefined,
+    reviews: Reviews | undefined,
+    lifetime: AbortController,
   ): Host {
     const log = this.#log ?? dependencies.activityLog;
-    return createManagedMcpHost<ManagedMcpInvocationContext>({
+    return createManagedMcpHost<CodingGitHubManagedContext>({
       providers: [
         createGitHubReadProvider({
           binding: (context) => current(context)?.binding,
           maxTextBytes: () => 12_000,
+          ...this.#reviewTools(reviews, current, log, lifetime),
           request: (_binding, operation, context) =>
             dependencies.request(
               { id: binding.connectionId, generation: binding.connectionGeneration },
@@ -312,6 +409,36 @@ class CodingGitHubPodService implements CodingGitHubPods {
       ],
       log,
     });
+  }
+
+  #reviewTools(
+    reviews: Reviews | undefined,
+    current: (context: ManagedMcpInvocationContext) => ResolvedGitHubPod | undefined,
+    log: ServerLogSink,
+    lifetime: AbortController,
+  ): Pick<
+    GitHubReadProviderOptions<CodingGitHubManagedContext>,
+    "reviewSnapshotOwner" | "recordReviewFacts" | "reviewTemplates" | "reviewSession"
+  > {
+    if (reviews === undefined) return {};
+    return {
+      reviewSnapshotOwner: () => lifetime,
+      recordReviewFacts: (correlationId, observation): void => {
+        recordGitHubReviewFacts(log, correlationId, observation);
+      },
+      reviewTemplates: (context): GitHubTemplateSourceOptions => {
+        const source = current(context)?.pod.templateSource;
+        return source === undefined
+          ? {}
+          : gitHubTemplateOptions(
+              source,
+              log,
+              context.correlationId,
+              this.#deps?.store?.markdownSkills.githubReviewTemplates,
+            );
+      },
+      reviewSession: reviews.session,
+    };
   }
 
   async closeRun(runId: string): Promise<void> {

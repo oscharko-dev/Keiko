@@ -1,0 +1,524 @@
+import type {
+  GitHubReviewConfirmation,
+  GitHubReviewEvent,
+  GitHubReviewInlineComment,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import type { GitHubHttpReadResult } from "./provider.js";
+import type { GitHubReviewWriteRequest, GitHubRestReadRequest } from "./requests.js";
+import type { GitHubReadRefusal } from "./refusals.js";
+import type { GitHubRepository } from "./repositoryScope.js";
+import { gitHubReviewContentDigest } from "./reviewBody.js";
+import { fetchFactPages, type FactRow } from "./reviewFactsReads.js";
+import {
+  gitHubJsonObject,
+  gitHubReviewReadReply,
+  readGitHubReviewPull,
+  type GitHubReviewAccess,
+  type GitHubReviewPull,
+  type GitHubReviewRead,
+} from "./reviewPull.js";
+
+export interface GitHubReviewDraft {
+  readonly id: string;
+  readonly repository: GitHubRepository;
+  readonly number: number;
+  readonly head: string;
+  readonly body: string;
+  readonly comments: readonly GitHubReviewInlineComment[];
+  readonly digest: string;
+  readonly accountId: number;
+  readonly pullUrl: string;
+  readonly instance: string;
+}
+
+export type GitHubReviewSubmitFailure =
+  | GitHubReadRefusal
+  | "confirmation-required"
+  | "review-already-pending"
+  | "own-pull-request"
+  | "closed-pull-request"
+  | "inline-anchor-invalid"
+  | "outcome-unknown"
+  | "review-rejected"
+  | "reply-target-unavailable";
+
+export type GitHubReviewSubmitResult =
+  | {
+      readonly outcome: "published";
+      readonly reviewId: number;
+      readonly url: string;
+      readonly reconciled: boolean;
+    }
+  | { readonly outcome: "refused"; readonly reason: GitHubReviewSubmitFailure };
+
+export interface GitHubReviewJournal {
+  readonly attempted: (key: string) => boolean;
+  readonly begin: (key: string, guard: () => boolean) => boolean;
+  readonly settled: (key: string, result: GitHubReviewSubmitResult) => void;
+}
+
+export interface GitHubReviewSubmitPorts {
+  readonly read: GitHubReviewRead;
+  readonly write: (request: GitHubReviewWriteRequest) => Promise<GitHubHttpReadResult>;
+  readonly journal: GitHubReviewJournal;
+  /** Checks the current submission admission and consumes its exact one-use proof at dispatch. */
+  readonly current: () => boolean;
+  readonly consume: () => boolean;
+  readonly failure: (error: unknown) => void;
+}
+
+const STATES: Readonly<Record<GitHubReviewEvent, string>> = {
+  COMMENT: "COMMENTED",
+  APPROVE: "APPROVED",
+  REQUEST_CHANGES: "CHANGES_REQUESTED",
+};
+
+function refused(reason: GitHubReviewSubmitFailure): GitHubReviewSubmitResult {
+  return { outcome: "refused", reason };
+}
+
+export function gitHubReviewEffectKey(draft: GitHubReviewDraft, event: GitHubReviewEvent): string {
+  return sha256Hex(
+    canonicalise({
+      operation: "github.submit-review",
+      instance: draft.instance,
+      repository: draft.repository.id,
+      number: draft.number,
+      account: draft.accountId,
+      event,
+      head: draft.head,
+      digest: draft.digest,
+    }),
+  );
+}
+
+export function gitHubReviewConfirmation(
+  draft: Pick<GitHubReviewDraft, "repository" | "number" | "head" | "body" | "comments" | "digest">,
+  event: GitHubReviewEvent,
+  replyTo?: number,
+): GitHubReviewConfirmation {
+  return {
+    repository: `${draft.repository.owner}/${draft.repository.name}`,
+    number: draft.number,
+    head: draft.head,
+    event,
+    body: draft.body,
+    comments: draft.comments,
+    digest: draft.digest,
+    ...(replyTo === undefined ? {} : { replyTo }),
+  };
+}
+
+function nativeId(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function nativeReviewPath(
+  draft: GitHubReviewDraft,
+  reviewId: number,
+  comments = false,
+  page = 1,
+): GitHubRestReadRequest {
+  return {
+    kind: "rest",
+    accept: "json",
+    path: `/repositories/${String(draft.repository.id)}/pulls/${String(draft.number)}/reviews/${String(reviewId)}${comments ? "/comments" : ""}`,
+    query: comments
+      ? new URLSearchParams({ per_page: "100", page: String(page) })
+      : new URLSearchParams(),
+  };
+}
+
+function normalizeComment(row: unknown): GitHubReviewInlineComment | undefined {
+  const comment = gitHubJsonObject(row);
+  const position = nativeId(comment?.original_line ?? comment?.line);
+  if (
+    position === undefined ||
+    typeof comment?.path !== "string" ||
+    typeof comment.body !== "string"
+  )
+    return undefined;
+  const side = comment.side;
+  return side === "LEFT" || side === "RIGHT"
+    ? { line: position, path: comment.path, side, body: comment.body }
+    : undefined;
+}
+
+async function nativeComments(
+  read: GitHubReviewRead,
+  draft: GitHubReviewDraft,
+  id: number,
+): Promise<readonly GitHubReviewInlineComment[] | undefined> {
+  const comments: GitHubReviewInlineComment[] = [];
+  for (let page = 1; page <= 2; page += 1) {
+    const reply = gitHubReviewReadReply(await read(nativeReviewPath(draft, id, true, page)));
+    if ("reason" in reply || !Array.isArray(reply.body)) return undefined;
+    const part = reply.body.map(normalizeComment);
+    if (part.some((comment) => comment === undefined)) return undefined;
+    for (const comment of part) if (comment !== undefined) comments.push(comment);
+    if (comments.length > draft.comments.length) return undefined;
+    if (reply.more !== true) return comments;
+    if (part.length === 0) return undefined;
+  }
+  return undefined;
+}
+
+function candidate(
+  draft: GitHubReviewDraft,
+  event: GitHubReviewEvent,
+  review: FactRow,
+): number | undefined {
+  return review.commit_id === draft.head &&
+    review.state === STATES[event] &&
+    gitHubJsonObject(review.user)?.id === draft.accountId &&
+    typeof review.body === "string"
+    ? nativeId(review.id)
+    : undefined;
+}
+
+async function reviewMatches(
+  read: GitHubReviewRead,
+  draft: GitHubReviewDraft,
+  event: GitHubReviewEvent,
+  id: number,
+): Promise<boolean> {
+  const result = gitHubReviewReadReply(await read(nativeReviewPath(draft, id)));
+  if ("reason" in result) return false;
+  const row = gitHubJsonObject(result.body);
+  if (
+    row === undefined ||
+    candidate(draft, event, row) !== id ||
+    typeof row.body !== "string" ||
+    result.exposesCredential?.(row.body) === true
+  )
+    return false;
+  const comments = await nativeComments(read, draft, id);
+  return comments !== undefined && gitHubReviewContentDigest(row.body, comments) === draft.digest;
+}
+
+function published(
+  draft: GitHubReviewDraft,
+  id: number,
+  reconciled: boolean,
+): GitHubReviewSubmitResult {
+  return {
+    outcome: "published",
+    reviewId: id,
+    url: `${draft.pullUrl}#pullrequestreview-${String(id)}`,
+    reconciled,
+  };
+}
+
+async function reconcile(
+  read: GitHubReviewRead,
+  draft: GitHubReviewDraft,
+  event: GitHubReviewEvent,
+  pull: GitHubReviewPull,
+): Promise<GitHubReviewSubmitResult> {
+  const page = await fetchFactPages(read, pull, "github.reviews");
+  if ("reason" in page) return refused("outcome-unknown");
+  const matches: number[] = [];
+  for (const review of page.all) {
+    const id = candidate(draft, event, review);
+    if (id !== undefined && (await reviewMatches(read, draft, event, id))) matches.push(id);
+  }
+  const [id] = matches;
+  return id === undefined || matches.length > 1
+    ? refused("outcome-unknown")
+    : published(draft, id, true);
+}
+
+function hunk(
+  line: string,
+  side: GitHubReviewInlineComment["side"],
+): { line: number; end: number } | undefined {
+  const found = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u.exec(line);
+  if (found === null) return undefined;
+  const index = side === "LEFT" ? 1 : 3;
+  const start = Number(found[index]);
+  const end = start + Number(found[index + 1] ?? "1");
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end)
+    ? { line: start, end }
+    : undefined;
+}
+
+function anchorInPatch(comment: GitHubReviewInlineComment, patch: unknown): boolean {
+  if (typeof patch !== "string") return false;
+  let range: ReturnType<typeof hunk>;
+  const marker = comment.side === "LEFT" ? "-" : "+";
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("@@")) {
+      range = hunk(line, comment.side);
+      continue;
+    }
+    if (range === undefined) continue;
+    const prefix = line.charAt(0);
+    if (
+      (prefix === " " || prefix === marker) &&
+      range.line++ === comment.line &&
+      comment.line < range.end
+    )
+      return true;
+  }
+  return false;
+}
+
+async function validateDraft(
+  read: GitHubReviewRead,
+  draft: GitHubReviewDraft,
+  event: GitHubReviewEvent,
+  pull: GitHubReviewPull,
+): Promise<GitHubReviewSubmitFailure | undefined> {
+  if (pull.snapshot.head !== draft.head) return "pull-request-changed";
+  if (pull.state === "closed") return "closed-pull-request";
+  if (event !== "COMMENT" && pull.authorId === draft.accountId) return "own-pull-request";
+  const reviews = await fetchFactPages(read, pull, "github.reviews");
+  if ("reason" in reviews)
+    return reviews.reason === "page-limit" ? "github-response-unavailable" : reviews.reason;
+  if (
+    reviews.all.some(
+      (row) => row.state === "PENDING" && gitHubJsonObject(row.user)?.id === draft.accountId,
+    )
+  )
+    return "review-already-pending";
+  return validateAnchors(read, draft, pull);
+}
+
+async function validateAnchors(
+  read: GitHubReviewRead,
+  draft: GitHubReviewDraft,
+  pull: GitHubReviewPull,
+): Promise<GitHubReviewSubmitFailure | undefined> {
+  if (draft.comments.length === 0) return undefined;
+  const files = await fetchFactPages(read, pull, "github.pull-request-files");
+  if (
+    "reason" in files ||
+    !draft.comments.every((comment) =>
+      anchorInPatch(comment, files.all.find((file) => file.filename === comment.path)?.patch),
+    )
+  )
+    return "inline-anchor-invalid";
+  return undefined;
+}
+
+function createdEffect(
+  response: GitHubHttpReadResult,
+): { readonly reason: GitHubReviewSubmitFailure } | { readonly id: number | undefined } {
+  const parsed = gitHubReviewReadReply(response);
+  if (!("reason" in parsed)) return { id: nativeId(gitHubJsonObject(parsed.body)?.id) };
+  if (response.kind === "response" && response.status >= 400 && response.status < 500)
+    return { reason: response.status === 422 ? "review-rejected" : parsed.reason };
+  return { id: undefined };
+}
+
+async function sendReview(
+  ports: GitHubReviewSubmitPorts,
+  draft: GitHubReviewDraft,
+  event: GitHubReviewEvent,
+  pull: GitHubReviewPull,
+): Promise<GitHubReviewSubmitResult> {
+  try {
+    const response = await ports.write({
+      kind: "create-review",
+      repositoryId: draft.repository.id,
+      number: draft.number,
+      head: draft.head,
+      event,
+      body: draft.body,
+      comments: draft.comments,
+    });
+    const admission = createdEffect(response);
+    if ("reason" in admission) return refused(admission.reason);
+    const { id } = admission;
+    if (id !== undefined && (await reviewMatches(ports.read, draft, event, id)))
+      return published(draft, id, false);
+  } catch (error) {
+    ports.failure(error);
+  }
+  return reconcileIfAvailable(ports, draft, event, pull);
+}
+
+async function preflightReview(
+  read: GitHubReviewRead,
+  draft: GitHubReviewDraft,
+  event: GitHubReviewEvent,
+  pull: GitHubReviewPull,
+): Promise<GitHubReviewSubmitFailure | undefined> {
+  const invalid = await validateDraft(read, draft, event, pull);
+  if (invalid !== undefined) return invalid;
+  const latest = await readGitHubReviewPull(read, draft.repository, draft.number);
+  if ("reason" in latest) return latest.reason;
+  if (latest.snapshot.head !== draft.head || latest.snapshot.base !== pull.snapshot.base)
+    return "pull-request-changed";
+  return latest.state === "closed" ? "closed-pull-request" : undefined;
+}
+
+async function reconcileIfAvailable(
+  ports: GitHubReviewSubmitPorts,
+  draft: GitHubReviewDraft,
+  event: GitHubReviewEvent,
+  pull: GitHubReviewPull,
+): Promise<GitHubReviewSubmitResult> {
+  try {
+    return await reconcile(ports.read, draft, event, pull);
+  } catch (error) {
+    ports.failure(error);
+    return refused("outcome-unknown");
+  }
+}
+
+/** Commits the effect identity before dispatch. A previously attempted signature can only be read back. */
+export async function publishGitHubReview(
+  ports: GitHubReviewSubmitPorts,
+  draft: GitHubReviewDraft,
+  event: GitHubReviewEvent,
+): Promise<GitHubReviewSubmitResult> {
+  if (!ports.current()) return refused("confirmation-required");
+  const key = gitHubReviewEffectKey(draft, event);
+  const pull = await readGitHubReviewPull(ports.read, draft.repository, draft.number);
+  if ("reason" in pull) return refused(pull.reason);
+  if (ports.journal.attempted(key)) return reconcileIfAvailable(ports, draft, event, pull);
+  const invalid = await preflightReview(ports.read, draft, event, pull);
+  if (invalid !== undefined) return refused(invalid);
+  if (!ports.journal.begin(key, () => ports.current() && ports.consume())) {
+    return ports.journal.attempted(key)
+      ? reconcileIfAvailable(ports, draft, event, pull)
+      : refused("confirmation-required");
+  }
+  const result = await sendReview(ports, draft, event, pull);
+  ports.journal.settled(key, result);
+  return result;
+}
+
+interface ReviewReply {
+  readonly access: GitHubReviewAccess;
+  readonly comment: number;
+  readonly body: string;
+}
+
+function nativeCommentPath(pull: GitHubReviewPull, comment: number): GitHubRestReadRequest {
+  return {
+    kind: "rest",
+    accept: "json",
+    query: new URLSearchParams(),
+    path: `/repositories/${String(pull.repository.id)}/pulls/comments/${String(comment)}`,
+  };
+}
+
+function replyMatches(reply: ReviewReply, row: FactRow): boolean {
+  const { binding, pull } = reply.access;
+  const path = `/repos/${pull.repository.owner}/${pull.repository.name}/pulls/${String(pull.number)}`;
+  return (
+    row.in_reply_to_id === reply.comment &&
+    gitHubJsonObject(row.user)?.id === binding.accountId &&
+    row.body === reply.body &&
+    typeof row.pull_request_url === "string" &&
+    row.pull_request_url.toLowerCase() === `${binding.endpoints.restUrl}${path}`.toLowerCase()
+  );
+}
+
+function replyResult(
+  reply: ReviewReply,
+  id: number,
+  reconciled: boolean,
+): GitHubReviewSubmitResult {
+  const { binding, pull } = reply.access;
+  const url = `${binding.endpoints.webUrl}/${pull.repository.owner}/${pull.repository.name}/pull/${String(pull.number)}#discussion_r${String(id)}`;
+  return { outcome: "published", reviewId: id, url, reconciled };
+}
+
+async function findReply(
+  ports: GitHubReviewSubmitPorts,
+  reply: ReviewReply,
+): Promise<GitHubReviewSubmitResult> {
+  try {
+    const page = await fetchFactPages(ports.read, reply.access.pull, "github.review-comments");
+    if ("reason" in page) return refused("outcome-unknown");
+    const matches = page.all.filter((row) => replyMatches(reply, row));
+    const id = nativeId(matches[0]?.id);
+    return matches.length === 1 && id !== undefined
+      ? replyResult(reply, id, true)
+      : refused("outcome-unknown");
+  } catch (error) {
+    ports.failure(error);
+    return refused("outcome-unknown");
+  }
+}
+
+async function sendReply(
+  ports: GitHubReviewSubmitPorts,
+  reply: ReviewReply,
+): Promise<GitHubReviewSubmitResult> {
+  const { pull } = reply.access;
+  try {
+    const response = await ports.write({
+      kind: "reply-review-comment",
+      repositoryId: pull.repository.id,
+      number: pull.number,
+      comment: reply.comment,
+      body: reply.body,
+    });
+    const created = createdEffect(response);
+    if ("reason" in created) return refused(created.reason);
+    const { id } = created;
+    if (id !== undefined) {
+      const readback = gitHubReviewReadReply(await ports.read(nativeCommentPath(pull, id)));
+      const row = "reason" in readback ? undefined : gitHubJsonObject(readback.body);
+      if (row?.id === id && replyMatches(reply, row)) return replyResult(reply, id, false);
+    }
+  } catch (error) {
+    ports.failure(error);
+  }
+  return findReply(ports, reply);
+}
+
+function replyEffectKey(reply: ReviewReply): string {
+  const { pull, binding } = reply.access;
+  return sha256Hex(
+    canonicalise({
+      operation: "github.reply-to-review-comment",
+      instance: binding.endpoints.restUrl,
+      repository: pull.repository.id,
+      number: pull.number,
+      comment: reply.comment,
+      account: binding.accountId,
+      digest: sha256Hex(reply.body),
+    }),
+  );
+}
+
+export async function publishGitHubReviewReply(
+  ports: GitHubReviewSubmitPorts,
+  reply: ReviewReply,
+): Promise<GitHubReviewSubmitResult> {
+  const { pull } = reply.access;
+  if (!ports.current() || reply.body.length === 0) return refused("confirmation-required");
+  if (pull.state === "closed") return refused("closed-pull-request");
+  const key = replyEffectKey(reply);
+  if (ports.journal.attempted(key)) return findReply(ports, reply);
+  const invalid = await validateReplyTarget(ports.read, reply);
+  if (invalid !== undefined) return refused(invalid);
+  if (!ports.journal.begin(key, () => ports.current() && ports.consume()))
+    return refused("confirmation-required");
+  const result = await sendReply(ports, reply);
+  ports.journal.settled(key, result);
+  return result;
+}
+
+async function validateReplyTarget(
+  read: GitHubReviewRead,
+  reply: ReviewReply,
+): Promise<GitHubReviewSubmitFailure | undefined> {
+  const { pull, binding } = reply.access;
+  const parent = gitHubReviewReadReply(await read(nativeCommentPath(pull, reply.comment)));
+  if ("reason" in parent) return parent.reason;
+  const row = gitHubJsonObject(parent.body);
+  const target = `${binding.endpoints.restUrl}/repos/${pull.repository.owner}/${pull.repository.name}/pulls/${String(pull.number)}`;
+  return row?.id === reply.comment &&
+    (row.in_reply_to_id === null || row.in_reply_to_id === undefined) &&
+    typeof row.pull_request_url === "string" &&
+    row.pull_request_url.toLowerCase() === target.toLowerCase()
+    ? undefined
+    : "reply-target-unavailable";
+}

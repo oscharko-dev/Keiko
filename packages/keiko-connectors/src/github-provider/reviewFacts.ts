@@ -4,7 +4,14 @@ import { projectGitHubAuthoredText } from "./authoredText.js";
 import { sameGitHubSnapshot } from "./fileListSnapshot.js";
 import type { GitHubReadRefusal } from "./refusals.js";
 import type { GitHubReadBinding } from "./provider.js";
-import { fetchFactPages, fetchThreadFacts, type FactRow } from "./reviewFactsReads.js";
+import { gitHubReviewCodeSpan } from "./reviewProse.js";
+import {
+  fetchFactPages,
+  fetchThreadFacts,
+  type FactReadFailure,
+  type FactRow,
+  type NativeRows,
+} from "./reviewFactsReads.js";
 import {
   gitHubJsonObject,
   readGitHubReviewPull,
@@ -32,9 +39,22 @@ export interface GitHubReviewFacts {
   readonly threads: { readonly open: number; readonly resolved: number } | null;
   readonly decisions: { readonly approved: number; readonly changesRequested: number } | null;
   readonly evidence: readonly GitHubReviewEvidenceLink[];
+  readonly gaps: GitHubReviewFactGaps;
 }
 
-type NativeRows = NonNullable<Awaited<ReturnType<typeof fetchFactPages>>>;
+export type GitHubReviewFactGaps = Readonly<
+  Partial<Record<"files" | "runs" | "statuses" | "reviews" | "threads", FactReadFailure["reason"]>>
+>;
+
+type FactResult<T> = T | FactReadFailure;
+
+function available<T extends object>(result: FactResult<T>): T | undefined {
+  return "reason" in result ? undefined : result;
+}
+
+function gap<T extends object>(result: FactResult<T>): FactReadFailure["reason"] | undefined {
+  return "reason" in result ? result.reason : undefined;
+}
 
 function cleanLabel(value: string): string {
   return projectGitHubAuthoredText(value, undefined, 256).text.replaceAll(/\s/gu, " ");
@@ -45,7 +65,7 @@ function fileEvidence(
   count: number,
   url: string,
 ): Pick<GitHubReviewFacts, "areas" | "evidence"> {
-  if (files === undefined || files.all.length !== count) return { areas: null, evidence: [] };
+  if (files?.all.length !== count) return { areas: null, evidence: [] };
   const counts = new Map<string, number>();
   const evidence: GitHubReviewEvidenceLink[] = [];
   for (const { filename } of files.all) {
@@ -100,19 +120,22 @@ function checkEntries(
   rows: NativeRows,
   url: string,
   kind: "run" | "status",
-): readonly (GitHubReviewEvidenceLink & { readonly state: CheckState })[] {
-  return rows.all.flatMap((row) => {
+): readonly { readonly link?: GitHubReviewEvidenceLink; readonly state: CheckState }[] {
+  return rows.all.map((row) => {
     const name = kind === "run" ? row.name : row.context;
     const label = typeof name === "string" && !rows.confidential(name) ? cleanLabel(name) : "";
-    const id = typeof row.id === "number" && Number.isSafeInteger(row.id) ? String(row.id) : "";
-    return [
-      {
+    const state = checkState(row, kind);
+    if (label === "" || typeof row.id !== "number" || !Number.isSafeInteger(row.id) || row.id < 1)
+      return { state };
+    const id = String(row.id);
+    return {
+      state,
+      link: {
         id: `${kind}-${id}`,
         label,
         href: kind === "run" ? `${url}/checks?check_run_id=${id}` : `${url}/checks`,
-        state: checkState(row, kind),
       },
-    ];
+    };
   });
 }
 
@@ -127,9 +150,7 @@ function checkEvidence(
   for (const check of checks) checkCounts[check.state] += 1;
   return {
     checkCounts,
-    evidence: checks
-      .filter(({ label }) => label !== "")
-      .map(({ id, label, href }) => ({ id, label, href })),
+    evidence: checks.flatMap(({ link }) => (link === undefined ? [] : [link])),
   };
 }
 
@@ -157,19 +178,24 @@ export async function readGitHubReviewFacts(
   binding: GitHubReadBinding,
   pull: GitHubReviewPull,
 ): Promise<GitHubReviewFacts | { readonly reason: GitHubReadRefusal }> {
-  const [files, runs, statuses, reviews, threads] = await Promise.all([
-    fetchFactPages(read, pull, "github.pull-request-files"),
-    fetchFactPages(read, pull, "github.check-runs", "check_runs"),
-    fetchFactPages(read, pull, "github.commit-status", "statuses"),
-    fetchFactPages(read, pull, "github.reviews"),
-    fetchThreadFacts(read, pull),
-  ]);
+  const files = await fetchFactPages(read, pull, "github.pull-request-files");
+  const runs = await fetchFactPages(read, pull, "github.check-runs", "check_runs");
+  const statuses = await fetchFactPages(read, pull, "github.commit-status", "statuses");
+  const reviews = await fetchFactPages(read, pull, "github.reviews");
+  const threads = await fetchThreadFacts(read, pull);
   const after = await readGitHubReviewPull(read, pull.repository, pull.number);
   if ("reason" in after) return after;
   if (!sameGitHubSnapshot(pull.snapshot, after.snapshot)) return { reason: "pull-request-changed" };
   const url = `${binding.endpoints.webUrl}/${pull.repository.owner}/${pull.repository.name}/pull/${String(pull.number)}`;
-  const changes = fileEvidence(files, pull.files, url);
-  const checks = checkEvidence(runs, statuses, url);
+  const changes = fileEvidence(available(files), pull.files, url);
+  const checks = checkEvidence(available(runs), available(statuses), url);
+  const gaps = gapFields({
+    files: changes.areas === null ? (gap(files) ?? "github-response-unavailable") : undefined,
+    runs: gap(runs),
+    statuses: gap(statuses),
+    reviews: gap(reviews),
+    threads: gap(threads),
+  });
   return {
     url,
     head: pull.snapshot.head,
@@ -178,10 +204,17 @@ export async function readGitHubReviewFacts(
     deletions: pull.deletions,
     areas: changes.areas,
     checkCounts: checks.checkCounts,
-    threads: threadCounts(threads),
-    decisions: decisions(reviews, pull.snapshot.head),
+    threads: threadCounts(available(threads)?.all),
+    decisions: decisions(available(reviews), pull.snapshot.head),
     evidence: [...changes.evidence, ...checks.evidence].sort((a, b) => compare(a.id, b.id)),
+    gaps,
   };
+}
+
+function gapFields(
+  gaps: Readonly<Record<keyof GitHubReviewFactGaps, FactReadFailure["reason"] | undefined>>,
+): GitHubReviewFactGaps {
+  return Object.fromEntries(Object.entries(gaps).filter((entry) => entry[1] !== undefined));
 }
 
 const COPY = {
@@ -191,6 +224,7 @@ const COPY = {
     deletions: "Lines removed",
     areas: "Files by folder",
     root: "repository root",
+    moreAreas: "more folders",
     failed: "Checks are failing",
     pending: "Checks are still running",
     passed: "Checks are green",
@@ -215,6 +249,7 @@ const COPY = {
     deletions: "Entfernte Zeilen",
     areas: "Dateien pro Ordner",
     root: "Repository-Stamm",
+    moreAreas: "weitere Ordner",
     failed: "Prüfungen sind fehlgeschlagen",
     pending: "Prüfungen laufen noch",
     passed: "Prüfungen sind grün",
@@ -254,20 +289,33 @@ function checksText(counts: CheckCounts | null, copy: Copy): string {
 export function renderGitHubReviewFacts(
   facts: GitHubReviewFacts,
   language: GitHubReviewLanguage,
+  areaPage: { readonly offset: number; readonly size: number } = { offset: 0, size: 50 },
 ): string {
   const copy = COPY[language];
-  const areas = facts.areas
-    ?.map(({ name, files }) => `${name || copy.root} ${String(files)}`)
-    .join(", ");
   const threads = facts.threads;
   const choices = facts.decisions;
   return [
     `${copy.files}: ${String(facts.fileCount)}. ${copy.additions}: ${String(facts.additions)}. ${copy.deletions}: ${String(facts.deletions)}.`,
-    `${copy.areas}: ${areas ?? copy.unavailable}.`,
+    `${copy.areas}: ${areasText(facts.areas, areaPage, copy)}.`,
     `${checksText(facts.checkCounts, copy)}.`,
     `${copy.threads}: ${threads === null ? copy.unavailable : `${String(threads.open)} ${copy.open}, ${String(threads.resolved)} ${copy.resolved}`}.`,
     choices === null
       ? `${copy.decisions}: ${copy.unavailable}.`
       : `${copy.approvals}: ${String(choices.approved)}. ${copy.changeRequests}: ${String(choices.changesRequested)}.`,
   ].join("\n");
+}
+
+function areasText(
+  areas: GitHubReviewFacts["areas"],
+  page: { readonly offset: number; readonly size: number },
+  copy: Copy,
+): string {
+  if (areas === null) return copy.unavailable;
+  const visible = areas.slice(page.offset, page.offset + page.size);
+  const labels = visible.map(
+    ({ name, files }) => `${name === "" ? copy.root : gitHubReviewCodeSpan(name)} ${String(files)}`,
+  );
+  const omitted = areas.length - visible.length;
+  if (omitted > 0) labels.push(`+${String(omitted)} ${copy.moreAreas}`);
+  return labels.join(", ");
 }

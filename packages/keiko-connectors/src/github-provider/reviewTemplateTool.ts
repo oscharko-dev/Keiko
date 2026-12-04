@@ -12,11 +12,13 @@ import {
   resolveGitHubReviewAccess,
   type GitHubReviewPull,
   type GitHubReviewRead,
+  type GitHubReviewAccess,
 } from "./reviewPull.js";
 import {
   loadGitHubReviewTemplates,
   type GitHubReviewTemplateCandidate,
   type GitHubReviewTemplateSelection,
+  type GitHubReviewTemplateSnapshot,
 } from "./reviewTemplates.js";
 
 export const GITHUB_REVIEW_TEMPLATES = "github.review-templates";
@@ -123,12 +125,13 @@ export const GITHUB_REVIEW_TEMPLATE_DECLARATION = {
 export interface GitHubTemplateSourceOptions {
   readonly directory?: string;
   readonly page?: number;
+  readonly snapshot?: GitHubReviewTemplateSnapshot;
   readonly organizationRepositoryId?: number;
   readonly personal?: Parameters<typeof loadGitHubReviewTemplates>[0]["personal"];
   readonly observe?: Parameters<typeof loadGitHubReviewTemplates>[0]["observe"];
 }
 
-async function reviewTemplatesForPull(
+export async function reviewTemplatesForPull(
   read: GitHubReviewRead,
   binding: GitHubReadBinding,
   pull: GitHubReviewPull,
@@ -143,6 +146,7 @@ async function reviewTemplatesForPull(
       request: read,
       ...(source.directory === undefined ? {} : { directory: source.directory }),
       ...(source.page === undefined ? {} : { page: source.page }),
+      ...(source.snapshot === undefined ? {} : { snapshot: source.snapshot }),
       ...(source.personal === undefined ? {} : { personal: source.personal }),
       ...(source.observe === undefined ? {} : { observe: source.observe }),
       ...(organization === undefined ? {} : { organization }),
@@ -215,32 +219,70 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
   context: Context,
   args: CatalogJsonObject,
+  snapshots: TemplateSnapshots,
 ): Promise<ManagedMcpToolResult> {
   const access = await resolveGitHubReviewAccess(options, GITHUB_REVIEW_TEMPLATES, args, context);
   if ("reason" in access) return githubReadRefusal(access.reason);
   const { binding, pull, read } = access;
   const { template, page } = access.args;
-  const paging =
-    typeof page === "number" && Number.isSafeInteger(page) && page >= 1 && page <= 50
-      ? { page }
-      : {};
+  const index =
+    typeof page === "number" && Number.isSafeInteger(page) && page >= 1 && page <= 50 ? page : 1;
+  const name = typeof template === "string" ? template : undefined;
+  const snapshot = templateSnapshot(
+    snapshots,
+    options.reviewSnapshotOwner?.(context),
+    access,
+    index,
+    name,
+  );
   const selection = await reviewTemplatesForPull(
     read,
     binding,
     pull,
-    { ...options.reviewTemplates?.(context), ...paging },
-    typeof template === "string" ? template : undefined,
+    {
+      ...options.reviewTemplates?.(context),
+      page: index,
+      ...(snapshot === undefined ? {} : { snapshot }),
+    },
+    name,
   );
   return { data: safeResult(selection, pull) };
+}
+
+type TemplateSnapshots = WeakMap<object, Map<string, GitHubReviewTemplateSnapshot>>;
+
+function templateSnapshot(
+  snapshots: TemplateSnapshots,
+  owner: object | undefined,
+  access: GitHubReviewAccess,
+  page: number,
+  name: string | undefined,
+): GitHubReviewTemplateSnapshot | undefined {
+  if (owner === undefined) return undefined;
+  const { pull } = access;
+  const key = JSON.stringify([
+    pull.repository.id,
+    pull.number,
+    pull.snapshot.head,
+    pull.snapshot.base,
+    name,
+  ]);
+  const current = snapshots.get(owner) ?? new Map<string, GitHubReviewTemplateSnapshot>();
+  if (page > 1) return current.get(key);
+  const snapshot: GitHubReviewTemplateSnapshot = {};
+  if (current.size < 8 || current.has(key)) current.set(key, snapshot);
+  snapshots.set(owner, current);
+  return snapshot;
 }
 
 export function createGitHubReviewTemplateTool<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
 ): ManagedMcpTool<Context> {
+  const snapshots: TemplateSnapshots = new WeakMap();
   return {
     ...GITHUB_REVIEW_TEMPLATE_DECLARATION,
     async execute(args, context): Promise<ManagedMcpToolResult> {
-      const result = await execute(options, context, args);
+      const result = await execute(options, context, args, snapshots);
       return { ...result, data: { ...result.data, operation: GITHUB_REVIEW_TEMPLATES } };
     },
   };

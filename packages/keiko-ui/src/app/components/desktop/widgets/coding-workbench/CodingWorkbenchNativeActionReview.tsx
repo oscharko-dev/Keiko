@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { GitHubReviewConfirmation } from "../../GitHubReviewConfirmation";
 import type {
   CodingWorkbenchNativeActionReview,
   CodingWorkbenchNativeJiraNames,
@@ -97,6 +98,7 @@ export function nativeActionLabel(label: string, t: CodingWorkbenchTranslate): s
 export function nativeActionNamesResource(
   action: CodingWorkbenchNativeActionReview | undefined,
 ): boolean {
+  if (action?.githubReview !== undefined) return true;
   return action?.resources.some((resource) => resource.trim().length > 0) ?? false;
 }
 
@@ -115,6 +117,8 @@ export function CodingWorkbenchNativeActionReview({
   readonly action: CodingWorkbenchNativeActionReview;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  if (action.githubReview !== undefined)
+    return <GitHubReviewConfirmation review={action.githubReview} />;
   if (action.jira !== undefined) return <JiraWriteReview jira={action.jira} t={t} />;
   const help = ownMessageKey(HELP_MESSAGE_KEYS, action.permission);
   return (

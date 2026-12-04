@@ -14,7 +14,11 @@ export {
   type GitHubReadOperation,
   type GitHubReadTool,
 } from "./github-provider/registry.js";
-export { type GitHubOperationRequest } from "./github-provider/requests.js";
+export {
+  gitHubReviewWriteWire,
+  type GitHubOperationRequest,
+  type GitHubReviewWriteRequest,
+} from "./github-provider/requests.js";
 export {
   GITHUB_REVIEW_TEMPLATES,
   type GitHubTemplateSourceOptions,
@@ -23,6 +27,24 @@ export {
   GITHUB_REVIEW_SUMMARY,
   type GitHubReviewFactsObservation,
 } from "./github-provider/reviewSummaryTool.js";
+export {
+  GITHUB_REVIEW_WORKFLOW,
+  GITHUB_STAGE_REVIEW,
+  GITHUB_SUBMIT_REVIEW,
+  GITHUB_REPLY_TO_REVIEW_COMMENT,
+  gitHubReviewEvent,
+  type GitHubReviewToolSession,
+} from "./github-provider/reviewTools.js";
+export {
+  publishGitHubReview,
+  publishGitHubReviewReply,
+  gitHubReviewEffectKey,
+  gitHubReviewConfirmation,
+  type GitHubReviewDraft,
+  type GitHubReviewJournal,
+  type GitHubReviewSubmitPorts,
+  type GitHubReviewSubmitResult,
+} from "./github-provider/reviewSubmit.js";
 export {
   type GitHubPersonalTemplate,
   type GitHubTemplateObservation,

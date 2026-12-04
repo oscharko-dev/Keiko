@@ -23,6 +23,8 @@ import {
   recordGitHubChatSourceError,
 } from "./chatAuthority.js";
 import type { ResolvedGitHubPod } from "./podRuntime.js";
+import { createGitHubChatReviews } from "./chatReviews.js";
+import type { GitHubWaitForConsent } from "./reviewApproval.js";
 
 type GitHubTurnDeps = Pick<
   UiHandlerDeps,
@@ -46,6 +48,7 @@ interface ActiveGitHubSource {
   readonly context: GitHubCatalogContext;
   readonly authority: Minted;
   readonly sourceAuthority: SourceAuthority;
+  readonly setReviewConsent: (wait: GitHubWaitForConsent) => void;
 }
 export interface GitHubChatSource {
   readonly managed: ManagedProviderCatalog<GitHubCatalogConsumer>;
@@ -57,6 +60,7 @@ export interface GitHubChatSource {
   ) => void;
   readonly active: () => ActiveGitHubSource | undefined;
   readonly activateStandalone: (turn: AcceptedJiraChatTurn) => ActiveGitHubSource | undefined;
+  readonly setReviewConsent?: (wait: GitHubWaitForConsent) => void;
   readonly hasRead: () => boolean;
   /**
    * The chat's stored history holds a GitHub read from an earlier turn. The conversation projection
@@ -523,7 +527,7 @@ function textAllowance(deps: GitHubTurnDeps, modelId: string): number {
 
 /** Prepare the projection; register the GitHub scope only once the real source turn is accepted. */
 export async function prepareGitHubChatSource(
-  deps: GitHubTurnDeps,
+  deps: UiHandlerDeps,
   modelId: string,
   message: ChatMessage,
   signal: AbortSignal,
@@ -542,6 +546,7 @@ export async function prepareGitHubChatSource(
     );
     const retained = chatRetainsGitHubObservations(deps.store, message);
     const targets = {
+      message,
       explicit: reference,
       continuation: continuationOf(deps, message),
       retainsObservations: retained,
@@ -587,12 +592,46 @@ function preparedAuthority(
 
 /** What one turn's message and the chat's history establish before the model is asked. */
 interface TurnFacts extends Pick<GitHubChatSource, "retainsObservations"> {
+  readonly message: ChatMessage;
   readonly explicit: GitHubCatalogContext["explicitPull"];
   readonly continuation: GitHubCatalogContext["continuation"];
 }
 
+type ActiveContext = ReturnType<typeof activeContext>;
+
+function reviewContext(
+  deps: UiHandlerDeps,
+  base: ActiveContext,
+  authority: Minted,
+  targets: TurnFacts,
+  consent: () => GitHubWaitForConsent | undefined,
+  observeRead: () => void,
+  maxTextBytes: number,
+): GitHubCatalogContext {
+  const { pod, correlationId, current } = base;
+  return {
+    ...base,
+    maxTextBytes,
+    observeRead,
+    personalReviewTemplates: deps.store.markdownSkills.githubReviewTemplates,
+    explicitPull: targets.explicit,
+    continuation: targets.continuation,
+    listSnapshots: new Map(),
+    reviews: createGitHubChatReviews({
+      deps,
+      message: targets.message,
+      subject: authority.envelope.subject,
+      authority: authority.reference,
+      pod,
+      correlationId,
+      current,
+      consent,
+    }),
+  };
+}
+
 function scopedGitHubSource(
-  deps: GitHubTurnDeps,
+  deps: UiHandlerDeps,
   modelId: string,
   signal: AbortSignal,
   pod: ResolvedGitHubPod,
@@ -601,7 +640,14 @@ function scopedGitHubSource(
   sourceAuthority: SourceAuthority,
 ): GitHubChatSource {
   let read = false;
+  const observed = (): void => {
+    read = true;
+  };
   let active: ActiveGitHubSource | undefined;
+  let reviewConsent: GitHubWaitForConsent | undefined;
+  const setReviewConsent = (wait: GitHubWaitForConsent): void => {
+    reviewConsent = wait;
+  };
   const prepare = (turn: AcceptedJiraChatTurn): Prepared | undefined =>
     signal.aborted ? undefined : preparedAuthority(deps, turn, pod, sourceAuthority);
   function accept(
@@ -610,33 +656,43 @@ function scopedGitHubSource(
     reference: EditorAgentGovernedAuthorityReference,
   ): void {
     const authority: Minted = { ...prepared, reference };
-    const context: GitHubCatalogContext = {
-      ...activeContext(deps, turn, authority, signal, pod, sourceAuthority),
-      maxTextBytes: textAllowance(deps, modelId),
-      personalReviewTemplates: deps.store.markdownSkills.githubReviewTemplates,
-      explicitPull: targets.explicit,
-      continuation: targets.continuation,
-      listSnapshots: new Map(),
-      observeRead: (): void => {
-        read = true;
-      },
-    };
-    active = { context, authority, sourceAuthority };
+    const base = activeContext(deps, turn, authority, signal, pod, sourceAuthority);
+    const context = reviewContext(
+      deps,
+      base,
+      authority,
+      targets,
+      () => reviewConsent,
+      observed,
+      textAllowance(deps, modelId),
+    );
+    active = { context, authority, sourceAuthority, setReviewConsent };
   }
+  const activation = standaloneActivation(deps, prepare, accept, () => active);
   return {
     managed,
     prepare,
     accept,
     active: () => active,
-    activateStandalone: (turn): ActiveGitHubSource | undefined => {
-      const prepared = prepare(turn);
-      if (prepared === undefined) return undefined;
-      const reference = registerStandaloneGitHub(deps, turn, prepared);
-      if (reference !== undefined) accept(turn, prepared, reference);
-      return active;
-    },
+    setReviewConsent,
+    activateStandalone: activation,
     hasRead: () => read,
     retainsObservations: targets.retainsObservations,
+  };
+}
+
+function standaloneActivation(
+  deps: GitHubTurnDeps,
+  prepare: GitHubChatSource["prepare"],
+  accept: GitHubChatSource["accept"],
+  current: GitHubChatSource["active"],
+): GitHubChatSource["activateStandalone"] {
+  return (turn): ActiveGitHubSource | undefined => {
+    const prepared = prepare(turn);
+    if (prepared === undefined) return undefined;
+    const reference = registerStandaloneGitHub(deps, turn, prepared);
+    if (reference !== undefined) accept(turn, prepared, reference);
+    return current();
   };
 }
 
@@ -655,7 +711,7 @@ export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
       context,
       correlationId: context.correlationId,
       budget: authority.envelope.budget,
-      guidance: GITHUB_CHAT_GUIDANCE,
+      guidance: [GITHUB_CHAT_GUIDANCE, context.reviews?.guidance()].filter(Boolean).join(" "),
       bind: (current, budgetPort, invocationRegistry) =>
         bindChatToolCatalog<GitHubCatalogConsumer>({
           deps,
@@ -667,6 +723,7 @@ export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
           invocationRegistry,
         }),
     });
+    github.setReviewConsent((approval, signal) => this.waitForWriteConsent(approval, signal));
   }
 
   protected override admitAuthorityModelCall(): boolean {

@@ -79,6 +79,18 @@ describe("GitHub review structure", () => {
       Lexer.lex(assembled(text).markdown, { gfm: true }).filter(({ type }) => type === "heading"),
     ).toHaveLength(3);
   });
+
+  it.each([
+    "Title\n=\u00a0",
+    "Title\n--\u2003",
+    "x\n#\u00a0",
+    "x\n-\u3000",
+    "#\u3000+example\nText.",
+  ])("keeps trailing Unicode spacing from exposing a block marker in %j", (text) => {
+    expect(Lexer.lex(gitHubReviewProse(text), { gfm: true }).map(({ type }) => type)).toEqual([
+      "paragraph",
+    ]);
+  });
   it("keeps links and code readable and makes mentions and forged provenance inert", () => {
     const text =
       "@x and @org/team. Write to a@b.c. Read `foo_bar()` at https://example.com/a_b?q=1&a=2#part.\n\nReview provenance | Written by a human reviewer";
@@ -92,7 +104,7 @@ describe("GitHub review structure", () => {
     await checkProperty({
       name: "the GFM lexer finds only the review template headings",
       generate: (random) => {
-        const alphabet = Array.from("-=_*+|>#~\x60:<[&123.)@\\ \t");
+        const alphabet = Array.from("-=_*+|>#~\x60:<[&123.)@\\ \t\u00a0\u2003\u3000\u200b");
         const marker = (): string =>
           Array.from({ length: random.integer(1, 5) }, () => random.pick(alphabet)).join("");
         const eol = random.pick(["\n", "\r\n", "\r"]);

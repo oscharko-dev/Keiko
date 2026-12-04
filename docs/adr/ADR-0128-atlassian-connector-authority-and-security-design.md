@@ -1258,6 +1258,25 @@ connector policy class without adding a Workbench action kind.
 | 21 | `jira.draft-stage` | Jira | `connector-access` | `issue-tracker.read` | low | review-required | review-required | allowed |
 | 22 | `assign-issue` | Jira | `connector-write` | `issue-tracker.write` | medium | review-required | review-required | allowed |
 
+GitHub Pod review operations use the current Pod grant and accepted repository scope (#4607–#4609).
+The operator can read templates, read facts, and stage a local draft in any mode. GitHub never
+receives a staged draft until its exact publication is confirmed.
+
+| Operation | Scope | Risk | Ask for approval | Supervised workspace | Full access |
+| --- | --- | --- | --- | --- | --- |
+| Read templates or review facts | `source-control.read` | low | allowed | allowed | allowed |
+| Stage a local review draft | `source-control.read` | low | allowed | allowed | allowed |
+| Submit a staged review | `source-control.write` | high | review-required | review-required | review-required |
+| Reply to a review comment | `source-control.write` | medium | review-required | review-required | allowed |
+
+The exact submission confirmation binds the operation, repository identity, pull request, review
+kind, head commit, and digest of the normalized body and inline comments. Chat and Workbench use
+their existing approval channels. A draft can be composed and checked without publishing it.
+Template guidance is advisory and comes from a selected default-branch revision, a scoped
+organization template repository, or the user's Markdown skills. The published review carries
+the visible Keiko disclosure. The journal commits the effect identity before dispatch. When GitHub
+does not confirm the response, Keiko reads back the matching review and never repeats the POST.
+
 The shared action vocabulary and registered outcome event include all twenty-two rows. The managed
 tools map to this same table: `jira.create` → `create-issue`, `jira.edit` → `update-issue-fields`,
 `jira.assign` → `assign-issue`, `jira.comment` → `add-issue-comment`, and `jira.transition` →

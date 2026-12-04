@@ -11,11 +11,16 @@ import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-ca
 import {
   readGitHubReviewFacts,
   renderGitHubReviewFacts,
+  type GitHubReviewFactGaps,
   type GitHubReviewFacts,
 } from "./reviewFacts.js";
-import { resolveGitHubReviewAccess } from "./reviewPull.js";
+import { resolveGitHubReviewAccess, type GitHubReviewAccess } from "./reviewPull.js";
 import type { GitHubReadProviderOptions } from "./provider.js";
-import { GITHUB_READ_REFUSAL_SCHEMA, githubReadRefusal } from "./refusals.js";
+import {
+  GITHUB_READ_INCOMPLETE_RULE,
+  GITHUB_READ_REFUSAL_SCHEMA,
+  githubReadRefusal,
+} from "./refusals.js";
 import { GITHUB_READ_INPUT_FIELDS, GITHUB_READ_REPOSITORY } from "./registry.js";
 
 export const GITHUB_REVIEW_SUMMARY = "github.review-summary";
@@ -25,6 +30,10 @@ const TEXT = { type: "string" } as const;
 const DESCRIPTION =
   "Read the current pull request's review facts and evidence links for a plain-language summary.";
 const MAX_TEXT_BYTES = 56_000;
+export const GITHUB_REVIEW_PAGE_REFUSAL = {
+  reason: "page-out-of-range",
+  rule: "Use a result page reported by the summary.",
+} as const;
 
 function object(
   properties: Readonly<Record<string, CatalogJsonObject>>,
@@ -61,6 +70,7 @@ export const GITHUB_REVIEW_SUMMARY_FIELDS = {
   summaryPage: NUMBER,
   evidenceCount: NUMBER,
   evidence: { type: "array", items: LINK },
+  nextPage: NUMBER,
   factSourcesMissing: NUMBER,
   truncated: { type: "boolean" },
 } as const;
@@ -85,7 +95,14 @@ export const GITHUB_REVIEW_SUMMARY_DECLARATION = {
       {
         outcome: { type: "string", enum: ["succeeded", "refused"] },
         operation: { type: "string", enum: [GITHUB_REVIEW_SUMMARY] },
-        ...GITHUB_READ_REFUSAL_SCHEMA,
+        reason: {
+          type: "string",
+          enum: [...GITHUB_READ_REFUSAL_SCHEMA.reason.enum, GITHUB_REVIEW_PAGE_REFUSAL.reason],
+        },
+        rule: {
+          type: "string",
+          enum: [...GITHUB_READ_REFUSAL_SCHEMA.rule.enum, GITHUB_REVIEW_PAGE_REFUSAL.rule],
+        },
         repository: GITHUB_READ_REPOSITORY,
         revision: TEXT,
         ...GITHUB_REVIEW_SUMMARY_FIELDS,
@@ -110,6 +127,7 @@ export const GITHUB_REVIEW_SUMMARY_DECLARATION = {
 export interface GitHubReviewFactsObservation {
   readonly outcome: "completed" | "incomplete" | "refused";
   readonly unavailable: number;
+  readonly gaps?: GitHubReviewFactGaps;
 }
 
 function sourceGaps(facts: GitHubReviewFacts): number {
@@ -130,24 +148,49 @@ function counts(facts: GitHubReviewFacts): CatalogJsonObject {
   };
 }
 
-const EVIDENCE_PAGE_SIZE = 50;
-const AREA_PAGE_SIZE = 50;
+const PAGE_SIZE = 20;
+
+function requestedPage(value: CatalogJsonValue | undefined): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 1;
+}
+
+function summaryPage(
+  facts: GitHubReviewFacts,
+  page: number,
+):
+  | {
+      readonly offset: number;
+      readonly evidence: readonly CatalogJsonValue[];
+      readonly hasMore: boolean;
+      readonly partial: boolean;
+    }
+  | undefined {
+  const offset = (page - 1) * PAGE_SIZE;
+  const end = offset + PAGE_SIZE;
+  const total = Math.max(facts.areas?.length ?? 0, facts.evidence.length);
+  if (page > 1 && offset >= total) return undefined;
+  return {
+    offset,
+    evidence: facts.evidence.slice(offset, end).map((link) => ({ ...link })),
+    hasMore: end < total,
+    partial: page > 1 || end < total,
+  };
+}
 
 function summaryData(
   facts: GitHubReviewFacts,
   args: CatalogJsonObject,
   repository: string,
-): CatalogJsonObject {
+): ManagedMcpToolResult {
   const language = args.language === "de" ? "de" : "en";
-  const page =
-    typeof args.page === "number" && Number.isSafeInteger(args.page) && args.page > 0
-      ? args.page
-      : 1;
-  const areas = facts.areas?.slice((page - 1) * AREA_PAGE_SIZE, page * AREA_PAGE_SIZE) ?? null;
-  const evidence: CatalogJsonValue[] = facts.evidence
-    .slice((page - 1) * EVIDENCE_PAGE_SIZE, page * EVIDENCE_PAGE_SIZE)
-    .map((link) => ({ ...link }));
-  const base = {
+  const page = requestedPage(args.page);
+  const visible = summaryPage(facts, page);
+  if (visible === undefined)
+    return {
+      isError: true,
+      data: { outcome: "refused", ...GITHUB_REVIEW_PAGE_REFUSAL, truncated: false },
+    };
+  const data = {
     outcome: "succeeded",
     operation: GITHUB_REVIEW_SUMMARY,
     repository,
@@ -155,23 +198,50 @@ function summaryData(
     number: args.number ?? 0,
     summaryUrl: facts.url,
     summaryPage: page,
-    factBlock: renderGitHubReviewFacts({ ...facts, areas }, language),
+    factBlock: renderGitHubReviewFacts(facts, language, {
+      offset: visible.offset,
+      size: PAGE_SIZE,
+    }),
     factCounts: counts(facts),
     factSourcesMissing: sourceGaps(facts),
     evidenceCount: facts.evidence.length,
+    evidence: visible.evidence,
+    truncated: visible.partial,
+    ...(visible.hasMore ? { nextPage: page + 1 } : {}),
+    ...(visible.partial ? { rule: GITHUB_READ_INCOMPLETE_RULE } : {}),
   };
-  const truncated =
-    (facts.areas?.length ?? 0) > page * AREA_PAGE_SIZE ||
-    facts.evidence.length > page * EVIDENCE_PAGE_SIZE;
-  if (new TextEncoder().encode(JSON.stringify({ ...base, evidence })).byteLength > MAX_TEXT_BYTES)
-    return { ...base, evidence: [], truncated: true };
-  return { ...base, evidence, truncated };
+  return new TextEncoder().encode(JSON.stringify(data)).byteLength <= MAX_TEXT_BYTES
+    ? { data }
+    : githubReadRefusal("github-response-unavailable");
+}
+
+type Snapshots = WeakMap<object, Map<string, GitHubReviewFacts>>;
+
+function pinnedFacts(
+  access: GitHubReviewAccess,
+  snapshots: Snapshots,
+  owner: object | undefined,
+): Promise<Awaited<ReturnType<typeof readGitHubReviewFacts>>> {
+  const { binding, pull, read } = access;
+  const key = `${String(binding.accountId)}:${String(pull.repository.id)}:${String(pull.number)}:${pull.snapshot.head}:${pull.snapshot.base}`;
+  const known = owner === undefined ? undefined : snapshots.get(owner);
+  const cached = known?.get(key);
+  if (cached !== undefined) return Promise.resolve(cached);
+  return readGitHubReviewFacts(read, binding, pull).then((facts) => {
+    if (owner !== undefined && !("reason" in facts)) {
+      const current = snapshots.get(owner) ?? new Map<string, GitHubReviewFacts>();
+      if (current.size < 8) current.set(key, facts);
+      snapshots.set(owner, current);
+    }
+    return facts;
+  });
 }
 
 async function execute<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
   requested: CatalogJsonObject,
   context: Context,
+  snapshots: Snapshots,
 ): Promise<ManagedMcpToolResult> {
   const access = await resolveGitHubReviewAccess(
     options,
@@ -180,27 +250,37 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     context,
   );
   if ("reason" in access) return githubReadRefusal(access.reason);
-  const facts = await readGitHubReviewFacts(access.read, access.binding, access.pull);
+  const facts = await pinnedFacts(access, snapshots, options.reviewSnapshotOwner?.(context));
   if ("reason" in facts) return githubReadRefusal(facts.reason);
+  const { owner, name } = access.pull.repository;
+  const result = summaryData(facts, access.args, `${owner}/${name}`);
+  if (result.isError === true) return result;
   const unavailable = sourceGaps(facts);
   options.recordReviewFacts?.(context.correlationId, {
     outcome: unavailable === 0 ? "completed" : "incomplete",
     unavailable,
+    gaps: facts.gaps,
   });
-  const { owner, name } = access.pull.repository;
-  return { data: summaryData(facts, access.args, `${owner}/${name}`) };
+  return result;
 }
 
 export function createGitHubReviewSummaryTool<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
 ): ManagedMcpTool<Context> {
+  const snapshots: Snapshots = new WeakMap();
+  const refused = (correlationId: string): void =>
+    options.recordReviewFacts?.(correlationId, { outcome: "refused", unavailable: 0 });
   return {
     ...GITHUB_REVIEW_SUMMARY_DECLARATION,
     async execute(args, context): Promise<ManagedMcpToolResult> {
-      const result = await execute(options, args, context);
-      if (result.isError === true)
-        options.recordReviewFacts?.(context.correlationId, { outcome: "refused", unavailable: 0 });
-      return { ...result, data: { ...result.data, operation: GITHUB_REVIEW_SUMMARY } };
+      try {
+        const result = await execute(options, args, context, snapshots);
+        if (result.isError === true) refused(context.correlationId);
+        return { ...result, data: { ...result.data, operation: GITHUB_REVIEW_SUMMARY } };
+      } catch (error) {
+        refused(context.correlationId);
+        throw error;
+      }
     },
   };
 }

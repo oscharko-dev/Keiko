@@ -5,6 +5,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   requestGatewayGitHubRead,
+  requestGatewayGitHubWrite,
   verifyGatewayGitHubConnection,
   type GitHubGatewayHttpOptions,
 } from "@oscharko-dev/keiko-connector-runtime";
@@ -20,6 +21,7 @@ import {
 import type {
   GitHubHttpReadResult,
   GitHubOperationRequest,
+  GitHubReviewWriteRequest,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
 import {
@@ -60,6 +62,11 @@ export interface GitHubConnectionRuntime {
   readonly request: (
     identity: Identity,
     operation: GitHubOperationRequest,
+    context: ReadContext,
+  ) => Promise<GitHubHttpReadResult>;
+  readonly write?: (
+    identity: Identity,
+    operation: GitHubReviewWriteRequest,
     context: ReadContext,
   ) => Promise<GitHubHttpReadResult>;
 }
@@ -146,6 +153,31 @@ function createConnectionRequest(
   };
 }
 
+function createConnectionWrite(
+  options: GitHubRuntimeOptions,
+  execution: GitHubConnectionExecution,
+): NonNullable<GitHubConnectionRuntime["write"]> {
+  return async (identity, operation, context): Promise<GitHubHttpReadResult> => {
+    const connection = execution.read(identity);
+    if (connection === undefined || !context.current()) return { kind: "stale-connection" };
+    const endpoints = githubConnectionEndpoints(connection.view.baseUrl);
+    if (endpoints === undefined) return { kind: "transport-failure", reason: "target-refused" };
+    return requestGatewayGitHubWrite(
+      gatewayOptions(
+        options,
+        () =>
+          context.current()
+            ? execution.resolveForExecution(identity, context.correlationId)
+            : undefined,
+        context.signal,
+        context.correlationId,
+      ),
+      { endpoints, addressClass: connection.addressClass },
+      operation,
+    );
+  };
+}
+
 // A retirement intent is written before the metadata it protects, so a journal that cannot be
 // written fails the request as connection storage, like the metadata write it precedes.
 function retirementJournal(
@@ -209,6 +241,7 @@ export function createGitHubConnectionRuntime(
     retireWithinPodWriteLease: execution.retireWithinLease,
     promoteWithinPodWriteLease: execution.promoteWithinLease,
     request: createConnectionRequest(options, execution),
+    write: createConnectionWrite(options, execution),
   };
 }
 

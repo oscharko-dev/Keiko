@@ -1,3 +1,4 @@
+import { isGitHubReviewConfirmation, type GitHubReviewConfirmation } from "./github-connectors.js";
 import {
   JIRA_MUTATION_OPERATIONS,
   isJiraApprovalNamedIds,
@@ -87,6 +88,7 @@ export interface ChatToolAuthorityEnvelope {
     | "knowledge.read"
     | "folder.read"
     | "source-control.read"
+    | "source-control.write"
   )[];
   readonly budget: CodingWorkbenchBudget & { readonly maxPatchBytes: 0 };
   readonly expiresAt: string;
@@ -201,7 +203,8 @@ function validateModes(value: Record<string, unknown>, errors: string[]): void {
 function scopesFor(subject: unknown): ReadonlySet<string> {
   const local = localSubjectScope(subject);
   if (local !== undefined) return new Set([local]);
-  if (isRecord(subject) && subject.kind === "github-pod") return new Set(["source-control.read"]);
+  if (isRecord(subject) && subject.kind === "github-pod")
+    return new Set(["source-control.read", "source-control.write"]);
   return isRecord(subject) && subject.kind === "configured-mcp"
     ? new Set(["mcp.tools"])
     : CONNECTOR_SCOPES;
@@ -464,6 +467,7 @@ export interface McpChatToolWriteApprovalView {
   readonly requestedAt: number;
   readonly expiresAt: number;
   readonly state: ChatToolWriteApprovalState;
+  readonly githubReview?: GitHubReviewConfirmation;
 }
 export type ChatToolWriteApprovalView =
   JiraChatToolWriteApprovalView | McpChatToolWriteApprovalView;
@@ -573,7 +577,17 @@ function validateWriteApprovalKeys(
   errors: string[],
 ): void {
   if (mcp) {
-    validateKeys(value, MCP_WRITE_APPROVAL_KEYS, errors, "chatWriteApproval");
+    const github =
+      value.operation === "github.submit-review" ||
+      value.operation === "github.reply-to-review-comment";
+    validateKeys(
+      value,
+      github ? [...MCP_WRITE_APPROVAL_KEYS, "githubReview"] : MCP_WRITE_APPROVAL_KEYS,
+      errors,
+      "chatWriteApproval",
+    );
+    if (github && !isGitHubReviewConfirmation(value.githubReview))
+      errors.push("chatWriteApproval.githubReview is invalid");
     return;
   }
   if (!Object.hasOwn(value, "attachment") && uploadWriteApproval(value))
@@ -589,6 +603,7 @@ function validateWriteApprovalKeys(
   );
   validateWriteApprovalOptionals(value, errors);
 }
+
 export function validateChatToolWriteApprovalView(
   value: unknown,
 ): CodingWorkbenchValidationResult<ChatToolWriteApprovalView> {

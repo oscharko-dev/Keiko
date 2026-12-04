@@ -231,6 +231,12 @@ function currentChatWriteFacts<Envelope extends ChatToolAuthorityEnvelope>(
   correlationId: string,
 ): ChatWriteFacts<Envelope> | undefined {
   if (!current.ok || registry === undefined) return undefined;
+  if (
+    current.envelope.subject.kind === "github-pod" &&
+    current.envelope.connectorScopes.includes("source-control.write")
+  ) {
+    return { envelope: current.envelope, readExpiresAt: Date.parse(current.envelope.expiresAt) };
+  }
   const grant = registry.findGrantedChatReadGrant(current.envelope.subject, correlationId);
   const entry =
     grant === undefined ? undefined : registry.getChatReadGrant(grant.grantId, correlationId);

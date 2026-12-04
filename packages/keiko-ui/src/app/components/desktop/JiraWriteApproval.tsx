@@ -23,6 +23,7 @@ import {
 import { jiraApprovalDispatch, type JiraApprovalDispatch } from "./jira-approval-dispatch";
 import { jiraCallLabel } from "./jira-tool-presentation";
 import { JiraAttachmentReview } from "./JiraAttachmentReview";
+import { GitHubReviewConfirmation } from "./GitHubReviewConfirmation";
 import { JiraDecisionActions } from "./JiraDecisionActions";
 import { DraftFields, JiraDraftPreview } from "./JiraDraftPreview";
 import { jiraActionFacts } from "./jiraActionFacts";
@@ -157,6 +158,10 @@ function useDeselection(): readonly [readonly string[], (ref: string) => void] {
 }
 
 function approvalTitleKey(approval: ChatToolWriteApprovalView): WidgetMessageKey {
+  if (approval.kind === "mcp-chat-write" && approval.githubReview !== undefined)
+    return approval.githubReview.replyTo === undefined
+      ? "githubReview.confirm"
+      : "githubReview.confirmReply";
   return approval.kind === "mcp-chat-write"
     ? "chat.mcp.writeApproval.title"
     : "chat.jira.writeApproval.title";
@@ -173,7 +178,9 @@ function ApprovalHeader({
   return (
     <>
       <strong>{t(approvalTitleKey(approval))}</strong>
-      <p>{approvalOperationLabel(approval, call, t)}</p>
+      {approval.kind === "mcp-chat-write" && approval.githubReview !== undefined ? null : (
+        <p>{approvalOperationLabel(approval, call, t)}</p>
+      )}
     </>
   );
 }
@@ -235,6 +242,8 @@ function ApprovalContent({
   readonly editable: boolean;
   readonly toggle: (ref: string) => void;
 }): ReactNode {
+  if (approval.kind === "mcp-chat-write" && approval.githubReview !== undefined)
+    return <GitHubReviewConfirmation review={approval.githubReview} />;
   // A settled draft is deleted; saying it cannot be approved any more would only confuse its outcome.
   if (staged.status === "unavailable" && !decidable) return null;
   if (staged.status === "loading" || staged.status === "unavailable")

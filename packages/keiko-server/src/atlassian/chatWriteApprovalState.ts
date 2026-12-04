@@ -69,9 +69,10 @@ export function sameWriteAction(
 
 function matchesApprovalSubject(entry: ChatWriteApprovalEntry): boolean {
   const { approval, subject } = entry;
-  if (subject.kind === "configured-mcp")
+  if (subject.kind === "github-pod" || subject.kind === "configured-mcp")
     return (
       approval.kind === "mcp-chat-write" &&
+      (approval.githubReview !== undefined) === (subject.kind === "github-pod") &&
       sameReadGrantSubject(entry, subject) &&
       approval.chatId === subject.chatId &&
       approval.configurationDigest === subject.configurationDigest

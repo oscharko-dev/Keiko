@@ -22,6 +22,7 @@ import {
   type SupervisedCodingApprovalClaim,
 } from "./supervisedCodingApprovalStore.js";
 import { isMcpToolActionName } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 
 const APPROVAL_DIGEST_PATTERN = /^[0-9a-f]{64}$/u;
 
@@ -71,6 +72,8 @@ export interface SidecarNativeAction {
   readonly resources: readonly string[];
   /** A managed Jira write in plain facts, set by the server's own policy (#4359). */
   readonly jira?: CodingWorkbenchNativeJiraWriteReview | undefined;
+  /** Server-owned review preview; the sidecar event parser never accepts it from the model. */
+  readonly githubReview?: GitHubReviewConfirmation | undefined;
 }
 
 const NATIVE_ACTION_MAX_RESOURCES = 64;

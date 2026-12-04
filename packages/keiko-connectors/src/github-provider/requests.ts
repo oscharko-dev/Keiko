@@ -1,4 +1,8 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import type {
+  GitHubReviewEvent,
+  GitHubReviewInlineComment,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   GITHUB_REPOSITORY_PAGE_SIZE,
   type GitHubReadOperation,
@@ -16,6 +20,48 @@ export interface GitHubRestReadRequest {
 export type GitHubOperationRequest =
   | GitHubRestReadRequest
   | { readonly kind: "review-threads"; readonly variables: CatalogJsonObject };
+
+export type GitHubReviewWriteRequest = {
+  readonly repositoryId: number;
+  readonly number: number;
+} & (
+  | {
+      readonly kind: "create-review";
+      readonly head: string;
+      readonly event: GitHubReviewEvent;
+      readonly body: string;
+      readonly comments: readonly GitHubReviewInlineComment[];
+    }
+  | { readonly kind: "reply-review-comment"; readonly comment: number; readonly body: string }
+);
+
+function reviewNumber(value: number): boolean {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+export function gitHubReviewWriteWire(
+  operation: GitHubReviewWriteRequest,
+): { readonly path: string; readonly body: string } | undefined {
+  if (!reviewNumber(operation.repositoryId) || !reviewNumber(operation.number)) return undefined;
+  const pull = `/repositories/${String(operation.repositoryId)}/pulls/${String(operation.number)}`;
+  if (operation.kind === "reply-review-comment") {
+    if (!reviewNumber(operation.comment)) return undefined;
+    return {
+      path: `${pull}/comments/${String(operation.comment)}/replies`,
+      body: JSON.stringify({ body: operation.body }),
+    };
+  }
+  if (!/^[a-f0-9]{40}$/u.test(operation.head)) return undefined;
+  return {
+    path: `${pull}/reviews`,
+    body: JSON.stringify({
+      body: operation.body,
+      commit_id: operation.head,
+      event: operation.event,
+      comments: operation.comments,
+    }),
+  };
+}
 
 /** How many items one page of a paged read asks GitHub for. */
 export const GITHUB_READ_PAGE_SIZE = 20;

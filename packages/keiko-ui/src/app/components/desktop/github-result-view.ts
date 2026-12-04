@@ -23,6 +23,9 @@ const OPERATIONS = new Map<string, WidgetMessageKey>([
   ["github.review-threads", "githubResults.reviewThreads"],
   ["github.review-templates", "githubReview.templates"],
   ["github.review-summary", "githubReview.summary"],
+  ["github.stage-review", "githubReview.draft"],
+  ["github.submit-review", "githubReview.published"],
+  ["github.reply-to-review-comment", "githubReview.replyPublished"],
 ]);
 
 const OPERATION_BY_ALIAS = new Map(
@@ -102,7 +105,15 @@ export type GitHubReviewResult =
       readonly kind: "templates";
       readonly names: readonly string[];
       readonly errors: readonly string[];
-    };
+    }
+  | {
+      readonly kind: "draft";
+      readonly body: string;
+      readonly findings: readonly string[];
+      readonly templateUnavailable: boolean;
+    }
+  | { readonly kind: "published"; readonly url?: string }
+  | { readonly kind: "refused"; readonly message: string };
 
 function templateError(entry: unknown): readonly string[] {
   const error = record(entry);
@@ -118,6 +129,8 @@ function reviewResult(
   data: GitHubResultRecord,
   repository: string | undefined,
 ): GitHubReviewResult | undefined {
+  const workflow = workflowResult(data);
+  if (workflow !== undefined) return workflow;
   if (data.outcome !== "succeeded") return undefined;
   if (data.operation === "github.review-summary" && typeof data.factBlock === "string") {
     const url = gitHubPullRequestHref({ url: data.summaryUrl, number: data.number }, repository);
@@ -137,6 +150,51 @@ function reviewResult(
     : [];
   const errors = Array.isArray(data.errors) ? data.errors.flatMap(templateError) : [];
   return { kind: "templates", names, errors };
+}
+
+const REVIEW_WORKFLOW = new Set([
+  "github.stage-review",
+  "github.submit-review",
+  "github.reply-to-review-comment",
+]);
+
+function workflowResult(data: GitHubResultRecord): GitHubReviewResult | undefined {
+  if (typeof data.operation !== "string" || !REVIEW_WORKFLOW.has(data.operation)) return undefined;
+  if (data.outcome === "refused" && typeof data.message === "string")
+    return { kind: "refused", message: data.message };
+  if (data.outcome === "published") {
+    const url = publicationHref(data.url);
+    return { kind: "published", ...(url === undefined ? {} : { url }) };
+  }
+  if (data.outcome !== "staged" || typeof data.body !== "string") return undefined;
+  const findings = Array.isArray(data.findings) ? data.findings.flatMap(reviewFinding) : [];
+  return {
+    kind: "draft",
+    body: data.body,
+    findings,
+    templateUnavailable: data.templateUnavailable === true,
+  };
+}
+
+function reviewFinding(value: unknown): readonly string[] {
+  const finding = record(value);
+  const kind = gitHubResultText(finding?.kind);
+  return kind === undefined
+    ? []
+    : [[kind, gitHubResultText(finding?.heading)].filter(Boolean).join(" · ")];
+}
+
+function publicationHref(value: unknown): string | undefined {
+  if (typeof value !== "string" || !URL.canParse(value)) return undefined;
+  const url = new URL(value);
+  const anchor = url.hash;
+  url.hash = "";
+  if (
+    safeGitHubUrl(url.toString()) === undefined ||
+    !/\/(?:[A-Za-z0-9._-]+\/){2}pull\/[1-9]\d*$/u.test(url.pathname)
+  )
+    return undefined;
+  return /^#(?:pullrequestreview-|discussion_r)[1-9]\d*$/u.test(anchor) ? value : undefined;
 }
 
 export interface GitHubReadContinuation {

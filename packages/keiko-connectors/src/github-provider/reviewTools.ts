@@ -1,0 +1,456 @@
+import type {
+  CatalogJsonObject,
+  CatalogJsonValue,
+} from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import type {
+  ManagedMcpInvocationContext,
+  ManagedMcpTool,
+  ManagedMcpToolDeclaration,
+  ManagedMcpToolResult,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import {
+  GITHUB_REVIEW_EVENTS,
+  type GitHubReviewEvent,
+  type GitHubReviewInlineComment,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
+import { GITHUB_READ_INPUT_FIELDS, GITHUB_READ_REPOSITORY } from "./registry.js";
+import type { GitHubReadProviderOptions } from "./provider.js";
+import {
+  GITHUB_REVIEW_ESCAPED_BREAKS,
+  gitHubReviewContentDigest,
+  reviewDraftBody,
+  type GitHubReviewContent,
+  type GitHubReviewDraftBody,
+} from "./reviewBody.js";
+import { readGitHubReviewFacts, type GitHubReviewFacts } from "./reviewFacts.js";
+import { gitHubReviewProse } from "./reviewProse.js";
+import {
+  gitHubJsonObject,
+  resolveGitHubReviewAccess,
+  type GitHubReviewAccess,
+} from "./reviewPull.js";
+import type { GitHubReviewDraft, GitHubReviewSubmitResult } from "./reviewSubmit.js";
+import { GITHUB_REVIEW_LANGUAGE_INPUT } from "./reviewSummaryTool.js";
+import { GITHUB_TEMPLATE_NAME_INPUT, reviewTemplatesForPull } from "./reviewTemplateTool.js";
+
+export const GITHUB_STAGE_REVIEW = "github.stage-review";
+export const GITHUB_SUBMIT_REVIEW = "github.submit-review";
+export const GITHUB_REPLY_TO_REVIEW_COMMENT = "github.reply-to-review-comment";
+
+type Stage = Omit<GitHubReviewDraft, "id">;
+interface NativeReply {
+  readonly access: GitHubReviewAccess;
+  readonly comment: number;
+  readonly body: string;
+}
+
+export interface GitHubReviewToolSession {
+  readonly stage: (review: Stage, body: GitHubReviewDraftBody) => GitHubReviewDraft | undefined;
+  readonly submit: (
+    id: string,
+    digest: string,
+    event?: GitHubReviewEvent,
+  ) => Promise<GitHubReviewSubmitResult>;
+  readonly reply: (reply: NativeReply) => Promise<GitHubReviewSubmitResult>;
+}
+
+const TEXT = { type: "string", maxLength: 65_536 } as const;
+const KEY = { type: "string", maxLength: 120 } as const;
+const COUNT = { type: "integer", minimum: 0 } as const;
+const ID = { type: "string", maxLength: 64 } as const;
+
+function object(
+  properties: Readonly<Record<string, CatalogJsonObject>>,
+  required: readonly string[],
+): CatalogJsonObject {
+  return { type: "object", properties, required, additionalProperties: false };
+}
+
+const COMMENT = object(
+  {
+    path: { type: "string", maxLength: 1024 },
+    line: { ...COUNT, minimum: 1 },
+    side: { type: "string", enum: ["LEFT", "RIGHT"] },
+    body: TEXT,
+  },
+  ["path", "line", "side", "body"],
+);
+const SECTIONS = {
+  type: "array",
+  maxItems: 50,
+  items: object({ heading: KEY, text: TEXT }, ["heading", "text"]),
+} as const;
+const RISKS = {
+  type: "array",
+  maxItems: 50,
+  items: object({ text: TEXT, evidence: { type: "array", maxItems: 20, items: KEY } }, [
+    "text",
+    "evidence",
+  ]),
+} as const;
+const TARGET = {
+  number: GITHUB_READ_INPUT_FIELDS.number,
+  repository: GITHUB_READ_REPOSITORY,
+} as const;
+const STAGE_INPUT = object(
+  {
+    ...TARGET,
+    template: GITHUB_TEMPLATE_NAME_INPUT,
+    language: GITHUB_REVIEW_LANGUAGE_INPUT,
+    summary: TEXT,
+    details: TEXT,
+    sections: SECTIONS,
+    risks: RISKS,
+    comments: { type: "array", maxItems: 50, items: COMMENT },
+  },
+  ["number", "summary"],
+);
+const SUBMIT_INPUT = object(
+  { draftId: ID, digest: ID, event: { type: "string", enum: GITHUB_REVIEW_EVENTS } },
+  ["draftId", "digest"],
+);
+const REPLY_INPUT = object({ ...TARGET, comment: { ...COUNT, minimum: 1 }, body: TEXT }, [
+  "number",
+  "comment",
+  "body",
+]);
+
+const ISSUE = object({ kind: KEY, heading: KEY }, ["kind"]);
+const RESULT = object(
+  {
+    operation: KEY,
+    outcome: { type: "string", enum: ["staged", "published", "refused"] },
+    reason: KEY,
+    message: TEXT,
+    reviewId: COUNT,
+    url: TEXT,
+    reconciled: { type: "boolean" },
+    draftId: ID,
+    digest: ID,
+    repository: GITHUB_READ_REPOSITORY,
+    number: COUNT,
+    head: ID,
+    body: TEXT,
+    factBlock: TEXT,
+    findings: { type: "array", maxItems: 50, items: ISSUE },
+    omittedRisks: COUNT,
+    templateUnavailable: { type: "boolean" },
+  },
+  ["operation", "outcome"],
+);
+
+function declaration(
+  name: string,
+  description: string,
+  argumentsSchema: CatalogJsonObject,
+  risk: "read" | "write",
+): ManagedMcpToolDeclaration {
+  return {
+    name,
+    title: description,
+    risk,
+    descriptor: createToolDescriptor({
+      toolRef: createToolRef(`keiko.${name.replaceAll("-", ".")}`, 1),
+      description,
+      inputSchema: argumentsSchema,
+      resultSchema: RESULT,
+      effects: ["connector-access"],
+      actionMapping: [{ action: name, effects: ["connector-access"] }],
+      policyReferences: ["adr-0128", "adr-0138"],
+      handlerRequirement: { id: name, contractVersion: 1 },
+      bounds: {
+        maxArgumentBytes: 240_000,
+        maxResultBytes: 240_000,
+        maxResultCount: 1,
+        maxDurationMs: 480_000,
+      },
+      idempotency: "server-key-required",
+      cancellation: "before-effect",
+    }),
+  };
+}
+
+export const GITHUB_REVIEW_WORKFLOW = [
+  declaration(
+    GITHUB_STAGE_REVIEW,
+    "Stage a pull-request review in Keiko with linked risks and optional template sections. Staging sends nothing to GitHub.",
+    STAGE_INPUT,
+    "read",
+  ),
+  declaration(
+    GITHUB_SUBMIT_REVIEW,
+    "Ask the person to confirm publication of one staged GitHub review. Use the existing draft id and digest.",
+    SUBMIT_INPUT,
+    "write",
+  ),
+  declaration(
+    GITHUB_REPLY_TO_REVIEW_COMMENT,
+    "Reply to a specific GitHub review comment when the person asks for that reply.",
+    REPLY_INPUT,
+    "write",
+  ),
+] as const;
+
+const READ_MESSAGES: Readonly<Record<string, string>> = {
+  "confirmation-required": "Confirm the exact review in Keiko before publication.",
+  "review-already-pending":
+    "You already have a pending review on GitHub. Finish or discard it there, then try again.",
+  "own-pull-request":
+    "GitHub does not let you approve or request changes on your own pull request. You can publish a comment instead.",
+  "closed-pull-request":
+    "GitHub closed this pull request. Open it again before submitting a review.",
+  "inline-anchor-invalid":
+    "An inline comment cannot be placed on this revision. Update its file or line and stage the review again.",
+  "pull-request-changed":
+    "The pull request moved. Read its new revision and stage a new review before asking for confirmation.",
+  "outcome-unknown":
+    "GitHub did not confirm the outcome. Keiko will check GitHub for this exact review without sending it again.",
+  "review-rejected":
+    "GitHub rejected the review. Check its current state, your permissions, and any inline comments before preparing a new review.",
+  "reply-target-unavailable":
+    "Use a top-level review comment on this pull request as the reply target.",
+  "missing-permission":
+    "Give the GitHub Pod's token permission to write pull requests, then verify the connection again.",
+  "access-forbidden":
+    "This GitHub account cannot submit this review. Check the Pod's pull request permissions.",
+  "primary-rate-limit":
+    "GitHub's request limit is exhausted. Wait for the limit to reset before checking again.",
+  "secondary-rate-limit": "GitHub asked Keiko to slow down. Wait before checking again.",
+  "escaped-line-breaks": GITHUB_REVIEW_ESCAPED_BREAKS,
+  "empty-summary": "Explain the change in a short summary before staging the review.",
+  "too-long":
+    "The review exceeds GitHub's body limit. Shorten it and stage it again before confirming.",
+  "invalid-arguments": "Use the declared fields to prepare the review.",
+};
+
+function refusal(operation: string, reason: string): ManagedMcpToolResult {
+  return {
+    isError: true,
+    data: {
+      operation,
+      outcome: "refused",
+      reason,
+      message:
+        READ_MESSAGES[reason] ??
+        "Check the GitHub Pod and pull request. Keiko could not complete this operation.",
+    },
+  };
+}
+
+function strings(value: CatalogJsonValue | undefined): readonly string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+function rows(value: CatalogJsonValue | undefined): readonly Readonly<Record<string, unknown>>[] {
+  return Array.isArray(value)
+    ? value.flatMap((item) => {
+        const row = gitHubJsonObject(item);
+        return row === undefined ? [] : [row];
+      })
+    : [];
+}
+
+function content(args: CatalogJsonObject): GitHubReviewContent {
+  const sections = rows(args.sections).flatMap(({ heading, text }) =>
+    typeof heading === "string" && typeof text === "string" ? [{ heading, text }] : [],
+  );
+  const risks = rows(args.risks).flatMap(({ text, evidence }) =>
+    typeof text === "string" && Array.isArray(evidence)
+      ? [{ text, evidence: strings(evidence as readonly CatalogJsonValue[]) }]
+      : [],
+  );
+  const comments: GitHubReviewInlineComment[] = rows(args.comments).flatMap(
+    ({ path, line, side, body }) =>
+      typeof path === "string" &&
+      typeof line === "number" &&
+      (side === "LEFT" || side === "RIGHT") &&
+      typeof body === "string"
+        ? [{ path, line, side, body }]
+        : [],
+  );
+  return {
+    summary: typeof args.summary === "string" ? args.summary : "",
+    ...(typeof args.details === "string" ? { details: args.details } : {}),
+    sections,
+    risks,
+    comments,
+  };
+}
+
+async function stageReview<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  session: GitHubReviewToolSession,
+  args: CatalogJsonObject,
+  context: Context,
+): Promise<ManagedMcpToolResult> {
+  const access = await resolveGitHubReviewAccess(options, GITHUB_STAGE_REVIEW, args, context);
+  if ("reason" in access) return refusal(GITHUB_STAGE_REVIEW, access.reason);
+  const { read, binding, pull } = access;
+  const facts = await readGitHubReviewFacts(read, binding, pull);
+  if ("reason" in facts) return refusal(GITHUB_STAGE_REVIEW, facts.reason);
+  const selection = await stageTemplate(options, access, context);
+  if (selection?.unavailable[0] !== undefined)
+    return refusal(GITHUB_STAGE_REVIEW, selection.unavailable[0]);
+  return stageBody(session, access, context, facts, selection);
+}
+
+function stageTemplate<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  access: GitHubReviewAccess,
+  context: Context,
+): Promise<Awaited<ReturnType<typeof reviewTemplatesForPull>> | undefined> {
+  const { args, read, binding, pull } = access;
+  return typeof args.template !== "string"
+    ? Promise.resolve(undefined)
+    : reviewTemplatesForPull(
+        read,
+        binding,
+        pull,
+        options.reviewTemplates?.(context) ?? {},
+        args.template,
+      );
+}
+
+function stageBody(
+  session: GitHubReviewToolSession,
+  access: GitHubReviewAccess,
+  context: ManagedMcpInvocationContext,
+  facts: GitHubReviewFacts,
+  selection: Awaited<ReturnType<typeof reviewTemplatesForPull>> | undefined,
+): ManagedMcpToolResult {
+  const { args, pull } = access;
+  const template = selection?.templates[0];
+  const draft = reviewDraftBody({
+    head: pull.snapshot.head,
+    facts,
+    language: args.language === "de" ? "de" : "en",
+    input: content(args),
+    ...(template === undefined ? {} : { template }),
+  });
+  if ("reason" in draft) return refusal(GITHUB_STAGE_REVIEW, draft.reason);
+  if (!context.beforeEffect()) return refusal(GITHUB_STAGE_REVIEW, "authorization-changed");
+  return persistDraft(
+    session,
+    access,
+    draft,
+    facts.url,
+    selection !== undefined && template === undefined,
+  );
+}
+
+function persistDraft(
+  session: GitHubReviewToolSession,
+  access: GitHubReviewAccess,
+  draft: GitHubReviewDraftBody,
+  pullUrl: string,
+  templateUnavailable: boolean,
+): ManagedMcpToolResult {
+  const { pull, binding } = access;
+  const stored = session.stage(
+    {
+      repository: pull.repository,
+      number: pull.number,
+      head: pull.snapshot.head,
+      body: draft.body,
+      comments: draft.comments,
+      digest: gitHubReviewContentDigest(draft.body, draft.comments),
+      accountId: binding.accountId,
+      pullUrl,
+      instance: binding.endpoints.restUrl,
+    },
+    draft,
+  );
+  if (stored === undefined) return refusal(GITHUB_STAGE_REVIEW, "github-response-unavailable");
+  return {
+    data: {
+      operation: GITHUB_STAGE_REVIEW,
+      outcome: "staged",
+      draftId: stored.id,
+      digest: stored.digest,
+      body: stored.body,
+      number: stored.number,
+      repository: `${stored.repository.owner}/${stored.repository.name}`,
+      head: stored.head,
+      factBlock: draft.factBlock,
+      findings: draft.findings.map((finding) => ({ ...finding })),
+      omittedRisks: draft.omittedRisks,
+      templateUnavailable,
+    },
+  };
+}
+
+function submissionResult(
+  operation: string,
+  result: GitHubReviewSubmitResult,
+): ManagedMcpToolResult {
+  return result.outcome === "refused"
+    ? refusal(operation, result.reason)
+    : { data: { operation, ...result } };
+}
+
+async function runWorkflow<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  name: string,
+  args: CatalogJsonObject,
+  context: Context,
+): Promise<ManagedMcpToolResult> {
+  const session = options.reviewSession?.(context);
+  if (session === undefined || !context.beforeEffect())
+    return refusal(name, "confirmation-required");
+  if (name === GITHUB_STAGE_REVIEW) return stageReview(options, session, args, context);
+  if (name === GITHUB_SUBMIT_REVIEW) return submitWorkflow(session, args);
+  return replyWorkflow(options, session, args, context);
+}
+
+async function submitWorkflow(
+  session: GitHubReviewToolSession,
+  args: CatalogJsonObject,
+): Promise<ManagedMcpToolResult> {
+  if (typeof args.draftId !== "string" || typeof args.digest !== "string")
+    return refusal(GITHUB_SUBMIT_REVIEW, "invalid-arguments");
+  return submissionResult(
+    GITHUB_SUBMIT_REVIEW,
+    await session.submit(args.draftId, args.digest, gitHubReviewEvent(args.event)),
+  );
+}
+
+async function replyWorkflow<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  session: GitHubReviewToolSession,
+  args: CatalogJsonObject,
+  context: Context,
+): Promise<ManagedMcpToolResult> {
+  const name = GITHUB_REPLY_TO_REVIEW_COMMENT;
+  const access = await resolveGitHubReviewAccess(
+    options,
+    GITHUB_REPLY_TO_REVIEW_COMMENT,
+    args,
+    context,
+  );
+  if ("reason" in access) return refusal(name, access.reason);
+  const { comment, body } = access.args;
+  if (typeof comment !== "number" || typeof body !== "string")
+    return refusal(name, "invalid-arguments");
+  return submissionResult(
+    name,
+    await session.reply({ access, comment, body: gitHubReviewProse(body) }),
+  );
+}
+
+export function gitHubReviewEvent(value: unknown): GitHubReviewEvent | undefined {
+  return value === "APPROVE" || value === "COMMENT" || value === "REQUEST_CHANGES"
+    ? value
+    : undefined;
+}
+
+export function createGitHubReviewWorkflowTools<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+): readonly ManagedMcpTool<Context>[] {
+  return GITHUB_REVIEW_WORKFLOW.map((definition) => ({
+    ...definition,
+    execute: (args, context) => runWorkflow(options, definition.name, args, context),
+  }));
+}

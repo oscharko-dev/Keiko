@@ -186,8 +186,15 @@ const TOOL_TURN_INSTRUCTION: GatewayMessage = {
   content: TOOL_TURN_RULES,
 };
 
-function chatToolInstructions(primary: string | undefined, github: boolean): GatewayMessage {
-  const guidance = [primary, github ? GITHUB_CHAT_GUIDANCE : undefined]
+function chatToolInstructions(
+  primary: string | undefined,
+  github: ChatToolTurnOptions<ToolConsumerContext>["deps"]["chatGitHubSupplement"],
+): GatewayMessage {
+  const guidance = [
+    primary,
+    github === undefined ? undefined : GITHUB_CHAT_GUIDANCE,
+    github?.active()?.context.reviews?.guidance(),
+  ]
     .filter((entry) => entry !== undefined)
     .join(" ");
   return guidance.length === 0
@@ -587,7 +594,8 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
       this.managed.catalog,
       this.managed.projection.profile,
     );
-    this.instruction = chatToolInstructions(options.guidance, github !== undefined);
+    this.instruction = chatToolInstructions(options.guidance, github);
+    github?.setReviewConsent?.((approval, signal) => this.waitForWriteConsent(approval, signal));
     this.context = {
       ...options.context,
       signal: AbortSignal.any([options.context.signal, this.abortController.signal]),

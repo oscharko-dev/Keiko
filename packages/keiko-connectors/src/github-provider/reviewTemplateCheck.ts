@@ -20,7 +20,7 @@ function reviewText(review: string, provenance: string | undefined): string {
 
 type TemplateSections = Pick<GitHubReviewTemplate, "sections">;
 const MAX_FINDINGS = 50;
-const GITHUB_REVIEW_BODY_MAX = 65_536;
+export const GITHUB_REVIEW_BODY_MAX = 65_536;
 const GITHUB_REVIEW_SECTIONS_MAX = 50;
 
 /** Recomputes the advisory check from the review and the exact optional host-owned trailer. */
@@ -119,27 +119,10 @@ export function assembleGitHubReviewSections(
     generated === undefined ? undefined : normalizeGitHubReviewHeading(generated.heading);
   if (generatedKey !== undefined && !expected.has(generatedKey))
     return { ok: false, reason: "generated-section-missing" };
-  const content = new Map<string, string>();
-  const ignored = { notInTemplate: 0, duplicate: 0 };
-  for (const entry of entries) {
-    const key = normalizeGitHubReviewHeading(entry.heading);
-    if (!expected.has(key)) ignored.notInTemplate += 1;
-    else if (content.has(key)) ignored.duplicate += 1;
-    else {
-      const oversized = overLimit(entry.text);
-      if (oversized !== undefined) return oversized;
-      content.set(key, gitHubReviewProse(entry.text));
-    }
-  }
-  const markdown = template.sections
-    .map(({ heading }) => {
-      const key = normalizeGitHubReviewHeading(heading);
-      const facts = generatedKey === key ? (generated?.markdown ?? "") : "";
-      return [`## ${heading}`, facts, content.get(key) ?? ""]
-        .filter((part) => part.length > 0)
-        .join("\n\n");
-    })
-    .join("\n\n");
+  const parsed = readSectionEntries(expected, entries);
+  if ("ok" in parsed) return parsed;
+  const { content, ignored } = parsed;
+  const markdown = renderReviewDocument(template, content, generatedKey, generated?.markdown ?? "");
   const missing = template.sections
     .filter(({ heading }) => !content.has(normalizeGitHubReviewHeading(heading)))
     .map(({ heading }) => heading);
@@ -152,4 +135,44 @@ export function assembleGitHubReviewSections(
       findings: checkGitHubReviewTemplate(template, markdown),
     }
   );
+}
+
+function readSectionEntries(
+  expected: ReadonlySet<string>,
+  entries: readonly GitHubReviewSectionText[],
+):
+  | AssemblyFailure
+  | {
+      readonly content: ReadonlyMap<string, string>;
+      readonly ignored: { readonly notInTemplate: number; readonly duplicate: number };
+    } {
+  const content = new Map<string, string>();
+  const ignored = { notInTemplate: 0, duplicate: 0 };
+  for (const entry of entries) {
+    const key = normalizeGitHubReviewHeading(entry.heading);
+    if (!expected.has(key)) ignored.notInTemplate += 1;
+    else if (content.has(key)) ignored.duplicate += 1;
+    else {
+      const oversized = overLimit(entry.text);
+      if (oversized !== undefined) return oversized;
+      content.set(key, gitHubReviewProse(entry.text));
+    }
+  }
+  return { content, ignored };
+}
+
+function renderReviewDocument(
+  template: TemplateSections,
+  content: ReadonlyMap<string, string>,
+  generatedKey: string | undefined,
+  generated: string,
+): string {
+  return template.sections
+    .map(({ heading }) => {
+      const key = normalizeGitHubReviewHeading(heading);
+      return [`## ${heading}`, generatedKey === key ? generated : "", content.get(key) ?? ""]
+        .filter((part) => part.length > 0)
+        .join("\n\n");
+    })
+    .join("\n\n");
 }

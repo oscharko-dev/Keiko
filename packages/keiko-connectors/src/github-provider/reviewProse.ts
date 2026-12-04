@@ -1,8 +1,7 @@
 import { projectGitHubAuthoredText } from "./authoredText.js";
 
-const BLOCK_MARKER =
-  /^(?:#{1,6}(?=[ \t]|$)|[>:|]|[`~]{3}|[-+*](?=[ \t]|$)|[-=*_+](?=[-=*_+ \t]*$))/u;
-const ORDERED_ITEM = /^(\d{1,9})([.)])(?=[ \t]|$)/u;
+const BLOCK_MARKER = /^(?:#{1,6}(?=\s|$)|[>:|]|[`~]{3}|[-+*](?=\s|$)|[-=*_+](?=[-=*_+\s]*$))/u;
+const ORDERED_ITEM = /^(\d{1,9})([.)])(?=\s|$)/u;
 const INLINE =
   /(?<code>(?<!`)`[^`]+`(?!`)|(?<!`)``[^`]+``(?!`))|(?<url>https?:\/\/[^\s<>`]+)|(?<mention>(?<!\w)@[a-z\d][a-z\d_-]{0,62}(?:\/[a-z\d][a-z\d_-]{0,99})?)|(?<markup>[\\<[`&|])/giu;
 
@@ -48,8 +47,8 @@ function visibleLine(line: string): string {
 export function gitHubReviewProse(prose: string): string {
   return projectGitHubAuthoredText(prose, undefined, Number.POSITIVE_INFINITY)
     .text.replaceAll(/\r\n?/gu, "\n")
+    .trim()
     .split("\n")
     .map(visibleLine)
-    .join("\n")
-    .trim();
+    .join("\n");
 }

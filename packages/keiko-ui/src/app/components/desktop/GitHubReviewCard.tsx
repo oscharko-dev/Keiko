@@ -4,6 +4,7 @@ import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widge
 import type { GitHubResultView, GitHubReviewResult } from "./github-result-view";
 import styles from "./JiraChatTools.module.css";
 import githubStyles from "./GitHubResults.module.css";
+import { SafeMarkdown } from "./SafeMarkdown";
 
 function Summary({
   review,
@@ -13,11 +14,12 @@ function Summary({
   const t = useTranslate();
   return (
     <>
-      <ul className={styles.cmpResultItems}>
-        {review.block.split("\n").map((line) => (
-          <li key={line}>{line}</li>
-        ))}
-      </ul>
+      <SafeMarkdown
+        source={review.block
+          .split("\n")
+          .map((line) => "- " + line)
+          .join("\n")}
+      />
       {review.missing > 0 ? <p>{t("githubReview.factsMissing")}</p> : null}
       {review.url === undefined ? null : (
         <a href={review.url} className="sm-link" target="_blank" rel="noopener noreferrer">
@@ -27,6 +29,51 @@ function Summary({
       )}
     </>
   );
+}
+
+function Draft({
+  review,
+}: {
+  readonly review: Extract<GitHubReviewResult, { kind: "draft" }>;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <>
+      {review.templateUnavailable ? <p>{t("githubReview.noTemplate")}</p> : null}
+      <SafeMarkdown source={review.body} />
+      {review.findings.length > 0 ? (
+        <details open>
+          <summary>{t("githubReview.findings")}</summary>
+          <ul className={styles.cmpResultProblems}>
+            {[...new Set(review.findings)].map((finding) => (
+              <li key={finding}>{finding}</li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </>
+  );
+}
+
+function ReviewContent({ review }: { readonly review: GitHubReviewResult }): ReactNode {
+  const t = useTranslate();
+  switch (review.kind) {
+    case "summary":
+      return <Summary review={review} />;
+    case "templates":
+      return <Templates review={review} />;
+    case "draft":
+      return <Draft review={review} />;
+    case "refused":
+      return <p role="status">{review.message}</p>;
+    case "published":
+      return review.url === undefined ? null : (
+        <a href={review.url} className="sm-link" target="_blank" rel="noopener noreferrer">
+          {t("githubReview.openPublished")}
+          <span className="sr-only"> {t("githubResults.newTab")}</span>
+        </a>
+      );
+  }
 }
 
 function Templates({
@@ -76,7 +123,7 @@ export function GitHubReviewCard({
       <h4 id={heading} className={githubStyles.cmpHeading}>
         {t(view.title)}
       </h4>
-      {review.kind === "summary" ? <Summary review={review} /> : <Templates review={review} />}
+      <ReviewContent review={review} />
       {view.trimmed ? <p>{t("githubReview.partial")}</p> : null}
     </section>
   );

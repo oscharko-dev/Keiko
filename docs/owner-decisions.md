@@ -166,6 +166,15 @@ in one form, then the repositories. The connection behind a GitHub Pod has no pa
 its token is checked and replaced from the Pod's card and is removed with the last Pod that uses
 it (ADR-0128 D2).
 
+## GitHub review publication requires confirmation (2026-12-04)
+
+Chat and Workbench ask the person to approve the exact review in every autonomy mode. The same
+rule covers publishing a review comment, approving a pull request, and requesting changes.
+Confirmation shows the target, head commit, review kind, full body and inline comments. Staging is
+local. Replies to existing review comments follow the ordinary connector policy. A published review
+includes a visible “Prepared with Keiko” disclosure. A template can omit its own provenance details.
+See [ADR-0128 D4](adr/ADR-0128-atlassian-connector-authority-and-security-design.md#d4--action-class-mapping-table).
+
 ## Linux desktop is a community tier (2026-11-12)
 
 Keiko promises feature

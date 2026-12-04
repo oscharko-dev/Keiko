@@ -13,7 +13,11 @@ import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScop
 import type { GitHubTemplateSubject } from "./reviewTemplates.js";
 
 export type GitHubReviewRead = (request: GitHubOperationRequest) => Promise<GitHubHttpReadResult>;
-export type GitHubReviewReadTool = "github.review-templates" | "github.review-summary";
+export type GitHubReviewReadTool =
+  | "github.review-templates"
+  | "github.review-summary"
+  | "github.stage-review"
+  | "github.reply-to-review-comment";
 
 export interface GitHubReviewPull extends GitHubTemplateSubject {
   readonly number: number;
@@ -55,30 +59,32 @@ function parsePull(
 ): GitHubReviewPull | undefined {
   const row = gitHubJsonObject(body);
   const snapshot = githubPullSnapshot(body);
-  const base = gitHubJsonObject(row?.base);
-  const branch = base?.ref;
-  const authorId = gitHubCount(gitHubJsonObject(row?.user)?.id);
+  if (row?.number !== number || snapshot === undefined) return undefined;
+  const metadata = pullMetadata(row);
   const counts = pullCounts(row);
-  if (
-    row?.number !== number ||
-    snapshot === undefined ||
-    typeof branch !== "string" ||
-    authorId === undefined ||
-    counts === undefined
-  )
-    return undefined;
-  if (row.state !== "open" && row.state !== "closed") return undefined;
+  if (metadata === undefined || counts === undefined) return undefined;
   return {
     repository,
     number,
     snapshot,
-    branch,
-    authorId,
-    state: row.state,
-    merged: row.merged === true,
-    labels: pullLabels(row.labels),
+    ...metadata,
     ...counts,
   };
+}
+
+function pullMetadata(
+  row: Readonly<Record<string, unknown>>,
+): Pick<GitHubReviewPull, "branch" | "authorId" | "state" | "merged" | "labels"> | undefined {
+  const branch = gitHubJsonObject(row.base)?.ref;
+  const authorId = gitHubCount(gitHubJsonObject(row.user)?.id);
+  const { state } = row;
+  if (
+    typeof branch !== "string" ||
+    authorId === undefined ||
+    (state !== "open" && state !== "closed")
+  )
+    return undefined;
+  return { branch, authorId, state, merged: row.merged === true, labels: pullLabels(row.labels) };
 }
 
 function pullCounts(
