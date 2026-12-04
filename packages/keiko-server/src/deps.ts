@@ -38,6 +38,10 @@ import {
 } from "./coding-runtime/codingRuntimeHistory.js";
 import type { CodingRuntimeConversation } from "./coding-runtime/codingRuntimeContextUsage.js";
 import { createCodingJiraPods, type CodingJiraPods } from "./coding-runtime/codingJiraPodMcp.js";
+import {
+  createCodingGitHubPods,
+  type CodingGitHubPods,
+} from "./coding-runtime/codingGitHubPodMcp.js";
 import { jiraEmailTemplateInspection } from "./atlassian/jiraEmailTemplateComposition.js";
 import {
   createStateCodingSessionContinuity,
@@ -605,6 +609,14 @@ import type { JiraCodeContextHttpPort } from "./coding-context/jiraCodeContextCo
 import { createGovernedJiraCodeContextHttpPort } from "./coding-context/jiraCodeContextPort.js";
 import type { AtlassianConnectorCredentialDeps } from "./atlassian/credentialRoutes.js";
 import { buildAtlassianConnectorCredentialDeps } from "./atlassian/wiring.js";
+import { createGitHubConnectionRuntime, type GitHubConnectionRuntime } from "./github/wiring.js";
+import { createGitHubPodRuntime, type GitHubPodRuntime } from "./github/podRuntime.js";
+import {
+  createGitHubChatCatalogRuntime,
+  type GitHubCatalogConsumer,
+} from "./github/chatCatalogRuntime.js";
+import type { ManagedChatCatalogRuntime } from "./tool-catalog/managedChatCatalogRuntime.js";
+import type { GitHubChatSource } from "./github/chatTurn.js";
 import { invalidateJiraPodChats, type JiraChatAccessOwners } from "./atlassian/jiraPodLifecycle.js";
 // KEIKO-0565: DI-scoped Atlassian connector registries. The classes are imported (not just their
 // types) so buildUiHandlerDeps can construct one instance per BFF process without depending on
@@ -1163,6 +1175,16 @@ export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
   // legacy tests that do not exercise /api/atlassian-connectors/* keep their fixtures unchanged;
   // the routes degrade to 503 when absent.
   readonly atlassianConnectorCredentials?: AtlassianConnectorCredentialDeps | undefined;
+  readonly githubConnections?: GitHubConnectionRuntime | undefined;
+  readonly githubPods?: GitHubPodRuntime | undefined;
+  readonly githubChatCatalog?: ManagedChatCatalogRuntime<GitHubCatalogConsumer> | undefined;
+  readonly chatGitHubSupplement?: GitHubChatSource | undefined;
+  /**
+   * The Chat's stored history holds a GitHub result. Set for every Chat turn, whether or not a
+   * GitHub Pod is still bound: the conversation re-supplies that content either way, and no write
+   * is offered on its strength.
+   */
+  readonly chatRetainsGitHubObservations?: (() => boolean) | undefined;
   /** Existing server-owned local operator identity; never supplied by a browser or tool. */
   readonly serverPrincipal?: (() => string | undefined) | undefined;
   // Exact secret literals used by evidence persistence in addition to gateway redaction patterns.
@@ -5017,6 +5039,7 @@ interface UiHandlerDepsAssemblyArgs {
   readonly mcpConnections?: ConfiguredMcpConnections | undefined;
   /** The Jira Pods a Coding run may be started with; absent without the managed MCP relay. */
   readonly codingJiraPods?: CodingJiraPods | undefined;
+  readonly codingGitHubPods?: CodingGitHubPods | undefined;
   /** The model check a coding run's start awaits; bound once the deps graph that runs it exists. */
   readonly codingModelReadiness?: CodingModelReadinessBinding | undefined;
 }
@@ -5447,6 +5470,7 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
   mcpConnections: ConfiguredMcpConnections;
   mcpAuthorization: McpAuthorization;
   codingJiraPods: CodingJiraPods | undefined;
+  codingGitHubPods: CodingGitHubPods | undefined;
 } {
   const mcpSettings = buildMcpSettings(args);
   const mcpAuthorization = createMcpAuthorization({
@@ -5468,14 +5492,30 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
     log: args.options.activityLog ?? processServerLogSink(),
     egress: () => resolveOutboundHttpEgressConfig(undefined, args.options.env),
   });
-  return { mcpSettings, mcpConnections, mcpAuthorization, codingJiraPods: codingJiraPodsFor(args) };
+  return {
+    mcpSettings,
+    mcpConnections,
+    mcpAuthorization,
+    codingJiraPods: codingJiraPodsFor(args),
+    codingGitHubPods:
+      args.mcpCredentialRelay === undefined
+        ? undefined
+        : createCodingGitHubPods(args.options.activityLog ?? processServerLogSink()),
+  };
 }
 
 function assembleUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): UiHandlerDeps {
-  const { mcpSettings, mcpConnections, mcpAuthorization, codingJiraPods } = buildMcpServices(args);
+  const { mcpSettings, mcpConnections, mcpAuthorization, codingJiraPods, codingGitHubPods } =
+    buildMcpServices(args);
   const dapRuntime = createDapRuntimeReference(args.options);
   const codingModelReadiness: CodingModelReadinessBinding = {};
-  const runtimeArgs = { ...args, mcpConnections, codingJiraPods, codingModelReadiness };
+  const runtimeArgs = {
+    ...args,
+    mcpConnections,
+    codingJiraPods,
+    codingGitHubPods,
+    codingModelReadiness,
+  };
   const services = assembleUiHandlerRuntimeServices(runtimeArgs, dapRuntime);
   // #3399: one shared hook instance, so recordStatus/readStatus coordinate through the SAME
   // in-process expected-version cache (createPrDescriptionReceiptStatusHooks's own contract) rather
@@ -5527,16 +5567,34 @@ function assembleUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): UiHandlerDeps {
       mcpConnections,
     ),
   };
+  return finishAssembledUiHandlerDeps(runtimeArgs, services, deps, prDescriptionGeneration);
+}
+
+function finishAssembledUiHandlerDeps(
+  runtimeArgs: UiHandlerDepsAssemblyArgs & {
+    readonly codingModelReadiness: CodingModelReadinessBinding;
+  },
+  services: UiHandlerRuntimeServices,
+  deps: UiHandlerDeps,
+  prDescriptionGeneration: ReturnType<typeof createProductionPrDescriptionGeneration>,
+): UiHandlerDeps {
   attachWorkbenchDescriptionSupport(
-    args,
+    runtimeArgs,
     services.codingRuntimeControlPlane,
     services.gitChangeSnapshotService,
     prDescriptionGeneration,
     deps,
   );
-  attachCodingRuntimeDeps(services.codingRuntimeControlPlane, codingModelReadiness, deps);
-  installCodingJiraPods(deps, codingJiraPods);
-  return installConversationReadinessInitialization(installChatToolCatalogs(deps, args.options));
+  attachCodingRuntimeDeps(
+    services.codingRuntimeControlPlane,
+    runtimeArgs.codingModelReadiness,
+    deps,
+  );
+  installCodingJiraPods(deps, runtimeArgs.codingJiraPods);
+  installCodingGitHubPods(deps, runtimeArgs.codingGitHubPods);
+  return installConversationReadinessInitialization(
+    installChatToolCatalogs(deps, runtimeArgs.options),
+  );
 }
 
 // Owner decision 2026-10-30: a Coding run started with a Jira Pod reaches the Pod's tools through
@@ -5571,6 +5629,40 @@ function installCodingJiraPods(
   });
 }
 
+function installCodingGitHubPods(deps: UiHandlerDeps, pods: CodingGitHubPods | undefined): void {
+  if (pods === undefined) return;
+  pods.attach(deps);
+  const previous = deps.dispose;
+  Object.assign(deps, {
+    dispose: async (): Promise<void> => {
+      try {
+        await pods.close();
+      } finally {
+        await previous?.();
+      }
+    },
+  });
+}
+
+function installGitHubChatCatalog(
+  deps: UiHandlerDeps,
+  diagnostics: ServerDiagnosticSink,
+): UiHandlerDeps {
+  if (deps.githubConnections === undefined) return deps;
+  const runtime = createGitHubChatCatalogRuntime(deps.githubConnections, diagnostics);
+  const previous = deps.dispose;
+  return Object.assign(deps, {
+    githubChatCatalog: runtime,
+    dispose: async (): Promise<void> => {
+      try {
+        await runtime.close();
+      } finally {
+        await previous?.();
+      }
+    },
+  });
+}
+
 function installChatToolCatalogs(
   deps: UiHandlerDeps,
   options: UiHandlerDepsAssemblyArgs["options"],
@@ -5584,10 +5676,11 @@ function installChatToolCatalogs(
   installed.jiraDraftStore?.bindConnection((chatId) =>
     currentJiraChatConnectionFingerprint(installed, chatId),
   );
-  return installConnectedFolderChatCatalogRuntime(
+  const configured = installConnectedFolderChatCatalogRuntime(
     installKnowledgeChatCatalogRuntime(installMcpChatCatalogRuntime(installed, log), log),
     log,
   );
+  return installGitHubChatCatalog(configured, log.diagnostics);
 }
 
 /**
@@ -6219,7 +6312,7 @@ export function codingSidecarGatewayEvidenceRecorder(
 
 type IntegrationUiHandlerDeps = ReturnType<typeof autonomousDeliveryFields> &
   ReturnType<typeof atlassianConnectorCredentialFields> &
-  Pick<UiHandlerDeps, "codingContextJiraPort"> &
+  Pick<UiHandlerDeps, "codingContextJiraPort" | "githubConnections" | "githubPods"> &
   Pick<
     UiHandlerDeps,
     | "redactionSecrets"
@@ -6240,9 +6333,21 @@ function buildIntegrationUiHandlerDeps(
   accessOwners: JiraChatAccessOwners,
 ): IntegrationUiHandlerDeps {
   const atlassian = atlassianConnectorCredentialFields(args, accessOwners);
+  const githubConnections = createGitHubConnectionRuntime({
+    configPath: args.runtimeConfig.storagePath,
+    env: args.options.env,
+    egress: () => args.runtimeConfig.current()?.egress ?? args.egress,
+    securityLogSink: args.options.activityLog ?? processServerLogSink(),
+    activityLog: args.options.activityLog ?? processServerLogSink(),
+  });
   return {
     ...autonomousDeliveryFields(args.options),
     ...atlassian,
+    githubConnections,
+    githubPods: createGitHubPodRuntime({
+      configPath: args.runtimeConfig.storagePath,
+      connections: githubConnections,
+    }),
     ...(atlassian.atlassianConnectorCredentials === undefined
       ? {}
       : {
@@ -6972,6 +7077,7 @@ function resolveProductionRuntimePorts(
     ...credentialRelayInputs(args),
     ...(args.mcpConnections === undefined ? {} : { mcpConnections: args.mcpConnections }),
     ...(args.codingJiraPods === undefined ? {} : { codingJiraPods: args.codingJiraPods }),
+    ...(args.codingGitHubPods === undefined ? {} : { codingGitHubPods: args.codingGitHubPods }),
     mcpMutations: nativeMcpMutationJournalFor(args),
     env: args.options.env,
     runtimeStateDir: dirname(args.resolvedUiDbPath),
@@ -7213,6 +7319,7 @@ function qualifiedRuntimeResolver(
     ...(verifiedCommit === undefined ? {} : { verifiedCommit }),
     ...(draftDelivery === undefined ? {} : { draftDelivery }),
     ...(args.codingJiraPods === undefined ? {} : { jiraPods: args.codingJiraPods }),
+    ...(args.codingGitHubPods === undefined ? {} : { githubPods: args.codingGitHubPods }),
     runtimeMutationLeaseBroker: input.runtimeMutationLeaseBroker,
     materializedPatches: input.materializedPatches,
     resolveWorkspaceRootAccess: collapsedWorkspaceRootAccessResolver(resolveWorkspaceRootAccess),

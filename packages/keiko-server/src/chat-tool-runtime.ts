@@ -15,12 +15,32 @@ import { correlationIdOrUnknown } from "./correlation.js";
 import { chatTurnDeadlineSignal } from "./chat-tool-turn-deadline.js";
 import { openTraceSession } from "./requirement-trace.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
+import {
+  chatRetainsGitHubObservations,
+  prepareGitHubChatSource,
+  GitHubChatToolTurn,
+} from "./github/chatTurn.js";
 export type { ChatToolTurnPort } from "./chat-tool-turn.js";
 
 /** Sources only the calling route can admit; a route that names none keeps its behaviour. */
 export interface ChatToolTurnSources {
   /** The grounded route's admission of the Chat's one connected folder for the folder tool. */
   readonly connectedFolder?: ConnectedFolderToolSourceAdmission | undefined;
+}
+
+// Whether earlier GitHub content is before the model is decided from the stored history alone, so
+// it also holds once the GitHub Pod was unbound and no GitHub source exists for the turn.
+function gitHubTurnDeps(
+  deps: UiHandlerDeps,
+  message: ChatMessage,
+  github: Awaited<ReturnType<typeof prepareGitHubChatSource>>,
+): UiHandlerDeps {
+  const guarded = {
+    ...deps,
+    chatRetainsGitHubObservations:
+      github?.retainsObservations ?? chatRetainsGitHubObservations(deps.store, message),
+  };
+  return github === undefined ? guarded : { ...guarded, chatGitHubSupplement: github };
 }
 
 /** Both normal and grounded Chat enter the same bounded orchestration before model work. */
@@ -33,21 +53,42 @@ export async function createChatToolTurn(
   sources?: ChatToolTurnSources,
 ): Promise<ChatToolTurnPort | undefined> {
   const chat = deps.store.findChatById(message.chatId);
-  if (chat?.jiraPodBinding === undefined)
-    return createUnboundChatToolTurn(deps, modelId, message, signal, correlationId, sources);
+  const github = await prepareGitHubChatSource(deps, modelId, message, signal, correlationId);
+  const turnDeps = gitHubTurnDeps(deps, message, github);
+  if (chat?.jiraPodBinding === undefined) {
+    const turn = await createUnboundChatToolTurn(
+      turnDeps,
+      modelId,
+      message,
+      signal,
+      correlationId,
+      sources,
+    );
+    if (turn !== undefined || github === undefined) return turn;
+    const active = github.activateStandalone({
+      chatId: message.chatId,
+      userMessageId: message.id,
+      startedAtMs: message.timestamp,
+      nowMs: Date.now(),
+      correlationId: correlationIdOrUnknown(correlationId),
+    });
+    return active === undefined
+      ? undefined
+      : new GitHubChatToolTurn(active, deps, message, github.managed);
+  }
   const mcp = await deps.mcpChatCatalog?.get(
     correlationIdOrUnknown(correlationId),
     chat.mcpServers,
   );
   return mcp === undefined
-    ? createJiraChatToolTurn(deps, modelId, message, signal, correlationId, (context) =>
+    ? createJiraChatToolTurn(turnDeps, modelId, message, signal, correlationId, (context) =>
         openTraceSession(deps, {
           chatId: context.chatId,
           userMessageId: context.userMessageId,
           correlationId: context.correlationId,
         }),
       )
-    : createChatSourcesToolTurn(deps, modelId, message, signal, correlationId, mcp);
+    : createChatSourcesToolTurn(turnDeps, modelId, message, signal, correlationId, mcp);
 }
 async function createUnboundChatToolTurn(
   deps: UiHandlerDeps,

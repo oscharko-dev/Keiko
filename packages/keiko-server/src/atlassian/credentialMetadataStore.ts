@@ -14,15 +14,26 @@
 // (savePrivateJson), and the file holds a versioned envelope so a future shape change is a
 // migration, not a silent re-interpretation.
 
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { errorKindOf } from "@oscharko-dev/keiko-activity-log";
 import {
+  AtlassianCredentialCustodyError,
+  ConnectorCredentialMetadataMissingError,
   isAtlassianCredentialMetadata,
   type AtlassianCredentialMetadata,
   type AtlassianCredentialMetadataStore as AtlassianCredentialMetadataStorePort,
 } from "@oscharko-dev/keiko-connectors";
 import { canonicalAtlassianConnectorBaseUrl } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
-import { savePrivateJson } from "../private-json.js";
+import {
+  activityLogErrorKindOr,
+  type ActivityLogErrorKind,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import {
+  createKeyedConnectorMetadataFile,
+  type KeyedConnectorMetadataFile,
+} from "../connector-credential-metadata.js";
+import { assertNoSymlinkedPathSegments } from "../private-json.js";
 import { atlassianCredentialVaultDir } from "./credentialVault.js";
 import {
   isAtlassianTargetAdmission,
@@ -38,22 +49,34 @@ export function atlassianCredentialMetadataPath(configPath: string): string {
 }
 
 export type AtlassianCredentialMetadataStoreErrorCode =
-  "METADATA_STORE_INVALID_JSON" | "METADATA_STORE_INVALID_SCHEMA";
+  "METADATA_STORE_INVALID_JSON" | "METADATA_STORE_INVALID_SCHEMA" | "METADATA_STORE_READ_FAILED";
+
+const METADATA_STORE_FAILURES: Readonly<Record<AtlassianCredentialMetadataStoreErrorCode, string>> =
+  {
+    METADATA_STORE_INVALID_JSON: "not valid JSON",
+    METADATA_STORE_INVALID_SCHEMA: "not a supported credential metadata store",
+    METADATA_STORE_READ_FAILED: "file read failed",
+  };
+
+function metadataReadErrorKind(cause: unknown): ActivityLogErrorKind {
+  const kind = errorKindOf(cause);
+  if (kind === "EACCES" || kind === "EPERM" || kind === "EROFS") return "permission-denied";
+  return activityLogErrorKindOr(kind, "read-failed");
+}
 
 export class AtlassianCredentialMetadataStoreError extends Error {
   readonly code: AtlassianCredentialMetadataStoreErrorCode;
+  readonly errorKind: ActivityLogErrorKind;
 
   constructor(code: AtlassianCredentialMetadataStoreErrorCode, cause?: unknown) {
-    const reason =
-      code === "METADATA_STORE_INVALID_JSON"
-        ? "not valid JSON"
-        : "not a supported credential metadata store";
     super(
-      `Atlassian connector credential metadata store is unreadable (${reason}); refusing to treat it as empty`,
+      `Atlassian connector credential metadata store is unreadable (${METADATA_STORE_FAILURES[code]}); refusing to treat it as empty`,
       cause === undefined ? undefined : { cause },
     );
     this.name = "AtlassianCredentialMetadataStoreError";
     this.code = code;
+    this.errorKind =
+      code === "METADATA_STORE_READ_FAILED" ? metadataReadErrorKind(cause) : "validation-failed";
   }
 }
 
@@ -111,27 +134,15 @@ function isMetadataStoreFile(value: unknown): value is MetadataStoreFile {
   );
 }
 
-function readStore(storePath: string): MetadataStoreFile {
-  if (!existsSync(storePath)) return { version: STORE_VERSION, credentials: {} };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(storePath, "utf8"));
-  } catch (error) {
-    throw new AtlassianCredentialMetadataStoreError("METADATA_STORE_INVALID_JSON", error);
-  }
-  if (!isMetadataStoreFile(parsed)) {
+function validateFile(value: unknown): MetadataStoreFile {
+  if (!isMetadataStoreFile(value))
     throw new AtlassianCredentialMetadataStoreError("METADATA_STORE_INVALID_SCHEMA");
-  }
-  return parsed;
-}
-
-function writeStore(storePath: string, payload: MetadataStoreFile): void {
-  if (!isMetadataStoreFile(payload))
-    throw new AtlassianCredentialMetadataStoreError("METADATA_STORE_INVALID_SCHEMA");
-  savePrivateJson(storePath, payload as unknown as Record<string, unknown>);
+  return value;
 }
 
 export interface AtlassianCredentialMetadataStore extends AtlassianCredentialMetadataStorePort {
+  readonly readSecretReferences: () => readonly string[] | undefined;
+  readonly settleRetirement: (authRef: string, deleteSecret: () => void) => void;
   readonly getTargetAdmission: (
     metadata: AtlassianCredentialMetadata,
   ) => AtlassianTargetAdmission | undefined;
@@ -146,11 +157,11 @@ export interface CreateAtlassianCredentialMetadataStoreOptions {
 }
 
 function bindTargetAdmission(
-  storePath: string,
+  file: KeyedConnectorMetadataFile<MetadataStoreFile, AtlassianCredentialMetadata>,
   metadata: AtlassianCredentialMetadata,
   admission: AtlassianTargetAdmission,
 ): AtlassianTargetAdmission | undefined {
-  const store = readStore(storePath);
+  const store = file.read();
   if (
     !isCurrentAtlassianDataCenterMetadata(store.credentials[metadata.authRef], metadata) ||
     !isAtlassianTargetAdmission(admission) ||
@@ -163,50 +174,112 @@ function bindTargetAdmission(
       existing.addressClass === admission.addressClass
       ? existing
       : undefined;
-  writeStore(storePath, {
+  file.write({
     ...store,
     targetAdmissions: { ...store.targetAdmissions, [metadata.authRef]: admission },
   });
   return { ...admission };
 }
 
+function removeCredentialMetadata(
+  file: KeyedConnectorMetadataFile<MetadataStoreFile, AtlassianCredentialMetadata>,
+  store: MetadataStoreFile,
+  authRef: string,
+): boolean {
+  if (!Object.hasOwn(store.credentials, authRef)) return false;
+  const credentials = Object.fromEntries(
+    Object.entries(store.credentials).filter(([storedRef]) => storedRef !== authRef),
+  );
+  const targetAdmissions = Object.fromEntries(
+    Object.entries(store.targetAdmissions ?? {}).filter(([storedRef]) => storedRef !== authRef),
+  );
+  file.write({ version: STORE_VERSION, credentials, targetAdmissions });
+  return true;
+}
+
+function isPendingLivePodDeletion(metadata: AtlassianCredentialMetadata): boolean {
+  return (
+    metadata.deployment === "data-center" && metadata.livePod?.credentialOperation === "delete"
+  );
+}
+
+function retirementMetadata(
+  path: string,
+  file: KeyedConnectorMetadataFile<MetadataStoreFile, AtlassianCredentialMetadata>,
+): Pick<AtlassianCredentialMetadataStore, "readSecretReferences" | "settleRetirement"> {
+  const snapshot = (): MetadataStoreFile | undefined => {
+    assertNoSymlinkedPathSegments(path);
+    return file.snapshot();
+  };
+  const requiredSnapshot = (): MetadataStoreFile => {
+    const store = snapshot();
+    if (store === undefined) throw new ConnectorCredentialMetadataMissingError();
+    return store;
+  };
+  return {
+    readSecretReferences: (): readonly string[] | undefined => {
+      const store = snapshot();
+      return (
+        store &&
+        Object.values(store.credentials)
+          .filter((metadata) => !isPendingLivePodDeletion(metadata))
+          .map(({ authRef }) => authRef)
+      );
+    },
+    settleRetirement: (authRef, deleteSecret): void => {
+      const pending = requiredSnapshot().credentials[authRef];
+      if (pending !== undefined && !isPendingLivePodDeletion(pending))
+        throw new AtlassianCredentialCustodyError("credential-changed");
+      deleteSecret();
+      const current = requiredSnapshot();
+      if (!Object.hasOwn(current.credentials, authRef)) return;
+      if (!isDeepStrictEqual(current.credentials[authRef], pending))
+        throw new AtlassianCredentialCustodyError("credential-changed");
+      removeCredentialMetadata(file, current, authRef);
+    },
+  };
+}
+
 export function createAtlassianCredentialMetadataStore(
   options: CreateAtlassianCredentialMetadataStoreOptions,
 ): AtlassianCredentialMetadataStore {
-  const storePath = atlassianCredentialMetadataPath(options.configPath);
+  const path = atlassianCredentialMetadataPath(options.configPath);
+  const file = createKeyedConnectorMetadataFile<MetadataStoreFile, AtlassianCredentialMetadata>({
+    path,
+    empty: () => ({ version: STORE_VERSION, credentials: {} }),
+    validate: validateFile,
+    entries: ({ credentials }) => Object.entries(credentials),
+    secretReference: ({ authRef }) => authRef,
+    onReadFailure: (error) => {
+      throw new AtlassianCredentialMetadataStoreError(
+        error instanceof SyntaxError ? "METADATA_STORE_INVALID_JSON" : "METADATA_STORE_READ_FAILED",
+        error,
+      );
+    },
+    storage: (_phase, operation) => operation(),
+  });
   return {
-    insert: (metadata: AtlassianCredentialMetadata): void => {
-      const store = readStore(storePath);
-      writeStore(storePath, {
+    insert: (metadata, requireExisting): void => {
+      const current = file.snapshot();
+      if (current === undefined && requireExisting === true)
+        throw new ConnectorCredentialMetadataMissingError();
+      const store = current ?? { version: STORE_VERSION, credentials: {} };
+      file.write({
         ...store,
         credentials: { ...store.credentials, [metadata.authRef]: metadata },
       });
     },
-    get: (authRef: string): AtlassianCredentialMetadata | undefined =>
-      readStore(storePath).credentials[authRef],
-    list: (): readonly AtlassianCredentialMetadata[] =>
-      Object.values(readStore(storePath).credentials),
-    delete: (authRef: string): boolean => {
-      const store = readStore(storePath);
-      const entries = store.credentials;
-      if (!(authRef in entries)) return false;
-      const next: Record<string, AtlassianCredentialMetadata> = {};
-      for (const [storedRef, entry] of Object.entries(entries)) {
-        if (storedRef !== authRef) next[storedRef] = entry;
-      }
-      const targetAdmissions = Object.fromEntries(
-        Object.entries(store.targetAdmissions ?? {}).filter(([storedRef]) => storedRef !== authRef),
-      );
-      writeStore(storePath, { version: STORE_VERSION, credentials: next, targetAdmissions });
-      return true;
-    },
+    get: file.get,
+    list: (): readonly AtlassianCredentialMetadata[] => Object.values(file.read().credentials),
+    ...retirementMetadata(path, file),
+    delete: (authRef) => removeCredentialMetadata(file, file.read(), authRef),
     getTargetAdmission: (metadata): AtlassianTargetAdmission | undefined => {
-      const store = readStore(storePath);
+      const store = file.read();
       if (!isCurrentAtlassianDataCenterMetadata(store.credentials[metadata.authRef], metadata))
         return undefined;
       return store.targetAdmissions?.[metadata.authRef];
     },
     bindTargetAdmission: (metadata, admission): AtlassianTargetAdmission | undefined =>
-      bindTargetAdmission(storePath, metadata, admission),
+      bindTargetAdmission(file, metadata, admission),
   };
 }

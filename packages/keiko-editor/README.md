@@ -416,7 +416,7 @@ Notes:
   integrity hashes, the SBOM + license gate (`npm run check:workspace-supply-chain`), and the
   no-CDN policy are the controls that bound this supply-chain exposure (blueprint §12, risk R1).
 - **DOMPurify dependency and vendored runtime.** Monaco 0.57.0 declares and vendors DOMPurify
-  3.4.15. The root `overrides: { dompurify: "3.4.17" }` controls the installed npm dependency;
+  3.4.15. The root `overrides: { dompurify: "3.4.18" }` controls the installed npm dependency;
   it does not replace Monaco's vendored source. The 2026-10-23 Dependabot update replaces the
   previous vendored 3.4.8 copy. The existing plain-text rendering boundary remains independent
   of this version change.

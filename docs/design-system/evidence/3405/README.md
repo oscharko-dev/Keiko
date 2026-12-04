@@ -1016,3 +1016,34 @@ the zoom buttons and the reset always stays. The three
 producer records were refreshed with
 `KEIKO_WRITE_TRACKED_EVIDENCE=1 npm run test:e2e:update-ui-1696` (9 passed); the PNG captures were
 kept as committed, and `npm run check:update-ui-evidence` passes.
+
+## GitHub Pod and pull request Chat — 2026-12-02
+
+GitHub Chat binding changed the shared client API, and the Pod and result cards changed both
+optional locale catalogs. All nine updater Chromium cases passed in the Linux arm64 gates image
+with Node 26.13.1, including real BFF outage recovery. The three producer records were refreshed
+there and pass `npm run check:update-ui-evidence`.
+
+The same Linux arm64 gates image recorded the editor bundle evidence for `daecbf12a`, with Node
+26.13.1. The Linux build of `dev` at `8aaa5c32f` referenced 21 first-load scripts. On the branch,
+Turbopack grouped the first-load modules from `2xp13moj0-sko.js` and `3aohqfkx-c-9e.js` into
+`1rexk3jxkuua0.js`. The latter contains all 16 module IDs from the second chunk and 28 of 29 IDs
+from the first. The resulting static export has 418 files and loads 20 scripts with zero Monaco
+markers. All editor byte budgets passed `npm run check:editor-release-evidence`.
+
+## GitHub Pod and its connection in one place — 2026-12-03
+
+The GitHub Pod card and form moved onto the Jira Pod pattern and the Settings connections tab was
+removed, which changed both optional locale catalogs and the Settings panel. All nine updater
+Chromium cases passed in 1.6 minutes in the Linux arm64 gates image with Node 26.13.1, from a clean
+export of `c681425b0`, including real BFF outage recovery. The three producer records were
+refreshed there and pass `npm run check:update-ui-evidence`; the fourteen committed captures were
+kept. The same image recorded the editor bundle evidence for that commit, and
+`npm run check:editor-release-evidence` passed there.
+
+The review repairs that followed (result card notices and continuation, Pod card states) changed
+the optional locale catalogs and the result view again. The same Linux arm64 gates image, Node
+26.13.1, regenerated both records from a clean export on 2026-12-03, last for `e0422a617`: all nine
+updater Chromium cases passed in 1.6 minutes, the three producer records were refreshed and pass
+`npm run check:update-ui-evidence`, the fourteen captures were kept, and the editor bundle evidence
+recorded there passes `npm run check:editor-release-evidence`.

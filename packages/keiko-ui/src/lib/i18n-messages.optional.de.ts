@@ -2576,6 +2576,205 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.active": "Konnektoren: {count} aktiv",
   "chat.connectors.mcp": "MCP-Server",
   "chat.connectors.jira": "Jira Pods",
+  "chat.connectors.github": "GitHub-Pods",
+  "chat.connectors.githubModelUnavailable":
+    "GitHub-Werkzeuge stehen erst zur Verfügung, wenn dieses Modell die Werkzeugprüfung in den Einstellungen bestanden hat.",
+  "chat.connectors.githubUnavailable": "GitHub-Pod nicht verfügbar",
+  "chat.connectors.githubVerify": "Verbindung des GitHub-Pods aktualisieren",
+  "chat.grounding.githubOnly": "Nur GitHub-Pod",
+  "chat.grounding.jiraAndGithub": "Nur Jira- und GitHub-Pod",
+  "githubPods.create": "GitHub-Pod erstellen",
+  "githubPods.edit": "GitHub-Pod bearbeiten",
+  "githubPods.namePlaceholder": "z. B. Team-Repositorys",
+  "githubPods.baseUrlPlaceholder": "https://github.com",
+  "githubPods.tokenHint":
+    "Erstelle ein persönliches Zugriffstoken in deinen GitHub-Einstellungen. Es wird nie wieder angezeigt.",
+  "githubPods.newConnection": "Neue Verbindung hinzufügen",
+  "githubPods.verifyConnection": "Verbindung prüfen",
+  "githubPods.verifying": "Wird geprüft…",
+  "githubPods.connection": "GitHub-Verbindung",
+  "githubPods.connectionsFailed": "GitHub-Verbindungen konnten nicht geladen werden.",
+  "githubPods.repositoriesFailed": "GitHub-Repositorys konnten nicht geladen werden.",
+  "githubPods.repositories": "Repositorys",
+  "githubPods.noRepositories": "Über diese Verbindung sind keine Repositorys erreichbar.",
+  "githubPods.repositoryLimit":
+    "Dieser Pod hat die maximale Anzahl an Repositorys erreicht ({limit}). Hebe eine Auswahl auf, um ein anderes Repository hinzuzufügen.",
+  "githubPods.loadMore": "Weitere Repositorys laden",
+  "githubPods.repositoryByName": "Repository per Name hinzufügen",
+  "githubPods.repositoryByNameHint": "Gib es als owner/name ein, zum Beispiel octo-org/service.",
+  "githubPods.repositoryByNameAdd": "Hinzufügen",
+  "githubPods.repositoryByNameChecking": "Repository wird geprüft …",
+  "githubPods.repositoryByNameInvalid": "Gib das Repository als owner/name ein.",
+  "githubPods.repositoryByNameFailed":
+    "Das Repository konnte nicht geprüft werden. Versuche es erneut.",
+  "githubPods.defaultRepository": "Standard-Repository",
+  "githubPods.templateSource": "Quelle für Review-Vorlagen",
+  "githubPods.defaultTemplate": "Vorlagenordner des Standard-Repositorys",
+  "githubPods.empty": "Noch keine GitHub-Pods.",
+  "githubPods.loadFailed": "GitHub-Pods konnten nicht geladen werden.",
+  "githubPods.retry": "Erneut versuchen",
+  "githubPods.save": "GitHub-Pod speichern",
+  "githubPods.saveFailed":
+    "Der GitHub-Pod konnte nicht gespeichert werden. Öffne ihn erneut und versuche es noch einmal.",
+  "githubPods.drag": "GitHub-Pod {name} ziehen",
+  "githubPods.workspaceNamed": "{name} zur Arbeitsfläche hinzufügen",
+  "githubPods.workspaceHint":
+    "Ziehe diesen GitHub-Pod auf die Arbeitsfläche oder füge ihn mit dieser Schaltfläche hinzu. Verbinde seinen Anschluss mit einem Chat.",
+  "githubPods.state.connectionMissing": "Verbindung fehlt",
+  "githubPods.state.updateRequired": "Aktualisierung nötig",
+  "githubPods.state.tokenExpired": "Token abgelaufen",
+  "githubPods.hint.connectionMissing":
+    "Die Verbindung dieses Pods wurde entfernt. Bearbeite den Pod und wähle eine Verbindung.",
+  "githubPods.hint.updateRequired":
+    "Das Token dieser Verbindung wurde geändert. Aktualisiere die Verbindung, bevor du diesen Pod verwendest.",
+  "githubPods.hint.tokenExpired":
+    "Das Token ist abgelaufen. Ersetze es, bevor du diesen Pod verwendest.",
+  "githubPods.updateConnection": "Verbindung aktualisieren",
+  "githubPods.tokenExpires": "Token läuft am {time} ab",
+  "githubPods.account": "Angemeldet als {account} · {baseUrl}",
+  "githubPods.permissions.unknown": "Repository-Berechtigungen sind noch nicht bestätigt.",
+  "githubPods.permissions.classic":
+    "Ermittelte Berechtigungsbereiche des klassischen Tokens: {scopes}",
+  "githubPods.permissions.classicEmpty":
+    "GitHub hat keine Berechtigungsbereiche für das klassische Token gemeldet.",
+  "githubPods.rotateTitle": "GitHub-Token ersetzen",
+  "githubPods.rotateHint":
+    "Der Pod und seine Chat-Verbindungen bleiben erhalten. Keiko prüft das neue Token sofort.",
+  "githubPods.verified": "GitHub-Verbindung bestätigt.",
+  "githubPods.tokenNotReplaced":
+    "Der Token wurde nicht ersetzt, weil kein Pod diese Verbindung mehr nutzt. Lade die Liste neu.",
+  "githubPods.tokenPartlyReplaced":
+    "Der neue Token gilt jetzt für {moved} von {total} Pods. Die übrigen nutzen weiter den bisherigen Token; prüfe sie einzeln.",
+  "githubPods.tokenOtherAccount":
+    "Dieser Token gehört zu einem anderen GitHub-Konto. Der Pod liest als {account}, und ein neuer Token muss von diesem Konto sein. Es wurde nichts geändert.",
+  "githubPods.tokenReplacementPaused":
+    "Die Token-Ersetzung ist angehalten: Der neue Token gilt für {moved} von {total} Pods. Wähle später „Ersetzung fortsetzen“; der Token muss nicht erneut eingegeben werden. Oder lass die übrigen Pods über das Pod-Menü beim bisherigen Token.",
+  "githubPods.hint.replacementPaused":
+    "Eine Token-Ersetzung ist angehalten: Der neue Token gilt für {moved} von {total} Pods.",
+  "githubPods.resumeReplacement": "Ersetzung fortsetzen",
+  "githubPods.endReplacement": "Rest beim bisherigen Token lassen",
+  "githubPods.unusedConnectionKept":
+    "Der neue Token ist aktiv. Eine nicht mehr genutzte Verbindung konnte nicht gelöscht werden; entferne sie im Pod-Formular über „Unbenutzte Verbindung entfernen“.",
+  "githubPods.candidateTokenKept":
+    "Der bisherige Token ist weiter in Gebrauch. Der neue Token wurde gespeichert, konnte aber nicht wieder gelöscht werden; entferne ihn im Pod-Formular über „Unbenutzte Verbindung entfernen“.",
+  "githubPods.operationFailed": "Die Aktion ist fehlgeschlagen. Versuche es erneut.",
+  "githubPods.removeConfirm":
+    "Diesen GitHub-Pod entfernen? Verbundene Chats werden getrennt. Das Token wird mit entfernt, wenn kein anderer Pod es verwendet.",
+  "githubPods.removeUnusedConnection": "Unbenutzte Verbindung entfernen",
+  "githubPods.loading": "Wird geladen …",
+  "githubResults.read": "GitHub lesen",
+  "githubResults.pullRequest": "GitHub-Pull-Request",
+  "githubResults.pullRequests": "GitHub-Pull-Requests",
+  "githubResults.reviewQueue": "GitHub-Pull-Requests, die auf dein Review warten",
+  "githubResults.diff": "Kombinierter GitHub-Diff",
+  "githubResults.commits": "Commits des Pull Requests",
+  "githubResults.files": "Geänderte Dateien",
+  "githubResults.content": "Datei im geprüften Commit",
+  "githubResults.compare": "Commit-Vergleich",
+  "githubResults.checks": "GitHub-Checks",
+  "githubResults.statuses": "Commit-Status",
+  "githubResults.reviews": "GitHub-Reviews",
+  "githubResults.pendingReview": "Ausstehendes GitHub-Review",
+  "githubResults.reviewComments": "Inline-Review-Kommentare",
+  "githubResults.comments": "Pull-Request-Kommentare",
+  "githubResults.reviewThreads": "GitHub-Review-Threads",
+  "githubResults.fileCount": "Dateien: {count}",
+  "githubResults.commentCount": "Kommentare: {count}",
+  "githubResults.reviewCommentCount": "Review-Kommentare: {count}",
+  "githubResults.commitCount": "Commits: {count}",
+  "githubResults.additions": "Hinzugefügt: {count}",
+  "githubResults.deletions": "Entfernt: {count}",
+  "githubResults.byteCount": "{count} Byte",
+  "githubResults.line": "Zeile {count}",
+  "githubResults.open": "Offen",
+  "githubResults.closed": "Geschlossen",
+  "githubResults.merged": "Zusammengeführt",
+  "githubResults.draft": "Entwurf",
+  "githubResults.passed": "Bestanden",
+  "githubResults.failed": "Fehlgeschlagen",
+  "githubResults.cancelled": "Abgebrochen",
+  "githubResults.timedOut": "Zeitlimit erreicht",
+  "githubResults.pending": "Ausstehend",
+  "githubResults.inProgress": "In Bearbeitung",
+  "githubResults.completed": "Abgeschlossen",
+  "githubResults.skipped": "Übersprungen",
+  "githubResults.neutral": "Neutral",
+  "githubResults.approved": "Freigegeben",
+  "githubResults.changesRequested": "Änderungen angefordert",
+  "githubResults.commented": "Kommentiert",
+  "githubResults.dismissed": "Verworfen",
+  "githubResults.resolved": "Erledigt",
+  "githubResults.unresolved": "Unerledigt",
+  "githubResults.newTab": "(öffnet in einem neuen Tab)",
+  "githubResults.showDiff": "Diff anzeigen",
+  "githubResults.showFullText": "Vollständigen Text anzeigen",
+  "githubResults.patchOmitted": "GitHub hat für diese Datei keinen Patch geliefert.",
+  "githubResults.fileOmitted": "GitHub hat für diese Datei keinen lesbaren Text geliefert.",
+  "githubResults.outsideScope": "Dieses Repository liegt außerhalb des Bereichs des GitHub-Pods.",
+  "githubResults.scopeMissing": "Verbinde einen aktiven GitHub-Pod und versuche es erneut.",
+  "githubResults.patchTrimmed":
+    "Dieser Diff ist gekürzt. Schreibe den Dateinamen in den Chat, um mehr davon zu sehen.",
+  "githubResults.patchLeftOut":
+    "Der Diff dieser Datei passt nicht auf diese Seite. Schreibe den Dateinamen in den Chat, um ihn zu sehen.",
+  "githubResults.listChanged":
+    "Der Pull Request hat sich geändert, seit diese Liste gelesen wurde. Frage im Chat erneut nach den geänderten Dateien, um die aktuelle Liste zu sehen.",
+  "githubResults.textLeftOut": "Der Text dieses Eintrags passt nicht auf diese Seite.",
+  "githubResults.diffDialogTitle": "Kombinierter Diff",
+  "githubResults.diffDialogClose": "Diff-Fenster schließen",
+  "githubResults.diffDialogDone": "Schließen",
+  "githubResults.diffCopy": "Diff kopieren",
+  "githubResults.diffCopied": "Diff kopiert.",
+  "githubResults.diffPartial":
+    "Es wird nur ein Teil dieses Diffs angezeigt. Der Rest wurde wegen der Größenbegrenzung ausgelassen.",
+  "githubResults.diffCopyShown": "Angezeigten Teil kopieren",
+  "githubResults.diffCopyFailed":
+    "Der Diff konnte nicht kopiert werden. Markiere den Text und kopiere ihn selbst.",
+  "githubResults.diffWindowPartial":
+    "Dieses Fenster zeigt nur einen Teil des Diffs. Kopieren übernimmt den ganzen Text.",
+  "githubResults.diffLayout": "Ansicht",
+  "githubResults.diffLayoutUnified": "Untereinander",
+  "githubResults.diffLayoutSplit": "Nebeneinander",
+  "githubResults.diffFiles": "Dateien in diesem Diff",
+  "githubResults.diffRawText": "Diff-Text",
+  "githubResults.diffFileMode": "Der Dateimodus von {path} wurde von {from} auf {to} geändert.",
+  "githubResults.diffRefused":
+    "GitHub hat den kombinierten Diff abgelehnt. Frage nach der Dateiliste und dem Patch einer einzelnen Datei.",
+  "githubResults.tokenExpired":
+    "GitHub hat den Token abgelehnt. Prüfe die Verbindung in den Einstellungen.",
+  "githubResults.permissionMissing":
+    "Dem GitHub-Token fehlt die Berechtigung für diesen Lesezugriff.",
+  "githubResults.rateLimit":
+    "GitHub hat Anfragen begrenzt. Versuche es nach dem Zurücksetzen des Limits erneut.",
+  "githubResults.repositoryUnavailable":
+    "Der GitHub-Token hat keinen Zugriff auf dieses Repository.",
+  "githubResults.ssoRequired":
+    "Autorisiere den GitHub-Token für die einmalige Anmeldung dieser Organisation.",
+  "githubResults.refused": "Dieser GitHub-Lesezugriff konnte nicht abgeschlossen werden.",
+  "githubResults.morePages": "Nur diese Seite wird angezeigt. Weitere Ergebnisse sind verfügbar.",
+  "githubResults.showMore": "Weitere GitHub-Ergebnisse anzeigen",
+  "githubResults.followUpPrompt":
+    "Lies die nächsten GitHub-Ergebnisse mit {operation} und diesen Argumenten: {parameters}.",
+  "githubResults.followUpFailed":
+    "Die Folgefrage konnte nicht gesendet werden. Du kannst fragen: {text}",
+  "githubResults.trimmed":
+    "Einige Ergebnisse oder Textteile wurden wegen der Größenbegrenzung ausgelassen.",
+  "githubResults.nativeRefused": "GitHub hat einige Dateiinhalte oder Patches ausgelassen.",
+  "githubResults.hidden": "Verborgene Inhalte entfernt: {count}",
+  "githubResults.empty": "Keine Ergebnisse.",
+  "githubResults.searchIncomplete":
+    "GitHub konnte die Suche nicht abschließen. Diese Liste kann unvollständig sein. Frage erneut oder grenze die Anfrage ein.",
+  "githubResults.compareFileCap":
+    "GitHub liefert bei einem Vergleich höchstens 300 geänderte Dateien. Weitere Dateien fehlen hier.",
+  "githubResults.items": "GitHub-Ergebnisse",
+  "githubResults.addRepository": "{repository} zum GitHub-Pod hinzufügen",
+  "githubResults.scopeAdded": "Repository hinzugefügt. Frage erneut, um den Pull Request zu lesen.",
+  "githubResults.scopeAddChanged":
+    "Der GitHub-Pod wurde geändert. Wähle erneut Hinzufügen, um seine aktuellen Einstellungen zu verwenden.",
+  "githubResults.scopeAddMissing": "Dieser GitHub-Pod wurde gelöscht.",
+  "githubResults.scopeAddDisconnected":
+    "Bestätige die Verbindung dieses GitHub-Pods in den Einstellungen, bevor du das Repository erneut anforderst.",
+  "githubResults.scopeAddFailed":
+    "Das Repository konnte nicht hinzugefügt werden. Prüfe den GitHub-Pod und seine Verbindung und wiederhole die Anfrage.",
   "chat.connectors.jiraAdministration": "Jira-Instanz administrieren",
   "chat.connectors.jiraAdministrationHelp":
     "Änderungen an gemeinsamer Jira-Konfiguration, etwa Masken und Monitoring, für diesen ausgewählten Pod gesondert erlauben. Gewöhnliche Jira-Schreibaktionen folgen weiterhin dem gewählten Modus. Vollzugriff aktiviert die Instanzverwaltung nicht; Jiras eigene Berechtigungen gelten weiterhin.",
@@ -4336,6 +4535,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.context.segment.tools": "Werkzeugdefinitionen",
   "chat.context.connectors": "Konnektoren",
   "chat.context.connector.mcp": "MCP-Server",
+  "chat.context.connector.github": "GitHub",
   "chat.context.connector.jira": "Jira Pod",
   "chat.context.connector.knowledge": "Knowledge Pods",
   "chat.context.connector.idle": "Nicht verbunden",

@@ -1,0 +1,33 @@
+export {
+  createGitHubReadProvider,
+  type GitHubHttpReadResult,
+  type GitHubReadBinding,
+  type GitHubReadObservation,
+  type GitHubReadProviderOptions,
+} from "./github-provider/provider.js";
+export { createGitHubRepositoryListTool } from "./github-provider/repositoryListing.js";
+export {
+  githubReadOperations,
+  githubPodReadOperations,
+  MAX_GITHUB_REPOSITORY_PAGE,
+  GITHUB_REVIEW_THREADS_QUERY,
+  type GitHubReadOperation,
+  type GitHubReadTool,
+} from "./github-provider/registry.js";
+export { type GitHubOperationRequest } from "./github-provider/requests.js";
+export {
+  createGitHubRepositoryScope,
+  githubRepositorySlug,
+  parseGitHubRepositoryIdentity,
+  parseGitHubPullLink,
+  type GitHubRepository,
+  type GitHubRepositoryScope,
+} from "./github-provider/repositoryScope.js";
+
+export { createGitHubChatProvider, githubChatDeclarations } from "./github-provider/chatCatalog.js";
+export type {
+  GitHubExpectedSnapshot,
+  GitHubFileListBinding,
+  GitHubFileListTarget,
+  GitHubListSnapshot,
+} from "./github-provider/fileListSnapshot.js";

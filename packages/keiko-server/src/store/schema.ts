@@ -14,7 +14,7 @@ import {
   migrateWorkspaceRootObjectIdentities,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 86;
+export const SCHEMA_VERSION = 87;
 
 interface Migration {
   readonly version: number;
@@ -3674,6 +3674,16 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 84, sql: V84_SQL, rebuildsReferencedTable: true },
   { version: 85, sql: V85_SQL },
   { version: 86, sql: V86_SQL },
+  {
+    version: 87,
+    // Recover preview builds' GitHub binding without adding a field to the released Jira state.
+    sql: `ALTER TABLE chats ADD COLUMN github_pod_state_json TEXT;
+      UPDATE chats
+      SET github_pod_state_json = json_extract(jira_state_json, '$.github'),
+          jira_state_json = json_remove(jira_state_json, '$.github')
+      WHERE CASE WHEN json_valid(jira_state_json)
+        THEN json_type(jira_state_json, '$.github') = 'object' ELSE FALSE END;`,
+  },
 ];
 
 function currentUserVersion(db: DatabaseSync): number {

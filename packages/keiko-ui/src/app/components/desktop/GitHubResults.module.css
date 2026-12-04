@@ -1,0 +1,217 @@
+.cmpHeading {
+  margin: 0;
+  font-size: var(--text-body);
+}
+
+.cmpEntry {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.cmpEntry + .cmpEntry {
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.cmpPatch {
+  max-block-size: 20rem;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The backdrop, the panel and the header come from the shared modal shell. */
+.cmpDiffDialog {
+  inline-size: min(1180px, 100%);
+  block-size: min(860px, 100%);
+}
+
+.cmpDiffTitle {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.cmpDiffTitle h2 {
+  overflow-wrap: anywhere;
+}
+
+.cmpDiffTitle p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cmpDiffBody {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  padding: var(--space-4) 24px;
+}
+
+.cmpDiffFooter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 12px 20px 14px 24px;
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.cmpDiffNotes {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.cmpDiffNotes p {
+  margin: 0;
+}
+
+.cmpDiffNotes p,
+.cmpDiffNotes output {
+  color: var(--text-secondary);
+}
+
+.cmpDiffSwitch {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.cmpDiffSwitch button[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--accent-dim);
+  color: var(--accent-text);
+}
+
+.cmpDiffColumns {
+  display: flex;
+  flex: 1;
+  min-block-size: 0;
+}
+
+.cmpDiffColumns > .cmpDiffBody {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.cmpDiffFiles {
+  flex: none;
+  inline-size: 300px;
+  overflow: hidden auto;
+  padding: var(--space-3) var(--space-2);
+  border-inline-end: 1px solid var(--border-subtle);
+}
+
+.cmpDiffFilesTitle {
+  margin: 0 0 var(--space-2);
+  padding-inline: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+}
+
+.cmpDiffFiles ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cmpDiffFiles button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  inline-size: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.cmpDiffFiles button:hover,
+.cmpDiffFiles button:focus-visible {
+  background: var(--inset);
+}
+
+.cmpDiffFiles button .cmpDiffFileStat {
+  flex: none;
+}
+
+.cmpDiffFileText {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.cmpDiffFileName,
+.cmpDiffFileFolder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmpDiffFileName {
+  font: var(--weight-medium) 13px / 1.4 var(--font-ui);
+}
+
+.cmpDiffFileFolder {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+/* The file a reader is in stays named while its lines scroll. */
+.cmpDiffBody [data-diff-part="file"] {
+  position: sticky;
+  inset-block-start: calc(-1 * var(--space-4));
+  z-index: 1;
+  background: var(--modal-surface);
+}
+
+/* A window titled with its one file does not repeat the name above the lines; the heading stays
+   in the document for assistive technology. */
+.cmpDiffBody.cmpDiffTitled [data-diff-part="file"] {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* In a narrow window the diff keeps the room; the files are still reached by scrolling. */
+@media (max-width: 900px) {
+  .cmpDiffFiles {
+    display: none;
+  }
+}
+
+/* The raw text fills the window's body, which scrolls; it has no smaller scroll area of its own. */
+.cmpDiffRaw {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cmpDiffBody:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent-text));
+  outline-offset: -2px;
+}
+
+/* A change the lines cannot show, such as a file made executable. */
+.cmpDiffMode {
+  margin: 0 0 var(--space-4);
+  padding: 6px 12px;
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  color: var(--text-secondary);
+}

@@ -1,9 +1,11 @@
 import {
   CodingRuntimeAgentUnsupportedError,
+  CodingRuntimeGitHubPodRefusedError,
   CodingRuntimeInputsUnsupportedError,
   CodingRuntimeJiraPodRefusedError,
   CodingRuntimeLaunchRejectedError,
 } from "./launchFailure.js";
+import type { CodingGitHubPods } from "./codingGitHubPodMcp.js";
 import type { CodingJiraPods, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import { isAgentAdmitted, openCodeSelectableAgents } from "./opencodeAgents.js";
@@ -235,6 +237,7 @@ export interface ProductionCodingRuntimeResolverInput {
    * names a Pod is refused before the confirmation is consumed.
    */
   readonly jiraPods?: CodingJiraPods | undefined;
+  readonly githubPods?: CodingGitHubPods | undefined;
   readonly verifiedCommit?: VerifiedCommitRuntimeDependencies;
   readonly draftDelivery?: DraftDeliveryDependencies;
   readonly workspaceAuthority: ProductionWorkspaceAuthorityInput;
@@ -768,7 +771,8 @@ function launchResolver(
       refuseUnsupportedAgent(requested.agent, context.runtimeSource, shared.toolProfile);
       refuseUnsupportedPromptInputs(requested, context.runtimeSource, shared.toolProfile);
       // The Pod the human chose is checked here too, and its identity joins the confirmation claim.
-      const request = withBoundJiraPod(input, requested, context, shared.toolProfile);
+      const jira = withBoundJiraPod(input, requested, context, shared.toolProfile);
+      const request = withBoundGitHubPod(input, jira, context, shared.toolProfile);
       const intent = startIntent(request, context);
       const nowIso = runtimeNow(input).toISOString();
       const approvalDigest = consumeStartConfirmation(input, request, context, nowIso);
@@ -866,6 +870,25 @@ function withBoundJiraPod(
   return { ...request, jiraPod: resolution.binding };
 }
 
+function withBoundGitHubPod(
+  input: ProductionCodingRuntimeResolverInput,
+  request: ProductionRuntimeBackendInput["request"],
+  context: CodingRuntimeTrustedContext,
+  toolProfile: OpenCodeToolProfile,
+): ProductionRuntimeBackendInput["request"] {
+  if (request.githubPodId === undefined) return request;
+  if (context.runtimeSource !== "keiko-sidecar" || toolProfile !== "native") {
+    input.githubPods?.recordBind(request.runId, "unsupported-runtime");
+    throw new CodingRuntimeGitHubPodRefusedError("unsupported-runtime");
+  }
+  const binding = input.githubPods?.resolve(request.githubPodId);
+  if (binding === undefined) {
+    input.githubPods?.recordBind(request.runId, "pod-unavailable");
+    throw new CodingRuntimeGitHubPodRefusedError("unavailable");
+  }
+  return { ...request, githubPod: binding };
+}
+
 function consumeStartConfirmation(
   input: ProductionCodingRuntimeResolverInput,
   request: ProductionRuntimeBackendInput["request"],
@@ -875,8 +898,11 @@ function consumeStartConfirmation(
   const confirmation = input.confirmationConsumer?.consume(
     codingRuntimeStartConfirmationClaim(confirmationFacts(request, context), Date.parse(nowIso)),
   );
-  if (!isConsumedRuntimeStartConfirmation(confirmation))
+  if (!isConsumedRuntimeStartConfirmation(confirmation)) {
+    if (request.githubPod !== undefined)
+      input.githubPods?.recordBind(request.runId, "confirmation-unconfirmed");
     throw new Error("runtime-start-unconfirmed");
+  }
   return confirmation.approvalDigest;
 }
 
@@ -911,6 +937,7 @@ function confirmationFacts(
       ? {}
       : { issueBindingDigest: context.issueBinding.bindingDigest }),
     ...(request.jiraPod === undefined ? {} : { jiraPod: request.jiraPod }),
+    ...(request.githubPod === undefined ? {} : { githubPod: request.githubPod }),
     connectorScopes: context.connectorScopes,
   };
 }
@@ -1272,6 +1299,7 @@ function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRun
   const detachLease = attachedRuntimeMutationLease(input, surface, backend, request.runId);
   const finishJira = runPrivateFinalizer(input, request.runId);
   armRunExpiry(controller, deadlineMs, runtimeNow(input).getTime(), finishJira);
+  if (request.githubPod !== undefined) input.githubPods?.recordBind(request.runId, "completed");
   return {
     manager: backend.manager,
     ciRepairBudget: surface.ciRepairBudget,
@@ -1335,10 +1363,13 @@ function runPrivateFinalizer(
   return (): Promise<void> => {
     // Publish completion before closeRun can re-enter the existing disposer.
     settled ??= Promise.resolve().then(async () => {
-      try {
-        await input.jiraPods?.closeRun(runId);
-      } catch (error) {
-        recordBackendDisposalFailure(input.diagnostics, runId, error);
+      const outcomes = await Promise.allSettled([
+        input.jiraPods?.closeRun(runId),
+        input.githubPods?.closeRun(runId),
+      ]);
+      for (const outcome of outcomes) {
+        if (outcome.status === "rejected")
+          recordBackendDisposalFailure(input.diagnostics, runId, outcome.reason);
       }
     });
     return settled;

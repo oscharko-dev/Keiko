@@ -142,8 +142,13 @@ export async function runBrowserRead({ origin, fragment, chat, session, observe 
     await createPod(page, session);
     const region = await connectAndSend(page);
     await confirmCompleted(observe, region);
-    await region.getByText("Completed", { exact: true }).waitFor();
-    await region.getByText("KEIKO", { exact: true }).waitFor();
+    // The progress list closes with its last step done, and the answer names the project among
+    // the keys the model returns.
+    await region.getByText("Done", { exact: true }).last().waitFor();
+    await region
+      .getByText(/\bKEIKO\b/u)
+      .last()
+      .waitFor();
     await region.screenshot({ path: join(session.directory, "browser-read.png") });
     stage("completed");
   } catch (error) {

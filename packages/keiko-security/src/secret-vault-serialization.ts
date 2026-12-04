@@ -7,7 +7,7 @@ import {
   FILE_MODE,
 } from "./fs-hardening.js";
 import { acquireSqliteFileGuard } from "./sqlite-file-guard.js";
-import type { LocalSecretVault } from "./secret-vault.js";
+import type { LocalSecretVault, LocalSecretVaultLeaseScope } from "./secret-vault.js";
 
 /** Stable, body-free guard files preserve the vault owner's flat custody directory. */
 export function secretVaultGuardPath(storePath: string, scope: string): string {
@@ -15,16 +15,20 @@ export function secretVaultGuardPath(storePath: string, scope: string): string {
   const selected = createHash("sha256").update(scope).digest("hex");
   return join(dirname(storePath), `.keiko-vault-guard-${store}-${selected}.sqlite`);
 }
-function acquire(storePath: string, scope: string): (() => void) | undefined {
+function acquire(storePath: string, scope: string, waitForBusy = false): (() => void) | undefined {
   const path = secretVaultGuardPath(storePath, scope);
   assertSqliteStatePath(path);
   ensureDirHardened(dirname(path));
   assertSqliteStatePath(path);
   // Use the same validated inode even when the Windows SQLite path exceeds MAX_PATH.
   // Never unlink the stable guard or reclaim it by a PID/timeout guess.
-  const guard = acquireSqliteFileGuard(toNamespacedPath(path), () => {
-    chmodIfPresent(path, FILE_MODE);
-  });
+  const guard = acquireSqliteFileGuard(
+    toNamespacedPath(path),
+    () => {
+      chmodIfPresent(path, FILE_MODE);
+    },
+    waitForBusy,
+  );
   if (guard === undefined) return undefined;
   let released = false;
   return () => {
@@ -50,18 +54,21 @@ function underWriteGuard<T>(
     release();
   }
 }
-function assertLeaseScope(scope: unknown): asserts scope is "record" | "collection" {
-  if (scope !== "record" && scope !== "collection")
+function assertLeaseScope(scope: unknown): asserts scope is LocalSecretVaultLeaseScope {
+  if (scope !== "record" && scope !== "collection" && scope !== "connector-custody")
     throw new TypeError("Invalid secret vault lease scope");
 }
 function acquirePrivateLease(
   storePath: string,
   reference: string,
-  scope: "record" | "collection",
+  scope: LocalSecretVaultLeaseScope,
 ): (() => void) | undefined {
   if (typeof reference !== "string" || reference.length === 0 || reference.length > 512)
     throw new TypeError("Invalid secret vault lease reference");
   assertLeaseScope(scope);
+  // Synchronous connector transactions use their own inode and can briefly wait for another
+  // process. An asynchronous private-session lease never occupies this inode.
+  if (scope === "connector-custody") return acquire(storePath, "lease:connector-custody", true);
   // A fixed 256 stripes per scope bounds stable lock inodes over the lifetime of the vault.
   // Hash collisions conservatively report busy; no owner is displaced or lock file unlinked.
   const stripe = createHash("sha256").update(reference).digest("hex").slice(0, 2);
@@ -108,7 +115,7 @@ export function serializedSecretVault(
       }),
     acquireLease: (
       reference,
-      scope: "record" | "collection" = "record",
+      scope: LocalSecretVaultLeaseScope = "record",
     ): (() => void) | undefined => acquirePrivateLease(storePath, reference, scope),
   };
 }

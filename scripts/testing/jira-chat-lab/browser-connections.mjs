@@ -156,9 +156,18 @@ async function placeJiraNode(page, method) {
       targetPosition: await vacantWorkspacePoint(page),
     });
   }
-  await page.getByRole("button", { name: "Local Knowledge", exact: true }).click();
-  const node = page.locator(".window").filter({ hasText: "Live Jira tools" });
-  await node.getByText("Verified Jira Pod", { exact: true }).waitFor();
+  // The rail opens the hub and brings it forward; the hub's own control closes it, so that it
+  // does not cover the node on the canvas.
+  await page.getByRole("button", { name: "Close Local Knowledge window", exact: true }).click();
+  await hub.waitFor({ state: "hidden" });
+  // The Pod's node on the canvas carries its label. A verified Pod is quiet there: the line that
+  // names an unavailable Pod is absent once the node has read the Pod's state.
+  const node = page
+    .locator(".window")
+    .filter({ has: page.getByTestId("knowledge-connector-node") })
+    .filter({ hasText: "Browser Jira" });
+  await node.waitFor();
+  await node.locator(".connector-node-kicker").waitFor({ state: "detached" });
   assert.equal(await node.count(), 1);
   return node;
 }

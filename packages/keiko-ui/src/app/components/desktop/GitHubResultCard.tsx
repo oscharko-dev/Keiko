@@ -1,0 +1,436 @@
+"use client";
+import { useId, useRef, useState, type ReactNode } from "react";
+import { ApiError } from "@/lib/api-shared-primitives";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import {
+  addGitHubPodRepository,
+  listGitHubPods,
+  notifyGitHubConnectorsChanged,
+} from "@/lib/github-pods-api";
+import { bffRequestErrorKind } from "@/lib/http";
+import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
+import {
+  gitHubPullRequestHref,
+  gitHubResultCount,
+  gitHubResultText,
+  type GitHubResultRecord,
+  type GitHubResultView,
+  type GitHubReadContinuation,
+  type GitHubScopeAdd,
+} from "./github-result-view";
+import styles from "./JiraChatTools.module.css";
+import githubStyles from "./GitHubResults.module.css";
+import { useOptionalChatSessionActions } from "./context/ChatSessionContext";
+import { GitHubDiffDialog, type GitHubDiffSubject } from "./GitHubDiffDialog";
+
+const ITEM_COUNTS: readonly (readonly [string, WidgetMessageKey])[] = [
+  ["fileCount", "githubResults.fileCount"],
+  ["commentCount", "githubResults.commentCount"],
+  ["reviewCount", "githubResults.reviewCommentCount"],
+  ["commitCount", "githubResults.commitCount"],
+  ["additions", "githubResults.additions"],
+  ["deletions", "githubResults.deletions"],
+  ["byteCount", "githubResults.byteCount"],
+  ["line", "githubResults.line"],
+];
+
+const STATES = new Map<string, WidgetMessageKey>([
+  ["open", "githubResults.open"],
+  ["closed", "githubResults.closed"],
+  ["success", "githubResults.passed"],
+  ["failure", "githubResults.failed"],
+  ["error", "githubResults.failed"],
+  ["cancelled", "githubResults.cancelled"],
+  ["timed_out", "githubResults.timedOut"],
+  ["pending", "githubResults.pending"],
+  ["queued", "githubResults.pending"],
+  ["in_progress", "githubResults.inProgress"],
+  ["completed", "githubResults.completed"],
+  ["skipped", "githubResults.skipped"],
+  ["neutral", "githubResults.neutral"],
+  ["approved", "githubResults.approved"],
+  ["changes_requested", "githubResults.changesRequested"],
+  ["commented", "githubResults.commented"],
+  ["dismissed", "githubResults.dismissed"],
+]);
+
+function stateLabel(item: GitHubResultRecord): WidgetMessageKey | undefined {
+  if (item.merged === true) return "githubResults.merged";
+  if (item.draft === true) return "githubResults.draft";
+  if (typeof item.resolved === "boolean")
+    return item.resolved ? "githubResults.resolved" : "githubResults.unresolved";
+  const state = item.conclusion ?? item.state ?? item.status;
+  return typeof state === "string" ? STATES.get(state.toLowerCase()) : undefined;
+}
+
+function resultItemKey(item: GitHubResultRecord): string {
+  return (
+    gitHubResultText(item.id ?? item.path ?? item.commit) ??
+    String(gitHubResultCount(item.number) ?? "combined-patch")
+  );
+}
+
+function ItemHeading({
+  item,
+  repository,
+}: {
+  readonly item: GitHubResultRecord;
+  readonly repository: string | undefined;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const number = gitHubResultCount(item.number);
+  const name = gitHubResultText(item.title ?? item.name ?? item.path);
+  const label = number === undefined ? name : `#${String(number)} ${name ?? ""}`.trimEnd();
+  if (label === undefined) return null;
+  const href = gitHubPullRequestHref(item, repository);
+  return (
+    <strong className={styles.cmpResultTitle}>
+      {href === undefined ? (
+        label
+      ) : (
+        <a href={href} target="_blank" rel="noopener noreferrer" className="sm-link">
+          {label}
+          <span className="sr-only"> {t("githubResults.newTab")}</span>
+        </a>
+      )}
+    </strong>
+  );
+}
+
+function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const state = stateLabel(item);
+  const author = gitHubResultText(item.author);
+  const metadata = ITEM_COUNTS.flatMap(([field, key]) => {
+    const count = gitHubResultCount(item[field]);
+    return count === undefined ? [] : [t(key, { count })];
+  });
+  const facts = [state === undefined ? undefined : t(state), author, ...metadata].filter(
+    (part) => part !== undefined,
+  );
+  return facts.length === 0 ? null : <p>{facts.join(" · ")}</p>;
+}
+
+function AuthoredBody({ body }: { readonly body: string }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const excerpt = Array.from(body).slice(0, 240).join("");
+  if (excerpt === body) return <p className={styles.cmpResultText}>{body}</p>;
+  return (
+    <>
+      <p className={styles.cmpResultText}>{`${excerpt.trimEnd()}…`}</p>
+      <details className={styles.cmpResultMore}>
+        <summary>{t("githubResults.showFullText")}</summary>
+        <p className={styles.cmpResultText}>{body}</p>
+      </details>
+    </>
+  );
+}
+
+// The diff opens in a centred window and the Chat stays where it was; closing it returns the
+// focus to this button.
+function DiffAction({ subject }: { readonly subject: GitHubDiffSubject }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = (): void => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
+  return (
+    <div className={styles.cmpActions}>
+      <button
+        ref={trigger}
+        type="button"
+        className="lk-btn lk-btn-ghost"
+        aria-haspopup="dialog"
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        {t("githubResults.showDiff")}
+      </button>
+      {open ? <GitHubDiffDialog subject={subject} onClose={close} /> : null}
+    </div>
+  );
+}
+
+// What a person can do about one file: a diff that is not on the page is asked for by file, a
+// shortened one is named as shortened. The page-wide notice is not repeated on every row.
+function PatchNotice({
+  state,
+  shown,
+  paginated,
+}: {
+  readonly state: unknown;
+  readonly shown: boolean;
+  readonly paginated: boolean;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (state !== "trimmed" && state !== "left-out") return null;
+  if (!shown) return <p>{t("githubResults.patchLeftOut")}</p>;
+  return paginated ? <p>{t("githubResults.patchTrimmed")}</p> : null;
+}
+
+function ResultItem({
+  item,
+  repository,
+  paginated,
+  trimmed,
+}: {
+  readonly item: GitHubResultRecord;
+  readonly repository: string | undefined;
+  readonly paginated: boolean;
+  /** The whole result was cut; for a combined diff that is this one text. */
+  readonly trimmed: boolean;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const body = gitHubResultText(item.text);
+  const patch = gitHubResultText(item.patch);
+  return (
+    <li className={githubStyles.cmpEntry}>
+      <ItemHeading item={item} repository={repository} />
+      <ItemFacts item={item} />
+      {body === undefined ? null : <AuthoredBody body={body} />}
+      {patch === undefined ? null : (
+        <DiffAction
+          subject={{
+            path: gitHubResultText(item.path),
+            repository,
+            patch,
+            shortened: item.patchState === "trimmed" || (trimmed && item.path === undefined),
+          }}
+        />
+      )}
+      {item.patchState === "omitted" ? (
+        <p>
+          {t(item.type === "file" ? "githubResults.fileOmitted" : "githubResults.patchOmitted")}
+        </p>
+      ) : null}
+      <PatchNotice state={item.patchState} shown={patch !== undefined} paginated={paginated} />
+      {item.trimmed === true && item.patchState === undefined && body === undefined ? (
+        <p>{t("githubResults.textLeftOut")}</p>
+      ) : null}
+    </li>
+  );
+}
+
+const REFUSALS = new Map<string, WidgetMessageKey>([
+  ["repository-outside-scope", "githubResults.outsideScope"],
+  ["connector-scope-missing", "githubResults.scopeMissing"],
+  ["github-diff-unavailable", "githubResults.diffRefused"],
+  ["pull-request-changed", "githubResults.listChanged"],
+  ["invalid-or-expired-token", "githubResults.tokenExpired"],
+  ["missing-permission", "githubResults.permissionMissing"],
+  ["primary-rate-limit", "githubResults.rateLimit"],
+  ["secondary-rate-limit", "githubResults.rateLimit"],
+  ["repository-unavailable", "githubResults.repositoryUnavailable"],
+  ["sso-authorization-required", "githubResults.ssoRequired"],
+]);
+
+// GitHub's own reason comes first: a search it could not finish or a comparison it capped is not
+// the same as a page Keiko trimmed, and an empty list must not read as "nothing there".
+function trimmedNotice(view: GitHubResultView): WidgetMessageKey {
+  if (view.incompleteReason === "search-incomplete") return "githubResults.searchIncomplete";
+  if (view.incompleteReason === "compare-file-cap") return "githubResults.compareFileCap";
+  return view.more ? "githubResults.morePages" : "githubResults.trimmed";
+}
+
+/** A trimmed empty page already carries its notice; only a complete one has no results. */
+function EmptyResult({ trimmed }: { readonly trimmed: boolean }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return trimmed ? null : <p>{t("githubResults.empty")}</p>;
+}
+
+function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const reason = view.reason === undefined ? undefined : REFUSALS.get(view.reason);
+  return (
+    <>
+      {view.reason === undefined ? null : <p>{t(reason ?? "githubResults.refused")}</p>}
+      {view.trimmed ? <p>{t(trimmedNotice(view))}</p> : null}
+      {view.nativeRefused && view.reason !== "github-diff-unavailable" ? (
+        <p>{t("githubResults.nativeRefused")}</p>
+      ) : null}
+      {view.hiddenContentCount > 0 ? (
+        <p>{t("githubResults.hidden", { count: view.hiddenContentCount })}</p>
+      ) : null}
+    </>
+  );
+}
+
+type ScopeAddOutcome =
+  | { readonly state: "added" | "missing" | "disconnected" | "failed" }
+  | { readonly state: "changed"; readonly revision: number };
+type ScopeAddState = ScopeAddOutcome["state"] | "available" | "pending";
+
+async function checkScopeAddTarget(
+  target: GitHubScopeAdd,
+  conflict: boolean,
+): Promise<ScopeAddOutcome> {
+  const pod = (await listGitHubPods()).find(({ id }) => id === target.podId);
+  if (pod === undefined) return { state: "missing" };
+  if (!pod.connectionCurrent) return { state: "disconnected" };
+  const repository = target.repository.toLowerCase();
+  if (pod.repositories.some(({ owner, name }) => `${owner}/${name}`.toLowerCase() === repository))
+    return { state: "added" };
+  return conflict ? { state: "changed", revision: pod.revision } : { state: "failed" };
+}
+
+async function addAtRevision(target: GitHubScopeAdd, revision: number): Promise<ScopeAddOutcome> {
+  try {
+    const result = await addGitHubPodRepository({ id: target.podId, revision }, target.repository);
+    if (result.status === "saved") return { state: "added" };
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== "GITHUB_POD_CHANGED") throw error;
+    return checkScopeAddTarget(target, true);
+  }
+  return checkScopeAddTarget(target, false);
+}
+
+function useScopeAdd(target: GitHubScopeAdd): {
+  readonly state: ScopeAddState;
+  readonly add: () => void;
+} {
+  const locked = useRef(false);
+  const revision = useRef(target.expectedRevision);
+  const [state, setState] = useState<ScopeAddState>("available");
+  const add = (): void => {
+    if (locked.current || state === "added") return;
+    locked.current = true;
+    setState("pending");
+    void addAtRevision(target, revision.current)
+      .then((next) => {
+        if (next.state === "changed") revision.current = next.revision;
+        if (next.state === "added") notifyGitHubConnectorsChanged();
+        setState(next.state);
+      })
+      .catch((error: unknown) => {
+        reportClientDiagnostic("GitHub repository scope addition failed.", {
+          kind: "other",
+          errorKind: bffRequestErrorKind(error),
+          correlationId: error instanceof ApiError ? error.correlationId : undefined,
+        });
+        setState("failed");
+      })
+      .finally(() => {
+        locked.current = false;
+      });
+  };
+  return { state, add };
+}
+
+function AddRepository({ target }: { readonly target: GitHubScopeAdd }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const { state, add } = useScopeAdd(target);
+  if (state === "added") return <output>{t("githubResults.scopeAdded")}</output>;
+  if (state === "missing") return <p role="alert">{t("githubResults.scopeAddMissing")}</p>;
+  if (state === "disconnected")
+    return <p role="alert">{t("githubResults.scopeAddDisconnected")}</p>;
+  return (
+    <div className={styles.cmpActions}>
+      <button
+        type="button"
+        className="lk-btn lk-btn-primary"
+        onClick={add}
+        disabled={state === "pending"}
+      >
+        {t("githubResults.addRepository", { repository: target.repository })}
+      </button>
+      {state === "failed" ? <p role="alert">{t("githubResults.scopeAddFailed")}</p> : null}
+      {state === "changed" ? <p role="alert">{t("githubResults.scopeAddChanged")}</p> : null}
+    </div>
+  );
+}
+
+function GitHubNextPage({
+  continuation,
+  maySend,
+}: {
+  readonly continuation: GitHubReadContinuation;
+  readonly maySend: boolean;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const actions = useOptionalChatSessionActions();
+  const [state, setState] = useState<"available" | "pending" | "failed">("available");
+  const prompt = t("githubResults.followUpPrompt", {
+    operation: continuation.operation,
+    parameters: JSON.stringify(continuation.parameters),
+  });
+  const text =
+    continuation.reference === undefined ? prompt : `${prompt} ${continuation.reference}`;
+  const request = (): void => {
+    if (actions === null || state === "pending") return;
+    setState("pending");
+    void actions.sendMessage({ text, reportOutcome: true }).then(
+      (result) => setState(result.status === "completed" ? "available" : "failed"),
+      (error: unknown) => {
+        reportClientDiagnostic("GitHub results continuation failed.", {
+          kind: "other",
+          errorKind: bffRequestErrorKind(error),
+        });
+        setState("failed");
+      },
+    );
+  };
+  if (!maySend || actions === null) return <p>{text}</p>;
+  return (
+    <div className={styles.cmpActions}>
+      <button
+        type="button"
+        className="lk-btn lk-btn-ghost"
+        onClick={request}
+        disabled={state === "pending"}
+      >
+        {t("githubResults.showMore")}
+      </button>
+      {state === "failed" ? (
+        <p role="alert">{t("githubResults.followUpFailed", { text })}</p>
+      ) : null}
+    </div>
+  );
+}
+
+export function GitHubResultCard({
+  view,
+  currentGitHubPodId,
+}: {
+  readonly view: GitHubResultView;
+  readonly currentGitHubPodId: string | undefined;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const headingId = useId();
+  return (
+    <section className={styles.cmpCard} aria-labelledby={headingId}>
+      <h4 id={headingId} className={githubStyles.cmpHeading}>
+        {t(view.title)}
+      </h4>
+      {view.repository === undefined ? null : <p>{view.repository}</p>}
+      <ResultNotices view={view} />
+      {view.items.length === 0 && view.reason === undefined ? (
+        <EmptyResult trimmed={view.trimmed} />
+      ) : null}
+      {view.items.length === 0 ? null : (
+        <ul className={styles.cmpResultItems} aria-label={t("githubResults.items")}>
+          {view.items.map((row) => (
+            <ResultItem
+              key={resultItemKey(row)}
+              item={row}
+              repository={view.repository}
+              paginated={view.more}
+              trimmed={view.trimmed}
+            />
+          ))}
+        </ul>
+      )}
+      {view.scopeAdd !== undefined && view.scopeAdd.podId === currentGitHubPodId ? (
+        <AddRepository target={view.scopeAdd} />
+      ) : null}
+      {view.continuation === undefined ? null : (
+        <GitHubNextPage
+          continuation={view.continuation}
+          maySend={currentGitHubPodId !== undefined}
+        />
+      )}
+    </section>
+  );
+}

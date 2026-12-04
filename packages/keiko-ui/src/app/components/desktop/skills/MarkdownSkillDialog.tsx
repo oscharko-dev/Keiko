@@ -13,6 +13,7 @@ import { useSkillWorkspace } from "./useSkillWorkspace";
 import { SkillLibraryPane } from "./SkillLibraryPane";
 import { SkillWorkspacePane } from "./SkillWorkspacePane";
 import styles from "./MarkdownSkillControl.module.css";
+import shell from "../modals/modalShell.module.css";
 
 const CloseIcon = Icons.close;
 
@@ -48,7 +49,7 @@ function DialogHeader({
 }): ReactNode {
   const t = useTranslate();
   return (
-    <header className={styles.cmpHeader}>
+    <header className={shell.cmpShellHeader}>
       <div>
         <h2 id={titleId}>{t("chat.skills.title")}</h2>
         <p>{t("chat.skills.description")}</p>
@@ -81,14 +82,14 @@ export function MarkdownSkillDialog({ skill, disabled, onClose, modelId }: Dialo
   useDialogTabTrap(dialog);
   useModalInteractionLock({ initialFocusRef: dialog });
   return createPortal(
-    <div className={styles.cmpBackdrop}>
+    <div className={shell.cmpShellBackdrop}>
       <dialog
         open
         ref={dialog}
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={styles.cmpDialog}
+        className={`${shell.cmpShellDialog ?? ""} ${styles.cmpDialog ?? ""}`}
       >
         <DialogHeader titleId={titleId} onClose={close} />
         <div className={styles.cmpManager}>

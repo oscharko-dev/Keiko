@@ -69,8 +69,6 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import {
   outboundTargetBlockedReason,
-  gatewayFetch,
-  isRecoverableTlsTrustError,
   type GatewayFetchOptions,
   type OutboundHttpEgressConfig,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
@@ -85,6 +83,12 @@ import {
   type JiraPrivateAuthentication,
 } from "./httpRequestLifecycle.js";
 import { isAtlassianTargetAdmission, type AtlassianTargetAdmission } from "./targetAdmission.js";
+import {
+  connectorEgressPolicy,
+  fetchGovernedConnector,
+  isConnectorTlsFailure,
+} from "./connectorEgress.js";
+import { readBodyBounded, type BoundedBodyRead } from "./boundedResponseBody.js";
 
 // Hard per-request ceiling: the largest ADR-0128 D3 budget (bulk sync pagination). Requests ask
 // for less (the verify probe asks for 30 000 ms); a hostile or buggy caller can never widen it.
@@ -146,42 +150,6 @@ function boundedTimeoutMs(requested: number): number {
   return Math.min(Math.trunc(requested), MAX_TIMEOUT_MS);
 }
 
-// Inherit transport settings only. Model-provider private/metadata opt-ins never authorize
-// a connector. The saved connector's exact target admission is applied below.
-function forwardedConnectorEgressConfig(
-  base: OutboundHttpEgressConfig | undefined,
-): OutboundHttpEgressConfig {
-  if (base === undefined) {
-    return {};
-  }
-
-  const { httpProxy, httpsProxy, noProxy, caBundlePath, acknowledgeProxiedHostnamePolicy } = base;
-
-  return {
-    ...(httpProxy !== undefined ? { httpProxy } : {}),
-    ...(httpsProxy !== undefined ? { httpsProxy } : {}),
-    ...(noProxy !== undefined ? { noProxy } : {}),
-    ...(caBundlePath !== undefined ? { caBundlePath } : {}),
-    ...(acknowledgeProxiedHostnamePolicy === true
-      ? { acknowledgeProxiedHostnamePolicy: true }
-      : {}),
-  };
-}
-
-function admissionEgressConfig(
-  options: CreateAtlassianHttpPortOptions,
-  addressClass: AtlassianTargetAdmission["addressClass"],
-): OutboundHttpEgressConfig {
-  return {
-    ...forwardedConnectorEgressConfig(options.egress?.()),
-    denyLoopback: addressClass !== "loopback",
-    allowPrivateNetwork: addressClass === "private",
-    requiredTargetClass: addressClass,
-    pinProxiedConnectTarget: true,
-    deniedLoopbackPorts: options.deniedLoopbackPorts?.() ?? [],
-  };
-}
-
 function recordAdmission(
   options: CreateAtlassianHttpPortOptions,
   outcome: "admitted" | "blocked" | "failed",
@@ -193,6 +161,13 @@ function recordAdmission(
     outcome,
     addressClass,
   );
+}
+
+function atlassianEgressPolicy(
+  options: CreateAtlassianHttpPortOptions,
+  addressClass: AtlassianTargetAdmission["addressClass"],
+): OutboundHttpEgressConfig {
+  return connectorEgressPolicy(options.egress?.(), addressClass, options.deniedLoopbackPorts?.());
 }
 
 async function connectorEgressConfig(
@@ -211,7 +186,7 @@ async function connectorEgressConfig(
       return undefined;
     }
     const addressClass = admission?.addressClass ?? "public";
-    const egress = admissionEgressConfig(options, addressClass);
+    const egress = atlassianEgressPolicy(options, addressClass);
     const blocked = outboundTargetBlockedReason(base, egress) !== undefined;
     recordAdmission(options, blocked ? "blocked" : "admitted", addressClass);
     return blocked ? undefined : egress;
@@ -268,28 +243,10 @@ function classifyTransportError(
   if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
     return { kind: "timeout" };
   }
-  if (isRecoverableTlsTrustError(error) || isTerminalTlsError(error)) {
+  if (isConnectorTlsFailure(error)) {
     return { kind: "network-error", reason: "tls" };
   }
   return { kind: "network-error" };
-}
-
-const TERMINAL_TLS_CODES: ReadonlySet<string> = new Set([
-  "TLS_CA_FAILURE",
-  "CERT_HAS_EXPIRED",
-  "CERT_NOT_YET_VALID",
-  "ERR_TLS_CERT_ALTNAME_INVALID",
-]);
-
-function isTerminalTlsError(error: unknown): boolean {
-  let current = error;
-  for (let depth = 0; depth < 4; depth += 1) {
-    if (typeof current !== "object" || current === null) return false;
-    const record = current as Record<string, unknown>;
-    if (typeof record.code === "string" && TERMINAL_TLS_CODES.has(record.code)) return true;
-    current = record.cause;
-  }
-  return false;
 }
 
 // Best-effort body drain: the custody lane never reads response content, but the stream must be
@@ -345,14 +302,14 @@ export function createGatewayAtlassianHttpPort(
     try {
       const egress = await connectorEgressConfig(options, base, signal);
       if (egress === undefined) return { kind: "network-error" };
-      const upstream = await gatewayFetch(target.toString(), {
+      const upstream = await fetchGovernedConnector(target.toString(), {
         method: request.method,
         prepareHeaders: lifecycle.prepareHeaders,
         ...(options.singleAttempt === true ? { singleAttempt: true } : {}),
         signal,
         egress,
         log: options.gatewayLog(),
-        logContext: { correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID },
+        correlationId: options.correlationId,
         ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
       });
       const response = await authenticatedReadResponse(request.method, upstream);
@@ -384,68 +341,6 @@ export function createGatewayAtlassianHttpPort(
 // (#2244) sends bounded JSON request bodies over POST/PUT through this same channel; the body is
 // re-checked against the shared ceiling here fail-closed (the executors already enforce it with
 // typed results).
-
-interface BoundedBodyRead {
-  readonly bodyText: string;
-  readonly archiveBytes?: Uint8Array<ArrayBuffer>;
-  readonly bodyBytes: number;
-  readonly truncated: boolean;
-}
-
-function bodyCollector(
-  binary: boolean,
-  cap: number,
-): {
-  append: (chunk: Uint8Array) => void;
-  finish: (bodyBytes: number, truncated: boolean) => BoundedBodyRead;
-} {
-  const decoder = new TextDecoder("utf-8", { fatal: false });
-  let archive: Uint8Array<ArrayBuffer> | undefined;
-  let offset = 0;
-  let text = "";
-  return {
-    append: (chunk: Uint8Array): void => {
-      if (!binary) {
-        text += decoder.decode(chunk, { stream: true });
-        return;
-      }
-      if (chunk.byteLength === 0) return;
-      archive ??= new Uint8Array(cap);
-      archive.set(chunk, offset);
-      offset += chunk.byteLength;
-    },
-    finish: (bodyBytes: number, truncated: boolean): BoundedBodyRead => {
-      if (!binary) return { bodyText: text + decoder.decode(), bodyBytes, truncated };
-      const archiveBytes = archive === undefined ? new Uint8Array(0) : archive.slice(0, bodyBytes);
-      return { bodyText: "", archiveBytes, bodyBytes, truncated };
-    },
-  };
-}
-async function readBodyBounded(
-  response: Response,
-  maxBodyBytes: number,
-  binary = false,
-): Promise<BoundedBodyRead> {
-  const cap = Math.max(0, Math.trunc(maxBodyBytes));
-  const reader = response.body?.getReader();
-  const body = bodyCollector(binary, cap);
-  if (reader === undefined) return body.finish(0, false);
-  let bytes = 0;
-  for (;;) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    const remaining = cap - bytes;
-    if (chunk.value.byteLength >= remaining) {
-      body.append(chunk.value.subarray(0, Math.max(0, remaining)));
-      bytes += Math.min(chunk.value.byteLength, Math.max(0, remaining));
-      await reader.cancel().catch(() => undefined);
-      return body.finish(bytes, true);
-    }
-    body.append(chunk.value);
-    bytes += chunk.value.byteLength;
-  }
-  return body.finish(bytes, false);
-}
 
 async function readResponseBody(
   response: Response,
@@ -938,7 +833,7 @@ function bodyRequestPort(
     try {
       const egress = await connectorEgressConfig(options, base, signal);
       if (egress === undefined) return { kind: "network-error" };
-      const upstream = await gatewayFetch(target.toString(), {
+      const upstream = await fetchGovernedConnector(target.toString(), {
         method: request.method,
         prepareHeaders: lifecycle.prepareHeaders,
         singleAttempt: options.singleAttempt === true || request.method !== "GET",
@@ -946,7 +841,7 @@ function bodyRequestPort(
         signal,
         egress,
         log: options.gatewayLog(),
-        logContext: { correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID },
+        correlationId: options.correlationId,
         ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
       });
       const response = await authenticatedReadResponse(request.method, upstream);

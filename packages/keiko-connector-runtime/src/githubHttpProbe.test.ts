@@ -1,0 +1,289 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
+import {
+  GitHubConnectionStorageError,
+  githubConnectionEndpoints,
+} from "@oscharko-dev/keiko-connectors";
+import {
+  requestGatewayGitHubRead,
+  verifyGatewayGitHubConnection,
+  type GitHubGatewayHttpOptions,
+} from "./githubHttpProbe.js";
+
+const TOKEN = "synthetic-connection-token-only";
+const gatewayLog = (): { write: () => void } => ({ write: () => undefined });
+
+describe("GitHub connector connection over governed HTTP", () => {
+  it("refuses a stale read before dispatch without inventing a GitHub 401", async () => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing fixture target");
+    const fetchImpl = vi.fn<typeof fetch>();
+    const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
+    await expect(
+      requestGatewayGitHubRead(
+        { fetchImpl, gatewayLog: () => ({ write }), resolveToken: () => undefined },
+        { endpoints, addressClass: "public" },
+        {
+          kind: "rest",
+          path: "/repos/fixture/source/pulls",
+          accept: "json",
+          query: new URLSearchParams(),
+        },
+      ),
+    ).resolves.toEqual({ kind: "stale-connection" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(write.mock.calls.some(([line]) => line.op === "github.transport.failed")).toBe(false);
+  });
+
+  it("propagates a mid-probe client abort without logging an unreachable host", async () => {
+    const request = new AbortController();
+    const cancellation = new DOMException("The operation was aborted.", "AbortError");
+    const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
+    const fetchImpl = vi.fn<typeof fetch>(() => {
+      request.abort(cancellation);
+      return Promise.reject(cancellation);
+    });
+    await expect(
+      verifyGatewayGitHubConnection({
+        baseUrl: "https://github.com",
+        gatewayLog: () => ({ write }),
+        resolveToken: () => TOKEN,
+        fetchImpl,
+        signal: request.signal,
+      }),
+    ).rejects.toBe(cancellation);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(write.mock.calls.some(([line]) => line.op === "github.transport.failed")).toBe(false);
+  });
+
+  it("propagates a local storage fault before sending a GitHub verification request", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
+    const fault = new GitHubConnectionStorageError("read", "permission-denied", new Error(TOKEN));
+    await expect(
+      verifyGatewayGitHubConnection({
+        baseUrl: "https://github.com",
+        fetchImpl,
+        gatewayLog: () => ({ write }),
+        resolveToken: () => {
+          throw fault;
+        },
+      }),
+    ).rejects.toBe(fault);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(write.mock.calls.some(([line]) => line.op === "github.transport.failed")).toBe(false);
+  });
+
+  it("correlates a transport exception using only a closed failure reason", async () => {
+    const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.reject(new Error(TOKEN)));
+    const result = await verifyGatewayGitHubConnection({
+      baseUrl: "https://github.com",
+      correlationId: "github-transport-fixture",
+      gatewayLog: () => ({ write }),
+      resolveToken: () => TOKEN,
+      fetchImpl,
+    });
+    expect(result).toEqual({ status: "failed", reason: "unreachable" });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const failure = write.mock.calls.find(([event]) => event.op === "github.transport.failed")?.[0];
+    if (failure === undefined) throw new Error("GitHub transport failure was not recorded");
+    expect(failure.correlationId).toBe("github-transport-fixture");
+    const line = formatActivityLogProofLine(failure);
+    expect(expectActivityLogProof("github.transport.failed.body-free", line)).toMatchObject({
+      phase: "verify",
+      reason: "unreachable",
+    });
+    expect(line).not.toContain(TOKEN);
+    expect(line).not.toContain("api.github.com");
+  });
+
+  it("uses the mapped hosted API, Bearer custody, and the pinned API version", async () => {
+    const fetchImpl = vi.fn((_url: unknown, _options: RequestInit | undefined) =>
+      Promise.resolve(Response.json({ id: 101, login: "fixture" })),
+    );
+    const resolveToken = vi.fn(() => TOKEN);
+    await expect(
+      verifyGatewayGitHubConnection({
+        baseUrl: "https://github.com",
+        gatewayLog,
+        resolveToken,
+        fetchImpl,
+      }),
+    ).resolves.toMatchObject({
+      status: "verified",
+      target: { addressClass: "public", endpoints: { restUrl: "https://api.github.com" } },
+      permissions: { state: "not-yet-verified" },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const call = fetchImpl.mock.calls[0];
+    expect(call?.[0]).toBe("https://api.github.com/user");
+    const headers = new Headers(call?.[1]?.headers);
+    expect(headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+    expect(headers.get("user-agent")).toBe("Keiko-GitHub-Connector");
+    expect(headers.get("x-github-api-version")).toBe("2022-11-28");
+    expect(resolveToken).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["https://127.0.0.1:1983", "https://169.254.169.254", "https://[::1]:1983"])(
+    "refuses %s before it obtains a token or dispatches",
+    async (baseUrl) => {
+      const fetchImpl = vi.fn<typeof fetch>();
+      const resolveToken = vi.fn(() => TOKEN);
+      await expect(
+        verifyGatewayGitHubConnection({ baseUrl, gatewayLog, resolveToken, fetchImpl }),
+      ).resolves.toEqual({ status: "failed", reason: "target-refused" });
+      expect(resolveToken).not.toHaveBeenCalled();
+      expect(fetchImpl).not.toHaveBeenCalled();
+    },
+  );
+
+  it("never follows a redirect or returns its target", async () => {
+    const fetchImpl = vi.fn(() =>
+      Promise.resolve(
+        new Response(null, { status: 302, headers: { location: "https://other.invalid/private" } }),
+      ),
+    );
+    const result = await verifyGatewayGitHubConnection({
+      baseUrl: "https://github.com",
+      resolveToken: () => TOKEN,
+      gatewayLog,
+      fetchImpl,
+    });
+    expect(result).toEqual({ status: "failed", reason: "redirect-refused" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("projects Enterprise Server without sending its token to the version probe", async () => {
+    const fetchImpl = vi.fn((url: unknown, _options: RequestInit | undefined) =>
+      Promise.resolve(
+        url === "https://192.168.10.2/forge/api/v3/meta"
+          ? Response.json({ installed_version: "3.23.1" })
+          : Response.json({ id: 101, login: "fixture" }),
+      ),
+    );
+    await expect(
+      verifyGatewayGitHubConnection({
+        baseUrl: "https://192.168.10.2/forge",
+        resolveToken: () => TOKEN,
+        gatewayLog,
+        fetchImpl,
+      }),
+    ).resolves.toMatchObject({
+      status: "verified",
+      target: { addressClass: "private" },
+      serverVersion: "3.23.1",
+    });
+    expect(
+      fetchImpl.mock.calls.map(([url, request]) => [
+        url,
+        new Headers(request?.headers).get("authorization"),
+      ]),
+    ).toEqual([
+      ["https://192.168.10.2/forge/api/v3/meta", null],
+      ["https://192.168.10.2/forge/api/v3/user", `Bearer ${TOKEN}`],
+    ]);
+  });
+
+  it("reads the release of a private-mode Enterprise Server in the customer network with the token", async () => {
+    // Private mode answers anonymous API requests with 401; a single-label internal host name.
+    const fetchImpl = vi.fn((url: unknown, request: RequestInit | undefined) => {
+      const signedIn = new Headers(request?.headers).get("authorization") !== null;
+      if (url === "https://10.20.30.40/api/v3/meta")
+        return Promise.resolve(
+          signedIn
+            ? Response.json({ installed_version: "3.22.0" })
+            : Response.json({ message: "Must authenticate to access this API." }, { status: 401 }),
+        );
+      return Promise.resolve(Response.json({ id: 101, login: "fixture" }));
+    });
+    await expect(
+      verifyGatewayGitHubConnection({
+        baseUrl: "https://10.20.30.40",
+        resolveToken: () => TOKEN,
+        gatewayLog,
+        fetchImpl,
+      }),
+    ).resolves.toMatchObject({
+      status: "verified",
+      target: { addressClass: "private" },
+      serverVersion: "3.22.0",
+    });
+    expect(
+      fetchImpl.mock.calls.map(([url, request]) => [
+        url,
+        new Headers(request?.headers).get("authorization"),
+      ]),
+    ).toEqual([
+      ["https://10.20.30.40/api/v3/meta", null],
+      ["https://10.20.30.40/api/v3/meta", `Bearer ${TOKEN}`],
+      ["https://10.20.30.40/api/v3/user", `Bearer ${TOKEN}`],
+    ]);
+  });
+
+  it("pins data-resident Enterprise Cloud to its public API host and refuses a foreign redirect", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ id: 101, login: "fixture" }))
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://different-tenant.ghe.com/private" },
+        }),
+      );
+    const options = {
+      baseUrl: "https://enterprise-fixture.ghe.com",
+      gatewayLog,
+      resolveToken: (): string => TOKEN,
+      fetchImpl,
+    };
+    await expect(verifyGatewayGitHubConnection(options)).resolves.toMatchObject({
+      status: "verified",
+      target: {
+        addressClass: "public",
+        endpoints: {
+          deployment: "enterprise-cloud",
+          restUrl: "https://api.enterprise-fixture.ghe.com",
+        },
+      },
+    });
+    await expect(verifyGatewayGitHubConnection(options)).resolves.toEqual({
+      status: "failed",
+      reason: "redirect-refused",
+    });
+    expect(fetchImpl.mock.calls.map(([url, init]) => [url, init?.redirect])).toEqual([
+      ["https://api.enterprise-fixture.ghe.com/user", "manual"],
+      ["https://api.enterprise-fixture.ghe.com/user", "manual"],
+    ]);
+  });
+
+  it("rejects a credential reflected as an otherwise plausible account name", async () => {
+    const result = await verifyGatewayGitHubConnection({
+      baseUrl: "https://github.com",
+      resolveToken: () => TOKEN,
+      gatewayLog,
+      fetchImpl: () => Promise.resolve(Response.json({ id: 101, login: TOKEN })),
+    });
+    expect(result).toEqual({ status: "failed", reason: "credential-reflected" });
+    expect(JSON.stringify(result)).not.toContain(TOKEN);
+  });
+
+  it("denies a changed persisted address class before obtaining the saved credential", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const resolveToken = vi.fn(() => TOKEN);
+    await expect(
+      verifyGatewayGitHubConnection({
+        baseUrl: "https://192.168.10.2/forge",
+        expectedAddressClass: "public",
+        fetchImpl,
+        gatewayLog,
+        resolveToken,
+      }),
+    ).resolves.toEqual({ status: "failed", reason: "target-refused" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(resolveToken).not.toHaveBeenCalled();
+  });
+});

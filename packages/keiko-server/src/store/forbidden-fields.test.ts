@@ -69,6 +69,8 @@ const ALLOWED_CHATS_COLUMNS = new Set([
   "history_revision",
   // V49 retains the exact live-Pod binding generations and selected mode; never credentials.
   "jira_state_json",
+  // V87 stores only the GitHub Pod binding identifier, generation, and connection time.
+  "github_pod_state_json",
   "created_at",
   "updated_at",
 ]);

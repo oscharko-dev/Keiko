@@ -1,0 +1,561 @@
+"use client";
+// One GitHub Pod, built like a Jira Pod card: its name, a status chip only while something needs
+// attention, one visible action and the remaining actions behind a single "…" menu. The connection
+// behind the Pod is managed from here too, because it has no page of its own.
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+  type SubmitEvent,
+} from "react";
+import type {
+  GitHubConnectionView,
+  GitHubPodView,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { PodDragHandle } from "@/app/local-knowledge/pod-drag-handle";
+import { useLocale, type Locale } from "@/lib/i18n";
+import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
+import { LivePodWorkspaceAction } from "../cards/JiraPodWorkspaceAction";
+import { githubFailureMessage } from "../panels/githubFailureMessage";
+import { useSettingsTranslate } from "../panels/settings-i18n";
+import { verifyStatusTone } from "./connector-labels";
+import { repositoryLabel } from "./GitHubRepositoryPicker";
+import { PodActionsMenu, type PodMenuItem } from "./PodActionsMenu";
+import { TextField } from "./TextField";
+import {
+  useGitHubPodCard,
+  type GitHubPodCardController,
+  type GitHubTokenReplacementNotice,
+} from "./useGitHubPodCard";
+import styles from "./connectors.module.css";
+
+/** A token that ends within this many days is announced on the card. */
+const EXPIRY_NOTICE_DAYS = 14;
+const DAY_MS = 86_400_000;
+
+type GitHubPodState = "working" | "missing" | "update" | "expired" | "ready";
+
+export interface GitHubPodCardProps {
+  readonly pod: GitHubPodView;
+  /** The saved connection behind the Pod; absent while unknown or once it was removed. */
+  readonly connection: GitHubConnectionView | undefined;
+  readonly connectionsKnown: boolean;
+  readonly onEdit: () => void;
+}
+
+function expiryTime(connection: GitHubConnectionView | undefined): number | undefined {
+  if (connection?.expiresAt === undefined) return undefined;
+  const time = Date.parse(connection.expiresAt);
+  return Number.isNaN(time) ? undefined : time;
+}
+
+function gitHubPodState(
+  props: Pick<GitHubPodCardProps, "pod" | "connection" | "connectionsKnown">,
+  working: boolean,
+  now: number,
+): GitHubPodState {
+  if (working) return "working";
+  if (props.connectionsKnown && props.connection === undefined) return "missing";
+  // The server reports an expired token as a connection that is no longer current. Expiry is
+  // therefore decided first: only a new token repairs it, a rebind would use the expired one.
+  const expiry = expiryTime(props.connection);
+  if (expiry !== undefined && expiry <= now) return "expired";
+  return props.pod.connectionCurrent ? "ready" : "update";
+}
+
+const CHIP: Record<
+  Exclude<GitHubPodState, "ready">,
+  { readonly badge: string; readonly label: WidgetMessageKey }
+> = {
+  working: { badge: "indexing", label: "atlassianConnectors.verify.verifying" },
+  missing: { badge: "error", label: "githubPods.state.connectionMissing" },
+  update: { badge: "stale", label: "githubPods.state.updateRequired" },
+  expired: { badge: "error", label: "githubPods.state.tokenExpired" },
+};
+
+const HINT: Partial<Record<GitHubPodState, WidgetMessageKey>> = {
+  missing: "githubPods.hint.connectionMissing",
+  update: "githubPods.hint.updateRequired",
+  expired: "githubPods.hint.tokenExpired",
+};
+
+function StatusChip({ state }: { readonly state: GitHubPodState }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (state === "ready") return null;
+  const view = CHIP[state];
+  return (
+    <span
+      className={`lk-badge ${styles.cmpPodChip}`}
+      data-state={view.badge}
+      data-testid="github-pod-state"
+    >
+      {t(view.label)}
+    </span>
+  );
+}
+
+/** A token's end date in the language Keiko is shown in, not in the browser's own. */
+function expiryDate(expiry: number, locale: Locale): string {
+  return new Date(expiry).toLocaleDateString(locale, { dateStyle: "medium" });
+}
+
+function expiryLine(
+  connection: GitHubConnectionView | undefined,
+  now: number,
+  t: ReturnType<typeof useOptionalWidgetTranslate>,
+  locale: Locale,
+): string | undefined {
+  const expiry = expiryTime(connection);
+  if (expiry === undefined || expiry <= now) return undefined;
+  if (expiry - now > EXPIRY_NOTICE_DAYS * DAY_MS) return undefined;
+  return t("githubPods.tokenExpires", { time: expiryDate(expiry, locale) });
+}
+
+function StatusHint({
+  state,
+  connection,
+  rotation,
+  now,
+}: {
+  readonly state: GitHubPodState;
+  readonly connection: GitHubConnectionView | undefined;
+  /** A paused token replacement of this Pod's connection, when the server reports one. */
+  readonly rotation: GitHubPodView["rotation"];
+  readonly now: number;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const locale = useLocale();
+  const key = HINT[state];
+  const paused =
+    rotation === undefined ? undefined : t("githubPods.hint.replacementPaused", { ...rotation });
+  const text = key === undefined ? (paused ?? expiryLine(connection, now, t, locale)) : t(key);
+  return text === undefined ? null : <p className="acx-hint">{text}</p>;
+}
+
+// The token action of a connected Pod. While a replacement that already moved Pods is paused, it
+// is continued or ended, not started again: ending it keeps the Pods it has not moved on their
+// working token.
+function tokenItem(
+  ctrl: GitHubPodCardController,
+  state: GitHubPodState,
+  rotation: GitHubPodView["rotation"],
+  t: ReturnType<typeof useOptionalWidgetTranslate>,
+): PodMenuItem | undefined {
+  if (rotation !== undefined && rotation.moved > 0)
+    return { key: "end", label: t("githubPods.endReplacement"), onSelect: ctrl.end };
+  if (state !== "ready" && state !== "update") return undefined;
+  return {
+    key: "rotate",
+    label: t("atlassianConnectors.live.replaceToken"),
+    onSelect: () => ctrl.open("rotate"),
+  };
+}
+
+function useMenuItems(
+  ctrl: GitHubPodCardController,
+  state: GitHubPodState,
+  onEdit: () => void,
+  connected: boolean,
+  rotation: GitHubPodView["rotation"],
+): PodMenuItem[] {
+  const t = useOptionalWidgetTranslate();
+  const items: PodMenuItem[] = [];
+  if (connected && state === "ready") {
+    items.push({
+      key: "verify",
+      label: t("atlassianConnectors.verify.button"),
+      onSelect: ctrl.verify,
+    });
+  }
+  if (state !== "missing") {
+    items.push({ key: "edit", label: t("githubPods.edit"), onSelect: onEdit });
+  }
+  const token = connected ? tokenItem(ctrl, state, rotation, t) : undefined;
+  if (token !== undefined) items.push(token);
+  items.push({
+    key: "remove",
+    label: t("atlassianConnectors.live.remove"),
+    danger: true,
+    onSelect: () => ctrl.open("confirm"),
+  });
+  return items;
+}
+
+interface Repair {
+  readonly label: WidgetMessageKey;
+  readonly run: () => void;
+}
+
+function repairAction(
+  state: GitHubPodState,
+  ctrl: GitHubPodCardController,
+  onEdit: () => void,
+  paused: boolean,
+): Repair | undefined {
+  if (state === "missing") return { label: "githubPods.edit", run: onEdit };
+  // A paused token replacement goes on from any Pod of either of its two connections.
+  if (paused) return { label: "githubPods.resumeReplacement", run: ctrl.resume };
+  if (state === "update") return { label: "githubPods.updateConnection", run: ctrl.rebind };
+  if (state === "expired")
+    return { label: "atlassianConnectors.live.replaceToken", run: () => ctrl.open("rotate") };
+  return undefined;
+}
+
+function PodActions({
+  pod,
+  ctrl,
+  state,
+  onEdit,
+  connected,
+}: {
+  readonly pod: GitHubPodView;
+  readonly ctrl: GitHubPodCardController;
+  readonly state: GitHubPodState;
+  readonly onEdit: () => void;
+  /** The saved connection is known, so it can be checked and its token replaced. */
+  readonly connected: boolean;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const repair = repairAction(state, ctrl, onEdit, connected && pod.rotation !== undefined);
+  const items = useMenuItems(ctrl, state, onEdit, connected, pod.rotation);
+  return (
+    <div className={`acx-actions ${styles.cmpPodActions}`}>
+      <LivePodWorkspaceAction
+        payload={{ kind: "github-live", id: pod.id, label: pod.displayName }}
+        disabled={ctrl.busy || state !== "ready"}
+        ariaLabel={t("githubPods.workspaceNamed", { name: pod.displayName })}
+      />
+      {repair === undefined ? null : (
+        <button
+          type="button"
+          className="lk-btn lk-btn-primary"
+          disabled={ctrl.busy}
+          onClick={repair.run}
+        >
+          {t(repair.label)}
+        </button>
+      )}
+      <PodActionsMenu
+        label={t("atlassianConnectors.live.more", { name: pod.displayName })}
+        items={items}
+        disabled={ctrl.busy}
+      />
+    </div>
+  );
+}
+
+function RemoveConfirm({ ctrl }: { readonly ctrl: GitHubPodCardController }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const id = useId();
+  const cancel = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    cancel.current?.focus();
+  }, []);
+  return (
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape-to-cancel on the alertdialog container mirrors the Cancel button for keyboard users
+    <div
+      className="acx-notice"
+      data-tone="danger"
+      role="alertdialog"
+      aria-labelledby={id}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || ctrl.busy) return;
+        event.stopPropagation();
+        ctrl.close();
+      }}
+    >
+      <span id={id}>{t("githubPods.removeConfirm")}</span>
+      <div className="acx-actions">
+        <button
+          type="button"
+          className="lk-btn lk-btn-danger"
+          disabled={ctrl.busy}
+          onClick={ctrl.remove}
+        >
+          {t("atlassianConnectors.live.remove")}
+        </button>
+        <button
+          ref={cancel}
+          type="button"
+          className="lk-btn"
+          disabled={ctrl.busy}
+          onClick={ctrl.close}
+        >
+          {t("atlassianConnectors.live.keep")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function permissionsLine(
+  connection: GitHubConnectionView,
+  t: ReturnType<typeof useOptionalWidgetTranslate>,
+): string {
+  const { permissions } = connection;
+  if (permissions.state === "not-yet-verified") return t("githubPods.permissions.unknown");
+  if (permissions.scopes.length === 0) return t("githubPods.permissions.classicEmpty");
+  return t("githubPods.permissions.classic", { scopes: permissions.scopes.join(", ") });
+}
+
+/** What Keiko knows about the token in use: the account, its end date and its observed scopes. */
+function ConnectionFacts({ connection }: { readonly connection: GitHubConnectionView }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const locale = useLocale();
+  const expiry = expiryTime(connection);
+  return (
+    <p className="acx-meta" data-testid="github-pod-connection">
+      {t("githubPods.account", { account: connection.accountLogin, baseUrl: connection.baseUrl })}
+      {expiry === undefined ? null : (
+        <>
+          <br />
+          {t("githubPods.tokenExpires", { time: expiryDate(expiry, locale) })}
+        </>
+      )}
+      <br />
+      {permissionsLine(connection, t)}
+    </p>
+  );
+}
+
+function RotateButtons({
+  ctrl,
+  empty,
+}: {
+  readonly ctrl: GitHubPodCardController;
+  readonly empty: boolean;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return (
+    <div className="acx-actions">
+      <button type="submit" className="lk-btn lk-btn-primary" disabled={ctrl.busy || empty}>
+        {t(
+          ctrl.busy ? "atlassianConnectors.verify.verifying" : "atlassianConnectors.live.saveToken",
+        )}
+      </button>
+      <button type="button" className="lk-btn" disabled={ctrl.busy} onClick={ctrl.close}>
+        {t("atlassianConnectors.add.cancel")}
+      </button>
+    </div>
+  );
+}
+
+function RotateForm({
+  ctrl,
+  connection,
+}: {
+  readonly ctrl: GitHubPodCardController;
+  readonly connection: GitHubConnectionView;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const id = useId();
+  const form = useRef<HTMLFormElement | null>(null);
+  const [token, setToken] = useState("");
+  useEffect(() => {
+    form.current?.querySelector("input")?.focus();
+  }, []);
+  const submit = (event: SubmitEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    if (ctrl.busy || token.length === 0) return;
+    const secret = token;
+    setToken("");
+    ctrl.rotate(secret);
+  };
+  return (
+    <form
+      ref={form}
+      className="acx-form"
+      aria-label={t("githubPods.rotateTitle")}
+      onSubmit={submit}
+    >
+      <p className="acx-hint">{t("githubPods.rotateHint")}</p>
+      <ConnectionFacts connection={connection} />
+      <TextField
+        id={id}
+        labelKey="atlassianConnectors.live.newToken"
+        type="password"
+        autoComplete="new-password"
+        value={token}
+        onChange={setToken}
+        disabled={ctrl.busy}
+      />
+      <RotateButtons ctrl={ctrl} empty={token.length === 0} />
+    </form>
+  );
+}
+
+// A token replacement that did not reach every Pod says exactly what is now true and what the
+// person can do about it.
+function replacementNotice(
+  t: ReturnType<typeof useOptionalWidgetTranslate>,
+  notice: Exclude<
+    GitHubTokenReplacementNotice,
+    { readonly kind: "candidate-kept" | "different-account" }
+  >,
+): string {
+  if (notice.kind === "partly-replaced") {
+    const counts = { moved: notice.moved, total: notice.total };
+    return t(
+      notice.paused === undefined
+        ? "githubPods.tokenPartlyReplaced"
+        : "githubPods.tokenReplacementPaused",
+      counts,
+    );
+  }
+  return t(
+    notice.kind === "not-replaced"
+      ? "githubPods.tokenNotReplaced"
+      : "githubPods.unusedConnectionKept",
+  );
+}
+
+function CardProblem({
+  ctrl,
+  account,
+}: {
+  readonly ctrl: GitHubPodCardController;
+  /** The GitHub account the Pod reads as, when its connection is known. */
+  readonly account: string | undefined;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const settings = useSettingsTranslate();
+  const { problem } = ctrl;
+  if (problem === undefined) return null;
+  const text = (shown: NonNullable<typeof problem>): string => {
+    if (shown === "request") return t("githubPods.operationFailed");
+    if (!("kind" in shown)) return githubFailureMessage(settings, shown);
+    // Both outcomes are said: why no Pod took the new token, and that it is still stored.
+    if (shown.kind === "candidate-kept")
+      return `${text(shown.cause)} ${t("githubPods.candidateTokenKept")}`;
+    if (shown.kind === "different-account")
+      return t("githubPods.tokenOtherAccount", { account: account ?? "" });
+    // GitHub's own words about its limit, with the time it reported, follow the count.
+    if (shown.kind === "partly-replaced" && shown.paused !== undefined)
+      return `${replacementNotice(t, shown)} ${text(shown.paused)}`;
+    return replacementNotice(t, shown);
+  };
+  return (
+    <p className="acx-error" role="alert">
+      {text(problem)}
+    </p>
+  );
+}
+
+// The one live region of the card. A check that ended well is shown, not only announced: the
+// person who just checked a Pod must see that it is connected.
+function VerifiedNotice({ shown }: { readonly shown: boolean }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return (
+    <output
+      className={shown ? "acx-notice" : "sr-only"}
+      data-tone={shown ? verifyStatusTone("ok") : undefined}
+      data-testid="github-pod-verified"
+    >
+      {shown ? t("githubPods.verified") : null}
+    </output>
+  );
+}
+
+function CardPanel({
+  ctrl,
+  connection,
+}: {
+  readonly ctrl: GitHubPodCardController;
+  readonly connection: GitHubConnectionView | undefined;
+}): ReactNode {
+  if (ctrl.panel === "confirm") return <RemoveConfirm ctrl={ctrl} />;
+  if (ctrl.panel === "rotate" && connection !== undefined)
+    return <RotateForm ctrl={ctrl} connection={connection} />;
+  return null;
+}
+
+/** The longest delay a timer takes; a later end is approached in steps. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+// The current time, kept current across the moment a shown token ends: a card that stays open must
+// turn to "token expired" when that moment passes, not only when it is mounted again.
+function useClockUntil(expiry: number | undefined): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (expiry === undefined || expiry <= now) return;
+    // The delay is measured from the real time, not from the cached one: an expiry that arrives
+    // with a refreshed connection may already lie in the past.
+    const remaining = Math.max(0, expiry - Date.now() + 1);
+    const timer = setTimeout(
+      () => {
+        setNow(Date.now());
+      },
+      Math.min(remaining, MAX_TIMER_MS),
+    );
+    return (): void => {
+      clearTimeout(timer);
+    };
+  }, [expiry, now]);
+  return now;
+}
+
+// A panel replaces the card's actions while it is open. When it closes, the keyboard focus it
+// held would fall to the page; it goes back to the card's actions button instead, as soon as that
+// button can take it. A focus the person has moved elsewhere in the meantime is left alone.
+function useFocusBackToActions(
+  card: RefObject<HTMLLIElement | null>,
+  panel: GitHubPodCardController["panel"],
+  busy: boolean,
+): void {
+  const previous = useRef(panel);
+  const owed = useRef(false);
+  useEffect(() => {
+    if (previous.current !== undefined && panel === undefined) owed.current = true;
+    previous.current = panel;
+    if (!owed.current || busy) return;
+    owed.current = false;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    card.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.focus();
+  }, [card, panel, busy]);
+}
+
+export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
+  const { pod, connection, onEdit } = props;
+  const t = useOptionalWidgetTranslate();
+  const ctrl = useGitHubPodCard(pod, connection);
+  const now = useClockUntil(expiryTime(connection));
+  const state = gitHubPodState(props, ctrl.busy && ctrl.operation !== "remove", now);
+  const card = useRef<HTMLLIElement | null>(null);
+  useFocusBackToActions(card, ctrl.panel, ctrl.busy);
+  return (
+    <li ref={card} className={`acx-card ${styles.cmpPodCard}`} data-testid="github-pod">
+      <div className={styles.cmpPodHead}>
+        <PodDragHandle
+          payload={{ kind: "github-live", id: pod.id, label: pod.displayName }}
+          name={pod.displayName}
+          label={t("githubPods.drag", { name: pod.displayName })}
+        />
+        <StatusChip state={state} />
+        {ctrl.panel === undefined ? (
+          <PodActions
+            pod={pod}
+            ctrl={ctrl}
+            state={state}
+            onEdit={onEdit}
+            connected={connection !== undefined}
+          />
+        ) : null}
+      </div>
+      <p className="acx-meta">{pod.repositories.map(repositoryLabel).join(", ")}</p>
+      <StatusHint
+        state={state}
+        connection={connection}
+        // The card's own notice says the same right after the replacement paused.
+        rotation={ctrl.problem === undefined ? pod.rotation : undefined}
+        now={now}
+      />
+      <VerifiedNotice shown={ctrl.verified} />
+      <CardProblem ctrl={ctrl} account={connection?.accountLogin} />
+      <CardPanel ctrl={ctrl} connection={connection} />
+    </li>
+  );
+}

@@ -51,6 +51,7 @@ export interface CodingWorkbenchStartOptions {
   readonly fork?: CodingWorkbenchRuntimeForkRequest | undefined;
   /** The Jira Pod the person picked for this run; the server checks it is theirs and ready. */
   readonly jiraPodId?: string | undefined;
+  readonly githubPodId?: string | undefined;
   /** Explicit additional connector authority selected by the human for the ready Jira Pod. */
   readonly connectorScopes?: readonly CodingWorkbenchConnectorScope[] | undefined;
   /** The MCP servers the person selected for this run; absent offers every enabled server. */

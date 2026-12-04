@@ -1,0 +1,193 @@
+import { describe, expect, it, vi } from "vitest";
+import * as relayProtocol from "@oscharko-dev/keiko-mcp";
+import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import {
+  CODING_GITHUB_POD_FIXTURE_CREDENTIAL,
+  createCodingGitHubPodFixture,
+} from "../../../../tests/support/coding-github-pod-fixture.js";
+import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
+import { CODING_GITHUB_SERVER_NAME, codingGitHubServerDefinition } from "./codingGitHubPodMcp.js";
+import { codingRuntimeConnectorScopesForSelection } from "./runtimeAuthorityService.js";
+
+const RUN = "github-coding-run-proof";
+
+interface RpcResult {
+  readonly tools?: readonly {
+    readonly name: string;
+    readonly annotations?: Readonly<Record<string, unknown>>;
+  }[];
+  readonly structuredContent?: Readonly<Record<string, unknown>>;
+  readonly isError?: boolean;
+}
+
+async function invoke(
+  native: CodingJiraConnections,
+  correlationId: string,
+  method: string,
+  params: unknown,
+): Promise<RpcResult> {
+  const context: ManagedMcpInvocationContext = {
+    correlationId,
+    invocationId: "native-github-call",
+    signal: new AbortController().signal,
+    beforeEffect: () => true,
+  };
+  const request = new Request("https://relay.example.test/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "mcp-protocol-version": "2025-03-26",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  const response = await native.serve(CODING_GITHUB_SERVER_NAME, request, context);
+  const text = await response.text();
+  const encoded = text.trim().startsWith("{")
+    ? text
+    : text
+        .split("\n")
+        .find((line) => line.startsWith("data: "))
+        ?.slice(6);
+  if (encoded === undefined) throw new Error("Expected an MCP response frame.");
+  const { result } = JSON.parse(encoded) as { readonly result?: RpcResult };
+  return result ?? { isError: true };
+}
+
+function deferred(): { readonly ready: Promise<void>; readonly release: () => void } {
+  let release: () => void = () => {
+    throw new Error("Deferred relay close has not been initialized.");
+  };
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { ready, release };
+}
+
+describe("bound GitHub Pod in the native Coding MCP relay", () => {
+  it("uses the same provider for a run-scoped pull-request read and keeps its token in custody", async ({
+    onTestFinished,
+  }) => {
+    const f = await createCodingGitHubPodFixture(RUN, onTestFinished);
+    const binding = f.native.resolve(f.view.id);
+    if (binding === undefined) throw new Error("Expected a current Coding Pod.");
+    const scope = codingRuntimeConnectorScopesForSelection("governed-assist", false, undefined);
+    const relay = f.native.connections(undefined, binding, {
+      runId: RUN,
+      currentScopes: () => scope,
+    });
+    expect(relay.generation(codingGitHubServerDefinition(binding), RUN).aborted).toBe(false);
+    const list = await invoke(relay, RUN, "tools/list", {});
+    expect(list.tools).toHaveLength(15);
+    expect(list.tools?.map(({ name }) => name)).toContain("github.pull-request");
+    const result = await invoke(relay, RUN, "tools/call", {
+      name: "github.pull-request",
+      arguments: { number: 7 },
+    });
+    expect(result.structuredContent).toMatchObject({
+      outcome: "succeeded",
+      operation: "github.pull-request",
+      items: [{ number: 7, title: "Native relay fixture" }],
+    });
+    expect(JSON.stringify(result)).not.toContain(CODING_GITHUB_POD_FIXTURE_CREDENTIAL);
+    expect(new Headers(f.fetchImpl.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(
+      `Bearer ${CODING_GITHUB_POD_FIXTURE_CREDENTIAL}`,
+    );
+    expect(f.fetchImpl).toHaveBeenCalledTimes(1);
+    // The relay reads the bound repository by its immutable ID, never by a slug that can move.
+    const [wire] = f.fetchImpl.mock.calls[0] ?? [];
+    if (wire === undefined) throw new Error("Missing relay read request");
+    const url = wire instanceof URL ? wire : new URL(typeof wire === "string" ? wire : wire.url);
+    expect(url.pathname).toMatch(/^\/repositories\/\d+\/pulls\/7$/u);
+  });
+
+  it("holds a closing run in capacity and joins concurrent closes", async ({ onTestFinished }) => {
+    const f = await createCodingGitHubPodFixture(RUN, onTestFinished);
+    const binding = f.native.resolve(f.view.id);
+    if (binding === undefined) throw new Error("Expected a current Coding Pod.");
+    const server = codingGitHubServerDefinition(binding);
+    const closing = deferred();
+    const finish = deferred();
+    const create = relayProtocol.createMcpRelayEndpoint;
+    const closeEndpoint = vi.fn(async (endpoint: ReturnType<typeof create>): Promise<void> => {
+      closing.release();
+      await finish.ready;
+      await endpoint.close();
+    });
+    const spy = vi
+      .spyOn(relayProtocol, "createMcpRelayEndpoint")
+      .mockImplementationOnce((...args) => {
+        const endpoint = create(...args);
+        return { ...endpoint, close: (): Promise<void> => closeEndpoint(endpoint) };
+      });
+    const startRun = (runId: string): AbortSignal =>
+      f.native
+        .connections(undefined, binding, { runId, currentScopes: () => ["source-control.read"] })
+        .generation(server, runId);
+    let close: Promise<void> | undefined;
+    let duplicate: Promise<void> | undefined;
+    try {
+      const generation = startRun(RUN);
+      for (let index = 1; index < 32; index += 1) {
+        expect(startRun(`${RUN}-${String(index)}`).aborted).toBe(false);
+      }
+      close = f.native.closeRun(RUN);
+      await closing.ready;
+      expect(generation.aborted).toBe(true);
+      const duplicateSettled = vi.fn<() => void>();
+      duplicate = f.native.closeRun(RUN).then(duplicateSettled);
+      await Promise.resolve();
+      expect(() => startRun(`${RUN}-next`)).toThrow();
+      expect(duplicateSettled).not.toHaveBeenCalled();
+      finish.release();
+      await Promise.all([close, duplicate]);
+      expect(duplicateSettled).toHaveBeenCalledOnce();
+      expect(closeEndpoint).toHaveBeenCalledOnce();
+      expect(startRun(`${RUN}-next`).aborted).toBe(false);
+    } finally {
+      finish.release();
+      await Promise.all([close, duplicate]);
+      spy.mockRestore();
+    }
+  });
+
+  it("refuses other runs, out-of-scope repositories, write names and revoked Pod generations", async ({
+    onTestFinished,
+  }) => {
+    const f = await createCodingGitHubPodFixture(RUN, onTestFinished);
+    const binding = f.native.resolve(f.view.id);
+    if (binding === undefined) throw new Error("Expected a current Coding Pod.");
+    const relay = f.native.connections(undefined, binding, {
+      runId: RUN,
+      currentScopes: () => ["source-control.read"],
+    });
+    const read = { name: "github.pull-request", arguments: { number: 7 } };
+    expect(relay.generation(codingGitHubServerDefinition(binding), "different-run").aborted).toBe(
+      true,
+    );
+    await expect(invoke(relay, "different-run", "tools/call", read)).rejects.toMatchObject({
+      reason: "not-admitted",
+    });
+    await expect(
+      invoke(relay, RUN, "tools/call", {
+        ...read,
+        arguments: { number: 7, repository: "fixture-outside/repository" },
+      }),
+    ).resolves.toMatchObject({ isError: true });
+    await expect(
+      invoke(relay, RUN, "tools/call", { ...read, name: "github.submit-review" }),
+    ).resolves.toMatchObject({ isError: true });
+    const detachChats = vi.fn<() => void>();
+    f.pods.remove(f.view.id, f.view.revision, f.context, {
+      detach: detachChats,
+      connectionRetired: () => undefined,
+      finished: () => undefined,
+      failed: () => undefined,
+    });
+    expect(detachChats).toHaveBeenCalledOnce();
+    await expect(invoke(relay, RUN, "tools/call", read)).rejects.toMatchObject({
+      reason: "not-admitted",
+    });
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+  });
+});

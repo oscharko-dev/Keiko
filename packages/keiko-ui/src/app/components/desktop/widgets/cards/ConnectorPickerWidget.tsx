@@ -18,6 +18,7 @@ import {
   listAtlassianConnectors,
   type AtlassianConnectorMetadata,
 } from "@/lib/atlassian-connectors-api";
+import { useGitHubPodsCatalog } from "../../useGitHubPodChoices";
 import { useConnectorRefresh } from "../../useConnectorRefresh";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import styles from "./ConnectorPickerWidget.module.css";
@@ -39,6 +40,7 @@ import {
   type LocalKnowledgeMessageKey,
 } from "@/app/local-knowledge/local-knowledge-i18n";
 import { STATUS_LABEL_KEYS } from "@/app/local-knowledge/connector-graph-types";
+import { isLiveConnectorKind } from "@/app/local-knowledge/connector-drag";
 import { PodIcon } from "@/app/local-knowledge/pod-icon";
 import KeikoSelect from "../../KeikoSelect";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
@@ -328,7 +330,7 @@ function KnowledgeConnectorNode({
   readonly selectedState: string | undefined;
   readonly onManageConnectors: () => void;
   readonly stateLabel?: string;
-  readonly kind?: "capsule" | "jira-live";
+  readonly kind?: "capsule" | "jira-live" | "github-live";
 }): ReactNode {
   const t = useLocalKnowledgeTranslate();
   const label =
@@ -453,7 +455,42 @@ function BoundJiraConnectorNode({
   );
 }
 
+function BoundGitHubConnectorNode({
+  podId,
+  selectedLabel,
+  onManageConnectors,
+}: {
+  readonly podId: string;
+  readonly selectedLabel: string | undefined;
+  readonly onManageConnectors: () => void;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const catalog = useGitHubPodsCatalog(true);
+  const pod = catalog.pods.find(({ id }) => id === podId);
+  const ready = pod?.connectionCurrent === true;
+  return (
+    <KnowledgeConnectorNode
+      selectedLabel={pod?.displayName ?? selectedLabel}
+      kind="github-live"
+      selectedState={ready ? "ready" : CONNECTOR_NODE_UNAVAILABLE}
+      stateLabel={t(catalog.loading ? "githubPods.loading" : "chat.connectors.githubUnavailable")}
+      onManageConnectors={onManageConnectors}
+    />
+  );
+}
+
 // ─── Main component ───────────────────────────────────────────────────────────
+
+function selectedNodeId(
+  presentation: string | undefined,
+  id: string | undefined,
+): string | undefined {
+  return presentation === "node" && id !== undefined && id.length > 0 ? id : undefined;
+}
+
+function pickerSelectionValue(kind: string | undefined, id: string | undefined): string {
+  return kind === undefined || !id ? "" : `${kind}:${id}`;
+}
 
 export function ConnectorPickerWidget({
   selectedKind,
@@ -485,19 +522,12 @@ export function ConnectorPickerWidget({
   const [setsFailed, setSetsFailed] = useState(false);
   // C263 — bumping this token re-runs the load effect ("Try again" in ErrorState).
   const [reloadToken, setReloadToken] = useState(0);
-  const isJiraNode =
-    presentation === "node" &&
-    selectedKind === "jira-live" &&
-    selectedId !== undefined &&
-    selectedId.length > 0;
-  const isConnectorNode =
-    presentation === "node" &&
-    selectedKind === "capsule" &&
-    selectedId !== undefined &&
-    selectedId.length > 0;
+  const nodeId = selectedNodeId(presentation, selectedId);
+  const isLiveNode = nodeId !== undefined && isLiveConnectorKind(selectedKind);
+  const isConnectorNode = nodeId !== undefined && selectedKind === "capsule";
 
   useEffect(() => {
-    if (isConnectorNode || isJiraNode) return undefined;
+    if (isConnectorNode || isLiveNode) return undefined;
     let cancelled = false;
     async function load(): Promise<void> {
       setLoading(true);
@@ -532,21 +562,24 @@ export function ConnectorPickerWidget({
     return () => {
       cancelled = true;
     };
-  }, [isConnectorNode, isJiraNode, reloadToken]);
+  }, [isConnectorNode, isLiveNode, reloadToken]);
 
-  if (isJiraNode)
+  if (isLiveNode) {
+    const BoundNode =
+      selectedKind === "jira-live" ? BoundJiraConnectorNode : BoundGitHubConnectorNode;
     return (
-      <BoundJiraConnectorNode
-        podId={selectedId}
+      <BoundNode
+        podId={nodeId}
         selectedLabel={selectedLabel}
         onManageConnectors={onManageConnectors}
       />
     );
+  }
 
   if (isConnectorNode) {
     return (
       <BoundKnowledgeConnectorNode
-        capsuleId={selectedId}
+        capsuleId={nodeId}
         selectedLabel={selectedLabel}
         selectedState={selectedState}
         onManageConnectors={onManageConnectors}
@@ -580,10 +613,7 @@ export function ConnectorPickerWidget({
     );
   }
 
-  const currentValue =
-    selectedKind !== undefined && selectedId !== undefined && selectedId.length > 0
-      ? `${selectedKind}:${selectedId}`
-      : "";
+  const currentValue = pickerSelectionValue(selectedKind, selectedId);
 
   function handleChange(value: string): void {
     if (value === "") return;

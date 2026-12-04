@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest";
+import { checkProperty } from "../../../../tests/support/property-testing.js";
+import { githubConnectionEndpoints } from "../github-connection-url.js";
+import {
+  createGitHubRepositoryScope,
+  githubRepositorySlug,
+  parseGitHubPullLink,
+  resolveGitHubRepository,
+} from "./repositoryScope.js";
+import { boundedGitHubText, projectGitHubAuthoredText } from "./authoredText.js";
+
+const alpha = { id: 11, owner: "Fixture", name: "Alpha" };
+const beta = { id: 12, owner: "Fixture", name: "Beta" };
+
+describe("repository authority", () => {
+  it("uses the bound default and resolves only an authorized repository", () => {
+    const scope = createGitHubRepositoryScope([alpha, beta], beta.id, 4);
+    expect(scope.generation).toBe(4);
+    expect(resolveGitHubRepository(scope, undefined)).toEqual(beta);
+    expect(resolveGitHubRepository(scope, "fixture/alpha")).toEqual(alpha);
+    expect(resolveGitHubRepository(scope, "fixture/other")).toBeUndefined();
+    expect(resolveGitHubRepository(scope, "https://github.com/fixture/alpha")).toBeUndefined();
+  });
+
+  it("rejects ambiguous members and stale defaults", () => {
+    expect(() => createGitHubRepositoryScope([alpha, { ...alpha, id: 81 }], alpha.id, 1)).toThrow();
+    expect(() => createGitHubRepositoryScope([alpha], beta.id, 1)).toThrow();
+    expect(githubRepositorySlug("fixture/..")).toBeUndefined();
+    expect(githubRepositorySlug("fixture/alpha/extra")).toBeUndefined();
+  });
+
+  it("uses a bound Enterprise Server origin and context path to parse a pull request", () => {
+    const endpoints = githubConnectionEndpoints("https://forge.example.test:8443/github");
+    if (endpoints === undefined) throw new TypeError("Invalid fixture URL");
+    expect(
+      parseGitHubPullLink(
+        "https://forge.example.test:8443/github/Fixture/Alpha/pull/42#discussion",
+        endpoints,
+      ),
+    ).toEqual({ repository: "fixture/alpha", number: 42 });
+    expect(
+      parseGitHubPullLink("https://forge.example.test:8443/other/Fixture/Alpha/pull/42", endpoints),
+    ).toBeUndefined();
+    expect(
+      parseGitHubPullLink(
+        "https://other.example.test:8443/github/Fixture/Alpha/pull/42",
+        endpoints,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("recognizes GitHub pull request tabs without accepting further path segments", () => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new TypeError("Invalid fixture URL");
+    const pull = "https://github.com/Fixture/Alpha/pull/42";
+    for (const tab of ["files", "commits", "checks"]) {
+      expect(parseGitHubPullLink(`${pull}/${tab}#review`, endpoints)).toEqual({
+        repository: "fixture/alpha",
+        number: 42,
+      });
+    }
+    for (const suffix of ["/other", "/files/other", "/files/"]) {
+      expect(parseGitHubPullLink(`${pull}${suffix}`, endpoints)).toBeUndefined();
+    }
+  });
+});
+
+it("removes and counts hidden authored content while preserving a bounded UTF-8 prefix", () => {
+  expect(projectGitHubAuthoredText("visible<!-- hidden -->\u200B\u202E end", "OWNER", 100)).toEqual(
+    {
+      text: "visible end",
+      authorAssociation: "OWNER",
+      hiddenContentCount: 3,
+      trimmed: false,
+    },
+  );
+  expect(boundedGitHubText("he🙂llo", 5)).toEqual({ text: "he", trimmed: true });
+  expect(projectGitHubAuthoredText("é🙂", "arbitrary remote field", 2)).toEqual({
+    text: "é",
+    authorAssociation: "UNKNOWN",
+    hiddenContentCount: 0,
+    trimmed: true,
+  });
+});
+
+it("keeps invisible Unicode tags and variation selectors out of authored text", async () => {
+  expect(projectGitHubAuthoredText("start\u{E0061}\uFE0F\u{E0100}end", "NONE", 100)).toEqual({
+    text: "startend",
+    authorAssociation: "NONE",
+    hiddenContentCount: 3,
+    trimmed: false,
+  });
+  await checkProperty({
+    name: "invisible GitHub authored text",
+    generate: (random) =>
+      [
+        random.integer(0xe0000, 0xe007f),
+        random.integer(0xfe00, 0xfe0f),
+        random.integer(0xe0100, 0xe01ef),
+      ].map((codePoint) => String.fromCodePoint(codePoint)),
+    property: (hidden) => {
+      const projection = projectGitHubAuthoredText(`é🙂${hidden.join("")}終`, "OWNER", 100);
+      expect(projection.text).toBe("é🙂終");
+      expect(projection.hiddenContentCount).toBe(hidden.length);
+    },
+  });
+});
+
+it.each([
+  ["⚠️ ok ❤️ 1️⃣", "⚠️ ok ❤️ 1️⃣", 0],
+  ["a\uFE0F", "a", 1],
+  ["⚠️\uFE0F", "⚠️", 1],
+  ["❤️\u{E0102}", "❤️", 1],
+  ["⚠\n\uFE0F", "⚠\n", 1],
+  ["start\u180Bend", "startend", 1],
+] as const)("preserves legitimate emoji presentation in %s", (source, text, count) => {
+  expect(projectGitHubAuthoredText(source, "NONE", 100)).toMatchObject({
+    text,
+    hiddenContentCount: count,
+  });
+});
+
+it.each([
+  ["a combining grapheme joiner", "\u034F"],
+  ["Hangul fillers", "\u115F\u1160\u3164\uFFA0"],
+  ["Khmer inherent vowels", "\u17B4\u17B5"],
+  ["a blank braille pattern", "\u2800"],
+])("removes %s, which can spell text a reader does not see", (_label, hidden) => {
+  const fact = projectGitHubAuthoredText(`visible${hidden} text`, "OWNER", 100);
+  expect(fact.text).toBe("visible text");
+  expect(fact.hiddenContentCount).toBe(Array.from(hidden).length);
+});

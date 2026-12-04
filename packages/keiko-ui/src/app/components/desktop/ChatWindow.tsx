@@ -1,5 +1,6 @@
 "use client";
 
+import { isToolCallingVerificationFresh } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { ChatConnectorsControl } from "./ChatConnectorsControl";
 import {
   ConnectorWindowsProvider,
@@ -1128,6 +1129,10 @@ function ChatBubbleGroundedSection({
   );
 }
 
+function currentGitHubPodId(chat: Chat | undefined, chatId: string): string | undefined {
+  return chat?.id === chatId ? chat.githubPodBinding?.podId : undefined;
+}
+
 function ChatBubbleImpl({
   message,
   onOpenRunResult,
@@ -1264,6 +1269,7 @@ function ChatBubbleImpl({
           messageId={message.id}
           turnState={message.turnState}
           chatId={message.chatId}
+          currentGitHubPodId={currentGitHubPodId(activeChat, message.chatId)}
           showPending={isUser && message.turnState === "pending"}
           waitingForDecision={waitingForDecision}
         />
@@ -2422,16 +2428,29 @@ function ModelCheckNotice({ model }: { readonly model: ModelCapability | undefin
 
 function ComposerConnectorsControl({ session }: { readonly session: ChatSessionApi }): ReactNode {
   const windows = useConnectorWindows();
+  const t = useOptionalWidgetTranslate();
   const chat = session.activeChat;
   if (chat === undefined) return null;
+  const model = session.models.find(({ id }) => id === session.selectedModel);
+  const githubUnavailable =
+    chat.githubPodBinding !== undefined &&
+    model !== undefined &&
+    (model.toolCalling !== true || !isToolCallingVerificationFresh(model.toolCallingVerification));
   return (
-    <ChatConnectorsControl
-      key={chat.id}
-      chat={chat}
-      onChatChanged={session.replaceChat}
-      onManageServers={windows?.manageServers}
-      onManagePods={windows?.managePods}
-    />
+    <>
+      <ChatConnectorsControl
+        key={chat.id}
+        chat={chat}
+        onChatChanged={session.replaceChat}
+        onManageServers={windows?.manageServers}
+        onManagePods={windows?.managePods}
+      />
+      {githubUnavailable ? (
+        <output className={styles.cmpModelCheck}>
+          {t("chat.connectors.githubModelUnavailable")}
+        </output>
+      ) : null}
+    </>
   );
 }
 
@@ -4773,10 +4792,10 @@ function groundingTerminology(
   chat: Chat,
   t: I18nTranslate,
 ): { label: string; none: string; empty: string | undefined } {
-  if (chat.jiraPodBinding !== undefined)
+  if (chat.jiraPodBinding !== undefined || chat.githubPodBinding !== undefined)
     return {
       label: t("chat.grounding.label"),
-      none: t("chat.grounding.jiraOnly"),
+      none: t(livePodGroundingKey(chat)),
       empty: undefined,
     };
   return {
@@ -4784,6 +4803,15 @@ function groundingTerminology(
     none: t("chat.grounding.modelOnly"),
     empty: t("chat.grounding.catalogEmpty"),
   };
+}
+
+function livePodGroundingKey(
+  chat: Chat,
+): "chat.grounding.jiraOnly" | "chat.grounding.githubOnly" | "chat.grounding.jiraAndGithub" {
+  if (chat.githubPodBinding === undefined) return "chat.grounding.jiraOnly";
+  return chat.jiraPodBinding === undefined
+    ? "chat.grounding.githubOnly"
+    : "chat.grounding.jiraAndGithub";
 }
 
 function LocalKnowledgeScopeControl({

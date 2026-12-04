@@ -42,20 +42,29 @@ type PromptIssue = { readonly issueRef?: string; readonly qualifiedRef?: string 
 type PromptReference = PromptIssue | { readonly failure: IssueIntakeFailure };
 const URL_TRAILING_PUNCTUATION = new Set([")", "]", ".", ",", ";", "!", "?"]);
 
-function issueUrlToken(token: string): string | undefined {
+function issueUrlToken(token: string, githubPodSelected: boolean): string | undefined {
   const start = token.search(/https?:\/\//u);
   if (start < 0) return undefined;
   let end = token.length;
   while (end > start && URL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end -= 1;
   const candidate = token.slice(start, end);
   if (!/^https?:\/\/github\.com\//iu.test(candidate)) return undefined;
+  if (githubPodSelected && GITHUB_PULL_LINK.test(candidate)) return undefined;
   return /\/(?:issues|pull)\//u.test(candidate) ? candidate : undefined;
 }
 
-function promptReference(prompt: string): PromptReference {
+const PROMPT_PULL_NUMBER =
+  /\b(?:pull[ -]?request|pr)[ \t]+(?:\([ \t]*)?(?:[a-z0-9._-]{1,63}\/[a-z0-9._-]{1,100})?#[1-9]\d{0,14}(?!\d)/giu;
+const GITHUB_PULL_LINK =
+  /^https?:\/\/github\.com\/[a-z0-9._-]{1,63}\/[a-z0-9._-]{1,100}\/pull\/[1-9]\d{0,14}(?:[/?#]|$)/iu;
+
+function promptReference(input: string, githubPodSelected: boolean): PromptReference {
+  // A selected Pod handles explicit PR reads. The Workbench still resolves ordinary issue
+  // references from the prompt against the active checkout before launching.
+  const prompt = githubPodSelected ? input.replaceAll(PROMPT_PULL_NUMBER, " ") : input;
   const refs = new Set<string>();
   for (const token of prompt.split(/[\s<>"`]/u)) {
-    const candidate = issueUrlToken(token);
+    const candidate = issueUrlToken(token, githubPodSelected);
     if (candidate === undefined) continue;
     const parsed = parseGitHubIssueReference(candidate);
     if (!parsed.ok) return { failure: "invalid-reference" };
@@ -133,14 +142,20 @@ async function resolvePromptIssue(
   }
 }
 
+interface IssueIntakeController {
+  readonly state: IssueIntakeState;
+  readonly submit: (
+    prompt: string,
+    start: StartIssue,
+    githubPodSelected?: boolean,
+  ) => Promise<void>;
+  readonly cancel: () => void;
+}
+
 export function useCodingWorkbenchIssueIntake(
   repositoryPath: string,
   scope: string,
-): {
-  readonly state: IssueIntakeState;
-  readonly submit: (prompt: string, start: StartIssue) => Promise<void>;
-  readonly cancel: () => void;
-} {
+): IssueIntakeController {
   const [state, setState] = useState<IssueIntakeState>({ kind: "empty" });
   const request = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -153,9 +168,13 @@ export function useCodingWorkbenchIssueIntake(
     setState({ kind: "empty" });
     reportClientDiagnostic("[keiko] coding workbench prompt issue cancelled");
   };
-  const submit = async (prompt: string, start: StartIssue): Promise<void> => {
+  const submit = async (
+    prompt: string,
+    start: StartIssue,
+    githubPodSelected = false,
+  ): Promise<void> => {
     request.current?.abort();
-    const reference = promptReference(prompt);
+    const reference = promptReference(prompt, githubPodSelected);
     if ("failure" in reference) {
       reportClientDiagnostic(`[keiko] coding workbench prompt issue refused: ${reference.failure}`);
       setState({ kind: "failed", failure: reference.failure, correlationId: undefined });

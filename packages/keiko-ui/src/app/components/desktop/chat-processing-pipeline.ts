@@ -6,6 +6,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { WidgetMessageKey } from "@/lib/optional-widget-i18n";
 import { jiraToolLabel, jiraToolState } from "./jira-tool-presentation";
+import { gitHubResultTitle, isGitHubToolExchange } from "./github-result-view";
 import { batchStepCount } from "./jira-tool-progress";
 import { connectedFolderStepLabel } from "./connected-folder-tool-presentation";
 
@@ -142,6 +143,12 @@ const DOCUMENT_VIEWS = new Map<string, WidgetMessageKey>([
 ]);
 
 function exchangeLabel(exchange: ChatToolExchange): WidgetMessageKey {
+  return isGitHubToolExchange(exchange)
+    ? (gitHubResultTitle(exchange) ?? "githubResults.read")
+    : configuredExchangeLabel(exchange);
+}
+
+function configuredExchangeLabel(exchange: ChatToolExchange): WidgetMessageKey {
   const view = exchange.call.arguments.view;
   const viewKey = typeof view === "string" ? view : "";
   if (exchange.call.name === "knowledge_requirements")

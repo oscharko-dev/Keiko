@@ -6,8 +6,29 @@ import type { CodingWorkbenchConnectorScope } from "@oscharko-dev/keiko-contract
 import { listAtlassianConnectors } from "@/lib/atlassian-connectors-api";
 
 import type { ConnectorsMenuProps } from "../../ConnectorsMenu";
+import { gitHubPodChoices, useGitHubPodsCatalog } from "../../useGitHubPodChoices";
 import { usePodChoices } from "../../useJiraPodChoices";
 import { useMcpServerChoices } from "../../useMcpServerChoices";
+
+function useGitHubRunSelection(): {
+  readonly menu: NonNullable<ConnectorsMenuProps["github"]>;
+  readonly reload: () => void;
+} {
+  const catalog = useGitHubPodsCatalog(false);
+  const [picked, setPicked] = useState<string>();
+  const pods = gitHubPodChoices(catalog.pods);
+  const ready = !catalog.failed && pods.some((pod) => pod.id === picked && pod.ready);
+  return {
+    menu: {
+      pods,
+      boundPodId: ready ? picked : undefined,
+      loading: catalog.loading,
+      failed: catalog.failed,
+      onChange: (podId) => setPicked(podId ?? undefined),
+    },
+    reload: catalog.reload,
+  };
+}
 
 /** What the composer's connector menu shows and changes; the window owns the selection. */
 export type CodingWorkbenchConnectors = Pick<
@@ -16,6 +37,7 @@ export type CodingWorkbenchConnectors = Pick<
   | "selectedServers"
   | "pods"
   | "boundPodId"
+  | "github"
   | "jiraAdministrationEnabled"
   | "onJiraAdministrationChange"
   | "loading"
@@ -35,11 +57,13 @@ export type CodingWorkbenchConnectors = Pick<
 export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
   readonly menu: CodingWorkbenchConnectors;
   readonly jiraPodId: string | undefined;
+  readonly githubPodId: string | undefined;
   readonly connectorScopes: readonly CodingWorkbenchConnectorScope[] | undefined;
   readonly mcpServers: readonly string[] | undefined;
 } {
   const servers = useMcpServerChoices();
   const catalog = usePodChoices(list, true);
+  const github = useGitHubRunSelection();
   const [picked, setPicked] = useState("");
   const [administrationPodId, setAdministrationPodId] = useState<string>();
   const [mcpServers, setMcpServers] = useState<readonly string[] | undefined>(undefined);
@@ -57,6 +81,7 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
       selectedServers: mcpServers,
       pods: catalog.pods,
       boundPodId: jiraPodId,
+      github: github.menu,
       jiraAdministrationEnabled,
       onJiraAdministrationChange: (enabled) =>
         setAdministrationPodId(enabled && !catalog.failed ? jiraPodId : undefined),
@@ -70,9 +95,11 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
       onOpen: (): void => {
         servers.reload();
         catalog.reload();
+        github.reload();
       },
     },
     jiraPodId,
+    githubPodId: github.menu.boundPodId,
     connectorScopes: jiraAdministrationEnabled ? ["issue-tracker.admin"] : undefined,
     mcpServers,
   };

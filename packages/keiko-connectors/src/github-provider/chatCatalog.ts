@@ -1,0 +1,195 @@
+import type {
+  ManagedMcpInvocationContext,
+  ManagedMcpProvider,
+  ManagedMcpTool,
+  ManagedMcpToolDeclaration,
+  ManagedMcpToolResult,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
+import { operationNameKey, resolveNamedOperation } from "../catalogOperationNames.js";
+import { GITHUB_READ_REFUSAL_SCHEMA, githubReadRefusal } from "./refusals.js";
+import {
+  GITHUB_READ_ANY_PAGE,
+  GITHUB_READ_INPUT_FIELDS,
+  GITHUB_READ_REPOSITORY,
+  GITHUB_READ_RESULT,
+  githubPodReadOperations,
+  type GitHubReadTool,
+} from "./registry.js";
+
+const BASE: readonly GitHubReadTool[] = [
+  "github.pull-requests",
+  "github.review-queue",
+  "github.pull-request",
+];
+const OPERATIONS = githubPodReadOperations();
+const BASE_OPERATIONS = BASE.flatMap((name) => OPERATIONS.filter(({ tool }) => tool === name));
+const OPERATION = { type: "string", maxLength: 100 } as const;
+
+function object(
+  properties: Readonly<Record<string, CatalogJsonObject>>,
+  required: readonly string[] = [],
+): CatalogJsonObject {
+  return { type: "object", properties, required, additionalProperties: false };
+}
+
+const DISCOVERY_RESULT = object(
+  {
+    outcome: { type: "string", enum: ["succeeded", "refused"] },
+    ...GITHUB_READ_REFUSAL_SCHEMA,
+    operations: {
+      type: "array",
+      maxItems: 20,
+      items: object(
+        {
+          name: OPERATION,
+          description: { type: "string", maxLength: 160 },
+        },
+        ["name", "description"],
+      ),
+    },
+    name: OPERATION,
+    required: { type: "array", maxItems: 12, items: { type: "string", maxLength: 40 } },
+    optional: { type: "array", maxItems: 12, items: { type: "string", maxLength: 40 } },
+  },
+  ["outcome"],
+);
+
+function declaration(
+  name: string,
+  description: string,
+  inputSchema: CatalogJsonObject,
+  resultSchema: CatalogJsonObject,
+): ManagedMcpToolDeclaration {
+  return {
+    name,
+    title: description,
+    risk: "read",
+    descriptor: createToolDescriptor({
+      toolRef: createToolRef(`keiko.${name}`, 1),
+      description,
+      inputSchema,
+      resultSchema,
+      effects: ["connector-access"],
+      actionMapping: [{ action: name, effects: ["connector-access"] }],
+      policyReferences: ["adr-0128"],
+      handlerRequirement: { id: name, contractVersion: 1 },
+      bounds: {
+        maxArgumentBytes: 4096,
+        maxResultBytes: 65536,
+        maxResultCount: 60,
+        maxDurationMs: 30000,
+      },
+      idempotency: "server-key-required",
+      cancellation: "before-effect",
+    }),
+  };
+}
+
+const DISCOVER = declaration(
+  "github.discover",
+  "Find GitHub reads for diffs, files, commits, checks, statuses, reviews and conversations.",
+  object({}),
+  DISCOVERY_RESULT,
+);
+const DESCRIBE = declaration(
+  "github.describe",
+  "Show required and optional arguments for one GitHub operation.",
+  object({ operation: OPERATION }, ["operation"]),
+  DISCOVERY_RESULT,
+);
+const READ = declaration(
+  "github.read",
+  "Run one named read returned by github_discover. Supply only the arguments github_describe names.",
+  object(
+    {
+      operation: OPERATION,
+      repository: GITHUB_READ_REPOSITORY,
+      ...GITHUB_READ_INPUT_FIELDS,
+      page: GITHUB_READ_ANY_PAGE,
+    },
+    ["operation"],
+  ),
+  GITHUB_READ_RESULT,
+);
+
+export function githubChatDeclarations(): readonly ManagedMcpToolDeclaration[] {
+  return [...BASE_OPERATIONS.map(({ declaration }) => declaration), DISCOVER, DESCRIBE, READ];
+}
+
+function discover(): ManagedMcpToolResult {
+  return {
+    data: {
+      outcome: "succeeded",
+      operations: OPERATIONS.map(({ tool, declaration: { descriptor } }) => ({
+        name: operationNameKey(tool),
+        description: descriptor.description,
+      })),
+    },
+  };
+}
+
+function describe(name: unknown): ManagedMcpToolResult {
+  const operation = typeof name === "string" ? resolveNamedOperation(OPERATIONS, name) : undefined;
+  if (operation === undefined) return githubReadRefusal("unknown-operation");
+  const { required, properties } = operation.declaration.descriptor.inputSchema;
+  const requiredNames = Array.isArray(required) ? required : [];
+  return {
+    data: {
+      outcome: "succeeded",
+      name: operationNameKey(operation.tool),
+      required: requiredNames,
+      optional: Object.keys(properties ?? {}).filter((key) => !requiredNames.includes(key)),
+    },
+  };
+}
+
+function locateTools<Context extends ManagedMcpInvocationContext>(
+  provider: ManagedMcpProvider<Context>,
+): ReadonlyMap<string, ManagedMcpTool<Context>> {
+  return new Map(provider.tools().map((tool) => [tool.name, tool]));
+}
+
+function read<Context extends ManagedMcpInvocationContext>(
+  tools: ReadonlyMap<string, ManagedMcpTool<Context>>,
+  args: CatalogJsonObject,
+  context: Context,
+): Promise<ManagedMcpToolResult> {
+  const { operation: name, ...parameters } = args;
+  const operation = typeof name === "string" ? resolveNamedOperation(OPERATIONS, name) : undefined;
+  const tool = operation === undefined ? undefined : tools.get(operation.tool);
+  if (tool === undefined) return Promise.resolve(githubReadRefusal("unknown-operation"));
+  return tool.execute(parameters, context);
+}
+
+function projectCatalog(
+  context: ManagedMcpInvocationContext,
+  project: () => ManagedMcpToolResult,
+): Promise<ManagedMcpToolResult> {
+  context.signal.throwIfAborted();
+  return Promise.resolve(
+    context.beforeEffect() ? project() : githubReadRefusal("connector-scope-missing"),
+  );
+}
+
+/** Discover/describe are local reads. The compact dispatcher always uses the exact registry schema. */
+export function createGitHubChatProvider<Context extends ManagedMcpInvocationContext>(
+  provider: ManagedMcpProvider<Context>,
+): ManagedMcpProvider<Context> {
+  const tools = locateTools(provider);
+  const base = BASE_OPERATIONS.flatMap(({ tool }) => {
+    const operation = tools.get(tool);
+    return operation === undefined ? [] : [operation];
+  });
+  const curated: readonly ManagedMcpTool<Context>[] = [
+    ...base,
+    { ...DISCOVER, execute: (_args, context) => projectCatalog(context, discover) },
+    {
+      ...DESCRIBE,
+      execute: (args, context) => projectCatalog(context, () => describe(args.operation)),
+    },
+    { ...READ, execute: (args, context) => read(tools, args, context) },
+  ];
+  return { id: provider.id, tools: () => curated };
+}

@@ -419,7 +419,14 @@ describe("Workspace card connections", () => {
     expect(update).toHaveBeenCalledWith("conn-1", { x: 80, y: 81, w: 260, h: 220 });
   });
 
-  it("creates the same connector node from the pointer drag-out event", () => {
+  it.each([
+    { kind: "capsule", id: "cap-abc", label: "First KC", lifecycleState: "ready" },
+    {
+      kind: "github-live",
+      id: "ce709380-30d3-4f4a-9c44-507157a34269",
+      label: "Fixture GitHub Pod",
+    },
+  ] as const)("creates a $kind connector node from the pointer drop", (payload) => {
     const add = vi.fn(() => "conn-1");
     const update = vi.fn();
     const workspaceApi = api({ add, update });
@@ -451,12 +458,7 @@ describe("Workspace card connections", () => {
     window.dispatchEvent(
       new CustomEvent(LOCAL_KNOWLEDGE_CONNECTOR_DROP_EVENT, {
         detail: {
-          payload: {
-            kind: "capsule",
-            id: "cap-abc",
-            label: "First KC",
-            lifecycleState: "ready",
-          },
+          payload,
           clientX: 450,
           clientY: 260,
         },
@@ -465,10 +467,10 @@ describe("Workspace card connections", () => {
 
     expect(add).toHaveBeenCalledWith("connector", {
       presentation: "node",
-      selectedKind: "capsule",
-      selectedId: "cap-abc",
-      selectedLabel: "First KC",
-      selectedState: "ready",
+      selectedKind: payload.kind,
+      selectedId: payload.id,
+      selectedLabel: payload.label,
+      ...("lifecycleState" in payload ? { selectedState: payload.lifecycleState } : {}),
     });
     expect(update).toHaveBeenCalledWith("conn-1", { x: 80, y: 81, w: 260, h: 220 });
   });

@@ -9,8 +9,14 @@ import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { bffRequestErrorKind } from "@/lib/http";
-import { ConnectorsMenu } from "./ConnectorsMenu";
+import { ConnectorsMenu, type GitHubPodSelectionMenu } from "./ConnectorsMenu";
 import { useConnectorRefresh } from "./useConnectorRefresh";
+import { listGitHubPods } from "@/lib/github-pods-api";
+import {
+  gitHubPodChoices,
+  useGitHubPodsCatalog,
+  type GitHubPodsCatalog,
+} from "./useGitHubPodChoices";
 import { usePodChoices } from "./useJiraPodChoices";
 import { useMcpServerChoices } from "./useMcpServerChoices";
 import { beginChatConnectorEvidence } from "./chat-connector-evidence";
@@ -22,6 +28,7 @@ export interface ChatConnectorsControlProps {
   readonly onManagePods?: (() => void) | undefined;
   readonly persist?: typeof updateGroundingScopes;
   readonly list?: typeof listAtlassianConnectors;
+  readonly listGitHub?: typeof listGitHubPods;
 }
 
 function reportConnectorFailure(message: string, error: unknown): void {
@@ -42,7 +49,15 @@ interface ChatPublication {
 function isOlderChatRevision(updated: Chat, current: Chat): boolean {
   return (
     updated.updatedAt < current.updatedAt ||
-    (updated.jiraBindingGeneration ?? 0) < (current.jiraBindingGeneration ?? 0)
+    (updated.jiraBindingGeneration ?? 0) < (current.jiraBindingGeneration ?? 0) ||
+    (updated.githubBindingGeneration ?? 0) < (current.githubBindingGeneration ?? 0)
+  );
+}
+
+function sameBindingRevision(updated: Chat, current: Chat): boolean {
+  return (
+    (updated.jiraBindingGeneration ?? 0) === (current.jiraBindingGeneration ?? 0) &&
+    (updated.githubBindingGeneration ?? 0) === (current.githubBindingGeneration ?? 0)
   );
 }
 
@@ -55,7 +70,7 @@ function publicationOutcome(current: Chat, updated: Chat, readFrom?: Chat): Publ
     readFrom !== undefined &&
     current !== readFrom &&
     updated.updatedAt === current.updatedAt &&
-    (updated.jiraBindingGeneration ?? 0) === (current.jiraBindingGeneration ?? 0)
+    sameBindingRevision(updated, current)
   )
     return "stale";
   return "applied";
@@ -142,6 +157,32 @@ function useCanonicalChatRefresh(publication: ChatPublication): void {
   });
 }
 
+function connectorFeedback(
+  servers: Pick<ReturnType<typeof useMcpServerChoices>, "loading" | "failed">,
+  pods: Pick<ReturnType<typeof usePodChoices>, "loading" | "failed">,
+  patch: { readonly busy: boolean; readonly failed: boolean },
+): { readonly loading: boolean; readonly busy: boolean; readonly failed: boolean } {
+  return {
+    loading: servers.loading || pods.loading,
+    busy: patch.busy,
+    failed: patch.failed || servers.failed || pods.failed,
+  };
+}
+
+function gitHubMenu(
+  catalog: GitHubPodsCatalog,
+  boundPodId: string | undefined,
+  submit: (patch: UpdateChatInput) => void,
+): GitHubPodSelectionMenu {
+  return {
+    pods: gitHubPodChoices(catalog.pods),
+    boundPodId,
+    loading: catalog.loading,
+    failed: catalog.failed,
+    onChange: (githubPodId) => submit({ githubPodId }),
+  };
+}
+
 export function ChatConnectorsControl({
   chat,
   onChatChanged,
@@ -149,9 +190,11 @@ export function ChatConnectorsControl({
   onManagePods,
   persist = updateGroundingScopes,
   list = listAtlassianConnectors,
+  listGitHub = listGitHubPods,
 }: ChatConnectorsControlProps): ReactNode {
   const servers = useMcpServerChoices();
   const pods = usePodChoices(list, true);
+  const github = useGitHubPodsCatalog(chat.githubPodBinding !== undefined, listGitHub);
   const publication = useChatPublication(chat, onChatChanged);
   const patch = useChatConnectorPatch(chat, publication, persist);
   useCanonicalChatRefresh(publication);
@@ -161,13 +204,12 @@ export function ChatConnectorsControl({
       selectedServers={chat.mcpServers}
       pods={pods.pods}
       boundPodId={chat.jiraPodBinding?.podId}
+      github={gitHubMenu(github, chat.githubPodBinding?.podId, patch.submit)}
       jiraAdministrationEnabled={!pods.failed && chat.jiraAdministrationEnabled === true}
       onJiraAdministrationChange={(jiraAdministrationEnabled) =>
         patch.submit({ jiraAdministrationEnabled })
       }
-      loading={servers.loading || pods.loading}
-      busy={patch.busy}
-      failed={patch.failed || servers.failed || pods.failed}
+      {...connectorFeedback(servers, pods, patch)}
       mode={{
         value: selectedChatToolMode(chat),
         ceiling: chat.toolModeCeiling ?? CHAT_TOOL_DEFAULT_MODE,
@@ -178,6 +220,7 @@ export function ChatConnectorsControl({
       onOpen={() => {
         servers.reload();
         pods.reload();
+        github.reload();
       }}
       onManageServers={onManageServers}
       onManagePods={onManagePods}

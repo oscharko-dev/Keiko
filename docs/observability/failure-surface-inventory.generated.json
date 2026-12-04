@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0bb364c381caa4a2bc789fe718e4824bce3a2b4d75b7977fa47b549af3206bd2"
+    "catalogDigest": "d0e7115bf50fefb68e6bcec91fe69704631b86b34c5e63ae23361fe168ddc2bf"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 747,
-    "proofCount": 773,
-    "resolvedProofCount": 773,
-    "failureClassCount": 421,
+    "operationCount": 752,
+    "proofCount": 778,
+    "resolvedProofCount": 778,
+    "failureClassCount": 425,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -106,11 +106,12 @@
     },
     {
       "surface": "bff",
-      "owners": ["keiko-server"],
-      "ports": ["ServerLogSink"],
+      "owners": ["keiko-connector-runtime", "keiko-server"],
+      "ports": ["ModelGatewayLogSink", "ServerLogSink"],
       "operations": [
         "atlassian.action.outcome",
         "atlassian.connection.checked",
+        "atlassian.credential.cleanup",
         "atlassian.credential.created",
         "atlassian.credential.listed",
         "atlassian.credential.rejected",
@@ -157,6 +158,10 @@
         "files.search.completed",
         "git-change.chat.apply",
         "git-change.chat.description-target.denied",
+        "github.connection.activity",
+        "github.operation.read",
+        "github.pod.activity",
+        "github.transport.failed",
         "http.request.body.cancelled",
         "http.request.body.failed",
         "http.request.body.received",
@@ -973,6 +978,10 @@
     "activity-log-segment": ["lifecycle-crash.loss"],
     "activity-log-sink": ["memory-knowledge.loss", "runtime-packages.loss"],
     "activity-log-sink-failure": ["model-gateway.loss"],
+    "github-operation-read": ["bff.dependency-failure"],
+    "github-pod-lifecycle": ["bff.dependency-failure"],
+    "github-connection-custody": ["bff.dependency-failure"],
+    "github-transport": ["bff.dependency-failure"],
     "atlassian-credential-custody": ["bff.rejection"],
     "chat-admission": ["bff.rejection"],
     "chat-turn": ["bff.dependency-failure"],
@@ -1425,6 +1434,11 @@
     "atlassian.connection.checked.compatibility": [
       "packages/keiko-server/src/atlassian/credentialVerification.compatibility.test.ts"
     ],
+    "atlassian.credential.cleanup.body-free": [
+      "packages/keiko-server/src/atlassian/credentialMetadataDiagnostics.test.ts",
+      "packages/keiko-server/src/atlassian/credentialRecovery.test.ts",
+      "packages/keiko-server/src/atlassian/credentialRollback.test.ts"
+    ],
     "atlassian.credential.created.line": [
       "packages/keiko-server/src/atlassian/credentialActivity.test.ts"
     ],
@@ -1860,7 +1874,8 @@
       "packages/keiko-server/src/coding-runtime/codingRuntimeContextUsageObservation.test.ts"
     ],
     "coding-runtime.descendants.swept.emitted-line": [
-      "packages/keiko-server/src/coding-runtime/darwinRuntimeDescendants.test.ts"
+      "packages/keiko-server/src/coding-runtime/darwinRuntimeDescendants.test.ts",
+      "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts"
     ],
     "coding-runtime.description.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
@@ -2809,6 +2824,22 @@
     ],
     "git.verified-commit.authority.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeVerifiedCommitAuthorityStore.test.ts"
+    ],
+    "github.connection.activity.body-free": [
+      "packages/keiko-server/src/github/connectionRoutes.test.ts"
+    ],
+    "github.operation.read.body-free": [
+      "packages/keiko-server/src/github/chatCatalogRuntime.test.ts",
+      "packages/keiko-server/src/github/chatTurn.test.ts",
+      "packages/keiko-server/src/github/podRoutes.test.ts",
+      "packages/keiko-server/src/github/readActivity.test.ts"
+    ],
+    "github.pod.activity.body-free": [
+      "packages/keiko-server/src/github/podRoutes.test.ts",
+      "packages/keiko-server/src/github/podSupportAnalysis.test.ts"
+    ],
+    "github.transport.failed.body-free": [
+      "packages/keiko-connector-runtime/src/githubHttpProbe.test.ts"
     ],
     "harness.context.compacted.line": [
       "packages/keiko-server/src/harness-context-compactor.test.ts"

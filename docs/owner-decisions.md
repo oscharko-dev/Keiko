@@ -156,6 +156,16 @@ belongs to the central gateway configuration. Local pod storage does not imply l
 providers. Preserve existing model-use policy, containment and audit guards; see
 [Knowledge Pods](local-knowledge/knowledge-pods.md).
 
+## Pods are configured in one place (2026-12-03)
+
+A Jira Pod and a GitHub Pod are created, checked, renewed and removed in the Knowledge Pods hub
+and nowhere else, as a Knowledge Pod is. Central Settings has no connections tab and offers no
+second copy of a Pod or of the connection behind it; Settings keeps the MCP servers, which are
+foreign servers and not Pods. A GitHub Pod is created like a Jira Pod: label, base URL and token
+in one form, then the repositories. The connection behind a GitHub Pod has no page of its own, so
+its token is checked and replaced from the Pod's card and is removed with the last Pod that uses
+it (ADR-0128 D2).
+
 ## Linux desktop is a community tier (2026-11-12)
 
 Keiko promises feature

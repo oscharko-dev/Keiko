@@ -1073,7 +1073,7 @@
   },
   "src/app/components/desktop/widgets/cards/shared/diffView.tsx": {
     "complexity": {
-      "count": 2
+      "count": 1
     },
     "max-lines-per-function": {
       "count": 1

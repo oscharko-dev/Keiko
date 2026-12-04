@@ -1,0 +1,81 @@
+import { assertLabRepository, expectGitHub } from "./lab-api.mjs";
+import { activeFixtureGeneration, readFixtureRegistry } from "./fixture-registry.mjs";
+import { runLabCommand } from "./lab-cli.mjs";
+import { checkedLabEvidence } from "./lab-evidence.mjs";
+import { labRoles } from "./lab-roles.mjs";
+import { labSessionSecrets, loadLabSession, requireLab } from "./lab-session.mjs";
+import { withLabLock } from "./lab-lock.mjs";
+import { verifyFixtureSet } from "./readback.mjs";
+
+const OPERATION = "github-lab-preflight";
+
+function scopesAllowPrivateLab(scopes) {
+  return scopes === null || scopes.split(",").some((scope) => scope.trim() === "repo");
+}
+
+async function repositoryFor(api, selected, actor) {
+  const repository = await assertLabRepository(api, selected);
+  requireLab(
+    repository.permissions?.pull === true && repository.permissions?.push === true,
+    `${actor}-repository-write-required`,
+  );
+  requireLab(
+    scopesAllowPrivateLab(repository.classicScopes),
+    `${actor}-private-repository-scope-required`,
+  );
+  expectGitHub(
+    await api(`/repos/${selected}/pulls?per_page=1`),
+    200,
+    `${actor}-pull-read-permission-required`,
+  );
+  return repository;
+}
+
+async function inspectLabAccess(session, { fetchImpl, signal } = {}) {
+  const { authorApi, reviewerApi, author, reviewer } = await labRoles(session, {
+    fetchImpl,
+    signal,
+  });
+  const repository = await repositoryFor(authorApi, session.repository, "author");
+  const reviewerRepository = await repositoryFor(reviewerApi, session.repository, "reviewer");
+  requireLab(repository.id === reviewerRepository.id, "lab-repository-identity-mismatch");
+  return { authorApi, reviewerApi, author, reviewer, repository };
+}
+
+/** Every normal journey calls this verifier before model startup or invocation. */
+export async function preflight(
+  session,
+  { readRegistry = readFixtureRegistry, ...requestOptions } = {},
+) {
+  const access = await inspectLabAccess(session, requestOptions);
+  const registry = readRegistry(session.directory, access.repository.id);
+  const generation = activeFixtureGeneration(registry);
+  const fixtures = await verifyFixtureSet(
+    access.reviewerApi,
+    access.repository,
+    generation,
+    access.author,
+    access.reviewer,
+  );
+  return { ...access, generation, fixtures };
+}
+
+async function main(args) {
+  const [directory] = args;
+  requireLab(args.length === 1, "usage-preflight-private-directory");
+  const session = loadLabSession(directory);
+  return withLabLock(session.directory, async () => {
+    const verdict = await preflight(session);
+    return checkedLabEvidence(
+      {
+        operation: OPERATION,
+        passed: true,
+        accountCount: 2,
+        fixtureCount: verdict.fixtures.length,
+      },
+      labSessionSecrets(session),
+    );
+  });
+}
+
+await runLabCommand(import.meta.url, OPERATION, main);

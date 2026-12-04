@@ -40,6 +40,13 @@ import {
   invalidatedJiraChatState,
   assertJiraPodInvalidation,
 } from "./chatJiraBinding.js";
+import { isGitHubPodId } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  decodeGitHubChatState,
+  githubChatFields,
+  invalidatedGitHubChatState,
+  nextGitHubChatState,
+} from "./chatGitHubBinding.js";
 import { withImmediateTransaction } from "./transaction.js";
 
 // Issue #3400 (epic #3384) — a chat rarely connects more than one Git comparison at a time; this
@@ -86,6 +93,7 @@ interface ChatRow {
   readonly local_knowledge_scope_json: string | null;
   readonly git_change_scope_json: string | null;
   readonly jira_state_json: string | null;
+  readonly github_pod_state_json: string | null;
   readonly created_at: number;
   readonly updated_at: number;
 }
@@ -526,6 +534,7 @@ function rowToChat(row: ChatRow): Chat {
   const gitChangeScopes = decodeGitChangeScopes(row.git_change_scope_json);
   const chat: Chat = {
     ...jiraChatFields(decodeJiraChatState(row.jira_state_json)),
+    ...githubChatFields(decodeGitHubChatState(row.github_pod_state_json)),
     id: row.id,
     projectPath: row.project_path,
     title: row.title,
@@ -553,7 +562,7 @@ function rowToChat(row: ChatRow): Chat {
 const SELECT_COLUMNS =
   "id, project_path, title, selected_model, branch_label, status, " +
   "connected_scope_paths, connected_scope_at, local_knowledge_scope_json, " +
-  "git_change_scope_json, jira_state_json, created_at, updated_at";
+  "git_change_scope_json, jira_state_json, github_pod_state_json, created_at, updated_at";
 
 const ORDINARY_CHAT = "NOT EXISTS (SELECT 1 FROM coding_history_tasks WHERE chat_id = chats.id)";
 const SQL_LIST = `SELECT ${SELECT_COLUMNS} FROM chats WHERE project_path = ? AND ${ORDINARY_CHAT} ORDER BY created_at ASC`;
@@ -588,7 +597,7 @@ RETURNING ${SELECT_COLUMNS}
 // (Issue #3400) git-change scopes use the same 3-state encoding against a single JSON column.
 // Parameter order: title, model, branch, status, updated_at, apply_scope, scope_paths,
 // apply_scope, scope_at, apply_local_scope, local_scope_json, apply_git_change_scope,
-// git_change_scope_json, apply_jira_state, jira_state_json, id.
+// git_change_scope_json, apply_jira_state, jira_state_json, apply_github_state, github_pod_state_json, id.
 const SQL_UPDATE = `
 UPDATE chats SET
   title = COALESCE(?, title),
@@ -600,7 +609,8 @@ UPDATE chats SET
   connected_scope_at    = CASE WHEN ? = 1 THEN ? ELSE connected_scope_at END,
   local_knowledge_scope_json = CASE WHEN ? = 1 THEN ? ELSE local_knowledge_scope_json END,
   git_change_scope_json = CASE WHEN ? = 1 THEN ? ELSE git_change_scope_json END,
-  jira_state_json = CASE WHEN ? = 1 THEN ? ELSE jira_state_json END
+  jira_state_json = CASE WHEN ? = 1 THEN ? ELSE jira_state_json END,
+  github_pod_state_json = CASE WHEN ? = 1 THEN ? ELSE github_pod_state_json END
 WHERE id = ?
 RETURNING ${SELECT_COLUMNS}
 `;
@@ -1077,6 +1087,7 @@ export function previewChatScopeUpdate(
   const local = resolveLocalKnowledgeScopePatch(patch);
   const git = resolveGitChangeScopePatch(patch);
   const jira = updatedJiraChatState(existing, patch, options, existing.updatedAt);
+  const github = nextGitHubChatState(existing, patch, options, existing.updatedAt);
   // Explicit empty lists supersede legacy singular fields in the canonical identity.
   return {
     ...existing,
@@ -1084,6 +1095,7 @@ export function previewChatScopeUpdate(
     ...(local === undefined ? {} : { localKnowledgeScopes: local ?? [] }),
     ...(git === undefined ? {} : { gitChangeScopes: git ?? [] }),
     ...(jira === undefined ? {} : jiraChatFields(jira)),
+    ...githubChatFields(github),
   };
 }
 
@@ -1180,6 +1192,7 @@ function updateChatRow(
 ): Chat {
   validateChatUpdate(existing, patch, options);
   const jira = updatedJiraChatState(existing, patch, options, now);
+  const github = nextGitHubChatState(existing, patch, options, now);
   const titleParam = patch.title ?? null;
   const modelParam = patch.selectedModel ?? null;
   const branchParam = patch.branchLabel ?? null;
@@ -1205,6 +1218,8 @@ function updateChatRow(
       gitChangeScope.json,
       Number(jira !== undefined),
       jira === undefined ? null : JSON.stringify(jira),
+      Number(patch.githubPodId !== undefined),
+      github === undefined ? null : JSON.stringify(github),
       existing.id,
     ) as unknown as ChatRow | undefined;
   if (row === undefined) throw notFound("Chat");
@@ -1229,26 +1244,49 @@ export function invalidateJiraPod(
   correlationId?: string,
 ): readonly { readonly previous: Chat; readonly current: Chat }[] {
   assertJiraPodInvalidation(podId, authenticationGeneration);
+  return invalidatePodBindings(db, "jira_state_json", podId, now, correlationId, (chat) =>
+    invalidatedJiraChatState(chat, podId, authenticationGeneration),
+  );
+}
+
+export function invalidateGitHubPod(
+  db: DatabaseSync,
+  podId: string,
+  now: number,
+  correlationId?: string,
+): readonly { readonly previous: Chat; readonly current: Chat }[] {
+  if (!isGitHubPodId(podId)) throw invalidRequest("Invalid GitHub Pod lifecycle state.");
+  return invalidatePodBindings(db, "github_pod_state_json", podId, now, correlationId, (chat) =>
+    invalidatedGitHubChatState(chat, podId),
+  );
+}
+
+function invalidatePodBindings(
+  db: DatabaseSync,
+  column: "jira_state_json" | "github_pod_state_json",
+  podId: string,
+  now: number,
+  correlationId: string | undefined,
+  invalidate: (previous: Chat) => object | undefined,
+): readonly { readonly previous: Chat; readonly current: Chat }[] {
   const changes = withImmediateTransaction(db, () => {
     const rows = db
       .prepare(
-        `SELECT ${SELECT_COLUMNS} FROM chats WHERE CASE WHEN json_valid(jira_state_json) THEN json_extract(jira_state_json, '$.binding.podId') END = ?`,
+        `SELECT ${SELECT_COLUMNS} FROM chats WHERE CASE WHEN json_valid(${column}) THEN json_extract(${column}, '$.binding.podId') END = ?`,
       )
       .all(podId) as unknown as ChatRow[];
     const changed: { previous: Chat; current: Chat }[] = [];
     for (const row of rows) {
       const previous = rowToChat(row);
-      const state = invalidatedJiraChatState(previous, podId, authenticationGeneration);
+      const state = invalidate(previous);
       if (state === undefined) continue;
-      db.prepare("UPDATE chats SET jira_state_json = ?, updated_at = ? WHERE id = ?").run(
-        JSON.stringify(state),
+      const json = JSON.stringify(state);
+      db.prepare(`UPDATE chats SET ${column} = ?, updated_at = ? WHERE id = ?`).run(
+        json,
         now,
         previous.id,
       );
-      changed.push({
-        previous,
-        current: rowToChat({ ...row, jira_state_json: JSON.stringify(state), updated_at: now }),
-      });
+      changed.push({ previous, current: rowToChat({ ...row, [column]: json, updated_at: now }) });
     }
     return changed;
   });

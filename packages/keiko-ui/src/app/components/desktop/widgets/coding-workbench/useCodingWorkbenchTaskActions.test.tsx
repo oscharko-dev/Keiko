@@ -114,6 +114,18 @@ describe("starting a task", () => {
     expect(captureSubmission).not.toHaveBeenCalled();
   });
 
+  it("starts the selected GitHub Pod with the original pull request prompt", async () => {
+    const githubPodId = "d5f5681e-ce98-4c3c-b27e-51d707c9d018";
+    const { result, actions } = setup({ githubPodId });
+    act(() => result.current.composer.onStart("Read pull request #13"));
+    await waitFor(() => expect(actions.start).toHaveBeenCalledOnce());
+    expect(actions.start).toHaveBeenCalledWith(
+      "Read pull request #13",
+      expect.objectContaining({ githubPodId, issue: undefined }),
+    );
+    expect(previewIssueMock).not.toHaveBeenCalled();
+  });
+
   it("sends the Jira Pod the person picked with the start, and no key when none was", async () => {
     const jiraPodId = "d5f5681e-ce98-4c3c-b27e-51d707c9d018";
     const picked = setup({ jiraPodId });

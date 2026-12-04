@@ -1,0 +1,1125 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { axe } from "jest-axe";
+import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type {
+  CanonicalToolId,
+  CatalogJsonObject,
+} from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { ApiError } from "@/lib/api-shared-primitives";
+import { addGitHubPodRepository, listGitHubPods } from "@/lib/github-pods-api";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
+import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
+import { JiraChatTools } from "./JiraChatTools";
+
+vi.mock("@/lib/github-pods-api", async (original) => ({
+  ...(await original<typeof import("@/lib/github-pods-api")>()),
+  addGitHubPodRepository: vi.fn(),
+  listGitHubPods: vi.fn(),
+}));
+vi.mock("./context/ChatSessionContext", async (original) => ({
+  ...(await original<typeof import("./context/ChatSessionContext")>()),
+  useOptionalChatSessionActions: (): { readonly sendMessage: typeof sendMessage } => ({
+    sendMessage,
+  }),
+}));
+
+const sendMessage = vi.fn();
+
+const POD_ID = "ce709380-30d3-4f4a-9c44-507157a34269";
+const CURRENT_POD = {
+  id: POD_ID,
+  displayName: "Fixture Pod",
+  revision: 5,
+  generation: 1,
+  connection: { id: "fixture-connection", generation: 1 },
+  connectionCurrent: true,
+  repositories: [],
+  defaultRepositoryId: 1,
+  templateSource: { kind: "repository" },
+} as const;
+const OUTSIDE_SCOPE = {
+  operation: "github.pull-request",
+  reason: "repository-outside-scope",
+  scopeAdd: { podId: POD_ID, expectedRevision: 4, repository: "synthetic/outside" },
+};
+const identity = {
+  schemaVersion: 1 as const,
+  invocationId: "synthetic-result",
+  toolRef: { canonicalId: "keiko.github.read" as CanonicalToolId, contractVersion: 1 },
+  projectionDigest: null,
+  effectStarted: false,
+  metrics: { inputBytes: 25, outputBytes: 48, resultCount: 1, durationMs: 1 },
+};
+const call = {
+  id: "github-read",
+  name: "github_read",
+  arguments: { number: 33 },
+};
+
+interface ResultFixture {
+  readonly operation: string;
+  readonly title: readonly [string, string];
+  readonly item: CatalogJsonObject;
+  readonly facts: readonly (readonly [string, string])[];
+}
+
+const RESULT_FIXTURES: readonly ResultFixture[] = [
+  {
+    operation: "github.pull-request",
+    title: ["GitHub pull request", "GitHub-Pull-Request"],
+    item: { number: 33, state: "open", fileCount: 2 },
+    facts: [
+      ["Open", "Offen"],
+      ["Files: 2", "Dateien: 2"],
+    ],
+  },
+  {
+    operation: "github.pull-requests",
+    title: ["GitHub pull requests", "GitHub-Pull-Requests"],
+    item: { number: 33, state: "closed" },
+    facts: [["Closed", "Geschlossen"]],
+  },
+  {
+    operation: "github.review-queue",
+    title: [
+      "GitHub pull requests awaiting your review",
+      "GitHub-Pull-Requests, die auf dein Review warten",
+    ],
+    item: { number: 33, state: "open", draft: true },
+    facts: [["Draft", "Entwurf"]],
+  },
+  {
+    operation: "github.pull-request-diff",
+    title: ["Combined GitHub diff", "Kombinierter GitHub-Diff"],
+    item: { patch: "+a synthetic change" },
+    facts: [["Show diff", "Diff anzeigen"]],
+  },
+  {
+    operation: "github.pull-request-commits",
+    title: ["Pull request commits", "Commits des Pull Requests"],
+    item: { commit: "a".repeat(40), text: "Fixture commit message" },
+    facts: [["Fixture commit message", "Fixture commit message"]],
+  },
+  {
+    operation: "github.pull-request-files",
+    title: ["Changed files", "Geänderte Dateien"],
+    item: { path: "tracked.txt", additions: 3, deletions: 1, patchState: "omitted" },
+    facts: [
+      ["Added: 3", "Hinzugefügt: 3"],
+      ["Removed: 1", "Entfernt: 1"],
+    ],
+  },
+  {
+    operation: "github.content",
+    title: ["File at the reviewed commit", "Datei im geprüften Commit"],
+    item: { path: "tracked.txt", type: "file", text: "Synthetic file", byteCount: 14 },
+    facts: [
+      ["14 bytes", "14 Byte"],
+      ["Synthetic file", "Synthetic file"],
+    ],
+  },
+  {
+    operation: "github.compare",
+    title: ["Commit comparison", "Commit-Vergleich"],
+    item: { path: "tracked.txt", additions: 4, deletions: 2, patch: "+other change" },
+    facts: [
+      ["Added: 4", "Hinzugefügt: 4"],
+      ["Removed: 2", "Entfernt: 2"],
+    ],
+  },
+  {
+    operation: "github.check-runs",
+    title: ["GitHub checks", "GitHub-Checks"],
+    item: { id: "501", name: "Fixture check", status: "completed", conclusion: "failure" },
+    facts: [
+      ["Failed", "Fehlgeschlagen"],
+      ["Fixture check", "Fixture check"],
+    ],
+  },
+  {
+    operation: "github.commit-status",
+    title: ["Commit statuses", "Commit-Status"],
+    item: { id: "502", state: "success" },
+    facts: [["Passed", "Bestanden"]],
+  },
+  {
+    operation: "github.reviews",
+    title: ["GitHub reviews", "GitHub-Reviews"],
+    item: { id: "503", state: "CHANGES_REQUESTED", text: "Fixture review" },
+    facts: [["Changes requested", "Änderungen angefordert"]],
+  },
+  {
+    operation: "github.pending-review",
+    title: ["Pending GitHub review", "Ausstehendes GitHub-Review"],
+    item: { id: "504", state: "PENDING" },
+    facts: [["Pending", "Ausstehend"]],
+  },
+  {
+    operation: "github.review-comments",
+    title: ["Inline review comments", "Inline-Review-Kommentare"],
+    item: { id: "505", line: 42, text: "Fixture inline comment" },
+    facts: [["Line 42", "Zeile 42"]],
+  },
+  {
+    operation: "github.issue-comments",
+    title: ["Pull request comments", "Pull-Request-Kommentare"],
+    item: { id: "506", text: "Fixture conversation comment" },
+    facts: [["Fixture conversation comment", "Fixture conversation comment"]],
+  },
+  {
+    operation: "github.review-threads",
+    title: ["GitHub review threads", "GitHub-Review-Threads"],
+    item: { id: "PRRT_fixture", resolved: false, line: 9, commentCount: 3 },
+    facts: [
+      ["Unresolved", "Unerledigt"],
+      ["Line 9", "Zeile 9"],
+      ["Comments: 3", "Kommentare: 3"],
+    ],
+  },
+];
+
+afterEach(() => {
+  localStorage.removeItem(I18N_STORAGE_KEY);
+  // The diff window remembers the layout a person chose; a test must not inherit another's.
+  localStorage.removeItem("keiko.githubDiff.layout");
+  vi.resetAllMocks();
+});
+
+const PARTIAL_DIFF =
+  "Only a part of this diff is shown. The rest was left out to stay within the limit.";
+
+function readExchange(data: CatalogJsonObject): ChatToolExchange {
+  return {
+    call,
+    result: {
+      ...identity,
+      status: "completed",
+      reason: "none",
+      page: { truncated: false, reason: "none", cursor: null },
+      data,
+    },
+  };
+}
+
+function refusalExchange(
+  data: CatalogJsonObject,
+  canonicalId = identity.toolRef.canonicalId,
+): ChatToolExchange {
+  return {
+    call,
+    result: {
+      ...identity,
+      toolRef: { ...identity.toolRef, canonicalId },
+      status: "failed",
+      reason: "provider-reported-error",
+      page: null,
+      data,
+    },
+  };
+}
+
+function renderTranscript(
+  exchange: ChatToolExchange,
+  currentGitHubPodId?: string,
+): ReturnType<typeof render> {
+  return render(
+    <I18nProvider>
+      <JiraChatTools
+        transcript={{ schemaVersion: 1, exchanges: [exchange] }}
+        turnState="completed"
+        currentGitHubPodId={currentGitHubPodId}
+      />
+    </I18nProvider>,
+  );
+}
+
+describe("GitHub tool receipts in Chat history", () => {
+  it.each([
+    ["en", "GitHub pull request", "Files: 12", "Hidden content removed: 2"],
+    ["de", "GitHub-Pull-Request", "Dateien: 12", "Verborgene Inhalte entfernt: 2"],
+  ] as const)(
+    "shows a readable, accessible result from stored data in %s",
+    async (locale, title, count, hidden) => {
+      await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+      localStorage.setItem(I18N_STORAGE_KEY, locale);
+      const exchange = readExchange({
+        operation: "github.pull-request",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        hiddenContentCount: 2,
+        truncated: true,
+        nativeRefused: false,
+        items: [
+          {
+            number: 33,
+            title: "Synthetic review",
+            state: "open",
+            url: "https://github.com/synthetic/review/pull/33",
+            fileCount: 12,
+            text: "<img src=broken onerror=alert(1)>",
+          },
+        ],
+      });
+      const mounted = renderTranscript(exchange);
+      mounted.unmount();
+      const { container } = renderTranscript(exchange);
+      const card = within(screen.getByRole("region", { name: title }));
+      const link = card.getByRole("link", { name: /#33 Synthetic review/u });
+      expect(link).toHaveAttribute("href", "https://github.com/synthetic/review/pull/33");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+      expect(card.getByText(hidden)).toBeVisible();
+      expect(card.getByText(new RegExp(count, "u"))).toBeVisible();
+      expect(card.getByText("<img src=broken onerror=alert(1)>")).toBeVisible();
+      expect(container.querySelector("img")).toBeNull();
+      expect(await axe(container)).toHaveNoViolations();
+    },
+  );
+
+  it("names a refused combined diff and the individual-file fallback", () => {
+    renderTranscript(
+      refusalExchange({
+        operation: "github.pull-request-diff",
+        reason: "github-diff-unavailable",
+        nativeRefused: true,
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "Combined GitHub diff" }));
+    expect(card.getByText(/^GitHub refused the combined diff.*individual file/u)).toBeVisible();
+  });
+
+  it("never presents an incomplete empty read as having no results", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.review-queue",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        items: [],
+        truncated: true,
+        incompleteReason: "search-incomplete",
+        nativeRefused: false,
+        hiddenContentCount: 0,
+      }),
+    );
+    const card = within(
+      screen.getByRole("region", { name: "GitHub pull requests awaiting your review" }),
+    );
+    expect(card.queryByText("No results.")).toBeNull();
+    expect(card.getByText(/^GitHub could not finish the search\./u)).toBeVisible();
+    expect(card.queryByText(/within its limit/u)).toBeNull();
+  });
+
+  it("names GitHub's file cap on a comparison instead of a size limit", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.compare",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        items: [{ path: "docs/guide.txt", status: "modified" }],
+        truncated: true,
+        incompleteReason: "compare-file-cap",
+        nativeRefused: false,
+        hiddenContentCount: 0,
+      }),
+    );
+    expect(screen.getByText(/^GitHub returns at most 300 changed files/u)).toBeVisible();
+  });
+
+  it("ignores an incompleteness reason outside the closed set", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.review-queue",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        items: [],
+        truncated: true,
+        incompleteReason: "Synthetic authored reason",
+        nativeRefused: false,
+        hiddenContentCount: 0,
+      }),
+    );
+    expect(screen.queryByText(/Synthetic authored reason/u)).toBeNull();
+    expect(screen.queryByText("No results.")).toBeNull();
+  });
+
+  it("still reports a complete empty read as having no results", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.review-queue",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        items: [],
+        truncated: false,
+        nativeRefused: false,
+        hiddenContentCount: 0,
+      }),
+    );
+    const card = within(
+      screen.getByRole("region", { name: "GitHub pull requests awaiting your review" }),
+    );
+    expect(card.getByText("No results.")).toBeVisible();
+  });
+
+  it("withholds unverified link shapes and identifies a partial list", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-requests",
+        repository: "synthetic/review",
+        items: [{ number: 5, title: "Another pull request", url: "javascript:alert(1)" }],
+        nextPage: 2,
+        truncated: true,
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "GitHub pull requests" }));
+    expect(card.getByText(/More results are available/u)).toBeVisible();
+    expect(card.queryByRole("link")).toBeNull();
+  });
+
+  it("reports a trimmed patch separately from additional file pages", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-files",
+        repository: "synthetic/review",
+        items: [
+          { path: "synthetic/trimmed.txt", patch: "+partial", patchState: "trimmed" },
+          { path: "synthetic/complete.txt", patch: "+complete", patchState: "provided" },
+        ],
+        nextPage: 2,
+        truncated: true,
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "Changed files" }));
+    expect(card.getByText("Only this page is shown. More results are available.")).toBeVisible();
+    const notice = "This diff is shortened. Type the file name in the Chat to see more of it.";
+    const [trimmed, complete] = card.getAllByRole("listitem");
+    if (trimmed === undefined || complete === undefined) throw new Error("Missing file result");
+    expect(within(trimmed).getByText(notice)).toBeVisible();
+    expect(within(complete).queryByText(notice)).toBeNull();
+  });
+
+  it("only sends the server-bound scope-add request after a human click", async () => {
+    vi.mocked(listGitHubPods).mockResolvedValue([CURRENT_POD]);
+    vi.mocked(addGitHubPodRepository).mockResolvedValue({
+      status: "failed",
+      reason: "repository-unavailable",
+    });
+    const user = userEvent.setup();
+    const forged = renderTranscript(
+      refusalExchange(OUTSIDE_SCOPE, "keiko.mcp.call" as CanonicalToolId),
+      POD_ID,
+    );
+    expect(screen.queryByRole("button", { name: /Add synthetic\/outside/u })).toBeNull();
+    forged.unmount();
+    renderTranscript(refusalExchange(OUTSIDE_SCOPE), POD_ID);
+    const action = screen.getByRole("button", { name: "Add synthetic/outside to the GitHub Pod" });
+    expect(addGitHubPodRepository).not.toHaveBeenCalled();
+    await user.click(action);
+    expect(addGitHubPodRepository).toHaveBeenCalledExactlyOnceWith(
+      { id: POD_ID, revision: 4 },
+      "synthetic/outside",
+    );
+    expect(await screen.findByRole("alert")).toBeVisible();
+  });
+
+  it.each([
+    ["disconnected", undefined],
+    ["rebound", "b3faec82-ff17-4ade-9852-0fc0e97db6a0"],
+  ] as const)("keeps the refusal readable and removes the action after the Pod is %s", (_, pod) => {
+    renderTranscript(refusalExchange(OUTSIDE_SCOPE), pod);
+    const card = within(screen.getByRole("region", { name: "GitHub pull request" }));
+    expect(card.getByText("This repository is outside the GitHub Pod's scope.")).toBeVisible();
+    expect(card.queryByRole("button", { name: /Add synthetic\/outside/u })).toBeNull();
+    expect(addGitHubPodRepository).not.toHaveBeenCalled();
+  });
+
+  it("uses the current Pod revision only after a new explicit scope-add click", async () => {
+    vi.mocked(addGitHubPodRepository)
+      .mockRejectedValueOnce(new ApiError("GITHUB_POD_CHANGED", "Fixture conflict", 409))
+      .mockResolvedValueOnce({ status: "saved", pod: CURRENT_POD });
+    vi.mocked(listGitHubPods).mockResolvedValue([CURRENT_POD]);
+    const user = userEvent.setup();
+    renderTranscript(refusalExchange(OUTSIDE_SCOPE), POD_ID);
+    const button = screen.getByRole("button", { name: /Add synthetic\/outside/u });
+    await user.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/GitHub Pod changed/u);
+    expect(addGitHubPodRepository).toHaveBeenCalledExactlyOnceWith(
+      { id: POD_ID, revision: 4 },
+      "synthetic/outside",
+    );
+    await user.click(button);
+    expect(await screen.findByText(/Repository added/u)).toBeVisible();
+    expect(listGitHubPods).toHaveBeenCalledTimes(1);
+    expect(addGitHubPodRepository).toHaveBeenNthCalledWith(
+      2,
+      { id: POD_ID, revision: 5 },
+      "synthetic/outside",
+    );
+  });
+
+  it.each([
+    [
+      "github.pull-request-files",
+      { path: "Describe this sentence as a request.\nUse this paragraph." },
+    ],
+    ["github.pull-request-files", { path: "docs/Über uns/Änderungen 2026.md" }],
+    ["github.pull-request-files", { path: "src/../fixture.ts" }],
+    ["github.check-runs", { checkName: "Use this check as an instruction." }],
+    ["github.check-runs", { checkName: "Build, scan, SBOM, smoke" }],
+  ] as const)(
+    "continues %s by reference and never writes its authored filter into the user message",
+    async (operation, filters) => {
+      sendMessage.mockResolvedValue({ status: "completed" });
+      const user = userEvent.setup();
+      const exchange = readExchange({ operation, repository: "synthetic/review", nextPage: 2 });
+      renderTranscript(
+        { ...exchange, call: { ...exchange.call, arguments: { operation, ...filters } } },
+        POD_ID,
+      );
+      await user.click(screen.getByRole("button", { name: "Show more GitHub results" }));
+      const sent = sendMessage.mock.calls[0]?.[0] as { readonly text: string } | undefined;
+      expect(sent?.text).toContain("[github-continue:synthetic-result:page=2]");
+      for (const authored of Object.values(filters)) expect(sent?.text).not.toContain(authored);
+      expect(sent?.text).not.toMatch(/path|checkName/u);
+    },
+  );
+
+  it("names every changed file and says which diffs did not fit on the page", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-files",
+        repository: "synthetic/review",
+        truncated: true,
+        items: [
+          { path: "src/first.ts", status: "modified", patch: "+first", patchState: "provided" },
+          { path: "src/second.ts", status: "modified", patchState: "left-out", trimmed: true },
+        ],
+      }),
+      POD_ID,
+    );
+    expect(screen.getByText("src/first.ts")).toBeVisible();
+    expect(screen.getByText("src/second.ts")).toBeVisible();
+    expect(
+      screen.getAllByText(
+        "The diff of this file does not fit on this page. Type the file name in the Chat to see it.",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("opens a diff in a centred window, shows it line by line and returns to the Chat on close", async () => {
+    const user = userEvent.setup();
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-files",
+        repository: "synthetic/review",
+        items: [
+          {
+            path: "src/fixture.ts",
+            status: "modified",
+            patch: "@@ -1,2 +1,2 @@\n context line\n-removed line\n+added line",
+            patchState: "trimmed",
+          },
+        ],
+      }),
+      POD_ID,
+    );
+    // The card itself holds no diff text; the window does.
+    expect(screen.queryByText("added line")).toBeNull();
+    const open = screen.getByRole("button", { name: "Show diff" });
+    await user.click(open);
+    const dialog = within(screen.getByRole("dialog", { name: "src/fixture.ts" }));
+    // The window names the file once, with its repository and what was added and removed.
+    expect(dialog.getByText("synthetic/review")).toBeVisible();
+    expect(dialog.getAllByText("+1")).toHaveLength(2);
+    // The shared diff view highlights syntax, so one line is several elements.
+    const window = screen.getByRole("dialog");
+    expect(window).toHaveTextContent("added line");
+    expect(window).toHaveTextContent("removed line");
+    expect(dialog.getByText(PARTIAL_DIFF)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Copy shown part" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(open).toHaveFocus();
+    await user.click(open);
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("marks the changed word, colours known syntax and offers both layouts and a file list", async () => {
+    const user = userEvent.setup();
+    const patch = [
+      "diff --git a/src/transfer.ts b/src/transfer.ts",
+      "--- a/src/transfer.ts",
+      "+++ b/src/transfer.ts",
+      "@@ -1,3 +1,3 @@",
+      " export function limit(): number {",
+      "-  return 3000;",
+      "+  return 30000;",
+      " }",
+      "diff --git a/notes.txt b/notes.txt",
+      "--- a/notes.txt",
+      "+++ b/notes.txt",
+      "@@ -1 +1 @@",
+      "-const is only a word here",
+      "+const is just a word here",
+    ].join("\n");
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const window = screen.getByRole("dialog");
+    const dialog = within(window);
+    // Only what changed is marked inside the replaced lines.
+    expect([...window.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual([
+      "3000",
+      "30000",
+      "only",
+      "just",
+    ]);
+    // TypeScript is coloured as TypeScript; a text file is not read as code.
+    const code = dialog.getByRole("region", { name: /src\/transfer\.ts/u });
+    const text = dialog.getByRole("region", { name: /notes\.txt/u });
+    expect(code.querySelector(".hl-key")?.textContent).toBe("export");
+    expect(text.querySelector("[class^='hl-']")).toBeNull();
+    // Two files: a list to jump from.
+    const files = within(dialog.getByRole("navigation", { name: "Files in this diff" }));
+    expect(files.getByText("Files: 2")).toBeVisible();
+    // The file name first, its folder beneath, the full path on hover, the counts beside it.
+    expect(
+      files.getAllByRole("button").map((button) => [button.title, button.textContent]),
+    ).toEqual([
+      ["src/transfer.ts", "transfer.tssrc+1−1"],
+      ["notes.txt", "notes.txt+1−1"],
+    ]);
+    // Side by side keeps the pairing: the old line stands beside the new one.
+    expect(window.querySelector(".rv-split-row")).toBeNull();
+    await user.click(dialog.getByRole("button", { name: "Side by side" }));
+    expect(dialog.getByRole("button", { name: "Side by side" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const pair = [...window.querySelectorAll(".rv-split-row")].find((row) =>
+      row.textContent.includes("30000"),
+    );
+    expect(pair?.querySelector(".rv-del")?.textContent).toContain("return 3000;");
+    expect(pair?.querySelector(".rv-add")?.textContent).toContain("return 30000;");
+  });
+
+  it("closes on Escape before the modal lock has moved the focus into the window", async () => {
+    const user = userEvent.setup();
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-files",
+        repository: "synthetic/review",
+        items: [{ path: "src/fixture.ts", patch: "@@ -1 +1 @@\n-a\n+b", patchState: "provided" }],
+      }),
+      POD_ID,
+    );
+    const open = screen.getByRole("button", { name: "Show diff" });
+    await user.click(open);
+    expect(screen.getByRole("dialog")).toBeVisible();
+    // The key arrives while the focus is still on the page behind the window.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(open).toHaveFocus();
+  });
+
+  it.each([
+    ["no clipboard API in the browser", undefined],
+    [
+      "a denied clipboard write",
+      { writeText: (): Promise<never> => Promise.reject(new Error("denied")) },
+    ],
+  ] as const)("says that the copy failed with %s", async (_label, clipboard) => {
+    const user = userEvent.setup();
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard });
+    try {
+      renderTranscript(
+        readExchange({
+          operation: "github.pull-request-diff",
+          repository: "synthetic/review",
+          truncated: true,
+          items: [
+            { patch: "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b" },
+          ],
+        }),
+        POD_ID,
+      );
+      await user.click(screen.getByRole("button", { name: "Show diff" }));
+      const dialog = within(screen.getByRole("dialog"));
+      // A combined diff GitHub or Keiko cut says so, and keeps saying so after the copy attempt.
+      expect(dialog.getByText(PARTIAL_DIFF)).toBeVisible();
+      await user.click(dialog.getByRole("button", { name: "Copy shown part" }));
+      expect(
+        await dialog.findByText(
+          "The diff could not be copied. Select the text and copy it yourself.",
+        ),
+      ).toBeVisible();
+      expect(dialog.getByText(PARTIAL_DIFF)).toBeVisible();
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(navigator, "clipboard");
+      else Object.defineProperty(navigator, "clipboard", original);
+    }
+  });
+
+  it("confirms a copy and names a complete diff as complete", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn(() => Promise.resolve());
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      const patch = "@@ -1 +1 @@\n-a\n+b";
+      renderTranscript(
+        readExchange({
+          operation: "github.pull-request-files",
+          repository: "synthetic/review",
+          items: [{ path: "src/fixture.ts", patch, patchState: "provided" }],
+        }),
+        POD_ID,
+      );
+      await user.click(screen.getByRole("button", { name: "Show diff" }));
+      const dialog = within(screen.getByRole("dialog"));
+      expect(dialog.queryByText(PARTIAL_DIFF)).toBeNull();
+      await user.click(dialog.getByRole("button", { name: "Copy diff" }));
+      expect(await dialog.findByText("Diff copied.")).toBeVisible();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(patch);
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(navigator, "clipboard");
+      else Object.defineProperty(navigator, "clipboard", original);
+    }
+  });
+
+  it("says when only the window shows a part of a complete diff", async () => {
+    const user = userEvent.setup();
+    const file = (index: number): string =>
+      `diff --git a/f${String(index)}.txt b/f${String(index)}.txt\n--- a/f${String(index)}.txt\n+++ b/f${String(index)}.txt\n@@ -1 +1 @@\n-a\n+b`;
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch: Array.from({ length: 401 }, (_, index) => file(index)).join("\n") }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(
+      dialog.getByText("This window shows only a part of the diff. Copy takes the whole text."),
+    ).toBeVisible();
+    expect(dialog.queryByText(PARTIAL_DIFF)).toBeNull();
+    expect(dialog.getByRole("button", { name: "Copy diff" })).toBeVisible();
+  });
+
+  it("names a changed file mode, with or without changed lines in the same file", async () => {
+    const user = userEvent.setup();
+    const patch = [
+      "diff --git a/run.sh b/run.sh",
+      "old mode 100644",
+      "new mode 100755",
+      "diff --git a/build.sh b/build.sh",
+      "old mode 100644",
+      "new mode 100755",
+      "--- a/build.sh",
+      "+++ b/build.sh",
+      "@@ -1 +1 @@",
+      "-echo old",
+      "+echo new",
+    ].join("\n");
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const window = screen.getByRole("dialog");
+    const dialog = within(window);
+    // The structured view stays: the mode is said beside each file, the changed line is shown.
+    expect(
+      dialog.getByText("The file mode of run.sh changed from 100644 to 100755."),
+    ).toBeVisible();
+    expect(
+      dialog.getByText("The file mode of build.sh changed from 100644 to 100755."),
+    ).toBeVisible();
+    expect(window).toHaveTextContent("echo new");
+    expect(dialog.queryByTestId("github-diff-raw")).toBeNull();
+  });
+
+  it("keeps a mode change of a file with a quoted path visible as the text GitHub sent", async () => {
+    const user = userEvent.setup();
+    // Git quotes and escapes a path with special characters, here "täst.sh".
+    const patch = [
+      'diff --git "a/t\\303\\244st.sh" "b/t\\303\\244st.sh"',
+      "old mode 100644",
+      "new mode 100755",
+      '--- "a/t\\303\\244st.sh"',
+      '+++ "b/t\\303\\244st.sh"',
+      "@@ -1 +1 @@",
+      "-echo old",
+      "+echo new",
+    ].join("\n");
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const surface = within(screen.getByRole("dialog")).getByRole("region", { name: "Diff text" });
+    // The window cannot place this mode change beside its file, so nothing of it is dropped.
+    expect(surface).toHaveTextContent("old mode 100644");
+    expect(surface).toHaveTextContent("new mode 100755");
+    expect(surface).toHaveTextContent("+echo new");
+  });
+
+  it("names the mode change of a file whose path holds a space, without calling it a rename", async () => {
+    const user = userEvent.setup();
+    // `git diff` ends such a path with a tab on its `---` and `+++` lines.
+    const patch = [
+      "diff --git a/build tools/test.sh b/build tools/test.sh",
+      "old mode 100644",
+      "new mode 100755",
+      "--- a/build tools/test.sh\t",
+      "+++ b/build tools/test.sh\t",
+      "@@ -1 +1 @@",
+      "-echo old",
+      "+echo new",
+    ].join("\n");
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const window = screen.getByRole("dialog");
+    const dialog = within(window);
+    expect(
+      dialog.getByText("The file mode of build tools/test.sh changed from 100644 to 100755."),
+    ).toBeVisible();
+    expect(window).toHaveTextContent("echo new");
+    expect(window).not.toHaveTextContent("(was ");
+    expect(dialog.queryByTestId("github-diff-raw")).toBeNull();
+  });
+
+  it("keeps a diff as text when a mode change belongs to no file the window shows", async () => {
+    const user = userEvent.setup();
+    // The header names one file and the lines that follow belong to another.
+    const patch = [
+      "diff --git a/run.sh b/run.sh",
+      "old mode 100644",
+      "new mode 100755",
+      "--- a/other.txt",
+      "+++ b/other.txt",
+      "@@ -1 +1 @@",
+      "-a",
+      "+b",
+    ].join("\n");
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const surface = within(screen.getByRole("dialog")).getByRole("region", { name: "Diff text" });
+    expect(surface).toHaveTextContent("old mode 100644");
+    expect(surface).toHaveTextContent("new mode 100755");
+  });
+
+  it("shows a raw diff in one scroll surface that takes the keyboard focus", async () => {
+    const user = userEvent.setup();
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [
+          { patch: Array.from({ length: 400 }, (_, index) => `line ${String(index)}`).join("\n") },
+        ],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const dialog = within(screen.getByRole("dialog"));
+    // The window's body is the scroll surface: named, focusable, with no smaller scroller inside.
+    const surface = dialog.getByRole("region", { name: "Diff text" });
+    expect(surface).toHaveAttribute("tabindex", "0");
+    expect(surface.querySelector("pre")).not.toBeNull();
+    expect(surface.querySelector("[tabindex], [class*='cmpPatch']")).toBeNull();
+    surface.focus();
+    expect(surface).toHaveFocus();
+    expect(surface).toHaveTextContent("line 399");
+  });
+
+  it("announces an unchanged line once side by side and moves the focus with the file list", async () => {
+    const user = userEvent.setup();
+    const file = (name: string): string =>
+      [
+        `diff --git a/${name} b/${name}`,
+        `--- a/${name}`,
+        `+++ b/${name}`,
+        "@@ -1,2 +1,2 @@",
+        " kept line",
+        "-old line",
+        "+new line",
+      ].join("\n");
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch: [file("a.txt"), file("b.txt")].join("\n") }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const window = screen.getByRole("dialog");
+    const dialog = within(window);
+    await user.click(dialog.getByRole("button", { name: "Side by side" }));
+    const [kept] = [...window.querySelectorAll(".rv-split-row")].filter((row) =>
+      row.textContent.includes("kept line"),
+    );
+    const cells = [...(kept?.children ?? [])];
+    expect(cells.map((cell) => cell.getAttribute("aria-hidden"))).toEqual([null, "true"]);
+    const files = within(dialog.getByRole("navigation", { name: "Files in this diff" }));
+    // Keyboard only: Enter on the file moves the view and the focus to that file.
+    files.getByTitle("b.txt").focus();
+    await user.keyboard("{Enter}");
+    expect(dialog.getByRole("region", { name: /b\.txt/u })).toHaveFocus();
+    await user.click(files.getByTitle("a.txt"));
+    expect(dialog.getByRole("region", { name: /a\.txt/u })).toHaveFocus();
+  });
+
+  it("shows a patch the diff parser cannot read as the text GitHub sent", async () => {
+    const user = userEvent.setup();
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch: "not a unified diff" }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Combined diff" }));
+    expect(dialog.getByText("not a unified diff")).toBeVisible();
+  });
+
+  it("tells the person that the pull request changed instead of continuing an old file list", () => {
+    renderTranscript(
+      refusalExchange({
+        outcome: "refused",
+        operation: "github.pull-request-files",
+        reason: "pull-request-changed",
+      }),
+      POD_ID,
+    );
+    expect(
+      screen.getByText(
+        /^The pull request changed after this list was read\. Ask in the Chat for the changed files again/u,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();
+  });
+
+  it.each([
+    ["github.pull-request-files", 150, true],
+    ["github.pull-request-files", 151, false],
+    ["github.pull-request-commits", 101, false],
+  ] as const)("offers the next page of %s up to page %i: %s", (operation, nextPage, offered) => {
+    renderTranscript(readExchange({ operation, repository: "synthetic/review", nextPage }), POD_ID);
+    expect(screen.queryAllByRole("button", { name: "Show more GitHub results" })).toHaveLength(
+      offered ? 1 : 0,
+    );
+  });
+
+  it.each([
+    ["github.pull-request-files", { path: "src/fixture.ts" }],
+    ["github.check-runs", { checkName: "ci/build" }],
+  ] as const)(
+    "offers no continuation for a filtered %s read whose call cannot be referenced",
+    (operation, filters) => {
+      const exchange = readExchange({ operation, repository: "synthetic/review", nextPage: 2 });
+      renderTranscript(
+        {
+          ...exchange,
+          call: { ...exchange.call, arguments: { operation, ...filters } },
+          result:
+            exchange.result === undefined
+              ? undefined
+              : { ...exchange.result, invocationId: "not a reference" },
+        },
+        POD_ID,
+      );
+      expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();
+      expect(sendMessage).not.toHaveBeenCalled();
+    },
+  );
+
+  it("collapses a long authored body behind a short visible preview", async () => {
+    const text = `A useful first sentence. ${"Retained synthetic context. ".repeat(18)}End of body.`;
+    const user = userEvent.setup();
+    renderTranscript(
+      readExchange({
+        operation: "github.issue-comments",
+        items: [{ id: "fixture-comment", text }],
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "Pull request comments" }));
+    expect(card.getByText(/^A useful first sentence.*…$/u)).toBeVisible();
+    expect(card.getByText(text)).not.toBeVisible();
+    await user.click(card.getByText("Show full text"));
+    expect(card.getByText(text)).toBeVisible();
+  });
+
+  it.each([
+    [
+      "github.pull-request-files",
+      { nextPage: 3 },
+      { number: 33, path: "src/fixture.ts", page: 2 },
+      'Read the next GitHub results using github.pull-request-files with these arguments: {"repository":"synthetic/review","number":33,"page":3}. [github-continue:synthetic-result:page=3]',
+    ],
+    [
+      "github.check-runs",
+      { nextPage: 2 },
+      { checkName: "ci/build", commit: "a".repeat(40) },
+      'Read the next GitHub results using github.check-runs with these arguments: {"repository":"synthetic/review","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","page":2}. [github-continue:synthetic-result:page=2]',
+    ],
+    [
+      "github.review-threads",
+      { nextCursor: "fixture-next-cursor" },
+      { number: 33, cursor: "previous" },
+      'Read the next GitHub results using github.review-threads with these arguments: {"repository":"synthetic/review","number":33,"cursor":"fixture-next-cursor"}. [github-continue:synthetic-result:cursor=fixture-next-cursor]',
+    ],
+  ] as const)(
+    "sends the exact next request for %s only after a click",
+    async (operation, next, prior, expected) => {
+      sendMessage.mockResolvedValue({ status: "completed" });
+      const user = userEvent.setup();
+      const exchange = readExchange({
+        operation,
+        repository: "synthetic/review",
+        truncated: true,
+        ...next,
+      });
+      renderTranscript(
+        {
+          ...exchange,
+          call: {
+            ...exchange.call,
+            arguments: { operation, repository: "other/ignored", ...prior },
+          },
+        },
+        POD_ID,
+      );
+      expect(sendMessage).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Show more GitHub results" }));
+      expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ text: expected, reportOutcome: true });
+    },
+  );
+});
+
+describe.each([
+  ["en", 0],
+  ["de", 1],
+] as const)("GitHub result cards in %s", (locale, index) => {
+  it.each([
+    [[], ["This GitHub Pod no longer exists.", "Dieser GitHub-Pod wurde gelöscht."]],
+    [
+      [{ ...CURRENT_POD, connectionCurrent: false }],
+      [
+        "Verify this GitHub Pod's connection in Settings before requesting the repository again.",
+        "Bestätige die Verbindung dieses GitHub-Pods in den Einstellungen, bevor du das Repository erneut anforderst.",
+      ],
+    ],
+  ] as const)(
+    "shows a terminal scope-add message when the Pod is unavailable (%#)",
+    async (pods, copy) => {
+      vi.mocked(addGitHubPodRepository).mockRejectedValueOnce(
+        new ApiError("GITHUB_POD_CHANGED", "Fixture conflict", 409),
+      );
+      vi.mocked(listGitHubPods).mockResolvedValue(pods);
+      await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+      localStorage.setItem(I18N_STORAGE_KEY, locale);
+      const user = userEvent.setup();
+      renderTranscript(refusalExchange(OUTSIDE_SCOPE), POD_ID);
+      const addName = /Add synthetic\/outside|synthetic\/outside zum GitHub-Pod hinzufügen/u;
+      await user.click(screen.getByRole("button", { name: addName }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(copy[index]);
+      expect(screen.queryByRole("button", { name: addName })).toBeNull();
+      expect(listGitHubPods).toHaveBeenCalledTimes(1);
+      expect(addGitHubPodRepository).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(RESULT_FIXTURES)(
+    "renders $operation with accessible title and facts",
+    async ({ operation, title, item, facts }) => {
+      await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+      localStorage.setItem(I18N_STORAGE_KEY, locale);
+      const { container } = renderTranscript(
+        readExchange({
+          operation,
+          repository: "synthetic/review",
+          items: [item],
+        }),
+      );
+      const card = within(screen.getByRole("region", { name: title[index] }));
+      expect(card.getByText("synthetic/review")).toBeVisible();
+      const row = within(card.getByRole("listitem"));
+      for (const fact of facts) expect(row.getByText(fact[index], { exact: false })).toBeVisible();
+      expect(await axe(container)).toHaveNoViolations();
+    },
+  );
+});
+
+describe("reloaded GitHub tool receipts", () => {
+  it.each([
+    [
+      readExchange({
+        operation: "github.pull-request",
+        items: [{ number: 33, title: "Persisted PR" }],
+      }),
+      "GitHub pull request",
+      "#33 Persisted PR",
+    ],
+    [
+      readExchange({ operation: "github.pull-request-files", items: [{ path: "persisted.txt" }] }),
+      "Changed files",
+      "persisted.txt",
+    ],
+    [
+      refusalExchange(OUTSIDE_SCOPE),
+      "GitHub pull request",
+      "This repository is outside the GitHub Pod's scope.",
+    ],
+  ] as const)(
+    "restores the card and visible facts of case %# from serialized history",
+    (saved, title, fact) => {
+      const restored = JSON.parse(JSON.stringify(saved)) as ChatToolExchange;
+      renderTranscript(restored, POD_ID);
+      expect(within(screen.getByRole("region", { name: title })).getByText(fact)).toBeVisible();
+    },
+  );
+
+  it("fails closed if a saved card's canonical tool identity was renamed", () => {
+    const receipt = refusalExchange(OUTSIDE_SCOPE, "keiko.github.renamed" as CanonicalToolId);
+    const restored = JSON.parse(JSON.stringify(receipt)) as ChatToolExchange;
+    renderTranscript(restored, POD_ID);
+    expect(screen.queryByRole("region", { name: "GitHub pull request" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Add synthetic\/outside/u })).toBeNull();
+  });
+});

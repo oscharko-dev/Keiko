@@ -534,6 +534,73 @@ nor a credential store. Attachments remain transient and are not represented as 
 ADR-0114 defines per-chat hydration, conflict resolution, acknowledged window closure, and the
 unload warning while a private write or attachment remains unsaved.
 
+#### Connector Pod bindings
+
+Migration 87 stores GitHub Pod bindings in `chats.github_pod_state_json`. The value carries only
+an opaque Pod identifier, a binding generation and a local connection timestamp. A GitHub binding
+update preserves the bytes of `jira_state_json`. The migration moves the nested binding written by
+preview builds out of that value and leaves existing Jira-only rows untouched. The released Jira
+state decoder continues to read the Jira value with its existing closed schema. Downgrades remain
+subject to the store's `user_version` compatibility guard.
+
+The shared Pod invalidation owner clears affected Chat bindings, revokes their prior authority,
+and interrupts generations whose source identity changed. Each connector retains its own verified
+scope and credential generation. Deleting a GitHub Pod increments the affected Chats' binding
+generations and records their unbinds at the delete correlation. Jira credential invalidation
+preserves the independent GitHub binding.
+
+Both Pod families use `localConnectorPodOwnerDigest`, `revokeChatPodAccess` and
+`finishPodChatInvalidations` in
+[`connector-pod-lifecycle.ts`](../../packages/keiko-server/src/connector-pod-lifecycle.ts) for the
+owner identity, Chat grant revocation and affected-run interruption. `invalidateJiraPod` and
+`invalidateGitHubPod` in [`chats.ts`](../../packages/keiko-server/src/store/chats.ts) call the same
+`invalidatePodBindings` transaction for their respective persisted binding. The adapters find the
+owner in the records that carry the corresponding authority:
+
+- Jira's `listOwnedJiraPods`, `findOwnedJiraPod` and `isReadyJiraPod` in
+  [`jiraPodAccess.ts`](../../packages/keiko-server/src/atlassian/jiraPodAccess.ts) find the caller's
+  Data Center credentials by owner digest and Pod ID. Readiness uses verification status and
+  checks for a pending operation. `jiraChatUpdateOptions` in
+  [`jiraChatBindingPatch.ts`](../../packages/keiko-server/src/atlassian/jiraChatBindingPatch.ts)
+  records that credential's authentication generation and verification revision in the Chat binding.
+  `pendingLivePodOperation` and `updateLivePod` in
+  [`atlassian-credential-custody.ts`](../../packages/keiko-connectors/src/atlassian-credential-custody.ts)
+  advance the generations and persist the pending intent before rotating the same credential.
+- GitHub's `requestAuthority` in
+  [`podRoutes.ts`](../../packages/keiko-server/src/github/podRoutes.ts) captures the app-session
+  rotation and owner for repository discovery and editing, then rechecks both across awaits. A
+  token can prove access to multiple repositories, and a Pod selects a particular set. `#find` and
+  `#original` in [`podRuntime.ts`](../../packages/keiko-server/src/github/podRuntime.ts) check the
+  owner and edit revision on that Pod record. `#selection` proves the selected repositories through
+  the bound connection. `resolve` rechecks its connection and scope generations. The write lease
+  in `#commit` and `remove` protects the record, and `remove` detaches the Chats before removing it
+  so a Chat-store failure leaves a valid retry against the same revision.
+
+`withBoundJiraPod` and `withBoundGitHubPod` in
+[`productionCodingRuntimeResolver.ts`](../../packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts)
+select the verified binding for the shared `consumeStartConfirmation` claim. `runPrivateFinalizer`
+closes both services when that run ends. Both relay adapters use `bindPodRelayLifetime` and
+`createPodRelayDisposer` in
+[`connector-pod-relay.ts`](../../packages/keiko-server/src/coding-runtime/connector-pod-relay.ts) to
+bind the relay signal to the run and share a single teardown among concurrent closes.
+
+The relay entries have different admission and retirement rules:
+
+- `CodingJiraPodService.entry` in
+  [`codingJiraPodMcp.ts`](../../packages/keiko-server/src/coding-runtime/codingJiraPodMcp.ts) keys
+  each entry by the Pod's authentication and verification generations, run and selected scopes.
+  The scopes change which tools can appear in the catalog, including tools with durable approval
+  and recovery records. `closeRun` finds every entry for the run. `forget` keeps the entry in the
+  capacity limit until its idempotent disposal settles. `disposeEntry` releases pending human
+  input and finishes registered private Jira sessions as well as closing the MCP endpoint and host.
+- `CodingGitHubPodService.#entry` in
+  [`codingGitHubPodMcp.ts`](../../packages/keiko-server/src/coding-runtime/codingGitHubPodMcp.ts) uses
+  one entry per run because the catalog has one read scope. `#current` checks the chosen Pod and
+  connection generations, and the invocation checks read scope again at effect time. `connections`
+  retains the observed relay so a closed generation stays revoked. `closeRun` aborts the relay and
+  keeps the run in the capacity limit until its endpoint and host have closed. It emits the
+  correlated unbind once per confirmed binding, including a run that ended before opening an endpoint.
+
 ### D6 — Path validation policy (fail-closed)
 
 All path validation for project paths is centralized in `src/ui/store/validation.ts`. No path

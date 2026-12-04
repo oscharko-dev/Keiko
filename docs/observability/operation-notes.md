@@ -1556,6 +1556,66 @@ paths, URLs and credential values are excluded. A known configuration refusal on
 Settings write is recorded through the routine diagnostic channel with code
 `mcp-settings-update-invalid`.
 
+## GitHub connection settings
+
+`github.connection.activity` records list, create, verify, update, delete and retired-credential
+cleanup. A refused operation records its closed reason, including a cancelled client request,
+revoked authorization, a storage problem or an internal fault. Its correlation joins the request,
+transport and redacted diagnostic records. It carries no GitHub account, target URL, repository,
+credential reference, token or upstream response body.
+
+`github.transport.failed` records the closed `read` or `verify` phase and reason when the governed
+GitHub transport converts an exception into a connector outcome. Its correlation joins any
+gateway attempt, including when DNS admission or response projection fails outside the request.
+It carries no error message, upstream response, credential or endpoint.
+
+`github.connection.activity` records every refusal of a connection request, also the ones that
+never reach custody: a malformed or unsupported mutation and a rejected body as `invalid-request`,
+a request without a paired app session as `authorization-changed`, and a request to remove a
+connection that a Pod still names as `connection-in-use`.
+
+`github.pod.activity` records repository-selection and lifecycle outcomes, including binds and
+unbinds. A repository a person names by `owner/name` in the Pod form is one `find-repository`
+line: `completed` with `count` 1, or `refused` with the closed reason, such as
+`repository-unavailable` or `invalid-arguments`; the name itself is never recorded. A Pod moved
+to another connection whose old connection no Pod uses any more records that connection's
+removal as a `delete` line of the connection operation under the update's correlation, or a
+refused one when its token could not be removed; the next Pod listing finishes that removal and
+records it as a further `delete` line under the listing's correlation. A Pod request its client closed is refused with
+`request-cancelled` and answered 499; it
+is not an internal failure and emits no server diagnostic. A token replacement is one
+`rotate-token` line under the request's correlation: `completed` with the number of Pods that now
+use the new token as `count`, or `refused` with the closed reason when no Pod moved, for instance
+a rate limit, or `different-account` when the new token belongs to another GitHub account than
+the one it would replace. A replacement a rate limit or an unreachable GitHub paused is `paused`
+with the number of Pods moved so far as `count` and the cause as `reason`; going on with it,
+by its repeat or from the card, is a further `rotate-token` line with the count reached then.
+A replacement that moved none of its Pods without another reason, because they changed while it
+ran or a full store had a Pod that would keep the replaced token, is `refused` with `changed`.
+A full store's replacement whose proofs grew too old a second time ends with every Pod on its
+working token and is `refused` with the reason it paused for.
+Ending a paused replacement from the card is one `end-rotation` line: `completed` with the number
+of Pods on the new token as `count`. A
+repeat of a finished replacement is answered from its record and records the same outcome again. The connection operation records the stored new token as `create` and each token
+the replacement removed as `delete` under the same correlation; a stored token that could not be
+removed is a refused `delete` with `storage-unavailable` and a server diagnostic, and it is
+removed by the next listing or attempt. Neither line carries the token, the attempt key or a
+connection id. `github.operation.read` records the
+closed operation name, outcome, hidden-content count and whether the result was trimmed,
+including repository listings from the Pod form. A refusal carries
+the closed cause, including a changed connection, invalid arguments, cancellation, a thrown
+transport error or an internal read failure. A page of changed files that no longer belongs to
+the list it continues is refused as `pull-request-changed`: the pull request's own read, made
+under the same correlation before the page, reported another head or base, or the list a
+continuation belongs to could not be named. The correlation joins the request, provider and
+transport records without retaining the repository name, pull request number, author text or
+credential.
+
+`atlassian.credential.cleanup` records a failed vault rollback and the recovery of orphaned
+credential entries. Refusals carry a closed error kind. Recovery records the affected count
+under its request correlation. The original metadata failure remains the caller-visible error
+when rollback also fails.
+
 ## Portable launch policy context
 
 `portable.launch.failed` retains the first closed launch `reason`, the `launcherBox` note outcome,

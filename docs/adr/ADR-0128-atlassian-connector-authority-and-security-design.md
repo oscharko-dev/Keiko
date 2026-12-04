@@ -139,6 +139,102 @@ connector execution imports no model-provider SDK.
 
 ### D2 — Credential custody: a dedicated secret vault, opaque `authRef`, write-only surface
 
+**GitHub connection custody (#4603).** GitHub uses the same connector custody transaction,
+lease and current-generation primitives as Jira. Its connection route accepts a fine-grained or
+classic personal access token, stored in the dedicated `github-connector-credentials.vault`
+domain. A connection ID and a generation identify the public metadata. The token can only be
+resolved by the server-owned transport for the matching generation. Rotation advances the
+generation and unstored or retired credentials cannot authorize a request. Cleanup faults are
+classified in the Activity Log and reclaimed on a later authorized vault open. Existing Jira
+metadata, vault paths, authentication schemes and live-Pod intents keep their existing formats.
+
+A GitHub connection has no page of its own (owner decision 2026-12-03). The GitHub Pod form in the
+Knowledge Pods hub creates it, and the Pod's card checks it and replaces its token. Whether a
+connection is still in use is decided by the server alone, under the lease that serializes every
+Pod write: removing a Pod retires the stored token when no other Pod names the connection, and a
+request to remove a connection that a Pod names is refused as `connection-in-use`, whoever asks.
+A form that saved a connection and closed without a Pod asks for its removal, which therefore
+cannot delete a token a saved Pod uses. The Pod form lists the account's repositories page by
+page and also takes a repository by `owner/name`
+(`GET /api/github-connectors/connections/:id/repository`), proven like one added to a saved Pod
+and stored by nothing until the Pod is saved; a repository found that way joins the selection as
+it is when GitHub answered, once and within the repository limit; a name the full selection could
+not take stays in the field next to the limit notice. A Pod moved to another
+connection takes the connection it left along, with its token, when no Pod, active or being
+removed, uses it any more and no unfinished token replacement names it. The connection it left is
+recorded in the same Pod-store write as the move, so a request that stops right after the move, or
+a token that cannot be removed then, is retired by the next listing. Only the exact generation the
+Pod used goes, on a move and on a removal alike: a token saved under the connection since stays. A
+token that cannot be removed is reported while the move stays saved. A token is replaced without
+overwriting the working one:
+the new token becomes a connection of its own, each Pod moves onto it only after its repositories
+were proven with it, and the previous connection goes once no Pod is left on it. The server owns
+that replacement as one request (`POST /api/github-connectors/connections/:id/rotate`): a record
+that names both connections with the generation it owns is durable before the new token is
+stored. The new token must belong to the same GitHub account as the one it replaces: a Pod keeps
+the account it reads as, and custody compares the account before it stores anything, so a token
+of another account never becomes a connection. The new token is also verified at the network class
+(public or private) its connection was admitted with: only a change of the connection itself may
+admit an Enterprise Server host under another class. A
+connection stored under the same id at another generation holds a token saved since; the rotation
+neither moves Pods away from it nor removes it. The repositories of
+the affected Pods are proven once each under one concurrency bound. The work goes in steps of at
+most 250 distinct repositories: the Pods a step completes move in a single write. Each attempt
+has a durable record (`github-token-rotations.metadata.json`, at most 64) that names the Pods
+admitted at the start with their revision and what became of each: `moved`, `kept` or `pending`.
+A Pod the new token cannot serve, and one that changed or went since it was admitted, is `kept`
+on its working token. A rate limit or an unreachable GitHub pauses the rotation: the steps
+before it are written and the Pods after it stay `pending`, so GitHub's hourly limit costs one
+step and not the whole replacement. A refusal of the new token itself ends the rotation, and the
+Pods still pending stay on the previous token. A paused rotation is shown on every Pod of its
+two connections with the operation it is, and goes on from either of them without the token
+(`POST /api/github-connectors/connections/:id/rotation/resume`), or by a repeat with its key, and
+only for the Pods still pending. A rotation stays `running`, and its process's, until the request
+that runs it wrote how it ended: a pause is written once, by that request, so no other process can
+take the rotation up or end it while that request still has its pause to write, and a request writes
+nothing more of a rotation another process took up. The owner can also end it
+(`POST /api/github-connectors/connections/:id/rotation/end`, refused as busy while it runs): the
+Pods still pending keep their working token, a token no Pod uses any more goes, GitHub is asked nothing, and the connections can
+be given a further token. Going on and ending both name the operation the card shows, so a view
+that is out of date cannot act on a later rotation of the same connection. A paused rotation whose replaced connection has a token saved
+since, or whose new token is gone, can never go on: the next listing finishes it, and its
+pending Pods keep the token they have. So does one whose pending Pods were all removed, changed or
+moved to another connection meanwhile; a finished rotation then retires each of its two tokens,
+at the generation it owns, that no Pod uses. A finished rotation is terminal: a repeat with its key, also
+after a restart, is answered from the record, asks GitHub nothing and moves no Pod admitted
+later. A request for a connection no Pod uses stores nothing and keeps no record. One connection is rotated by one request at a time and has at most one open rotation; a
+paused one that moved no Pod gives way to a new attempt and its stored token goes with it. A
+running record names the process that runs it. Another runtime or process on the same state
+leaves a running rotation alone while that process lives and refuses to go on with it as busy;
+one whose process is gone, or whose runtime in this process stopped, is settled. A
+rotation that stopped anywhere is settled by its repeat or by the next listing: with Pods on the
+new token it is paused, without it is undone and its stored token removed, and no further token
+is stored for a connection while one that no Pod took could not be removed. When the store
+already holds its 32 connections, the rotation may hold the new token as a 33rd while it runs and
+moves every admitted Pod or none, so a full store can still replace a token. Custody decides this
+under the lease that stores the new token, so a store that filled while the token was verified is
+treated the same way. That 33rd connection is staged: only its rotation reads it, no listing shows
+it, and no Pod can be bound to it, nor its repositories listed or its token removed, until the
+rotation moves every Pod onto it. It is then promoted, and the replaced connection goes, in one
+metadata write, so the store never lists more than 32 connections; a rotation stopped after its
+Pods moved and before that write is promoted by the next listing. A token saved under the replaced
+connection since its Pods moved stays only while the store has room for it beside the promoted
+one; otherwise it goes in that write too, since no Pod uses it. Until that write, the replaced
+connection takes no further Pod, because the store has room for only one of the two. The store
+holds at most one staged connection and counts it apart from its bound. No Pod moves while a Pod the
+rotation did not admit, active or being removed, would keep the replaced token, because the store
+would then stay over its bound. Such a rotation keeps the repositories it proved with its record,
+in batches that each keep the time GitHub was asked for them, so one a rate limit paused goes on
+after the last step it proved; a batch older than one window of GitHub's primary rate limit (an
+hour) is asked again, and the age of every proof is checked once more before the Pods move. It
+asks again once: when its proofs grow too old a second time, the rotation cannot move its Pods
+inside the time a proof stands for and finishes with every Pod on its working token, for the
+reason it paused. When a new attempt
+would bring the records past 32, the oldest finished records whose token is gone are dropped; a
+record whose token could not be removed yet is never dropped. A Pod removal
+is durable before its Chats are detached and is finished by a retry or the next listing. Central
+Settings keeps MCP servers only; it has no connections tab.
+
 **Auth scheme is a closed enum, not a fork:** `AtlassianConnectorAuthScheme = "basic-api-token" |
 "bearer-pat"`. Cloud connectors use `basic-api-token`
 (`Authorization: Basic base64(email:api_token)`). The additive Jira Data Center variant
@@ -213,6 +309,44 @@ carry a reflected `Authorization` value). This holds in every mode, including Fu
 autonomy mode can request or receive the raw credential.
 
 ### D3 — Governed egress: single-host allowlist, shared transport, fail-closed redirects
+
+**GitHub target admission (#4603).** The connection URL determines fixed REST and GraphQL roots.
+GitHub.com uses `api.github.com`, data-resident Enterprise Cloud uses `api.<tenant>.ghe.com`, and
+Enterprise Server uses `/api/v3` and `/api/graphql` under the saved HTTPS origin and context path.
+Hosted targets are pinned to public addresses. Enterprise Server may use a public or private
+target class bound by verification. Each request applies the same governed connector HTTP, DNS
+and proxy pinning, and custom CA trust as Jira. GitHub rejects loopback, metadata addresses and
+redirects. The Enterprise Server metadata probe carries no token, unless the server answers it
+with 401 as one in private mode does; it is then asked again with the token, at the address the
+person entered for it. Otherwise only the authenticated identity probe and scoped API reads
+receive the token, subject to current connection authority. Enterprise Server 3.20, the lowest
+release the connector was qualified against, is the supported floor; a later release is admitted
+as observed, as Jira Data Center is, so a customer's server does not wait for a Keiko release. The
+address a person types is kept with `https://` added when no scheme was typed, the host in lower
+case and its default port dropped; another scheme, user information, a query, a fragment and an
+ambiguous path are still refused. An on-premises network's NO_PROXY may name address ranges
+(`10.0.0.0/8`); a range bypasses the proxy for a target written as an address in it.
+
+**A GitHub read is bound to the approved repository ID.** A Pod stores the ID GitHub reported at
+admission. REST reads address the repository by that ID (`/repositories/{id}/…`), so a slug that
+later names another repository cannot redirect a bound Chat or Coding run. Two reads have no ID
+route and are bound in their own way, after `GET /repositories/{id}` returned the approved ID and
+the stored slug. Review threads are looked up in GraphQL by the node ID that check returned, and
+the answer must carry the approved `databaseId`. The review queue is a search by name, so every
+item it returns is confirmed by an ID-addressed read of that pull request whose node ID must
+equal the item's. A mismatch refuses the whole read with no content. The exact credential floor is applied
+twice: by the transport on the wire response, and again on every text a projection decodes from
+it, through a check the transport supplies, so the token never leaves the transport.
+
+**GitHub content never authorizes a write.** A Chat that also binds a Jira Pod offers and admits no
+Jira write while GitHub content is before the model: after a GitHub read in the current turn, and
+in every later turn while the Chat's stored history holds a GitHub result, because the
+conversation projection re-supplies those results as untrusted observations. Reads stay
+available. A person who wants to write to Jira after reading a pull request does so in a Chat
+without that history. A pull request the person linked stays authoritative for its number: when
+the message names that number nowhere outside the link, a read of it addresses the linked
+repository whatever repository the model supplies, so a link outside the Pod is refused with the
+add-repository offer instead of being answered from another repository.
 
 **Allowlist derivation:** at connector creation, the base URL is validated (HTTPS only; no
 userinfo; no query string; no fragment — mirroring the #2240 AC for `AtlassianConnectorDescriptor`)
@@ -2752,6 +2886,12 @@ The following capabilities remain deferred:
   reopening of this record.
 
 ### D8 — Honest permissions posture
+
+The GitHub Pod card reports only the classic scopes present in GitHub's authentication response.
+An absent fine-grained permissions declaration remains **not yet verified**. The GitHub Pod's
+repository selection proves bounded metadata and pull-request read access. Other observations
+remain unproven until an operation can verify them. Keiko never turns incomplete observations
+into permissions or widens the token's access.
 
 A synced pod, and every live read or write action, reflects the visibility and permissions of the
 **token identity at the moment of the call** — a point-in-time snapshot, not a live or continuously

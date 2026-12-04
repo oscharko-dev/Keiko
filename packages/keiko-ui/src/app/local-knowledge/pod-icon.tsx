@@ -1,14 +1,17 @@
 import Image from "next/image";
 import type { ReactNode } from "react";
+import type { LocalKnowledgeConnectorKind } from "./connector-drag";
 
 /** Shared Pod identity: the same glyph at list, drag-preview and workspace sizes. */
 export function PodIcon({
   kind,
   size = 15,
 }: {
-  readonly kind: "capsule" | "capsule-set" | "jira-live";
+  readonly kind: LocalKnowledgeConnectorKind;
   readonly size?: number;
 }): ReactNode {
+  if (kind === "github-live")
+    return <Image src="/assets/icons/github.svg" alt="" width={size} height={size} unoptimized />;
   return kind === "jira-live" ? (
     <Image
       src="/assets/brands/jira.svg?v=ad20a139"

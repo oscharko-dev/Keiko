@@ -1,3 +1,4 @@
+import type { LocalKnowledgeConnectorKind } from "@/app/local-knowledge/connector-drag";
 import type { WindowType } from "./WindowsRegistry";
 import type { SelectedScopeKind } from "@/lib/types";
 
@@ -38,7 +39,7 @@ export interface Connection {
   readonly boundRelativePath?: string;
   readonly boundScopeElided?: true;
   readonly boundScopeFingerprint?: string | undefined;
-  readonly boundConnectorKind?: "capsule" | "capsule-set" | "jira-live";
+  readonly boundConnectorKind?: LocalKnowledgeConnectorKind;
   readonly boundConnectorId?: string;
   readonly boundGitChangeBaseRef?: string;
   readonly boundGitChangeHeadRef?: string;

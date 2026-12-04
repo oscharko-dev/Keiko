@@ -56,6 +56,7 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { CapsuleSetComposeDialog } from "./capsule-set-compose";
+import { GitHubPodsPanel } from "@/app/components/desktop/widgets/connectors/GitHubPodsPanel";
 import { AtlassianConnectorsPanel } from "@/app/components/desktop/widgets/connectors/AtlassianConnectorsPanel";
 import podStyles from "@/app/components/desktop/widgets/connectors/connectors.module.css";
 import { PodActionsMenu } from "@/app/components/desktop/widgets/connectors/PodActionsMenu";
@@ -1349,6 +1350,7 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
         {/* Jira Live Pods follow the pods this page creates and indexes: a live connection is a
             separate kind of source, and listing it first pushed the person's own pods below it. */}
         <AtlassianConnectorsPanel jiraLive />
+        <GitHubPodsPanel />
       </section>
       {createDialogOpen ? (
         <CreateCapsuleDialog

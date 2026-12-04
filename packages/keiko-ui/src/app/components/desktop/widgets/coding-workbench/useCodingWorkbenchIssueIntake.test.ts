@@ -34,6 +34,26 @@ describe("prompt-driven issue intake", () => {
     expect(preview).not.toHaveBeenCalled();
   });
 
+  it.each([
+    "Read pull request #13",
+    "Read PR acme/repo#13",
+    "Read https://github.com/acme/repo/pull/13",
+  ])("lets the selected GitHub Pod handle %s", async (prompt) => {
+    const { result } = mount();
+    const start = vi.fn();
+    await act(() => result.current.submit(prompt, start, true));
+    expect(start).toHaveBeenCalledWith(undefined);
+    expect(preview).not.toHaveBeenCalled();
+  });
+
+  it("still resolves an explicit issue mentioned alongside a pull request", async () => {
+    preview.mockResolvedValue(response);
+    const { result } = mount();
+    const start = vi.fn();
+    await act(() => result.current.submit("Compare PR #40 with issue #13", start, true));
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ issueRef: "#13" }));
+  });
+
   it("resolves a pasted issue before starting with the server-owned digest", async () => {
     preview.mockResolvedValue(response);
     const { result } = mount();

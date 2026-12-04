@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import type {
   AtlassianConnectorMetadata,
   listAtlassianConnectors,
@@ -44,10 +44,12 @@ export function usePodChoices(
   const [loading, setLoading] = useState(initiallyBound);
   const [failed, setFailed] = useState(false);
   const [version, setVersion] = useState(initiallyBound ? 1 : 0);
+  // An effect event: a reader that is a new function on every render never reads again by itself.
+  const read = useEffectEvent(() => list());
   useEffect(() => {
     if (version === 0) return;
     let active = true;
-    void list()
+    void read()
       .then((items) => {
         if (active) setPods(podChoices(items));
       })
@@ -60,7 +62,7 @@ export function usePodChoices(
     return (): void => {
       active = false;
     };
-  }, [list, version]);
+  }, [version]);
   useConnectorRefresh(() => {
     setLoading(true);
     setFailed(false);

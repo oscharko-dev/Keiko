@@ -220,7 +220,7 @@ describe("checkArchitectureImportPolicy", () => {
       "adr-0112-provider-runtime-no-internal-bypass": 3,
       "adr-0128-connectors-no-direct-egress": 6,
       "adr-0185-connector-runtime-http-only": 2,
-      "adr-0185-provider-no-host": 4,
+      "adr-0185-provider-no-host": 5,
       "adr-0185-server-connector-runtime-package-export": 2,
       "gen-arch-coding-runtime-restricted-egress": 1,
       "gen-perf-cli-001-cli-heavy-graphs-load-lazily": 1,

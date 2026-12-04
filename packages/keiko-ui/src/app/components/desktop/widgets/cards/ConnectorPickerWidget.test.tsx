@@ -3,11 +3,13 @@
 // Tests cover: loading state, error state, empty state, capsule/capsule-set rendering,
 // selection dispatch (onSelect called with correct kind+id), and the Knowledge Pod management action.
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
+import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { GITHUB_CONNECTORS_CHANGED_EVENT, listGitHubPods } from "@/lib/github-pods-api";
 import { clearKnowledgeCatalogCacheForTests } from "../../knowledge-catalog";
 import { ConnectorPickerWidget } from "./ConnectorPickerWidget";
 import type {
@@ -33,6 +35,10 @@ vi.mock("@/lib/local-knowledge-api", () => ({
     }
   },
 }));
+vi.mock("@/lib/github-pods-api", async (original) => ({
+  ...(await original<typeof import("@/lib/github-pods-api")>()),
+  listGitHubPods: vi.fn(),
+}));
 
 import { fetchCapsules, fetchCapsuleSets } from "@/lib/local-knowledge-api";
 
@@ -43,6 +49,48 @@ beforeEach(() => {
   clearKnowledgeCatalogCacheForTests();
   mockFetchCapsules.mockReset();
   mockFetchCapsuleSets.mockReset();
+  vi.mocked(listGitHubPods).mockReset();
+});
+
+it("resolves a dropped GitHub Pod from the live catalog and shows its lost connection", async () => {
+  const pod = {
+    id: "ce709380-30d3-4f4a-9c44-507157a34269",
+    displayName: "Current GitHub Pod",
+    revision: 1,
+    generation: 1,
+    connection: { id: "fixture-connection", generation: 1 },
+    connectionCurrent: true,
+    repositories: [],
+    defaultRepositoryId: 1,
+    templateSource: { kind: "repository" },
+  } satisfies GitHubPodView;
+  vi.mocked(listGitHubPods)
+    .mockResolvedValueOnce([pod])
+    .mockResolvedValueOnce([
+      { ...pod, displayName: "Renamed GitHub Pod", connectionCurrent: false },
+    ]);
+  const manage = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <ConnectorPickerWidget
+      presentation="node"
+      selectedKind="github-live"
+      selectedId={pod.id}
+      selectedLabel="Dropped GitHub Pod"
+      onSelect={vi.fn()}
+      onManageConnectors={manage}
+    />,
+  );
+  expect(await screen.findByRole("button", { name: /Current GitHub Pod/u })).toBeVisible();
+  expect(screen.queryByText("GitHub Pod unavailable")).toBeNull();
+  await act(async () => {
+    window.dispatchEvent(new Event(GITHUB_CONNECTORS_CHANGED_EVENT));
+  });
+  const button = await screen.findByRole("button", { name: /Renamed GitHub Pod/u });
+  expect(screen.getByText("GitHub Pod unavailable")).toBeVisible();
+  await user.click(button);
+  expect(manage).toHaveBeenCalledTimes(1);
+  expect(mockFetchCapsules).not.toHaveBeenCalled();
 });
 
 afterEach(() => {

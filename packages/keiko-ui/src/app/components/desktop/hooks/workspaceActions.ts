@@ -1,5 +1,6 @@
 "use client";
 
+import { isLiveConnectorKind } from "@/app/local-knowledge/connector-drag";
 import { isManagedTaskWorktreePath } from "../windows/managedTaskWorktreePath";
 import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { Dispatch, RefObject, SetStateAction } from "react";
@@ -1366,7 +1367,7 @@ function resolveConnectorBindAcceptance(
   onConnectorBind: ConnectArgs["onConnectorBind"],
   target: ChatBindingTarget | undefined,
 ): Promise<BindAcceptance> | BindAcceptance {
-  if (chatWindowId === null || (scope.kind === "jira-live" && onConnectorBind === undefined))
+  if (chatWindowId === null || ("podId" in scope && onConnectorBind === undefined))
     return { accepted: false };
   return Promise.resolve(onConnectorBind?.(chatWindowId, scope, target)).then(
     booleanBindAcceptance,
@@ -1460,8 +1461,8 @@ function connectionConnectorFields(
   if (connectorScope === null) {
     return {};
   }
-  if (connectorScope.kind === "jira-live")
-    return { boundConnectorKind: "jira-live", boundConnectorId: connectorScope.podId };
+  if ("podId" in connectorScope)
+    return { boundConnectorKind: connectorScope.kind, boundConnectorId: connectorScope.podId };
   if (connectorScope.kind === "capsule") {
     return {
       boundConnectorKind: "capsule",
@@ -1521,13 +1522,24 @@ function connectionScopeFields(
   };
 }
 
+function liveConnectorSelectionMatches(
+  initial: ChatConnectorSelection | null,
+  from: AppWindow | undefined,
+  to: AppWindow | undefined,
+): boolean {
+  if (initial === null || !("podId" in initial)) return true;
+  if (from === undefined || to === undefined) return false;
+  const current = connectorChatBind(from, to);
+  return current?.kind === initial.kind && current.podId === initial.podId;
+}
+
 function validConnectionSelection(
   from: AppWindow,
   to: AppWindow,
   gitChange: GitChangeBindSelection | null,
 ): boolean {
   if (isGitChangeChatPair(from, to) && gitChange === null) return false;
-  if (windowOfType(from, to, "connector")?.cfg["selectedKind"] !== "jira-live") return true;
+  if (!isLiveConnectorKind(windowOfType(from, to, "connector")?.cfg["selectedKind"])) return true;
   return windowOfType(from, to, "chat") !== null && connectorChatBind(from, to) !== null;
 }
 
@@ -1799,21 +1811,18 @@ export function makeConnectActions(args: ConnectArgs): ConnectApi {
     if (!binding.accepted) return false;
     if (!endpointsStillCurrent(fromId, toId, chatWindowId, chatConversationIdAtBind, winById))
       return false;
-    if (connectorScope?.kind === "jira-live") {
-      const from = winById(fromId);
-      const to = winById(toId);
-      const current = from === undefined || to === undefined ? null : connectorChatBind(from, to);
-      if (current?.kind !== "jira-live" || current.podId !== connectorScope.podId) return false;
-    }
+    if (!liveConnectorSelectionMatches(connectorScope, winById(fromId), winById(toId)))
+      return false;
     // Snapshot WHAT the edge bound at bind time. Unbind paths (removeConn / close teardown) must
     // use this snapshot: re-deriving from the window's current cfg unbinds the wrong source after
     // the user navigated the Files window or re-selected another capsule.
     setConns((cs) => {
       const retained =
-        connectorScope?.kind === "jira-live"
+        connectorScope !== null && "podId" in connectorScope
           ? cs.filter(
               (edge) =>
-                edge.boundConnectorKind !== "jira-live" || edge.boundChatWindowId !== chatWindowId,
+                edge.boundConnectorKind !== connectorScope.kind ||
+                edge.boundChatWindowId !== chatWindowId,
             )
           : cs;
       return isDuplicate(retained, fromId, toId)
@@ -2168,7 +2177,7 @@ export function makeConnectActions(args: ConnectArgs): ConnectApi {
     const left = winById(a);
     const right = winById(b);
     if (left === undefined || right === undefined || !canConnect(left.type, right.type)) return;
-    if (windowOfType(left, right, "connector")?.cfg["selectedKind"] === "jira-live") {
+    if (isLiveConnectorKind(windowOfType(left, right, "connector")?.cfg["selectedKind"])) {
       const attempt = connectionAttemptFor(a, b, left, right);
       if (attempt !== null && attempt !== "already-connected") beginConnectionAttempt(attempt);
       return;
@@ -2742,12 +2751,12 @@ export function removeConnectorScope(
  * `connectedAtMs: 0` is fine — unbind paths only match on kind + id.
  */
 export function boundConnectorScopeOf(conn: {
-  readonly boundConnectorKind?: "capsule" | "capsule-set" | "jira-live";
+  readonly boundConnectorKind?: Connection["boundConnectorKind"];
   readonly boundConnectorId?: string;
 }): ChatConnectorSelection | null {
   if (typeof conn.boundConnectorId !== "string" || conn.boundConnectorId.length === 0) return null;
-  if (conn.boundConnectorKind === "jira-live")
-    return { kind: "jira-live", podId: conn.boundConnectorId, connectedAtMs: 0 };
+  if (isLiveConnectorKind(conn.boundConnectorKind))
+    return { kind: conn.boundConnectorKind, podId: conn.boundConnectorId, connectedAtMs: 0 };
   if (conn.boundConnectorKind === "capsule") {
     return {
       kind: "capsule",
@@ -2826,8 +2835,7 @@ export function connectorChatBind(a: AppWindow, b: AppWindow): ChatConnectorSele
   if (typeof kind !== "string" || typeof id !== "string") return null;
   const selectedId = id.trim();
   if (selectedId.length === 0) return null;
-  if (kind === "jira-live")
-    return { kind: "jira-live", podId: selectedId, connectedAtMs: Date.now() };
+  if (isLiveConnectorKind(kind)) return { kind, podId: selectedId, connectedAtMs: Date.now() };
   if (kind === "capsule") {
     return {
       kind: "capsule",

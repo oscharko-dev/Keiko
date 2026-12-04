@@ -8,6 +8,7 @@ import {
   createOpenCodeMcpAuthorizationRunPort,
   type McpAuthorizationRun,
 } from "./opencodeNativeMcpAuthorization.js";
+import { CODING_GITHUB_SERVER_NAME } from "./codingGitHubPodMcp.js";
 import type { OpenCodeV2McpServer, OpenCodeV2OAuthAttempt } from "./opencodeV2HttpClient.js";
 
 const RUN_ID = "run-mcp-auth";
@@ -53,6 +54,7 @@ function fixture(
     mode: "auto",
     expiresAtMs: 1_792_911_782_987,
   },
+  admitted: readonly string[] = [],
 ): Fixture {
   const client = {
     mcpServers: vi.fn(() => Promise.resolve(listed)),
@@ -65,9 +67,10 @@ function fixture(
     workspaceRoot: "/workspace",
     mcp: {
       actions: new Map(),
-      servers: new Map([
+      servers: new Map<string, { readonly remote: boolean }>([
         ["issues", { remote: true }],
         ["docs", { remote: false }],
+        ...admitted.map((name) => [name, { remote: true }] as const),
       ]),
     },
     mcpOAuth: new Map([
@@ -126,6 +129,24 @@ describe("a native run's MCP servers and their authorization (#3903 AC3)", () =>
     ]);
     expect(await port.listMcpServers("another-run")).toBeUndefined();
   });
+
+  it.each([
+    ["connected", "connected"],
+    ["failed", "failed"],
+  ] as const)(
+    "shows the GitHub Pod's server as %s once the runtime reports it",
+    async (reported, shown) => {
+      const { port } = fixture([{ name: CODING_GITHUB_SERVER_NAME, status: reported }], undefined, [
+        CODING_GITHUB_SERVER_NAME,
+      ]);
+      const servers = await port.listMcpServers(RUN_ID, "cor-github");
+      expect(servers?.find(({ name }) => name === CODING_GITHUB_SERVER_NAME)).toEqual({
+        name: CODING_GITHUB_SERVER_NAME,
+        status: shown,
+        authorization: "none",
+      });
+    },
+  );
 
   it("starts the runtime's own authorization and hands back its validated URL", async () => {
     const { port, client, records } = fixture([NEEDS_AUTH]);

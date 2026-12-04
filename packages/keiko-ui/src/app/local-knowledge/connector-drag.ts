@@ -1,8 +1,21 @@
 export const LOCAL_KNOWLEDGE_CONNECTOR_DRAG_TYPE = "application/x-keiko-local-knowledge-connector";
 export const LOCAL_KNOWLEDGE_CONNECTOR_DROP_EVENT = "keiko:local-knowledge-connector-drop";
 
+export type LiveConnectorKind = "jira-live" | "github-live";
+export type LocalKnowledgeConnectorKind = "capsule" | "capsule-set" | LiveConnectorKind;
+
+export function isLiveConnectorKind(value: unknown): value is LiveConnectorKind {
+  return value === "jira-live" || value === "github-live";
+}
+
+export function isLocalKnowledgeConnectorKind(
+  value: unknown,
+): value is LocalKnowledgeConnectorKind {
+  return value === "capsule" || value === "capsule-set" || isLiveConnectorKind(value);
+}
+
 export interface LocalKnowledgeConnectorDragPayload {
-  readonly kind: "capsule" | "capsule-set" | "jira-live";
+  readonly kind: LocalKnowledgeConnectorKind;
   readonly id: string;
   readonly label?: string;
   readonly lifecycleState?: string;
@@ -19,13 +32,11 @@ export interface LocalKnowledgeConnectorDropDetail {
   readonly clientY: number;
 }
 
-const CONNECTOR_KINDS: ReadonlySet<string> = new Set(["capsule", "capsule-set", "jira-live"]);
 export function isLocalKnowledgeConnectorDragPayload(
   value: unknown,
 ): value is LocalKnowledgeConnectorDragPayload {
   if (typeof value !== "object" || value === null) return false;
-  if (!("kind" in value) || typeof value.kind !== "string" || !CONNECTOR_KINDS.has(value.kind))
-    return false;
+  if (!("kind" in value) || !isLocalKnowledgeConnectorKind(value.kind)) return false;
   return "id" in value && typeof value.id === "string" && value.id.trim().length > 0;
 }
 
@@ -44,7 +55,7 @@ export function parseLocalKnowledgeConnectorDrag(
     if (typeof parsed !== "object" || parsed === null) return null;
     const record = parsed as Record<string, unknown>;
     const kind = record["kind"];
-    if (kind !== "capsule" && kind !== "capsule-set" && kind !== "jira-live") return null;
+    if (!isLocalKnowledgeConnectorKind(kind)) return null;
     if (typeof record["id"] !== "string" || record["id"].trim().length === 0) return null;
     const label = typeof record["label"] === "string" ? record["label"].trim() : "";
     const lifecycleState =

@@ -117,12 +117,25 @@ function canonicalJiraScope(chat: Chat): { readonly jira?: Record<string, unknow
   };
 }
 
+function canonicalGitHubScope(chat: Chat): { readonly github?: Record<string, unknown> } {
+  const generation = chat.githubBindingGeneration ?? 0;
+  return generation === 0
+    ? {}
+    : {
+        github: {
+          podId: chat.githubPodBinding?.podId ?? null,
+          bindingGeneration: generation,
+        },
+      };
+}
+
 function canonicalGroundingScope(chat: Chat): string {
   return JSON.stringify({
     connected: canonicalConnectedScopes(chat),
     local: deduplicateAndSort(localKnowledgeScopes(chat).map(canonicalLocalKnowledgeScope)),
     gitChange: deduplicateAndSort(gitChangeScopes(chat).map(canonicalGitChangeScope)),
     ...canonicalJiraScope(chat),
+    ...canonicalGitHubScope(chat),
     ...(chat.mcpServers === undefined ? {} : { mcp: [...chat.mcpServers].sort(compareStrings) }),
   });
 }

@@ -64,6 +64,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-cli", emitterPrefix: "ui", surface: "ui" },
   { owner: "keiko-cli", emitterPrefix: "ui-process-stop", surface: "ui" },
   { owner: "keiko-cli", emitterPrefix: "uninstall", surface: "runtime-packages" },
+  { owner: "keiko-connector-runtime", emitterPrefix: "githubHttpProbe", surface: "bff" },
   { owner: "keiko-local-knowledge", emitterPrefix: "", surface: "memory-knowledge" },
   { owner: "keiko-memory-consolidation", emitterPrefix: "", surface: "memory-knowledge" },
   { owner: "keiko-memory-vault", emitterPrefix: "", surface: "memory-knowledge" },
@@ -170,6 +171,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-server", emitterPrefix: "gitDiffView", surface: "editor-delivery" },
   { owner: "keiko-server", emitterPrefix: "gitStatusBounded", surface: "editor-delivery" },
   { owner: "keiko-server", emitterPrefix: "gitProcessActivity", surface: "editor-delivery" },
+  { owner: "keiko-server", emitterPrefix: "github", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "grounded-citation-log", surface: "memory-knowledge" },
   {
     owner: "keiko-server",
@@ -276,6 +278,7 @@ export const ACTIVITY_LOG_OWNER_PORTS = {
   "keiko-mcp": { port: "ManagedMcpLogPort", declaredIn: "keiko-contracts" },
   "keiko-activity-log": { port: "ServerLogSink", declaredIn: "keiko-activity-log" },
   "keiko-cli": { port: "ServerLogSink", declaredIn: "keiko-activity-log" },
+  "keiko-connector-runtime": { port: "ModelGatewayLogSink", declaredIn: "keiko-model-gateway" },
   "keiko-local-knowledge": { port: "KnowledgeLogSink", declaredIn: "keiko-local-knowledge" },
   "keiko-memory-consolidation": {
     port: "ConsolidationLogSink",

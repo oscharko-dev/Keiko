@@ -1,3 +1,4 @@
+import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import type { CodingJiraPodBinding } from "./codingJiraPodBinding.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
@@ -77,6 +78,8 @@ export interface CodingRuntimeLaunchResolver {
      * `CodingRuntimeJiraPodRefusedError` before any run is minted or confirmation consumed.
      */
     readonly jiraPodId?: string | undefined;
+    readonly githubPodId?: string | undefined;
+    readonly githubPod?: CodingGitHubPodBinding | undefined;
     readonly connectorScopes?: CodingWorkbenchRuntimeStartRequest["connectorScopes"];
     /** The Pod identity the resolver bound the run to; the resolver sets it, the orchestrator never. */
     readonly jiraPod?: CodingJiraPodBinding | undefined;

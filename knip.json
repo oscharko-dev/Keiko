@@ -22,7 +22,7 @@
   "workspaces": {
     ".": {
       "playwright": false,
-      "ignoreDependencies": ["@oscharko-dev/keiko-connector-runtime", "java-parser"],
+      "ignoreDependencies": ["java-parser"],
       "entry": [
         "src/**/*.ts!",
         "scripts/*.mjs!",
@@ -62,6 +62,14 @@
         "scripts/testing/jira-chat-lab/session.mjs",
         "scripts/testing/jira-chat-lab/verify-connection.mjs",
         "scripts/testing/jira-chat-lab/tls-front.mjs",
+        "scripts/testing/github-chat-lab/journey.mjs",
+        "scripts/testing/github-chat-lab/mcp-client.mjs",
+        "scripts/testing/github-chat-lab/pods-browser.mjs",
+        "scripts/testing/github-chat-lab/preflight.mjs",
+        "scripts/testing/github-chat-lab/qualify-reads.mjs",
+        "scripts/testing/github-chat-lab/reads-browser.mjs",
+        "scripts/testing/github-chat-lab/seed.mjs",
+        "scripts/testing/github-chat-lab/settings-browser.mjs",
         "scripts/__tests__/fixtures/work-lock-lane/lane.mjs",
         "scripts/lib/peak-rss-reporter.mjs"
       ],

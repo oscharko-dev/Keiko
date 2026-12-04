@@ -409,11 +409,10 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       });
     });
 
-    it("bounds every portable download by time, stall and bytes and names the asset (PR #4464)", () => {
+    it("passes time, stall and byte limits to the portable download (PR #4464)", () => {
       // Review findings on PR #4464: a download that never finished, or a response larger than the
       // verified asset, ran until the job was cancelled or the temporary storage was full.
       const signingKeyPair = generateKeyPairSync("ed25519");
-      const target = folderPackageArchiveName("macos-arm64", "standalone");
       const ok = runPublish({
         npmBody: npmStub(registryVersionBody()),
         initState: { immutableReleases: true, published: false },
@@ -426,10 +425,14 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       for (const flag of ["--max-time", "--speed-limit", "--speed-time", "--max-filesize"]) {
         expect(download).toContain(flag);
       }
+    }, 120_000);
 
+    it("names the oversized portable download and removes its staging files (PR #4464)", () => {
       // No Content-Length is involved: the stub writes a file larger than the expected size.
       // CodeRabbit on PR #4464: the failure exited inside the download's try, so its temporary
       // folder with the partial archive stayed behind. The publisher's own TMPDIR shows it.
+      const signingKeyPair = generateKeyPairSync("ed25519");
+      const target = folderPackageArchiveName("macos-arm64", "standalone");
       const publisherTemp = mkdtempSync(join(tmpdir(), "keiko-release-publish-tmp-"));
       const oversized = runPublish({
         npmBody: npmStub(registryVersionBody()),
@@ -455,8 +458,12 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       // nothing the publisher created may remain in its temporary folder.
       expect(readdirSync(publisherTemp).filter((name) => name.startsWith("keiko-"))).toEqual([]);
       rmSync(publisherTemp, { force: true, recursive: true });
+    }, 120_000);
 
+    it("stops a hung portable download at the deadline and names the asset (PR #4464)", () => {
       // A download that never ends is stopped at the deadline and named.
+      const signingKeyPair = generateKeyPairSync("ed25519");
+      const target = folderPackageArchiveName("macos-arm64", "standalone");
       const hung = runPublish({
         npmBody: npmStub(registryVersionBody()),
         initState: { immutableReleases: true, published: false, hangPublicDownloads: [target] },

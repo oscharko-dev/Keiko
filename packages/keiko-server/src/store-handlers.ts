@@ -39,6 +39,11 @@ import {
 import { logChatScopeUpdate } from "./chat-scope-update-log.js";
 import { refuseUnavailableKnowledgeScopes } from "./chat-knowledge-scope-availability.js";
 import { jiraChatPatchFields, jiraChatUpdateOptions } from "./atlassian/jiraChatBindingPatch.js";
+import {
+  githubChatPatchFields,
+  githubChatUpdateOptions,
+  recordChangedGitHubChatBinding,
+} from "./github/chatBindingPatch.js";
 import { containsPath } from "@oscharko-dev/keiko-git";
 import type { UiHandlerDeps } from "./deps.js";
 import {
@@ -1221,6 +1226,7 @@ function buildChatPatch(
     ...(branchLabel !== undefined ? { branchLabel } : {}),
     ...groundingScopePatchFields(body, deps),
     ...jiraChatPatchFields(body, expectedGroundingScopeIdentity, onJiraDenied),
+    ...githubChatPatchFields(body, expectedGroundingScopeIdentity),
     ...(expectedGroundingScopeIdentity === undefined ? {} : { expectedGroundingScopeIdentity }),
   };
   if (statusRaw === undefined) return patch;
@@ -1313,6 +1319,7 @@ function patchTouchesGroundingScope(patch: UpdateChatPatch): boolean {
     patch.localKnowledgeScope !== undefined ||
     patch.gitChangeScopes !== undefined ||
     patch.jiraPodId !== undefined ||
+    patch.githubPodId !== undefined ||
     patch.jiraAdministrationEnabled !== undefined ||
     patch.toolMode !== undefined ||
     patch.mcpServers !== undefined
@@ -1378,6 +1385,7 @@ function interruptChangedScopeTurn(
   const preview = previewChatScopeUpdate(existing, safePatch, {
     ...currentGroundingLimits(deps),
     ...jiraChatUpdateOptions(deps, safePatch, existing, correlationId),
+    ...githubChatUpdateOptions(deps, req, safePatch, correlationId),
   });
   interruptChangedChatGenerations(deps, existing, preview, correlationId, patch);
   return undefined;
@@ -1447,9 +1455,11 @@ function applyChatUpdate(
     maxConnectedSources: limits.maxConnectedSources,
     maxLocalKnowledgeSources: limits.maxLocalKnowledgeSources,
     ...jiraChatUpdateOptions(deps, safePatch, existing, correlationId),
+    ...githubChatUpdateOptions(deps, req, safePatch, correlationId),
     ...(correlationId === undefined ? {} : { correlationId }),
   });
   revokeChangedJiraChatAuthority(deps, existing, chat, correlationId);
+  recordChangedGitHubChatBinding(deps, existing, chat, correlationId);
   recordAppliedChatUpdate(existing, chat, patch, correlationId);
   if (patchTouchesGroundingScope(safePatch) || safePatch.status !== undefined) {
     clearGroundedContextIndexesForConversation(id);

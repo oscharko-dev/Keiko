@@ -1,3 +1,4 @@
+import { mintChatSourceWithGitHub } from "../github/chatSourceRegistration.js";
 import { admitChatToolModelCall } from "../chat-tool-approvals.js";
 import { createMcpChatMutationIntent } from "./mcpChatMutation.js";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
@@ -22,12 +23,13 @@ import {
 import type { McpChatCatalog } from "./mcpChatCatalogRuntime.js";
 import {
   mintAcceptedMcpChatAuthority,
+  prepareAcceptedMcpChatAuthority,
   reserveCurrentMcpChatAuthority,
   type McpChatAuthorityDeps,
 } from "./mcpChatAuthority.js";
 
 type TurnDeps = McpChatAuthorityDeps &
-  Pick<UiHandlerDeps, "mcpChatCatalog" | "gatewayConfig" | "diagnostics">;
+  Pick<UiHandlerDeps, "mcpChatCatalog" | "gatewayConfig" | "diagnostics" | "chatGitHubSupplement">;
 type Accepted = Extract<ReturnType<typeof mintAcceptedMcpChatAuthority>, { ok: true }>;
 export interface McpChatTurnOptions {
   readonly deps: TurnDeps;
@@ -139,7 +141,10 @@ export async function createMcpChatToolTurn(
     modelId,
     message,
     correlation,
-    (turn) => mintAcceptedMcpChatAuthority(deps, turn),
+    (turn) =>
+      deps.chatGitHubSupplement === undefined
+        ? mintAcceptedMcpChatAuthority(deps, turn)
+        : mintChatSourceWithGitHub(deps, turn, prepareAcceptedMcpChatAuthority(deps, turn)),
     [signal, managed.signal],
   );
   requireDispatch(

@@ -689,3 +689,23 @@ probes with zero gated differences. The editor replay passed its token checks an
 zero unresolved incomplete findings. The browser replay captured all 108 scenarios with zero
 page errors, unexpected API requests, missing selectors, crashes, visible error notices or
 unavailable workspace trust.
+
+## GitHub API inventory command — 2026-12-02
+
+PR #4622 adds the offline `check:github-api-inventory` command to the root `package.json`.
+The shared evidence hash generator recalculated the four source inventories. The other
+28 inputs matched the Jira relocation run. The Linux captures, CSS digests, measurements,
+tolerances and accessibility records retain the Jira relocation run's provenance.
+
+## DOMPurify 3.4.18 lockfile and GitHub Pods rerun — 2026-12-03
+
+PR #4622 raises the root DOMPurify override to 3.4.18 (GHSA-qm7q-q8h9-jg8q), a non-version change of
+`package.json` and `package-lock.json` that the UI loads, so the version-only exception does not
+apply. The browser fixture now answers the GitHub Pod listings that Local Knowledge reads, empty,
+like the Atlassian credentials. The first rerun found a real defect: the built UI requested the
+GitHub connection list about 840 times a second, so the capture never reached network idle; the
+connector choice hooks were repaired in the same PR. All four producers were then rerun in the
+Linux gates container (Node 26.13.1) on a copy that carries the real commit `e0422a617`, and each
+passed: equivalence harness (427 probes, 0 gated differences), browser capture (108 scenarios,
+zero page errors and unexpected API requests), editor capture (14 of 14 reference captures) and
+the accessibility proof (0 serious or critical violations, 0 unresolved incomplete findings).

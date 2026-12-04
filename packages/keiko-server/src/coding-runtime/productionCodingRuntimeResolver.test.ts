@@ -10,6 +10,7 @@ import { createJiraPrivatePorts } from "../atlassian/httpPrivateIdentity.js";
 import * as processLog from "../process-log-sink.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { formatActivityLogProofLine } from "../../../../tests/support/activity-log-proof.js";
+import { createCodingGitHubPodFixture } from "../../../../tests/support/coding-github-pod-fixture.js";
 import {
   openCodeGatewayCatalogProjection,
   type OpenCodeToolProfile,
@@ -34,6 +35,7 @@ import {
   CodingRuntimeInputsUnsupportedError,
   CodingRuntimeJiraPodRefusedError,
 } from "./launchFailure.js";
+import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import type { CodingJiraPods } from "./codingJiraPodMcp.js";
 import type { CodingJiraPodBinding, CodingJiraPodResolution } from "./codingJiraPodBinding.js";
 import { createExplicitSkillInvocationTracker } from "./explicitSkillInvocation.js";
@@ -1642,6 +1644,145 @@ describe("production coding runtime resolver", () => {
       );
       expect(createRun).not.toHaveBeenCalled();
     });
+  });
+
+  it.for(["unsupported-runtime", "pod-unavailable", "confirmation-unconfirmed"] as const)(
+    "records a GitHub binding refusal without an unbind for %s",
+    async (reason, { onTestFinished }) => {
+      const workspace = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const request = {
+        ...launchRequest(workspace.workspace),
+        runId: "github-coding-activity-test",
+      };
+      const github = await createCodingGitHubPodFixture(request.runId, onTestFinished);
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(workspace, createRun, confirmations.consumer, undefined, {
+          backend: {
+            createRun,
+            toolProfile: reason === "unsupported-runtime" ? "direct" : "native",
+          },
+          githubPods: github.native,
+        }),
+      );
+      if (host === undefined) throw new Error("Missing qualified GitHub host");
+      github.activity.clear();
+      const githubPodId =
+        reason === "pod-unavailable" ? "d5f5681e-ce98-4c3c-b27e-51d707c9d018" : github.view.id;
+      expect(() => host.launchResolver.resolve({ ...request, githubPodId })).toThrow();
+      await github.native.closeRun(request.runId);
+      expect(createRun).not.toHaveBeenCalled();
+      expect(github.activity.events).toHaveLength(1);
+      expect(github.activity.events[0]).toMatchObject({
+        op: "github.pod.activity",
+        correlationId: request.runId,
+        extra: { action: "bind", outcome: "refused", reason },
+      });
+    },
+  );
+
+  it("pairs a confirmed GitHub binding on stop even if no relay tool was listed", async ({
+    onTestFinished,
+  }) => {
+    const workspace = workspaceFixture();
+    const confirmations = confirmationFixture();
+    const request = {
+      ...launchRequest(workspace.workspace),
+      // The production runtime orchestrator projects a run UUID to a decimal evidence label.
+      runId: "run-71498232386635969776547670243483002381",
+    };
+    const github = await createCodingGitHubPodFixture(request.runId, onTestFinished);
+    const bound = github.native.resolve(github.view.id);
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+      backendRun(input.request.runId),
+    );
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(workspace, createRun, confirmations.consumer, undefined, {
+        backend: { createRun, toolProfile: "native" },
+        githubPods: github.native,
+      }),
+    );
+    if (host === undefined || bound === undefined) throw new Error("Missing qualified GitHub host");
+    github.activity.clear();
+    const selected = { ...request, githubPodId: github.view.id };
+    confirmations.issue(
+      resolveProductionRuntimeStartConfirmationClaim(workspace.authority, {
+        ...selected,
+        githubPod: bound,
+      }),
+    );
+    const launch = host.launchResolver.resolve(selected);
+    const manager = host.createManager(vi.fn());
+    const started = await manager.start({
+      ...launch,
+      runId: request.runId,
+      workspaceRoot: workspace.workspace,
+      requestedMode: request.requestedMode,
+    });
+    expect(started).toMatchObject({ ok: true, runId: request.runId, status: "ready" });
+    expect(await manager.stop(request.runId)).toMatchObject({ ok: true, status: "stopped" });
+    const lines = github.activity.events.filter(({ op }) => op === "github.pod.activity");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatchObject({
+      correlationId: request.runId,
+      extra: { action: "bind", outcome: "completed" },
+    });
+    expect(lines[1]).toMatchObject({
+      correlationId: request.runId,
+      extra: { action: "unbind", outcome: "completed" },
+    });
+  });
+
+  it("refuses a GitHub start confirmation after its Pod's repository scope changes", async ({
+    onTestFinished,
+  }) => {
+    const workspace = workspaceFixture();
+    const confirmations = confirmationFixture();
+    const requestBase = launchRequest(workspace.workspace);
+    const github = await createCodingGitHubPodFixture(requestBase.runId, onTestFinished);
+    const githubPodId = github.view.id;
+    const request = { ...requestBase, githubPodId };
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+      backendRun(input.request.runId),
+    );
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(workspace, createRun, confirmations.consumer, undefined, {
+        backend: { createRun, toolProfile: "native" },
+        githubPods: github.native,
+      }),
+    );
+    const prior = github.native.resolve(githubPodId);
+    if (host === undefined || prior === undefined) throw new Error("Missing qualified GitHub host");
+    const approve = (githubPod: CodingGitHubPodBinding): void => {
+      confirmations.issue(
+        resolveProductionRuntimeStartConfirmationClaim(workspace.authority, {
+          ...request,
+          githubPod,
+        }),
+      );
+    };
+    approve(prior);
+
+    const saved = await github.pods.addRepository(
+      githubPodId,
+      { expectedRevision: github.view.revision, repository: github.outsideRepository },
+      github.context,
+    );
+    expect(saved).toMatchObject({ status: "saved", pod: { generation: prior.podGeneration + 1 } });
+    github.fetchImpl.mockClear();
+    expect(() => host.launchResolver.resolve(request)).toThrow("runtime-start-unconfirmed");
+    expect(createRun).not.toHaveBeenCalled();
+    expect(github.fetchImpl).not.toHaveBeenCalled();
+
+    const current = github.native.resolve(githubPodId);
+    if (current === undefined) throw new Error("Missing current GitHub Pod generation");
+    approve(current);
+    host.launchResolver.resolve(request);
+    expect(createRun).toHaveBeenCalledOnce();
+    expect(createRun.mock.calls[0]?.[0].request.githubPod).toEqual(current);
   });
 
   it("disposes an already-spawned backend when lease attachment fails after creation", () => {

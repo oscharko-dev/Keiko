@@ -1,0 +1,553 @@
+"use client";
+import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
+import type {
+  GitHubConnectionFailure,
+  GitHubConnectionIdentity,
+  GitHubConnectionView,
+  GitHubPodSelection,
+  GitHubPodView,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  createGitHubPod,
+  notifyGitHubConnectorsChanged,
+  updateGitHubPod,
+} from "@/lib/github-pods-api";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { bffRequestErrorKind } from "@/lib/http";
+import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import type { GitHubConnections as Connections } from "../../useGitHubConnections";
+import { githubFailureMessage } from "../panels/githubFailureMessage";
+import { useSettingsTranslate } from "../panels/settings-i18n";
+import {
+  NewGitHubConnectionFields,
+  UnusedConnectionRemoval,
+  useNewGitHubConnection,
+  useUnusedConnectionCleanup,
+  type NewGitHubConnection,
+} from "./GitHubPodConnectionFields";
+import { TextField } from "./TextField";
+import { GitHubRepositoryPicker, repositoryLabel } from "./GitHubRepositoryPicker";
+import {
+  eligibleTemplate,
+  scopeAfterAdd,
+  scopeAfterToggle,
+  type GitHubPodScope,
+} from "./githubPodScope";
+
+/** Select value for a connection that the form itself is about to create. */
+const NEW_CONNECTION = "new";
+
+type Scope = GitHubPodScope;
+
+function initialScope(pod: GitHubPodView | undefined, connectionId: string): Scope {
+  if (pod?.connection.id !== connectionId)
+    return { repositories: [], defaultId: undefined, templateId: undefined };
+  return {
+    repositories: pod.repositories.map(({ id, owner, name }) => ({ id, owner, name })),
+    defaultId: pod.defaultRepositoryId,
+    templateId:
+      pod.templateSource.kind === "organization-repository"
+        ? pod.templateSource.repositoryId
+        : undefined,
+  };
+}
+
+function scopeInput(
+  connection: GitHubConnectionIdentity,
+  scope: Scope,
+): GitHubPodSelection | undefined {
+  if (scope.defaultId === undefined) return undefined;
+  return {
+    connection,
+    repositories: scope.repositories,
+    defaultRepositoryId: scope.defaultId,
+    templateSource:
+      scope.templateId === undefined
+        ? { kind: "repository" }
+        : { kind: "organization-repository", repositoryId: scope.templateId },
+  };
+}
+
+function recordFailure(message: string, error: unknown): void {
+  reportClientDiagnostic(message, { kind: "other", errorKind: bffRequestErrorKind(error) });
+}
+
+interface GitHubPodFormProps {
+  readonly pod: GitHubPodView | undefined;
+  readonly connections: Connections;
+  /** Every saved Pod, to tell a connection in use from one that only holds a token. */
+  readonly pods: readonly GitHubPodView[];
+  readonly onClose: () => void;
+}
+
+function selectConnection(
+  entries: readonly GitHubConnectionView[],
+  id: string,
+): GitHubConnectionIdentity | undefined {
+  const connection = entries.find((entry) => entry.id === id);
+  return connection === undefined
+    ? undefined
+    : { id: connection.id, generation: connection.generation };
+}
+
+export function GitHubPodEditor({
+  pod,
+  pods,
+  connections,
+  onClose,
+}: GitHubPodFormProps): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (connections.loading) return <output>{t("githubPods.loading")}</output>;
+  return <LoadedPodEditor pod={pod} pods={pods} connections={connections} onClose={onClose} />;
+}
+
+// A Pod whose connection was removed starts on a connection that still exists. While the list
+// could not be read, the Pod keeps the connection it has: its name can then still be changed, and
+// nobody is asked for a new token only because a list failed to load.
+function initialConnection(
+  pod: GitHubPodView | undefined,
+  connections: GitHubPodFormProps["connections"],
+): string {
+  const current = connections.entries.find(({ id }) => id === pod?.connection.id)?.id;
+  if (current !== undefined) return current;
+  if (pod !== undefined && connections.failed) return pod.connection.id;
+  return connections.entries[0]?.id ?? NEW_CONNECTION;
+}
+
+/** Mounted once the connections are known, so the first selection can default to one of them. */
+function LoadedPodEditor({ pod, pods, onClose, connections }: GitHubPodFormProps): ReactNode {
+  const [connectionId, setConnectionId] = useState(() => initialConnection(pod, connections));
+  const [displayName, setDisplayName] = useState(pod?.displayName ?? "");
+  return (
+    <PodEditorForm
+      pod={pod}
+      pods={pods}
+      onClose={onClose}
+      connections={connections}
+      connectionId={connectionId}
+      onConnectionChange={setConnectionId}
+      connection={selectConnection(connections.entries, connectionId)}
+      displayName={displayName}
+      setDisplayName={setDisplayName}
+    />
+  );
+}
+
+interface EditorProps extends GitHubPodFormProps {
+  readonly displayName: string;
+  readonly setDisplayName: (name: string) => void;
+  readonly connectionId: string;
+  readonly connection: GitHubConnectionIdentity | undefined;
+  readonly onConnectionChange: (id: string) => void;
+}
+
+interface EditorController {
+  readonly displayName: string;
+  readonly setDisplayName: (name: string) => void;
+  readonly scope: Scope;
+  readonly setScope: (next: (previous: Scope) => Scope) => void;
+  readonly busy: boolean;
+  readonly valid: boolean;
+  readonly problem: GitHubConnectionFailure | "request" | undefined;
+  readonly submit: (event: SubmitEvent<HTMLFormElement>) => void;
+}
+
+function sameScope(pod: GitHubPodView, next: GitHubPodSelection | undefined): boolean {
+  if (next === undefined) return false;
+  return (
+    next.connection.id === pod.connection.id &&
+    next.connection.generation === pod.connection.generation &&
+    next.defaultRepositoryId === pod.defaultRepositoryId &&
+    JSON.stringify(next.templateSource) === JSON.stringify(pod.templateSource) &&
+    next.repositories.length === pod.repositories.length &&
+    next.repositories.every((repo) => pod.repositories.some(({ id }) => id === repo.id))
+  );
+}
+
+function useScopeDraft(
+  pod: GitHubPodView | undefined,
+  connectionId: string,
+): Pick<EditorController, "scope" | "setScope"> {
+  const [draft, setDraft] = useState(() => ({
+    connectionId,
+    value: initialScope(pod, connectionId),
+  }));
+  const scope = draft.connectionId === connectionId ? draft.value : initialScope(pod, connectionId);
+  return {
+    scope,
+    setScope: (update): void => {
+      setDraft((current) => ({
+        connectionId,
+        value: update(
+          current.connectionId === connectionId ? current.value : initialScope(pod, connectionId),
+        ),
+      }));
+    },
+  };
+}
+
+function usePodEditor(
+  props: Pick<
+    EditorProps,
+    "pod" | "connection" | "connectionId" | "onClose" | "displayName" | "setDisplayName"
+  >,
+): EditorController {
+  const { pod, connection, connectionId, onClose, displayName, setDisplayName } = props;
+  const { scope, setScope } = useScopeDraft(pod, connectionId);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<EditorController["problem"]>();
+  const locked = useRef(false);
+  const selection = connection === undefined ? undefined : scopeInput(connection, scope);
+  const renameOnly =
+    pod?.connection.id === connectionId && (connection === undefined || sameScope(pod, selection));
+  const name = displayName.trim();
+  const valid = name.length > 0 && (selection !== undefined || renameOnly);
+  return {
+    displayName,
+    setDisplayName,
+    scope,
+    setScope,
+    busy,
+    valid,
+    problem,
+    submit(event): void {
+      event.preventDefault();
+      if (locked.current || !valid) return;
+      locked.current = true;
+      setBusy(true);
+      setProblem(undefined);
+      void savePod(pod, name, selection, renameOnly)
+        .then((result) => finishPodSave(result, setProblem, onClose))
+        .catch((error: unknown) => {
+          recordFailure("GitHub Pod save failed.", error);
+          setProblem("request");
+        })
+        .finally(() => {
+          locked.current = false;
+          setBusy(false);
+        });
+    },
+  };
+}
+
+function finishPodSave(
+  result: Awaited<ReturnType<typeof createGitHubPod>>,
+  setProblem: (problem: GitHubConnectionFailure) => void,
+  onClose: () => void,
+): void {
+  if (result.status === "failed") {
+    setProblem(result);
+    return;
+  }
+  notifyGitHubConnectorsChanged();
+  onClose();
+}
+
+function savePod(
+  pod: GitHubPodView | undefined,
+  displayName: string,
+  selection: GitHubPodSelection | undefined,
+  renameOnly: boolean,
+): ReturnType<typeof createGitHubPod> {
+  if (pod === undefined && selection !== undefined)
+    return createGitHubPod({ ...selection, displayName });
+  if (pod !== undefined && renameOnly)
+    return updateGitHubPod(pod.id, { displayName, expectedRevision: pod.revision });
+  if (pod !== undefined && selection !== undefined)
+    return updateGitHubPod(pod.id, { ...selection, displayName, expectedRevision: pod.revision });
+  return Promise.reject(new TypeError("GitHub Pod selection missing."));
+}
+
+function ConnectionField({
+  connections,
+  connectionId,
+  onConnectionChange,
+  busy,
+}: Pick<EditorProps, "connections" | "connectionId" | "onConnectionChange"> & {
+  readonly busy: boolean;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const id = useId();
+  return (
+    <div className="acx-field">
+      <label className="acx-label" htmlFor={id}>
+        {t("githubPods.connection")}
+      </label>
+      <select
+        className="acx-select"
+        id={id}
+        value={connectionId}
+        disabled={busy}
+        onChange={(event) => onConnectionChange(event.currentTarget.value)}
+      >
+        {connections.entries.map((entry) => (
+          <option key={entry.id} value={entry.id}>
+            {entry.accountLogin} · {entry.baseUrl}
+          </option>
+        ))}
+        <option value={NEW_CONNECTION}>{t("githubPods.newConnection")}</option>
+      </select>
+    </div>
+  );
+}
+
+type ScopeEditor = Pick<EditorController, "scope" | "setScope" | "busy">;
+
+function DefaultRepositoryField({ scope, setScope, busy }: ScopeEditor): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const id = useId();
+  return (
+    <div className="acx-field">
+      <label className="acx-label" htmlFor={id}>
+        {t("githubPods.defaultRepository")}
+      </label>
+      <select
+        className="acx-select"
+        id={id}
+        value={scope.defaultId}
+        disabled={busy}
+        onChange={(event) => {
+          const defaultId = Number(event.currentTarget.value);
+          setScope((prev) => ({
+            ...prev,
+            defaultId,
+            templateId: eligibleTemplate(prev, defaultId, prev.templateId),
+          }));
+        }}
+      >
+        {scope.repositories.map((repo) => (
+          <option value={repo.id} key={repo.id}>
+            {repositoryLabel(repo)}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function TemplateSourceField({ scope, setScope, busy }: ScopeEditor): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const id = useId();
+  const primary = scope.repositories.find((repo) => repo.id === scope.defaultId);
+  if (primary === undefined) return null;
+  const templates = scope.repositories.filter(
+    ({ owner }) => owner.toLowerCase() === primary.owner.toLowerCase(),
+  );
+  return (
+    <div className="acx-field">
+      <label className="acx-label" htmlFor={id}>
+        {t("githubPods.templateSource")}
+      </label>
+      <select
+        className="acx-select"
+        id={id}
+        value={scope.templateId ?? ""}
+        disabled={busy}
+        onChange={(event) => {
+          const value = event.currentTarget.value;
+          setScope((prev) => ({ ...prev, templateId: value === "" ? undefined : Number(value) }));
+        }}
+      >
+        <option value="">{t("githubPods.defaultTemplate")}</option>
+        {templates.map((repo) => (
+          <option value={repo.id} key={repo.id}>
+            {repositoryLabel(repo)}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function ScopeFields({
+  connection,
+  editor,
+}: {
+  readonly connection: GitHubConnectionIdentity | undefined;
+  readonly editor: ScopeEditor;
+}): ReactNode {
+  if (connection === undefined) return null;
+  return (
+    <>
+      <GitHubRepositoryPicker
+        key={`${connection.id}:${String(connection.generation)}`}
+        connection={connection}
+        selected={editor.scope.repositories}
+        onToggle={(repo) => editor.setScope((scope) => scopeAfterToggle(scope, repo))}
+        onAdd={(repo) => editor.setScope((scope) => scopeAfterAdd(scope, repo))}
+        disabled={editor.busy}
+      />
+      {editor.scope.defaultId === undefined ? null : <DefaultRepositoryField {...editor} />}
+      <TemplateSourceField {...editor} />
+    </>
+  );
+}
+
+function PodSaveProblem({ problem }: Pick<EditorController, "problem">): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const settings = useSettingsTranslate();
+  if (problem === undefined) return null;
+  return (
+    <p className="acx-error" role="alert">
+      {problem === "request" ? t("githubPods.saveFailed") : githubFailureMessage(settings, problem)}
+    </p>
+  );
+}
+
+function submitLabel(
+  pod: GitHubPodView | undefined,
+  draft: NewGitHubConnection | undefined,
+):
+  "githubPods.create" | "githubPods.save" | "githubPods.verifyConnection" | "githubPods.verifying" {
+  if (draft?.busy === true) return "githubPods.verifying";
+  if (draft !== undefined) return "githubPods.verifyConnection";
+  return pod === undefined ? "githubPods.create" : "githubPods.save";
+}
+
+function PodEditorActions({
+  pod,
+  editor,
+  draft,
+  onClose,
+}: {
+  readonly pod: GitHubPodView | undefined;
+  readonly editor: EditorController;
+  readonly draft: NewGitHubConnection | undefined;
+  readonly onClose: () => void;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const busy = editor.busy || draft?.busy === true;
+  const blocked = draft === undefined ? !editor.valid : !draft.ready;
+  return (
+    <div className="acx-actions">
+      <button type="submit" className="lk-btn lk-btn-primary" disabled={busy || blocked}>
+        {t(submitLabel(pod, draft))}
+      </button>
+      <button type="button" className="lk-btn" onClick={onClose} disabled={busy}>
+        {t("atlassianConnectors.add.cancel")}
+      </button>
+    </div>
+  );
+}
+
+function ConnectionChoice({
+  props,
+  pods,
+  busy,
+  onRemoved,
+}: {
+  readonly props: EditorProps;
+  readonly pods: readonly GitHubPodView[];
+  readonly busy: boolean;
+  readonly onRemoved: (connectionId: string) => void;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const { connections, connection } = props;
+  const unused =
+    connection !== undefined && !pods.some((pod) => pod.connection.id === connection.id);
+  return (
+    <>
+      {connections.entries.length === 0 ? null : (
+        <ConnectionField
+          connections={connections}
+          connectionId={props.connectionId}
+          onConnectionChange={props.onConnectionChange}
+          busy={busy}
+        />
+      )}
+      {unused ? (
+        <UnusedConnectionRemoval
+          key={connection.id}
+          connection={connection}
+          disabled={busy}
+          onRemoved={() => onRemoved(connection.id)}
+        />
+      ) : null}
+      {connections.failed ? (
+        <p className="acx-error" role="alert">
+          {t("githubPods.connectionsFailed")}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** The Pod draft, the connection draft and the cleanup of a connection the form saved in vain. */
+function usePodForm(props: EditorProps): {
+  readonly cleanup: ReturnType<typeof useUnusedConnectionCleanup>;
+  readonly editor: EditorController;
+  readonly account: NewGitHubConnection;
+} {
+  const { onClose, connections } = props;
+  const cleanup = useUnusedConnectionCleanup();
+  const editor = usePodEditor({
+    ...props,
+    onClose: (): void => {
+      cleanup.keep(props.connectionId);
+      onClose();
+    },
+  });
+  const account = useNewGitHubConnection((saved) => {
+    cleanup.track(saved);
+    connections.add(saved);
+    props.onConnectionChange(saved.id);
+    notifyGitHubConnectorsChanged();
+  });
+  // A token typed for a new connection is not kept once the person chooses an existing one: the
+  // fields are hidden then, and a hidden field must hold no secret.
+  const { setToken } = account;
+  const choosesNew = props.connectionId === NEW_CONNECTION;
+  useEffect(() => {
+    if (!choosesNew) setToken("");
+  }, [choosesNew, setToken]);
+  return { cleanup, editor, account };
+}
+
+function PodEditorForm(props: EditorProps): ReactNode {
+  const { pod, pods, onClose, connection, connections } = props;
+  const t = useOptionalWidgetTranslate();
+  const id = useId();
+  const { cleanup, editor, account } = usePodForm(props);
+  // Label, base URL and token come first, as for a Jira Pod. The repositories follow once GitHub
+  // has accepted the token, because only then can they be listed.
+  const draft = props.connectionId === NEW_CONNECTION ? account : undefined;
+  const submit = (event: SubmitEvent<HTMLFormElement>): void => {
+    if (draft === undefined) return editor.submit(event);
+    event.preventDefault();
+    draft.connect();
+  };
+  return (
+    <form
+      className="acx-form"
+      aria-label={t(pod === undefined ? "githubPods.create" : "githubPods.edit")}
+      aria-busy={editor.busy || draft?.busy === true}
+      onSubmit={submit}
+    >
+      <TextField
+        id={id}
+        labelKey="atlassianConnectors.add.displayName"
+        placeholderKey="githubPods.namePlaceholder"
+        value={editor.displayName}
+        onChange={editor.setDisplayName}
+        disabled={editor.busy || account.busy}
+      />
+      <ConnectionChoice
+        props={props}
+        pods={pods}
+        busy={editor.busy || account.busy}
+        onRemoved={(removed) => {
+          cleanup.forget(removed);
+          const next = connections.entries.find((entry) => entry.id !== removed);
+          props.onConnectionChange(next?.id ?? NEW_CONNECTION);
+        }}
+      />
+      {draft === undefined ? (
+        <ScopeFields connection={connection} editor={editor} />
+      ) : (
+        <NewGitHubConnectionFields draft={draft} disabled={draft.busy} />
+      )}
+      <PodSaveProblem problem={draft === undefined ? editor.problem : draft.problem} />
+      <PodEditorActions pod={pod} editor={editor} draft={draft} onClose={onClose} />
+    </form>
+  );
+}

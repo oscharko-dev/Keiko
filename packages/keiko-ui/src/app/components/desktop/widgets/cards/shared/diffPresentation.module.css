@@ -1,0 +1,73 @@
+/* Layout and marking a surface opts into through the shared diff view's `presentation`. The line
+   colours, gutters and syntax colours stay the shared `.rv-*` and `.hl-*` rules they always were;
+   this module styles only its own classes, which the shared view sets beside them. */
+
+/* The part of a replaced line that changed: stronger than the line's own tint, colours kept. */
+.cmp-diff-emph {
+  border-radius: 2px;
+  background: transparent;
+  color: inherit;
+}
+
+.cmp-diff-emph.cmp-diff-emph-add {
+  background: color-mix(in oklch, var(--ok) 34%, transparent);
+}
+
+.cmp-diff-emph.cmp-diff-emph-del {
+  background: color-mix(in oklch, var(--danger) 38%, transparent);
+}
+
+/* Side by side: the old text left, the new text right, a long line wraps inside its half. */
+.cmp-diff-split-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.cmp-diff-split-cell {
+  display: flex;
+  min-inline-size: 0;
+  padding: 0 12px 0 4px;
+}
+
+.cmp-diff-split-cell + .cmp-diff-split-cell {
+  border-inline-start: 1px solid var(--border-subtle);
+}
+
+.cmp-diff-split-cell.cmp-diff-split-add {
+  background: color-mix(in oklch, var(--ok) 10%, transparent);
+}
+
+.cmp-diff-split-cell.cmp-diff-split-del {
+  background: color-mix(in oklch, var(--danger) 12%, transparent);
+}
+
+.cmp-diff-split-cell.cmp-diff-split-meta {
+  color: var(--fg-faint);
+  font-style: italic;
+}
+
+.cmp-diff-split-empty {
+  background: var(--inset);
+}
+
+.cmp-diff-split-cell .cmp-diff-split-num {
+  flex: none;
+  inline-size: 40px;
+  padding-inline-end: 8px;
+  font-size: 11px;
+  user-select: none;
+}
+
+.cmp-diff-split-cell .cmp-diff-split-gutter {
+  flex: none;
+}
+
+/* A long line wraps between words; only a word wider than its half is broken. Runs of spaces
+   carry no class of their own here, so they break like any other. */
+.cmp-diff-split-cell .cmp-diff-split-src {
+  flex: 1;
+  min-inline-size: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+}

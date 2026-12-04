@@ -98,7 +98,11 @@ export function useModalInteractionLock({
     const initialFocusFrame =
       initialFocusRef === undefined
         ? null
-        : window.requestAnimationFrame(() => initialFocusRef.current?.focus());
+        : window.requestAnimationFrame(() => {
+            // A person who already moved the focus into the modal keeps it there.
+            const target = initialFocusRef.current;
+            if (target?.contains(document.activeElement) !== true) target?.focus();
+          });
 
     return () => {
       if (initialFocusFrame !== null) window.cancelAnimationFrame(initialFocusFrame);

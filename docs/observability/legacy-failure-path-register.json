@@ -566,12 +566,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-connectors/src/atlassian-credential-custody.ts",
-      "owner": "createCredential",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-connectors/src/atlassian-sync-lane.ts",
       "owner": "worker",
       "kind": "unregistered-catch",

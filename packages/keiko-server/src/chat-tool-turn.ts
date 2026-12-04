@@ -172,12 +172,28 @@ import {
   unambiguousCitationLabels,
 } from "./atlassian/jiraCitationMarkers.js";
 
+import {
+  withGitHubProjection,
+  bindWithGitHub,
+  withoutWritesAfterGitHub,
+} from "./github/chatCatalogComposition.js";
+import { GITHUB_CHAT_GUIDANCE } from "./github/chatCatalogRuntime.js";
+
 const TOOL_TURN_RULES =
   "When the user requests an operation supported by an offered tool, invoke the matching tool. If the Chat's mode requires an action approval, Keiko presents the approval control and waits for the decision before the effect; asking for permission in prose does not replace it. Invoke modifying tools only when the user has actually requested that change. Server authority, mode, approval and budget checks remain binding.";
 const TOOL_TURN_INSTRUCTION: GatewayMessage = {
   role: "system",
   content: TOOL_TURN_RULES,
 };
+
+function chatToolInstructions(primary: string | undefined, github: boolean): GatewayMessage {
+  const guidance = [primary, github ? GITHUB_CHAT_GUIDANCE : undefined]
+    .filter((entry) => entry !== undefined)
+    .join(" ");
+  return guidance.length === 0
+    ? TOOL_TURN_INSTRUCTION
+    : { role: "system", content: `${TOOL_TURN_RULES} ${guidance}` };
+}
 
 type AnswerCorrectionLog =
   | {
@@ -303,7 +319,12 @@ export interface ChatToolInvocationPreparationPorts {
 export interface ChatToolTurnOptions<Context extends ToolConsumerContext> {
   readonly deps: Pick<
     UiHandlerDeps,
-    "store" | "gatewayConfig" | "atlassianActionApprovalRegistry" | "activityLog" | "diagnostics"
+    | "store"
+    | "gatewayConfig"
+    | "atlassianActionApprovalRegistry"
+    | "activityLog"
+    | "diagnostics"
+    | "chatGitHubSupplement"
   > &
     Partial<Pick<UiHandlerDeps, "redactor">>;
   readonly message: ChatMessage;
@@ -537,6 +558,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   private readonly inFlightTranscriptBytes = new Map<string, number>();
   private readonly instruction: GatewayMessage;
   private toolDefinitions: readonly ToolDefinition[];
+  private readonly baseManaged: ChatRoundCatalog;
   /** The correction the next round carries after the gateway's own correction was rejected too. */
   private correction: GatewayMessage | undefined;
   /** A correction about a claimed action is answered without any tool: it can never write. */
@@ -558,15 +580,14 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   /** Transcript exchanges when that answer was given; any later exchange makes it stale. */
   private uncorrectedExchangeCount = 0;
   protected constructor(private readonly options: ChatToolTurnOptions<Context>) {
-    this.managed = options.managed;
+    const github = options.deps.chatGitHubSupplement;
+    this.baseManaged = withGitHubProjection(options.managed, github);
+    this.managed = this.baseManaged;
     this.toolDefinitions = gatewayToolDefinitions(
-      options.managed.catalog,
-      options.managed.projection.profile,
+      this.managed.catalog,
+      this.managed.projection.profile,
     );
-    this.instruction =
-      options.guidance === undefined
-        ? TOOL_TURN_INSTRUCTION
-        : { role: "system", content: `${TOOL_TURN_RULES} ${options.guidance}` };
+    this.instruction = chatToolInstructions(options.guidance, github !== undefined);
     this.context = {
       ...options.context,
       signal: AbortSignal.any([options.context.signal, this.abortController.signal]),
@@ -674,15 +695,22 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
       this.context.signal.throwIfAborted();
       const binder = selection.bind(this.context, this.budget.port, this.invocationRegistry);
       const offered = binder.offer();
-      this.admitBinding(selection.managed, offered, identities);
-      const definitions = gatewayToolDefinitions(
-        selection.managed.catalog,
-        selection.managed.projection.profile,
+      const managed = withGitHubProjection(
+        selection.managed,
+        this.options.deps.chatGitHubSupplement,
       );
-      const tools = offeredDefinitions(selection.managed, definitions, offered);
+      this.admitBinding(managed, offered, identities);
+      const definitions = gatewayToolDefinitions(managed.catalog, managed.projection.profile);
+      const tools = offeredDefinitions(managed, definitions, offered);
       requireDispatch(this.selectionFits(request, tools, result), "denied", "budget-exhausted");
       requireDispatch(this.activeSelectionRequestId === requestId, "cancelled", "parent-cancelled");
-      this.preparedCatalog = { ...selection, binder, requestId, identities: [...identities] };
+      this.preparedCatalog = {
+        ...selection,
+        managed,
+        binder,
+        requestId,
+        identities: [...identities],
+      };
     } catch (error) {
       await selection.close();
       throw error;
@@ -776,7 +804,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     this.preparedCatalog = undefined;
     this.jiraSelection = [];
     if (selected !== undefined) {
-      this.managed = this.options.managed;
+      this.managed = this.baseManaged;
       this.bound = undefined;
       this.toolDefinitions = gatewayToolDefinitions(
         this.managed.catalog,
@@ -2376,7 +2404,10 @@ export interface ConnectedFolderTurnReadout {
 
 /** Source-specific authority adapters use the same catalog/log/budget and invocation registry wiring. */
 export function bindChatToolCatalog<Consumer extends CatalogConsumer>(options: {
-  readonly deps: Pick<UiHandlerDeps, "diagnostics">;
+  readonly deps: Pick<
+    UiHandlerDeps,
+    "diagnostics" | "chatGitHubSupplement" | "chatRetainsGitHubObservations"
+  >;
   readonly managed: ManagedProviderCatalog<Consumer>;
   readonly context: Consumer["context"];
   readonly consumerPort: CatalogConsumerPort<Consumer>;
@@ -2385,25 +2416,30 @@ export function bindChatToolCatalog<Consumer extends CatalogConsumer>(options: {
   readonly invocationRegistry?: CodingToolInvocationRegistry;
 }): CatalogToolBinder {
   const { deps, managed, context, consumerPort, admission, budgetPort } = options;
-  return createCatalogToolBinder<Consumer>(
-    {
-      ...admission,
-      consumerPort,
-      projection: managed.projection,
-      handlerBindings: managed.handlerBindings,
-      budgetPort,
-      logPort: {
-        primary: processServerLogSink(),
-        diagnostics: deps.diagnostics ?? defaultServerDiagnosticSink,
-      },
+  const input: CatalogToolBinderInput<Consumer> = {
+    ...admission,
+    consumerPort,
+    projection: managed.projection,
+    handlerBindings: managed.handlerBindings,
+    budgetPort,
+    logPort: {
+      primary: processServerLogSink(),
+      diagnostics: deps.diagnostics ?? defaultServerDiagnosticSink,
     },
-    {
-      catalog: managed.catalog,
-      context: () => context,
-      now: Date.now,
-      mintId: randomUUID,
-      invocationRegistry:
-        options.invocationRegistry ?? createCodingToolInvocationRegistry({ now: Date.now }),
-    },
+  };
+  const runtime = {
+    catalog: managed.catalog,
+    context: (): Consumer["context"] => context,
+    now: Date.now,
+    mintId: randomUUID,
+    invocationRegistry:
+      options.invocationRegistry ?? createCodingToolInvocationRegistry({ now: Date.now }),
+  };
+  const github = deps.chatGitHubSupplement;
+  if (github !== undefined) return bindWithGitHub(managed, input, runtime, github);
+  const retained = deps.chatRetainsGitHubObservations;
+  return createCatalogToolBinder(
+    retained === undefined ? input : withoutWritesAfterGitHub(input, retained),
+    runtime,
   );
 }

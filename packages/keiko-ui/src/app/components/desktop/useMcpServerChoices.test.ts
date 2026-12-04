@@ -219,3 +219,23 @@ describe("useMcpServerChoices", () => {
     });
   });
 });
+
+// A production bundle may turn the default reader into a new function on every render. A reader's
+// identity is no reason to read again: one mount reads once, and only `reload` reads again.
+it("reads once when its reader is a new function on every render", async () => {
+  const read = vi.fn((_signal?: AbortSignal) => Promise.resolve(snapshot([server("alpha")])));
+  const { result } = renderHook(() => useMcpServerChoices((signal) => read(signal)));
+  await waitFor(() => {
+    expect(result.current.servers).toHaveLength(1);
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  expect(read).toHaveBeenCalledOnce();
+  act(() => {
+    result.current.reload();
+  });
+  await waitFor(() => {
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+});

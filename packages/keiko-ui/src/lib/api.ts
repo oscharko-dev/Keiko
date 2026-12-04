@@ -1233,6 +1233,7 @@ export async function createChat(input: CreateChatInput): Promise<ChatResponse> 
 
 export interface UpdateChatInput {
   jiraPodId?: string | null;
+  githubPodId?: string | null;
   jiraAdministrationEnabled?: boolean;
   mcpServers?: readonly string[] | null;
   toolMode?: CodingWorkbenchMode;

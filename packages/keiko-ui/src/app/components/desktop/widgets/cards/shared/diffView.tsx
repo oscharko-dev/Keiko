@@ -9,96 +9,53 @@ import type { OptionalWidgetTranslate as I18nTranslate } from "@/lib/optional-wi
 //
 // Behavior is preserved verbatim from ReviewWidget's prior local definitions; only the home moved.
 
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { reportClientDiagnostic } from "../../../../../../lib/client-diagnostics";
 
 import type { ChangedFile } from "../../../../../../lib/types";
 import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
-import { langOf, highlightLines } from "./syntaxHighlight";
-import type { Token } from "./syntaxHighlight";
+import { langOf } from "./syntaxHighlight";
+import { intralineSpans, type ChangedSpan } from "./diffIntraline";
+import { DiffSplitRows } from "./diffSplitView";
+import {
+  DiffLineContent,
+  gutterSign,
+  lineKindLabel,
+  CHROME_CLASS,
+  type DiffViewLabels,
+} from "./diffLineContent";
 import selectableTextStyles from "./selectableText.module.css";
+export type { DiffViewLabels } from "./diffLineContent";
 import type {
   GitEditorDiffFile as DiffFile,
   GitEditorDiffHunk as DiffHunk,
   GitEditorDiffLine as DiffLine,
 } from "@oscharko-dev/keiko-contracts";
 
-export interface DiffViewLabels {
-  readonly addedLine: string;
-  readonly deletedLine: string;
-  readonly contextLine: string;
-  readonly metadataLine: string;
-  readonly hunkHeader: string;
-  readonly hunkTruncated: string;
-  readonly fileTruncated: string;
-  readonly binaryFile: string;
-  readonly previousPath: (path: string) => string;
-  readonly elevatedReview: string;
-}
-
-// Issue #2710 — line-number gutters, the sign gutter, and screen-reader-only
-// labels stay unselectable inside the now-selectable diff body, so a copied
-// range carries the source text alone.
-const CHROME_CLASS = selectableTextStyles["cmp-selectable-text-chrome"] ?? "";
-
-function lineKindLabel(kind: DiffLine["kind"], labels?: DiffViewLabels): string {
-  if (kind === "add") return labels?.addedLine ?? "Added line";
-  if (kind === "del") return labels?.deletedLine ?? "Deleted line";
-  return kind === "ctx"
-    ? (labels?.contextLine ?? "Context line")
-    : (labels?.metadataLine ?? "Diff metadata");
-}
-
-// gutter sign provides a non-color channel for add/del/ctx (WCAG 1.4.1)
-function gutterSign(kind: DiffLine["kind"]): string {
-  if (kind === "add") return "+";
-  if (kind === "del") return "−";
-  if (kind === "ctx") return "·";
-  return "";
-}
-
-interface TokensProps {
-  readonly tokens: readonly Token[];
-}
-
-function TokenSpans({ tokens }: TokensProps): ReactNode {
-  const occurrences = new Map<string, number>();
-  return (
-    <>
-      {tokens.map((tok) => {
-        const baseKey = `${tok[0]}:${tok[1]}`;
-        const occurrence = occurrences.get(baseKey) ?? 0;
-        occurrences.set(baseKey, occurrence + 1);
-        return (
-          <span key={`${baseKey}:${String(occurrence)}`} className={`hl-${tok[0]}`}>
-            {tok[1]}
-          </span>
-        );
-      })}
-    </>
-  );
+/**
+ * How a diff is laid out and how much it marks. Every field is optional and off by default, so a
+ * surface that passes nothing renders exactly as before.
+ */
+interface DiffPresentation {
+  /** Old and new text side by side instead of one column. */
+  readonly layout?: "unified" | "split";
+  /** Mark the part of a replaced line that changed, not only the line. */
+  readonly intraline?: boolean;
+  /** Show a file of an unknown language as plain text instead of guessing a syntax. */
+  readonly plainUnknownLanguage?: boolean;
 }
 
 interface DiffLineViewProps {
   readonly line: DiffLine;
-  readonly lang: string;
+  readonly lang: string | undefined;
   readonly kindLabel: string | undefined;
   readonly labels: DiffViewLabels | undefined;
+  readonly spans?: readonly ChangedSpan[] | undefined;
 }
 
-function DiffLineView({ line, lang, kindLabel, labels }: DiffLineViewProps): ReactNode {
+function DiffLineView({ line, lang, kindLabel, labels, spans }: DiffLineViewProps): ReactNode {
   const sign = gutterSign(line.kind);
   const cls = line.kind === "ctx" ? "" : ` rv-${line.kind}`;
-
-  let content: ReactNode;
-  if (line.kind !== "meta" && lang !== "code") {
-    const tokenLines = highlightLines(line.text, langOf(lang));
-    const toks = tokenLines[0] ?? [];
-    content = <TokenSpans tokens={toks} />;
-  } else {
-    content = line.text;
-  }
-
   return (
     <div className={`rv-line${cls}`}>
       <span className={`rv-sr-only ${CHROME_CLASS}`}>
@@ -109,7 +66,9 @@ function DiffLineView({ line, lang, kindLabel, labels }: DiffLineViewProps): Rea
       <span className={`rv-gutter ${CHROME_CLASS}`} aria-hidden="true">
         {sign}
       </span>
-      <code className="rv-src">{content}</code>
+      <code className="rv-src">
+        <DiffLineContent line={line} lang={lang} spans={spans} />
+      </code>
     </div>
   );
 }
@@ -124,12 +83,44 @@ interface DiffHunkViewLabels {
 
 interface DiffHunkViewProps {
   readonly hunk: DiffHunk;
-  readonly lang: string;
-  readonly labels?: DiffHunkViewLabels;
+  readonly lang: string | undefined;
+  readonly labels?: DiffHunkViewLabels | undefined;
   readonly viewLabels?: DiffViewLabels | undefined;
+  readonly presentation?: DiffPresentation | undefined;
 }
 
-export function DiffHunkView({ hunk, lang, labels, viewLabels }: DiffHunkViewProps): ReactNode {
+const NO_SPANS: ReadonlyMap<number, readonly ChangedSpan[]> = new Map();
+
+// The lines of one hunk in the layout and with the marking the surface asked for.
+function HunkLines({ hunk, lang, labels, viewLabels, presentation }: DiffHunkViewProps): ReactNode {
+  const intraline = presentation?.intraline === true;
+  // Comparing every replaced line is the costly part; a layout switch must not repeat it.
+  const spans = useMemo(
+    () => (intraline ? intralineSpans(hunk.lines) : NO_SPANS),
+    [hunk.lines, intraline],
+  );
+  if (presentation?.layout === "split")
+    return <DiffSplitRows lines={hunk.lines} lang={lang} spans={spans} labels={viewLabels} />;
+  return hunk.lines.map((line, idx) => (
+    <DiffLineView
+      key={`${String(line.oldLine ?? "-")}:${String(line.newLine ?? "-")}:${line.kind}:${String(idx)}`}
+      line={line}
+      lang={lang}
+      kindLabel={labels?.[line.kind]}
+      labels={viewLabels}
+      spans={spans.get(idx)}
+    />
+  ));
+}
+
+export function DiffHunkView({
+  hunk,
+  lang,
+  labels,
+  viewLabels,
+  presentation,
+}: DiffHunkViewProps): ReactNode {
+  const lines = { hunk, lang, labels, viewLabels, presentation };
   return (
     <>
       <div
@@ -144,15 +135,7 @@ export function DiffHunkView({ hunk, lang, labels, viewLabels }: DiffHunkViewPro
         </span>
         {hunk.header}
       </div>
-      {hunk.lines.map((line, idx) => (
-        <DiffLineView
-          key={`${String(line.oldLine ?? "-")}:${String(line.newLine ?? "-")}:${line.kind}:${String(idx)}`}
-          line={line}
-          lang={lang}
-          kindLabel={labels?.[line.kind]}
-          labels={viewLabels}
-        />
-      ))}
+      <HunkLines {...lines} />
       {hunk.truncated ? (
         <output className="rv-truncated" style={NATIVE_BLOCK_STYLE}>
           {viewLabels?.hunkTruncated ??
@@ -178,6 +161,20 @@ interface DiffFileSectionProps {
   readonly windowHunks?: readonly DiffHunk[];
   /** False while a window that does not reach the end of the file is shown. Default true. */
   readonly showFileTruncated?: boolean;
+  /** Layout and marking beyond the default; nothing changes for a surface that passes none. */
+  readonly presentation?: DiffPresentation;
+}
+
+// A surface that asks for it gets the syntax of the file's real language and plain text for a
+// language the highlighter does not know; every other surface keeps its former rendering.
+function presentationLanguage(
+  path: string,
+  ext: string,
+  presentation: DiffPresentation | undefined,
+): string | undefined {
+  if (presentation?.plainUnknownLanguage !== true) return ext;
+  const name = path.split("/").pop() ?? path;
+  return langOf(name) === "code" ? undefined : name;
 }
 
 function useTranslate(translate: I18nTranslate | undefined): string {
@@ -194,11 +191,13 @@ export function DiffFileSection({
   idPrefix = "rv-file",
   windowHunks,
   showFileTruncated = true,
+  presentation,
 }: DiffFileSectionProps): ReactNode {
   const hunks = windowHunks ?? file.hunks;
   const fileLabel = useTranslate(translate);
   const cf = changedFiles.find((c) => c.path === file.path);
   const ext = file.path.includes(".") ? (file.path.split(".").pop() ?? "code") : "code";
+  const lang = presentationLanguage(file.path, ext, presentation);
 
   return (
     <section
@@ -206,7 +205,7 @@ export function DiffFileSection({
       aria-labelledby={`${idPrefix}-${index}-h`}
       ref={sectionRef}
     >
-      <h3 id={`${idPrefix}-${index}-h`} className="rv-file mono">
+      <h3 id={`${idPrefix}-${index}-h`} className="rv-file mono" data-diff-part="file">
         <span className="rv-path">{file.path}</span>
         {file.oldPath !== undefined && (
           <span className="rv-oldpath">
@@ -244,8 +243,9 @@ export function DiffFileSection({
             <DiffHunkView
               key={windowHunks === undefined ? hunk.header : `${hunk.header}:${String(hunkIndex)}`}
               hunk={hunk}
-              lang={ext}
+              lang={lang}
               viewLabels={labels}
+              presentation={presentation}
             />
           ))
         )}

@@ -1,0 +1,82 @@
+import type {
+  GitHubConnectionFailureReason,
+  GitHubRepositoryPageRefusal,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+
+type LocalRefusal =
+  | "connector-scope-missing"
+  | "github-diff-unavailable"
+  | "github-response-unavailable"
+  | "pull-request-changed"
+  | "repository-outside-scope"
+  | "unknown-operation";
+
+export const GITHUB_READ_REFUSAL_RULES = {
+  "access-forbidden": "Use a connection whose token is allowed to perform this read.",
+  "authorization-changed": "Ask the person to restore authority for this GitHub read.",
+  "connection-changed": "Reload the current GitHub connection before retrying this read.",
+  "connector-scope-missing":
+    "Use a current connection and a Pod that is still bound to this session.",
+  "credential-reflected":
+    "The connection is unavailable because the response reflected a credential.",
+  "github-diff-unavailable":
+    "GitHub refused the combined diff. Tell the person so, and read one page of changed files or one file's patch instead of retrying it.",
+  "github-response-unavailable": "No usable response was available. Report the missing data.",
+  "invalid-arguments": "Use the declared arguments and types for this operation.",
+  "invalid-or-expired-token":
+    "Ask the person to verify or replace the connection token in Settings.",
+  "missing-permission":
+    "Ask the person to grant the required read permission and verify the connection.",
+  "not-github-api": "Use a verified GitHub API connection.",
+  "pull-request-changed":
+    "The pull request changed after the first page was read. Tell the person so and read the list again from its first page.",
+  "primary-rate-limit":
+    "Do not retry before resetAt when present. Otherwise report the rate limit.",
+  "redirect-refused": "Use the verified GitHub API endpoint without following a redirect.",
+  "repository-outside-scope":
+    "Only bound Pod repositories can be read. The person can add an allowed repository.",
+  "repository-unavailable": "Use a repository that is available to this connection.",
+  "secondary-rate-limit":
+    "Wait at least retryAfterSeconds when present. Otherwise report the rate limit.",
+  "sso-authorization-required": "Ask the person to authorize the token for organization SSO.",
+  "target-refused": "Use the verified endpoint allowed by the local network policy.",
+  "tls-untrusted": "Use a connection with a certificate trusted by the local network policy.",
+  "unknown-operation": "Choose a read listed by GitHub discovery.",
+  unreachable: "Report the unavailable GitHub API. Do not invent a result.",
+  "unsupported-enterprise-server": "Use a supported GitHub Enterprise Server release.",
+} as const satisfies Readonly<
+  Record<GitHubConnectionFailureReason | GitHubRepositoryPageRefusal | LocalRefusal, string>
+>;
+
+/**
+ * What a successful read that is not everything asks of the model. Without it the model sees only
+ * a flag and a page number, and an answer can pass a part off as the whole or read every page of
+ * a very large pull request before it answers.
+ */
+export const GITHUB_READ_INCOMPLETE_RULE =
+  "This is only one part of the result. Say in the answer that you read only this part and that the rest was left out. Do not describe items you did not read. Read a further page only when the question needs it.";
+
+export type GitHubReadRefusal = keyof typeof GITHUB_READ_REFUSAL_RULES;
+export const GITHUB_READ_REFUSAL_SCHEMA = {
+  reason: { type: "string", enum: Object.keys(GITHUB_READ_REFUSAL_RULES) },
+  rule: {
+    type: "string",
+    enum: [...Object.values(GITHUB_READ_REFUSAL_RULES), GITHUB_READ_INCOMPLETE_RULE],
+  },
+} as const;
+
+export function isGitHubReadRefusal(reason: unknown): reason is GitHubReadRefusal {
+  return typeof reason === "string" && Object.hasOwn(GITHUB_READ_REFUSAL_RULES, reason);
+}
+
+export function githubReadRefusal(
+  reason: GitHubReadRefusal,
+  facts: CatalogJsonObject = {},
+): ManagedMcpToolResult {
+  return {
+    isError: true,
+    data: { ...facts, outcome: "refused", reason, rule: GITHUB_READ_REFUSAL_RULES[reason] },
+  };
+}

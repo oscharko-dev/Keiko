@@ -19,20 +19,38 @@ export function JiraPodWorkspaceAction({
   readonly disabled?: boolean;
   readonly primary?: boolean;
 }): ReactNode {
-  const t = useOptionalWidgetTranslate();
   if (connector.deployment !== "data-center" || connector.livePod === undefined) return null;
-  const payload: LocalKnowledgeConnectorDragPayload = {
-    kind: "jira-live",
-    id: connector.livePod.podId,
-    label: connector.displayName,
-  };
+  return (
+    <LivePodWorkspaceAction
+      payload={{ kind: "jira-live", id: connector.livePod.podId, label: connector.displayName }}
+      disabled={disabled}
+      primary={primary}
+    />
+  );
+}
+
+export function LivePodWorkspaceAction({
+  payload,
+  disabled = false,
+  primary = false,
+  ariaLabel,
+}: {
+  readonly payload: LocalKnowledgeConnectorDragPayload;
+  readonly disabled?: boolean;
+  readonly primary?: boolean;
+  readonly ariaLabel?: string;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
   return (
     <button
       type="button"
+      aria-label={ariaLabel}
       className={primary ? "lk-btn lk-btn-primary" : "lk-btn lk-btn-ghost"}
       disabled={disabled}
       draggable={!disabled}
-      title={t("chat.jira.workspaceHint")}
+      title={t(
+        payload.kind === "github-live" ? "githubPods.workspaceHint" : "chat.jira.workspaceHint",
+      )}
       onDragStart={(event) => {
         if (disabled) {
           event.preventDefault();

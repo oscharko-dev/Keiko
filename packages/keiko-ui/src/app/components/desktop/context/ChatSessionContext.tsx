@@ -309,6 +309,10 @@ export function useOptionalChatSessionCatalog(): ChatSessionCatalog | null {
   return useContext(ChatSessionCatalogContext);
 }
 
+export function useOptionalChatSessionActions(): ChatSessionActions | null {
+  return useContext(ChatSessionActionsContext);
+}
+
 export function useOptionalChatSessionProject(): ProjectWithAvailability | null {
   return useContext(ChatSessionProjectContext);
 }

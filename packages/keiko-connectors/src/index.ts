@@ -4,6 +4,45 @@
 // instance, the metadata store, and the gatewayFetch-backed AtlassianHttpPort adapter.
 
 export { KEIKO_CONNECTORS_VERSION } from "./version.js";
+export { isSafeConnectorToken } from "./connectorToken.js";
+export {
+  ConnectorCredentialMetadataMissingError,
+  type ConnectorCredentialRetirementJournal,
+} from "./connectorCredentialCore.js";
+export type {
+  ConnectorAddressClass,
+  ConnectorTargetAdmission,
+} from "./connectorTargetAdmission.js";
+export {
+  createGitHubConnectionCustody,
+  GitHubConnectionCustodyError,
+  GitHubConnectionStorageError,
+  GITHUB_CONNECTION_LIMIT,
+  isGitHubConnectionId,
+  newGitHubConnectionId,
+  isGitHubSecretRef,
+  type GitHubConnectionCustody,
+  type GitHubReplacementCandidate,
+  type GitHubReplacementRefusal,
+  type GitHubConnectionExecution,
+  type GitHubConnectionWriteContext,
+  type GitHubStoredConnection,
+  type GitHubTargetAdmission,
+  type GitHubVerifiedCandidate,
+} from "./github-connection-custody.js";
+export {
+  githubConnectionEndpoints,
+  type GitHubConnectionEndpoints,
+} from "./github-connection-url.js";
+export {
+  GITHUB_REST_API_VERSION,
+  githubResponseFailure,
+  verifyGitHubConnection,
+  type GitHubConnectionFailure,
+  type GitHubConnectionProbe,
+  type GitHubConnectionVerification,
+  type GitHubProbeResult,
+} from "./github-connection-verification.js";
 export { JIRA_PROJECT_LEAD_MAX_CHARS, JIRA_PROJECT_URL_MAX_CHARS } from "./jira-native-values.js";
 
 export {
@@ -18,6 +57,7 @@ export {
   isSafeAtlassianApiToken,
   type AtlassianCredentialCustody,
   type AtlassianCredentialCustodyDeps,
+  type AtlassianCredentialCleanup,
   type AtlassianCredentialCustodyErrorCode,
   type AtlassianCredentialExecutionResolver,
   type AtlassianCredentialMetadata,

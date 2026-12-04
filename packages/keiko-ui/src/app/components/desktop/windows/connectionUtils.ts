@@ -1,3 +1,4 @@
+import { isLiveConnectorKind } from "@/app/local-knowledge/connector-drag";
 import { translate, type I18nTranslate } from "@/lib/i18n";
 import type { ChatConnectedScope } from "@/lib/types";
 import { scopePathBasename } from "../connectedScopePresentation";
@@ -222,7 +223,7 @@ const PAIR_LABEL_RESOLVERS: readonly (readonly [WindowType, PairLabelResolver])[
     "connector",
     (a, b, t): string =>
       t(
-        resolveSideOfType(a, b, "connector")?.cfg?.["selectedKind"] === "jira-live"
+        isLiveConnectorKind(resolveSideOfType(a, b, "connector")?.cfg?.["selectedKind"])
           ? "connection.usesTools"
           : "connection.usesKnowledge",
       ),

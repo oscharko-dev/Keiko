@@ -66,6 +66,8 @@ const CONNECTED_FOLDER_AUTHORITY = createLocalChatSourceAuthority<
   subject: (facts) => ({ kind: "connected-folder", ...facts }),
 });
 
+export const prepareAcceptedConnectedFolderChatAuthority = CONNECTED_FOLDER_AUTHORITY.prepare;
+
 export function mintAcceptedConnectedFolderChatAuthority(
   deps: LocalChatSourceAuthorityDeps,
   turn: AcceptedJiraChatTurn,

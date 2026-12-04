@@ -1786,5 +1786,89 @@
   "settings.mcp.importEntry": {
     "en": "Server {entry} · {problem}",
     "de": "Server {entry} · {problem}"
+  },
+  "settings.github.permissions.named": {
+    "en": "Required permissions: {permissions}.",
+    "de": "Erforderliche Berechtigungen: {permissions}."
+  },
+  "settings.github.retrySeconds": {
+    "en": "Retry in {seconds} seconds.",
+    "de": "Versuche es in {seconds} Sekunden erneut."
+  },
+  "settings.github.resetAt": {
+    "en": "The limit resets at {time}.",
+    "de": "Das Limit wird um {time} zurückgesetzt."
+  },
+  "settings.github.failure.storage": {
+    "en": "GitHub connection settings could not be loaded or saved. Reopen Settings and try again.",
+    "de": "Die GitHub-Einstellungen konnten nicht geladen oder gespeichert werden. Öffne die Einstellungen erneut."
+  },
+  "settings.github.failure.authorization-changed": {
+    "en": "Your authorization changed. Reopen the repository picker.",
+    "de": "Deine Freigabe wurde geändert. Öffne die Repository-Auswahl erneut."
+  },
+  "settings.github.failure.connection-changed": {
+    "en": "The GitHub connection changed. Select the current connection to load its repositories.",
+    "de": "Die GitHub-Verbindung wurde geändert. Wähle die aktuelle Verbindung aus, um ihre Repositories zu laden."
+  },
+  "settings.github.failure.invalid-arguments": {
+    "en": "Keiko could not open this repository page. Reopen the repository picker.",
+    "de": "Keiko konnte diese Repository-Seite nicht öffnen. Öffne die Repository-Auswahl erneut."
+  },
+  "settings.github.failure.access-forbidden": {
+    "en": "GitHub refused access. Check the token and the organization's access policy.",
+    "de": "GitHub hat den Zugriff verweigert. Prüfe das Token und die Zugriffsrichtlinie der Organisation."
+  },
+  "settings.github.failure.credential-reflected": {
+    "en": "The server returned the credential in its response. Verify that the URL is your intended GitHub server.",
+    "de": "Der Server hat das Token in seiner Antwort zurückgegeben. Prüfe die Adresse des GitHub-Servers."
+  },
+  "settings.github.failure.invalid-or-expired-token": {
+    "en": "The personal access token is invalid or has expired. Enter a valid token.",
+    "de": "Das persönliche Zugriffstoken ist ungültig oder abgelaufen. Gib ein gültiges Token ein."
+  },
+  "settings.github.failure.missing-permission": {
+    "en": "The token lacks a permission required for this request. Update its GitHub permissions.",
+    "de": "Dem Token fehlt eine Berechtigung für diese Anfrage. Passe seine Berechtigungen in GitHub an."
+  },
+  "settings.github.failure.not-github-api": {
+    "en": "The address did not return a GitHub API response. Enter the GitHub web address.",
+    "de": "Unter dieser Adresse antwortet keine GitHub-API. Gib die Webadresse von GitHub ein."
+  },
+  "settings.github.failure.primary-rate-limit": {
+    "en": "GitHub's request quota is exhausted. Wait for it to reset.",
+    "de": "Das GitHub-Anfragekontingent ist ausgeschöpft. Warte, bis es zurückgesetzt wird."
+  },
+  "settings.github.failure.redirect-refused": {
+    "en": "GitHub returned a redirect. Enter the final GitHub web address directly.",
+    "de": "GitHub hat eine Weiterleitung zurückgegeben. Gib die endgültige GitHub-Webadresse direkt ein."
+  },
+  "settings.github.failure.repository-unavailable": {
+    "en": "The token cannot see this repository. Check repository selection, organization approval and access.",
+    "de": "Das Token kann dieses Repository nicht lesen. Prüfe die Repository-Auswahl, die Freigabe der Organisation und den Zugriff."
+  },
+  "settings.github.failure.secondary-rate-limit": {
+    "en": "GitHub has temporarily limited the request rate. Wait before retrying.",
+    "de": "GitHub drosselt die Anfragerate vorübergehend. Warte vor dem nächsten Versuch."
+  },
+  "settings.github.failure.sso-authorization-required": {
+    "en": "Authorize the token for the organization’s single sign-on in GitHub and try again.",
+    "de": "Autorisiere das Token in GitHub für die Einzelanmeldung der Organisation und versuche es erneut."
+  },
+  "settings.github.failure.target-refused": {
+    "en": "Keiko cannot connect to this address. Enter the HTTPS address of GitHub or of your GitHub Enterprise Server, for example https://github.example.com, and check that its name resolves in this network.",
+    "de": "Keiko kann diese Adresse nicht verbinden. Gib die HTTPS-Adresse von GitHub oder deines GitHub Enterprise Server ein, zum Beispiel https://github.example.com, und prüfe, ob ihr Name in diesem Netzwerk aufgelöst wird."
+  },
+  "settings.github.failure.tls-untrusted": {
+    "en": "Keiko does not trust this certificate. Check its validity and hostname. For a private certificate authority, set KEIKO_CA_BUNDLE_PATH to its PEM file and restart Keiko, then verify again. Never turn certificate verification off.",
+    "de": "Keiko vertraut diesem Zertifikat nicht. Prüfe Gültigkeit und Hostname. Setze bei einer privaten Zertifizierungsstelle KEIKO_CA_BUNDLE_PATH auf deren PEM-Datei, starte Keiko neu und verifiziere erneut. Schalte die Zertifikatsprüfung niemals ab."
+  },
+  "settings.github.failure.unreachable": {
+    "en": "GitHub could not be reached. Check the network connection and address.",
+    "de": "GitHub war nicht erreichbar. Prüfe die Netzwerkverbindung und die Adresse."
+  },
+  "settings.github.failure.unsupported-enterprise-server": {
+    "en": "This GitHub Enterprise Server release is too old. Keiko needs GitHub Enterprise Server 3.20 or newer.",
+    "de": "Diese Version von GitHub Enterprise Server ist zu alt. Keiko braucht GitHub Enterprise Server 3.20 oder neuer."
   }
 }

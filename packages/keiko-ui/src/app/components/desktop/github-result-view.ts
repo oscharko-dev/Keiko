@@ -1,0 +1,269 @@
+import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { foldToolOperationName } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { isGitHubPodId } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type { WidgetMessageKey } from "@/lib/optional-widget-i18n";
+
+export type GitHubResultRecord = Readonly<Record<string, unknown>>;
+
+const OPERATIONS = new Map<string, WidgetMessageKey>([
+  ["github.pull-request", "githubResults.pullRequest"],
+  ["github.pull-requests", "githubResults.pullRequests"],
+  ["github.review-queue", "githubResults.reviewQueue"],
+  ["github.pull-request-diff", "githubResults.diff"],
+  ["github.pull-request-commits", "githubResults.commits"],
+  ["github.pull-request-files", "githubResults.files"],
+  ["github.content", "githubResults.content"],
+  ["github.compare", "githubResults.compare"],
+  ["github.check-runs", "githubResults.checks"],
+  ["github.commit-status", "githubResults.statuses"],
+  ["github.reviews", "githubResults.reviews"],
+  ["github.pending-review", "githubResults.pendingReview"],
+  ["github.review-comments", "githubResults.reviewComments"],
+  ["github.issue-comments", "githubResults.comments"],
+  ["github.review-threads", "githubResults.reviewThreads"],
+]);
+
+const OPERATION_BY_ALIAS = new Map(
+  [...OPERATIONS.keys()].map((operation) => [foldToolOperationName(operation), operation]),
+);
+
+export function isGitHubToolExchange(exchange: Pick<ChatToolExchange, "call">): boolean {
+  const name = foldToolOperationName(exchange.call.name);
+  return (
+    name === "github_read" ||
+    name === "github_discover" ||
+    name === "github_describe" ||
+    OPERATION_BY_ALIAS.has(name)
+  );
+}
+
+function record(value: unknown): GitHubResultRecord | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as GitHubResultRecord)
+    : undefined;
+}
+
+export function gitHubResultText(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+export function gitHubResultCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function gitHubRepositoryName(value: unknown): string | undefined {
+  const slug = gitHubResultText(value);
+  return slug !== undefined &&
+    /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\/[A-Za-z0-9._-]{1,100}$/u.test(slug) &&
+    !slug.endsWith("/.") &&
+    !slug.endsWith("/..")
+    ? slug
+    : undefined;
+}
+
+export interface GitHubScopeAdd {
+  readonly podId: string;
+  readonly expectedRevision: number;
+  readonly repository: string;
+}
+
+type GitHubIncompleteReason = "compare-file-cap" | "search-incomplete";
+
+function incompleteReason(value: unknown): GitHubIncompleteReason | undefined {
+  return value === "compare-file-cap" || value === "search-incomplete" ? value : undefined;
+}
+
+export interface GitHubResultView {
+  readonly title: WidgetMessageKey;
+  readonly items: readonly GitHubResultRecord[];
+  readonly repository: string | undefined;
+  readonly reason: string | undefined;
+  readonly trimmed: boolean;
+  /** Why GitHub itself returned less than everything; absent when only Keiko's size bound trimmed. */
+  readonly incompleteReason: GitHubIncompleteReason | undefined;
+  readonly nativeRefused: boolean;
+  readonly hiddenContentCount: number;
+  readonly more: boolean;
+  readonly continuation: GitHubReadContinuation | undefined;
+  readonly scopeAdd: GitHubScopeAdd | undefined;
+}
+
+export interface GitHubReadContinuation {
+  readonly operation: string;
+  readonly parameters: Readonly<Record<string, string | number>>;
+  /**
+   * Names the stored call and the page it continues. The server restores that call's exact
+   * arguments from it, so a path or a check name never has to be written into the message.
+   */
+  readonly reference: string | undefined;
+}
+
+const PAGED_READS = new Set([
+  "github.pull-requests",
+  "github.review-queue",
+  "github.pull-request-commits",
+  "github.pull-request-files",
+  "github.compare",
+  "github.check-runs",
+  "github.commit-status",
+  "github.reviews",
+  "github.pending-review",
+  "github.review-comments",
+  "github.issue-comments",
+]);
+
+function continuationPointer(
+  operation: string,
+  data: GitHubResultRecord,
+): Readonly<Record<string, string | number>> | undefined {
+  if (operation === "github.review-threads") {
+    const cursor = gitHubResultText(data.nextCursor);
+    return cursor !== undefined && /^[A-Za-z0-9_+/=-]{1,512}$/u.test(cursor)
+      ? { cursor }
+      : undefined;
+  }
+  const page = gitHubResultCount(data.nextPage);
+  // GitHub lists up to 3,000 changed files, 150 pages; every other paged read ends at page 100.
+  const last = operation === "github.pull-request-files" ? 150 : 100;
+  return PAGED_READS.has(operation) && page !== undefined && page > 1 && page <= last
+    ? { page }
+    : undefined;
+}
+
+function isPullRequestNumber(value: number | undefined): value is number {
+  return value !== undefined && value >= 1 && value <= 2_147_483_647;
+}
+
+// A path and a check name are authored text. They are never written into a user-role message; a
+// read that used one is continued only through its reference.
+function usesAuthoredFilter(args: GitHubResultRecord): boolean {
+  const { path, checkName } = args;
+  return (path !== undefined && path !== "") || checkName !== undefined;
+}
+
+function continuationReference(
+  exchange: ChatToolExchange,
+  pointer: Readonly<Record<string, string | number>>,
+): string | undefined {
+  // The server-minted invocation names exactly one stored read; a provider's call id may repeat.
+  const id = exchange.result?.invocationId;
+  const [target] = Object.entries(pointer);
+  if (target === undefined || id === undefined || !/^[A-Za-z0-9-]{1,64}$/u.test(id))
+    return undefined;
+  return `[github-continue:${id}:${target[0]}=${String(target[1])}]`;
+}
+
+function retainedFilters(args: GitHubResultRecord): Readonly<Record<string, string | number>> {
+  const filters: Record<string, string | number> = {};
+  const number = gitHubResultCount(args.number);
+  if (isPullRequestNumber(number)) filters.number = number;
+  for (const key of ["commit", "base", "head"]) {
+    const sha = gitHubResultText(args[key]);
+    if (sha !== undefined && /^[a-f0-9]{40}$/iu.test(sha)) filters[key] = sha;
+  }
+  const state = args.state;
+  if (state === "open" || state === "closed" || state === "all") filters.state = state;
+  return filters;
+}
+
+function readContinuation(
+  exchange: ChatToolExchange,
+  data: GitHubResultRecord,
+  repository: string | undefined,
+): GitHubReadContinuation | undefined {
+  if (exchange.result?.status !== "completed" || repository === undefined) return undefined;
+  const operation = gitHubResultText(data.operation);
+  if (operation === undefined) return undefined;
+  const pointer = continuationPointer(operation, data);
+  if (pointer === undefined) return undefined;
+  const reference = continuationReference(exchange, pointer);
+  if (reference === undefined && usesAuthoredFilter(exchange.call.arguments)) return undefined;
+  return {
+    operation,
+    parameters: { repository, ...retainedFilters(exchange.call.arguments), ...pointer },
+    reference,
+  };
+}
+
+function scopeAddOf(data: GitHubResultRecord): GitHubScopeAdd | undefined {
+  if (data.reason !== "repository-outside-scope") return undefined;
+  const offered = record(data.scopeAdd);
+  const expectedRevision = gitHubResultCount(offered?.expectedRevision);
+  const repository = gitHubRepositoryName(offered?.repository);
+  if (
+    !isGitHubPodId(offered?.podId) ||
+    expectedRevision === undefined ||
+    expectedRevision === 0 ||
+    repository === undefined
+  )
+    return undefined;
+  return { podId: offered.podId, expectedRevision, repository };
+}
+
+function operationTitle(
+  exchange: ChatToolExchange,
+  data: GitHubResultRecord,
+): WidgetMessageKey | undefined {
+  const operation = data.operation;
+  if (typeof operation !== "string") return undefined;
+  const canonicalId = exchange.result?.toolRef?.canonicalId;
+  const alias = foldToolOperationName(exchange.call.name);
+  const fromDispatcher = alias === "github_read" && canonicalId === "keiko.github.read";
+  const direct =
+    OPERATION_BY_ALIAS.get(alias) === operation &&
+    canonicalId === `keiko.${operation.replaceAll("-", ".")}`;
+  if (!fromDispatcher && !direct) return undefined;
+  return OPERATIONS.get(operation);
+}
+
+export function gitHubResultTitle(exchange: ChatToolExchange): WidgetMessageKey | undefined {
+  const data = record(exchange.result?.data);
+  return data === undefined ? undefined : operationTitle(exchange, data);
+}
+
+export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView | undefined {
+  const result = exchange.result;
+  const data = record(result?.data);
+  if (data === undefined) return undefined;
+  const title = operationTitle(exchange, data);
+  if (title === undefined) return undefined;
+  const items = Array.isArray(data.items)
+    ? data.items.map(record).filter((item) => item !== undefined)
+    : [];
+  const repository = gitHubRepositoryName(data.repository);
+  return {
+    title,
+    items,
+    repository,
+    reason: gitHubResultText(data.reason),
+    trimmed: data.truncated === true,
+    incompleteReason: incompleteReason(data.incompleteReason),
+    nativeRefused: data.nativeRefused === true,
+    hiddenContentCount: gitHubResultCount(data.hiddenContentCount) ?? 0,
+    more:
+      gitHubResultCount(data.nextPage) !== undefined ||
+      gitHubResultText(data.nextCursor) !== undefined,
+    continuation: readContinuation(exchange, data, repository),
+    scopeAdd: result?.status === "failed" ? scopeAddOf(data) : undefined,
+  };
+}
+
+function safeGitHubUrl(link: string): URL | undefined {
+  if (!URL.canParse(link)) return undefined;
+  const url = new URL(link);
+  return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash
+    ? url
+    : undefined;
+}
+
+export function gitHubPullRequestHref(
+  item: GitHubResultRecord,
+  repository: string | undefined,
+): string | undefined {
+  const link = gitHubResultText(item.url);
+  const number = gitHubResultCount(item.number);
+  if (repository === undefined || link === undefined || number === undefined) return undefined;
+  const url = safeGitHubUrl(link);
+  const suffix = `/${repository}/pull/${String(number)}`.toLowerCase();
+  return url?.pathname.toLowerCase().endsWith(suffix) === true ? url.toString() : undefined;
+}

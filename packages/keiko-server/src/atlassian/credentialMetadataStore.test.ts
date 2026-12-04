@@ -12,12 +12,16 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { AtlassianCredentialMetadata } from "@oscharko-dev/keiko-connectors";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ConnectorCredentialMetadataMissingError,
+  type AtlassianCredentialMetadata,
+} from "@oscharko-dev/keiko-connectors";
 import {
   inspectWindowsOwnerPrivateFiles,
   windowsOwnerPrivateVerdict,
@@ -171,6 +175,27 @@ describe("createAtlassianCredentialMetadataStore", () => {
     const store = createAtlassianCredentialMetadataStore({ configPath });
     expect(store.list()).toEqual([]);
     expect(store.delete(AUTH_REF_A)).toBe(false);
+  });
+
+  it("refuses a journaled retirement effect if the metadata file is missing", () => {
+    const store = createAtlassianCredentialMetadataStore({ configPath });
+    const deleteSecret = vi.fn();
+    expect(() => {
+      store.settleRetirement(AUTH_REF_A, deleteSecret);
+    }).toThrow(ConnectorCredentialMetadataMissingError);
+    expect(deleteSecret).not.toHaveBeenCalled();
+  });
+
+  it("refuses to complete a retirement if the metadata disappears during the vault delete", () => {
+    const store = createAtlassianCredentialMetadataStore({ configPath });
+    store.insert(metadata(AUTH_REF_B));
+    const deleteSecret = vi.fn(() => {
+      unlinkSync(atlassianCredentialMetadataPath(configPath));
+    });
+    expect(() => {
+      store.settleRetirement(AUTH_REF_A, deleteSecret);
+    }).toThrow(ConnectorCredentialMetadataMissingError);
+    expect(deleteSecret).toHaveBeenCalledOnce();
   });
 });
 

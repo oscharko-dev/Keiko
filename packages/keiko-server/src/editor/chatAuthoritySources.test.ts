@@ -164,6 +164,48 @@ describe("one accepted Chat turn with both source authorities", () => {
   });
 });
 
+describe("Chat turns with three source kinds", () => {
+  it("refuses Jira, local Knowledge and MCP as a group without retaining partial authority", () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    const jira = chatAuthorityFixture();
+    const [knowledge, mcp] = localAndExternalSources();
+    expect(
+      registry.registerChatSources([jira, knowledge, mcp], "autonomous-delivery", NOW),
+    ).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(register(registry, [knowledge, mcp])).toHaveLength(2);
+  });
+
+  it("registers and resolves distinct Jira, GitHub Pod and MCP authority for one turn", () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    const jira = chatAuthorityFixture();
+    const [, mcp] = localAndExternalSources();
+    const github: ChatToolAuthorityEnvelope = {
+      ...jira,
+      subject: {
+        kind: "github-pod",
+        actorDigest: jira.subject.actorDigest,
+        chatId: jira.subject.chatId,
+        configurationDigest: "e".repeat(64),
+      },
+      connectorScopes: ["source-control.read"],
+    };
+    const values = [jira, github, mcp];
+    const refs = register(registry, values);
+    expect(new Set(refs.map(({ envelopeDigest }) => envelopeDigest)).size).toBe(3);
+    for (const [index, value] of values.entries()) {
+      const ref = refs[index];
+      if (ref === undefined) throw new Error("Missing source authority");
+      expect(registry.resolveChat(ref, value.subject, "autonomous-delivery", NOW)).toMatchObject({
+        ok: true,
+        envelope: { subject: value.subject, connectorScopes: value.connectorScopes },
+      });
+    }
+  });
+});
+
 describe("local Knowledge with external MCP source authority", () => {
   it("retains distinct source capabilities while sharing the accepted turn budget", () => {
     const registry = new EditorAgentAuthorityRegistry();

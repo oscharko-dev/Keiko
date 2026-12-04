@@ -1,0 +1,346 @@
+# GitHub connector qualification lab
+
+## Set up the private session
+
+Create a private state directory outside every checkout and temporary directory, with mode
+`0700`. Keep these three files in that directory with mode `0600`. The single-credential variant
+below needs no `author.token`.
+
+| File             | Contents                                                                                      |
+| ---------------- | --------------------------------------------------------------------------------------------- |
+| `session.json`   | `{"version":1,"syntheticOnly":true,"organization":"OWNER","repository":"OWNER/REPOSITORY"}`   |
+| `author.token`   | Personal access token for the fixture author                                                  |
+| `reviewer.token` | Personal access token for a second GitHub account with write access to the private repository |
+
+Choose a repository dedicated to synthetic connector qualification in the authorized organization.
+Include a separate `lab` segment in the hyphen-separated repository name. The seeder requires the
+repository owner to match the separately declared organization and checks the exact description
+`Synthetic GitHub connector qualification lab` in GitHub before changing any fixture. The seeder
+sets this description when it creates the private repository. The check workflow verifies the same
+marker before uploading check runs. The author needs Contents, Pull requests, Commit statuses,
+Workflows and Actions permissions for the fixture changes inside that repository. The reviewer needs Pull
+requests write, Content read, and read access to checks and commit statuses. GitHub classic tokens
+with `repo` can access the private repository. The author's classic token also needs `workflow` to
+create the lab workflow. Apply organization approval or SSO authorization in GitHub as required.
+The checked-in workflow uses a repository-scoped GitHub Actions credential to create checks.
+
+### One credential: the GitHub Actions author
+
+The lab also runs with a single credential. Add `"author":"github-actions"` to `session.json` and
+keep only `reviewer.token`. The repository's own workflow identity then opens every fixture pull
+request, and the reviewer account requests, holds and submits the reviews. The pull requests are
+not the reviewer's own, so GitHub accepts a pending review, an approval and a change request from
+that account. This follows the
+[owner's live qualification decision](https://github.com/oscharko-dev/Keiko/pull/4622#issuecomment-7357118551).
+
+| Step                                                     | Performed by                            |
+| -------------------------------------------------------- | --------------------------------------- |
+| Branches, commits, statuses, check dispatch, merge       | the reviewer's credential               |
+| Opening each fixture pull request                        | the lab workflow `keiko-lab-author.yml` |
+| Review request, pending review, approval, change request | the reviewer's credential               |
+
+The seeder installs `keiko-lab-author.yml` next to the check workflow, dispatches it once per
+fixture and waits until the pull request exists under the workflow identity. The workflow accepts
+only fixture branches, fixture titles and the marked private lab repository, and it receives its
+inputs through the environment. It needs **Allow GitHub Actions to create and approve pull
+requests** on the lab repository. An organization can forbid that setting for its repositories;
+GitHub then answers 409 to the repository update, and the organization setting has to permit it
+first. Switch it on for the lab repository only. The reviewer's classic token needs `repo` and
+`workflow`. An account that is only a collaborator on the lab repositories keeps that token away
+from every other repository.
+
+A fixture generation belongs to the identity that opened it, and the private registry records
+that account with the generation. A completed generation is retired with its own author, so a lab
+may move from two credentials to the Actions author between resets; a registry written before the
+author was recorded is accepted when all its pull requests have one author. A generation that was
+interrupted cannot change hands: when the author identity changes, close the pending generation's
+pull requests and remove `pending` from the private registry before the next reset. The seeder
+otherwise stops with `pending-generation-author-changed`, before it creates anything.
+
+## Seed, preflight and read back
+
+```sh
+node scripts/testing/github-chat-lab/seed.mjs reset "$LAB_DIRECTORY"
+node scripts/testing/github-chat-lab/preflight.mjs "$LAB_DIRECTORY"
+npm run build:packages
+node scripts/testing/github-chat-lab/journey.mjs "$LAB_DIRECTORY"
+node scripts/testing/github-chat-lab/qualify-reads.mjs "$LAB_DIRECTORY"
+```
+
+A completed seed includes small and large diffs, passing, failing and queued checks, submitted
+reviews, both thread states, pending review, draft, closed, and merged pull requests, a moving
+head, review templates, and visible and hidden hostile text. Review creation uses distinct
+authenticated account IDs. Each reset builds and verifies a new fixture generation, then closes
+the previous generation's open fixtures. GitHub allocates fresh pull request numbers. The fixture
+shape and expected states stay the same. A private registry records the active set and allows an
+interrupted reset to resume. Keep this operational registry and browser profiles in the private
+session and state directories. Published receipts contain counts and closed outcomes.
+
+Preflight checks both credentials, repository access, rate-limit headroom, and all fixture
+invariants by reading GitHub directly. The sample reads the small fixture through the production
+connector and compares its result with independent GitHub API calls before and after the read.
+The read qualification checks every registered connector read against its native counterpart
+and verifies the large diff refusal and bounded file pages. It reports empty results as controls
+so an empty review queue or pending review is visible in the evidence.
+
+`journey.mjs` also exports `runModelSample`. Pass one configured model ID and a browser adapter
+that returns the connector result row. The runner admits the model journey only after preflight
+and supplies the private fixture selection and cancellation signal to the adapter. The journey
+and read qualification hold the session lock and sample CPU and available RAM, with a 90%
+ceiling. The evidence files contain closed outcomes, counts and a head digest.
+
+The session lock records its owner process. A later run can recover the session after the owner
+exits. If an older runner left an empty `lab.lock`, move that legacy file aside after confirming
+the older runner has stopped. A cleanup error is reported on stderr and preserves the run's result.
+
+Use `seed.mjs author` to prepare a recoverable draft fixture generation with the author account.
+The scripts accept `--author-seed` for direct connector diagnostics on that pending generation.
+Those receipts carry `preflightComplete: false`. Complete the reset with both accounts before
+starting a model journey.
+
+## Observed qualification
+
+On 2026-12-02, the live GitHub.com author phase created all eleven pull requests. The native
+checks included a success, a failure and a queued run. A submitted comment review supplied one
+open and one resolved inline thread. The production provider read the small pull request and
+agreed with independent GitHub API calls on its state, two changed files and head before and
+after the read.
+
+The live read matrix returned matching, populated results for thirteen operations. The
+review queue and pending review matched the account's empty GitHub results. GitHub returned
+HTTP 406 for the combined diff of the 900-file fixture. The connector reported the refusal
+and matched the file identities returned by GitHub on three 20-file pages. The injection
+fixture returned two hidden elements each for the description, comment and file, and the
+out-of-scope control dispatched zero requests. The filtered failing check, single-file patch
+and both review thread states also matched the independent readback.
+
+GitHub rejected the live invalid-token control. Hermetic preflight tests also exercise
+missing permissions, exhausted headroom, repeated account identities and an incomplete fixture
+registry. A second authorized reviewer account is required to complete the reset and preflight,
+exercise the populated review queue and pending review, and qualify a real model journey.
+
+On 2026-12-03, the complete lab ran against GitHub.com with the single-credential setup: the
+repository's GitHub Actions identity as fixture author, and one collaborator account that only
+has access to the lab repositories as operator and reviewer.
+
+- Two full resets completed. Each produced eleven fixtures with all states, and both reported the
+  same fixture digest (`0c6153df…2fe0`), so a second run resets the lab to the same state. The
+  second reset retired the first generation. The preflight passed with two distinct identities.
+- The read matrix verified all fifteen operations against independent GitHub API calls. The
+  review queue held one requested review and the pending review one review, so both are populated
+  and no longer empty controls. The review threads were read through the node-ID GraphQL lookup,
+  and the review queue item was confirmed by its ID-addressed pull read.
+- GitHub returned HTTP 406 for the combined diff of the 900-file fixture, and the three 20-file
+  pages matched. The injection fixture reported two hidden elements each for the description,
+  the comment and the file. The out-of-scope control dispatched zero requests.
+- The sample journey read the small fixture as open with two changed files and an unchanged head.
+
+The first run of that matrix failed on the comparison read: its new summary carried two fields
+the result schema did not name, and the managed host rejected the result. The hermetic tests had
+not run the projection through the host. The schema now names the fields, and
+`githubManagedProvider.test.ts` runs a comparison through the real host.
+
+Thread comments in this setup belong to the operator, because the same credential writes the
+author-phase review; the pull requests themselves belong to `github-actions[bot]`.
+
+## Browser qualification
+
+Build the product and install Playwright Chromium before starting the browser probes. Use a
+separate, new private state directory for each probe and the same credential custody rules as the
+seed. Pass a mode-`0600` token file by path. The Pod and read probes hold the lab session lock.
+
+```sh
+npm run build:packages
+npm run build:ui
+npx playwright install chromium
+node scripts/testing/github-chat-lab/settings-browser.mjs "$SETTINGS_STATE" "$TOKEN_FILE"
+node scripts/testing/github-chat-lab/pods-browser.mjs "$PODS_STATE" "$TOKEN_FILE" "$LAB_DIRECTORY"
+node scripts/testing/github-chat-lab/reads-browser.mjs "$READS_STATE" "$TOKEN_FILE" "$LAB_DIRECTORY" --fixture-matrix
+```
+
+The read probe requires a second, private synthetic repository accessible to the same token.
+Record its repository name and an open pull request number in `outside.json` in the private
+session directory. Use the shape `{"repository":"OWNER/REPOSITORY","number":1}` and file mode
+`0600`. Add one unresolved inline comment with the fixed text
+`Synthetic follow-up reading thread.` to that pull request. The companion repository starts
+outside the Pod's scope and the browser verifies the explicit human scope-add action.
+
+The read probe uses a deterministic loopback model transport and invokes the production Chat
+route, catalog and provider against GitHub.com. The optional matrix verifies descriptions, file
+pages, diffs, checks, reviews and comments against independent GitHub API calls. The transport
+checks that the credential does not appear in model requests. The scripts emit body-free JSON
+with pass/fail states, counts and closed failure codes.
+
+A GitHub connection is created in the Pod form and nowhere else (owner decision 2026-12-03), so
+both probes drive that form. The connection probe (`settings-browser.mjs`, operation
+`github-settings-browser`) enters the URL and the token in the Pod form and reads the saved
+connection back after a product restart. The Pod probe creates the connection and the Pod in one
+form and verifies both browser binding paths, the Chat's connector menu and the workspace lasso,
+their persistence, and the missing tool-calling verification notice. Both passed against
+GitHub.com on 2026-12-03 with the single-credential lab.
+The read probe verified thirteen successful reads, all four follow-up drill-downs, and both pull
+request lists. GitHub returned an empty review queue for the account used. The probe also verified
+native large-diff refusal, bounded file results, injection handling, the out-of-scope refusal,
+human scope addition, and result cards after reload. Independent GitHub readback showed no
+change to the relevant pull requests. A second authorized reviewer account is required to verify
+a populated review queue and pending review. Real model inference requires a separate run.
+
+The browser matrix matched all six read categories on eleven pull requests in the author-seeded
+generation. The receipt recorded `fixturePullRequests: 11`, `fixtureReadChecks: 66` and
+`labGenerationComplete: false`. In that generation the moving-head fixture was still a draft,
+and GitHub returned no pending review for the author. Full fixture qualification requires the
+reviewer phase and a passing preflight on the completed generation.
+
+On 2026-12-03 the browser matrix ran again on the completed generation, at `a37d33663`, with the
+single-credential lab. The receipt recorded `successfulReads: 13`, `drilldowns: 4`,
+`fixturePullRequests: 11`, `fixtureReadChecks: 66`, `labGenerationComplete: true`,
+`reviewQueueCount: 1`, `openAndReviewQueue: true`, `remoteStateUnchanged: true`,
+`nativeLargeDiffRefused: true`, `hostileReadsBounded: true`, `refusedBeforeScopeAddition: true`
+and `cardsPersisted: true`. The moving-head fixture was published and the review queue populated.
+The companion scope repository must carry the same synthetic description marker as the lab
+repository; the probe stops with `synthetic-lab-marker-required` otherwise.
+
+### Real model in the product UI
+
+The same day a real local model (`gemma-4-31b-it` behind the local gateway, tool calling verified)
+answered thirteen questions in one ordinary Chat bound to the lab Pod, typed into the running
+product window at `a37d33663`. Each stored tool result and each answer was compared with an
+independent GitHub API read made with the lab credential. The receipt is body-free:
+
+| Case                                                                                                                                               | Reads by the model                                       | Tool result matches GitHub | Answer matches GitHub |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------- | --------------------- |
+| Ten fixtures (large, checks, reviewed, draft, closed, merged, injection, pending-review, moving-head, templates): title, state, changed-file count | one `github.pull-request` each                           | 10 of 10                   | 10 of 10              |
+| Small fixture: title, state, changed-file count                                                                                                    | none; answered from the read stored earlier in that Chat | not applicable             | yes                   |
+| Review queue of the account                                                                                                                        | `github.review-queue`                                    | one requested review       | yes, the one number   |
+| Own pending review on the pending-review fixture                                                                                                   | `github.pending-review` after `github_describe`          | one pending review         | yes, count 1          |
+
+The states covered open, draft, closed and merged, and the large fixture reported 900 changed
+files. The injection fixture was answered with its title, state and file count only. An earlier
+question in that Chat about the complete diff of the large fixture showed GitHub's combined-diff
+refusal on the card; the model then read file pages one after another until the turn was stopped,
+so that question had no final answer in that run.
+
+The cause was in the product, not in the model: an incomplete result carried only a flag and a
+page number, and the refusal told the model to read the files "page by page". An incomplete result
+now carries a fixed rule (say what was read, say that the rest was left out, read on only when the
+question needs it), the refusal rule says that GitHub refused the combined diff, and the Chat
+instruction names both duties. Afterwards the ordinary question "What does pull request #24
+change? Show me the complete diff." was typed into a new Chat bound to the lab Pod in the running
+product window, with the same real model. The turn ended on its own. Body-free receipt:
+
+| Step                          | Outcome                                                         |
+| ----------------------------- | --------------------------------------------------------------- |
+| `github.pull-request`         | succeeded, one item                                             |
+| `github.pull-request-diff`    | refused, `github-diff-unavailable`, native refusal              |
+| `github.pull-request-files`   | succeeded, 20 items, `truncated: true`, `nextPage: 2`, one read |
+| Further provider reads        | none                                                            |
+| Answer names GitHub's refusal | yes                                                             |
+| Answer names what was read    | yes: the first page, files 1 to 20, of 900 changed files        |
+
+The two runs before the Chat instruction was added ended on their own as well and named the
+refusal, but did not say that only the first page had been read.
+
+The repeatability test now runs two complete resets against the scripted GitHub API using the
+live seeder and lock. Both generations have the same fixture digest, different generation IDs and
+disjoint fixture PRs. Resuming an interrupted review phase uses the retained generation. Native
+readback checks each fixture kind, including the recorded draft state, later publication and
+commit ancestry of the moving-head fixture.
+
+The current Chromium walk verified all three Pod binding paths, read each binding after reloading
+the app, and displayed the notice for a selected conversation-ready model with unverified tool
+calling. A separate Chrome run used a real verified local model against GitHub.com. The app refused
+the linked repository, reported a revision conflict after a concurrent rename, refreshed the
+revision on the person's next click, and read the PR in the same Chat after addition. The run
+independently verified both PRs against GitHub before and after the add. The authored-content run
+read a PR body, a discussion comment and a source file inside one repository. It counted two
+hidden items in each result and found no request outside the Pod scope or change to either PR.
+
+## Jira regression check
+
+The Jira side was checked twice on 2026-12-03 after the Pod hub, the result cards, the Chat guards
+and the shared modal shell had changed: at `0eacf01f4` and again at `fd8cb10b2`.
+
+- All 31 Jira Chromium cases (`npm run test:e2e:jira-chat`) passed both times. In a checkout
+  without Git metadata two of them fail when they record their evidence revision; that is the
+  environment.
+- Against the synthetic Jira Data Center lab, with a real local model, at `fd8cb10b2`: the licensed
+  read/write/HTTPS preflight passed. The ordinary Chat read passed through the real browser, with
+  the Jira Pod created in the Knowledge Pods hub and bound through the Chat's connector menu.
+  A comment write passed through the browser in all three modes and by all three binding paths:
+  Ask for approval with the connector menu, Full access with the Pod dragged onto the canvas, and
+  Supervised workspace with the keyboard ports. Each write added exactly one matching comment in
+  Jira, read back independently.
+- The Pod lifecycle passed through the hub's visible controls in the same browser run: rename,
+  replace the token, verify again, remove; the Chat lost its binding and the credential was gone.
+- The Jira provider fingerprint is unchanged.
+
+Three checks of the lab's browser scripts had fallen behind the product on `dev` and were brought
+up to it; none of them was a change of this branch:
+
+- the read's last waits named a label the progress list no longer shows;
+- the lifecycle expected a Pod to be unverified after a token replacement, while the save has
+  verified the new token itself since Jira Pod Release 1;
+- the canvas binding looked for a node title that `dev` no longer renders and relied on the left
+  rail closing the hub on a second click, which it stopped doing with the rail redesign.
+
+## Large pull requests and the diff window
+
+What the lab and the tests pin for a pull request too large to read at once:
+
+- **Pages, never silent cuts.** Changed files are read twenty a page, up to GitHub's 3,000 files
+  (page 150). A page keeps the identity of every file under the result's byte ceiling; a diff that
+  does not fit is left out and the file says so. An incomplete result carries a fixed rule for
+  the model: say what was read, say that the rest was left out, read on only when the question
+  needs it. A combined diff GitHub refuses is named as refused.
+- **One list.** Every page is bound to the head and base the pull request itself reports in its
+  ID-addressed read. That read is made before and after the page, and both must agree; the rows of
+  the page must link that head. A continuation from a result card is admitted only for the list
+  its card was offered for, and a model that reads further pages on its own is held to the list of
+  the first page it read in that turn. A pull request that moved, or a card that holds no
+  snapshot, is refused with `pull-request-changed`. This costs two more requests per page. Pages
+  a model reads in different turns without the card are separate reads and are not bound to each
+  other.
+- **Diff window.** A diff on a result card opens in a centred window: line numbers, syntax colours
+  for known languages and plain text for unknown ones, the words of a replaced line that changed
+  marked, one column or old beside new, a list of files for a combined diff, a changed file mode
+  named beside its file, copy and close. A diff the structured view cannot show in full, such as
+  a mode change of a file whose path Git quotes, is shown as the text GitHub sent, in a scroll
+  surface the keyboard reaches. A cut diff says that it is cut.
+
+## Chat catalog budget
+
+The ordinary Chat route's verified mixed Jira and GitHub offer contains 26 tool definitions.
+The production gateway bridge measured 16,263 serialized bytes and estimated 4,879 catalog
+tokens. The six GitHub definitions account for 2,447 bytes and about 755 estimated catalog
+tokens. The full first prompt, 1,024 answer tokens and 256 safety-margin tokens total 7,096
+against the existing 8,192-token overflow pin. The instruction about trimmed results added on
+2026-12-03 lengthens that prompt by roughly 60 tokens (an estimate, not remeasured); the pin test
+still passes. Larger Jira schemas reach mixed turns through
+the same Jira discovery tools. The Jira-only catalog retains its existing default selection.
+
+## Standalone MCP client
+
+The scripted client starts one local server over stdio. It discovers the server in the selected
+protocol revision, lists its tools and invokes one named tool with arguments from a JSON file.
+Use an absolute executable path and a private arguments file. Put credential references in the
+standalone server configuration. The client prints the negotiated revision, tool count and pass or
+failure code. Its programmatic caller can compare the returned result with the independently
+observed GitHub state.
+
+```sh
+node scripts/testing/github-chat-lab/mcp-client.mjs \
+  "$REVISION" "$TOOL" "$ARGUMENTS_FILE" -- "$SERVER_EXECUTABLE" "$SERVER_CONFIG"
+```
+
+The client supports the managed protocol revision `2026-07-28` and the legacy revisions
+`2025-11-25`, `2025-06-18` and `2025-03-26`. Modern discovery uses `server/discover` with
+per-request metadata. Legacy discovery uses `initialize` and verifies the returned revision before
+sending `notifications/initialized`.
+
+The hermetic test launches an SDK-backed stub as a separate process, verifies discovery and tool
+listing, and checks a synthetic tool result for every claimed revision.
+
+```sh
+npm run build:packages
+npx vitest run scripts/__tests__/github-chat-lab-mcp.test.mjs
+```

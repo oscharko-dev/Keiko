@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0bb364c381caa4a2bc789fe718e4824bce3a2b4d75b7977fa47b549af3206bd2",
+    "catalogDigest": "d0e7115bf50fefb68e6bcec91fe69704631b86b34c5e63ae23361fe168ddc2bf",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -1086,8 +1086,65 @@
           "atlassian.connection.checked.compatibility"
         ],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:90",
-        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:236"]
+        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:192",
+        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:338"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "atlassian.credential.cleanup",
+        "category": "setup",
+        "owner": "keiko-server",
+        "emitter": "atlassian.credentialActivity.recordJiraCredentialCleanup",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "phase": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["rollback", "recovery"]
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["completed", "refused"]
+          },
+          "recoveredCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["metadata-missing"]
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "end",
+        "diagnosticWhen": [
+          {
+            "field": "outcome",
+            "values": ["refused"]
+          }
+        ],
+        "analyzerProjection": "timeline",
+        "failureClasses": ["atlassian-credential-custody"],
+        "proofIds": ["atlassian.credential.cleanup.body-free"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:25",
+        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:83"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -1126,8 +1183,8 @@
         "failureClasses": ["atlassian-credential-custody"],
         "proofIds": ["atlassian.credential.created.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:59",
-        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:270"]
+        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:161",
+        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:372"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -1159,8 +1216,8 @@
         "failureClasses": ["atlassian-credential-custody"],
         "proofIds": ["atlassian.credential.listed.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:14",
-        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:41"]
+        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:116",
+        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:143"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -1241,8 +1298,8 @@
         "failureClasses": ["atlassian-credential-custody"],
         "proofIds": ["atlassian.credential.updated.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:294",
-        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:328"]
+        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:396",
+        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:430"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -2036,8 +2093,8 @@
         "failureClasses": ["atlassian-credential-custody"],
         "proofIds": ["atlassian.jira.human-input.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:346",
-        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:382"]
+        "registrationSite": "packages/keiko-server/src/atlassian/credentialActivity.ts:448",
+        "emitterSites": ["packages/keiko-server/src/atlassian/credentialActivity.ts:484"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -10648,7 +10705,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:519",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1754"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1763"
         ]
       },
       {
@@ -10706,7 +10763,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:489",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1738"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1747"
         ]
       },
       {
@@ -10813,7 +10870,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:412",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1712"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1721"
         ]
       },
       {
@@ -11512,7 +11569,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1055",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:6025"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:6034"
         ]
       },
       {
@@ -11664,7 +11721,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:84",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:603"
+          "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:605"
         ]
       },
       {
@@ -11717,7 +11774,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:131",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:622"
+          "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:624"
         ]
       },
       {
@@ -12061,7 +12118,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:601",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1814"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1823"
         ]
       },
       {
@@ -12103,7 +12160,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:668",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:3275"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:3284"
         ]
       },
       {
@@ -14891,7 +14948,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:386",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1640"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1649"
         ]
       },
       {
@@ -16894,7 +16951,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:922",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:4317"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:4326"
         ]
       },
       {
@@ -16945,7 +17002,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:901",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:4299"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:4308"
         ]
       },
       {
@@ -17038,7 +17095,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:880",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:4187"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:4196"
         ]
       },
       {
@@ -17100,8 +17157,8 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:951",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:4382",
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:4424"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:4391",
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:4433"
         ]
       },
       {
@@ -17238,7 +17295,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1023",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:5081"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:5090"
         ]
       },
       {
@@ -17316,7 +17373,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:545",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1780"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1789"
         ]
       },
       {
@@ -17357,7 +17414,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:861",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:3235"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:3244"
         ]
       },
       {
@@ -17832,7 +17889,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:751",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1952"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1961"
         ]
       },
       {
@@ -17952,7 +18009,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:990",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:4539"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:4548"
         ]
       },
       {
@@ -18092,7 +18149,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:326",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1607"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1616"
         ]
       },
       {
@@ -19966,7 +20023,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:692",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1892"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1901"
         ]
       },
       {
@@ -36005,6 +36062,335 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "github.connection.activity",
+        "category": "setup",
+        "owner": "keiko-server",
+        "emitter": "github.connectionActivity.recordGitHubConnectionActivity",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "action": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["list", "create", "verify", "update", "delete", "cleanup"]
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["completed", "refused"]
+          },
+          "recoveredCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "access-forbidden",
+              "credential-reflected",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "changed",
+              "credential-limit",
+              "storage-busy",
+              "authorization-changed",
+              "invalid-request",
+              "connection-in-use",
+              "storage-unavailable",
+              "metadata-missing",
+              "request-cancelled",
+              "internal"
+            ]
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "end",
+        "diagnosticWhen": [
+          {
+            "field": "outcome",
+            "values": ["refused"]
+          }
+        ],
+        "analyzerProjection": "timeline",
+        "failureClasses": ["github-connection-custody"],
+        "proofIds": ["github.connection.activity.body-free"],
+        "releaseImpact": "minor",
+        "registrationSite": "packages/keiko-server/src/github/connectionActivity.ts:24",
+        "emitterSites": ["packages/keiko-server/src/github/connectionActivity.ts:99"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "github.operation.read",
+        "category": "gateway",
+        "owner": "keiko-server",
+        "emitter": "github.readActivity.recordGitHubRead",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "operation": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "github.repositories",
+              "github.pull-requests",
+              "github.review-queue",
+              "github.pull-request",
+              "github.pull-request-diff",
+              "github.pull-request-commits",
+              "github.pull-request-files",
+              "github.content",
+              "github.compare",
+              "github.check-runs",
+              "github.commit-status",
+              "github.reviews",
+              "github.pending-review",
+              "github.review-comments",
+              "github.issue-comments",
+              "github.review-threads"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["completed", "refused"]
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "aborted",
+              "access-forbidden",
+              "authorization-changed",
+              "connection-changed",
+              "connector-scope-missing",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "internal",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "pull-request-changed",
+              "redirect-refused",
+              "repository-outside-scope",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "storage-unavailable",
+              "target-refused",
+              "tls-untrusted",
+              "transport",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server"
+            ]
+          },
+          "hiddenContentCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "trimmed": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "end",
+        "diagnosticWhen": [
+          {
+            "field": "outcome",
+            "values": ["refused"]
+          }
+        ],
+        "analyzerProjection": "timeline",
+        "failureClasses": ["github-operation-read"],
+        "proofIds": ["github.operation.read.body-free"],
+        "releaseImpact": "minor",
+        "registrationSite": "packages/keiko-server/src/github/readActivity.ts:11",
+        "emitterSites": ["packages/keiko-server/src/github/readActivity.ts:103"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "github.pod.activity",
+        "category": "setup",
+        "owner": "keiko-server",
+        "emitter": "github.podActivity.recordGitHubPodActivity",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "action": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "list",
+              "list-repositories",
+              "find-repository",
+              "create",
+              "update",
+              "rename",
+              "change-scope",
+              "add-repository",
+              "delete",
+              "bind",
+              "unbind",
+              "rotate-token",
+              "end-rotation"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["completed", "refused", "paused"]
+          },
+          "count": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "invalid-scope",
+              "invalid-request",
+              "changed",
+              "limit",
+              "storage-busy",
+              "authorization-changed",
+              "storage-unavailable",
+              "internal",
+              "unsupported-runtime",
+              "pod-unavailable",
+              "confirmation-unconfirmed",
+              "request-cancelled",
+              "different-account"
+            ]
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "end",
+        "diagnosticWhen": [
+          {
+            "field": "outcome",
+            "values": ["refused"]
+          }
+        ],
+        "analyzerProjection": "timeline",
+        "failureClasses": ["github-pod-lifecycle"],
+        "proofIds": ["github.pod.activity.body-free"],
+        "releaseImpact": "minor",
+        "registrationSite": "packages/keiko-server/src/github/podActivity.ts:43",
+        "emitterSites": ["packages/keiko-server/src/github/podActivity.ts:135"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "github.transport.failed",
+        "category": "http",
+        "owner": "keiko-connector-runtime",
+        "emitter": "githubHttpProbe.recordGitHubTransportFailure",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "phase": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["read", "verify"]
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["invalid-or-expired-token", "target-refused", "tls-untrusted", "unreachable"]
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "failure",
+        "analyzerProjection": "failure-cluster",
+        "failureClasses": ["github-transport"],
+        "proofIds": ["github.transport.failed.body-free"],
+        "releaseImpact": "minor",
+        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:55",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:387"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "harness.context.compacted",
         "category": "process",
         "owner": "keiko-server",
@@ -36112,7 +36498,7 @@
         "proofIds": ["http.gateway.egress.planned.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:110",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1791"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1810"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36155,7 +36541,7 @@
         "proofIds": ["http.gateway.fetch.completed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:161",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1982"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2001"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36204,7 +36590,7 @@
         "proofIds": ["http.gateway.fetch.failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:179",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2019"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2038"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36263,7 +36649,7 @@
         "proofIds": ["http.gateway.fetch.started.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:140",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1941"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1960"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36306,7 +36692,7 @@
         "proofIds": ["http.gateway.tls.ca-bundle-fallback.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:92",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1546"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1565"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36354,7 +36740,7 @@
         "proofIds": ["http.gateway.tls.trust-failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:69",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1527"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1546"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -44582,8 +44968,8 @@
         "failureClasses": ["workspace-reconnect"],
         "proofIds": ["project.workspace.reconnect.outcome"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store-handlers.ts:123",
-        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:589"]
+        "registrationSite": "packages/keiko-server/src/store-handlers.ts:128",
+        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:594"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48540,7 +48926,7 @@
         "failureClasses": ["security-vault-delete"],
         "proofIds": ["security.vault.entries-delete-failed.count"],
         "registrationSite": "packages/keiko-security/src/secret-vault.ts:291",
-        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:1012"]
+        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:1014"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48578,7 +48964,7 @@
         "proofIds": ["security.vault.entries-deleted.count"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-security/src/secret-vault.ts:270",
-        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:985"]
+        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:987"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48631,7 +49017,7 @@
         "failureClasses": ["security-vault-write"],
         "proofIds": ["security.vault.entries-merge-failed.count"],
         "registrationSite": "packages/keiko-security/src/secret-vault.ts:303",
-        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:1039"]
+        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:1041"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48664,7 +49050,7 @@
         "proofIds": ["security.vault.entries-merged.count"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-security/src/secret-vault.ts:254",
-        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:969"]
+        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:971"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48717,7 +49103,7 @@
         "failureClasses": ["security-vault-rollback"],
         "proofIds": ["security.vault.entries-rollback-failed.count"],
         "registrationSite": "packages/keiko-security/src/secret-vault.ts:327",
-        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:1220"]
+        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:1222"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48765,7 +49151,7 @@
         "failureClasses": ["security-vault-key-resolution"],
         "proofIds": ["security.vault.key-resolution-failed.evidence"],
         "registrationSite": "packages/keiko-security/src/secret-vault.ts:245",
-        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:655"]
+        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:657"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48799,7 +49185,7 @@
         "proofIds": ["security.vault.key-resolved.source"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-security/src/secret-vault.ts:222",
-        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:678"]
+        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:680"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48852,7 +49238,7 @@
         "failureClasses": ["security-vault-read"],
         "proofIds": ["security.vault.shard-unreadable.count"],
         "registrationSite": "packages/keiko-security/src/secret-vault.ts:315",
-        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:1135"]
+        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:1137"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -50983,8 +51369,8 @@
         "failureClasses": ["ui-store-open"],
         "proofIds": ["store.opened.identity"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/db.ts:153",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1027"]
+        "registrationSite": "packages/keiko-server/src/store/db.ts:154",
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1030"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -56404,6 +56790,90 @@
       {
         "contractKind": "activity-log-failure-class",
         "schemaVersion": 1,
+        "failureClass": "github-operation-read",
+        "requiredProductSurfaces": ["keiko-server"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": [],
+          "end": ["github.operation.read"],
+          "failure": [],
+          "loss": []
+        },
+        "requiredCausalOperations": ["github.operation.read"],
+        "requiredLossOperations": [],
+        "requiredProofOperations": ["github.operation.read"],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": ["github.operation.read"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
+        "failureClass": "github-pod-lifecycle",
+        "requiredProductSurfaces": ["keiko-server"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": [],
+          "end": ["github.pod.activity"],
+          "failure": [],
+          "loss": []
+        },
+        "requiredCausalOperations": ["github.pod.activity"],
+        "requiredLossOperations": [],
+        "requiredProofOperations": ["github.pod.activity"],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": ["github.pod.activity"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
+        "failureClass": "github-connection-custody",
+        "requiredProductSurfaces": ["keiko-server"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": [],
+          "end": ["github.connection.activity"],
+          "failure": [],
+          "loss": []
+        },
+        "requiredCausalOperations": ["github.connection.activity"],
+        "requiredLossOperations": [],
+        "requiredProofOperations": ["github.connection.activity"],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": ["github.connection.activity"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
+        "failureClass": "github-transport",
+        "requiredProductSurfaces": ["keiko-connector-runtime"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": [],
+          "end": [],
+          "failure": ["github.transport.failed"],
+          "loss": []
+        },
+        "requiredCausalOperations": ["github.transport.failed"],
+        "requiredLossOperations": [],
+        "requiredProofOperations": ["github.transport.failed"],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": [],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
         "failureClass": "atlassian-credential-custody",
         "requiredProductSurfaces": ["keiko-server"],
         "requiredLifecycleOperations": {
@@ -56415,6 +56885,7 @@
           ],
           "end": [
             "atlassian.connection.checked",
+            "atlassian.credential.cleanup",
             "atlassian.credential.created",
             "atlassian.credential.listed",
             "atlassian.credential.updated"
@@ -56424,6 +56895,7 @@
         },
         "requiredCausalOperations": [
           "atlassian.connection.checked",
+          "atlassian.credential.cleanup",
           "atlassian.credential.created",
           "atlassian.credential.listed",
           "atlassian.credential.updated",
@@ -56434,6 +56906,7 @@
         "requiredLossOperations": [],
         "requiredProofOperations": [
           "atlassian.connection.checked",
+          "atlassian.credential.cleanup",
           "atlassian.credential.created",
           "atlassian.credential.listed",
           "atlassian.credential.rejected",
@@ -56445,6 +56918,7 @@
         "requiredReplayProofIds": [],
         "requiredResourceOperations": [
           "atlassian.connection.checked",
+          "atlassian.credential.cleanup",
           "atlassian.credential.created",
           "atlassian.credential.listed",
           "atlassian.credential.updated",
@@ -67634,8 +68108,8 @@
     "failureClassCoverage": {
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
-      "supportedClassCount": 421,
-      "completeClassCount": 421,
+      "supportedClassCount": 425,
+      "completeClassCount": 425,
       "completeness": "complete",
       "classes": [
         {
@@ -71034,6 +71508,7 @@
             ],
             "end": [
               "atlassian.connection.checked",
+              "atlassian.credential.cleanup",
               "atlassian.credential.created",
               "atlassian.credential.listed",
               "atlassian.credential.updated"
@@ -71044,6 +71519,10 @@
           "causalEdges": [
             {
               "op": "atlassian.connection.checked",
+              "mode": "correlation"
+            },
+            {
+              "op": "atlassian.credential.cleanup",
               "mode": "correlation"
             },
             {
@@ -71078,6 +71557,7 @@
           "lossSignals": [],
           "resourceSignals": [
             "atlassian.connection.checked",
+            "atlassian.credential.cleanup",
             "atlassian.credential.created",
             "atlassian.credential.listed",
             "atlassian.credential.updated",
@@ -71160,6 +71640,48 @@
                 "atlassian.connection.checked.observed-authentication",
                 "atlassian.connection.checked.compatibility"
               ],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "atlassian.credential.cleanup",
+              "owner": "keiko-server",
+              "category": "setup",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "phase",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "recoveredCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["atlassian.credential.cleanup.body-free"],
               "replayReferences": [],
               "missingObligations": []
             },
@@ -108416,6 +108938,74 @@
           "completeness": "complete"
         },
         {
+          "failureClass": "github-connection-custody",
+          "requirementContract": "github-connection-custody",
+          "productSurfaces": ["keiko-server"],
+          "lifecycleTransitions": ["end"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": [],
+            "end": ["github.connection.activity"],
+            "failure": [],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "github.connection.activity",
+              "mode": "correlation"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": ["github.connection.activity"],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "github.connection.activity",
+              "owner": "keiko-server",
+              "category": "setup",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "action",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "recoveredCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["github.connection.activity.body-free"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
           "failureClass": "github-issue-reader-authorization",
           "requirementContract": "github-issue-reader-authorization",
           "productSurfaces": ["keiko-server"],
@@ -108548,6 +109138,148 @@
           "completeness": "complete"
         },
         {
+          "failureClass": "github-operation-read",
+          "requirementContract": "github-operation-read",
+          "productSurfaces": ["keiko-server"],
+          "lifecycleTransitions": ["end"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": [],
+            "end": ["github.operation.read"],
+            "failure": [],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "github.operation.read",
+              "mode": "correlation"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": ["github.operation.read"],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "github.operation.read",
+              "owner": "keiko-server",
+              "category": "gateway",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "hiddenContentCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "operation",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "trimmed",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["github.operation.read.body-free"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
+          "failureClass": "github-pod-lifecycle",
+          "requirementContract": "github-pod-lifecycle",
+          "productSurfaces": ["keiko-server"],
+          "lifecycleTransitions": ["end"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": [],
+            "end": ["github.pod.activity"],
+            "failure": [],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "github.pod.activity",
+              "mode": "correlation"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": ["github.pod.activity"],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "github.pod.activity",
+              "owner": "keiko-server",
+              "category": "setup",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "action",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "count",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["github.pod.activity.body-free"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
           "failureClass": "github-remote-resolution",
           "requirementContract": "github-remote-resolution",
           "productSurfaces": ["keiko-server"],
@@ -108596,6 +109328,62 @@
                 "causeChain": false
               },
               "proofIds": ["coding-context.github-remote.evaluated.line"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
+          "failureClass": "github-transport",
+          "requirementContract": "github-transport",
+          "productSurfaces": ["keiko-connector-runtime"],
+          "lifecycleTransitions": ["failure"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": [],
+            "end": [],
+            "failure": ["github.transport.failed"],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "github.transport.failed",
+              "mode": "correlation"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": [],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "github.transport.failed",
+              "owner": "keiko-connector-runtime",
+              "category": "http",
+              "lifecycle": "failure",
+              "causal": "correlation",
+              "analyzerProjection": "failure-cluster",
+              "safeContextFields": [
+                {
+                  "name": "phase",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["github.transport.failed.body-free"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -126192,7 +126980,7 @@
     "violations": []
   },
   "legacyDiscovery": {
-    "dynamicCount": 106,
+    "dynamicCount": 110,
     "unknownCategoryCount": 85,
     "authoritative": false
   },
@@ -126868,6 +127656,12 @@
       "category": "diagnostic",
       "site": "packages/keiko-cli/src/ui.ts:240",
       "package": "keiko-cli"
+    },
+    {
+      "op": "github.transport.failed",
+      "category": "http",
+      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:58",
+      "package": "keiko-connector-runtime"
     },
     {
       "op": "<dynamic>",
@@ -128286,7 +129080,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-tool-turn.ts:453",
+      "site": "packages/keiko-server/src/chat-tool-turn.ts:474",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -128321,21 +129115,21 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1374",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1383",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1460",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1469",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1486",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1495",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -128479,6 +129273,34 @@
     },
     {
       "op": "<dynamic>",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/github/chatAuthority.ts:40",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "<dynamic>",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/github/connectionRoutes.ts:112",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "<dynamic>",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/github/connectionRoutes.ts:247",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "<dynamic>",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/github/podRoutes.ts:121",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "<dynamic>",
       "category": "search",
       "site": "packages/keiko-server/src/grounded-entailment-stage.ts:103",
       "package": "keiko-server"
@@ -128591,7 +129413,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:1411",
+      "site": "packages/keiko-server/src/store-handlers.ts:1419",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -128806,47 +129628,60 @@
     },
     {
       "op": "atlassian.connection.checked",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:255",
-      "sourceKind": "diagnostic-operation",
-      "package": "keiko-server"
-    },
-    {
-      "op": "atlassian.connection.checked",
       "category": "setup",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:93",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:195",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.connection.checked",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/wiring.ts:656",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:357",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
-      "op": "atlassian.credential.created",
+      "op": "atlassian.connection.checked",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:286",
+      "site": "packages/keiko-server/src/atlassian/wiring.ts:675",
       "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "atlassian.credential.cleanup",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:107",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "atlassian.credential.cleanup",
+      "category": "setup",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:28",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.credential.created",
       "category": "setup",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:62",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:164",
+      "package": "keiko-server"
+    },
+    {
+      "op": "atlassian.credential.created",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:388",
+      "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.credential.listed",
       "category": "setup",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:17",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:119",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.credential.listed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:51",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:153",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -128866,13 +129701,13 @@
     {
       "op": "atlassian.credential.updated",
       "category": "setup",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:297",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:399",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.credential.updated",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:338",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:440",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -128924,20 +129759,20 @@
     {
       "op": "atlassian.jira.human-input",
       "category": "security",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:349",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:451",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.jira.human-input",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:392",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:494",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "atlassian.jira.human-input",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:420",
+      "site": "packages/keiko-server/src/atlassian/credentialActivity.ts:522",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -129037,7 +129872,7 @@
     {
       "op": "chat.context.connector-tools",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-context-connectors.ts:91",
+      "site": "packages/keiko-server/src/chat-context-connectors.ts:98",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -129213,7 +130048,7 @@
     {
       "op": "chat.tool-turn.state-unreadable",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-tool-runtime.ts:123",
+      "site": "packages/keiko-server/src/chat-tool-runtime.ts:164",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -129652,7 +130487,7 @@
     {
       "op": "coding-runtime.approval",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1524",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1533",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -129709,7 +130544,7 @@
     {
       "op": "coding-runtime.backend-run",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1655",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1686",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -129728,7 +130563,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:6858",
+      "site": "packages/keiko-server/src/deps.ts:6963",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -130126,7 +130961,7 @@
     {
       "op": "coding-runtime.operator-decision",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1936",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1967",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -130145,7 +130980,7 @@
     {
       "op": "coding-runtime.project-memory",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1660",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1669",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -130441,7 +131276,7 @@
     {
       "op": "coding-runtime.start",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1430",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1439",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -130780,7 +131615,7 @@
     {
       "op": "coding.jira-pod.audit",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingJiraPodMcp.ts:851",
+      "site": "packages/keiko-server/src/coding-runtime/codingJiraPodMcp.ts:826",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131237,7 +132072,7 @@
     {
       "op": "folder.files.index-flush",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/connected-folder-chat-turn.ts:78",
+      "site": "packages/keiko-server/src/connected-folder-chat-turn.ts:80",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131256,7 +132091,7 @@
     {
       "op": "gateway.activation.persist",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1903",
+      "site": "packages/keiko-server/src/deps.ts:1925",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131269,7 +132104,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7408",
+      "site": "packages/keiko-server/src/deps.ts:7515",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131295,7 +132130,7 @@
     {
       "op": "gateway.config.load",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1731",
+      "site": "packages/keiko-server/src/deps.ts:1753",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131370,7 +132205,7 @@
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1802",
+      "site": "packages/keiko-server/src/deps.ts:1824",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -132096,6 +132931,31 @@
       "package": "keiko-server"
     },
     {
+      "op": "github.chat.binding",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/github/chatBindingPatch.ts:76",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "github.connection.activity",
+      "category": "setup",
+      "site": "packages/keiko-server/src/github/connectionActivity.ts:27",
+      "package": "keiko-server"
+    },
+    {
+      "op": "github.operation.read",
+      "category": "gateway",
+      "site": "packages/keiko-server/src/github/readActivity.ts:14",
+      "package": "keiko-server"
+    },
+    {
+      "op": "github.pod.activity",
+      "category": "setup",
+      "site": "packages/keiko-server/src/github/podActivity.ts:46",
+      "package": "keiko-server"
+    },
+    {
       "op": "grounded.entailment",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/grounded-entailment-stage.ts:166",
@@ -132492,7 +133352,7 @@
     {
       "op": "managed-lsp.trust.restrict",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2853",
+      "site": "packages/keiko-server/src/deps.ts:2875",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -132868,20 +133728,20 @@
     {
       "op": "project.create.trust.grant",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:452",
+      "site": "packages/keiko-server/src/store-handlers.ts:457",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "project.workspace.reconnect",
       "category": "setup",
-      "site": "packages/keiko-server/src/store-handlers.ts:126",
+      "site": "packages/keiko-server/src/store-handlers.ts:131",
       "package": "keiko-server"
     },
     {
       "op": "project.workspace.reconnect",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:605",
+      "site": "packages/keiko-server/src/store-handlers.ts:610",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -133121,7 +133981,7 @@
     {
       "op": "server.composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:5216",
+      "site": "packages/keiko-server/src/deps.ts:5239",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -133221,7 +134081,7 @@
     {
       "op": "store.opened",
       "category": "setup",
-      "site": "packages/keiko-server/src/store/db.ts:156",
+      "site": "packages/keiko-server/src/store/db.ts:157",
       "package": "keiko-server"
     },
     {
@@ -133287,7 +134147,7 @@
     {
       "op": "task-workspace.reconcile.startup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:3756",
+      "site": "packages/keiko-server/src/deps.ts:3778",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -133821,6 +134681,7 @@
     "atlassian.action.log-failed",
     "atlassian.action.outcome",
     "atlassian.connection.checked",
+    "atlassian.credential.cleanup",
     "atlassian.credential.created",
     "atlassian.credential.listed",
     "atlassian.credential.rejected",
@@ -134363,6 +135224,11 @@
     "git.verified-commit.authority",
     "gitDelivery.mutationEvidence.persist",
     "gitDelivery.syncEvidence.persist",
+    "github.chat.binding",
+    "github.connection.activity",
+    "github.operation.read",
+    "github.pod.activity",
+    "github.transport.failed",
     "grounded.entailment",
     "grounded.memory",
     "harness.context.compacted",

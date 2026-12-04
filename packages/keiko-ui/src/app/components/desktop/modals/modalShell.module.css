@@ -1,0 +1,54 @@
+/* The shell every large modal window shares: the dimmed backdrop, the centred panel and its header.
+   A window adds only its own size and content layout. */
+.cmpShellBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100200;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--modal-backdrop);
+}
+
+.cmpShellDialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--modal-border);
+  border-radius: var(--radius-lg);
+  background: var(--modal-surface);
+  color: var(--text-primary);
+  box-shadow: var(--modal-shadow);
+  font: 400 var(--text-body-sm) / 1.5 var(--font-ui);
+}
+
+.cmpShellHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 18px 20px 16px 24px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cmpShellHeader h2 {
+  margin: 0;
+  font-size: var(--text-heading);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.005em;
+}
+
+.cmpShellHeader p {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+}
+
+/* A narrow window gives the panel almost all of it. */
+@media (max-width: 900px) {
+  .cmpShellBackdrop {
+    padding: 8px;
+  }
+}

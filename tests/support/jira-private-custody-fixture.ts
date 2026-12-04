@@ -184,8 +184,7 @@ export function privateJiraCustodyFixture(
     throw new TypeError("Missing real private custody facets");
   const binding = custodyBinding({ operation, principal, options, pod, expiresAt: now + 60_000 });
   return {
-    custody,
-    executionResolver,
+    ...forked,
     inputs,
     privateInputs,
     sessions,

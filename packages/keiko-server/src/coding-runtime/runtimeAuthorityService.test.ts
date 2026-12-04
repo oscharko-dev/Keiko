@@ -28,6 +28,7 @@ import {
   codingRuntimeBudgetDigest,
   codingRuntimeCommandPolicyForMode,
   codingRuntimeConnectorScopesForMode,
+  codingRuntimeConnectorScopesForSelection,
   codingRuntimeFactDigest,
   codingRuntimeNetworkPolicyForMode,
   type CodingRuntimeMintResult,
@@ -2104,6 +2105,18 @@ describe("codingRuntimeCommandPolicyForMode / codingRuntimeActionClassesForMode"
 // every mode (codingRuntimeConnectorScopesForMode), but the envelope contract
 // (validateNetworkPolicyConnectorScopesConsistency) forbids scopes on a deny-all network policy.
 // A deny-all mint therefore carries none; the policies that admit egress carry the delivery scopes.
+describe("Coding connector scope selection", () => {
+  it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
+    "uses the canonical source-control scopes in %s without a Pod-specific grant",
+    (mode) => {
+      expect(codingRuntimeConnectorScopesForSelection(mode, false, undefined)).toEqual([
+        "source-control.read",
+        "source-control.write",
+      ]);
+    },
+  );
+});
+
 describe("codingRuntimeNetworkPolicyForMode", () => {
   it("carries the delivery connector scopes only on policies that admit egress", () => {
     expect(codingRuntimeNetworkPolicyForMode("governed-assist", undefined).connectorScopes).toEqual(

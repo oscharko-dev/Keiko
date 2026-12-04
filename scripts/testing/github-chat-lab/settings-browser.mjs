@@ -1,0 +1,200 @@
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { join, resolve } from "node:path";
+import { fileURLToPath, URL } from "node:url";
+import { listActivityLogFiles } from "@oscharko-dev/keiko-activity-log";
+import { createDefaultChatCapability } from "@oscharko-dev/keiko-model-gateway";
+import {
+  buildUiHandlerDeps,
+  buildCspHeader,
+  createUiServer,
+} from "../../../packages/keiko-server/dist/index.js";
+import { SESSION_PAIRING_LAUNCHER_SECRET_ENV } from "../../../packages/keiko-server/dist/coding-app-session/launcherSessionPairingPort.js";
+import { createFileServerLogSink } from "../../../packages/keiko-server/dist/observability/index.js";
+import { openBrowser } from "../jira-chat-lab/browser-read.mjs";
+import { redeemWorkflowBrowserSession } from "../jira-chat-lab/browser-workflow-turn.mjs";
+import { assertLabDirectoryOutsideTemporary } from "../jira-chat-lab/lab-directory.mjs";
+import { readPrivateFile } from "../jira-chat-lab/lab-client.mjs";
+import { browserFailure, runLabCommand } from "./lab-cli.mjs";
+import { activityLogNamesGitHubHost, checkedLabEvidence } from "./lab-evidence.mjs";
+
+const STATIC = fileURLToPath(new URL("../../../dist/ui/static", import.meta.url));
+const HASHES = fileURLToPath(new URL("../../../dist/ui/csp-hashes.json", import.meta.url));
+const PUBLIC_GITHUB_WEB = "https://github.com";
+const LIST = "/api/github-connectors/connections";
+const OPERATION = "github-settings-browser";
+
+class SettingsProofError extends Error {}
+
+function check(condition, reason) {
+  if (!condition) throw new SettingsProofError(reason);
+}
+
+export async function selectPort() {
+  const listener = createServer();
+  await new Promise((ready, fail) => listener.once("error", fail).listen(0, "127.0.0.1", ready));
+  const port = listener.address()?.port;
+  await new Promise((done, fail) => listener.close((error) => (error ? fail(error) : done())));
+  check(Number.isSafeInteger(port), "port-unavailable");
+  return port;
+}
+
+export async function startProduct(directory, port, secret) {
+  const activityLog = createFileServerLogSink(directory, { level: "debug" });
+  const deps = buildUiHandlerDeps({
+    configPath: join(directory, "keiko.config.json"),
+    evidenceDir: join(directory, "evidence"),
+    uiDbPath: join(directory, "ui.db"),
+    env: {
+      KEIKO_STATE_DIR: directory,
+      KEIKO_MEMORY_DIR: join(directory, "memory"),
+      KEIKO_OS_KEYCHAIN: "off",
+      [SESSION_PAIRING_LAUNCHER_SECRET_ENV]: secret,
+    },
+    activityLog,
+  });
+  const projectPath = join(directory, "workspace");
+  mkdirSync(projectPath, { recursive: true, mode: 0o700 });
+  if (!deps.store.listProjects().some(({ path }) => path === projectPath))
+    deps.store.createProject(projectPath);
+  const csp = buildCspHeader(JSON.parse(readFileSync(HASHES, "utf8")));
+  const server = createUiServer({ port, handlerDeps: deps, staticRoot: STATIC, csp, activityLog });
+  try {
+    await new Promise((ready, fail) => server.once("error", fail).listen(port, "127.0.0.1", ready));
+  } catch (error) {
+    await deps.dispose?.();
+    activityLog.close?.();
+    throw error;
+  }
+  return async () => {
+    try {
+      server.closeAllConnections();
+      await new Promise((done, fail) => server.close((error) => (error ? fail(error) : done())));
+    } finally {
+      await deps.dispose?.();
+      activityLog.close?.();
+    }
+  };
+}
+
+export async function openPodHub(page) {
+  const panel = page.getByRole("region", { name: "GitHub Pods", exact: true });
+  // The rail button toggles the window, and a restored layout may already show it.
+  if (!(await panel.isVisible()))
+    await page.getByRole("button", { name: "Local Knowledge", exact: true }).click();
+  await panel.waitFor();
+  return panel;
+}
+
+/** The Pod form is the one place a GitHub connection is created, as for a Jira Pod. */
+export async function openPodForm(page) {
+  const panel = await openPodHub(page);
+  await panel.getByRole("button", { name: "Create GitHub Pod", exact: true }).click();
+  const form = panel.getByRole("form", { name: "Create GitHub Pod", exact: true });
+  await form.waitFor();
+  return form;
+}
+
+export async function connectInPodForm(page, form, token) {
+  const password = form.getByLabel("API token", { exact: true });
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && new URL(response.url()).pathname === LIST,
+    ),
+    (async () => {
+      await form.getByLabel("Base URL", { exact: true }).fill(PUBLIC_GITHUB_WEB);
+      await password.fill(token);
+      await form.getByRole("button", { name: "Verify connection", exact: true }).click();
+    })(),
+  ]);
+  const result = await response.json();
+  check(response.status() !== 403, "settings-authority-refused");
+  check(response.status() === 200 && result.status === "saved", "verify-and-save-failed");
+  check(!JSON.stringify(result).includes(token), "response-retained-token");
+  const picker = form.getByRole("group", { name: "Repositories" });
+  await picker.and(page.locator('[aria-busy="false"]')).waitFor();
+  check((await password.count()) === 0, "password-still-populated");
+  return result.connection.id;
+}
+
+// The connection is read back from the product, not from the open form, which predates the restart.
+async function checkRestoredConnection(page, identity, token) {
+  const response = await page.request.get(LIST);
+  const body = await response.text();
+  check(response.ok(), "restart-list-refused");
+  const { connections } = JSON.parse(body);
+  check(
+    connections.length === 1 &&
+      connections[0].id === identity &&
+      connections[0].deployment === "github-com",
+    "restart-connection-missing",
+  );
+  check(!body.includes(token) && !body.includes("secretRef"), "restart-credential-disclosed");
+}
+
+function checkPrivateState(directory, token) {
+  const files = listActivityLogFiles(directory);
+  check(files.length > 0, "activity-log-missing");
+  const lines = files.map(({ path }) => readFileSync(path, "utf8")).join("\n");
+  check(lines.includes('"op":"github.connection.activity"'), "connection-activity-missing");
+  // The log names neither the token nor where the connection goes, web or API, in any event.
+  check(!lines.includes(token) && !activityLogNamesGitHubHost(lines), "activity-log-disclosure");
+  const vault = join(directory, "credentials", "github-connector-credentials.vault");
+  check((statSync(vault).mode & 0o077) === 0, "vault-permissions");
+  check(!readFileSync(vault, "utf8").includes(token), "vault-unencrypted");
+}
+
+export function writeAppConfiguration(directory, origin) {
+  const modelId = "settings-fixture";
+  writeFileSync(
+    join(directory, "keiko.config.json"),
+    JSON.stringify({
+      providers: [{ modelId, baseUrl: origin + "/v1", apiKey: "fixture".repeat(4) }],
+      capabilities: [createDefaultChatCapability(modelId)],
+    }),
+    { flag: "wx", mode: 0o600 },
+  );
+}
+
+async function main([statePath, tokenPath]) {
+  check(Boolean(statePath && tokenPath), "private-state-and-token-required");
+  const directory = assertLabDirectoryOutsideTemporary(resolve(statePath));
+  const token = readPrivateFile(assertLabDirectoryOutsideTemporary(resolve(tokenPath)));
+  mkdirSync(directory, { mode: 0o700 });
+  const port = await selectPort();
+  const origin = `http://127.0.0.1:${port}`;
+  writeAppConfiguration(directory, origin);
+  const secret = randomBytes(48).toString("hex");
+  let stop = await startProduct(directory, port, secret);
+  const { browser, page } = await openBrowser(undefined, origin);
+  try {
+    await redeemWorkflowBrowserSession(page, { origin, secret });
+    const connection = await connectInPodForm(page, await openPodForm(page), token);
+    await stop();
+    stop = undefined;
+    stop = await startProduct(directory, port, secret);
+    await redeemWorkflowBrowserSession(page, { origin, secret });
+    await checkRestoredConnection(page, connection, token);
+    await stop();
+    stop = undefined;
+    checkPrivateState(directory, token);
+    return checkedLabEvidence({ operation: OPERATION, deployment: "github-com", passed: true }, [
+      directory,
+      token,
+      origin,
+      secret,
+    ]);
+  } finally {
+    await browser.close();
+    await stop?.();
+  }
+}
+
+await runLabCommand(
+  import.meta.url,
+  OPERATION,
+  main,
+  browserFailure(import.meta.url, SettingsProofError),
+);

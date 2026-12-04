@@ -428,6 +428,8 @@ import {
   handleListAtlassianConnectorCredentials,
   handleVerifyAtlassianConnectorCredential,
 } from "./atlassian/credentialRoutes.js";
+import { githubConnectionRoutes } from "./github/connectionRoutes.js";
+import { githubPodRoutes } from "./github/podRoutes.js";
 import {
   handleCancelAtlassianConnectorSyncJob,
   handleGetAtlassianConnectorSyncJob,
@@ -1854,6 +1856,8 @@ export const API_ROUTES: readonly RouteDefinition[] = [
     pattern: "/api/local-knowledge/citation-preview/editor-target",
     handler: handleKnowledgeCitationEditorTarget,
   },
+  ...githubConnectionRoutes,
+  ...githubPodRoutes,
 ];
 
 interface PreparedRoute {

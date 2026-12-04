@@ -1,3 +1,4 @@
+import { mintChatSourceWithGitHub } from "./github/chatSourceRegistration.js";
 import {
   createConnectedFolderToolBudget,
   createTurnScopedWorkspaceIndex,
@@ -13,6 +14,7 @@ import {
 import {
   connectedFolderConfigurationDigest,
   mintAcceptedConnectedFolderChatAuthority,
+  prepareAcceptedConnectedFolderChatAuthority,
   reserveCurrentConnectedFolderChatAuthority,
   resolveCurrentConnectedFolderChatAuthority,
   soleConnectedFolderScope,
@@ -203,7 +205,14 @@ export async function createConnectedFolderChatToolTurn(
     modelId,
     message,
     correlation,
-    (turn) => mintAcceptedConnectedFolderChatAuthority(deps, turn),
+    (turn) =>
+      deps.chatGitHubSupplement === undefined
+        ? mintAcceptedConnectedFolderChatAuthority(deps, turn)
+        : mintChatSourceWithGitHub(
+            deps,
+            turn,
+            prepareAcceptedConnectedFolderChatAuthority(deps, turn),
+          ),
     [signal],
   );
   const turn = new ConnectedFolderChatToolTurn({
