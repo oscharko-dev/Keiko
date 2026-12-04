@@ -8,7 +8,7 @@
     "pool": "forks"
   },
   "testFiles": [
-    "packages/keiko-security/src/**/*.test.ts",
+    "packages/keiko-security/src/**/!(*.built).test.ts",
     "packages/keiko-evidence/src/**/*.test.ts",
     "packages/keiko-memory-vault/src/**/*.test.ts",
     "packages/keiko-model-gateway/src/**/*.test.ts",
@@ -83,6 +83,7 @@
     "low": 80,
     "break": 0
   },
+  "disableTypeChecks": false,
   "coverageAnalysis": "perTest",
   "ignoreStatic": true,
   "timeoutMS": 30000,

@@ -214,3 +214,19 @@ Existing linked decisions and executable gates remain the source to check before
     the other defaulted readers stay module references, so the repair of the rest is precaution.
   - Retirement trigger: revisit when a lint rule rejects function parameters in effect dependency
     arrays across `keiko-ui`.
+
+- **Stryker's Vitest runner does not run the suite the way `npm test` does.**
+  - Scope and symptom: the scheduled security mutation lane (`npm run test:mutation:security`). Its
+    dry run failed before any mutant ran on tests that pass in the ordinary suite: "The process
+    Activity Log writer is already owned by another module graph", a missing persisted diagnostic,
+    and a helper-source digest that no longer matched its pin.
+  - Cause and correction: the runner defaults to the `threads` pool, where the Activity Log writer
+    refuses every claim off the main thread (ADR-0179), and Stryker's type-check preprocessor
+    writes `// @ts-nocheck` into every JS/TS file it copies into the sandbox, which changes the bytes
+    of files a test hashes. Both configs set `vitest.pool: "forks"` and `disableTypeChecks: false`;
+    Vitest only strips types, so the header bought nothing.
+  - Evidence and validation: 2026-12-04, scheduled run 47257864862 failed; reproduced locally with
+    `npx vitest run <file> --pool=threads` and a single-file Stryker `--dryRunOnly`, which passed
+    after the change. `scripts/__tests__/stryker-security-config.test.mjs` pins both settings.
+  - Retirement trigger: revisit when the Stryker Vitest runner changes its defaults or Keiko moves
+    the Activity Log writer off the main-thread rule.
