@@ -1047,3 +1047,10 @@ the optional locale catalogs and the result view again. The same Linux arm64 gat
 updater Chromium cases passed in 1.6 minutes, the three producer records were refreshed and pass
 `npm run check:update-ui-evidence`, the fourteen captures were kept, and the editor bundle evidence
 recorded there passes `npm run check:editor-release-evidence`.
+
+The DOMPurify 3.5.1 override that repaired `dev` after PR #4622 (GHSA-hrxw-jjj6-2g2j) changed the
+lockfile again. The same Linux arm64 gates image, Node 26.13.1, regenerated both records from a
+clean export of `e984b9daa` on 2026-12-04: all nine updater Chromium cases passed in 1.6 minutes,
+the three producer records were refreshed and pass `npm run check:update-ui-evidence`, the
+fourteen captures were kept, and the editor bundle evidence recorded there passes
+`npm run check:editor-release-evidence`.
