@@ -158,11 +158,19 @@ async function exerciseDeniedCaptures(context: JournalJourneyContext): Promise<v
 
   // The Journal lists every decision the server kept, and decisions outlive a test: a repeated run
   // on the same server (the stability lane's --repeat-each) opens it on its earlier repetitions'
-  // rows. The expectation is the server's own list: on a server with no earlier decision the empty
-  // state shows, and in every run the disabled turn added no row.
-  const earlierDecisions = (await fetchRecent(context.request, 0)).captures.length;
+  // rows. The expectation is the list the Journal itself received: on a server with no earlier
+  // decision the empty state shows, and in every run the disabled turn added no row.
   const memoryWindow = await openMemoryWindow(context.page);
+  const journalRead = context.page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.request().method() === "GET" &&
+      url.pathname === "/api/memory" &&
+      url.searchParams.has("since")
+    );
+  });
   await memoryWindow.getByRole("button", { name: "Journal", exact: true }).click();
+  const earlierDecisions = ((await (await journalRead).json()) as RecentResponse).captures.length;
   const status = memoryWindow.getByRole("status");
   await expect(status).toHaveCount(1);
   await expect(status).toHaveText(`${String(earlierDecisions)} recent captures loaded`);
@@ -193,8 +201,11 @@ async function rowCountSince(rows: Locator, since: number): Promise<number> {
   return rows.evaluateAll(
     (elements, from) =>
       elements.filter((element) => {
+        // A row without a readable time counts as new, so a row that lost its timestamp cannot hide.
         const time = element.querySelector("time")?.getAttribute("datetime");
-        return time !== null && time !== undefined && Date.parse(time) >= from;
+        if (time === null || time === undefined) return true;
+        const at = Date.parse(time);
+        return Number.isNaN(at) || at >= from;
       }).length,
     since,
   );

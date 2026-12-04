@@ -146,9 +146,10 @@ afterEach(async () => {
   // saved configuration schedules. Stopping only the conversation readiness left that check running
   // into the next test, where it read that test's fetch stub and logged its own metadata outcome.
   await Promise.all(
-    handlerDeps
-      .splice(0)
-      .map((deps) => deps.dispose?.() ?? stopConfiguredConversationReadiness(deps)),
+    handlerDeps.splice(0).map(async (deps) => {
+      if (deps.dispose === undefined) await stopConfiguredConversationReadiness(deps);
+      else await deps.dispose();
+    }),
   );
   for (const dir of tmpDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
