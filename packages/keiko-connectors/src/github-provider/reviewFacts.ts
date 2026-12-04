@@ -1,6 +1,6 @@
 import type { GitHubReviewLanguage } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import { projectGitHubAuthoredText } from "./authoredText.js";
+import { compareGitHubText, projectGitHubAuthoredText } from "./authoredText.js";
 import { sameGitHubSnapshot } from "./fileListSnapshot.js";
 import type { GitHubReadRefusal } from "./refusals.js";
 import type { GitHubReadBinding } from "./provider.js";
@@ -89,14 +89,14 @@ function fileEvidence(
     });
   }
   const areas = [...counts].map(([name, count]) => ({ name, files: count }));
-  areas.sort((left, right) =>
-    left.name === "" ? 1 : right.name === "" ? -1 : compare(left.name, right.name),
-  );
+  areas.sort((left, right) => compareAreas(left.name, right.name));
   return { areas, evidence };
 }
 
-function compare(left: string, right: string): number {
-  return left < right ? -1 : left === right ? 0 : 1;
+function compareAreas(left: string, right: string): number {
+  if (left === "") return 1;
+  if (right === "") return -1;
+  return compareGitHubText(left, right);
 }
 
 const CONCLUSIONS = new Map<unknown, CheckState>([
@@ -118,8 +118,8 @@ const CONCLUSIONS = new Map<unknown, CheckState>([
 ]);
 
 function checkState(row: FactRow, kind: "run" | "status"): CheckState {
-  const state =
-    kind === "status" ? row.state : row.status === "completed" ? row.conclusion : row.status;
+  const runState = row.status === "completed" ? row.conclusion : row.status;
+  const state = kind === "status" ? row.state : runState;
   return CONCLUSIONS.get(state) ?? "unknown";
 }
 
@@ -214,7 +214,9 @@ export async function readGitHubReviewFacts(
     checkCounts: checks.checkCounts,
     threads: threadCounts(available(threads)?.all),
     decisions: decisions(available(reviews), pull.snapshot.head),
-    evidence: [...changes.evidence, ...checks.evidence].sort((a, b) => compare(a.id, b.id)),
+    evidence: [...changes.evidence, ...checks.evidence].sort((a, b) =>
+      compareGitHubText(a.id, b.id),
+    ),
     gaps,
     ...(partial.length === 0 ? {} : { partial }),
   };
@@ -312,36 +314,33 @@ const COPY = {
 } as const;
 
 type Copy = (typeof COPY)[GitHubReviewLanguage];
+const CHECK_STATE_PRIORITY = ["failed", "pending", "unknown", "passed", "skipped"] as const;
+const DEFAULT_AREA_PAGE = Object.freeze({ offset: 0, size: 50 });
 
 function checksText(counts: CheckCounts | null, copy: Copy): string {
   if (counts === null) return copy.unknown;
   if (Object.values(counts).every((count) => count === 0)) return copy.none;
-  const state =
-    counts.failed > 0
-      ? copy.failed
-      : counts.pending > 0
-        ? copy.pending
-        : counts.unknown > 0
-          ? copy.unknown
-          : counts.passed > 0
-            ? copy.passed
-            : copy.skipped;
+  const state = copy[CHECK_STATE_PRIORITY.find((key) => counts[key] > 0) ?? "skipped"];
   return `${state} (${String(counts.passed)} ${copy.passedCount}, ${String(counts.failed)} ${copy.failedCount}, ${String(counts.pending)} ${copy.pendingCount}, ${String(counts.skipped)} ${copy.skippedCount}, ${String(counts.unknown)} ${copy.unknownCount})`;
 }
 
 export function renderGitHubReviewFacts(
   facts: GitHubReviewFacts,
   language: GitHubReviewLanguage,
-  areaPage: { readonly offset: number; readonly size: number } = { offset: 0, size: 50 },
+  areaPage: { readonly offset: number; readonly size: number } = DEFAULT_AREA_PAGE,
 ): string {
   const copy = COPY[language];
   const threads = facts.threads;
+  const threadText =
+    threads === null
+      ? copy.unavailable
+      : `${String(threads.open)} ${copy.open}, ${String(threads.resolved)} ${copy.resolved}`;
   const choices = facts.decisions;
   return [
     `${copy.files}: ${String(facts.fileCount)}. ${copy.additions}: ${String(facts.additions)}. ${copy.deletions}: ${String(facts.deletions)}.`,
     `${copy.areas}: ${areasText(facts.areas, areaPage, copy)}.`,
     `${checksText(facts.checkCounts, copy)}.`,
-    `${copy.threads}: ${threads === null ? copy.unavailable : `${String(threads.open)} ${copy.open}, ${String(threads.resolved)} ${copy.resolved}`}.`,
+    `${copy.threads}: ${threadText}.`,
     choices === null
       ? `${copy.decisions}: ${copy.unavailable}.`
       : `${copy.approvals}: ${String(choices.approved)}. ${copy.changeRequests}: ${String(choices.changesRequested)}.`,

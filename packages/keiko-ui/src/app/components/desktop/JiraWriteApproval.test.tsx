@@ -410,6 +410,66 @@ it("reviews a configured MCP action and its arguments through the existing appro
   expect(await axe(container)).toHaveNoViolations();
 });
 
+const gitHubApproval = {
+  kind: "mcp-chat-write",
+  approvalId: "github-approval",
+  chatId: "chat-1",
+  configurationDigest: "a".repeat(64),
+  invocationId: "github-call",
+  operation: "github.submit-review",
+  actionDigest: "b".repeat(64),
+  requestedAt: 0,
+  expiresAt: 1,
+  state: "pending",
+  githubReview: {
+    repository: "fixture/project",
+    repositoryId: 7,
+    number: 33,
+    head: "a".repeat(40),
+    digest: "b".repeat(64),
+    event: "COMMENT",
+    body: "Synthetic review",
+    comments: [],
+  },
+} as const satisfies ChatToolWriteApprovalView;
+
+it.each([
+  ["pending", "The approval expired before a decision. Keiko did not publish anything on GitHub."],
+  [
+    "revoked",
+    "Keiko could not verify the outcome. Check the pull request on GitHub before trying again.",
+  ],
+] as const)("shows GitHub safety copy for a terminal %s approval", (state, hint) => {
+  render(
+    <JiraWriteApproval approval={{ ...gitHubApproval, state }} call={call} turnState="cancelled" />,
+  );
+  expect(screen.getByText(hint)).toBeVisible();
+  expect(screen.queryByText(/changed in Jira/u)).toBeNull();
+});
+
+it("labels exact confirmation text and exposes hidden characters without changing the approval", async () => {
+  const review = {
+    ...gitHubApproval.githubReview,
+    body: "Read \u202e this",
+    comments: [{ path: "README.md", side: "RIGHT" as const, line: 5, body: "Here\u200b" }],
+  };
+  const { container } = render(
+    <JiraWriteApproval
+      approval={{ ...gitHubApproval, githubReview: review }}
+      call={call}
+      turnState="cancelled"
+    />,
+  );
+  expect(screen.getByLabelText("Review text")).toHaveTextContent("Read ‹U+202E› this");
+  expect(
+    screen.getByLabelText("Inline comment on README.md, changed file, line 5"),
+  ).toHaveTextContent("Here‹U+200B›");
+  expect(screen.getAllByText(/Hidden characters shown by Unicode code: 1/u)).toHaveLength(2);
+  expect(container).not.toHaveTextContent(/[\u202e\u200b]/u);
+  expect(review.body).toContain("\u202e");
+  expect(await axe(container)).toHaveNoViolations();
+});
+
 describe("Jira backlog draft approval (#4178)", () => {
   const draftCall = {
     id: "draft-call",

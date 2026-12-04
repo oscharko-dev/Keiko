@@ -235,6 +235,80 @@ function renderTranscript(
   );
 }
 
+it("keeps unavailable template sources visible and offers a retry", () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.review-templates",
+      repository: "fixture/project",
+      number: 33,
+      outcome: "succeeded",
+      templates: [],
+      unavailable: ["primary-rate-limit"],
+      truncated: false,
+      templateCount: 0,
+    }),
+  );
+  expect(screen.getByText(/Try reading the template source again/u)).toBeVisible();
+  expect(screen.getByText(/GitHub has limited requests/u)).toBeVisible();
+  expect(screen.queryByText(/can continue without a template/u)).toBeNull();
+});
+
+it("names template sources and distinguishes an omitted item from a further page", async () => {
+  const first = {
+    operation: "github.review-templates",
+    repository: "fixture/project",
+    number: 33,
+    outcome: "succeeded",
+    templates: [{ name: "Team convention", source: "organization-repository" }],
+    templateCount: 2,
+    truncated: true,
+  };
+  const shortened = renderTranscript(readExchange(first), POD_ID);
+  expect(screen.getByText(/Team convention/u)).toHaveTextContent(
+    "Organization template repository",
+  );
+  expect(screen.getByText(/Showing 1 of 2 templates/u)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();
+  shortened.unmount();
+  sendMessage.mockResolvedValue({ status: "completed" });
+  renderTranscript(
+    readExchange({ ...first, nextPage: 2, pageReference: "fixture-continuation" }),
+    POD_ID,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Show more GitHub results" }));
+  expect(sendMessage).toHaveBeenCalledWith(
+    expect.objectContaining({
+      text: expect.stringContaining("[github-continue:synthetic-result:page=2]"),
+    }),
+  );
+  expect(screen.queryByText(/Showing 1 of 2 templates/u)).toBeNull();
+});
+
+it.each([
+  ["en", "confirmation-required", "Confirm the exact review in Keiko before publication."],
+  ["de", "confirmation-required", "Bestätige vor der Veröffentlichung das genaue Review in Keiko."],
+  ["en", "template-not-selected", "Try reading the template source again"],
+  ["de", "template-not-selected", "Versuche erneut, die Vorlagen zu laden"],
+  ["en", "pull-request-changed", "The pull request changed."],
+  ["de", "pull-request-changed", "Der Pull Request hat sich geändert."],
+] as const)(
+  "shows closed review reason %s/%s in the reader's language",
+  async (locale, reason, label) => {
+    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    renderTranscript(
+      refusalExchange({
+        operation: "github.submit-review",
+        outcome: "refused",
+        reason,
+        message: "Synthetic model-only instructions",
+      }),
+    );
+    expect(await screen.findByText(label, { exact: false })).toBeVisible();
+    expect(screen.queryByText("Synthetic model-only instructions")).toBeNull();
+  },
+);
+
 describe("GitHub tool receipts in Chat history", () => {
   it.each([
     ["en", "GitHub pull request", "Files: 12", "Hidden content removed: 2"],

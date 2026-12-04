@@ -345,7 +345,7 @@ async function stageReview<Context extends ManagedMcpInvocationContext>(
   const name = access.args.template;
   const template =
     typeof name === "string"
-      ? turn(options.reviewSnapshotOwner?.(context), access)?.offered(name)
+      ? turn.target(options.reviewSnapshotOwner?.(context), access)?.offered(name)
       : undefined;
   if (typeof name === "string" && template === undefined) {
     options.reviewTemplates?.(context).observe?.({

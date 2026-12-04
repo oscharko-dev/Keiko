@@ -824,7 +824,8 @@ function replyTarget(
   const author = gitHubJsonObject(row.user)?.login;
   if (!boundedLabel(author, 128) || !boundedLabel(row.path, 1024) || typeof row.body !== "string")
     return { reason: "reply-target-unavailable" };
-  const excerpt = row.body.replaceAll(/\r\n?/gu, "\n").split("\n", 4).join("\n").slice(0, 640);
+  const parentText = row.body.replaceAll(/\r\n?/gu, "\n");
+  const excerpt = parentText.split("\n", 4).join("\n").slice(0, 640);
   if (exposesCredential?.(`${author}\n${row.path}\n${excerpt}`) === true)
     return { reason: "credential-reflected" };
   return {
@@ -833,6 +834,7 @@ function replyTarget(
     path: row.path,
     line: nativeId(row.line ?? row.original_line) ?? null,
     excerpt,
+    ...(excerpt === parentText ? {} : { excerptTruncated: true }),
   };
 }
 

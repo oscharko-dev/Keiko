@@ -10,6 +10,7 @@ import { GITHUB_READ_INPUT_FIELDS, GITHUB_READ_REPOSITORY } from "./registry.js"
 import { GITHUB_READ_REFUSAL_SCHEMA, githubReadRefusal } from "./refusals.js";
 import {
   resolveGitHubReviewAccess,
+  type GitHubReviewAccess,
   type GitHubReviewPull,
   type GitHubReviewRead,
 } from "./reviewPull.js";
@@ -78,6 +79,7 @@ export const GITHUB_TEMPLATE_RESULT_FIELDS = {
   truncated: { type: "boolean" },
   templateCount: NATURAL,
   nextPage: NATURAL,
+  pageReference: STRING,
 } as const;
 
 const GITHUB_TEMPLATE_RESULT = object(
@@ -179,7 +181,7 @@ function candidate({ template, source }: GitHubReviewTemplateCandidate): Catalog
 function safeResult(
   selection: GitHubReviewTemplateSelection,
   pull: GitHubReviewPull,
-  page: number,
+  nextPage: number | undefined,
 ): {
   readonly data: CatalogJsonObject;
   readonly offered: readonly GitHubReviewTemplateCandidate[];
@@ -203,7 +205,7 @@ function safeResult(
   const rule =
     selection.unavailable.length > 0
       ? WITH_UNAVAILABLE_TEMPLATES
-      : templateResultRule(selection.truncated, truncated, templates.length);
+      : templateResultRule(nextPage !== undefined, truncated, templates.length);
   return {
     offered,
     data: {
@@ -216,7 +218,7 @@ function safeResult(
         : errors,
       templates,
       truncated,
-      ...(selection.truncated ? { nextPage: page + 1 } : {}),
+      ...(nextPage === undefined ? {} : { nextPage }),
       ...(rule === undefined ? {} : { rule }),
     },
   };
@@ -271,6 +273,30 @@ function templatePageNumber(page: unknown): number {
     : 1;
 }
 
+function templatePageState<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  context: Context,
+  turn: GitHubReviewTurnState,
+  access: GitHubReviewAccess,
+  index: number,
+  name: string | undefined,
+):
+  | {
+      readonly state: ReturnType<GitHubReviewTurnState["target"]>;
+      readonly snapshot: GitHubReviewTemplateSnapshot | undefined;
+    }
+  | undefined {
+  const state = turn.target(options.reviewSnapshotOwner?.(context), access);
+  const token = options.reviewPageReference?.(context);
+  if (token === undefined) return { state, snapshot: state?.listing(index, name) };
+  const previous = turn.openPage(access, token, index);
+  if (previous?.kind !== "templates") return undefined;
+  const repository = previous.snapshot.listing?.repository.id;
+  return access.binding.scope.repositories.some(({ id }) => id === repository)
+    ? { state, snapshot: previous.snapshot }
+    : undefined;
+}
+
 async function execute<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
   context: Context,
@@ -283,22 +309,61 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   const { template, page } = access.args;
   const index = templatePageNumber(page);
   const name = typeof template === "string" ? template : undefined;
-  const state = turn(options.reviewSnapshotOwner?.(context), access);
-  const snapshot = state?.listing(index, name);
+  const source = options.reviewTemplates?.(context);
+  const target = templatePageState(options, context, turn, access, index, name);
+  if (target === undefined) return expiredTemplatePage(source);
+  const { state, snapshot } = target;
   const selection = await reviewTemplatesForPull(
     read,
     binding,
     pull,
     {
-      ...options.reviewTemplates?.(context),
+      ...source,
       page: index,
       ...(snapshot === undefined ? {} : { snapshot }),
     },
     name,
   );
-  const { data, offered } = safeResult(selection, pull, index);
+  const next = nextTemplatePage(selection, index);
+  const { data, offered } = safeResult(selection, pull, next);
   state?.rememberOffers(offered);
-  return { data };
+  return templatePageResult(data, next, snapshot, turn, access);
+}
+
+function expiredTemplatePage(
+  source: GitHubTemplateSourceOptions | undefined,
+): ManagedMcpToolResult {
+  source?.observe?.({
+    phase: "read",
+    source: "none",
+    outcome: "refused",
+    count: 0,
+    reason: "review-page-expired",
+  });
+  return githubReadRefusal("review-page-expired");
+}
+
+function templatePageResult(
+  data: CatalogJsonObject,
+  next: number | undefined,
+  snapshot: GitHubReviewTemplateSnapshot | undefined,
+  turn: GitHubReviewTurnState,
+  access: GitHubReviewAccess,
+): ManagedMcpToolResult {
+  if (snapshot?.listing === undefined || next === undefined) return { data };
+  const pageReference = turn.savePage(access, { kind: "templates", page: next, snapshot });
+  return { data: { ...data, pageReference } };
+}
+
+function nextTemplatePage(
+  selection: GitHubReviewTemplateSelection,
+  index: number,
+): number | undefined {
+  return selection.truncated &&
+    selection.unavailable.length === 0 &&
+    index < MAX_GITHUB_TEMPLATE_PAGES
+    ? index + 1
+    : undefined;
 }
 
 export function createGitHubReviewTemplateTool<Context extends ManagedMcpInvocationContext>(

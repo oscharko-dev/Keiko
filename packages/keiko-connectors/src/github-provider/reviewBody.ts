@@ -13,6 +13,7 @@ import {
 } from "./reviewTemplateCheck.js";
 import { renderGitHubReviewFacts, type GitHubReviewFacts } from "./reviewFacts.js";
 import { gitHubReviewProse } from "./reviewProse.js";
+import { compareGitHubText } from "./authoredText.js";
 import type { GitHubReviewTemplateCandidate } from "./reviewTemplates.js";
 
 interface GitHubReviewRisk {
@@ -72,7 +73,7 @@ function escapedBreaksOnly(value: string): boolean {
 function withoutInlineCode(value: string): string {
   const runs = [...value.matchAll(/\x60+/gu)];
   const next = new Map<number, number>();
-  const closing = Array<number | undefined>(runs.length);
+  const closing = new Array<number | undefined>(runs.length);
   for (let index = runs.length - 1; index >= 0; index -= 1) {
     const length = runs[index]?.[0].length;
     if (length === undefined) continue;
@@ -81,14 +82,14 @@ function withoutInlineCode(value: string): string {
   }
   const prose: string[] = [];
   let start = 0;
-  for (let index = 0; index < runs.length; index += 1) {
+  for (const [index, run] of runs.entries()) {
+    if (run.index < start) continue;
     const end = closing[index];
     if (end === undefined) continue;
     const close = runs[end];
     if (close === undefined) continue;
-    prose.push(value.slice(start, runs[index]?.index));
+    prose.push(value.slice(start, run.index));
     start = close.index + close[0].length;
-    index = end;
   }
   return [...prose, value.slice(start)].join(" ");
 }
@@ -133,23 +134,21 @@ function provenanceLine(options: BodyOptions, findingCount: number): string {
   if (candidate?.template.provenance === "disclosure")
     return `Review provenance | Head ${options.head} | ${disclosure}`;
   const source = candidate?.source;
-  const commit =
-    source === undefined
-      ? "none"
-      : source.kind === "personal"
-        ? `local revision ${String(source.revision)} ${source.digest}`
-        : source.commit;
+  const commit = sourceRevision(source);
   const template =
     candidate === undefined
       ? "none"
       : `${gitHubReviewProse(candidate.template.name)} v${String(candidate.template.version)}`;
-  const check =
-    candidate === undefined
-      ? "not-applied"
-      : findingCount === 0
-        ? "conforms"
-        : `advisory ${String(findingCount)}`;
+  const recordedCheck = findingCount === 0 ? "conforms" : `advisory ${String(findingCount)}`;
+  const check = candidate === undefined ? "not-applied" : recordedCheck;
   return `Review provenance | Template ${template} | Template revision ${commit} | Head ${options.head} | Check ${check} | ${disclosure}`;
+}
+
+function sourceRevision(source: GitHubReviewTemplateCandidate["source"] | undefined): string {
+  if (source === undefined) return "none";
+  return source.kind === "personal"
+    ? `local revision ${String(source.revision)} ${source.digest}`
+    : source.commit;
 }
 
 function reviewDocument(
@@ -246,6 +245,6 @@ export function gitHubReviewContentDigest(
     .map(({ path, side, line, body }) =>
       canonicalise({ path, side, line, body: normalizeGitHubReviewText(body) }),
     )
-    .sort();
+    .sort(compareGitHubText);
   return sha256Hex(canonicalise({ body: normalizeGitHubReviewText(body), comments: normalized }));
 }

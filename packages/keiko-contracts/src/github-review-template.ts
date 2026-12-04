@@ -70,7 +70,8 @@ const HEADING = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} .,:()/'’+&-]*$/u;
 const NAME = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]*$/u;
 const HIDDEN_OR_CONTROL =
   /<!--|<\/?(?:details|pre|script|style|textarea)(?=[\s/>])|[\p{Cc}\p{Cs}\u034F\u061C\u115F\u1160\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\u{E0000}-\u{E007F}]/iu;
-const RAW_HTML_BLOCK = /^ {0,3}(?:<\/?[a-z][a-z\d-]*(?=[ \t]|\/?>|$)|<\?|<![a-z]|<!\[CDATA\[)/iu;
+const RAW_HTML_TAG = /^<\/?[a-z][a-z\d-]*(?=[ \t]|\/?>|$)/iu;
+const RAW_HTML_DECLARATION = /^(?:<\?|<![a-z]|<!\[CDATA\[)/iu;
 
 /** GitHub repository filters compare case-insensitively. Branch filters are literal Git refs. */
 function templateRepository(value: string): boolean {
@@ -128,7 +129,8 @@ function unsafeSectionLine(lines: readonly string[]): number | undefined {
       if (markdownFenceCloses(fence, line)) fence = undefined;
     } else {
       // Templates declare their sections in Markdown. A raw block can swallow a later heading.
-      if (RAW_HTML_BLOCK.test(line)) return index;
+      const markup = line.replace(/^ {0,3}/u, "");
+      if (RAW_HTML_TAG.test(markup) || RAW_HTML_DECLARATION.test(markup)) return index;
       fence = markdownFenceOpening(line);
     }
   }

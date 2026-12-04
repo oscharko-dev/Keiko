@@ -342,6 +342,9 @@ export interface ChatToolTurnOptions<Context extends ToolConsumerContext> {
   readonly budget: ChatToolAuthorityEnvelope["budget"];
   /** Rules shared by every offered tool of a source, said once instead of in each description. */
   readonly guidance?: string;
+  readonly setGitHubReviewConsent?: NonNullable<
+    UiHandlerDeps["chatGitHubSupplement"]
+  >["setReviewConsent"];
   readonly bind: ChatCatalogBind<Context>;
   /** Source adapters commit derived write data before approval or dispatch, inside this turn. */
   readonly prepareInvocation?: (
@@ -595,7 +598,8 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
       this.managed.projection.profile,
     );
     this.instruction = chatToolInstructions(options.guidance, github);
-    github?.setReviewConsent?.((approval, signal) => this.waitForWriteConsent(approval, signal));
+    const setReviewConsent = options.setGitHubReviewConsent ?? github?.setReviewConsent;
+    setReviewConsent?.((approval, signal) => this.waitForWriteConsent(approval, signal));
     this.context = {
       ...options.context,
       signal: AbortSignal.any([options.context.signal, this.abortController.signal]),

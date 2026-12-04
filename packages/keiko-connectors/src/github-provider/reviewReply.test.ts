@@ -12,6 +12,7 @@ const REPOSITORY = { id: 8, owner: "team", name: "product" };
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
 const PULL_URL = "https://api.github.com/repos/team/product/pulls/2";
+const REPLY_BODY = "A reply\nPrepared with Keiko";
 const PARENT = {
   id: 10,
   path: "README.md",
@@ -40,6 +41,8 @@ function fixture(): {
   readonly reply: GitHubReviewReply;
   readonly controls: {
     parent: typeof PARENT & { in_reply_to_id?: number };
+    pull: typeof NATIVE_PULL;
+    earlierReplies?: readonly unknown[];
     reply: unknown;
     status: number;
     applied: boolean;
@@ -47,6 +50,7 @@ function fixture(): {
 } {
   const controls: ReturnType<typeof fixture>["controls"] = {
     parent: PARENT,
+    pull: NATIVE_PULL,
     reply: undefined,
     status: 201,
     applied: true,
@@ -56,12 +60,14 @@ function fixture(): {
     if (query.path.endsWith("/comments/10")) return response(controls.parent);
     if (query.path.endsWith("/comments/11")) return response(controls.reply);
     if (query.path.endsWith("/comments"))
-      return response(controls.reply === undefined ? [] : [controls.reply]);
-    return response(NATIVE_PULL);
+      return response(
+        controls.earlierReplies ?? (controls.reply === undefined ? [] : [controls.reply]),
+      );
+    return response(controls.pull);
   };
   const reply: GitHubReviewReply = {
     comment: PARENT.id,
-    body: "A reply\nPrepared with Keiko",
+    body: REPLY_BODY,
     access: {
       args: {},
       read,
@@ -100,7 +106,13 @@ function replyPorts(
   let state: ReturnType<GitHubReviewSubmitPorts["journal"]["state"]> = "fresh";
   let identity: string | undefined;
   const write = vi.fn<GitHubReviewSubmitPorts["write"]>((request) => {
-    expect(request.kind).toBe("reply-review-comment");
+    expect(request).toEqual({
+      kind: "reply-review-comment",
+      repositoryId: REPOSITORY.id,
+      number: 2,
+      comment: PARENT.id,
+      body: REPLY_BODY,
+    });
     if (controls.applied) {
       controls.reply = {
         id: 11,
@@ -142,6 +154,50 @@ function replyPorts(
     },
   };
 }
+
+it.each([
+  { outcome: "closed-pull-request", cached: true, upstream: NATIVE_PULL },
+  { outcome: "closed-pull-request", cached: false, upstream: { ...NATIVE_PULL, state: "closed" } },
+  {
+    outcome: "pull-request-changed",
+    cached: false,
+    upstream: { ...NATIVE_PULL, head: { sha: BASE } },
+  },
+])(
+  "refuses a stale or closed reply target with $outcome",
+  async ({ outcome, cached, upstream }) => {
+    const { ports, reply, controls } = fixture();
+    controls.pull = upstream;
+    const candidate: GitHubReviewReply = cached
+      ? { ...reply, access: { ...reply.access, pull: { ...reply.access.pull, state: "closed" } } }
+      : reply;
+    await expect(publishGitHubReviewReply(ports, candidate)).resolves.toEqual({
+      outcome: "refused",
+      reason: outcome,
+    });
+    expect(ports.write).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps a replay uncertain when two native replies match its confirmed text", async () => {
+  const { ports, reply, controls } = fixture();
+  controls.applied = false;
+  controls.status = 503;
+  await expect(publishGitHubReviewReply(ports, reply)).resolves.toMatchObject({
+    reason: "outcome-unknown",
+  });
+  controls.earlierReplies = [11, 12].map((id) => ({
+    id,
+    in_reply_to_id: PARENT.id,
+    pull_request_url: PULL_URL,
+    user: { id: reply.access.binding.accountId },
+    body: REPLY_BODY,
+  }));
+  await expect(publishGitHubReviewReply(ports, reply)).resolves.toMatchObject({
+    reason: "outcome-unknown",
+  });
+  expect(ports.write).toHaveBeenCalledOnce();
+});
 
 it.each([
   { ...PARENT, in_reply_to_id: 7 },

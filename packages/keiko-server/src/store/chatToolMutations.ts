@@ -381,11 +381,8 @@ class MutationStore implements ChatToolMutationStore {
     )
       return turnBarrier(this.db, intent) === undefined ? undefined : "turn-blocked";
     const refusal = blockedTurn(this.db, intent);
-    return refusal?.kind !== "blocked"
-      ? undefined
-      : refusal.reason === "capacity"
-        ? "turn-capacity"
-        : "turn-blocked";
+    if (refusal?.kind !== "blocked") return undefined;
+    return refusal.reason === "capacity" ? "turn-capacity" : "turn-blocked";
   }
   prepareRetryableEffect(intent: McpChatToolMutationIntent): ChatToolMutationPreparation {
     if (!supportsRetryableEffect(intent)) throw journalConflict();

@@ -5,6 +5,7 @@ import type { GitHubResultView, GitHubReviewResult } from "./github-result-view"
 import styles from "./JiraChatTools.module.css";
 import githubStyles from "./GitHubResults.module.css";
 import { SafeMarkdown } from "./SafeMarkdown";
+import { GitHubNextPage } from "./GitHubResultCard";
 
 function Summary({
   review,
@@ -71,7 +72,7 @@ function ReviewContent({ review }: { readonly review: GitHubReviewResult }): Rea
     case "draft":
       return <Draft review={review} />;
     case "refused":
-      return <p role="status">{review.message}</p>;
+      return <output>{t(review.message, { maximum: String(review.maximum ?? 0) })}</output>;
     case "published":
       return (
         <>
@@ -95,12 +96,21 @@ function Templates({
   const t = useTranslate();
   return (
     <>
-      {review.names.length === 0 ? (
-        <p>{t("githubReview.noTemplate")}</p>
-      ) : (
+      {review.unavailable.length === 0 ? null : (
+        <output>
+          <p>{t("githubReview.templateRetry")}</p>
+          {review.unavailable.map((reason) => (
+            <p key={reason}>{t(reason)}</p>
+          ))}
+        </output>
+      )}
+      {review.templates.length === 0 ? null : (
         <ul className={styles.cmpResultItems}>
-          {review.names.map((name) => (
-            <li key={name}>{name}</li>
+          {review.templates.map(({ name, source }) => (
+            <li key={`${name}:${source ?? ""}`}>
+              {name}
+              {source === undefined ? null : <> · {t(source)}</>}
+            </li>
           ))}
         </ul>
       )}
@@ -123,9 +133,11 @@ function Templates({
 export function GitHubReviewCard({
   view,
   review,
+  currentGitHubPodId,
 }: {
   readonly view: GitHubResultView;
   readonly review: GitHubReviewResult;
+  readonly currentGitHubPodId?: string | undefined;
 }): ReactNode {
   const t = useTranslate();
   const heading = useId();
@@ -135,7 +147,36 @@ export function GitHubReviewCard({
         {t(view.title)}
       </h4>
       <ReviewContent review={review} />
-      {view.trimmed ? <p>{t("githubReview.partial")}</p> : null}
+      <ReviewContinuation view={view} review={review} maySend={currentGitHubPodId !== undefined} />
     </section>
   );
+}
+
+function ReviewContinuation({
+  view,
+  review,
+  maySend,
+}: {
+  readonly view: GitHubResultView;
+  readonly review: GitHubReviewResult;
+  readonly maySend: boolean;
+}): ReactNode {
+  const t = useTranslate();
+  if (view.continuation !== undefined)
+    return <GitHubNextPage continuation={view.continuation} maySend={maySend} />;
+  if (review.kind !== "templates" || review.unavailable.length > 0) return null;
+  if (view.trimmed) {
+    const shown = review.templates.length;
+    return shown < review.total ? (
+      <p>
+        {t("githubReview.templateListShortened", {
+          shown: String(shown),
+          total: String(review.total),
+        })}
+      </p>
+    ) : (
+      <p>{t("githubReview.templateListIncomplete")}</p>
+    );
+  }
+  return review.templates.length === 0 ? <p>{t("githubReview.noTemplate")}</p> : null;
 }

@@ -1,9 +1,30 @@
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { foldToolOperationName } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import { isGitHubPodId } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  GITHUB_REVIEW_INLINE_MAX,
+  isGitHubPodId,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { WidgetMessageKey } from "@/lib/optional-widget-i18n";
 
 export type GitHubResultRecord = Readonly<Record<string, unknown>>;
+
+const READ_REFUSALS = new Map<string, WidgetMessageKey>([
+  ["repository-outside-scope", "githubResults.outsideScope"],
+  ["connector-scope-missing", "githubResults.scopeMissing"],
+  ["github-diff-unavailable", "githubResults.diffRefused"],
+  ["pull-request-changed", "githubResults.listChanged"],
+  ["invalid-or-expired-token", "githubResults.tokenExpired"],
+  ["missing-permission", "githubResults.permissionMissing"],
+  ["primary-rate-limit", "githubResults.rateLimit"],
+  ["secondary-rate-limit", "githubResults.rateLimit"],
+  ["repository-unavailable", "githubResults.repositoryUnavailable"],
+  ["review-page-expired", "githubReview.pageExpired"],
+  ["sso-authorization-required", "githubResults.ssoRequired"],
+]);
+
+export function gitHubReadRefusalHint(reason: string | undefined): WidgetMessageKey | undefined {
+  return reason === undefined ? undefined : READ_REFUSALS.get(reason);
+}
 
 const OPERATIONS = new Map<string, WidgetMessageKey>([
   ["github.pull-request", "githubResults.pullRequest"],
@@ -103,7 +124,9 @@ export type GitHubReviewResult =
     }
   | {
       readonly kind: "templates";
-      readonly names: readonly string[];
+      readonly templates: readonly GitHubReviewTemplateView[];
+      readonly total: number;
+      readonly unavailable: readonly WidgetMessageKey[];
       readonly errors: readonly string[];
     }
   | {
@@ -113,7 +136,48 @@ export type GitHubReviewResult =
       readonly omissions: readonly { label: WidgetMessageKey; count: number }[];
     }
   | { readonly kind: "published"; readonly url?: string; readonly headUnverified: boolean }
-  | { readonly kind: "refused"; readonly message: string };
+  | {
+      readonly kind: "refused";
+      readonly message: WidgetMessageKey;
+      readonly maximum?: number;
+    };
+
+interface GitHubReviewTemplateView {
+  readonly name: string;
+  readonly source?: WidgetMessageKey;
+}
+
+const TEMPLATE_SOURCES = new Map<unknown, WidgetMessageKey>([
+  ["repository", "githubReview.sourceRepository"],
+  ["organization-repository", "githubReview.sourceOrganization"],
+  ["personal", "githubReview.sourcePersonal"],
+]);
+
+function templateView(value: unknown): readonly GitHubReviewTemplateView[] {
+  const entry = record(value);
+  const name = gitHubResultText(entry?.name);
+  if (name === undefined) return [];
+  const source = TEMPLATE_SOURCES.get(entry?.source);
+  return [{ name, ...(source === undefined ? {} : { source }) }];
+}
+
+function templateResult(data: GitHubResultRecord): GitHubReviewResult {
+  const templates = Array.isArray(data.templates) ? data.templates.flatMap(templateView) : [];
+  const errors = Array.isArray(data.errors) ? data.errors.flatMap(templateError) : [];
+  const unavailable = Array.isArray(data.unavailable)
+    ? data.unavailable.map(
+        (reason: unknown) =>
+          gitHubReadRefusalHint(gitHubResultText(reason)) ?? "githubReview.templateUnavailable",
+      )
+    : [];
+  return {
+    kind: "templates",
+    templates,
+    errors,
+    total: gitHubResultCount(data.templateCount) ?? templates.length,
+    unavailable: [...new Set(unavailable)],
+  };
+}
 
 function templateError(entry: unknown): readonly string[] {
   const error = record(entry);
@@ -142,14 +206,7 @@ function reviewResult(
     };
   }
   if (data.operation !== "github.review-templates") return undefined;
-  const names = Array.isArray(data.templates)
-    ? data.templates.flatMap((entry: unknown) => {
-        const name = gitHubResultText(record(entry)?.name);
-        return name === undefined ? [] : [name];
-      })
-    : [];
-  const errors = Array.isArray(data.errors) ? data.errors.flatMap(templateError) : [];
-  return { kind: "templates", names, errors };
+  return templateResult(data);
 }
 
 const REVIEW_WORKFLOW = new Set([
@@ -157,6 +214,48 @@ const REVIEW_WORKFLOW = new Set([
   "github.submit-review",
   "github.reply-to-review-comment",
 ]);
+
+const REVIEW_REFUSALS = new Map<unknown, WidgetMessageKey>([
+  ["confirmation-required", "githubReview.confirmBeforePublishing"],
+  ["confirmation-declined", "githubReview.publicationDeclined"],
+  ["approval-expired", "githubReview.approvalExpired"],
+  ["approval-stale", "githubReview.confirmAgain"],
+  ["confirmation-unavailable", "githubReview.confirmAgain"],
+  ["confirmation-conflict", "githubReview.confirmAgain"],
+  ["missing-permission", "githubReview.permissionToPublish"],
+  ["access-forbidden", "githubReview.permissionToPublish"],
+  ["review-already-pending", "githubReview.pendingReview"],
+  ["own-pull-request", "githubReview.ownReview"],
+  ["closed-pull-request", "githubReview.closedPull"],
+  ["inline-anchor-invalid", "githubReview.adjustInlineAnchor"],
+  ["pull-request-changed", "githubReview.movedHead"],
+  ["outcome-unknown", "githubReview.approvalOutcomeUnknown"],
+  ["review-already-published", "githubReview.alreadyPublished"],
+  ["reply-already-published", "githubReview.alreadyPublished"],
+  ["reply-already-attempted", "githubReview.turnBlocked"],
+  ["turn-blocked", "githubReview.turnBlocked"],
+  ["turn-capacity", "githubReview.turnCapacity"],
+  ["identity-conflict", "githubReview.confirmAgain"],
+  ["storage-unavailable", "githubReview.storageUnavailable"],
+  ["template-not-selected", "githubReview.templateRetry"],
+  ["empty-summary", "githubReview.needsSummary"],
+  ["escaped-line-breaks", "githubReview.lineBreaks"],
+  ["too-long", "githubReview.shorterDraft"],
+  ["invalid-arguments", "githubReview.adjustDraft"],
+  ["reply-target-unavailable", "githubReview.replyTargetUnavailable"],
+]);
+
+function workflowRefusal(data: GitHubResultRecord): GitHubReviewResult {
+  if (data.reason === "keiko-limit")
+    return {
+      kind: "refused",
+      message: "githubReview.inlineLimit",
+      maximum: gitHubResultCount(data.maximum) ?? GITHUB_REVIEW_INLINE_MAX,
+    };
+  const message =
+    REVIEW_REFUSALS.get(data.reason) ?? gitHubReadRefusalHint(gitHubResultText(data.reason));
+  return { kind: "refused", message: message ?? "githubReview.refusedNextStep" };
+}
 
 const DRAFT_OMISSION_LABELS = {
   untemplatedSections: "githubReview.omittedUntemplatedSections",
@@ -175,8 +274,7 @@ function draftOmissions(data: unknown): readonly { label: WidgetMessageKey; coun
 
 function workflowResult(data: GitHubResultRecord): GitHubReviewResult | undefined {
   if (typeof data.operation !== "string" || !REVIEW_WORKFLOW.has(data.operation)) return undefined;
-  if (data.outcome === "refused" && typeof data.message === "string")
-    return { kind: "refused", message: data.message };
+  if (data.outcome === "refused") return workflowRefusal(data);
   if (data.outcome === "published" || data.outcome === "observed") return publishedReview(data);
   if (data.outcome !== "staged" || typeof data.body !== "string") return undefined;
   const findings = Array.isArray(data.findings) ? data.findings.flatMap(reviewFinding) : [];
@@ -246,18 +344,34 @@ function continuationPointer(
   operation: string,
   data: GitHubResultRecord,
 ): Readonly<Record<string, string | number>> | undefined {
-  if (operation === "github.review-threads") {
-    const cursor = gitHubResultText(data.nextCursor);
-    return cursor !== undefined && /^[A-Za-z0-9_+/=-]{1,512}$/u.test(cursor)
-      ? { cursor }
-      : undefined;
-  }
+  if (operation === "github.review-threads") return threadContinuationPointer(data);
+  if (isReviewPage(operation)) return reviewContinuationPointer(data);
   const page = gitHubResultCount(data.nextPage);
   // GitHub lists up to 3,000 changed files, 150 pages; every other paged read ends at page 100.
   const last = operation === "github.pull-request-files" ? 150 : 100;
   return PAGED_READS.has(operation) && page !== undefined && page > 1 && page <= last
     ? { page }
     : undefined;
+}
+
+function threadContinuationPointer(
+  data: GitHubResultRecord,
+): { readonly cursor: string } | undefined {
+  const cursor = gitHubResultText(data.nextCursor);
+  return cursor !== undefined && /^[A-Za-z0-9_+/=-]{1,512}$/u.test(cursor) ? { cursor } : undefined;
+}
+
+function reviewContinuationPointer(
+  data: GitHubResultRecord,
+): { readonly page: number } | undefined {
+  const page = gitHubResultCount(data.nextPage);
+  return typeof data.pageReference === "string" && page !== undefined && page > 1 && page <= 1000
+    ? { page }
+    : undefined;
+}
+
+function isReviewPage(operation: string): boolean {
+  return operation === "github.review-summary" || operation === "github.review-templates";
 }
 
 function isPullRequestNumber(value: number | undefined): value is number {
@@ -307,7 +421,11 @@ function readContinuation(
   const pointer = continuationPointer(operation, data);
   if (pointer === undefined) return undefined;
   const reference = continuationReference(exchange, pointer);
-  if (reference === undefined && usesAuthoredFilter(exchange.call.arguments)) return undefined;
+  if (
+    reference === undefined &&
+    (isReviewPage(operation) || usesAuthoredFilter(exchange.call.arguments))
+  )
+    return undefined;
   return {
     operation,
     parameters: { repository, ...retainedFilters(exchange.call.arguments), ...pointer },

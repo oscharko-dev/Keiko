@@ -62,6 +62,7 @@ const TEMPLATE = defineActivityLogOperation({
         "redirect-refused",
         "repository-outside-scope",
         "repository-unavailable",
+        "review-page-expired",
         "secondary-rate-limit",
         "sso-authorization-required",
         "target-refused",
@@ -132,6 +133,7 @@ const SUMMARY = defineActivityLogOperation({
         "not-github-api",
         "page-limit",
         "page-out-of-range",
+        "review-page-expired",
         "primary-rate-limit",
         "pull-request-changed",
         "redirect-refused",
@@ -225,6 +227,7 @@ const WORKFLOW = defineActivityLogOperation({
         "unknown-operation",
         "review-revision-superseded",
         "review-current-revision-unavailable",
+        "review-page-expired",
         "storage-unavailable",
         "turn-blocked",
         "turn-capacity",
@@ -322,6 +325,12 @@ export function recordGitHubReviewWorkflowOutcome(
   });
 }
 
+const REVISION_NOTICES = {
+  current: undefined,
+  superseded: "review-revision-superseded",
+  unverified: "review-current-revision-unavailable",
+} as const;
+
 function recordVerifiedEffect(
   log: ServerLogSink,
   correlationId: string,
@@ -336,12 +345,7 @@ function recordVerifiedEffect(
       count: 1,
       reconciled,
     });
-  const reason =
-    revisionState === "superseded"
-      ? "review-revision-superseded"
-      : revisionState === "unverified"
-        ? "review-current-revision-unavailable"
-        : undefined;
+  const reason = REVISION_NOTICES[revisionState ?? "current"];
   recordGitHubReviewWorkflow(log, correlationId, {
     phase: "readback",
     outcome: reason === undefined ? "completed" : "advisory",

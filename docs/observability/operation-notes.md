@@ -1621,6 +1621,8 @@ no heading, instruction, filename, branch, repository, credential or review text
 `unavailable` counts missing fact groups. An incomplete result also records a closed refusal for
 each affected source (`files`, `runs`, `statuses`, `reviews` or `threads`). These events share a
 correlation and carry no fact values, file or check names, links, or review text.
+An expired review-page snapshot uses the closed `review-page-expired` reason in template and
+summary receipts. The continuation reference stays out of the Activity Log.
 
 `github.review.workflow` records when Keiko stages or recalls a draft, runs its advisory template
 check, receives confirmation, submits a review or reply, and verifies the published text. The

@@ -1,9 +1,21 @@
 import { projectGitHubAuthoredText } from "./authoredText.js";
 
-const BLOCK_MARKER = /^(?:#{1,6}(?=\s|$)|[>:|]|[`~]{3}|[-+*](?=\s|$)|[-=*_+](?=[-=*_+\s]*$))/u;
+const BLOCK_MARKERS = [
+  /^(?:#{1,6}(?=\s|$)|[>:|]|[`~]{3})/u,
+  /^(?:[-+*](?=\s|$)|[-=*_+](?=[-=*_+\s]*$))/u,
+];
 const ORDERED_ITEM = /^(\d{1,9})([.)])(?=\s|$)/u;
-const INLINE =
-  /(?<code>(?<!`)`[^`]+`(?!`)|(?<!`)``[^`]+``(?!`))|(?<url>https?:\/\/[^\s<>`]+)|(?<mention>(?<!\w)@[a-z\d][a-z\d_-]{0,62}(?:\/[a-z\d][a-z\d_-]{0,99})?)|(?<markup>[\\<[`&|])/giu;
+const INLINE = new RegExp(
+  [
+    /(?<code>(?<!`)`[^`]+`(?!`)|(?<!`)``[^`]+``(?!`))/u,
+    /(?<url>https?:\/\/[^\s<>`]+)/u,
+    /(?<mention>(?<!\w)@[a-z\d][a-z\d_-]{0,62}(?:\/[a-z\d][a-z\d_-]{0,99})?)/u,
+    /(?<markup>[\\<[`&|])/u,
+  ]
+    .map((pattern) => pattern.source)
+    .join("|"),
+  "giu",
+);
 
 export function gitHubReviewCodeSpan(text: string): string {
   const longest = [...text.matchAll(/`+/gu)].reduce(
@@ -33,14 +45,14 @@ function neutralizeProvenance(line: string): string {
 
 function visibleLine(line: string): string {
   const visible = neutralizeProvenance(line.trimStart());
-  return visible
-    .replaceAll(INLINE, (token: string, ...args: unknown[]) => {
-      const groups = args.at(-1) as { readonly mention?: string; readonly markup?: string };
-      if (groups.mention !== undefined) return isolatedMention(token, args.at(-3), visible);
-      return groups.markup === undefined ? token : "\\" + token;
-    })
-    .replace(BLOCK_MARKER, String.raw`\$&`)
-    .replace(ORDERED_ITEM, String.raw`$1\$2`);
+  const inline = visible.replaceAll(INLINE, (token: string, ...args: unknown[]) => {
+    const groups = args.at(-1) as { readonly mention?: string; readonly markup?: string };
+    if (groups.mention !== undefined) return isolatedMention(token, args.at(-3), visible);
+    return groups.markup === undefined ? token : "\\" + token;
+  });
+  const marker = BLOCK_MARKERS.find((pattern) => pattern.test(inline));
+  if (marker !== undefined) return inline.replace(marker, String.raw`\$&`);
+  return inline.replace(ORDERED_ITEM, String.raw`$1\$2`);
 }
 
 /** Preserve visible URLs and code while neutralizing model-authored structure and notifications. */

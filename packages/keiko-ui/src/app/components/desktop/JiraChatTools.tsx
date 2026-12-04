@@ -798,6 +798,9 @@ function GitHubExchangeCard({
   readonly view: GitHubResultView;
   readonly currentGitHubPodId: string | undefined;
 }): ReactNode {
-  if (view.review !== undefined) return <GitHubReviewCard view={view} review={view.review} />;
+  if (view.review !== undefined)
+    return (
+      <GitHubReviewCard view={view} review={view.review} currentGitHubPodId={currentGitHubPodId} />
+    );
   return <GitHubResultCard view={view} currentGitHubPodId={currentGitHubPodId} />;
 }

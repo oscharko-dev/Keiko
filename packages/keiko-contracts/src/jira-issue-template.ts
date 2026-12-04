@@ -18,7 +18,6 @@ import {
   isMarkdownTemplateDocument,
   isTemplateMarkerLine,
   keyedLine,
-  mentionsMarkdownTemplateMarker,
   normalizeTemplateSectionHeading as normalizeJiraSectionHeading,
   withoutTrailingColons,
   scanTemplateFrontMatter,
@@ -253,7 +252,14 @@ export function isJiraIssueTemplateDocument(markdown: string): boolean {
 }
 
 export function mentionsJiraIssueTemplateMarker(markdown: string): boolean {
-  return mentionsMarkdownTemplateMarker(markdown, JIRA_ISSUE_TEMPLATE_MARKER);
+  // Jira's misplaced-marker check treats any trimmed fence prefix as a toggle.
+  let fenced = false;
+  for (const line of splitDocument(markdown)) {
+    const text = line.trimStart();
+    if (text.startsWith("```") || text.startsWith("~~~")) fenced = !fenced;
+    else if (!fenced && isMarkerLine(line)) return true;
+  }
+  return false;
 }
 
 const scanFrontMatter = (lines: readonly string[]): ReturnType<typeof scanTemplateFrontMatter> =>

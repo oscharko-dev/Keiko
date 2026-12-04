@@ -76,6 +76,8 @@ export interface GitHubReadBinding {
   readonly endpoints: GitHubConnectionEndpoints;
   readonly scope: GitHubRepositoryScope;
   readonly accountId: number;
+  /** Host identity of the Pod revision that owns saved review pages. */
+  readonly reviewScope?: string;
 }
 
 export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationContext> {
@@ -104,6 +106,8 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   readonly reviewTemplates?: (context: Context) => GitHubTemplateSourceOptions;
   readonly recordReviewFacts?: (correlationId: string, facts: GitHubReviewFactsObservation) => void;
   readonly reviewSnapshotOwner?: (context: Context) => object | undefined;
+  /** Resolved by the host from an earlier result card belonging to this chat. */
+  readonly reviewPageReference?: (context: Context) => string | undefined;
   readonly reviewSession?: (context: Context) => GitHubReviewToolSession | undefined;
 }
 

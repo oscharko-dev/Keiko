@@ -190,6 +190,96 @@ it("stages only an offered template and makes the 60-file search explicitly page
   expect(reads).toHaveLength(40);
 });
 
+it("continues a template card in a new turn at the pinned repository and revision", async () => {
+  const { request, reads } = templateRequests();
+  type Context = ManagedMcpInvocationContext & { readonly pageReference?: string };
+  const initial: Context = {
+    invocationId: "template-test",
+    correlationId: "template-test",
+    signal: new AbortController().signal,
+    beforeEffect: () => true,
+  };
+  let generation = binding.scope.generation;
+  let reviewScope = "fixture-pod:1";
+  const templates = createGitHubReadProvider<Context>({
+    binding: () => ({ ...binding, reviewScope, scope: { ...binding.scope, generation } }),
+    request: (_binding, operation) => request(operation),
+    maxTextBytes: () => 2048,
+    activity: { recordRead: vi.fn() },
+    reviewSnapshotOwner: (context) => context,
+    reviewPageReference: (context) => context.pageReference,
+    reviewTemplates: () => ({}),
+  })
+    .tools()
+    .find(({ name }) => name === "github.review-templates");
+  if (templates === undefined) throw new TypeError("GitHub template read unavailable");
+  const args = { number: 2, template: "Team Review 25" };
+  const first = await templates.execute(args, initial);
+  const pageReference = first.data.pageReference;
+  if (typeof pageReference !== "string") throw new TypeError("Missing card continuation");
+  const next = { ...args, page: 2 };
+  const followed = { ...initial, pageReference, invocationId: "template-follow-up" };
+  await expect(templates.execute(next, followed)).resolves.toMatchObject({
+    data: { templates: [{ name: args.template, commit: base }] },
+  });
+  expect(reads).toHaveLength(40);
+  reviewScope = "other-fixture-pod:1";
+  await expect(templates.execute(next, followed)).resolves.toMatchObject({
+    data: { reason: "review-page-expired" },
+  });
+  reviewScope = "fixture-pod:1";
+  generation += 1;
+  await expect(templates.execute(next, followed)).resolves.toMatchObject({
+    data: { reason: "review-page-expired" },
+  });
+  expect(reads).toHaveLength(40);
+});
+
+it("keeps a summary card's facts across turns and expires its page when the head moves", async () => {
+  type Context = ManagedMcpInvocationContext & { readonly pageReference?: string };
+  const initial: Context = {
+    invocationId: "summary-test",
+    correlationId: "summary-test",
+    signal: new AbortController().signal,
+    beforeEffect: () => true,
+  };
+  let sha = head;
+  const filenames = Array.from({ length: 21 }, (_, index) => ({
+    filename: `src/file-${String(index)}.ts`,
+  }));
+  const request = vi.fn<GitHubReviewRead>((operation) => {
+    if (operation.kind === "rest" && operation.path.endsWith("/files")) return reply(filenames);
+    return upstream({ ...upstreamPull, head: { sha }, changed_files: filenames.length })(operation);
+  });
+  const summary = createGitHubReadProvider<Context>({
+    binding: () => binding,
+    request: (_binding, operation) => request(operation),
+    maxTextBytes: () => 2048,
+    activity: { recordRead: vi.fn() },
+    reviewSnapshotOwner: (context) => context,
+    reviewPageReference: (context) => context.pageReference,
+    recordReviewFacts: vi.fn(),
+  })
+    .tools()
+    .find(({ name }) => name === "github.review-summary");
+  if (summary === undefined) throw new TypeError("GitHub summary unavailable");
+  const first = await summary.execute({ number: 2 }, initial);
+  const pageReference = first.data.pageReference;
+  if (typeof pageReference !== "string") throw new TypeError("Missing summary continuation");
+  const next = { ...initial, pageReference, invocationId: "summary-follow-up" };
+  await expect(summary.execute({ number: 2, page: 2 }, next)).resolves.toMatchObject({
+    data: { outcome: "succeeded", revision: head, summaryPage: 2 },
+  });
+  const fileReads = request.mock.calls.filter(
+    ([operation]) => operation.kind === "rest" && operation.path.endsWith("/files"),
+  );
+  expect(fileReads).toHaveLength(1);
+  sha = "c".repeat(40);
+  await expect(summary.execute({ number: 2, page: 2 }, next)).resolves.toMatchObject({
+    data: { reason: "review-page-expired" },
+  });
+});
+
 describe("GitHub review facts", () => {
   it("joins every GitHub fact source and renders the same result from the same head", async () => {
     const request = vi.fn(upstream());

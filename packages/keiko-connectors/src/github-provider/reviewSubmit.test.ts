@@ -386,6 +386,11 @@ function nativeAnchorThreads(path: string, line: number, diffSide: Side): unknow
 function inlineReadback(
   side: Side,
   diffSide: Side,
+  restAnchor?: {
+    readonly side: Side;
+    readonly original_line: number;
+    readonly original_start_line?: number;
+  },
 ): {
   readonly anchored: GitHubReviewDraft;
   readonly write: Mock<GitHubReviewSubmitPorts["write"]>;
@@ -426,6 +431,7 @@ function inlineReadback(
           body: comment.body,
           path: comment.path,
           original_position: 2,
+          ...restAnchor,
         },
       ]);
     if (operation.path === "/repositories/8")
@@ -456,3 +462,24 @@ it("does not verify a comment when the native thread names the wrong side", asyn
   ).resolves.toEqual({ outcome: "refused", reason: "outcome-unknown" });
   expect(write).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  { anchor: { side: "RIGHT", original_line: 2 }, readGraph: 0, outcome: "published" },
+  { anchor: { side: "LEFT", original_line: 2 }, readGraph: 0, outcome: "refused" },
+  {
+    anchor: { side: "RIGHT", original_line: 2, original_start_line: 1 },
+    readGraph: 1,
+    outcome: "published",
+  },
+] as const)(
+  "checks REST anchor $anchor and uses GraphQL $readGraph times",
+  async ({ anchor, readGraph, outcome }) => {
+    const { ports, write, read, anchored } = inlineReadback("RIGHT", "RIGHT", anchor);
+    const result = await publishGitHubReview({ ...ports, read, write }, anchored, "APPROVE");
+    expect(result.outcome).toBe(outcome);
+    expect(
+      read.mock.calls.filter(([operation]) => operation.kind === "review-thread-anchors"),
+    ).toHaveLength(readGraph);
+    expect(write).toHaveBeenCalledOnce();
+  },
+);

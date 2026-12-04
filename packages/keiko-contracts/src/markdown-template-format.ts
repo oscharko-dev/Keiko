@@ -87,7 +87,11 @@ export function markdownFenceOpening(line: string): MarkdownFence | undefined {
 }
 
 export function markdownFenceCloses(fence: MarkdownFence, line: string): boolean {
-  const text = line.replace(/^ {0,3}|[ \t]+$/gu, "");
+  const candidate = line.replace(/^ {0,3}/u, "");
+  let end = candidate.length;
+  while (end > 0 && (candidate.charAt(end - 1) === " " || candidate.charAt(end - 1) === "\t"))
+    end -= 1;
+  const text = candidate.slice(0, end);
   if (text.length < fence.length) return false;
   for (const char of text) if (char !== fence.char) return false;
   return true;

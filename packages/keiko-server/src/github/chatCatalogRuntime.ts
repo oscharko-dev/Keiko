@@ -84,6 +84,7 @@ export interface GitHubCatalogContext extends ToolConsumerContext {
         readonly arguments: CatalogJsonObject;
         /** The list the continued page of changed files was offered for: its head and base. */
         readonly snapshot?: GitHubListSnapshot;
+        readonly reviewPageReference?: string;
       }
     | { readonly unresolved: true }
     | undefined;
@@ -393,13 +394,19 @@ function reviewsForInvocation(
     : context.reviews?.forInvocation(actionId, context.signal, context.beforeEffect);
 }
 
+function chatReadBinding(context: Invocation): GitHubReadBinding | undefined {
+  if (!context.current()) return undefined;
+  const { pod, binding } = context.pod;
+  const reviewScope = `${pod.id}:${String(pod.revision)}:${String(pod.connection.generation)}`;
+  return { ...binding, reviewScope };
+}
+
 export function createGitHubChatCatalogRuntime(
   connections: GitHubConnectionRuntime,
   diagnostics: ServerDiagnosticSink | undefined,
 ): ManagedChatCatalogRuntime<GitHubCatalogConsumer> {
   const read = createGitHubReadProvider<Invocation>({
-    binding: (context): GitHubReadBinding | undefined =>
-      context.current() ? context.pod.binding : undefined,
+    binding: chatReadBinding,
     selectArguments: explicitArguments,
     fileList: fileListBinding,
     scopeAdd,
@@ -415,6 +422,10 @@ export function createGitHubChatCatalogRuntime(
       recordGitHubReviewFacts(connections.activityLog, correlationId, observation);
     },
     reviewSnapshotOwner: (context) => context.listSnapshots,
+    reviewPageReference: (context) =>
+      context.continuation !== undefined && "operation" in context.continuation
+        ? context.continuation.reviewPageReference
+        : undefined,
     reviewSession: reviewsForInvocation,
     request: (_binding, operation, context) => sendGitHubRequest(connections, operation, context),
     activity: {

@@ -302,6 +302,11 @@ const APPROVAL_HINT_KEYS = {
   revoked: "chat.jira.writeApproval.revokedHint",
   unknown: "chat.jira.writeApproval.outcomeUnknownHint",
 } as const;
+const GITHUB_APPROVAL_HINT_KEYS = {
+  expired: "githubReview.approvalExpired",
+  revoked: "githubReview.approvalRevoked",
+  unknown: "githubReview.approvalOutcomeUnknown",
+} as const;
 /**
  * The state line never calls a write that may have run "expired": a lapsed clock turns a stored
  * approved or claimed approval into "expired" only where nothing proves that no write was sent.
@@ -317,9 +322,14 @@ function labelState(
 function approvalHint(
   view: ApprovalState,
   dispatch: JiraApprovalDispatch,
+  approval: ChatToolWriteApprovalView,
 ): WidgetMessageKey | undefined {
   if (view !== "expired" && view !== "revoked") return undefined;
-  return APPROVAL_HINT_KEYS[dispatch === "not-dispatched" ? view : "unknown"];
+  const keys =
+    approval.kind === "mcp-chat-write" && approval.githubReview !== undefined
+      ? GITHUB_APPROVAL_HINT_KEYS
+      : APPROVAL_HINT_KEYS;
+  return keys[dispatch === "not-dispatched" ? view : "unknown"];
 }
 function approvalStatusKey(
   verified: boolean,
@@ -343,7 +353,7 @@ function approvalPresentation(
   const lapsed = ended && state.view.state === "pending" ? "expired" : state.view.state;
   return {
     status: approvalStatusKey(state.verified, shown, ended),
-    hint: state.verified && !state.busy ? approvalHint(lapsed, dispatch) : undefined,
+    hint: state.verified && !state.busy ? approvalHint(lapsed, dispatch, state.settled) : undefined,
   };
 }
 

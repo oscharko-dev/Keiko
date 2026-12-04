@@ -13,6 +13,7 @@ import {
   gitHubPullRequestHref,
   gitHubResultCount,
   gitHubResultText,
+  gitHubReadRefusalHint,
   type GitHubResultRecord,
   type GitHubResultView,
   type GitHubReadContinuation,
@@ -214,19 +215,6 @@ function ResultItem({
   );
 }
 
-const REFUSALS = new Map<string, WidgetMessageKey>([
-  ["repository-outside-scope", "githubResults.outsideScope"],
-  ["connector-scope-missing", "githubResults.scopeMissing"],
-  ["github-diff-unavailable", "githubResults.diffRefused"],
-  ["pull-request-changed", "githubResults.listChanged"],
-  ["invalid-or-expired-token", "githubResults.tokenExpired"],
-  ["missing-permission", "githubResults.permissionMissing"],
-  ["primary-rate-limit", "githubResults.rateLimit"],
-  ["secondary-rate-limit", "githubResults.rateLimit"],
-  ["repository-unavailable", "githubResults.repositoryUnavailable"],
-  ["sso-authorization-required", "githubResults.ssoRequired"],
-]);
-
 // GitHub's own reason comes first: a search it could not finish or a comparison it capped is not
 // the same as a page Keiko trimmed, and an empty list must not read as "nothing there".
 function trimmedNotice(view: GitHubResultView): WidgetMessageKey {
@@ -243,7 +231,7 @@ function EmptyResult({ trimmed }: { readonly trimmed: boolean }): ReactNode {
 
 function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode {
   const t = useOptionalWidgetTranslate();
-  const reason = view.reason === undefined ? undefined : REFUSALS.get(view.reason);
+  const reason = gitHubReadRefusalHint(view.reason);
   return (
     <>
       {view.reason === undefined ? null : <p>{t(reason ?? "githubResults.refused")}</p>}
@@ -342,7 +330,7 @@ function AddRepository({ target }: { readonly target: GitHubScopeAdd }): ReactNo
   );
 }
 
-function GitHubNextPage({
+export function GitHubNextPage({
   continuation,
   maySend,
 }: {

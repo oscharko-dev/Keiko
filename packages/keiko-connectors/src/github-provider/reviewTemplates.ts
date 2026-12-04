@@ -1,3 +1,4 @@
+import { compareGitHubText } from "./authoredText.js";
 import { Buffer, isUtf8 } from "node:buffer";
 import {
   GITHUB_REVIEW_TEMPLATE_DIRECTORY,
@@ -147,7 +148,7 @@ function files(body: readonly unknown[], directory: string): readonly string[] {
         ? [path]
         : [];
     })
-    .sort();
+    .sort(compareGitHubText);
 }
 
 async function templatePaths(

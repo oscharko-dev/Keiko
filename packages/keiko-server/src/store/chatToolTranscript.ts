@@ -1,4 +1,3 @@
-import type { ConnectorMutationOutcome } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   isJiraOperationBinding,
   jiraOperationActionDigest,
@@ -7,16 +6,15 @@ import {
 import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
 import { gitHubReviewApprovalDigest } from "../github/reviewApprovalDigest.js";
 import type { DatabaseSync } from "node:sqlite";
-import type {
-  ChatClaimNotice,
-  ChatToolBatchProgress,
-  ChatToolContextElision,
-  ChatToolExchange,
-  ChatToolTranscript,
-  ChatToolTurnEnd,
-  ChatToolTurnEndReason,
-} from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
+  type ChatClaimNotice,
+  type ChatToolBatchProgress,
+  type ChatToolContextElision,
+  type ChatToolExchange,
+  type ChatToolTranscript,
+  type ChatToolTurnEnd,
+  type ChatToolTurnEndReason,
+  type ConnectorMutationOutcome,
   CHAT_TOOL_BATCH_TOOL_NAME,
   isChatClaimNotice,
   isChatToolBatchProgress,

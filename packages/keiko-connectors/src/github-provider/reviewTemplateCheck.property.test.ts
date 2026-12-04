@@ -251,6 +251,16 @@ describe("GitHub review structure", () => {
     ]);
   });
 
+  it.each(["pre", "script", "style", "textarea"])(
+    "keeps a raw %s block open after a blank line",
+    (tag) => {
+      const review = `## Summary\n\nVisible.\n\n<${tag}>\n\n## Risk\nHidden.\n</${tag}>\n\n## Recommendation\nProceed.`;
+      expect(checkGitHubReviewTemplate(template().template, review)).toEqual([
+        { kind: "missing", heading: "Risk" },
+      ]);
+    },
+  );
+
   it("does not start an inline HTML tag block in an open Markdown paragraph", () => {
     const review =
       "## Summary\n\nVisible.\n<span>\n## Risk\n\nObserved.\n\n## Recommendation\n\nProceed.";

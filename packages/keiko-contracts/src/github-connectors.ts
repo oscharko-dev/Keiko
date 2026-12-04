@@ -41,6 +41,7 @@ export interface GitHubReviewReplyTarget {
   readonly path: string;
   readonly line: number | null;
   readonly excerpt: string;
+  readonly excerptTruncated?: true;
 }
 
 export interface GitHubReviewConfirmation {
@@ -73,13 +74,20 @@ export function isGitHubReviewBody(value: unknown): value is string {
 }
 
 function validReviewReplyTarget(value: unknown): boolean {
+  if (!isRecord(value) || !validReplyExcerptShape(value)) return false;
   return (
-    isRecord(value) &&
-    Object.keys(value).length === 5 &&
     positiveReviewCount(value.id) &&
     reviewTextFits(value.author, 128) &&
     reviewTextFits(value.path, 1024) &&
-    (value.line === null || positiveReviewCount(value.line)) &&
+    (value.line === null || positiveReviewCount(value.line))
+  );
+}
+
+function validReplyExcerptShape(value: Record<string, unknown>): boolean {
+  const keys = Object.keys(value).length;
+  const truncated = value.excerptTruncated;
+  return (
+    (truncated === undefined ? keys === 5 : truncated === true && keys === 6) &&
     typeof value.excerpt === "string" &&
     value.excerpt.length <= 640
   );

@@ -2619,7 +2619,55 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubReview.noTemplate": "Das Review kann ohne Vorlage fortgesetzt werden.",
   "githubReview.templateErrors": "Vorlagen mit Fehlern",
   "githubReview.factsMissing": "GitHub konnte einige Fakten für dieses Review nicht liefern.",
-  "githubReview.partial": "Weitere Details stehen auf einer anderen Seite.",
+  "githubReview.sourceRepository": "Repository des Pull Requests",
+  "githubReview.sourceOrganization": "Vorlagen-Repository der Organisation",
+  "githubReview.sourcePersonal": "Persönliche Vorlagen",
+  "githubReview.templateUnavailable": "Keiko konnte die Vorlagenquelle nicht lesen.",
+  "githubReview.pageExpired":
+    "Öffne eine neue Zusammenfassung oder Vorlagenliste, um die Daten erneut von GitHub zu lesen.",
+  "githubReview.templateRetry":
+    "Versuche erneut, die Vorlagen zu laden, oder entscheide dich für ein Review ohne Vorlage.",
+  "githubReview.templateListShortened":
+    "{shown} von {total} Vorlagen werden angezeigt. Wenn du den Namen kennst, frage direkt nach der Vorlage.",
+  "githubReview.templateListIncomplete":
+    "Einige Vorlagendetails wurden ausgelassen. Wenn du den Namen kennst, frage direkt nach der Vorlage.",
+  "githubReview.confirmBeforePublishing":
+    "Bestätige vor der Veröffentlichung das genaue Review in Keiko.",
+  "githubReview.publicationDeclined":
+    "Das Review wurde abgelehnt. Keiko hat nichts auf GitHub veröffentlicht.",
+  "githubReview.confirmAgain": "Öffne den aktuellen Entwurf und fordere die Bestätigung erneut an.",
+  "githubReview.permissionToPublish":
+    "Diese GitHub-Verbindung hat keine Schreibrechte für Pull Requests. Prüfe die Rechte des GitHub-Pods und verifiziere die Verbindung.",
+  "githubReview.pendingReview":
+    "Du hast auf GitHub bereits ein ausstehendes Review. Schließe es dort ab oder verwirf es, bevor du es erneut versuchst.",
+  "githubReview.ownReview":
+    "Du kannst deinen eigenen Pull Request kommentieren. GitHub erlaubt Freigaben und Änderungswünsche von anderen Personen.",
+  "githubReview.closedPull":
+    "Öffne den Pull Request auf GitHub erneut, bevor du ein Review veröffentlichst.",
+  "githubReview.adjustInlineAnchor":
+    "Ein Inline-Kommentar liegt außerhalb des aktuellen Diffs. Passe Datei oder Zeile an und bereite das Review erneut vor.",
+  "githubReview.movedHead":
+    "Der Pull Request hat sich geändert. Lies die neue Revision und bereite ein neues Review vor.",
+  "githubReview.alreadyPublished":
+    "Dieser Text steht bereits im Pull Request. Öffne GitHub, um ihn zu prüfen.",
+  "githubReview.turnBlocked":
+    "Prüfe, ob die vorherige Aktion auf GitHub angekommen ist, bevor du eine weitere Schreibaktion startest.",
+  "githubReview.turnCapacity":
+    "Diese Nachricht hat ihr Limit für Schreibaktionen erreicht. Starte das Review mit einer neuen Chatnachricht.",
+  "githubReview.storageUnavailable":
+    "Keiko konnte die Aktion nicht sicher speichern. Prüfe den lokalen Speicher, bevor du es erneut versuchst.",
+  "githubReview.needsSummary":
+    "Füge eine kurze Zusammenfassung der Änderung hinzu, bevor du das Review vorbereitest.",
+  "githubReview.lineBreaks": "Verwende echte Zeilenumbrüche im Review-Text.",
+  "githubReview.shorterDraft": "Kürze den Review-Text und bereite das Review erneut vor.",
+  "githubReview.adjustDraft":
+    "Öffne den aktuellen Entwurf und prüfe den Pull Request und die Review-Details.",
+  "githubReview.replyTargetUnavailable":
+    "Wähle einen eigenständigen Review-Kommentar zu diesem Pull Request aus.",
+  "githubReview.inlineLimit":
+    "Keiko kann bis zu {maximum} Inline-Kommentare pro Review prüfen und anzeigen. Teile den Entwurf in kleinere Reviews auf.",
+  "githubReview.refusedNextStep":
+    "Keiko konnte diese Aktion nicht abschließen. Prüfe den Pull Request auf GitHub und versuche es erneut.",
   "githubReview.draft": "Vorbereitetes GitHub-Review",
   "githubReview.published": "GitHub-Review veröffentlicht",
   "githubReview.publishedEarlierHead": "Review für einen früheren Commit veröffentlicht",
@@ -2630,12 +2678,22 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubReview.replyPublished": "GitHub-Antwort veröffentlicht",
   "githubReview.confirm": "GitHub-Review bestätigen",
   "githubReview.confirmReply": "GitHub-Antwort bestätigen",
+  "githubReview.approvalExpired":
+    "Die Bestätigung ist vor einer Entscheidung abgelaufen. Keiko hat nichts auf GitHub veröffentlicht.",
+  "githubReview.approvalRevoked":
+    "Die Bestätigung wurde vor der Veröffentlichung widerrufen. Keiko hat nichts auf GitHub veröffentlicht.",
+  "githubReview.approvalOutcomeUnknown":
+    "Keiko konnte das Ergebnis nicht verifizieren. Prüfe den Pull Request auf GitHub, bevor du es erneut versuchst.",
   "githubReview.comment": "Als Kommentar veröffentlichen",
   "githubReview.approve": "Pull Request freigeben",
   "githubReview.requestChanges": "Änderungen anfordern",
   "githubReview.reply": "Auf Kommentar {id} antworten",
   "githubReview.head": "Commit",
   "githubReview.preview": "Formatierte Vorschau",
+  "githubReview.text": "Review-Text",
+  "githubReview.replyExcerpt": "Auszug aus dem ursprünglichen Kommentar",
+  "githubReview.replyExcerptShortened": "Der ursprüngliche Kommentar wird hier gekürzt angezeigt.",
+  "githubReview.hiddenCharacters": "Mit Unicode-Code angezeigte unsichtbare Zeichen: {count}",
   "githubReview.digest": "Prüfsumme des Inhalts",
   "githubReview.inline": "Inline-Kommentar in {path}, {side}, Zeile {line}",
   "githubReview.left": "ursprüngliche Datei",

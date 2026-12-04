@@ -20,7 +20,7 @@ const CHANGED_FILES_PAGE = {
 } as const;
 
 /** The widest page any read accepts; each operation's own schema still bounds its page. */
-export const GITHUB_READ_ANY_PAGE = CHANGED_FILES_PAGE;
+export const GITHUB_READ_ANY_PAGE = { type: "integer", minimum: 1, maximum: 1000 } as const;
 
 export function githubReadMaxPage(tool: string): number {
   return tool === "github.pull-request-files"

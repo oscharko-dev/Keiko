@@ -2475,7 +2475,50 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.noTemplate": "The review can continue without a template.",
   "githubReview.templateErrors": "Templates with validation errors",
   "githubReview.factsMissing": "GitHub could not supply some review facts.",
-  "githubReview.partial": "More details are available on a further page.",
+  "githubReview.sourceRepository": "Pull request repository",
+  "githubReview.sourceOrganization": "Organization template repository",
+  "githubReview.sourcePersonal": "Personal templates",
+  "githubReview.templateUnavailable": "Keiko could not read the template source.",
+  "githubReview.pageExpired": "Open a new summary or template list to continue from GitHub.",
+  "githubReview.templateRetry":
+    "Try reading the template source again or choose to proceed without a template.",
+  "githubReview.templateListShortened":
+    "Showing {shown} of {total} templates. If you know the name, ask for that template directly.",
+  "githubReview.templateListIncomplete":
+    "Some template details were omitted. If you know the name, ask for that template directly.",
+  "githubReview.confirmBeforePublishing": "Confirm the exact review in Keiko before publication.",
+  "githubReview.publicationDeclined":
+    "The review was declined. Keiko did not publish anything on GitHub.",
+  "githubReview.confirmAgain": "Open the current draft and request confirmation again.",
+  "githubReview.permissionToPublish":
+    "This GitHub connection cannot write pull requests. Check the GitHub Pod's permissions and verify the connection.",
+  "githubReview.pendingReview":
+    "You already have a pending review on GitHub. Finish or discard it there before retrying.",
+  "githubReview.ownReview":
+    "You can comment on your own pull request. GitHub only accepts approvals or requests for changes from other people.",
+  "githubReview.closedPull": "Reopen the pull request on GitHub before publishing a review.",
+  "githubReview.adjustInlineAnchor":
+    "An inline comment is outside the current diff. Update its file or line and stage the review again.",
+  "githubReview.movedHead":
+    "The pull request changed. Read the new revision and stage a new review.",
+  "githubReview.alreadyPublished":
+    "This text is already on the pull request. Open GitHub to verify it.",
+  "githubReview.turnBlocked":
+    "Check whether the earlier action reached GitHub before starting another write.",
+  "githubReview.turnCapacity":
+    "This turn has reached its write limit. Start a new turn for the review.",
+  "githubReview.storageUnavailable":
+    "Keiko could not save the action safely. Check local storage before retrying.",
+  "githubReview.needsSummary": "Add a short summary of the change before staging the review.",
+  "githubReview.lineBreaks": "Use actual line breaks in the review text.",
+  "githubReview.shorterDraft": "Shorten the review text and stage it again.",
+  "githubReview.adjustDraft":
+    "Open the current draft and check the pull request and review details.",
+  "githubReview.replyTargetUnavailable": "Choose a top-level review comment on this pull request.",
+  "githubReview.inlineLimit":
+    "Keiko can verify and show up to {maximum} inline comments in one review. Split the draft into smaller reviews.",
+  "githubReview.refusedNextStep":
+    "Keiko could not complete this action. Check the pull request in GitHub and try again.",
   "githubReview.draft": "Staged GitHub review",
   "githubReview.published": "GitHub review published",
   "githubReview.publishedEarlierHead": "Review published on an earlier revision",
@@ -2485,12 +2528,22 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.replyPublished": "GitHub reply published",
   "githubReview.confirm": "Confirm GitHub review",
   "githubReview.confirmReply": "Confirm GitHub reply",
+  "githubReview.approvalExpired":
+    "The approval expired before a decision. Keiko did not publish anything on GitHub.",
+  "githubReview.approvalRevoked":
+    "The approval was revoked before publication. Keiko did not publish anything on GitHub.",
+  "githubReview.approvalOutcomeUnknown":
+    "Keiko could not verify the outcome. Check the pull request on GitHub before trying again.",
   "githubReview.comment": "Publish as a comment",
   "githubReview.approve": "Approve the pull request",
   "githubReview.requestChanges": "Request changes",
   "githubReview.reply": "Reply to comment {id}",
   "githubReview.head": "Commit",
   "githubReview.preview": "Rendered preview",
+  "githubReview.text": "Review text",
+  "githubReview.replyExcerpt": "Original comment excerpt",
+  "githubReview.replyExcerptShortened": "The original comment is shortened here.",
+  "githubReview.hiddenCharacters": "Hidden characters shown by Unicode code: {count}",
   "githubReview.digest": "Content digest",
   "githubReview.inline": "Inline comment on {path}, {side}, line {line}",
   "githubReview.left": "original file",

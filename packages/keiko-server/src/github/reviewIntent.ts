@@ -25,10 +25,13 @@ export function requestedReviewEvent(text: string): GitHubReviewEvent | undefine
 
 /** The reply must name the exact parent comment in an explicit human instruction. */
 export function requestedReplyComment(text: string): number | undefined {
-  const match =
-    /^(?:(?:please|bitte)\s+)?(?:reply to (?:review )?comment|antworte auf (?:review-)?kommentar)\s+#?(\d+)(?:\s*[:.]|\s+(?:with|mit)\s|$)/iu.exec(
-      text.trim(),
-    );
+  const command = text.trim().replace(/^(?:please|bitte)\s+/iu, "");
+  const subject = command.replace(
+    /^(?:reply to (?:review )?comment|antworte auf (?:review-)?kommentar)\s+/iu,
+    "",
+  );
+  if (subject === command) return undefined;
+  const match = /^#?(\d+)(?:\s*[:.]|\s+(?:with|mit)\s|$)/iu.exec(subject);
   const id = Number(match?.[1]);
   return Number.isSafeInteger(id) && id > 0 ? id : undefined;
 }

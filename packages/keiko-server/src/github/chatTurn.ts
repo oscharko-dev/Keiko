@@ -60,7 +60,7 @@ export interface GitHubChatSource {
   ) => void;
   readonly active: () => ActiveGitHubSource | undefined;
   readonly activateStandalone: (turn: AcceptedJiraChatTurn) => ActiveGitHubSource | undefined;
-  readonly setReviewConsent?: (wait: GitHubWaitForConsent) => void;
+  readonly setReviewConsent: (wait: GitHubWaitForConsent) => void;
   readonly hasRead: () => boolean;
   /**
    * The chat's stored history holds a GitHub read from an earlier turn. The conversation projection
@@ -371,6 +371,7 @@ interface ChainLink {
   readonly pointer: CatalogJsonObject;
   /** The head and base a changed-file page was listed at; the continued page must match. */
   readonly snapshot?: { readonly head: string; readonly base: string };
+  readonly reviewPageReference?: string;
   /** The message that asked for this read, and everything stored before it. */
   readonly asked: string;
   readonly before: readonly ChatMessage[];
@@ -397,15 +398,23 @@ function offeredPage(
   exchange: StoredExchange,
   kind: string,
   value: string,
-): Pick<ChainLink, "operation" | "repository" | "pointer" | "snapshot"> | undefined {
+):
+  | Pick<ChainLink, "operation" | "repository" | "pointer" | "snapshot" | "reviewPageReference">
+  | undefined {
   const data = resultRecord(exchange);
   const pointer = data === undefined ? undefined : continuationPointer(data, kind, value);
   if (data === undefined || pointer === undefined) return undefined;
-  const { operation, repository, revision: head, baseRevision: base } = data;
+  const { operation, repository, revision: head, baseRevision: base, pageReference } = data;
   if (typeof operation !== "string" || typeof repository !== "string") return undefined;
   const snapshot =
     typeof head === "string" && typeof base === "string" ? { head, base } : undefined;
-  return { operation, repository, pointer, ...(snapshot === undefined ? {} : { snapshot }) };
+  return {
+    operation,
+    repository,
+    pointer,
+    ...(snapshot === undefined ? {} : { snapshot }),
+    ...(typeof pageReference === "string" ? { reviewPageReference: pageReference } : {}),
+  };
 }
 
 // The read a message continues: the one exchange of an earlier message with that invocation, which
@@ -453,6 +462,9 @@ function resolveContinuation(
     },
     // The page the card shows belongs to this list; the provider refuses any other.
     ...(target.snapshot === undefined ? {} : { snapshot: target.snapshot }),
+    ...(target.reviewPageReference === undefined
+      ? {}
+      : { reviewPageReference: target.reviewPageReference }),
   };
 }
 
@@ -712,6 +724,7 @@ export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
       correlationId: context.correlationId,
       budget: authority.envelope.budget,
       guidance: [GITHUB_CHAT_GUIDANCE, context.reviews?.guidance()].filter(Boolean).join(" "),
+      setGitHubReviewConsent: github.setReviewConsent,
       bind: (current, budgetPort, invocationRegistry) =>
         bindChatToolCatalog<GitHubCatalogConsumer>({
           deps,
@@ -723,7 +736,6 @@ export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
           invocationRegistry,
         }),
     });
-    github.setReviewConsent((approval, signal) => this.waitForWriteConsent(approval, signal));
   }
 
   protected override admitAuthorityModelCall(): boolean {

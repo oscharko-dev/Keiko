@@ -1284,6 +1284,12 @@ verification and preview size. Keiko reports its own limit before creating a dra
 preflight and readback follow native pagination. Summary reads can return a partial result and
 state how many entries they read.
 
+A result card can continue an offered review page from a bounded read-only snapshot. The Chat
+host resolves the card against its stored exchange and binds the continuation to the current
+Pod revision and pull request. A changed scope, changed pull request or expired snapshot requires
+a fresh read. The confirmation shows control and invisible characters by code point and
+computes its digest over the original normalized text.
+
 The shared action vocabulary and registered outcome event include all twenty-two rows. The managed
 tools map to this same table: `jira.create` → `create-issue`, `jira.edit` → `update-issue-fields`,
 `jira.assign` → `assign-issue`, `jira.comment` → `add-issue-comment`, and `jira.transition` →

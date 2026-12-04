@@ -75,6 +75,7 @@ export const GITHUB_REVIEW_SUMMARY_FIELDS = {
   evidenceCount: NUMBER,
   evidence: { type: "array", items: LINK },
   nextPage: NUMBER,
+  pageReference: TEXT,
   factSourcesMissing: NUMBER,
   truncated: { type: "boolean" },
 } as const;
@@ -223,9 +224,15 @@ function summaryData(
 
 async function pinnedFacts(
   access: GitHubReviewAccess,
-  state: ReturnType<GitHubReviewTurnState>,
+  state: ReturnType<GitHubReviewTurnState["target"]>,
+  turn: GitHubReviewTurnState,
+  token: string | undefined,
 ): Promise<Awaited<ReturnType<typeof readGitHubReviewFacts>>> {
   const { args, binding, pull, read } = access;
+  if (token !== undefined) {
+    const restored = turn.openPage(access, token, requestedPage(args.page));
+    return restored?.kind === "summary" ? restored.facts : { reason: "review-page-expired" };
+  }
   if (requestedPage(args.page) > 1 && state !== undefined)
     return state.facts ?? { reason: "github-response-unavailable" };
   const facts = await readGitHubReviewFacts(read, binding, pull);
@@ -246,7 +253,8 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     context,
   );
   if ("reason" in access) return githubReadRefusal(access.reason);
-  const facts = await pinnedFacts(access, turn(options.reviewSnapshotOwner?.(context), access));
+  const state = turn.target(options.reviewSnapshotOwner?.(context), access);
+  const facts = await pinnedFacts(access, state, turn, options.reviewPageReference?.(context));
   if ("reason" in facts) return githubReadRefusal(facts.reason);
   const { owner, name } = access.pull.repository;
   const result = summaryData(facts, access.args, `${owner}/${name}`);
@@ -257,7 +265,10 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     unavailable,
     gaps: facts.gaps,
   });
-  return result;
+  const page = result.data.nextPage;
+  if (typeof page !== "number") return result;
+  const pageReference = turn.savePage(access, { kind: "summary", page, facts });
+  return { data: { ...result.data, pageReference } };
 }
 
 export function createGitHubReviewSummaryTool<Context extends ManagedMcpInvocationContext>(

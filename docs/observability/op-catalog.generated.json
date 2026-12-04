@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b682b5e5c590b6b5bf6f8e7f6f9f3ba93feba893b311814c7bb925f6c7c162c7",
+    "catalogDigest": "4acf31aee7a8e722c8f4466c60b5acf147a4aa78e0e2f26ad88c1ffc44bf0f0e",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -4326,8 +4326,8 @@
         "failureClasses": ["chat-tool-transcript"],
         "proofIds": ["chat.tool-transcript.marker-omitted.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:578",
-        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:605"]
+        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:576",
+        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:603"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -4441,8 +4441,8 @@
         "failureClasses": ["chat-tool-transcript"],
         "proofIds": ["chat.tool-transcript.updated.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:222",
-        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:1363"]
+        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:220",
+        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:1361"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36210,6 +36210,7 @@
               "redirect-refused",
               "repository-outside-scope",
               "repository-unavailable",
+              "review-page-expired",
               "secondary-rate-limit",
               "sso-authorization-required",
               "storage-unavailable",
@@ -36245,7 +36246,7 @@
         "proofIds": ["github.operation.read.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/readActivity.ts:11",
-        "emitterSites": ["packages/keiko-server/src/github/readActivity.ts:103"]
+        "emitterSites": ["packages/keiko-server/src/github/readActivity.ts:104"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36402,6 +36403,7 @@
               "not-github-api",
               "page-limit",
               "page-out-of-range",
+              "review-page-expired",
               "primary-rate-limit",
               "pull-request-changed",
               "redirect-refused",
@@ -36429,10 +36431,10 @@
         "failureClasses": ["github-operation-read"],
         "proofIds": ["github.review.facts.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:95",
+        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:96",
         "emitterSites": [
-          "packages/keiko-server/src/github/reviewActivity.ts:361",
-          "packages/keiko-server/src/github/reviewActivity.ts:377"
+          "packages/keiko-server/src/github/reviewActivity.ts:365",
+          "packages/keiko-server/src/github/reviewActivity.ts:381"
         ]
       },
       {
@@ -36497,6 +36499,7 @@
               "redirect-refused",
               "repository-outside-scope",
               "repository-unavailable",
+              "review-page-expired",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -36531,7 +36534,7 @@
         "proofIds": ["github.review.template.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:17",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:397"]
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:401"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36624,6 +36627,7 @@
               "unknown-operation",
               "review-revision-superseded",
               "review-current-revision-unavailable",
+              "review-page-expired",
               "storage-unavailable",
               "turn-blocked",
               "turn-capacity",
@@ -36644,8 +36648,8 @@
         "failureClasses": ["github-review-workflow"],
         "proofIds": ["github.review.workflow.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:159",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:260"]
+        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:161",
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:263"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -129695,7 +129699,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-tool-turn.ts:481",
+      "site": "packages/keiko-server/src/chat-tool-turn.ts:484",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -130621,13 +130625,13 @@
     {
       "op": "chat.tool-transcript.marker-omitted",
       "category": "process",
-      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:581",
+      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:579",
       "package": "keiko-server"
     },
     {
       "op": "chat.tool-transcript.updated",
       "category": "process",
-      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:225",
+      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:223",
       "package": "keiko-server"
     },
     {
@@ -133573,7 +133577,7 @@
     {
       "op": "github.review.facts",
       "category": "gateway",
-      "site": "packages/keiko-server/src/github/reviewActivity.ts:98",
+      "site": "packages/keiko-server/src/github/reviewActivity.ts:99",
       "package": "keiko-server"
     },
     {
@@ -133585,7 +133589,7 @@
     {
       "op": "github.review.workflow",
       "category": "gateway",
-      "site": "packages/keiko-server/src/github/reviewActivity.ts:162",
+      "site": "packages/keiko-server/src/github/reviewActivity.ts:164",
       "package": "keiko-server"
     },
     {

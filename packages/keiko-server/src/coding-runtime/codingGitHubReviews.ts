@@ -358,13 +358,13 @@ async function previewNativeReview(
 ): ReturnType<CodingGitHubReviewAdmission["preview"]> {
   const turn = currentTurn(options);
   if (!nativeWriteLive(options) || signal.aborted || turn === undefined) return REFUSED;
-  const draft = tool === GITHUB_SUBMIT_REVIEW ? findDraft(drafts, args) : undefined;
-  const confirmation =
-    tool === GITHUB_REPLY_TO_REVIEW_COMMENT
-      ? await previewReply(options, args, signal)
-      : draft === undefined
-        ? REFUSED
-        : await previewSubmission(options, draft, args, signal);
+  let confirmation: PreviewTarget = REFUSED;
+  if (tool === GITHUB_REPLY_TO_REVIEW_COMMENT) {
+    confirmation = await previewReply(options, args, signal);
+  } else if (tool === GITHUB_SUBMIT_REVIEW) {
+    const draft = findDraft(drafts, args);
+    if (draft !== undefined) confirmation = await previewSubmission(options, draft, args, signal);
+  }
   if ("reason" in confirmation) {
     recordNativeRefusal(options, "confirm", confirmation.reason);
     return confirmation;
@@ -409,12 +409,9 @@ function consumeGrant(
     grants.delete(key);
     return entry;
   }
-  const reason =
-    entry === undefined
-      ? "confirmation-required"
-      : entry.expiresAt <= Date.now()
-        ? "approval-expired"
-        : "approval-stale";
+  const timing =
+    entry !== undefined && entry.expiresAt <= Date.now() ? "approval-expired" : "approval-stale";
+  const reason = entry === undefined ? "confirmation-required" : timing;
   recordNativeRefusal(options, "confirm", reason);
   return undefined;
 }

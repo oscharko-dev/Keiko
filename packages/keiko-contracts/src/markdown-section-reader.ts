@@ -79,8 +79,11 @@ function wikiHeading(line: string): Heading | undefined {
 }
 
 /** The level a setext underline gives the line above it: `=` is 1, `-` is 2. */
-function setextLevel(line: string, minimum = 3): number | undefined {
-  const delimiter = /^ {0,3}(=+|-+)[ \t]*$/u.exec(line)?.[1];
+function setextLevel(line: string, syntax: SectionSyntax): number | undefined {
+  if (leadingSpaces(line) > 3) return undefined;
+  const strict = syntax === "github-markdown";
+  const minimum = strict ? 1 : 3;
+  const delimiter = /^ {0,3}(=+|-+)[ \t]*$/u.exec(strict ? line : line.trim())?.[1];
   if (delimiter === undefined || delimiter.length < minimum) return undefined;
   return delimiter.startsWith("=") ? 1 : 2;
 }
@@ -115,7 +118,7 @@ export function fenceCloses(
   syntax: SectionSyntax,
 ): boolean {
   if (typeof fence === "string") return line.trimStart().startsWith(`{${fence}}`);
-  return markdownFenceCloses(fence, syntax === "github-markdown" ? line : line.trimStart());
+  return markdownFenceCloses(fence, syntax === "github-markdown" ? line : line.trim());
 }
 
 function substantive(line: string): boolean {
@@ -157,7 +160,7 @@ export class SectionReader {
 
   private finishSetext(line: string): boolean {
     if (this.syntax === "jira-wiki" || this.pending === undefined) return false;
-    const level = setextLevel(line, this.syntax === "github-markdown" ? 1 : 3);
+    const level = setextLevel(line, this.syntax);
     if (level === undefined) return false;
     const { lines, startLine } = this.pending;
     this.pending = undefined;
@@ -195,10 +198,10 @@ export class SectionReader {
     if (this.syntax === "jira-wiki" || leadingSpaces(line) > 3) return false;
     if (this.syntax !== "github-markdown") return substantive(line);
     const text = line.trimStart();
-    return (
-      text.length > 0 &&
-      !/^(?:>|(?:[-*+]|\d{1,9}[.)])[ \t]+|(?:-{3,}|_{3,}|\*{3,})\s*$)/u.test(text)
-    );
+    if (text.length === 0 || text.startsWith(">")) return false;
+    const startsList = /^(?:[-*+]|\d{1,9}[.)])[ \t]+/u.test(text);
+    const divider = /^(?:-{3,}|_{3,}|\*{3,})\s*$/u.test(text);
+    return !startsList && !divider;
   }
 
   private flush(): void {

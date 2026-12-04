@@ -166,13 +166,9 @@ function settledConfirmationGuard(
 function inactiveConfirmation(
   state: ChatToolWriteApprovalView["state"] | undefined,
 ): ConfirmationDecision {
+  if (state === "rejected") return { reason: "confirmation-declined" };
   return {
-    reason:
-      state === "rejected"
-        ? "confirmation-declined"
-        : state === "expired" || state === undefined
-          ? "approval-expired"
-          : "approval-stale",
+    reason: state === "expired" || state === undefined ? "approval-expired" : "approval-stale",
   };
 }
 
