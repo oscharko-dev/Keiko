@@ -36,6 +36,7 @@ function tempRoot() {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   while (tempRoots.length > 0) {
     rmSync(tempRoots.pop(), { recursive: true, force: true });
   }
@@ -514,6 +515,82 @@ describe("prepare approved sidecar payloads", () => {
         fakeRepoRoot,
       ),
     ).rejects.toThrow(/redirect target host is not approved for archive/u);
+  });
+
+  it("retries a timed-out or 5xx download with a fresh attempt and never retries a refusal", async () => {
+    const { binary, zip, license } = localInputs();
+    const fakeRepoRoot = fixtureRepoRoot(approvalsForLocal(zip, license, binary));
+    const timeout = Object.assign(new Error("The operation was aborted due to timeout"), {
+      name: "TimeoutError",
+    });
+    const outcomes = [
+      () => Promise.reject(timeout),
+      () => Promise.resolve({ ok: false, status: 503, url: "", body: null }),
+      () =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          url: "https://raw.githubusercontent.com/anomalyco/opencode/immutable/archive.zip",
+          body: (async function* body() {
+            yield zip;
+          })(),
+        }),
+    ];
+    let calls = 0;
+    const fetchFn = () => outcomes[calls++]();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { prepareApprovedSidecarPayloads } =
+      await import("../prepare-approved-sidecar-payloads.mjs");
+    await expect(
+      prepareApprovedSidecarPayloads(
+        ["--target", "macos-arm64", "--output-root", join(tempRoot(), "out")],
+        { fetchFn },
+        fakeRepoRoot,
+      ),
+    ).rejects.toThrow(/redirect target host is not approved for archive/u);
+    expect(calls).toBe(3);
+  });
+
+  it("stops after the bounded number of download attempts and reports the last failure", async () => {
+    const { binary, zip, license } = localInputs();
+    const fakeRepoRoot = fixtureRepoRoot(approvalsForLocal(zip, license, binary));
+    let calls = 0;
+    const fetchFn = () => {
+      calls += 1;
+      return Promise.reject(new TypeError("fetch failed"));
+    };
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { DOWNLOAD_ATTEMPTS, prepareApprovedSidecarPayloads } =
+      await import("../prepare-approved-sidecar-payloads.mjs");
+    await expect(
+      prepareApprovedSidecarPayloads(
+        ["--target", "macos-arm64", "--output-root", join(tempRoot(), "out")],
+        { fetchFn },
+        fakeRepoRoot,
+      ),
+    ).rejects.toThrow(/fetch failed/u);
+    expect(DOWNLOAD_ATTEMPTS).toBe(3);
+    expect(calls).toBe(DOWNLOAD_ATTEMPTS);
+  });
+
+  it("does not retry a refused download", async () => {
+    const { binary, zip, license } = localInputs();
+    const fakeRepoRoot = fixtureRepoRoot(approvalsForLocal(zip, license, binary));
+    let calls = 0;
+    const fetchFn = () => {
+      calls += 1;
+      return Promise.resolve({ ok: false, status: 404, url: "", body: null });
+    };
+    const { prepareApprovedSidecarPayloads } =
+      await import("../prepare-approved-sidecar-payloads.mjs");
+    await expect(
+      prepareApprovedSidecarPayloads(
+        ["--target", "macos-arm64", "--output-root", join(tempRoot(), "out")],
+        { fetchFn },
+        fakeRepoRoot,
+      ),
+    ).rejects.toThrow(/HTTP 404/u);
+    expect(calls).toBe(1);
   });
 
   it("rejects protocol schema redirects to mutable raw paths", async () => {

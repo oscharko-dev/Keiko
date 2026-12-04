@@ -24,6 +24,11 @@ import { createPortableZipAdapter } from "./stage-portable-runtime.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DOWNLOAD_TIMEOUT_MS = 300_000;
+// A hosted runner occasionally loses one download (a stalled connection ends in the timeout). A
+// bounded number of fresh attempts absorbs that; a refused, redirected or mismatching input is
+// never retried.
+export const DOWNLOAD_ATTEMPTS = 3;
+const TRANSIENT_FETCH_MESSAGES = new Set(["fetch failed", "terminated"]);
 const LICENSE_MAX_BYTES = 1024 * 1024;
 const PROTOCOL_SCHEMA_MAX_BYTES = 16 * 1024 * 1024;
 const ARCHIVE_FINAL_HOSTS = Object.freeze([
@@ -133,13 +138,43 @@ async function streamToFile(body, destination, maxBytes) {
   }
 }
 
+class TransientDownloadError extends Error {
+  name = "TransientDownloadError";
+}
+
+function isTransientDownloadFailure(error) {
+  if (error instanceof TransientDownloadError) return true;
+  if (!(error instanceof Error)) return false;
+  if (error.name === "TimeoutError" || error.name === "AbortError") return true;
+  return error instanceof TypeError && TRANSIENT_FETCH_MESSAGES.has(error.message);
+}
+
 async function downloadVerified(url, expected, destination, allowedFinalHosts, context, deps) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await downloadVerifiedOnce(url, expected, destination, allowedFinalHosts, context, deps);
+      return;
+    } catch (error) {
+      if (attempt >= DOWNLOAD_ATTEMPTS || !isTransientDownloadFailure(error)) throw error;
+      console.error(
+        `approved ${context} download attempt ${String(attempt)} of ${String(DOWNLOAD_ATTEMPTS)} failed (${error.name}); retrying`,
+      );
+    }
+  }
+}
+
+async function downloadVerifiedOnce(url, expected, destination, allowedFinalHosts, context, deps) {
   const { maxBytes, sha256 } = expected;
   const response = await deps.fetchFn(url, {
     redirect: "follow",
     signal: globalThis.AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
   });
-  if (!response.ok) fail(`download failed for approved input: HTTP ${String(response.status)}`);
+  if (!response.ok) {
+    const message = `download failed for approved input: HTTP ${String(response.status)}`;
+    if (response.status === 429 || response.status >= 500)
+      throw new TransientDownloadError(message);
+    fail(message);
+  }
   const finalUrl = response.url === "" ? url : response.url;
   assertApprovedResponseUrl(finalUrl, context, allowedFinalHosts);
   assertImmutableSchemaRedirect(url, finalUrl, context);
