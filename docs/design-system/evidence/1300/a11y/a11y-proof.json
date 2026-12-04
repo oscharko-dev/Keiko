@@ -65,7 +65,7 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "9d0b0f0422e84ae78cf11b9094f0a29af1935c682d867042ab176cd7062d8dd1"
+      "sha256": "47ca5b2b514c397a27581318e2200bef055a4b41f9f283fb0db9be0981097a1b"
     },
     {
       "path": "package.json",
@@ -122,8 +122,8 @@
   ],
   "postCssSha256": "e31a8d37d6c8d6c7cc163d348bbed5056b8952e23cbf3adb8f32e584e8b697d6",
   "run": {
-    "generatedAt": "2026-12-04T14:23:47.057Z",
-    "repoHeadSha": "771b840fc38174f8d529b543da7cdcf28d88ad1a"
+    "generatedAt": "2026-12-04T22:01:51.733Z",
+    "repoHeadSha": "e29a893b9fa7f4acd236d74d8c97274d0f1012d2"
   },
   "gate": "zero serious/critical violations, zero undispositioned axe incomplete rules, and deterministic focus/name/keyboard/motion/forced-colors checks passing in every theme/contrast/motion mode",
   "coverage": "contrast (color-contrast), name/role/value (aria-*, label, button-name, link-name), keyboard semantics (tablist/grid/listbox roles), reduced-motion, forced-colors, prefers-contrast",

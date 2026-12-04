@@ -599,12 +599,24 @@ for its exact draft, revision and verdict.
 | English comment           | Exact confirmation                       | +1 after the keyboard confirmation | Exact normalized body and head matched native readback |
 | German comment            | Exact confirmation and German fact block | 0 after the keyboard decline       | `confirmation-declined`                                |
 
-Both walkthroughs measured the summary, draft, pending confirmation and result cards at 454
-pixels in the ordinary Chat window and 686 pixels after resizing it. Each exercised the app's Light
-and Dark modes. The exact text and full identifiers stayed reachable in collapsed details. The
-review preview was readable before either details control was opened. The captures mask the
-authored text. The English keyboard publication also verified the review count before confirmation
-was unchanged.
+The English keyboard publication also verified that the native review count stayed unchanged
+until the person confirmed.
+
+The follow-up on `52703c73e` used the same local Gemma model and the ordinary Chat UI. Each
+summary card showed one supported risk with one canonical GitHub link. The ordinary prose
+answer remained visible. The staged English review used the team template and presented
+its name and revision in Details. The German review used the selected Chat language without
+a template. Both staged fact blocks were Markdown lists, and the assistant prose contained
+zero draft identifiers or digests.
+
+| Follow-up walk                       | Verdict request attachments | Document-context entries | Pending file preserved | Native reviews added |
+| ------------------------------------ | --------------------------- | ------------------------ | ---------------------- | -------------------- |
+| English comment, keyboard decline    | 0                           | 0                        | Yes                    | 0                    |
+| German comment, reload while pending | 0                           | 0                        | Yes, before reload     | 0                    |
+
+The German history retained a pre-claim revocation after reload. The progress row named the
+publication action and showed the neutral unpublished state. The card confirmed that nothing
+was published and directed the person back to the draft to choose a verdict again.
 
 A hermetic confirmation check removes the mandatory review requirement from a temporary build.
 The check then fails in all three modes before it can observe a confirmation. With the production
@@ -617,6 +629,10 @@ intercepts malformed relay JSON with a correlated `invalid-json` reason.
 
 #### Ordinary Chat screen captures
 
+These unmasked images show the visible slices of the authorized synthetic cards at widths of
+454 and 686 pixels in a 480-pixel-high Chat window. The separate controls captures show the
+same pending confirmation after scrolling within Chat.
+
 | Language and card    | Default window, light                                                           | Default window, dark                                                          | Wide window, light                                                        | Wide window, dark                                                       |
 | -------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | English summary      | [Default, light](github-review-card-evidence/en-summary-default-light.png)      | [Default, dark](github-review-card-evidence/en-summary-default-dark.png)      | [Wide, light](github-review-card-evidence/en-summary-wide-light.png)      | [Wide, dark](github-review-card-evidence/en-summary-wide-dark.png)      |
@@ -627,3 +643,8 @@ intercepts malformed relay JSON with a correlated `invalid-json` reason.
 | German draft         | [Default, light](github-review-card-evidence/de-draft-default-light.png)        | [Default, dark](github-review-card-evidence/de-draft-default-dark.png)        | [Wide, light](github-review-card-evidence/de-draft-wide-light.png)        | [Wide, dark](github-review-card-evidence/de-draft-wide-dark.png)        |
 | German confirmation  | [Default, light](github-review-card-evidence/de-confirmation-default-light.png) | [Default, dark](github-review-card-evidence/de-confirmation-default-dark.png) | [Wide, light](github-review-card-evidence/de-confirmation-wide-light.png) | [Wide, dark](github-review-card-evidence/de-confirmation-wide-dark.png) |
 | German result        | [Default, light](github-review-card-evidence/de-result-default-light.png)       | [Default, dark](github-review-card-evidence/de-result-default-dark.png)       | [Wide, light](github-review-card-evidence/de-result-wide-light.png)       | [Wide, dark](github-review-card-evidence/de-result-wide-dark.png)       |
+
+| Confirmation controls | Default window, light                                                                    | Default window, dark                                                                   | Wide window, light                                                                 | Wide window, dark                                                                |
+| --------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| English               | [Default, light](github-review-card-evidence/en-confirmation-default-light-controls.png) | [Default, dark](github-review-card-evidence/en-confirmation-default-dark-controls.png) | [Wide, light](github-review-card-evidence/en-confirmation-wide-light-controls.png) | [Wide, dark](github-review-card-evidence/en-confirmation-wide-dark-controls.png) |
+| German                | [Default, light](github-review-card-evidence/de-confirmation-default-light-controls.png) | [Default, dark](github-review-card-evidence/de-confirmation-default-dark-controls.png) | [Wide, light](github-review-card-evidence/de-confirmation-wide-light-controls.png) | [Wide, dark](github-review-card-evidence/de-confirmation-wide-dark-controls.png) |

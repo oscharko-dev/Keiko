@@ -64,7 +64,7 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "9d0b0f0422e84ae78cf11b9094f0a29af1935c682d867042ab176cd7062d8dd1"
+      "sha256": "47ca5b2b514c397a27581318e2200bef055a4b41f9f283fb0db9be0981097a1b"
     },
     {
       "path": "package.json",
@@ -139,9 +139,9 @@
     "keiko-nav.css": "a84751a5e33b29484e57914c3d13bb9c165e9ea8bf2c2a5192bbb2e6db8be71b"
   },
   "run": {
-    "startedAt": "2026-12-04T14:19:50.922Z",
-    "generatedAt": "2026-12-04T14:19:54.066Z",
-    "repoHeadSha": "771b840fc38174f8d529b543da7cdcf28d88ad1a"
+    "startedAt": "2026-12-04T22:01:35.926Z",
+    "generatedAt": "2026-12-04T22:01:38.973Z",
+    "repoHeadSha": "e29a893b9fa7f4acd236d74d8c97274d0f1012d2"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "groupR": {
@@ -395,9 +395,9 @@
   "boundedRowSmoke": {
     "ok": true,
     "rowCount": 250,
-    "durationMs": 0.3999999761581421,
-    "afterScrollTop": 8363,
-    "scrollHeight": 8783,
+    "durationMs": 0.19999998807907104,
+    "afterScrollTop": 8113,
+    "scrollHeight": 8533,
     "clientHeight": 420,
     "stickyHeaderDeltaPx": 0
   },
