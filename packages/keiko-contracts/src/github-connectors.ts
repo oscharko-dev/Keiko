@@ -43,6 +43,7 @@ export interface GitHubReviewReplyTarget {
 
 export interface GitHubReviewConfirmation {
   readonly repository: string;
+  readonly repositoryId: number;
   readonly number: number;
   readonly head: string;
   readonly event: GitHubReviewEvent;
@@ -99,6 +100,7 @@ function reviewTargetValid(value: Record<string, unknown>): boolean {
       (value.event === "COMMENT" && validReviewReplyTarget(value.replyTo))) &&
     typeof value.repository === "string" &&
     /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\/[A-Za-z0-9._-]{1,100}$/u.test(value.repository) &&
+    positiveReviewCount(value.repositoryId) &&
     positiveReviewCount(value.number) &&
     typeof value.head === "string" &&
     /^[a-f0-9]{40}$/u.test(value.head) &&
@@ -109,7 +111,7 @@ function reviewTargetValid(value: Record<string, unknown>): boolean {
 export function isGitHubReviewConfirmation(value: unknown): value is GitHubReviewConfirmation {
   return (
     isRecord(value) &&
-    Object.keys(value).length === (value.replyTo === undefined ? 7 : 8) &&
+    Object.keys(value).length === (value.replyTo === undefined ? 8 : 9) &&
     reviewTargetValid(value) &&
     isGitHubReviewBody(value.body) &&
     typeof value.digest === "string" &&

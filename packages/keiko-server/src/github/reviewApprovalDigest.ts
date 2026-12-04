@@ -1,0 +1,11 @@
+import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+
+/** Bind the reviewed provider effect and the exact call retained by the active Chat turn. */
+export function gitHubReviewApprovalDigest(
+  operation: string,
+  argumentsDigest: string,
+  githubReview: GitHubReviewConfirmation,
+): string {
+  return sha256Hex(canonicalise({ operation, argumentsDigest, githubReview }));
+}

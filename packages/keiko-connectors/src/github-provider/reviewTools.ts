@@ -16,6 +16,7 @@ import {
   type GitHubReviewInlineComment,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { GITHUB_READ_INPUT_FIELDS, GITHUB_READ_REPOSITORY } from "./registry.js";
 import type { GitHubReadProviderOptions } from "./provider.js";
 import {
@@ -53,9 +54,13 @@ export interface GitHubReviewToolSession {
   readonly submit: (
     id: string,
     digest: string,
-    event?: GitHubReviewEvent,
+    event: GitHubReviewEvent | undefined,
+    argumentsDigest: string,
   ) => Promise<GitHubReviewSubmitResult>;
-  readonly reply: (reply: GitHubReviewReply) => Promise<GitHubReviewSubmitResult>;
+  readonly reply: (
+    reply: GitHubReviewReply,
+    argumentsDigest: string,
+  ) => Promise<GitHubReviewSubmitResult>;
 }
 
 const TEXT = { type: "string", maxLength: GITHUB_REVIEW_BODY_MAX } as const;
@@ -435,7 +440,12 @@ async function submitWorkflow(
     return refusal(GITHUB_SUBMIT_REVIEW, "invalid-arguments");
   return submissionResult(
     GITHUB_SUBMIT_REVIEW,
-    await session.submit(args.draftId, args.digest, gitHubReviewEvent(args.event)),
+    await session.submit(
+      args.draftId,
+      args.digest,
+      gitHubReviewEvent(args.event),
+      sha256Hex(canonicalise(args)),
+    ),
   );
 }
 
@@ -456,7 +466,7 @@ async function replyWorkflow<Context extends ManagedMcpInvocationContext>(
   const reply = gitHubReviewReplyFromAccess(access);
   return reply === undefined
     ? refusal(name, "invalid-arguments")
-    : submissionResult(name, await session.reply(reply));
+    : submissionResult(name, await session.reply(reply, sha256Hex(canonicalise(args))));
 }
 
 export function gitHubReviewReplyFromAccess(

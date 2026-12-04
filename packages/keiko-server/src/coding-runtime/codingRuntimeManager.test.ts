@@ -6807,6 +6807,7 @@ it.each(["governed-assist", "supervised-coding"] as const)(
 const REVIEW_MODES = ["governed-assist", "supervised-coding", "autonomous-delivery"] as const;
 const REVIEW_PREVIEW: GitHubReviewConfirmation = {
   repository: "synthetic/sample",
+  repositoryId: 7,
   number: 7,
   head: "a".repeat(40),
   event: "COMMENT",

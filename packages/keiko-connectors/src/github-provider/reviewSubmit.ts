@@ -113,6 +113,7 @@ export function gitHubReviewConfirmation(
 ): GitHubReviewConfirmation {
   return {
     repository: `${draft.repository.owner}/${draft.repository.name}`,
+    repositoryId: draft.repository.id,
     number: draft.number,
     head: draft.head,
     event,

@@ -5,6 +5,7 @@ import {
 import { jiraChatWriteAction } from "../atlassian/jiraChatCatalogWrite.js";
 import { jiraOperationActionDigest } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { mcpChatWriteAction } from "../mcp/mcpChatCatalogAdmission.js";
+import { gitHubReviewApprovalDigest } from "../github/reviewApprovalDigest.js";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ChatToolMutationIntent } from "./chatToolMutationTypes.js";
 import {
@@ -1346,7 +1347,7 @@ function contractApproval(f: ReturnType<typeof fixture>): {
   return { approval: { ...view, actionDigest: intent.actionDigest }, operationBinding };
 }
 
-describe("persisted Jira operation approval contracts", () => {
+describe("persisted connector operation approval contracts", () => {
   it("captures a read with its schema snapshot and refuses write metadata or an effect claim", () => {
     const f = fixture();
     const contract = jiraOperationForTool("jira.projects");
@@ -1719,6 +1720,61 @@ describe("persisted Jira operation approval contracts", () => {
         "mcp-proof",
       );
     }).toThrow("Tool approval identity conflict");
+  });
+
+  it("retains the exact GitHub confirmation on the original tool call", () => {
+    const f = fixture();
+    const operation = "github.submit-review";
+    const call = {
+      id: "github-review-call",
+      name: "github_submit_review",
+      arguments: { draftId: "staged-review", digest: "b".repeat(64), event: "COMMENT" },
+    };
+    const githubReview = {
+      repository: "synthetic/sample",
+      repositoryId: 7,
+      number: 12,
+      head: "c".repeat(40),
+      event: "COMMENT" as const,
+      body: "Synthetic staged review",
+      comments: [],
+      digest: call.arguments.digest,
+    };
+    const proof = {
+      kind: "mcp-chat-write" as const,
+      approvalId: "github-approval",
+      chatId: f.chatId,
+      configurationDigest: "a".repeat(64),
+      invocationId: sha256Hex(canonicalise({ messageId: f.id, callId: call.id })),
+      operation,
+      actionDigest: gitHubReviewApprovalDigest(
+        operation,
+        sha256Hex(canonicalise(call.arguments)),
+        githubReview,
+      ),
+      state: "pending" as const,
+      requestedAt: 1000,
+      expiresAt: 2000,
+      githubReview,
+    };
+    f.store.updateChatToolTranscript(f.id, { kind: "started", call }, "github-proof");
+    const changed = {
+      ...proof,
+      githubReview: { ...githubReview, body: "Changed synthetic review" },
+    };
+    expect(() => {
+      f.store.updateChatToolTranscript(
+        f.id,
+        { kind: "write-approval", callId: call.id, approval: changed },
+        "github-proof",
+      );
+    }).toThrow("Tool approval identity conflict");
+    f.store.updateChatToolTranscript(
+      f.id,
+      { kind: "write-approval", callId: call.id, approval: proof },
+      "github-proof",
+    );
+    expect(f.store.findMessageById(f.id)?.toolTranscript?.exchanges[0]?.approval).toEqual(proof);
   });
 
   it("saves a current contract-bound approval and keeps its binding private across state transitions", () => {

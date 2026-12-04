@@ -23,7 +23,6 @@ import {
   type GitHubReviewSubmitPorts,
   type GitHubReviewToolSession,
 } from "@oscharko-dev/keiko-connectors/github-provider";
-import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import type { ChatWriteApprovalClaim } from "../atlassian/chatWriteApprovalState.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ChatMessage } from "../store/index.js";
@@ -34,6 +33,7 @@ import {
   type GitHubReviewWriteIdentity,
   type GitHubWaitForConsent,
 } from "./reviewApproval.js";
+import { gitHubReviewApprovalDigest } from "./reviewApprovalDigest.js";
 import {
   recordGitHubReviewStage,
   recordGitHubReviewWorkflow,
@@ -69,14 +69,14 @@ type ReviewOperation = typeof GITHUB_SUBMIT_REVIEW | typeof GITHUB_REPLY_TO_REVI
 function writeIdentity(
   invocationId: string,
   operation: ReviewOperation,
-  repositoryId: number,
+  argumentsDigest: string,
   githubReview: GitHubReviewConfirmation,
 ): GitHubReviewWriteIdentity {
   return {
     invocationId,
     operation,
     githubReview,
-    actionDigest: sha256Hex(canonicalise({ operation, repositoryId, githubReview })),
+    actionDigest: gitHubReviewApprovalDigest(operation, argumentsDigest, githubReview),
   };
 }
 
@@ -223,11 +223,12 @@ async function submitGuard(
   event: GitHubReviewEvent,
   invocationId: string,
   signal: AbortSignal,
+  argumentsDigest: string,
 ): Promise<WriteGuard | undefined> {
   const action = writeIdentity(
     invocationId,
     GITHUB_SUBMIT_REVIEW,
-    draft.repository.id,
+    argumentsDigest,
     gitHubReviewConfirmation(draft, event),
   );
   const guard = await takeApproval(options, action, signal);
@@ -248,6 +249,7 @@ async function submitReview(
   signal: AbortSignal,
   id: string,
   digest: string,
+  argumentsDigest: string,
 ): Promise<GitHubReviewSubmitResult> {
   const ports = chatWritePorts(options, GITHUB_SUBMIT_REVIEW, signal);
   const draft = drafts.find(id, digest);
@@ -264,7 +266,7 @@ async function submitReview(
   const invalid = await validateGitHubReviewPublication(ports.read, draft, event);
   if (invalid !== undefined)
     return reportWorkflow(options, "confirm", { outcome: "refused", reason: invalid });
-  const guard = await submitGuard(options, draft, event, invocationId, signal);
+  const guard = await submitGuard(options, draft, event, invocationId, signal, argumentsDigest);
   if (guard === undefined) return reportWorkflow(options, "confirm", NOT_CONFIRMED);
   const result = await publishGitHubReview(guardedWritePorts(ports, guard), draft, event);
   if (result.outcome === "published") drafts.complete(id);
@@ -278,6 +280,7 @@ async function replyReview(
   invocationId: string,
   signal: AbortSignal,
   reply: Reply,
+  argumentsDigest: string,
 ): Promise<GitHubReviewSubmitResult> {
   const ports = chatWritePorts(options, GITHUB_REPLY_TO_REVIEW_COMMENT, signal);
   const { pull } = reply.access;
@@ -295,7 +298,7 @@ async function replyReview(
   const action = writeIdentity(
     invocationId,
     GITHUB_REPLY_TO_REVIEW_COMMENT,
-    pull.repository.id,
+    argumentsDigest,
     gitHubReplyConfirmation(reply, target),
   );
   const guard = await takeApproval(options, action, signal);
@@ -356,10 +359,10 @@ export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatR
             recordGitHubReviewStage(log, correlationId, result !== undefined, body.findings.length);
           return result;
         },
-        submit: (id, digest): Promise<GitHubReviewSubmitResult> =>
-          submitReview(invocation, drafts, actionId, signal, id, digest),
-        reply: (reply): Promise<GitHubReviewSubmitResult> =>
-          replyReview(invocation, actionId, signal, reply),
+        submit: (id, digest, _event, argumentsDigest): Promise<GitHubReviewSubmitResult> =>
+          submitReview(invocation, drafts, actionId, signal, id, digest, argumentsDigest),
+        reply: (reply, argumentsDigest): Promise<GitHubReviewSubmitResult> =>
+          replyReview(invocation, actionId, signal, reply, argumentsDigest),
       };
     },
   };
