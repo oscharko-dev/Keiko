@@ -10,7 +10,7 @@ import {
   gitHubReviewEffectKey,
   gitHubReviewEvent,
   gitHubReviewReplyFromAccess,
-  gitHubReviewReplyEffectKey,
+  gitHubReviewReplyTargetKey,
   gitHubReviewReplyBodyDigest,
   publishGitHubReview,
   publishGitHubReviewReply,
@@ -121,10 +121,12 @@ function findDraft(
   return drafts.find(draftId, digest);
 }
 
-function replyAllowed(options: Options, comment: unknown): boolean {
+function replyAllowed(options: Options, comment: unknown, bareCommand = false): boolean {
   const text = options.store.codingHistory?.currentNativeUserText(options.authority.runId);
   return (
-    typeof comment === "number" && text !== undefined && requestedReplyComment(text) === comment
+    typeof comment === "number" &&
+    text !== undefined &&
+    requestedReplyComment(text, bareCommand) === comment
   );
 }
 
@@ -174,17 +176,35 @@ function codingReviewJournal(
   };
 }
 
-function nativeJournalRefusal(
+async function nativeJournalRefusal(
   options: Options,
   operation: string,
   key: string,
+  transport: ReturnType<typeof previewTransport>,
+  readback: (ports: GitHubReviewSubmitPorts) => Promise<GitHubReviewSubmitResult>,
   bodyDigest?: string,
-): GitHubReviewSubmitFailure | undefined {
+): Promise<GitHubReviewSubmitFailure | undefined> {
   const journal = codingReviewJournal(options, operation);
   if (journal === undefined) return nativePortsFailure(options);
-  return journal.journal.state(key) === "fresh"
-    ? checkGitHubReviewJournal(journal, key, bodyDigest)
-    : undefined;
+  const state = journal.journal.state(key, bodyDigest);
+  if (state === "fresh") return checkGitHubReviewJournal(journal, key, bodyDigest);
+  if (state === "rejected") return "review-rejected";
+  if (state === "not-dispatched") return "confirmation-required";
+  const result = await readback({
+    ...transport,
+    ...journal,
+    consume: () => false,
+    write: () => Promise.reject(new Error("GitHub review readback cannot dispatch")),
+  });
+  const reply = operation === GITHUB_REPLY_TO_REVIEW_COMMENT;
+  recordGitHubReviewWorkflowOutcome(
+    options.transport.activityLog,
+    options.authority.runId,
+    "readback",
+    result,
+  );
+  if (result.outcome === "refused") return result.reason;
+  return reply ? "reply-already-published" : "review-already-published";
 }
 
 async function previewReply(
@@ -211,10 +231,12 @@ async function previewReply(
   if ("reason" in access) return access;
   const reply = gitHubReviewReplyFromAccess(access);
   if (reply === undefined) return { reason: "invalid-arguments" };
-  const blocked = nativeJournalRefusal(
+  const blocked = await nativeJournalRefusal(
     options,
     GITHUB_REPLY_TO_REVIEW_COMMENT,
-    gitHubReviewReplyEffectKey(reply),
+    gitHubReviewReplyTargetKey(reply),
+    ports,
+    (readOnly) => publishGitHubReviewReply(readOnly, reply),
     gitHubReviewReplyBodyDigest(reply),
   );
   if (blocked !== undefined) return { reason: blocked };
@@ -228,11 +250,16 @@ async function previewSubmission(
   args: CatalogJsonObject,
   signal: AbortSignal,
 ): Promise<PreviewTarget> {
-  const { read } = previewTransport(options, signal);
+  const preview = previewTransport(options, signal);
   const event = gitHubReviewEvent(args.event) ?? "COMMENT";
   const refusal =
-    nativeJournalRefusal(options, GITHUB_SUBMIT_REVIEW, gitHubReviewEffectKey(draft, event)) ??
-    (await validateGitHubReviewPublication(read, draft, event));
+    (await nativeJournalRefusal(
+      options,
+      GITHUB_SUBMIT_REVIEW,
+      gitHubReviewEffectKey(draft, event),
+      preview,
+      (readOnly) => publishGitHubReview(readOnly, draft, event),
+    )) ?? (await validateGitHubReviewPublication(preview.read, draft, event));
   return refusal === undefined ? gitHubReviewConfirmation(draft, event) : { reason: refusal };
 }
 
@@ -305,11 +332,11 @@ async function nativeReply(
   reply: Parameters<GitHubReviewToolSession["reply"]>[0],
 ): Promise<GitHubReviewSubmitResult> {
   const ports = journalFor(options, context, GITHUB_REPLY_TO_REVIEW_COMMENT);
-  if (!replyAllowed(options, reply.comment))
+  const reviewed = context.githubWrite?.reviewedDigest;
+  if (!replyAllowed(options, reply.comment, reviewed === undefined))
     return recordNativeRefusal(options, "reply", "confirmation-required");
   if (ports === undefined)
     return recordNativeRefusal(options, "reply", nativePortsFailure(options));
-  const reviewed = context.githubWrite?.reviewedDigest;
   if (reviewed === undefined)
     return recordReply(options, await publishGitHubReviewReply(ports, reply));
   const target = await readGitHubReviewReplyTarget(ports.read, reply);
@@ -495,7 +522,7 @@ function confirmedTool(
   drafts: ReturnType<typeof gitHubReviewDrafts>,
 ): boolean {
   if (request.toolName === GITHUB_REPLY_TO_REVIEW_COMMENT)
-    return replyAllowed(options, request.args.comment);
+    return replyAllowed(options, request.args.comment, request.proof === undefined);
   if (request.toolName !== GITHUB_SUBMIT_REVIEW) return false;
   const draft = findDraft(drafts, request.args);
   if (draft === undefined) return false;

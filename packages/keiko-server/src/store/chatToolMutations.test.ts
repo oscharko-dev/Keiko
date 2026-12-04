@@ -3,6 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { JiraMutationOutcome } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import {
+  createGitHubRepositoryScope,
+  publishGitHubReviewReply,
+  type GitHubReviewSubmitPorts,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   expectActivityLogProof,
@@ -673,7 +678,7 @@ function githubEffect(
   return { ...mcpIntent({ intent }), serverName: "keiko-github", toolName: operation, operation };
 }
 
-it.each(["rejected", "pending-reservation", "dispatched", "unknown"] as const)(
+it.each(["rejected", "not-dispatched", "pending-reservation", "dispatched", "unknown"] as const)(
   "keeps a durable managed GitHub %s separate from a fresh human turn",
   (outcome) => {
     const f = fixture();
@@ -684,6 +689,8 @@ it.each(["rejected", "pending-reservation", "dispatched", "unknown"] as const)(
     ).toBe(outcome !== "pending-reservation");
     if (outcome === "rejected")
       f.journal.settleManagedNonEffect(initial.invocationId, { kind: "rejected", status: 429 });
+    if (outcome === "not-dispatched")
+      f.journal.settleManagedNonEffect(initial.invocationId, { kind: "not-dispatched" });
     if (outcome === "unknown") f.journal.settle(initial.invocationId, "unknown");
     f.store.failChatTurn(f.intent.chatId, "synthetic-turn");
     const next = githubEffect(intentFor(f.store, f.intent.chatId, "fresh-approval"));
@@ -751,19 +758,25 @@ it("admits one exact reply body per target and human turn", () => {
   const revised = "c".repeat(64);
   const first = gitHubReviewJournal(f.journal, githubEffect(f.intent, operation));
   expect(first.begin(target, () => true, original)).toBeUndefined();
-  first.settled(target, {
-    outcome: "published",
-    reviewId: 5,
-    url: "https://example.invalid",
-    reconciled: false,
-  });
-  expect(first.matches(target, revised)).toBe(false);
-  expect(first.begin(target, () => true, revised)).toBe("identity-conflict");
+  first.settled(
+    target,
+    {
+      outcome: "published",
+      reviewId: 5,
+      url: "https://example.invalid",
+      reconciled: false,
+    },
+    original,
+  );
+  expect(first.state(target, revised)).toBe("fresh");
+  expect(first.check(target, revised)).toBe("reply-already-attempted");
+  expect(first.begin(target, () => true, revised)).toBe("reply-already-attempted");
   f.store.failChatTurn(f.intent.chatId, "synthetic-turn");
   const next = intentFor(f.store, f.intent.chatId, "next-reply");
   const second = gitHubReviewJournal(f.journal, githubEffect(next, operation));
+  expect(second.state(target, original)).toBe("attempted");
   expect(second.begin(target, () => true, revised)).toBeUndefined();
-  expect(second.matches(target, revised)).toBe(true);
+  expect(second.state(target, revised)).toBe("attempted");
   expect(second.begin(target, () => true, original)).toBe("identity-conflict");
 });
 
@@ -784,6 +797,158 @@ it("refuses a second review before confirmation when the first outcome is unknow
     }),
   ).toBe("turn-blocked");
   expect(f.journal.find(second)).toBeUndefined();
+  reviews.settled(first, {
+    outcome: "observed",
+    reviewId: 5,
+    url: "https://example.invalid",
+    reconciled: true,
+  });
+  expect(f.journal.find(first)?.outcome).toBe("succeeded");
+  expect(reviews.check(second)).toBeUndefined();
+});
+
+const REPLY_TEST_REPOSITORY = { id: 8, owner: "team", name: "product" };
+const REPLY_TEST_URL = "https://api.github.com/repos/team/product/pulls/2";
+const REPLY_TEST_BODY = "A synthetic answer.";
+const REPLY_TEST_PARENT = {
+  id: 15,
+  body: "A question",
+  path: "README.md",
+  user: { login: "reviewer" },
+  pull_request_url: REPLY_TEST_URL,
+};
+const REPLY_TEST_PULL = {
+  number: 2,
+  state: "open",
+  repository: REPLY_TEST_REPOSITORY,
+  authorId: 8,
+  files: 1,
+  additions: 1,
+  deletions: 1,
+  merged: false,
+  branch: "main",
+  labels: [],
+  snapshot: { head: "a".repeat(40), base: "b".repeat(40) },
+} as const;
+
+function replyTestResponse(
+  value: unknown,
+  status = 200,
+): ReturnType<GitHubReviewSubmitPorts["read"]> {
+  return Promise.resolve({ kind: "response", headers: new Headers(), status, body: value });
+}
+
+function replyTestRead(readVisible: () => boolean): GitHubReviewSubmitPorts["read"] {
+  const { snapshot, number, branch, authorId, files, additions, deletions } = REPLY_TEST_PULL;
+  const nativeReply = {
+    id: 81,
+    in_reply_to_id: REPLY_TEST_PARENT.id,
+    body: REPLY_TEST_BODY,
+    user: { id: 7 },
+    pull_request_url: REPLY_TEST_URL,
+  };
+  return (request) => {
+    if (request.kind !== "rest") throw new Error("Unexpected request");
+    if (request.path.endsWith("/comments/15")) return replyTestResponse(REPLY_TEST_PARENT);
+    if (request.path.endsWith("/comments"))
+      return replyTestResponse(readVisible() ? [nativeReply] : []);
+    return replyTestResponse({
+      number,
+      state: "open",
+      head: { sha: snapshot.head },
+      base: { sha: snapshot.base, ref: branch },
+      user: { id: authorId },
+      changed_files: files,
+      additions,
+      deletions,
+    });
+  };
+}
+
+type GitHubReviewReply = Parameters<typeof publishGitHubReviewReply>[1];
+
+function replyReadbackFixture(): {
+  readonly reply: GitHubReviewReply;
+  readonly read: GitHubReviewSubmitPorts["read"];
+  readonly write: GitHubReviewSubmitPorts["write"];
+  readonly writes: () => number;
+  readonly reveal: () => void;
+} {
+  let visible = false;
+  let attempts = 0;
+  const read = replyTestRead(() => visible);
+  const repository = REPLY_TEST_REPOSITORY;
+  const reply: GitHubReviewReply = {
+    comment: REPLY_TEST_PARENT.id,
+    body: REPLY_TEST_BODY,
+    access: {
+      args: {},
+      read,
+      pull: REPLY_TEST_PULL,
+      binding: {
+        accountId: 7,
+        scope: createGitHubRepositoryScope([repository], repository.id, 1),
+        endpoints: {
+          webUrl: "https://github.com",
+          restUrl: "https://api.github.com",
+          graphqlUrl: "https://api.github.com/graphql",
+          deployment: "github-com",
+        },
+      },
+    },
+  };
+  return {
+    reply,
+    read,
+    write: (): ReturnType<GitHubReviewSubmitPorts["write"]> => {
+      attempts += 1;
+      return replyTestResponse({}, 503);
+    },
+    writes: () => attempts,
+    reveal: (): void => {
+      visible = true;
+    },
+  };
+}
+
+it("keeps an uncertain reply read-only across Chats until exact native readback settles it", async () => {
+  const f = fixture();
+  const remote = replyReadbackFixture();
+  const ports = (intent: ChatToolMutationIntent): GitHubReviewSubmitPorts => ({
+    read: remote.read,
+    write: remote.write,
+    current: () => true,
+    consume: () => true,
+    journal: gitHubReviewJournal(f.journal, githubEffect(intent, "github.reply-to-review-comment")),
+    failureLog: {
+      record: (error): never => {
+        throw error;
+      },
+    },
+  });
+  expect(await publishGitHubReviewReply(ports(f.intent), remote.reply)).toMatchObject({
+    reason: "outcome-unknown",
+  });
+  const project = f.store.createProject(process.cwd());
+  const second = intentFor(
+    f.store,
+    f.store.createChat(project.path, "Second synthetic chat", "model").id,
+  );
+  expect(await publishGitHubReviewReply(ports(second), remote.reply)).toMatchObject({
+    reason: "outcome-unknown",
+  });
+  expect(remote.writes()).toBe(1);
+  remote.reveal();
+  expect(await publishGitHubReviewReply(ports(second), remote.reply)).toMatchObject({
+    outcome: "observed",
+    reviewId: 81,
+  });
+  expect(remote.writes()).toBe(1);
+  expect(
+    f.db
+      .prepare("SELECT phase, outcome FROM chat_tool_mutations WHERE turn_ref=?")
+      .get(f.intent.turnRef),
+  ).toMatchObject({ phase: "settled", outcome: "succeeded" });
 });
 
 it("distinguishes a full mutation turn from a storage failure", () => {

@@ -192,6 +192,7 @@ async function dispatch(
   target: GitHubTargetAdmission,
   request: GitHubWireRequest,
   signal: AbortSignal,
+  headersPrepared?: () => void,
 ): Promise<{ response: Response; token: string | undefined }> {
   let token: string | undefined;
   const response = await fetchGovernedConnector(request.url, {
@@ -211,6 +212,7 @@ async function dispatch(
         headers.set("Authorization", `Bearer ${token}`);
       }
       if (request.write === true) recordGitHubWriteDispatch(options);
+      headersPrepared?.();
       return headers;
     },
     ...(request.body === undefined ? {} : { body: request.body, singleAttempt: true }),
@@ -431,13 +433,16 @@ async function requestGitHubOperation(
   const timeout = AbortSignal.timeout(30_000);
   const signal =
     options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]);
+  let mayHaveDispatched = false;
   try {
-    const { response, token } = await dispatch(options, target, request, signal);
+    const { response, token } = await dispatch(options, target, request, signal, () => {
+      mayHaveDispatched = true;
+    });
     const result = await readOperationResponse(response, token, request);
     options.signal?.throwIfAborted();
     return result;
   } catch (error) {
-    return recordGitHubOperationFailure(options, error, phase);
+    return recordGitHubOperationFailure(options, error, phase, mayHaveDispatched);
   }
 }
 
@@ -445,11 +450,15 @@ function recordGitHubOperationFailure(
   options: GitHubGatewayHttpOptions,
   error: unknown,
   phase: "read" | "write",
+  mayHaveDispatched: boolean,
 ): GitHubHttpReadResult {
   options.signal?.throwIfAborted();
   if (error instanceof GitHubConnectionCustodyError) {
-    if (error.code === "changed" || error.code === "authorization-changed")
-      return { kind: "stale-connection" };
+    if (error.code === "changed" || error.code === "authorization-changed") {
+      return phase === "write" && !mayHaveDispatched
+        ? { kind: "stale-connection", notDispatched: true }
+        : { kind: "stale-connection" };
+    }
     throw error;
   }
   if (error instanceof GitHubConnectionStorageError) throw error;

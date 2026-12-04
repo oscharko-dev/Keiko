@@ -1,7 +1,6 @@
 import { isRecord } from "./contract-validation-primitives.js";
 
 export {
-  GITHUB_REVIEW_CHECK_CHARS_MAX,
   GITHUB_REVIEW_LANGUAGES,
   GITHUB_REVIEW_TEMPLATE_DIRECTORY,
   GITHUB_REVIEW_TEMPLATE_MARKER,
@@ -42,6 +41,12 @@ export interface GitHubReviewReplyTarget {
   readonly line: number | null;
   readonly excerpt: string;
   readonly excerptTruncated?: true;
+  readonly bodyDigest?: string;
+}
+
+export interface GitHubReviewBase {
+  readonly sha: string;
+  readonly ref: string;
 }
 
 export interface GitHubReviewConfirmation {
@@ -49,6 +54,7 @@ export interface GitHubReviewConfirmation {
   readonly repositoryId: number;
   readonly number: number;
   readonly head: string;
+  readonly base?: GitHubReviewBase;
   readonly event: GitHubReviewEvent;
   readonly body: string;
   readonly comments: readonly GitHubReviewInlineComment[];
@@ -86,8 +92,11 @@ function validReviewReplyTarget(value: unknown): boolean {
 function validReplyExcerptShape(value: Record<string, unknown>): boolean {
   const keys = Object.keys(value).length;
   const truncated = value.excerptTruncated;
+  const digest = value.bodyDigest;
   return (
-    (truncated === undefined ? keys === 5 : truncated === true && keys === 6) &&
+    keys === 5 + Number(truncated !== undefined) + Number(digest !== undefined) &&
+    (truncated === undefined || truncated === true) &&
+    (digest === undefined || (typeof digest === "string" && /^[a-f0-9]{64}$/u.test(digest))) &&
     typeof value.excerpt === "string" &&
     value.excerpt.length <= 640
   );
@@ -118,11 +127,24 @@ function reviewTargetValid(value: Record<string, unknown>): boolean {
   );
 }
 
+function reviewBaseValid(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (isRecord(value) &&
+      Object.keys(value).length === 2 &&
+      typeof value.sha === "string" &&
+      /^[a-f0-9]{40}$/u.test(value.sha) &&
+      reviewTextFits(value.ref, 1024))
+  );
+}
+
 export function isGitHubReviewConfirmation(value: unknown): value is GitHubReviewConfirmation {
   return (
     isRecord(value) &&
-    Object.keys(value).length === (value.replyTo === undefined ? 8 : 9) &&
+    Object.keys(value).length ===
+      8 + Number(value.replyTo !== undefined) + Number(value.base !== undefined) &&
     reviewTargetValid(value) &&
+    reviewBaseValid(value.base) &&
     isGitHubReviewBody(value.body) &&
     typeof value.digest === "string" &&
     /^[a-f0-9]{64}$/u.test(value.digest) &&

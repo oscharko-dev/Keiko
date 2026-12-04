@@ -2,6 +2,7 @@ import { expect, it, vi, type Mock } from "vitest";
 import { gitHubReviewContentDigest } from "./reviewBody.js";
 import {
   publishGitHubReview,
+  validateGitHubReviewPublication,
   type GitHubReviewDraft,
   type GitHubReviewSubmitPorts,
 } from "./reviewSubmit.js";
@@ -15,6 +16,7 @@ const draft: GitHubReviewDraft = {
   repository: { id: 8, owner: "team", name: "product" },
   number: 2,
   head,
+  base: { sha: "b".repeat(40), ref: "main" },
   body,
   comments: [],
   digest: gitHubReviewContentDigest(body, []),
@@ -48,7 +50,10 @@ function fixture(): {
   let review: unknown;
   let turn = 1;
   let lostStatus: number | undefined;
-  const seen = new Map<string, { turn: number; state: "attempted" | "rejected" }>();
+  const seen = new Map<
+    string,
+    { turn: number; state: "attempted" | "rejected" | "not-dispatched" }
+  >();
   const consume = vi.fn(() => true);
   const write = vi.fn<GitHubReviewSubmitPorts["write"]>((operation) => {
     expect(operation).toEqual({
@@ -72,7 +77,7 @@ function fixture(): {
   });
   const state: GitHubReviewSubmitPorts["journal"]["state"] = (key) => {
     const record = seen.get(key);
-    if (record === undefined || (record.state === "rejected" && record.turn !== turn))
+    if (record === undefined || (record.state !== "attempted" && record.turn !== turn))
       return "fresh";
     return record.state;
   };
@@ -84,7 +89,6 @@ function fixture(): {
     journal: {
       state,
       owns: (key) => seen.has(key),
-      matches: (key) => seen.has(key),
       check: () => undefined,
       begin: (key, guard) => {
         if (state(key) !== "fresh") return "identity-conflict";
@@ -93,8 +97,10 @@ function fixture(): {
         return undefined;
       },
       settled: (key, result) => {
-        if (result.outcome === "refused" && result.providerRejection !== undefined)
-          seen.set(key, { turn, state: "rejected" });
+        if (result.outcome === "refused") {
+          if (result.providerRejection !== undefined) seen.set(key, { turn, state: "rejected" });
+          if (result.notDispatched === true) seen.set(key, { turn, state: "not-dispatched" });
+        }
       },
     },
     read: (operation) => {
@@ -181,6 +187,39 @@ it("reports a verified review on the confirmed revision if the pull request move
   expect(write).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  { sha: "b".repeat(40), ref: "release" },
+  { sha: "f".repeat(40), ref: "main" },
+])("requires a fresh draft when the staged base becomes $ref at $sha", async (base) => {
+  const { ports, write, consume } = fixture();
+  let upstream = upstreamPull;
+  const read: GitHubReviewSubmitPorts["read"] = (operation) =>
+    operation.kind === "rest" && operation.path.endsWith("/pulls/2")
+      ? reply(upstream)
+      : ports.read(operation);
+  await expect(validateGitHubReviewPublication(read, draft, "APPROVE")).resolves.toBeUndefined();
+  upstream = { ...upstreamPull, base };
+  await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toEqual({
+    outcome: "refused",
+    reason: "pull-request-changed",
+  });
+  expect(write).not.toHaveBeenCalled();
+  expect(consume).not.toHaveBeenCalled();
+});
+
+it("marks a verified review superseded if the base changes during publication", async () => {
+  const { ports, write } = fixture();
+  const read: GitHubReviewSubmitPorts["read"] = (operation) =>
+    operation.kind === "rest" && operation.path.endsWith("/pulls/2") && write.mock.calls.length > 0
+      ? reply({ ...upstreamPull, base: { ...upstreamPull.base, ref: "release" } })
+      : ports.read(operation);
+  await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toMatchObject({
+    outcome: "published",
+    revisionState: "superseded",
+  });
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
 it("keeps a native rate-limit refusal retryable with fresh confirmation", async () => {
   const { ports, write, consume, nextTurn } = fixture();
   write.mockResolvedValueOnce({
@@ -252,6 +291,27 @@ it("reconciles an unproven 503 when GitHub already applied the review", async ()
     reviewId: 42,
   });
   expect(write).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a proved pre-dispatch connection loss retryable on a fresh approval", async () => {
+  const { ports, write, nextTurn, consume } = fixture();
+  write.mockResolvedValueOnce({ kind: "stale-connection", notDispatched: true });
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
+    outcome: "refused",
+    reason: "connection-changed",
+    notDispatched: true,
+  });
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
+    outcome: "refused",
+    reason: "confirmation-required",
+  });
+  nextTurn();
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
+    outcome: "published",
+    reviewId: 42,
+  });
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(consume).toHaveBeenCalledTimes(2);
 });
 
 it.each([503, 408, 429])("reconciles an unproven HTTP %i without sending again", async (status) => {

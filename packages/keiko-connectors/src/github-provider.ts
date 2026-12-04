@@ -46,7 +46,7 @@ export {
   validateGitHubReviewReplyPublication,
   checkGitHubReviewJournal,
   gitHubReviewEffectKey,
-  gitHubReviewReplyEffectKey,
+  gitHubReviewReplyTargetKey,
   gitHubReviewReplyBodyDigest,
   gitHubReviewConfirmation,
   gitHubReplyConfirmation,

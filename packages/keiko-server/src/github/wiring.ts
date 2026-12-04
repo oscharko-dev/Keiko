@@ -159,9 +159,11 @@ function createConnectionWrite(
 ): NonNullable<GitHubConnectionRuntime["write"]> {
   return async (identity, operation, context): Promise<GitHubHttpReadResult> => {
     const connection = execution.read(identity);
-    if (connection === undefined || !context.current()) return { kind: "stale-connection" };
+    if (connection === undefined || !context.current())
+      return { kind: "stale-connection", notDispatched: true };
     const endpoints = githubConnectionEndpoints(connection.view.baseUrl);
-    if (endpoints === undefined) return { kind: "transport-failure", reason: "target-refused" };
+    if (endpoints === undefined)
+      return { kind: "transport-failure", reason: "target-refused", notDispatched: true };
     return requestGatewayGitHubWrite(
       gatewayOptions(
         options,

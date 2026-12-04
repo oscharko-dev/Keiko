@@ -23,8 +23,27 @@ it.each([
 });
 
 it("anchors a reply to the single comment named by the person", () => {
+  expect(requestedReplyComment("Reply to review comment #42.")).toBe(42);
+  expect(requestedReplyComment("Bitte antworte auf Review-Kommentar 42.")).toBe(42);
   expect(requestedReplyComment("Reply to comment 42: Please mention issue 13.")).toBe(42);
   expect(requestedReplyComment("Antworte auf Kommentar 42 mit Dank.")).toBe(42);
   expect(requestedReplyComment("Summarize comment 42 and tell me how to reply.")).toBeUndefined();
   expect(requestedReplyComment("Reply to comment 42 or 13.")).toBeUndefined();
 });
+
+it.each([
+  "Reply to comment 42. For now, only draft a response.",
+  "Reply to comment 42 with thanks. Keep it as a draft.",
+  "Antworte auf Kommentar 42. Vorerst nur als Entwurf.",
+  "Antworte auf Kommentar 42 mit Dank. Speichere nur einen Entwurf.",
+])("requires the complete standalone reply command in %j", (command) => {
+  expect(requestedReplyComment(command)).toBeUndefined();
+  expect(requestedReplyComment(command, true)).toBeUndefined();
+});
+
+it.each(["Reply to comment 42.", "Bitte antworte auf Kommentar 42."])(
+  "accepts the explicit Full access reply command %j",
+  (command) => {
+    expect(requestedReplyComment(command, true)).toBe(42);
+  },
+);

@@ -26,8 +26,17 @@ function sameTurn(record: ChatToolMutationRecord, identity: Identity): boolean {
   return record.chatId === identity.chatId && record.turnRef === identity.turnRef;
 }
 
-function actionDigest(key: string, bodyDigest?: string): string {
+function exactEffectId(key: string, bodyDigest?: string): string {
   return bodyDigest === undefined ? key : sha256Hex(canonicalise([key, bodyDigest]));
+}
+
+function journalRefusal(
+  refusal: ReturnType<ChatToolMutationStore["checkRetryableEffect"]>,
+): GitHubReviewJournalRefusal | undefined {
+  if (refusal === "turn-effect-conflict") return "reply-already-attempted";
+  if (refusal === "turn-effect-rejected") return "review-rejected";
+  if (refusal === "turn-effect-not-dispatched") return "confirmation-required";
+  return refusal;
 }
 
 function beginGitHubEffect(
@@ -38,7 +47,8 @@ function beginGitHubEffect(
   try {
     return dispatchGitHubEffect(store, intent, guard);
   } catch (error) {
-    if (error instanceof UiStoreError && error.status === 409) return "identity-conflict";
+    if (error instanceof UiStoreError && error.status === 409)
+      return journalRefusal(store.checkRetryableEffect(intent)) ?? "identity-conflict";
     throw error;
   }
 }
@@ -48,7 +58,7 @@ function dispatchGitHubEffect(
   intent: McpChatToolMutationIntent,
   guard: () => boolean,
 ): GitHubReviewJournalRefusal | undefined {
-  const refusal = store.checkRetryableEffect(intent);
+  const refusal = journalRefusal(store.checkRetryableEffect(intent));
   if (refusal !== undefined) return refusal;
   const { invocationId } = intent;
   const existing = store.find(invocationId);
@@ -67,7 +77,7 @@ function dispatchGitHubEffect(
   });
   if (started) return undefined;
   if (approval.accepted === false) return "confirmation-required";
-  return store.checkRetryableEffect(intent) ?? "identity-conflict";
+  return journalRefusal(store.checkRetryableEffect(intent)) ?? "identity-conflict";
 }
 
 function effectIntent(
@@ -87,45 +97,51 @@ function effectIntent(
   };
 }
 
-/** Review signatures survive turn changes. A reply is limited to one effect per target and turn. */
+/** Durable exact effects are independent of turn identity. Replies also reserve their target per turn. */
 export function gitHubReviewJournal(
   store: ChatToolMutationStore,
   identity: Identity,
 ): GitHubReviewJournal {
-  const recordId = (key: string): string =>
-    identity.operation === "github.reply-to-review-comment"
-      ? sha256Hex(canonicalise([key, identity.chatId, identity.turnRef]))
-      : key;
   const intent = (key: string, bodyDigest?: string): McpChatToolMutationIntent =>
-    effectIntent(identity, recordId(key), actionDigest(key, bodyDigest));
+    effectIntent(identity, exactEffectId(key, bodyDigest), key);
   return {
-    state: (key): ReturnType<GitHubReviewJournal["state"]> => {
-      const record = store.find(recordId(key));
+    state: (key, bodyDigest): ReturnType<GitHubReviewJournal["state"]> => {
+      const record = store.find(exactEffectId(key, bodyDigest));
       if (record === undefined || record.phase === "prepared") return "fresh";
       if (record.outcome === "rejected" || record.outcome === "not-dispatched")
         return sameTurn(record, identity) ? record.outcome : "fresh";
       return "attempted";
     },
     owns: (key): boolean => {
-      const record = store.find(recordId(key));
+      const record = store.find(key);
       return record?.chatId === identity.chatId && record.actorId === identity.actorId;
     },
-    matches: (key, bodyDigest): boolean =>
-      store.find(recordId(key))?.actionDigest === actionDigest(key, bodyDigest),
-    check: (key, bodyDigest) => store.checkRetryableEffect(intent(key, bodyDigest)),
+    check: (key, bodyDigest) => journalRefusal(store.checkRetryableEffect(intent(key, bodyDigest))),
     begin: (key, guard, bodyDigest) => beginGitHubEffect(store, intent(key, bodyDigest), guard),
-    settled: (key, result): void => {
-      const id = recordId(key);
-      if (result.outcome === "refused" && result.notDispatched === true) {
-        store.settleManagedNonEffect(id, { kind: "not-dispatched" });
-        return;
-      }
-      if (result.outcome === "refused" && result.providerRejection !== undefined) {
-        store.settleManagedNonEffect(id, { kind: "rejected", status: result.providerRejection });
-        return;
-      }
-      if (result.outcome === "published") store.acknowledgeMcp(id, true);
-      store.settle(id, result.outcome === "published" ? "succeeded" : "unknown");
+    settled: (key, result, bodyDigest): void => {
+      settleGitHubEffect(store, exactEffectId(key, bodyDigest), result);
     },
   };
+}
+
+function settleGitHubEffect(
+  store: ChatToolMutationStore,
+  id: string,
+  result: Parameters<GitHubReviewJournal["settled"]>[1],
+): void {
+  if (result.outcome === "observed") {
+    store.acknowledgeManagedReadback(id);
+    return;
+  }
+  if (store.find(id)?.outcome === "succeeded") return;
+  if (result.outcome === "refused" && result.notDispatched === true) {
+    store.settleManagedNonEffect(id, { kind: "not-dispatched" });
+    return;
+  }
+  if (result.outcome === "refused" && result.providerRejection !== undefined) {
+    store.settleManagedNonEffect(id, { kind: "rejected", status: result.providerRejection });
+    return;
+  }
+  if (result.outcome === "published") store.acknowledgeMcp(id, true);
+  store.settle(id, result.outcome === "published" ? "succeeded" : "unknown");
 }

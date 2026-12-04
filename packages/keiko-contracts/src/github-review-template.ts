@@ -17,10 +17,7 @@ import {
   type RawTemplateEntry,
 } from "./markdown-template-format.js";
 
-export {
-  DESCRIPTION_CHARS_MAX as GITHUB_REVIEW_CHECK_CHARS_MAX,
-  readMarkdownH2Sections,
-} from "./markdown-section-reader.js";
+export { readMarkdownH2Sections } from "./markdown-section-reader.js";
 export {
   describeMarkdownTemplateParseErrors as describeGitHubTemplateParseErrors,
   type MarkdownTemplateParseError as GitHubTemplateParseError,

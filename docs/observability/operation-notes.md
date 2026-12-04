@@ -1630,8 +1630,9 @@ phase identifies the count. Staging counts omitted inputs. Refusals and uncertai
 the closed reason, and successful readbacks distinguish a reconciled effect. Staging records
 `keiko-limit` and the supplied inline comment count when the preview limit is exceeded. A blocked
 turn, capacity limit, or action identity conflict has a distinct refusal. Readback records
-an advisory when the verified effect belongs to a superseded head or the current head cannot be
-verified. When GitHub omits an inline comment's line or side from the REST review, readback joins
+an advisory when the head or base revision changed or the current revision cannot be verified.
+Exact readback settles the existing mutation row and records the settled event under its original
+effect identity. When GitHub omits an inline comment's line or side from the REST review, readback joins
 its native comment ID to the original anchor in the pull request's review threads. The fallback
 requests anchor metadata only. `github.transport.write` marks the release of a request after its
 authority and credential check. These events carry no body, inline text, repository, account, endpoint, credential, or

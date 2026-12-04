@@ -122,6 +122,7 @@ export function GitHubReviewConfirmation({ review }: { readonly review: Review }
         <dd>
           <code className={styles.cmpDiffRaw}>{review.head}</code>
         </dd>
+        {review.base === undefined ? null : <BaseRevision base={review.base} />}
         <dt>{t("githubReview.digest")}</dt>
         <dd>
           <code className={styles.cmpDiffRaw}>{review.digest}</code>
@@ -138,6 +139,20 @@ export function GitHubReviewConfirmation({ review }: { readonly review: Review }
           comment={comment}
         />
       ))}
+    </>
+  );
+}
+
+function BaseRevision({ base }: { readonly base: NonNullable<Review["base"]> }): ReactNode {
+  const t = useTranslate();
+  const branch = visibleApprovalText(base.ref);
+  return (
+    <>
+      <dt>{t("gitDelivery.preview.baseBranch")}</dt>
+      <dd>
+        {branch.text} · <code className={styles.cmpDiffRaw}>{base.sha}</code>
+        <HiddenCharacters count={branch.count} />
+      </dd>
     </>
   );
 }

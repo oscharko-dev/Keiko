@@ -1,7 +1,7 @@
 import { Lexer, type Token, type Tokens } from "marked";
 import {
   GITHUB_REVIEW_BODY_MAX,
-  GITHUB_REVIEW_CHECK_CHARS_MAX,
+  isGitHubReviewBody,
   normalizeGitHubReviewHeading,
   type GitHubReviewTemplate,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -38,10 +38,10 @@ function hasReviewContent(token: Token): boolean {
   const source = visibleText(
     token.type === "code" && typeof token.text === "string" ? token.text : token.raw,
   );
-  if (token.type === "html" && /^\s*<(?:script|style|textarea)(?=[\s/>])/iu.test(source))
-    return false;
-  const visible = token.type === "html" ? source.replace(/<[^<>]*>/gu, "") : source;
-  return visible.split("\n").some((line) => !PLACEHOLDERS.has(line.trim().toLowerCase()));
+  // Only an attribute-free container around projected plain text establishes visible HTML prose.
+  const prose =
+    token.type === "html" ? /^<(div|p)>([^<>&]*)<\/\1>$/iu.exec(source.trim())?.[2] : source;
+  return prose?.split("\n").some((line) => !PLACEHOLDERS.has(line.trim().toLowerCase())) === true;
 }
 
 /** GitHub's block grammar determines the heading boundaries. Only the advisory sees these tokens. */
@@ -80,7 +80,8 @@ export function checkGitHubReviewTemplate(
   review: string,
   provenance?: string,
 ): readonly GitHubReviewTemplateFinding[] {
-  if (review.length > GITHUB_REVIEW_CHECK_CHARS_MAX) return [{ kind: "review-incomplete" }];
+  if (review.length > GITHUB_REVIEW_BODY_MAX && !isGitHubReviewBody(review))
+    return [{ kind: "review-incomplete" }];
   const tokens = reviewTokens(reviewText(review, provenance));
   if (tokens === undefined) return [{ kind: "review-incomplete" }];
   const expected = new Map(

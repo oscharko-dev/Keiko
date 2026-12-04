@@ -1270,16 +1270,22 @@ receives a staged draft until its exact publication is confirmed.
 | Reply to a review comment | `source-control.write` | medium | review-required | review-required | allowed |
 
 The exact submission confirmation binds the operation, repository identity, pull request, review
-kind, head commit, and digest of the normalized body and inline comments. Chat and Workbench use
+kind, head commit, base branch and commit, and digest of the normalized body and inline comments. Chat and Workbench use
 their existing approval channels. A draft can be composed and checked without publishing it.
 Template guidance is advisory and comes from a selected default-branch revision, a scoped
 organization template repository, or the user's Markdown skills. The published review carries
 the visible Keiko disclosure. The journal commits the effect identity before dispatch. When GitHub
 does not confirm the response, Keiko reads back the matching review and never repeats the POST.
+An exact reply effect binds the GitHub account, target and normalized body across Chats and turns.
+The journal also reserves one reply per target in a turn. An exact approval binds a digest of the
+entire parent comment while displaying a bounded excerpt. Verified readback settles the original
+attempt. A review or reply that already reached dispatch can be read back without a new approval
+card. If authority ends before dispatch is possible, the journal retains the definite non-effect
+and a fresh turn can request approval after authority is restored.
 
 The template format limits section structure and rejects raw HTML blocks that can suppress later
-headings. The checker reads published Markdown with a GFM parser and recomputes findings from the
-visible text. The review confirmation carries up to 512 inline comments to bound anchor
+headings. The checker reads published Markdown up to the native body limit with a GFM parser and
+recomputes findings from visible text. Opaque raw HTML does not establish section content. The review confirmation carries up to 512 inline comments to bound anchor
 verification and preview size. Keiko reports its own limit before creating a draft. Publication
 preflight and readback follow native pagination. Summary reads can return a partial result and
 state how many entries they read.

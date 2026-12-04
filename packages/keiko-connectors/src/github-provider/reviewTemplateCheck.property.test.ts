@@ -1,7 +1,16 @@
 import { Lexer, type Token, type Tokens } from "marked";
 import { describe, expect, it } from "vitest";
-import { checkProperty } from "../../../../tests/support/property-testing.js";
-import { parseGitHubReviewTemplate } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  checkProperty,
+  LINEAR_RATIO_MAX,
+  measureScaling,
+  SCALING_FACTOR,
+  scalingRatio,
+} from "../../../../tests/support/property-testing.js";
+import {
+  GITHUB_REVIEW_BODY_MAX,
+  parseGitHubReviewTemplate,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { assembleGitHubReviewSections, checkGitHubReviewTemplate } from "./reviewTemplateCheck.js";
 import { gitHubReviewProse } from "./reviewProse.js";
 
@@ -278,6 +287,41 @@ describe("GitHub review structure", () => {
     expect(
       checkGitHubReviewTemplate(definition, `## ${heading}\n<div><!-- hidden --></div>`),
     ).toEqual([{ kind: "empty", heading }]);
+  });
+
+  it("keeps an opaque HTML-only section unproven", () => {
+    const definition = { sections: [{ heading: "Summary", guidance: "" }] };
+    expect(
+      checkGitHubReviewTemplate(definition, "## Summary\n\n<div hidden>Private note.</div>"),
+    ).toEqual([{ kind: "empty", heading: "Summary" }]);
+  });
+
+  it("bounds the Markdown lexer at the GitHub review character limit", () => {
+    const definition = { sections: [{ heading: "Summary", guidance: "" }] };
+    const prefix = "## Summary\n\n";
+    const atLimit = prefix + "📋".repeat(GITHUB_REVIEW_BODY_MAX - prefix.length);
+    expect(checkGitHubReviewTemplate(definition, atLimit)).toEqual([]);
+    expect(checkGitHubReviewTemplate(definition, atLimit + "a")).toEqual([
+      { kind: "review-incomplete" },
+    ]);
+  });
+
+  it("scales to a full native review of nested lists, block quotes and an open fence", () => {
+    const definition = { sections: [{ heading: "Summary", guidance: "" }] };
+    const size = GITHUB_REVIEW_BODY_MAX / SCALING_FACTOR;
+    const scaling = measureScaling({
+      size,
+      maximumSize: size,
+      build: (length) => {
+        const pattern = "> > - item\n> >   - subitem\n\n";
+        const rest = "\n```text\nOpen fence";
+        const blocks = pattern.repeat(Math.floor((length - rest.length) / pattern.length));
+        return (blocks + rest).padEnd(length, "x");
+      },
+      run: (text) => checkGitHubReviewTemplate(definition, text),
+    });
+    expect(scaling.measurable).toBe(true);
+    expect(scalingRatio(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
   });
 
   it("identifies missing, empty, reordered and unexpected headings in native review text", () => {

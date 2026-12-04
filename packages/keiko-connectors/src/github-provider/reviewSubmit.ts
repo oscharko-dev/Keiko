@@ -1,4 +1,5 @@
 import type {
+  GitHubReviewBase,
   GitHubReviewConfirmation,
   GitHubReviewEvent,
   GitHubReviewInlineComment,
@@ -20,6 +21,7 @@ import {
   gitHubJsonObject,
   gitHubReviewReadReply,
   readGitHubReviewPull,
+  sameGitHubReviewBase,
   type GitHubReviewAccess,
   type GitHubReviewPull,
   type GitHubReviewRead,
@@ -30,6 +32,7 @@ export interface GitHubReviewDraft {
   readonly repository: GitHubRepository;
   readonly number: number;
   readonly head: string;
+  readonly base: GitHubReviewBase;
   readonly body: string;
   readonly comments: readonly GitHubReviewInlineComment[];
   readonly digest: string;
@@ -82,19 +85,23 @@ export type GitHubReviewJournalRefusal =
   | "storage-unavailable"
   | "turn-blocked"
   | "turn-capacity"
+  | "reply-already-attempted"
+  | "review-rejected"
   | "identity-conflict";
 
 export interface GitHubReviewJournal {
-  readonly state: (key: string) => "fresh" | "rejected" | "not-dispatched" | "attempted";
+  readonly state: (
+    key: string,
+    bodyDigest?: string,
+  ) => "fresh" | "rejected" | "not-dispatched" | "attempted";
   readonly owns: (key: string) => boolean;
-  readonly matches: (key: string, bodyDigest: string) => boolean;
   readonly check: (key: string, bodyDigest?: string) => GitHubReviewJournalRefusal | undefined;
   readonly begin: (
     key: string,
     guard: () => boolean,
     bodyDigest?: string,
   ) => GitHubReviewJournalRefusal | undefined;
-  readonly settled: (key: string, result: GitHubReviewSubmitResult) => void;
+  readonly settled: (key: string, result: GitHubReviewSubmitResult, bodyDigest?: string) => void;
 }
 
 export interface GitHubReviewSubmitPorts {
@@ -135,7 +142,10 @@ export function gitHubReviewEffectKey(draft: GitHubReviewDraft, event: GitHubRev
 }
 
 export function gitHubReviewConfirmation(
-  draft: Pick<GitHubReviewDraft, "repository" | "number" | "head" | "body" | "comments" | "digest">,
+  draft: Pick<
+    GitHubReviewDraft,
+    "repository" | "number" | "head" | "base" | "body" | "comments" | "digest"
+  >,
   event: GitHubReviewEvent,
   replyTo?: GitHubReviewReplyTarget,
 ): GitHubReviewConfirmation {
@@ -144,6 +154,7 @@ export function gitHubReviewConfirmation(
     repositoryId: draft.repository.id,
     number: draft.number,
     head: draft.head,
+    base: draft.base,
     event,
     body: draft.body,
     comments: draft.comments,
@@ -380,12 +391,20 @@ async function validateDraft(
   event: GitHubReviewEvent,
   pull: GitHubReviewPull,
 ): Promise<GitHubReviewSubmitFailure | undefined> {
-  if (pull.snapshot.head !== draft.head) return "pull-request-changed";
+  if (!matchesDraftRevision(pull, draft)) return "pull-request-changed";
   if (pull.state === "closed") return "closed-pull-request";
   if (event !== "COMMENT" && pull.authorId === draft.accountId) return "own-pull-request";
   return (
     (await reviewHistoryRefusal(read, pull, draft, event)) ??
     validateGitHubReviewAnchors(read, draft.comments, pull)
+  );
+}
+
+function matchesDraftRevision(pull: GitHubReviewPull, draft: GitHubReviewDraft): boolean {
+  return (
+    pull.snapshot.head === draft.head &&
+    pull.snapshot.base === draft.base.sha &&
+    pull.branch === draft.base.ref
   );
 }
 
@@ -453,7 +472,7 @@ function createdEffect(
 ): Extract<GitHubReviewSubmitResult, { outcome: "refused" }> | { readonly id: number | undefined } {
   const parsed = gitHubReviewReadReply(response);
   if (!("reason" in parsed)) return { id: nativeId(gitHubJsonObject(parsed.body)?.id) };
-  if (response.kind === "transport-failure" && response.notDispatched === true)
+  if (response.kind !== "response" && response.notDispatched === true)
     return { outcome: "refused", reason: parsed.reason, notDispatched: true };
   const status = nativeRefusalStatus(response);
   return status === undefined
@@ -502,8 +521,7 @@ async function preflightReview(
   if (invalid !== undefined) return invalid;
   const latest = await readGitHubReviewPull(read, draft.repository, draft.number);
   if ("reason" in latest) return latest.reason;
-  if (latest.snapshot.head !== draft.head || latest.snapshot.base !== pull.snapshot.base)
-    return "pull-request-changed";
+  if (!matchesDraftRevision(latest, draft)) return "pull-request-changed";
   return latest.state === "closed" ? "closed-pull-request" : undefined;
 }
 
@@ -591,8 +609,25 @@ async function readOnlyReviewOutcome(
   pull: GitHubReviewPull,
 ): Promise<GitHubReviewSubmitResult> {
   const result = await reconcileIfAvailable(ports, draft, event, pull);
+  const observed = rememberObservedOutcome(ports, gitHubReviewEffectKey(draft, event), result);
+  return reviewHeadAfterPublication(ports, draft, observed);
+}
+
+function rememberObservedOutcome(
+  ports: GitHubReviewSubmitPorts,
+  key: string,
+  result: GitHubReviewSubmitResult,
+  bodyDigest?: string,
+): GitHubReviewSubmitResult {
   if (result.outcome === "refused") return result;
-  return reviewHeadAfterPublication(ports, draft, { ...result, outcome: "observed" });
+  const observed = { ...result, outcome: "observed" } as const;
+  try {
+    ports.journal.settled(key, observed, bodyDigest);
+    return observed;
+  } catch (error) {
+    ports.failureLog.record(error);
+    return refused("storage-unavailable");
+  }
 }
 
 async function reviewHeadAfterPublication(
@@ -606,7 +641,7 @@ async function reviewHeadAfterPublication(
     if (!("reason" in pull)) {
       return {
         ...result,
-        revisionState: pull.snapshot.head === draft.head ? "current" : "superseded",
+        revisionState: matchesDraftRevision(pull, draft) ? "current" : "superseded",
       };
     }
   } catch (error) {
@@ -716,7 +751,7 @@ async function sendReply(
   return findReply(ports, reply);
 }
 
-export function gitHubReviewReplyEffectKey(reply: GitHubReviewReply): string {
+export function gitHubReviewReplyTargetKey(reply: GitHubReviewReply): string {
   const { pull, binding } = reply.access;
   return sha256Hex(
     canonicalise({
@@ -740,30 +775,34 @@ export async function publishGitHubReviewReply(
   approvedTarget?: GitHubReviewReplyTarget,
 ): Promise<GitHubReviewSubmitResult> {
   if (!ports.current() || reply.body.length === 0) return refused("confirmation-required");
-  const key = gitHubReviewReplyEffectKey(reply);
+  const key = gitHubReviewReplyTargetKey(reply);
   const bodyDigest = gitHubReviewReplyBodyDigest(reply);
-  const state = ports.journal.state(key);
+  const state = ports.journal.state(key, bodyDigest);
   if (state === "rejected") return refused("review-rejected");
   if (state === "not-dispatched") return refused("confirmation-required");
-  if (state === "attempted")
-    return ports.journal.matches(key, bodyDigest)
-      ? observeReply(ports, reply)
-      : refused("reply-already-attempted");
+  if (state === "attempted") return observeReply(ports, reply, key, bodyDigest);
+  const blocked = checkGitHubReviewJournal(ports, key, bodyDigest);
+  if (blocked !== undefined) return refused(blocked);
   const verified = await validateGitHubReviewReplyPublication(ports.read, reply, approvedTarget);
   if ("reason" in verified) return refused(verified.reason);
   const reservation = reserveReviewEffect(ports, key, bodyDigest);
-  if (reservation !== undefined) return refused(reservation);
+  if (reservation !== undefined)
+    return ports.journal.state(key, bodyDigest) === "attempted"
+      ? observeReply(ports, reply, key, bodyDigest)
+      : refused(reservation);
   const result = await sendReply(ports, reply);
-  ports.journal.settled(key, result);
+  ports.journal.settled(key, result, bodyDigest);
   return result;
 }
 
 async function observeReply(
   ports: GitHubReviewSubmitPorts,
   reply: ReviewReply,
+  key: string,
+  bodyDigest: string,
 ): Promise<GitHubReviewSubmitResult> {
   const result = await findReply(ports, reply);
-  return result.outcome === "refused" ? result : { ...result, outcome: "observed" };
+  return rememberObservedOutcome(ports, key, result, bodyDigest);
 }
 
 export async function validateGitHubReviewReplyPublication(
@@ -773,16 +812,18 @@ export async function validateGitHubReviewReplyPublication(
 ): Promise<GitHubReviewReplyTarget | { readonly reason: GitHubReviewSubmitFailure }> {
   const { pull } = reply.access;
   if (pull.state === "closed") return { reason: "closed-pull-request" };
+  const prior = await existingReplyRefusal(read, pull, reply);
+  if (prior !== undefined) return { reason: prior };
+  const latest = await readGitHubReviewPull(read, pull.repository, pull.number);
+  if ("reason" in latest) return latest;
+  if (latest.snapshot.head !== pull.snapshot.head || !sameGitHubReviewBase(pull, latest))
+    return { reason: "pull-request-changed" };
+  if (latest.state === "closed") return { reason: "closed-pull-request" };
   const target = await readGitHubReviewReplyTarget(read, reply);
   if ("reason" in target) return target;
   if (approvedTarget !== undefined && canonicalise(approvedTarget) !== canonicalise(target))
     return { reason: "reply-target-unavailable" };
-  const latest = await readGitHubReviewPull(read, pull.repository, pull.number);
-  if ("reason" in latest) return latest;
-  if (latest.snapshot.head !== pull.snapshot.head) return { reason: "pull-request-changed" };
-  if (latest.state === "closed") return { reason: "closed-pull-request" };
-  const prior = await existingReplyRefusal(read, latest, reply);
-  return prior === undefined ? target : { reason: prior };
+  return target;
 }
 
 async function existingReplyRefusal(
@@ -826,7 +867,7 @@ function replyTarget(
     return { reason: "reply-target-unavailable" };
   const parentText = row.body.replaceAll(/\r\n?/gu, "\n");
   const excerpt = parentText.split("\n", 4).join("\n").slice(0, 640);
-  if (exposesCredential?.(`${author}\n${row.path}\n${excerpt}`) === true)
+  if (exposesCredential?.(`${author}\n${row.path}\n${row.body}`) === true)
     return { reason: "credential-reflected" };
   return {
     id,
@@ -834,6 +875,7 @@ function replyTarget(
     path: row.path,
     line: nativeId(row.line ?? row.original_line) ?? null,
     excerpt,
+    bodyDigest: sha256Hex(row.body),
     ...(excerpt === parentText ? {} : { excerptTruncated: true }),
   };
 }
@@ -852,6 +894,7 @@ export function gitHubReplyConfirmation(
       repository: pull.repository,
       number: pull.number,
       head: pull.snapshot.head,
+      base: { sha: pull.snapshot.base, ref: pull.branch },
       body: reply.body,
       comments: [],
       digest: sha256Hex(reply.body),

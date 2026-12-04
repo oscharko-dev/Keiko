@@ -1,7 +1,6 @@
 import type { GitHubReviewLanguage } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { compareGitHubText, projectGitHubAuthoredText } from "./authoredText.js";
-import { sameGitHubSnapshot } from "./fileListSnapshot.js";
 import type { GitHubReadRefusal } from "./refusals.js";
 import type { GitHubReadBinding } from "./provider.js";
 import { gitHubReviewCodeSpan } from "./reviewProse.js";
@@ -15,6 +14,7 @@ import {
 import {
   gitHubJsonObject,
   readGitHubReviewPull,
+  sameGitHubReviewBase,
   type GitHubReviewPull,
   type GitHubReviewRead,
 } from "./reviewPull.js";
@@ -192,7 +192,8 @@ export async function readGitHubReviewFacts(
   const threads = await fetchThreadFacts(read, pull);
   const after = await readGitHubReviewPull(read, pull.repository, pull.number);
   if ("reason" in after) return after;
-  if (!sameGitHubSnapshot(pull.snapshot, after.snapshot)) return { reason: "pull-request-changed" };
+  if (pull.snapshot.head !== after.snapshot.head || !sameGitHubReviewBase(pull, after))
+    return { reason: "pull-request-changed" };
   const url = `${binding.endpoints.webUrl}/${pull.repository.owner}/${pull.repository.name}/pull/${String(pull.number)}`;
   const changes = fileEvidence(available(files), pull.files, url);
   const checks = checkEvidence(available(runs), available(statuses), url);

@@ -320,6 +320,38 @@ function effectConflict(
   return compatible ? undefined : "identity-conflict";
 }
 
+function competingTurnEffect(
+  record: ChatToolMutationRecord | undefined,
+  intent: McpChatToolMutationIntent,
+): ManagedEffectRefusal | undefined {
+  if (record === undefined || record.invocationId === intent.invocationId) return undefined;
+  if (record.outcome === "rejected") return "turn-effect-rejected";
+  if (record.outcome === "not-dispatched") return "turn-effect-not-dispatched";
+  return "turn-effect-conflict";
+}
+
+function holdsTurnReservation(
+  record: ChatToolMutationRecord | undefined,
+  intent: ChatToolMutationIntent,
+): boolean {
+  return (
+    record?.phase === "prepared" &&
+    record.chatId === intent.chatId &&
+    record.turnRef === intent.turnRef
+  );
+}
+
+function sameTurnPreparation(
+  record: ChatToolMutationRecord,
+  intent: ChatToolMutationIntent,
+  durableEffect: boolean,
+): boolean {
+  return (
+    (!durableEffect || record.invocationId === intent.invocationId) &&
+    sameMutationIdentity(record, intent)
+  );
+}
+
 /** One SQLite commit precedes every possible external effect; nested savepoints are insufficient. */
 class MutationStore implements ChatToolMutationStore {
   constructor(
@@ -372,13 +404,10 @@ class MutationStore implements ChatToolMutationStore {
   }
   checkRetryableEffect(intent: McpChatToolMutationIntent): ManagedEffectRefusal | undefined {
     const prior = this.find(intent.invocationId);
-    const conflict = effectConflict(prior, intent);
+    const conflict =
+      effectConflict(prior, intent) ?? competingTurnEffect(this.findTurnEffect(intent), intent);
     if (conflict !== undefined) return conflict;
-    if (
-      prior?.phase === "prepared" &&
-      prior.chatId === intent.chatId &&
-      prior.turnRef === intent.turnRef
-    )
+    if (holdsTurnReservation(prior, intent))
       return turnBarrier(this.db, intent) === undefined ? undefined : "turn-blocked";
     const refusal = blockedTurn(this.db, intent);
     if (refusal?.kind !== "blocked") return undefined;
@@ -388,21 +417,22 @@ class MutationStore implements ChatToolMutationStore {
     if (!supportsRetryableEffect(intent)) throw journalConflict();
     return this.prepareIntent(intent, true);
   }
+  private findTurnEffect(intent: ChatToolMutationIntent): ChatToolMutationRecord | undefined {
+    return rowRecord(
+      this.db
+        .prepare(`SELECT ${COLUMNS} FROM chat_tool_mutations WHERE ${TURN} AND action_digest = ?`)
+        .get(intent.chatId, intent.turnRef, intent.actionDigest),
+    );
+  }
   private prepareIntent(
     intent: ChatToolMutationIntent,
     retryAcrossTurns: boolean,
   ): ChatToolMutationPreparation {
     validateMutationIntent(intent);
     const result = durableWrite(this.db, (): ChatToolMutationPreparation => {
-      const prior = rowRecord(
-        this.db
-          .prepare(
-            `SELECT ${COLUMNS} FROM chat_tool_mutations WHERE chat_id = ? AND turn_ref = ? AND action_digest = ?`,
-          )
-          .get(intent.chatId, intent.turnRef, intent.actionDigest),
-      );
+      const prior = this.findTurnEffect(intent);
       if (prior !== undefined && !retryableAttachment(prior, intent)) {
-        if (!sameMutationIdentity(prior, intent)) throw journalConflict();
+        if (!sameTurnPreparation(prior, intent, retryAcrossTurns)) throw journalConflict();
         return { kind: "replayed", record: prior };
       }
       // Reading this exact durable outcome grants no new effect, including after turn recovery.
@@ -582,6 +612,22 @@ class MutationStore implements ChatToolMutationStore {
       return this.requireRecord(invocationId);
     });
     recordChatToolMutation(this.log, record, "settled");
+  }
+  /** Reconcile an attempted managed write after the provider proves its exact effect. */
+  acknowledgeManagedReadback(invocationId: string): void {
+    const change = durableWrite(this.db, (): MutationChange => {
+      const prior = this.requireRecord(invocationId);
+      if (!supportsRetryableEffect(prior) || prior.phase === "prepared") throw journalConflict();
+      if (prior.outcome === "succeeded") return { record: prior, event: "replayed" };
+      if (prior.phase === "settled" && prior.outcome !== "unknown") throw journalConflict();
+      this.db
+        .prepare(
+          "UPDATE chat_tool_mutations SET phase = 'settled', outcome = 'succeeded', protocol_outcome = 'success', updated_at = ? WHERE invocation_id = ?",
+        )
+        .run(timestamp(this.now, prior.updatedAt), invocationId);
+      return { record: this.requireRecord(invocationId), event: "settled" };
+    });
+    recordChatToolMutation(this.log, change.record, change.event);
   }
   settle(
     invocationId: string,

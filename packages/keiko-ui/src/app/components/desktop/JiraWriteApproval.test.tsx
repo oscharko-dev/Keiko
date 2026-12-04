@@ -450,6 +450,7 @@ it.each([
 it("labels exact confirmation text and exposes hidden characters without changing the approval", async () => {
   const review = {
     ...gitHubApproval.githubReview,
+    base: { sha: "c".repeat(40), ref: "release" },
     body: "Read \u202e this",
     comments: [{ path: "README.md", side: "RIGHT" as const, line: 5, body: "Here\u200b" }],
   };
@@ -460,6 +461,8 @@ it("labels exact confirmation text and exposes hidden characters without changin
       turnState="cancelled"
     />,
   );
+  expect(screen.getByText("Base branch")).toBeVisible();
+  expect(screen.getByText("c".repeat(40)).parentElement).toHaveTextContent("release");
   expect(screen.getByLabelText("Review text")).toHaveTextContent("Read ‹U+202E› this");
   expect(
     screen.getByLabelText("Inline comment on README.md, changed file, line 5"),

@@ -100,9 +100,9 @@ function response(
 function transportFixture(): {
   readonly transport: GitHubConnectionRuntime;
   readonly write: ReturnType<typeof vi.fn<NonNullable<GitHubConnectionRuntime["write"]>>>;
-  readonly beforeReviews: { callback?: () => void };
+  readonly beforeReviews: { callback?: () => void; baseRef?: string };
 } {
-  const beforeReviews: { callback?: () => void } = {};
+  const beforeReviews: { callback?: () => void; baseRef?: string } = {};
   const write = vi.fn<NonNullable<GitHubConnectionRuntime["write"]>>(() =>
     Promise.resolve(
       response({ message: "Forbidden", documentation_url: "https://docs.github.com/rest" }, 403),
@@ -132,7 +132,7 @@ function transportFixture(): {
           number: 7,
           state: "open",
           head: { sha: HEAD },
-          base: { sha: "d".repeat(40), ref: "main" },
+          base: { sha: "d".repeat(40), ref: beforeReviews.baseRef ?? "main" },
           user: { id: 5 },
           changed_files: 0,
           additions: 0,
@@ -208,6 +208,7 @@ async function preview(
       number: 7,
       body,
       head: HEAD,
+      base: { sha: "d".repeat(40), ref: "main" },
       digest: "e".repeat(64),
       comments: [],
       accountId: scoped.accountId,
@@ -289,6 +290,9 @@ it("releases the exact reviewed draft on the unchanged turn after a grant is con
     outcome: "refused",
     reason: "access-forbidden",
   });
+  await expect(f.owner.preview(SUBMIT, request.args)).resolves.toEqual({
+    reason: "review-rejected",
+  });
   expect(f.write).toHaveBeenCalledTimes(1);
 });
 
@@ -304,6 +308,23 @@ it("expires an unclaimed approval before the longer task authority ends", async 
   expect(f.owner.authorize(request)).toBe(true);
   vi.setSystemTime(Date.now() + 301_000);
   expect(f.owner.consume(SUBMIT, request.args)).toBeUndefined();
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+it("refuses an approved Workbench review after a retarget with the same commits", async ({
+  onTestFinished,
+}) => {
+  const f = fixture(onTestFinished);
+  const request = await preview(f);
+  expect(f.owner.authorize(request)).toBe(true);
+  const githubWrite = f.owner.consume(SUBMIT, request.args);
+  if (githubWrite === undefined) throw new Error("Missing grant after approval");
+  const { draftId, digest } = request.args;
+  if (typeof draftId !== "string" || typeof digest !== "string") throw new Error("Missing draft");
+  f.beforeReviews.baseRef = "release";
+  await expect(
+    f.owner.session({ ...f.context, githubWrite }).submit(draftId, digest, "COMMENT", ""),
+  ).resolves.toMatchObject({ outcome: "refused", reason: "pull-request-changed" });
   expect(f.write).not.toHaveBeenCalled();
 });
 

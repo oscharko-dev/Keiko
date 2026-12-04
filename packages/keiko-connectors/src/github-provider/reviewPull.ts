@@ -1,6 +1,7 @@
 import { githubResponseFailure } from "../github-connection-verification.js";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
 import { githubPullSnapshot, type GitHubListSnapshot } from "./fileListSnapshot.js";
 import type {
   GitHubHttpReadResult,
@@ -80,11 +81,17 @@ function pullMetadata(
   const { state } = row;
   if (
     typeof branch !== "string" ||
+    branch.length === 0 ||
+    branch.length > 1024 ||
     authorId === undefined ||
     (state !== "open" && state !== "closed")
   )
     return undefined;
   return { branch, authorId, state, merged: row.merged === true, labels: pullLabels(row.labels) };
+}
+
+export function sameGitHubReviewBase(left: GitHubReviewPull, right: GitHubReviewPull): boolean {
+  return left.snapshot.base === right.snapshot.base && left.branch === right.branch;
 }
 
 function pullCounts(
@@ -115,7 +122,12 @@ export async function readGitHubReviewPull(
     await read(githubPullVerificationRequest(repository, number)),
   );
   if ("reason" in response) return response;
-  return parsePull(response.body, repository, number) ?? { reason: "github-response-unavailable" };
+  const pull = parsePull(response.body, repository, number);
+  if (pull === undefined) return { reason: "github-response-unavailable" };
+  return response.exposesCredential?.(pull.branch) === true ||
+    redactCredentialShapes(pull.branch, [], true) !== pull.branch
+    ? { reason: "credential-reflected" }
+    : pull;
 }
 
 export interface GitHubReviewAccess {

@@ -14,7 +14,7 @@ import {
   gitHubReviewEffectKey,
   checkGitHubReviewJournal,
   gitHubReviewReplyBodyDigest,
-  gitHubReviewReplyEffectKey,
+  gitHubReviewReplyTargetKey,
   gitHubReviewConfirmation,
   gitHubReplyConfirmation,
   publishGitHubReview,
@@ -340,13 +340,14 @@ async function replyReview(
   if (requestedReplyComment(options.message.content) !== reply.comment || reply.body.length === 0)
     return reportWorkflow(options, "reply", NOT_CONFIRMED);
   if (ports === undefined) return reportWorkflow(options, "reply", writeTransportRefusal(options));
-  const key = gitHubReviewReplyEffectKey(reply);
-  if (ports.journal.state(key) !== "fresh") {
+  const key = gitHubReviewReplyTargetKey(reply);
+  const bodyDigest = gitHubReviewReplyBodyDigest(reply);
+  if (ports.journal.state(key, bodyDigest) !== "fresh") {
     const readOnly = guardedWritePorts(ports, { current: options.current, consume: () => false });
     const result = await publishGitHubReviewReply(readOnly, reply);
     return reportWorkflow(options, "readback", result);
   }
-  const blocked = checkGitHubReviewJournal(ports, key, gitHubReviewReplyBodyDigest(reply));
+  const blocked = checkGitHubReviewJournal(ports, key, bodyDigest);
   const target =
     blocked === undefined
       ? await validateGitHubReviewReplyPublication(ports.read, reply)

@@ -136,12 +136,14 @@ function replyPorts(
     consume: () => true,
     failureLog: { record: vi.fn() },
     journal: {
-      state: () => state,
+      state: (_key, digest) => (digest === identity ? state : "fresh"),
       owns: () => state !== "fresh",
-      matches: (_key, digest) => digest === identity,
-      check: () => undefined,
+      check: (): ReturnType<GitHubReviewSubmitPorts["journal"]["check"]> => {
+        if (state === "rejected") return "review-rejected";
+        return state === "attempted" ? "reply-already-attempted" : undefined;
+      },
       begin: (_key, guard, digest): ReturnType<GitHubReviewSubmitPorts["journal"]["begin"]> => {
-        if (state !== "fresh") return "identity-conflict";
+        if (state !== "fresh") return "reply-already-attempted";
         if (!guard()) return "confirmation-required";
         identity = digest;
         state = "attempted";
@@ -225,6 +227,22 @@ it("refuses a parent edit after the exact reply was reviewed", async () => {
   });
   expect(ports.write).not.toHaveBeenCalled();
 });
+
+it.each(["first\nsecond\nthird\nfourth\n", "x".repeat(640)])(
+  "refuses edits outside the recorded reply excerpt",
+  async (prefix) => {
+    const { ports, reply, controls } = fixture();
+    controls.parent = { ...PARENT, body: `${prefix}Original end.` };
+    const target = await validateGitHubReviewReplyPublication(ports.read, reply);
+    if ("reason" in target) throw new Error("Expected the approved parent");
+    expect(target.excerptTruncated).toBe(true);
+    controls.parent = { ...PARENT, body: `${prefix}Changed end.` };
+    await expect(publishGitHubReviewReply(ports, reply, target)).resolves.toMatchObject({
+      reason: "reply-target-unavailable",
+    });
+    expect(ports.write).not.toHaveBeenCalled();
+  },
+);
 
 it.each([
   [201, true],

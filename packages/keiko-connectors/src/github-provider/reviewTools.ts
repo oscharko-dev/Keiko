@@ -400,6 +400,7 @@ function persistDraft(
       repository: pull.repository,
       number: pull.number,
       head: pull.snapshot.head,
+      base: { sha: pull.snapshot.base, ref: pull.branch },
       body: draft.body,
       comments: draft.comments,
       digest: gitHubReviewContentDigest(draft.body, draft.comments),

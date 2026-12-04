@@ -802,6 +802,39 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
     expect(f.fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  it.each([0, 1])(
+    "proves no write dispatch when its authority ends at check %d",
+    async (checks) => {
+      const f = fixture();
+      await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
+      const identity = readConnection(f.runtime);
+      const write = f.runtime.write;
+      if (write === undefined) throw new Error("Expected the production write transport");
+      const operation = {
+        kind: "reply-review-comment",
+        repositoryId: 8,
+        number: 2,
+        comment: 44,
+        body: "Synthetic reply",
+      } as const;
+      f.fetchImpl.mockClear();
+      const signal = new AbortController().signal;
+      let remaining = checks;
+      await expect(
+        write(identity, operation, {
+          correlationId: CORRELATION,
+          signal,
+          current: () => remaining-- > 0,
+        }),
+      ).resolves.toEqual({ kind: "stale-connection", notDispatched: true });
+      expect(f.fetchImpl).not.toHaveBeenCalled();
+      await expect(
+        write(identity, operation, { correlationId: CORRELATION, signal, current: () => true }),
+      ).resolves.toMatchObject({ kind: "response" });
+      expect(f.fetchImpl).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it.each<VerificationHttpFailure>([
     { status: 401, headers: {}, reason: "invalid-or-expired-token" },
     {

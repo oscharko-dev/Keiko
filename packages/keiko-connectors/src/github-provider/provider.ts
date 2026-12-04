@@ -59,7 +59,7 @@ import { createGitHubReviewTurnState } from "./reviewTurnState.js";
 
 export type GitHubHttpReadResult =
   | (Exclude<GitHubProbeResult, GitHubProbeResponse> & { readonly notDispatched?: true })
-  | { readonly kind: "stale-connection" }
+  | { readonly kind: "stale-connection"; readonly notDispatched?: true }
   | GitHubReadResponse;
 
 /**

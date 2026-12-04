@@ -170,7 +170,7 @@ it (ADR-0128 D2).
 
 Chat and Workbench ask the person to approve the exact review in every autonomy mode. The same
 rule covers publishing a review comment, approving a pull request, and requesting changes.
-Confirmation shows the target, head commit, review kind, full body and inline comments. Staging is
+Confirmation shows the target, head commit, base branch and commit, review kind, full body and inline comments. Staging is
 local. Replies to existing review comments follow the ordinary connector policy. A published review
 includes a visible “Prepared with Keiko” disclosure. A template can omit its own provenance details.
 See [ADR-0128 D4](adr/ADR-0128-atlassian-connector-authority-and-security-design.md#d4--action-class-mapping-table).
