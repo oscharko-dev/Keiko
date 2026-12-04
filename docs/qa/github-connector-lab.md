@@ -246,8 +246,8 @@ disjoint fixture PRs. Resuming an interrupted review phase uses the retained gen
 readback checks each fixture kind, including the recorded draft state, later publication and
 commit ancestry of the moving-head fixture.
 
-The current Chromium walk verified all three Pod binding paths, read each binding after reloading
-the app, and displayed the notice for a selected conversation-ready model with unverified tool
+The current Chromium walk (`pods-browser.mjs`) verified two Pod binding paths, the Chat's connector
+menu and the workspace lasso, read each binding after reloading the app, and displayed the notice for a selected conversation-ready model with unverified tool
 calling. A separate Chrome run used a real verified local model against GitHub.com. The app refused
 the linked repository, reported a revision conflict after a concurrent rename, refreshed the
 revision on the person's next click, and read the PR in the same Chat after addition. The run
@@ -261,13 +261,13 @@ On 2026-12-04 the same real local model (`gemma-4-31b-it`) ran on this branch, a
 generation on GitHub.com. Every answer was compared with an independent GitHub API read made with
 the lab credential. The receipts are body-free and kept in the private lab directory.
 
-| Run                                                                                                                              | Outcome                                                                                                                                                                       |
-| -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| One Chat bound through the connector menu, sixteen questions: all eleven fixtures, four follow-ups, the PR list and review queue | 16 of 16 turns completed on their own. The follow-ups read one file's diff, one whole file, the review threads, and the failed check from the earlier read without a new call |
-| The pull request projection named GitHub's `review_comments` `reviewCount`                                                       | defect: a model can read that number as the number of reviews. It is now `reviewCommentCount`, next to `commentCount`, pinned by a provider test                              |
-| The reviewed fixture again, after the fix                                                                                        | answer: three reviews (`COMMENTED`, `APPROVED`, `CHANGES_REQUESTED`) and no conversation comments, as GitHub reports                                                          |
-| Pod dragged from the hub onto the canvas, connected to the Chat by mouse clicks on the two ports, app reloaded                   | the binding (Pod and generation 1) held before and after the reload. The connector switch was still on. The checks fixture was answered correctly                             |
-| Coding Workbench run, Ask for approval, the GitHub Pod switched on in the Workbench's Connectors menu                            | the run bound the Pod, read `github.pull-request` and `github.check-runs` through it, and unbound it. Title, state and failed check matched GitHub. No file changed           |
+| Run                                                                                                                                | Outcome                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One Chat bound through the connector menu, sixteen questions: all eleven fixtures, four follow-ups, the PR list and review queue   | 16 of 16 turns completed on their own. The follow-ups read one file's diff, one whole file, the review threads, and the failed check from the earlier read without a new call |
+| The pull request projection named GitHub's `review_comments` `reviewCount`                                                         | defect: a model can read that number as the number of reviews. It is now `reviewCommentCount`, next to `commentCount`, pinned by a provider test                              |
+| The reviewed fixture again, after the fix                                                                                          | answer: three reviews (`COMMENTED`, `APPROVED`, `CHANGES_REQUESTED`) and no conversation comments, as GitHub reports                                                          |
+| Third binding path: Pod dragged from the hub onto the canvas, connected to the Chat by mouse clicks on the two ports, app reloaded | the binding (Pod and generation 1) held before and after the reload. The connector switch was still on. The checks fixture was answered correctly                             |
+| Coding Workbench run, Ask for approval, the GitHub Pod switched on in the Workbench's Connectors menu                              | the run bound the Pod, read `github.pull-request` and `github.check-runs` through it, and unbound it. Title, state and failed check matched GitHub. No file changed           |
 
 In the Coding run the model also asked to run `git remote get-url origin`. Ask for approval offered
 that command for approval, the lab declined it, and the model finished through the Pod alone.
