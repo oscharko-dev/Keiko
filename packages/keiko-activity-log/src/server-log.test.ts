@@ -728,6 +728,8 @@ describe("server activity log", () => {
     // The failure notice is throttled process-wide, so a test that asserts on it must start from a
     // slate no earlier test can have used up.
     resetServerLogFailureNotices();
+    // That flush belongs to the earlier test: each test counts only the writes it causes.
+    vi.mocked(process.stderr.write).mockClear();
   });
 
   afterEach(() => {

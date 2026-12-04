@@ -1418,10 +1418,16 @@ function toMemoryResult(
 }
 
 // Process-lifetime rate-limit cursor for autonomous maintenance (#204, O-V4). One loopback server =
-// one cursor, so the >=6h interval is honoured across chat turns. Module-scoped (not on deps) so it
-// is never shared across test fixtures. Auto-maintenance is on by default and can be disabled with
-// KEIKO_MEMORY_AUTO_MAINTAIN=0.
+// one cursor, so the >=6h interval is honoured across chat turns. It is module state, so every test
+// server in one test file shares it: a suite that needs a fresh interval resets it with
+// `resetChatAutoMaintenanceCursorForTests`. Auto-maintenance is on by default and can be disabled
+// with KEIKO_MEMORY_AUTO_MAINTAIN=0.
 const memoryMaintenanceCursor: AutoMaintenanceState = {};
+
+/** Starts the next chat turn of this process with no maintenance pass on record (tests only). */
+export function resetChatAutoMaintenanceCursorForTests(): void {
+  delete memoryMaintenanceCursor.lastRunAtMs;
+}
 
 // Opportunistic, bounded, rate-limited (#204, O-V4) maintenance fired once memory is in use. The
 // pass short-circuits on the cursor almost every turn and never throws into the chat path.

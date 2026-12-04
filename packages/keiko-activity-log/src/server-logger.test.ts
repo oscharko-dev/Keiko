@@ -250,6 +250,9 @@ describe("server logger failure isolation", () => {
   beforeEach(() => {
     silenceStderr();
     resetServerLogFailureNotices();
+    // The reset flushes what an earlier test's throttle suppressed into the spy; each test counts
+    // only the writes it causes.
+    vi.mocked(process.stderr.write).mockClear();
   });
 
   afterEach(() => {

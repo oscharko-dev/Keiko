@@ -1183,7 +1183,10 @@ describe.skipIf(!RUN_NATIVE_HELPER)(
     it("does not grant content or directory access through links or hardlinks", async () => {
       symlinkSync("bytes.bin", join(root, "symlink.bin"));
       symlinkSync("nested", join(root, "symlink-dir"));
-      linkSync(join(root, "bytes.bin"), join(root, "hardlink.bin"));
+      // A dedicated source: linking the shared bytes.bin would give it a second link, and the
+      // helper then refuses it for every later test in this fixture.
+      writeFileSync(join(root, "hardlink-source.bin"), Buffer.from([1, 2, 3]));
+      linkSync(join(root, "hardlink-source.bin"), join(root, "hardlink.bin"));
       const io = requireNativeFacet(nativeFixturePort(root, executable));
       await expect(io.stat({ relativePath: "symlink.bin" })).resolves.toMatchObject({
         ok: true,

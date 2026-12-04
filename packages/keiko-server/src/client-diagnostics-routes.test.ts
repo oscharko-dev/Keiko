@@ -43,6 +43,17 @@ import { analyzeLogText } from "@oscharko-dev/keiko-activity-log/reader";
 const CORRELATION_ID = "diagnostics-route-test";
 const CLIENT_TS = "2026-08-21T10:00:00.000Z";
 
+// The ingest rate limiter and the installed logger are module state. Tests at file level, outside
+// the describe blocks that reset them, would otherwise inherit a drained limiter from whichever
+// test ran before them, so every test starts and ends from a fresh limiter and logger.
+beforeEach(() => {
+  resetClientDiagnosticsIngestStateForTests();
+});
+afterEach(() => {
+  resetClientDiagnosticsIngestStateForTests();
+  resetServerLogger();
+});
+
 describe("scope notice and evidence inspection ingestion", () => {
   beforeEach(() => {
     resetClientDiagnosticsIngestStateForTests();
