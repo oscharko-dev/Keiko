@@ -8,6 +8,24 @@
  * Parsing is deterministic and fails closed: any unknown key, malformed line or unsafe pattern
  * rejects the whole document. Errors carry closed codes, key names and line numbers, never text.
  */
+import {
+  MARKDOWN_TEMPLATE_LIMITS,
+  MarkdownTemplateReader,
+  boundedTemplateText as boundedText,
+  entryOf,
+  frontMatterOf,
+  isBlockItem,
+  isMarkdownTemplateDocument,
+  isTemplateMarkerLine,
+  keyedLine,
+  mentionsMarkdownTemplateMarker,
+  normalizeTemplateSectionHeading as normalizeJiraSectionHeading,
+  withoutTrailingColons,
+  scanTemplateFrontMatter,
+  splitTemplateDocument as splitDocument,
+  type MarkdownTemplateParseError as JiraTemplateParseError,
+  type RawTemplateEntry as RawEntry,
+} from "./markdown-template-format.js";
 import { readJiraDescriptionSections } from "./jira-description-sections.js";
 import {
   JIRA_TEMPLATE_PATTERN_CHARS_MAX,
@@ -25,15 +43,11 @@ export const JIRA_ISSUE_TEMPLATE_MARKER = "jira-issue-template";
 export const JIRA_ISSUE_TEMPLATE_VERSION = 1;
 
 export const JIRA_ISSUE_TEMPLATE_LIMITS = Object.freeze({
-  keyChars: 128,
-  textChars: 120,
+  ...MARKDOWN_TEMPLATE_LIMITS,
   labelChars: 255,
   patternChars: JIRA_TEMPLATE_PATTERN_CHARS_MAX,
-  listItems: 50,
   activations: 20,
-  sections: 50,
   summaryChars: 255,
-  errors: 20,
 });
 
 export type JiraTemplateActivation =
@@ -129,25 +143,13 @@ export interface JiraIssueTemplate {
   };
 }
 
-export const JIRA_TEMPLATE_PARSE_ERROR_CODES = [
-  "not-a-template",
-  "front-matter-unterminated",
-  "malformed-line",
-  "unknown-key",
-  "duplicate-key",
-  "missing-key",
-  "invalid-value",
-  "limit-exceeded",
-  "unsafe-pattern",
-  "no-rules",
-] as const;
-export type JiraTemplateParseErrorCode = (typeof JIRA_TEMPLATE_PARSE_ERROR_CODES)[number];
-
-export interface JiraTemplateParseError {
-  readonly code: JiraTemplateParseErrorCode;
-  readonly key?: string;
-  readonly line?: number;
-}
+export {
+  MARKDOWN_TEMPLATE_PARSE_ERROR_CODES as JIRA_TEMPLATE_PARSE_ERROR_CODES,
+  normalizeTemplateSectionHeading as normalizeJiraSectionHeading,
+  describeMarkdownTemplateParseErrors as describeJiraTemplateParseErrors,
+  type MarkdownTemplateParseError as JiraTemplateParseError,
+  type MarkdownTemplateParseErrorCode as JiraTemplateParseErrorCode,
+} from "./markdown-template-format.js";
 
 export type JiraIssueTemplateParseResult =
   | { readonly ok: true; readonly template: JiraIssueTemplate }
@@ -243,182 +245,19 @@ const KEYS = [
 type TemplateKey = (typeof KEYS)[number];
 const KEY_SET: ReadonlySet<string> = new Set(KEYS);
 
-interface RawEntry {
-  readonly key: string;
-  /** Grown in place while a block list is scanned: copying it per item made a long list quadratic. */
-  readonly values: string[];
-  readonly list: boolean;
-  /** `[a, b]` form; a block list (`key:` then `- item` lines) is open for further items. */
-  readonly inline?: boolean;
-  readonly line: number;
-}
-type FrontMatter =
-  | { readonly kind: "none" }
-  | { readonly kind: "open" }
-  | { readonly kind: "found"; readonly lines: readonly string[]; readonly bodyStart: number };
+const isMarkerLine = (line: string): boolean =>
+  isTemplateMarkerLine(line, JIRA_ISSUE_TEMPLATE_MARKER);
 
-function splitDocument(markdown: string): readonly string[] {
-  return markdown.replace(/\r\n?/gu, "\n").split("\n");
-}
-
-function frontMatterOf(lines: readonly string[]): FrontMatter {
-  if (lines[0]?.trimEnd() !== "---") return { kind: "none" };
-  for (let index = 1; index < lines.length; index += 1) {
-    if (lines[index]?.trimEnd() === "---") {
-      return { kind: "found", lines: lines.slice(1, index), bodyStart: index + 1 };
-    }
-  }
-  return { kind: "open" };
-}
-
-const MARKER_LINE = /^keiko\s*:\s*"?jira-issue-template"?\s*$/u;
-const MARKER_LINE_CHARS_MAX = 200;
-
-function isMarkerLine(line: string): boolean {
-  const text = line.trim();
-  return text.length <= MARKER_LINE_CHARS_MAX && MARKER_LINE.test(text);
-}
-
-/**
- * True when the document declares itself a Jira issue template (valid or not). This is the one
- * predicate: the library listing, enforcement and the upload check all decide by it, and the
- * storage prefilter is only ever a superset of it.
- */
 export function isJiraIssueTemplateDocument(markdown: string): boolean {
-  const front = frontMatterOf(splitDocument(markdown));
-  if (front.kind === "none") return false;
-  const lines = front.kind === "found" ? front.lines : splitDocument(markdown).slice(1);
-  return lines.some(isMarkerLine);
+  return isMarkdownTemplateDocument(markdown, JIRA_ISSUE_TEMPLATE_MARKER);
 }
 
-/**
- * True when the document carries the template marker line outside fenced code, wherever it sits.
- * A document that does but is not `isJiraIssueTemplateDocument` (a leading blank line before the
- * front matter, a second block) was meant as a template and would silently enforce nothing.
- */
 export function mentionsJiraIssueTemplateMarker(markdown: string): boolean {
-  let fenced = false;
-  for (const line of splitDocument(markdown)) {
-    const text = line.trimStart();
-    if (text.startsWith("```") || text.startsWith("~~~")) fenced = !fenced;
-    else if (!fenced && isMarkerLine(line)) return true;
-  }
-  return false;
+  return mentionsMarkdownTemplateMarker(markdown, JIRA_ISSUE_TEMPLATE_MARKER);
 }
 
-const QUOTED = /^"(?:[^"\\\p{Cc}]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"$/u;
-
-function unquote(raw: string): string | undefined {
-  const value = raw.trim();
-  if (!value.startsWith('"')) return value.includes('"') ? undefined : value;
-  // Only a well-formed JSON string literal reaches the decoder, so it cannot throw.
-  return QUOTED.test(value) ? (JSON.parse(value) as string) : undefined;
-}
-
-const INLINE_ITEM = /(?:"(?:[^"\\]|\\.)*"|[^,"])+/gu;
-
-function inlineItems(raw: string): readonly string[] | undefined {
-  const inner = raw.trim().slice(1, -1);
-  if (inner.trim().length === 0) return [];
-  const items = inner.match(INLINE_ITEM) ?? [];
-  // Rejoining must reproduce the text: an empty item or an unbalanced quote does not.
-  if (items.join(",") !== inner) return undefined;
-  const values = items.map((item) => unquote(item));
-  return values.every((value): value is string => value !== undefined && value.length > 0)
-    ? values
-    : undefined;
-}
-
-interface Scan {
-  readonly entries: RawEntry[];
-  readonly errors: JiraTemplateParseError[];
-}
-
-function entryFor(key: string, raw: string, line: number): RawEntry | undefined {
-  if (raw.startsWith("[")) {
-    const items = raw.endsWith("]") ? inlineItems(raw) : undefined;
-    return items === undefined
-      ? undefined
-      : { key, values: [...items], list: true, inline: true, line };
-  }
-  if (raw.length === 0) return { key, values: [], list: true, line };
-  const value = unquote(raw);
-  return value === undefined || value.length === 0
-    ? undefined
-    : { key, values: [value], list: false, line };
-}
-
-interface KeyedLine {
-  readonly key: string;
-  readonly value: string;
-}
-const KEY_NAME = /^[A-Za-z][A-Za-z0-9]*$/u;
-
-/** `key: value`, with the value separated by a blank; no backtracking expression. */
-function keyedLine(text: string): KeyedLine | undefined {
-  const colon = text.indexOf(":");
-  if (colon < 0) return undefined;
-  const key = text.slice(0, colon).trimEnd();
-  const rest = text.slice(colon + 1);
-  if (!KEY_NAME.test(key) || (rest.length > 0 && !/^\s/u.test(rest))) return undefined;
-  return { key, value: rest.trim() };
-}
-
-function addKeyedLine(scan: Scan, text: string, line: number): void {
-  const match = keyedLine(text);
-  if (match === undefined) {
-    scan.errors.push({ code: "malformed-line", line });
-    return;
-  }
-  const { key } = match;
-  if (!KEY_SET.has(key)) {
-    scan.errors.push({ code: "unknown-key", key, line });
-  } else if (scan.entries.some((entry) => entry.key === key)) {
-    scan.errors.push({ code: "duplicate-key", key, line });
-  } else {
-    const entry = entryFor(key, match.value, line);
-    if (entry === undefined) scan.errors.push({ code: "invalid-value", key, line });
-    else scan.entries.push(entry);
-  }
-}
-
-function addBlockItem(scan: Scan, text: string, line: number): void {
-  const last = scan.entries.at(-1);
-  const value = unquote(text.slice(1));
-  if (
-    last === undefined ||
-    !last.list ||
-    last.inline === true ||
-    value === undefined ||
-    value.length === 0
-  ) {
-    scan.errors.push({ code: "malformed-line", line });
-    return;
-  }
-  last.values.push(value);
-}
-
-function isBlockItem(text: string): boolean {
-  return text.startsWith("-") && (text.length === 1 || /\s/u.test(text.charAt(1)));
-}
-
-function scanFrontMatter(lines: readonly string[]): Scan {
-  const scan: Scan = { entries: [], errors: [] };
-  lines.forEach((source, offset) => {
-    const text = source.trim();
-    if (text.length === 0 || text.startsWith("#")) return;
-    if (isBlockItem(text)) {
-      addBlockItem(scan, text, offset + 2);
-    } else {
-      addKeyedLine(scan, text, offset + 2);
-    }
-  });
-  return scan;
-}
-
-function entryOf(entries: readonly RawEntry[], key: TemplateKey): RawEntry | undefined {
-  return entries.find((entry) => entry.key === key);
-}
+const scanFrontMatter = (lines: readonly string[]): ReturnType<typeof scanTemplateFrontMatter> =>
+  scanTemplateFrontMatter(lines, KEY_SET);
 
 /** The guided editor may hold an incomplete draft while the person selects its project and type. */
 export interface JiraTemplateForm {
@@ -625,10 +464,6 @@ function rewriteLine(
   if (updating) updates.delete(keyed.key);
 }
 
-function boundedText(value: string, max: number): boolean {
-  return value.length <= max && !/\p{Cc}/u.test(value);
-}
-
 /**
  * THE rule for text a guided pick writes into a template scalar or list entry: nonblank after
  * trimming, within the grammar's length and free of control characters, so the strict reader keeps
@@ -646,61 +481,7 @@ export function isPortableJiraIssueTypeName(name: string): boolean {
   return isPortableJiraTemplateText(name) && !isJiraNativeId(name.trim());
 }
 
-class Reader {
-  public readonly errors: JiraTemplateParseError[] = [];
-  public constructor(private readonly entries: readonly RawEntry[]) {}
-
-  public scalar(key: TemplateKey, max: number): string | undefined {
-    const entry = entryOf(this.entries, key);
-    if (entry === undefined) return undefined;
-    const value = entry.values[0];
-    if (entry.list || value === undefined || !boundedText(value, max)) {
-      this.errors.push({ code: "invalid-value", key, line: entry.line });
-      return undefined;
-    }
-    return value;
-  }
-
-  public integer(key: TemplateKey, min: number, max: number): number | undefined {
-    const entry = entryOf(this.entries, key);
-    if (entry === undefined) return undefined;
-    const value = entry.values[0];
-    if (entry.list || value === undefined || !/^\d{1,4}$/u.test(value)) {
-      this.errors.push({ code: "invalid-value", key, line: entry.line });
-      return undefined;
-    }
-    const parsed = Number(value);
-    if (parsed < min || parsed > max) {
-      this.errors.push({ code: "invalid-value", key, line: entry.line });
-      return undefined;
-    }
-    return parsed;
-  }
-
-  public list(
-    key: TemplateKey,
-    max: number,
-    itemChars: number,
-    positional = false,
-  ): readonly string[] {
-    const entry = entryOf(this.entries, key);
-    if (entry === undefined) return [];
-    if (!entry.list) {
-      this.errors.push({ code: "invalid-value", key, line: entry.line });
-      return [];
-    }
-    if (entry.values.length > max) {
-      this.errors.push({ code: "limit-exceeded", key, line: entry.line });
-      return [];
-    }
-    if (!entry.values.every((value) => boundedText(value, itemChars))) {
-      this.errors.push({ code: "invalid-value", key, line: entry.line });
-      return [];
-    }
-    // A binding id list is positional: one id per typed name, so equal ids must stay in place.
-    return positional ? [...entry.values] : [...new Set(entry.values)];
-  }
-
+class Reader extends MarkdownTemplateReader<TemplateKey> {
   public pattern(key: TemplateKey): string | undefined {
     const value = this.scalar(key, JIRA_ISSUE_TEMPLATE_LIMITS.patternChars);
     if (value === undefined) return undefined;
@@ -733,22 +514,6 @@ function readActivations(reader: Reader): readonly JiraTemplateActivation[] {
     return [];
   }
   return parsed.filter((item): item is JiraTemplateActivation => item !== undefined);
-}
-
-/** Removes a trailing run of colons and blanks without a backtracking expression. */
-function withoutTrailingColons(text: string): string {
-  let end = text.length;
-  while (end > 0 && (text.charAt(end - 1) === ":" || /\s/u.test(text.charAt(end - 1)))) end -= 1;
-  return text.slice(0, end);
-}
-
-/** Normalised key shared by the template body and the description the checker reads. */
-export function normalizeJiraSectionHeading(heading: string): string {
-  const text = heading.replaceAll(/\\([\\*_+^~{}[\]!|#?.>-])/gu, "$1");
-  return withoutTrailingColons(text.replace(/[*_`]/gu, ""))
-    .replace(/\s+/gu, " ")
-    .trim()
-    .toLowerCase();
 }
 
 function bodySections(lines: readonly string[], optional: ReadonlySet<string>): readonly string[] {
@@ -1053,17 +818,6 @@ export function parseJiraIssueTemplate(markdown: string): JiraIssueTemplateParse
     errors.push({ code: "no-rules" });
   }
   return { ok: false, errors: errors.slice(0, JIRA_ISSUE_TEMPLATE_LIMITS.errors) };
-}
-
-/** Body-free description of a parse failure: closed codes, key names and line numbers only. */
-export function describeJiraTemplateParseErrors(errors: readonly JiraTemplateParseError[]): string {
-  return errors
-    .map((error) => {
-      const key = error.key === undefined ? "" : ` (${error.key})`;
-      const line = error.line === undefined ? "" : ` at line ${String(error.line)}`;
-      return `${error.code}${key}${line}`;
-    })
-    .join("; ");
 }
 
 function sameName(left: string, right: string): boolean {

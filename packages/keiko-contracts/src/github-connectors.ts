@@ -1,3 +1,19 @@
+export {
+  GITHUB_REVIEW_LANGUAGES,
+  GITHUB_REVIEW_TEMPLATE_DIRECTORY,
+  describeGitHubTemplateParseErrors,
+  isGitHubReviewTemplateDocument,
+  mentionsGitHubReviewTemplateMarker,
+  normalizeGitHubReviewHeading,
+  parseGitHubReviewTemplate,
+  readMarkdownH2Sections,
+  type GitHubReviewLanguage,
+  type GitHubReviewTemplate,
+  type GitHubReviewTemplateParseResult,
+  type GitHubReviewTemplateSection,
+  type GitHubTemplateParseError,
+} from "./github-review-template.js";
+
 export type GitHubDeployment = "github-com" | "enterprise-cloud" | "enterprise-server";
 export const MAX_GITHUB_POD_REPOSITORIES = 50;
 

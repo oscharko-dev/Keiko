@@ -35,6 +35,7 @@ interface HeadingSpan extends Heading {
   readonly endLine: number;
 }
 type Fence = { readonly char: string; readonly length: number } | "code" | "noformat" | undefined;
+type SectionSyntax = "markdown" | "jira-wiki" | "github-markdown";
 
 function leadingSpaces(line: string): number {
   let count = 0;
@@ -98,10 +99,10 @@ function wikiMacroOpening(text: string): "code" | "noformat" | undefined {
   return macro === "{code" ? "code" : "noformat";
 }
 
-function fenceOpening(line: string, syntax: "markdown" | "jira-wiki"): Fence {
+function fenceOpening(line: string, syntax: SectionSyntax): Fence {
   const text = line.trimStart();
   if (
-    syntax === "markdown" &&
+    syntax !== "jira-wiki" &&
     leadingSpaces(line) <= 3 &&
     (text.startsWith("```") || text.startsWith("~~~"))
   ) {
@@ -112,7 +113,7 @@ function fenceOpening(line: string, syntax: "markdown" | "jira-wiki"): Fence {
     if (char === "`" && text.includes("`", length)) return undefined;
     return { char, length };
   }
-  return wikiMacroOpening(text);
+  return syntax === "github-markdown" ? undefined : wikiMacroOpening(text);
 }
 
 function fenceCloses(fence: Exclude<Fence, undefined>, line: string): boolean {
@@ -138,7 +139,7 @@ class SectionReader {
   /** A plain line is held until the next line shows whether it is a setext title. */
   private pending: string | undefined;
 
-  public constructor(private readonly syntax: "markdown" | "jira-wiki" = "markdown") {}
+  public constructor(private readonly syntax: SectionSyntax = "markdown") {}
 
   public read(lines: readonly string[]): void {
     for (const [index, line] of lines.entries()) {
@@ -167,9 +168,8 @@ class SectionReader {
   }
 
   private classify(line: string): void {
-    if (line.length <= JIRA_HEADING_LINE_CHARS_MAX) {
-      const heading =
-        this.syntax === "jira-wiki" ? wikiHeading(line) : (atxHeading(line) ?? wikiHeading(line));
+    if (this.syntax === "github-markdown" || line.length <= JIRA_HEADING_LINE_CHARS_MAX) {
+      const heading = sectionHeading(line, this.syntax);
       if (heading !== undefined) {
         this.heading(heading);
         return;
@@ -182,8 +182,8 @@ class SectionReader {
       return;
     }
     const settable =
-      this.syntax === "markdown" &&
-      line.length <= JIRA_HEADING_LINE_CHARS_MAX &&
+      this.syntax !== "jira-wiki" &&
+      (this.syntax === "github-markdown" || line.length <= JIRA_HEADING_LINE_CHARS_MAX) &&
       leadingSpaces(line) <= 3;
     if (settable && substantive(line)) this.pending = line;
     else this.content(line);
@@ -204,7 +204,7 @@ class SectionReader {
   }
 
   private heading(heading: Heading, startLine = this.lineIndex): void {
-    if (heading.title.length > JIRA_HEADING_TITLE_CHARS_MAX) {
+    if (this.syntax !== "github-markdown" && heading.title.length > JIRA_HEADING_TITLE_CHARS_MAX) {
       this.content(heading.title);
       return;
     }
@@ -222,6 +222,43 @@ class SectionReader {
   private levelOf(index: number | undefined): number {
     return index === undefined ? 0 : (this.sections[index]?.level ?? 0);
   }
+}
+
+function sectionHeading(line: string, syntax: SectionSyntax): Heading | undefined {
+  if (syntax === "jira-wiki") return wikiHeading(line);
+  return atxHeading(line) ?? (syntax === "markdown" ? wikiHeading(line) : undefined);
+}
+
+export interface MarkdownH2Section {
+  readonly heading: string;
+  readonly text: string;
+  readonly line: number;
+  readonly hasContent: boolean;
+}
+
+/** GitHub Markdown H2 sections and their original content, with one-based source lines. */
+export function readMarkdownH2Sections(markdown: string): readonly MarkdownH2Section[] {
+  const lines = markdown.slice(0, DESCRIPTION_CHARS_MAX).replace(/\r\n?/gu, "\n").split("\n");
+  const reader = new SectionReader("github-markdown");
+  reader.read(lines);
+  const boundaries = reader.headings.flatMap((heading, index) =>
+    heading.level <= 2 ? [{ heading, index }] : [],
+  );
+  return boundaries.flatMap(({ heading, index }, offset) =>
+    heading.level !== 2
+      ? []
+      : [
+          {
+            heading: heading.title,
+            text: lines
+              .slice(heading.endLine, boundaries[offset + 1]?.heading.startLine)
+              .join("\n")
+              .trim(),
+            line: heading.startLine + 1,
+            hasContent: reader.sections[index]?.hasContent === true,
+          },
+        ],
+  );
 }
 
 /**
