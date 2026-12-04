@@ -82,12 +82,9 @@
 }
 
 .cmpRunStatusReadiness {
-  flex: 0 1 auto;
+  /* Keep the disclosure on its own row as the live status text changes width. */
+  flex: 1 1 100%;
   min-width: 0;
-}
-
-.cmpRunStatusReadiness[open] {
-  flex-basis: 100%;
 }
 
 .cmpRunStatusReadiness > summary {
