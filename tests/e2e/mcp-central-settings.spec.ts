@@ -10,20 +10,29 @@ const directory = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-browser-"))
 const counter = join(directory, "effects.jsonl");
 const fixture = resolve("packages/keiko-mcp/src/__tests__/browser-server.fixture.ts");
 
+const FIXTURE_SERVER_NAMES = ["browser-fixture", "browser-import-local", "browser-import-remote"];
+
+// Every test leaves the server list as it found it, also when it failed half-way, so a repeated run
+// starts from the same list. The request runs inside the paired page: the settings routes refused
+// Playwright's own request context (403), and the earlier guard returned silently on that refusal,
+// which left the fixture servers registered for every later test of the run.
 test.afterEach(async ({ page }) => {
-  const response = await page.request.get("/api/mcp/servers");
-  if (!response.ok()) return; // The cleanup API is unavailable without a live app session.
-  const snapshot = (await response.json()) as McpSettingsSnapshot;
-  const servers = snapshot.servers.filter(
-    (server) =>
-      !["browser-fixture", "browser-import-local", "browser-import-remote"].includes(server.name),
-  );
-  if (servers.length === snapshot.servers.length) return;
-  const removed = await page.request.put("/api/mcp/servers", {
-    headers: { "X-Keiko-CSRF": "1" },
-    data: { expectedRevision: snapshot.revision, servers, secrets: {} },
-  });
-  expect(removed.ok()).toBe(true);
+  if (page.url() === "about:blank") return; // The app was never opened, so nothing was added.
+  const status = await page.evaluate(async (names: readonly string[]): Promise<number> => {
+    const response = await fetch("/api/mcp/servers", { credentials: "same-origin" });
+    if (!response.ok) return response.status;
+    const snapshot = (await response.json()) as McpSettingsSnapshot;
+    const servers = snapshot.servers.filter((server) => !names.includes(server.name));
+    if (servers.length === snapshot.servers.length) return response.status;
+    const removed = await fetch("/api/mcp/servers", {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json", "X-Keiko-CSRF": "1" },
+      body: JSON.stringify({ expectedRevision: snapshot.revision, servers, secrets: {} }),
+    });
+    return removed.status;
+  }, FIXTURE_SERVER_NAMES);
+  expect(status, "removing the fixture MCP servers through the paired page").toBe(200);
 });
 
 test("central MCP settings preserve tool policy and lifecycle through real stdio @smoke", async ({
