@@ -247,12 +247,18 @@ describe(".gitleaks.toml allowlists", () => {
     const pathPattern = literalArrayPattern(table, "paths");
     expect(pathPattern.test(path)).toBe(true);
     expect(pathPattern.test(`${path}.bak`)).toBe(false);
+    expect(pathPattern.test("packages/keiko-connectors/src/other/projections.test.ts")).toBe(false);
+    expect(pathPattern.test(`vendor/${path}`)).toBe(false);
     const prefix = ["vault", "custodied", "secret"].join("-");
     const value = ["7f3a91c2", "d4e8b605"].join("");
     const line = `const TOKEN = "${prefix}-${value}";`;
     const linePattern = literalArrayPattern(table, "regexes");
     expect(linePattern.test(line)).toBe(true);
     expect(linePattern.test(line.replace(value, `${value}0`))).toBe(false);
+    expect(linePattern.test(line.replace(value, value.slice(1)))).toBe(false);
+    expect(linePattern.test(line.replace(value, `${value.slice(1)}g`))).toBe(false);
+    expect(linePattern.test(line.replace(value, value.toUpperCase()))).toBe(false);
+    expect(linePattern.test(line.replace(prefix, "vault-custodied-token"))).toBe(false);
     expect(linePattern.test(line.replace("const TOKEN", "const OTHER"))).toBe(false);
     expect(linePattern.test(`  ${line}`)).toBe(false);
     // SonarCloud reads a credential-shaped literal in this file as a leaked key (S6418).
