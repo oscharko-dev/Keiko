@@ -374,7 +374,7 @@ it.each([
         ...exchange,
         result: {
           ...envelope,
-          toolRef: { ...envelope.toolRef, canonicalId: "keiko.github.describe" as CanonicalToolId },
+          toolRef: { ...identity.toolRef, canonicalId: "keiko.github.describe" as CanonicalToolId },
           data: { description: "Synthetic catalogue metadata" },
         },
       });

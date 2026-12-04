@@ -1134,6 +1134,23 @@ function currentGitHubPodId(chat: Chat | undefined, chatId: string): string | un
   return chat?.id === chatId ? chat.githubPodBinding?.podId : undefined;
 }
 
+function ChatTurnStatus({ state }: { readonly state: ChatMessage["turnState"] }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (state !== "failed" && state !== "cancelled") return null;
+  const label = state === "failed" ? "chat.turn.failed" : "chat.turn.cancelled";
+  return (
+    <output className={styles.turnEndState} style={NATIVE_BLOCK_STYLE}>
+      {t(label)}
+    </output>
+  );
+}
+
+function showGitHubToolsBelowBubble(message: ChatMessage): boolean {
+  return (
+    message.role === "user" && message.toolTranscript?.exchanges.some(isGitHubToolExchange) === true
+  );
+}
+
 function ChatBubbleImpl({
   message,
   onOpenRunResult,
@@ -1175,7 +1192,6 @@ function ChatBubbleImpl({
   readonly layout?: "stack" | "turn";
 }): ReactNode {
   const t = useTranslate();
-  const optionalT = useOptionalWidgetTranslate();
   // GEN-PERF-CHAT-002 — settled bubbles only need activeChat (a low-frequency field). Reading it
   // from the catalog context (whose useMemo excludes draft/streamingAssistantMessage/sendStatus)
   // instead of the full-state context stops every settled bubble from re-rendering on each
@@ -1219,12 +1235,6 @@ function ChatBubbleImpl({
     isRunSummary,
     displayedMessage.content,
   );
-  let terminalTurnLabel: string | undefined;
-  if (message.turnState === "failed") terminalTurnLabel = optionalT("chat.turn.failed");
-  else if (message.turnState === "cancelled") {
-    terminalTurnLabel = optionalT("chat.turn.cancelled");
-  }
-
   useRegisterPdfCitationPreviewTarget(displayedMessage, activeChat?.id, windowId, bubbleRef);
 
   // Issue #153 — system messages carrying a workflow runId render as a structural run-summary
@@ -1234,8 +1244,7 @@ function ChatBubbleImpl({
   if (isRunSummary) {
     return <RunSummaryCard message={message} onOpenResult={onOpenRunResult} />;
   }
-  const separateGitHubTools =
-    isUser && message.toolTranscript?.exchanges.some(isGitHubToolExchange) === true;
+  const separateGitHubTools = showGitHubToolsBelowBubble(message);
   const tools = (
     <JiraChatTools
       transcript={message.toolTranscript}
@@ -1260,11 +1269,7 @@ function ChatBubbleImpl({
         className={isUser ? `chat-msg-bubble ${styles.cmpUserMessageBubble}` : "chat-msg-bubble"}
       >
         {isUser ? <div className="chat-msg-role">{t("chat.role.user")}</div> : <KeikoMessageMark />}
-        {terminalTurnLabel === undefined ? null : (
-          <output className={styles.turnEndState} style={NATIVE_BLOCK_STYLE}>
-            {terminalTurnLabel}
-          </output>
-        )}
+        <ChatTurnStatus state={message.turnState} />
         <ChatBubbleContentArea
           repositoryEvidence={evidence.evidence}
           message={displayedMessage}

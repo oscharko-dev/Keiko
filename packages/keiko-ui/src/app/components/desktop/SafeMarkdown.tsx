@@ -815,9 +815,9 @@ function renderInlineCode(
 
 function linkLabel(node: SafeMarkdownNode): ReactNode {
   return (
-    node.children?.map((part, index) =>
+    node.children?.map((part) =>
       part.kind === "inline-code" ? (
-        <code key={index} className="sm-inline-code">
+        <code key={part.start ?? part.text} className="sm-inline-code">
           {part.text}
         </code>
       ) : (

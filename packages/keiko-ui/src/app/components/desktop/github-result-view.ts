@@ -396,7 +396,7 @@ export function splitGitHubReviewProvenance(text: string): {
   readonly provenance?: string;
 } {
   const end = text.lastIndexOf("\n\nReview provenance | ");
-  return end < 0 || text.indexOf("\n", end + 2) >= 0
+  return end < 0 || text.includes("\n", end + 2)
     ? { body: text }
     : { body: text.slice(0, end), provenance: text.slice(end + 2) };
 }

@@ -203,6 +203,7 @@ function tryInlineCode(
   pos: number,
   textStart: number,
   spans: ReadonlyMap<number, CodeSpanEnd>,
+  includeSourceOffset = false,
 ): number {
   if (raw[pos] !== "`") return -1;
   const close = spans.get(pos);
@@ -210,7 +211,11 @@ function tryInlineCode(
   flushText(nodes, raw, textStart, pos);
   const text = raw.slice(pos + close.length, close.start).replaceAll(/\r\n?|\n/gu, " ");
   const padded = text.startsWith(" ") && text.endsWith(" ") && /[^ ]/u.test(text);
-  nodes.push({ kind: "inline-code", text: padded ? text.slice(1, -1) : text });
+  nodes.push({
+    kind: "inline-code",
+    text: padded ? text.slice(1, -1) : text,
+    ...(includeSourceOffset ? { start: pos } : {}),
+  });
   return close.start + close.length;
 }
 
@@ -355,7 +360,7 @@ function linkCodeSpans(text: string): readonly SafeMarkdownNode[] | undefined {
   let start = 0;
   let pos = 0;
   while (pos < text.length) {
-    const end = tryInlineCode(nodes, text, pos, start, spans);
+    const end = tryInlineCode(nodes, text, pos, start, spans, true);
     if (end !== -1) start = end;
     pos = end === -1 ? pos + 1 : end;
   }

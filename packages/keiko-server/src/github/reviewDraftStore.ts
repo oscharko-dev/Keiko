@@ -17,7 +17,7 @@ export function gitHubReviewDrafts(
 ): {
   readonly latest: () => GitHubReviewDraft | undefined;
   readonly stage: (review: Omit<GitHubReviewDraft, "id">) => GitHubReviewDraft | undefined;
-  readonly find: (id: string, digest: string) => GitHubReviewDraft | undefined;
+  readonly read: (id: string, digest: string) => GitHubReviewDraft | undefined;
   readonly complete: (id: string) => void;
 } {
   const drafts = connectorDraftsForStore(store);
@@ -30,7 +30,7 @@ export function gitHubReviewDrafts(
       const staged = drafts.append(owner, undefined, fingerprint, [{ review, ref: "review" }]);
       return staged.ok ? extract(staged.draft) : undefined;
     },
-    find: (id, digest): GitHubReviewDraft | undefined => {
+    read: (id, digest): GitHubReviewDraft | undefined => {
       const current = drafts.get(id, owner);
       const draft = current?.fingerprint === fingerprint ? extract(current) : undefined;
       return draft?.digest === digest ? draft : undefined;

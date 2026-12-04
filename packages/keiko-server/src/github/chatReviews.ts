@@ -348,7 +348,7 @@ async function submitReview(
   argumentsDigest: string,
 ): Promise<GitHubReviewSubmitResult> {
   const ports = chatWritePorts(options, GITHUB_SUBMIT_REVIEW, signal);
-  const draft = drafts.find(id, digest);
+  const draft = drafts.read(id, digest);
   const event = publicationEvent(options, id, digest);
   if (draft === undefined || event === undefined)
     return reportWorkflow(options, "confirm", NOT_CONFIRMED);
@@ -434,7 +434,7 @@ function publicationAction(
   if (event === undefined) return undefined;
   const language = options.reviewLanguage ?? "en";
   const draft =
-    selected === undefined ? drafts.latest() : drafts.find(selected.draftId, selected.digest);
+    selected === undefined ? drafts.latest() : drafts.read(selected.draftId, selected.digest);
   if (draft !== undefined)
     return { kind: "submit", choice: { draftId: draft.id, digest: draft.digest, event }, language };
   reportWorkflow(options, "confirm", NOT_CONFIRMED);
@@ -463,7 +463,7 @@ function allowsReviewOperation(
     const choice = options.publicationChoice;
     return choice === undefined
       ? requestedReviewEvent(text) !== undefined && drafts.latest() !== undefined
-      : drafts.find(choice.draftId, choice.digest) !== undefined;
+      : drafts.read(choice.draftId, choice.digest) !== undefined;
   }
   return (
     operation === GITHUB_REPLY_TO_REVIEW_COMMENT &&

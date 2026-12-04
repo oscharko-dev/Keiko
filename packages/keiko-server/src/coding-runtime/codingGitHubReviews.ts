@@ -120,7 +120,7 @@ function findDraft(
 ): GitHubReviewDraft | undefined {
   const { draftId, digest } = args;
   if (typeof draftId !== "string" || typeof digest !== "string") return undefined;
-  return drafts.find(draftId, digest);
+  return drafts.read(draftId, digest);
 }
 
 function replyAllowed(options: Options, comment: unknown, bareCommand = false): boolean {
@@ -320,7 +320,7 @@ function reviewTools(
     },
     submit: async (id, digest, event = "COMMENT"): Promise<GitHubReviewSubmitResult> => {
       const ports = journalFor(options, context, GITHUB_SUBMIT_REVIEW);
-      const draft = drafts.find(id, digest);
+      const draft = drafts.read(id, digest);
       if (ports === undefined || draft === undefined)
         return recordNativeRefusal(
           options,

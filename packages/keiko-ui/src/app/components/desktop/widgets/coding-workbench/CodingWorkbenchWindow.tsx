@@ -3229,17 +3229,18 @@ function usePermissionButtonLabels(
   t: CodingWorkbenchTranslate,
 ): { readonly approve: string; readonly deny: string } {
   const reviewT = useOptionalWidgetTranslate();
-  const approve =
-    github === undefined
-      ? t("codingWorkbench.approval.approve")
-      : reviewT(
-          github.replyTo === undefined ? "githubReview.publishReview" : "githubReview.publishReply",
-        );
-  const deny =
-    github === undefined
-      ? t("codingWorkbench.approval.deny")
-      : reviewT("githubReview.declinePublication");
-  return { approve, deny };
+  if (github === undefined) {
+    return {
+      approve: t("codingWorkbench.approval.approve"),
+      deny: t("codingWorkbench.approval.deny"),
+    };
+  }
+  return {
+    approve: reviewT(
+      github.replyTo === undefined ? "githubReview.publishReview" : "githubReview.publishReply",
+    ),
+    deny: reviewT("githubReview.declinePublication"),
+  };
 }
 
 function ApprovalDecisionControls({

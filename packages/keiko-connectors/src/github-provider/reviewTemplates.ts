@@ -283,17 +283,21 @@ async function remoteTemplates(
   });
 }
 
-async function readRemoteTemplates(
+function readRemoteTemplates(
   options: TemplateOptions,
   source: Omit<RemoteSource, "path">,
   work: SelectionWork,
   paths: readonly string[],
   failures: number,
 ): Promise<void> {
+  let pending = Promise.resolve();
   for (const path of paths) {
-    if (work.unavailable.length > failures) break;
-    await remoteTemplate({ ...source, path }, options, work);
+    pending = pending.then(() => {
+      if (work.unavailable.length > failures) return;
+      return remoteTemplate({ ...source, path }, options, work);
+    });
   }
+  return pending;
 }
 
 function matches(
