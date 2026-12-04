@@ -89,6 +89,50 @@ it.each(["before", "after"] as const)(
 );
 
 describe("GitHub connector connection over governed HTTP", () => {
+  it("proves a changed address class prevented the write before credentials were acquired", async () => {
+    const endpoints = githubConnectionEndpoints("https://127.0.0.1");
+    if (endpoints === undefined) throw new Error("Missing fixture target");
+    const resolveToken = vi.fn(() => TOKEN);
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(
+      requestGatewayGitHubWrite(
+        { fetchImpl, gatewayLog, resolveToken },
+        { endpoints, addressClass: "public" },
+        { kind: "reply-review-comment", repositoryId: 8, number: 2, comment: 44, body: "Fixture" },
+      ),
+    ).resolves.toMatchObject({ kind: "transport-failure", notDispatched: true });
+    expect(resolveToken).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("leaves a transport failure after a possible write dispatch unverified", async () => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing fixture target");
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.reject(new Error("Synthetic lost reply")));
+    await expect(
+      requestGatewayGitHubWrite(
+        { fetchImpl, gatewayLog, resolveToken: () => TOKEN },
+        { endpoints, addressClass: "public" },
+        { kind: "reply-review-comment", repositoryId: 8, number: 2, comment: 44, body: "Fixture" },
+      ),
+    ).resolves.toEqual({ kind: "transport-failure", reason: "unreachable" });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a locally invalid credential distinguishable from a native 401", async () => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing fixture target");
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(
+      requestGatewayGitHubWrite(
+        { fetchImpl, gatewayLog, resolveToken: () => "not a valid credential" },
+        { endpoints, addressClass: "public" },
+        { kind: "reply-review-comment", repositoryId: 8, number: 2, comment: 44, body: "Fixture" },
+      ),
+    ).resolves.toMatchObject({ kind: "response", status: 401, notDispatched: true });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("reports a byte-truncated review comment page and preserves a smaller native page", async () => {
     const endpoints = githubConnectionEndpoints("https://github.com");
     if (endpoints === undefined) throw new Error("Missing fixture target");

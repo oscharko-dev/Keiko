@@ -348,26 +348,45 @@ it("reconciles an unproven 503 when GitHub already applied the review", async ()
   expect(write).toHaveBeenCalledTimes(1);
 });
 
-it("keeps a proved pre-dispatch connection loss retryable on a fresh approval", async () => {
-  const { ports, write, nextTurn, consume } = fixture();
-  write.mockResolvedValueOnce({ kind: "stale-connection", notDispatched: true });
-  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
-    outcome: "refused",
-    reason: "connection-changed",
-    notDispatched: true,
-  });
-  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
-    outcome: "refused",
-    reason: "confirmation-required",
-  });
-  nextTurn();
-  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
-    outcome: "published",
-    reviewId: 42,
-  });
-  expect(write).toHaveBeenCalledTimes(2);
-  expect(consume).toHaveBeenCalledTimes(2);
-});
+it.each([
+  { response: { kind: "stale-connection", notDispatched: true }, reason: "connection-changed" },
+  {
+    response: { kind: "transport-failure", reason: "target-refused", notDispatched: true },
+    reason: "target-refused",
+  },
+  {
+    response: {
+      kind: "response",
+      status: 401,
+      headers: new Headers(),
+      body: undefined,
+      notDispatched: true,
+    },
+    reason: "invalid-or-expired-token",
+  },
+] as const)(
+  "keeps a proved pre-dispatch refusal ($reason) retryable only with a fresh approval",
+  async ({ response, reason }) => {
+    const { ports, write, nextTurn, consume } = fixture();
+    write.mockResolvedValueOnce(response);
+    await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
+      outcome: "refused",
+      reason,
+      notDispatched: true,
+    });
+    await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
+      outcome: "refused",
+      reason: "confirmation-required",
+    });
+    nextTurn();
+    await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
+      outcome: "published",
+      reviewId: 42,
+    });
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(consume).toHaveBeenCalledTimes(2);
+  },
+);
 
 it.each([503, 408, 429])("reconciles an unproven HTTP %i without sending again", async (status) => {
   const { ports, write, consume } = fixture();

@@ -540,7 +540,7 @@ function createdEffect(
     return { outcome: "refused", reason: "approval-stale", notDispatched: response.notDispatched };
   const parsed = gitHubReviewReadReply(response);
   if (!("reason" in parsed)) return { id: nativeId(gitHubJsonObject(parsed.body)?.id) };
-  if (response.kind !== "response" && response.notDispatched === true)
+  if (response.notDispatched === true)
     return { outcome: "refused", reason: parsed.reason, notDispatched: true };
   const status = nativeRefusalStatus(response);
   return status === undefined

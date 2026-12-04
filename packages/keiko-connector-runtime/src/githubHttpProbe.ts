@@ -455,9 +455,10 @@ async function requestGitHubOperation(
     options.signal?.throwIfAborted();
     return result;
   } catch (error) {
-    if (phase === "write" && !dispatchState.mayHaveDispatched && options.signal?.aborted === true)
+    const notDispatched = phase === "write" && !dispatchState.mayHaveDispatched;
+    if (notDispatched && options.signal?.aborted === true)
       return { kind: "cancelled", notDispatched: true };
-    return recordGitHubOperationFailure(options, error, phase, dispatchState.mayHaveDispatched);
+    return recordGitHubOperationFailure(options, error, phase, notDispatched);
   }
 }
 
@@ -465,25 +466,23 @@ function recordGitHubOperationFailure(
   options: GitHubGatewayHttpOptions,
   error: unknown,
   phase: "read" | "write",
-  mayHaveDispatched: boolean,
+  notDispatched: boolean,
 ): GitHubHttpReadResult {
   options.signal?.throwIfAborted();
+  const evidence = notDispatched ? { notDispatched: true as const } : {};
   if (error instanceof GitHubConnectionCustodyError) {
-    if (error.code === "changed" || error.code === "authorization-changed") {
-      return phase === "write" && !mayHaveDispatched
-        ? { kind: "stale-connection", notDispatched: true }
-        : { kind: "stale-connection" };
-    }
+    if (error.code === "changed" || error.code === "authorization-changed")
+      return { kind: "stale-connection", ...evidence };
     throw error;
   }
   if (error instanceof GitHubConnectionStorageError) throw error;
   const reason = gatewayFailureReason(error);
   recordGitHubTransportFailure(options, phase, reason);
   if (reason === "credential-in-body")
-    return { kind: "transport-failure", reason: "credential-reflected", notDispatched: true };
+    return { kind: "transport-failure", reason: "credential-reflected", ...evidence };
   if (reason === "invalid-or-expired-token")
-    return { kind: "response", status: 401, headers: new Headers(), body: undefined };
-  return { kind: "transport-failure", reason };
+    return { kind: "response", status: 401, headers: new Headers(), body: undefined, ...evidence };
+  return { kind: "transport-failure", reason, ...evidence };
 }
 
 function gatewayFailureReason(error: unknown): TransportFailure {

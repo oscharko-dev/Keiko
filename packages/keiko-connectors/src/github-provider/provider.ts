@@ -57,10 +57,11 @@ import type { GitHubReviewReadTool } from "./reviewPull.js";
 import { createGitHubReviewWorkflowTools, type GitHubReviewToolSession } from "./reviewTools.js";
 import { createGitHubReviewTurnState } from "./reviewTurnState.js";
 
-export type GitHubHttpReadResult =
-  | (Exclude<GitHubProbeResult, GitHubProbeResponse> & { readonly notDispatched?: true })
-  | { readonly kind: "stale-connection"; readonly notDispatched?: true }
-  | GitHubReadResponse;
+export type GitHubHttpReadResult = (
+  | Exclude<GitHubProbeResult, GitHubProbeResponse>
+  | { readonly kind: "stale-connection" }
+  | GitHubReadResponse
+) & { readonly notDispatched?: true };
 
 /**
  * A read response. The transport keeps the credential; `exposesCredential` lets the projection ask
