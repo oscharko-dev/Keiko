@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "692c1160432ee9990e7886c60f49c905d02deae57bad4ca6795b4ac1e13a07ac",
+    "catalogDigest": "a50dfdd78822367897960aa5cbdc52203f128dfe29cf236f57bb0a9d8cc4b69d",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -4499,8 +4499,8 @@
         "failureClasses": ["chat-tool-transcript"],
         "proofIds": ["chat.tool-turn.batch-draft-offer.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/chat-tool-turn-ending.ts:639",
-        "emitterSites": ["packages/keiko-server/src/chat-tool-turn-ending.ts:686"]
+        "registrationSite": "packages/keiko-server/src/chat-tool-turn-ending.ts:637",
+        "emitterSites": ["packages/keiko-server/src/chat-tool-turn-ending.ts:684"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -4590,8 +4590,7 @@
               "announced-create",
               "tool-call-as-text",
               "approval-not-requested",
-              "report-download-missing",
-              "github-review-evidence"
+              "report-download-missing"
             ]
           },
           "omittedFindingCount": {
@@ -4632,7 +4631,7 @@
         "proofIds": ["chat.tool-turn.corrected.line"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/chat-tool-turn-ending.ts:465",
-        "emitterSites": ["packages/keiko-server/src/chat-tool-turn-ending.ts:621"]
+        "emitterSites": ["packages/keiko-server/src/chat-tool-turn-ending.ts:619"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36406,6 +36405,16 @@
             "required": false,
             "values": ["files", "runs", "statuses", "reviews", "threads"]
           },
+          "riskCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "omittedRiskCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
           "language": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -36459,72 +36468,11 @@
         "failureClasses": ["github-operation-read"],
         "proofIds": ["github.review.facts.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:70",
+        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:69",
         "emitterSites": [
-          "packages/keiko-server/src/github/reviewActivity.ts:383",
-          "packages/keiko-server/src/github/reviewActivity.ts:405"
+          "packages/keiko-server/src/github/reviewActivity.ts:329",
+          "packages/keiko-server/src/github/reviewActivity.ts:352"
         ]
-      },
-      {
-        "contractKind": "activity-log-operation",
-        "schemaVersion": 1,
-        "op": "github.review.summary-answer",
-        "category": "gateway",
-        "owner": "keiko-server",
-        "emitter": "github.reviewActivity.recordGitHubReviewAnswer",
-        "fields": {
-          "completeness": {
-            "type": "string",
-            "dataClass": "completeness-state",
-            "required": true
-          },
-          "loss": {
-            "type": "string",
-            "dataClass": "loss-state",
-            "required": true
-          },
-          "outcome": {
-            "type": "string",
-            "dataClass": "closed-enum",
-            "required": true,
-            "values": ["linked", "facts-only", "facts-unavailable"]
-          },
-          "language": {
-            "type": "string",
-            "dataClass": "closed-enum",
-            "required": true,
-            "values": ["en", "de"]
-          },
-          "accepted": {
-            "type": "integer",
-            "dataClass": "count",
-            "required": true
-          },
-          "omitted": {
-            "type": "integer",
-            "dataClass": "count",
-            "required": true
-          },
-          "independent": {
-            "type": "integer",
-            "dataClass": "count",
-            "required": true
-          }
-        },
-        "causal": "correlation",
-        "lifecycle": "end",
-        "diagnosticWhen": [
-          {
-            "field": "outcome",
-            "values": ["facts-unavailable"]
-          }
-        ],
-        "analyzerProjection": "timeline",
-        "failureClasses": ["github-operation-read"],
-        "proofIds": ["github.review.summary-answer.body-free"],
-        "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:125",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:368"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36622,8 +36570,8 @@
         "failureClasses": ["github-review-template"],
         "proofIds": ["github.review.template.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:23",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:425"]
+        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:22",
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:372"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36737,8 +36685,8 @@
         "failureClasses": ["github-review-workflow"],
         "proofIds": ["github.review.workflow.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:158",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:260"]
+        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:118",
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:220"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -57227,27 +57175,15 @@
         "requiredLifecycleOperations": {
           "start": [],
           "state": [],
-          "end": ["github.operation.read", "github.review.facts", "github.review.summary-answer"],
+          "end": ["github.operation.read", "github.review.facts"],
           "failure": [],
           "loss": []
         },
-        "requiredCausalOperations": [
-          "github.operation.read",
-          "github.review.facts",
-          "github.review.summary-answer"
-        ],
+        "requiredCausalOperations": ["github.operation.read", "github.review.facts"],
         "requiredLossOperations": [],
-        "requiredProofOperations": [
-          "github.operation.read",
-          "github.review.facts",
-          "github.review.summary-answer"
-        ],
+        "requiredProofOperations": ["github.operation.read", "github.review.facts"],
         "requiredReplayProofIds": [],
-        "requiredResourceOperations": [
-          "github.operation.read",
-          "github.review.facts",
-          "github.review.summary-answer"
-        ],
+        "requiredResourceOperations": ["github.operation.read", "github.review.facts"],
         "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
@@ -109631,7 +109567,7 @@
           "lifecycleOperations": {
             "start": [],
             "state": [],
-            "end": ["github.operation.read", "github.review.facts", "github.review.summary-answer"],
+            "end": ["github.operation.read", "github.review.facts"],
             "failure": [],
             "loss": []
           },
@@ -109643,18 +109579,10 @@
             {
               "op": "github.review.facts",
               "mode": "correlation"
-            },
-            {
-              "op": "github.review.summary-answer",
-              "mode": "correlation"
             }
           ],
           "lossSignals": [],
-          "resourceSignals": [
-            "github.operation.read",
-            "github.review.facts",
-            "github.review.summary-answer"
-          ],
+          "resourceSignals": ["github.operation.read", "github.review.facts"],
           "replayReferences": [],
           "operations": [
             {
@@ -109732,6 +109660,12 @@
                   "required": false
                 },
                 {
+                  "name": "omittedRiskCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -109756,6 +109690,12 @@
                   "required": false
                 },
                 {
+                  "name": "riskCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
                   "name": "source",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -109774,54 +109714,6 @@
                 "causeChain": false
               },
               "proofIds": ["github.review.facts.body-free"],
-              "replayReferences": [],
-              "missingObligations": []
-            },
-            {
-              "op": "github.review.summary-answer",
-              "owner": "keiko-server",
-              "category": "gateway",
-              "lifecycle": "end",
-              "causal": "correlation",
-              "analyzerProjection": "timeline",
-              "safeContextFields": [
-                {
-                  "name": "accepted",
-                  "type": "integer",
-                  "dataClass": "count",
-                  "required": true
-                },
-                {
-                  "name": "independent",
-                  "type": "integer",
-                  "dataClass": "count",
-                  "required": true
-                },
-                {
-                  "name": "language",
-                  "type": "string",
-                  "dataClass": "closed-enum",
-                  "required": true
-                },
-                {
-                  "name": "omitted",
-                  "type": "integer",
-                  "dataClass": "count",
-                  "required": true
-                },
-                {
-                  "name": "outcome",
-                  "type": "string",
-                  "dataClass": "closed-enum",
-                  "required": true
-                }
-              ],
-              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
-              "frameCauseEvidence": {
-                "frames": false,
-                "causeChain": false
-              },
-              "proofIds": ["github.review.summary-answer.body-free"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -129886,7 +129778,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-tool-turn.ts:495",
+      "site": "packages/keiko-server/src/chat-tool-turn.ts:486",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -130824,7 +130716,7 @@
     {
       "op": "chat.tool-turn.batch-draft-offer",
       "category": "process",
-      "site": "packages/keiko-server/src/chat-tool-turn-ending.ts:642",
+      "site": "packages/keiko-server/src/chat-tool-turn-ending.ts:640",
       "package": "keiko-server"
     },
     {
@@ -133764,25 +133656,19 @@
     {
       "op": "github.review.facts",
       "category": "gateway",
-      "site": "packages/keiko-server/src/github/reviewActivity.ts:73",
-      "package": "keiko-server"
-    },
-    {
-      "op": "github.review.summary-answer",
-      "category": "gateway",
-      "site": "packages/keiko-server/src/github/reviewActivity.ts:128",
+      "site": "packages/keiko-server/src/github/reviewActivity.ts:72",
       "package": "keiko-server"
     },
     {
       "op": "github.review.template",
       "category": "gateway",
-      "site": "packages/keiko-server/src/github/reviewActivity.ts:26",
+      "site": "packages/keiko-server/src/github/reviewActivity.ts:25",
       "package": "keiko-server"
     },
     {
       "op": "github.review.workflow",
       "category": "gateway",
-      "site": "packages/keiko-server/src/github/reviewActivity.ts:161",
+      "site": "packages/keiko-server/src/github/reviewActivity.ts:121",
       "package": "keiko-server"
     },
     {
@@ -136059,7 +135945,6 @@
     "github.operation.read",
     "github.pod.activity",
     "github.review.facts",
-    "github.review.summary-answer",
     "github.review.template",
     "github.review.workflow",
     "github.transport.failed",

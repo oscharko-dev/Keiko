@@ -6,6 +6,7 @@ import {
   gitHubResultTitle,
   gitHubResultView,
   isGitHubToolExchange,
+  annotatedGitHubSummaryCards,
   type GitHubResultView,
 } from "./github-result-view";
 import { JiraHumanInput } from "./JiraHumanInput";
@@ -686,9 +687,11 @@ function visibleToolCards(
 ): { readonly exchanges: readonly ChatToolExchange[]; readonly cards: boolean } {
   const all = transcript?.exchanges ?? [];
   const reads = requirementsReadGroups(all);
+  const folded = annotatedGitHubSummaryCards(all);
   const exchanges = all.filter(
     (exchange) =>
       !reads.folded.has(exchange.call.id) &&
+      !folded.has(exchange.call.id) &&
       (exchange.approval !== undefined ||
         exchange.humanInput !== undefined ||
         reads.cards.has(exchange.call.id) ||

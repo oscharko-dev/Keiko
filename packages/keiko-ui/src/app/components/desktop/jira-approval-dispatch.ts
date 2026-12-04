@@ -9,8 +9,8 @@ import type { ChatToolExchange, ChatTurnState } from "@oscharko-dev/keiko-contra
  */
 export type JiraApprovalDispatch = "not-dispatched" | "unknown";
 
-function outcomeOf(result: NonNullable<ChatToolExchange["result"]>): unknown {
-  const data: unknown = result.data;
+function outcomeOf(result: ChatToolExchange["result"]): unknown {
+  const data: unknown = result?.data;
   return typeof data === "object" && data !== null && "outcome" in data ? data.outcome : undefined;
 }
 /**
@@ -28,8 +28,45 @@ export function gitHubReviewRevokedBeforeClaim(
 ): boolean {
   return (
     approval?.kind === "mcp-chat-write" &&
+    approval.githubReview !== undefined &&
     approval.state === "revoked" &&
     approval.revokedBeforeClaim === true
+  );
+}
+
+function refusedGitHubConfirmation(result: ChatToolExchange["result"]): boolean {
+  const data = result?.data;
+  // These refusals come from the confirmation guard before it can hand off to GitHub.
+  return (
+    outcomeOf(result) === "refused" &&
+    data !== null &&
+    typeof data === "object" &&
+    "reason" in data &&
+    (data.reason === "approval-expired" || data.reason === "confirmation-declined")
+  );
+}
+
+/** Historic approval states alone cannot establish that GitHub received no write. */
+export function gitHubReviewNotPublished(
+  exchange: ChatToolExchange,
+  turnState: ChatTurnState | undefined,
+): boolean {
+  const { approval, result, mutationOutcome } = exchange;
+  if (approval?.kind !== "mcp-chat-write" || approval.githubReview === undefined) return false;
+  return mutationOutcome === undefined
+    ? jiraApprovalDispatch({ approval, turnState, result }) === "not-dispatched"
+    : mutationOutcome === "not-dispatched";
+}
+
+function githubConfirmationNeverSent(
+  approval: ChatToolWriteApprovalView,
+  result: ChatToolExchange["result"],
+): boolean {
+  return (
+    gitHubReviewRevokedBeforeClaim(approval) ||
+    (approval.kind === "mcp-chat-write" &&
+      approval.githubReview !== undefined &&
+      refusedGitHubConfirmation(result))
   );
 }
 
@@ -39,7 +76,7 @@ export function jiraApprovalDispatch(input: {
   readonly turnState: ChatTurnState | undefined;
 }): JiraApprovalDispatch {
   const { approval, result, turnState } = input;
-  if (gitHubReviewRevokedBeforeClaim(approval)) return "not-dispatched";
+  if (githubConfirmationNeverSent(approval, result)) return "not-dispatched";
   if (result !== undefined)
     return outcomeOf(result) === "not-dispatched" ? "not-dispatched" : "unknown";
   if (approval.state === "pending")

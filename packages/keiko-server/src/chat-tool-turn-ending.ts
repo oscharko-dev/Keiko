@@ -497,7 +497,6 @@ const CORRECTED = defineActivityLogOperation({
         "tool-call-as-text",
         "approval-not-requested",
         "report-download-missing",
-        "github-review-evidence",
       ],
     },
     omittedFindingCount: {
@@ -560,8 +559,7 @@ interface ChatToolTurnCorrectionInput {
     | "announced-create"
     | "tool-call-as-text"
     | "approval-not-requested"
-    | "report-download-missing"
-    | "github-review-evidence";
+    | "report-download-missing";
   readonly omittedFindingCount?: number;
   readonly mismatchedRequirementCount?: number;
   readonly unsupportedKeyCount?: number;

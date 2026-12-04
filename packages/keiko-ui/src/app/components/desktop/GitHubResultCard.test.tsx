@@ -251,6 +251,7 @@ it("keeps a GitHub folder name literal in the review summary", () => {
   );
   const card = screen.getByRole("region", { name: "Pull request summary" });
   expect(within(card).getByText(FOLDER_WITH_BACKTICK, { selector: "code" })).toBeVisible();
+  expect(within(card).getByText("No risks named.")).toBeVisible();
 });
 
 it("links each GitHub file and check named by the summary evidence to its canonical target", async () => {
@@ -288,6 +289,61 @@ it("links each GitHub file and check named by the summary evidence to its canoni
     check,
   );
   expect(within(card).queryByRole("link", { name: /Unrelated check/u })).toBeNull();
+});
+
+it("replaces the first fact card with the annotated summary for the same revision", () => {
+  const pull = "https://github.com/fixture/project/pull/33";
+  const data = {
+    operation: "github.review-summary",
+    repository: "fixture/project",
+    number: 33,
+    revision: "a".repeat(40),
+    summaryPage: 1,
+    summaryUrl: pull,
+    outcome: "succeeded",
+    factBlock: "GitHub reports no checks.",
+  };
+  const first = readExchange(data);
+  const annotation = readExchange({
+    ...data,
+    riskStatements: [
+      {
+        text: "Routing needs a closer look.",
+        links: [
+          {
+            id: "file-" + "c".repeat(64),
+            label: "src/app/[id]/page.tsx",
+            href: pull + "/files#diff-" + "c".repeat(64),
+          },
+        ],
+      },
+    ],
+    omittedRisks: 1,
+  });
+  render(
+    <I18nProvider>
+      <JiraChatTools
+        transcript={{
+          schemaVersion: 1,
+          exchanges: [
+            first,
+            { ...annotation, call: { ...annotation.call, id: "risk-annotation" } },
+          ],
+        }}
+        turnState="completed"
+      />
+    </I18nProvider>,
+  );
+  const summary = screen.getByRole("region", { name: "Pull request summary" });
+  expect(within(summary).getByText("GitHub reports no checks.")).toBeVisible();
+  const risks = within(summary).getByRole("region", { name: "Risks" });
+  expect(within(risks).getByText("Routing needs a closer look.")).toBeVisible();
+  expect(within(risks).getByRole("link", { name: /src\/app\/\[id\]\/page\.tsx/u })).toHaveAttribute(
+    "href",
+    pull + "/files#diff-" + "c".repeat(64),
+  );
+  expect(within(risks).getByText(/left out 1 risk/u)).toBeVisible();
+  expect(within(risks).queryByText("No risks named.")).toBeNull();
 });
 
 it("shows the same literal folder name in the confirmation preview", () => {
@@ -417,10 +473,11 @@ it("shows provenance as a labelled disclosure on the staged review", async () =>
       operation: "github.stage-review",
       outcome: "staged",
       body:
-        "A synthetic preview.\n\nReview provenance | Head " +
-        "a".repeat(40) +
-        " | Template revision checklist v1 | Template revision " +
+        "A synthetic preview.\n\nReview provenance | Template revision checklist v1" +
+        " | Template revision " +
         "b".repeat(40) +
+        " | Head " +
+        "a".repeat(40) +
         " | Check conforms | Prepared with Keiko",
       ...DRAFT_BINDING,
     }),

@@ -2564,6 +2564,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "After you confirm, this review appears on GitHub under your account.",
   "githubReview.consequenceReply":
     "After you confirm, this reply appears on GitHub under your account.",
+  "githubReview.summaryRisks": "Risks",
+  "githubReview.summaryNoRisks": "No risks named.",
+  "githubReview.summaryOmittedRisks":
+    "Keiko left out {count} risk statements because it could not verify their sources.",
+  "githubReview.notPublished": "Not published",
   "githubReview.publishReview": "Publish review",
   "githubReview.publishReply": "Publish reply",
   "githubReview.declinePublication": "Do not publish",

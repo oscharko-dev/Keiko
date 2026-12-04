@@ -109,6 +109,9 @@ it("keeps verified risk links, records omitted inputs and recomputes the exact p
   });
   if ("reason" in result) throw new Error(result.reason);
   expect(result.body).toContain(`Linked risk. ([src/main.ts](${HREF}))`);
+  const sections = readMarkdownH2Sections(result.body);
+  expect(sections.find(({ heading }) => heading === "Summary")?.text).not.toContain("Linked risk.");
+  expect(sections.find(({ heading }) => heading === "Risks")?.text).toContain("Linked risk.");
   expect(result.body).toContain("- Changed files:");
   expect(result.body).toContain("\n- Checks are green");
   expect(result.body).not.toContain("Unsupported risk.");

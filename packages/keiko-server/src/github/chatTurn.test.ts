@@ -82,15 +82,15 @@ interface FixtureOptions {
   readonly actions?: readonly ModelAction[];
   readonly followUp?: ModelAction;
   readonly finalText?: string;
-  readonly repairedText?: string;
-  readonly structuredResponse?: boolean;
+  readonly jiraProjects?: readonly {
+    readonly id: string;
+    readonly key: string;
+    readonly name: string;
+  }[];
   readonly afterFirstOffer?: () => Promise<void>;
 }
 
-function fixtureConfiguration(
-  verified: boolean,
-  structuredResponse: boolean,
-): Record<string, unknown> {
+function fixtureConfiguration(verified: boolean): Record<string, unknown> {
   const provider = {
     modelId: MODEL,
     baseUrl: "https://model.example.invalid/v1",
@@ -107,8 +107,6 @@ function fixtureConfiguration(
         contextWindow: 32768,
         maxOutputTokens: RESERVED_OUTPUT_TOKENS,
         toolCalling: true,
-        structuredOutput: structuredResponse,
-        supportsResponseFormat: structuredResponse,
         ...(verified
           ? {
               toolCallingVerification: {
@@ -168,13 +166,12 @@ function scriptedModel(calls: GatewayCallRequest[], options: FixtureOptions): Mo
         });
       });
       if (calls.length === 1) await options.afterFirstOffer?.();
-      const finalText =
-        request.toolCatalog === undefined
-          ? (options.repairedText ?? options.finalText)
-          : options.finalText;
       return {
         modelId: MODEL,
-        content: toolCalls.length === 0 ? (finalText ?? "Finished the requested observation.") : "",
+        content:
+          toolCalls.length === 0
+            ? (options.finalText ?? "Finished the requested observation.")
+            : "",
         finishReason: toolCalls.length === 0 ? "stop" : "tool_calls",
         toolCalls,
         structuredOutput: null,
@@ -259,8 +256,13 @@ function jiraMetadata(ownerDigest: string): AtlassianCredentialMetadata {
   };
 }
 
-function installJira(deps: UiHandlerDeps, ownerDigest: string): Mock<() => void> {
+function installJira(
+  deps: UiHandlerDeps,
+  ownerDigest: string,
+  projects: FixtureOptions["jiraProjects"] = [],
+): Mock<() => void> {
   const jira = vi.fn<() => void>();
+  const bodyText = JSON.stringify(projects);
   const credentials = deps.atlassianConnectorCredentials;
   if (credentials === undefined) throw new Error("Missing Jira credential composition");
   vi.spyOn(credentials.custody, "list").mockReturnValue([jiraMetadata(ownerDigest)]);
@@ -274,8 +276,8 @@ function installJira(deps: UiHandlerDeps, ownerDigest: string): Mock<() => void>
         return Promise.resolve({
           kind: "response",
           status: 200,
-          bodyText: "[]",
-          bodyBytes: 2,
+          bodyText,
+          bodyBytes: Buffer.byteLength(bodyText),
           truncated: false,
         });
       },
@@ -422,9 +424,7 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   const calls: GatewayCallRequest[] = [];
   writeFileSync(
     join(root, "keiko.config.json"),
-    JSON.stringify(
-      fixtureConfiguration(options.verified ?? true, options.structuredResponse ?? false),
-    ),
+    JSON.stringify(fixtureConfiguration(options.verified ?? true)),
   );
   const deps = newFixtureDeps(root, scriptedModel(calls, options), log);
   cleanups.push(async (): Promise<void> => {
@@ -436,7 +436,10 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   const ownerDigest = jiraChatActorDigest(deps);
   if (ownerDigest === undefined) throw new Error("Missing synthetic Pod owner");
   const gitHub = await installGitHub(deps, root, ownerDigest, log, options);
-  const jira = options.jira === true ? installJira(deps, ownerDigest) : vi.fn<() => void>();
+  const jira =
+    options.jira === true
+      ? installJira(deps, ownerDigest, options.jiraProjects)
+      : vi.fn<() => void>();
   deps.store.createProject(root);
   const chat = deps.store.createChat(root, "Synthetic GitHub Chat", MODEL);
   deps.store.updateChat(
@@ -530,139 +533,149 @@ function reviewSummaryReply({ pathname }: URL): Response | undefined {
   return undefined;
 }
 
-it("keeps an uncited model risk out of the ordinary GitHub Chat summary", async () => {
-  const unsupported = "Risk: a rollback may require manual intervention in src/deploy.ts.";
-  const f = await fixture({
-    actions: [SUMMARY_READ],
-    githubReply: reviewSummaryReply,
-    finalText: unsupported,
-  });
-  const result = await send(f, "Erkläre Pull Request #7", "english-review-summary", {
-    uiLanguage: "en",
-  });
-  expect(result.status).toBe(200);
-  const guidance = f.calls
-    .flatMap(({ messages }) => messages)
-    .filter(({ role }) => role === "system");
-  expect(guidance.map(({ content }) => content).join("\n")).toContain(
-    "Answer in German by default",
-  );
-  expect(guidance.map(({ content }) => content).join("\n")).toContain(
-    "Write the plain-language Chat summary in English, the selected Chat language.",
-  );
-  expect(guidance.map(({ content }) => content).join("\n")).toContain(
-    "Write the review summary, all authored sections, findings, and inline comments in the selected template's language.",
-  );
-  const summary = lastNativeResult(f)?.data;
-  expect(summary).toMatchObject({
-    operation: "github.review-summary",
-    outcome: "succeeded",
-    factSourcesMissing: 0,
-  });
-  expect(summary).toHaveProperty(
-    "evidence",
-    expect.arrayContaining([expect.objectContaining({ label: "src/deploy.ts" })]),
-  );
-  const answer = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "assistant");
-  expect(answer?.content).not.toContain(unsupported);
-  expect(answer?.content).toContain("GitHub summary");
-  expect(answer?.content).toContain(
-    "A GitHub check failed. Review the linked check results before deciding. ([Deployment readiness](" +
-      SUMMARY_CHECK_LINK +
-      "))",
-  );
-});
+function risksForSummary(
+  risks: readonly { readonly text: string; readonly evidence: readonly string[] }[],
+): ModelAction {
+  return { ...SUMMARY_READ, arguments: { ...SUMMARY_READ.arguments, risks } };
+}
 
-it("renders each accepted Chat risk with the known native link and withholds unknown references", async () => {
-  const repairedText = JSON.stringify({
-    changes: [{ text: "The deployment check has finished.", evidence: ["run-42"] }],
-    risks: [
-      { text: "Deployment needs a second look.", evidence: ["run-42"] },
-      { text: "Unverified statement.", evidence: ["missing-id"] },
-      { text: "Partially sourced claim.", evidence: ["run-42", "missing-id"] },
-    ],
-  });
-  const f = await fixture({
-    actions: [SUMMARY_READ],
-    githubReply: reviewSummaryReply,
-    finalText: "This deployment needs a look.",
-    repairedText,
-    structuredResponse: true,
-  });
-  const result = await send(f, "Erkläre Pull Request #7", "summary-with-sources", {
-    uiLanguage: "de",
-  });
-  expect(result.status).toBe(200);
-  expect(lastNativeResult(f)?.data).toHaveProperty(
-    "evidence",
-    expect.arrayContaining([expect.objectContaining({ id: "run-42", href: SUMMARY_CHECK_LINK })]),
-  );
-  expect(f.calls).toHaveLength(3);
-  const correction = f.calls[2];
-  expect(correction?.toolCatalog).toBeUndefined();
-  expect(correction?.responseFormat).toMatchObject({
-    type: "json_schema",
-    name: "keiko_github_review_answer",
-  });
-  const answer = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "assistant");
-  expect(answer?.content).toContain("Risiken zur Prüfung");
-  expect(answer?.content).toContain(
-    "Deployment needs a second look. ([Deployment readiness](" + SUMMARY_CHECK_LINK + "))",
-  );
-  expect(answer?.content).not.toMatch(/Unverified statement|Partially sourced claim/u);
-  const event = f.activity.events.find(({ op }) => op === "github.review.summary-answer");
-  if (event === undefined) throw new Error("Missing GitHub summary answer activity");
-  const receipt = formatActivityLogProofLine(event);
-  expect(expectActivityLogProof("github.review.summary-answer.body-free", receipt)).toMatchObject({
-    correlationId: CORRELATION,
-    outcome: "linked",
-    language: "de",
-    accepted: 2,
-    omitted: 2,
-  });
-  expect(receipt).not.toMatch(/Deployment needs a second look|Deployment readiness|check_run_id/u);
-});
+function savedAnswer(f: Fixture): string | undefined {
+  return f.deps.store.listMessages(f.chatId).find(({ role }) => role === "assistant")?.content;
+}
 
-it("omits a Chat risk when its evidence covers a check but not the file it names", async () => {
+it("omits a Chat card risk without evidence and a file risk with only a check citation", async () => {
   const misbound = "A rollback may need manual work in src/deploy.ts.";
   const f = await fixture({
     actions: [SUMMARY_READ],
     githubReply: reviewSummaryReply,
-    finalText: JSON.stringify({
-      changes: [],
-      risks: [{ text: misbound, evidence: ["run-42"] }],
-    }),
+    followUp: risksForSummary([
+      { text: misbound, evidence: ["run-42"] },
+      { text: "The rollback process may need manual work.", evidence: [] },
+    ]),
   });
   const result = await send(f, "Explain the risks of pull request #7", "unlinked-file-risk");
   expect(result.status).toBe(200);
-  const answer = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "assistant");
-  expect(answer?.content).not.toContain(misbound);
-  expect(answer?.content).toContain(SUMMARY_CHECK_LINK);
+  expect(lastNativeResult(f)?.data).toMatchObject({
+    operation: "github.review-summary",
+    outcome: "succeeded",
+    factSourcesMissing: 0,
+    riskStatements: [],
+    omittedRisks: 2,
+  });
+  const event = f.activity.events.find(
+    ({ op, extra }) => op === "github.review.facts" && extra?.omittedRiskCount === 2,
+  );
+  if (event === undefined) throw new Error("Missing GitHub summary assessment activity");
+  const receipt = formatActivityLogProofLine(event);
+  expect(expectActivityLogProof("github.review.facts.body-free", receipt)).toMatchObject({
+    correlationId: CORRELATION,
+    riskCount: 0,
+    omittedRiskCount: 2,
+  });
+  expect(receipt).not.toContain("src/deploy.ts");
 });
 
-it("keeps a requested MCP result alongside the grounded GitHub summary after correction", async () => {
-  const unsupported = "An independent result says src/deploy.ts cannot roll back.";
+it("validates a bracketed Next.js path against its native file evidence before escaping", async () => {
+  const path = "src/app/[id]/page.tsx";
+  const evidence = "file-3be49e5614e32daa5a878cf5a43f07bce4774fb3d72201ac3f60d73cc52f1111";
+  const text = "The change in " + path + " needs a routing check.";
   const f = await fixture({
-    actions: [SUMMARY_READ, { name: CONFIGURED_READ, arguments: {} }],
+    actions: [SUMMARY_READ],
+    githubReply: (request) =>
+      request.pathname.endsWith("/files")
+        ? Response.json([{ filename: path }])
+        : reviewSummaryReply(request),
+    followUp: risksForSummary([
+      { text, evidence: ["run-42"] },
+      { text, evidence: [evidence] },
+    ]),
+  });
+  expect((await send(f, "Explain pull request #7 and its risks.")).status).toBe(200);
+  expect(lastNativeResult(f)?.data).toMatchObject({
+    riskStatements: [
+      {
+        text,
+        links: [
+          {
+            id: evidence,
+            label: path,
+            href:
+              "https://github.com/fixture-organization/primary/pull/7/files#diff-" +
+              evidence.slice(5),
+          },
+        ],
+      },
+    ],
+    omittedRisks: 1,
+  });
+});
+
+it("keeps the person's three-part question in prose while the card supplies the verified checks", async () => {
+  const answer =
+    "The deployment setup changed. The summary card covers risks. GitHub reports no checks.";
+  const f = await fixture({
+    actions: [SUMMARY_READ],
+    githubReply: (request) =>
+      request.pathname.endsWith("/check-runs")
+        ? Response.json({ check_runs: [] })
+        : reviewSummaryReply(request),
+    finalText: answer,
+  });
+  const result = await send(
+    f,
+    "Explain pull request #7. What changes, what could go wrong, and did checks pass?",
+    "three-part-summary",
+    { uiLanguage: "en" },
+  );
+  expect(result.status).toBe(200);
+  expect(savedAnswer(f)).toBe(answer);
+  expect(f.calls).toHaveLength(2);
+  expect(lastNativeResult(f)?.data).toHaveProperty(
+    "factBlock",
+    expect.stringContaining("GitHub reports no checks."),
+  );
+  const guidance = f.calls
+    .flatMap(({ messages }) => messages)
+    .filter(({ role }) => role === "system")
+    .map(({ content }) => content)
+    .join("\n");
+  expect(guidance).toContain("Answer in German by default");
+  expect(guidance).toContain(
+    "Write the plain-language Chat summary in English, the selected Chat language.",
+  );
+  expect(guidance).toContain(
+    "Write the review summary, all authored sections, findings, and inline comments in the selected template's language.",
+  );
+});
+
+it("preserves the independent Jira and MCP prose in a turn with a linked GitHub assessment", async () => {
+  const answer =
+    "There is one Jira project in scope. The configured status is Synthetic third source response.";
+  const f = await fixture({
+    jira: true,
+    jiraProjects: [{ id: "100", key: "SYN", name: "Synthetic project" }],
+    actions: [
+      SUMMARY_READ,
+      { name: "jira_projects", arguments: {} },
+      { name: CONFIGURED_READ, arguments: {} },
+    ],
     githubReply: reviewSummaryReply,
-    finalText: "The configured status is Synthetic third source response. Check the deployment.",
-    repairedText: JSON.stringify({
-      changes: [],
-      risks: [{ text: "Check the deployment.", evidence: ["run-42"] }],
-      other: [unsupported],
-    }),
+    followUp: risksForSummary([{ text: "Check the deployment.", evidence: ["run-42"] }]),
+    finalText: answer,
   });
   const mcp = installConfiguredRead(f.deps);
-  const result = await send(f, "Explain pull request #7 and read the configured status.");
+  const result = await send(
+    f,
+    "Explain pull request #7, count Jira projects, and read the configured status.",
+  );
   expect(result.status).toBe(200);
+  expect(f.jira).toHaveBeenCalledOnce();
   expect(mcp).toHaveBeenCalledOnce();
-  const answer = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "assistant");
-  expect(answer?.content).toContain(SUMMARY_CHECK_LINK);
-  expect(answer?.content).toContain("Synthetic third source response");
-  expect(answer?.content).not.toContain(unsupported);
-  const event = f.activity.events.find(({ op }) => op === "github.review.summary-answer");
-  expect(event?.extra).toMatchObject({ independent: 1 });
-  expect(JSON.stringify(event)).not.toContain("Synthetic third source response");
+  expect(savedAnswer(f)).toBe(answer);
+  expect(lastNativeResult(f)?.data).toMatchObject({
+    riskStatements: [{ text: "Check the deployment.", links: [{ href: SUMMARY_CHECK_LINK }] }],
+    omittedRisks: 0,
+  });
 });
 
 it("answers a German approval request without a draft before any model or GitHub call", async () => {

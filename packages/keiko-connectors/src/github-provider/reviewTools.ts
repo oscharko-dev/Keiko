@@ -27,6 +27,8 @@ import {
   gitHubReviewContentDigest,
   gitHubReviewReplyBody,
   reviewDraftBody,
+  GITHUB_REVIEW_RISKS_INPUT,
+  readGitHubReviewRisks,
   type GitHubReviewContent,
   type GitHubReviewDraftBody,
 } from "./reviewBody.js";
@@ -103,10 +105,6 @@ const SECTIONS = {
   type: "array",
   items: object({ heading: KEY, text: TEXT }, ["heading", "text"]),
 } as const;
-const RISKS = {
-  type: "array",
-  items: object({ text: TEXT, evidence: { type: "array", items: KEY } }, ["text", "evidence"]),
-} as const;
 const TARGET = {
   number: GITHUB_READ_INPUT_FIELDS.number,
   repository: GITHUB_READ_REPOSITORY,
@@ -119,7 +117,7 @@ const STAGE_INPUT = object(
     summary: TEXT,
     details: TEXT,
     sections: SECTIONS,
-    risks: RISKS,
+    risks: GITHUB_REVIEW_RISKS_INPUT,
     // Stage enforces this after schema validation so the tool can explain its local limit.
     comments: {
       type: "array",
@@ -301,12 +299,6 @@ function refusal(operation: string, reason: string): ManagedMcpToolResult {
   };
 }
 
-function strings(value: CatalogJsonValue | undefined): readonly string[] {
-  return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === "string")
-    : [];
-}
-
 function rows(value: CatalogJsonValue | undefined): readonly Readonly<Record<string, unknown>>[] {
   return Array.isArray(value)
     ? value.flatMap((item) => {
@@ -320,11 +312,7 @@ function content(args: CatalogJsonObject): GitHubReviewContent {
   const sections = rows(args.sections).flatMap(({ heading, text }) =>
     typeof heading === "string" && typeof text === "string" ? [{ heading, text }] : [],
   );
-  const risks = rows(args.risks).flatMap(({ text, evidence }) =>
-    typeof text === "string" && Array.isArray(evidence)
-      ? [{ text, evidence: strings(evidence as readonly CatalogJsonValue[]) }]
-      : [],
-  );
+  const risks = readGitHubReviewRisks(args.risks);
   const comments: GitHubReviewInlineComment[] = rows(args.comments).flatMap(
     ({ path, line, side, body }) =>
       typeof path === "string" &&

@@ -665,9 +665,6 @@ function scopedGitHubSource(
   sourceAuthority: SourceAuthority,
 ): GitHubChatSource {
   let read = false;
-  const observed = (): void => {
-    read = true;
-  };
   let active: ActiveGitHubSource | undefined;
   let reviewConsent: GitHubWaitForConsent | undefined;
   const setReviewConsent = (wait: GitHubWaitForConsent): void => {
@@ -688,7 +685,9 @@ function scopedGitHubSource(
       authority,
       targets,
       () => reviewConsent,
-      observed,
+      (): void => {
+        read = true;
+      },
       textAllowance(deps, modelId),
     );
     active = { context, authority, sourceAuthority, setReviewConsent };
@@ -740,7 +739,6 @@ export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
       guidance: [gitHubChatGuidance(context.reviewLanguage ?? "en"), context.reviews?.guidance()]
         .filter(Boolean)
         .join(" "),
-      githubReviewLanguage: context.reviewLanguage,
       setGitHubReviewConsent: github.setReviewConsent,
       githubPublication: () => context.reviews?.publication?.(),
       bind: (current, budgetPort, invocationRegistry) =>

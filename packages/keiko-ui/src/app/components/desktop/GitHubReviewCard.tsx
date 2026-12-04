@@ -23,6 +23,42 @@ import { SafeMarkdown } from "./SafeMarkdown";
 import { GitHubNextPage } from "./GitHubResultCard";
 import { GitHubReviewProvenanceFields } from "./GitHubReviewConfirmation";
 
+type SummaryReview = Extract<GitHubReviewResult, { kind: "summary" }>;
+
+function SummaryRisks({ review }: { readonly review: SummaryReview }): ReactNode {
+  const t = useTranslate();
+  return (
+    <section aria-label={t("githubReview.summaryRisks")}>
+      <h4>{t("githubReview.summaryRisks")}</h4>
+      {review.risks.length === 0 && review.omittedRisks === 0 ? (
+        <p>{t("githubReview.summaryNoRisks")}</p>
+      ) : null}
+      {review.risks.length === 0 ? null : (
+        <ul className={styles.cmpResultItems}>
+          {review.risks.map(({ text, evidence }) => (
+            <li key={JSON.stringify([text, evidence.map(({ id }) => id)])}>
+              <p>{text}</p>
+              <ul className={styles.cmpResultItems}>
+                {evidence.map(({ id, label, href }) => (
+                  <li key={id}>
+                    <a href={href} className="sm-link" target="_blank" rel="noopener noreferrer">
+                      {label}
+                      <span className="sr-only"> {t("githubResults.newTab")}</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      )}
+      {review.omittedRisks === 0 ? null : (
+        <p>{t("githubReview.summaryOmittedRisks", { count: review.omittedRisks })}</p>
+      )}
+    </section>
+  );
+}
+
 function Summary({
   review,
 }: {
@@ -38,6 +74,7 @@ function Summary({
           .join("\n")}
       />
       {review.missing > 0 ? <p>{t("githubReview.factsMissing")}</p> : null}
+      <SummaryRisks review={review} />
       {review.evidence.length === 0 ? null : (
         <details className={styles.cmpResultMore}>
           <summary>{t("grounded.knowledge.sources")}</summary>

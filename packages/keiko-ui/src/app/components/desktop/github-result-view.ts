@@ -134,6 +134,11 @@ export interface GitHubResultView {
   readonly review?: GitHubReviewResult | undefined;
 }
 
+interface GitHubReviewRiskView {
+  readonly text: string;
+  readonly evidence: readonly GitHubReviewEvidenceView[];
+}
+
 export type GitHubReviewResult =
   | {
       readonly kind: "summary";
@@ -141,6 +146,8 @@ export type GitHubReviewResult =
       readonly url?: string;
       readonly missing: number;
       readonly evidence: readonly GitHubReviewEvidenceView[];
+      readonly risks: readonly GitHubReviewRiskView[];
+      readonly omittedRisks: number;
     }
   | {
       readonly kind: "templates";
@@ -226,6 +233,44 @@ function templateError(entry: unknown): readonly string[] {
     : [[code, key, line].filter((part) => part !== undefined).join(" · ")];
 }
 
+function summaryRisks(values: unknown, url: string | undefined): readonly GitHubReviewRiskView[] {
+  if (!Array.isArray(values)) return [];
+  return values.flatMap((value: unknown) => {
+    const row = record(value);
+    const text = gitHubResultText(row?.text);
+    const evidence = summaryEvidence(row?.links, url);
+    return text !== undefined &&
+      Array.isArray(row?.links) &&
+      evidence.length > 0 &&
+      evidence.length === row.links.length
+      ? [{ text, evidence }]
+      : [];
+  });
+}
+
+/** A risk annotation updates the same pull request, revision, and fact page within this turn. */
+export function annotatedGitHubSummaryCards(
+  exchanges: readonly ChatToolExchange[],
+): ReadonlySet<string> {
+  const preferred = new Map<string, string>();
+  const candidates = new Map<string, string[]>();
+  for (const exchange of exchanges) {
+    if (!isGitHubToolExchange(exchange) || exchange.result?.status !== "completed") continue;
+    const data = record(exchange.result.data);
+    if (data?.operation !== "github.review-summary" || typeof data.revision !== "string") continue;
+    const key = JSON.stringify([data.repository, data.number, data.revision, data.summaryPage]);
+    const ids = candidates.get(key) ?? [];
+    ids.push(exchange.call.id);
+    candidates.set(key, ids);
+    if (Array.isArray(data.riskStatements)) preferred.set(key, exchange.call.id);
+  }
+  return new Set(
+    [...preferred].flatMap(
+      ([key, preferredId]) => candidates.get(key)?.filter((id) => id !== preferredId) ?? [],
+    ),
+  );
+}
+
 function reviewResult(
   data: GitHubResultRecord,
   repository: string | undefined,
@@ -235,11 +280,15 @@ function reviewResult(
   if (data.outcome !== "succeeded") return undefined;
   if (data.operation === "github.review-summary" && typeof data.factBlock === "string") {
     const url = gitHubPullRequestHref({ url: data.summaryUrl, number: data.number }, repository);
+    const risks = summaryRisks(data.riskStatements, url);
+    const retained = Array.isArray(data.riskStatements) ? data.riskStatements.length : 0;
     return {
       kind: "summary",
       block: data.factBlock,
       missing: gitHubResultCount(data.factSourcesMissing) ?? 0,
       evidence: summaryEvidence(data.evidence, url),
+      risks,
+      omittedRisks: (gitHubResultCount(data.omittedRisks) ?? 0) + retained - risks.length,
       ...(url === undefined ? {} : { url }),
     };
   }

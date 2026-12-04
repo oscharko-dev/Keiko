@@ -1627,13 +1627,9 @@ correlation and carry no fact values, file or check names, links, or review text
 An expired summary snapshot or a legacy template continuation uses the closed
 `review-page-expired` reason. The continuation reference stays out of the Activity Log.
 
-`github.review.summary-answer` records how ordinary Chat presented the summary. It records
-`linked`, `facts-only`, or `facts-unavailable`, the UI language, and the number of accepted and
-omitted GitHub statements plus the number of excerpts from independently completed results. The
-facts event and answer event share a correlation. For an unstructured
-answer, `omitted` counts the rejected answer once. The event carries no prose or evidence labels,
-IDs, or links. When the Chat uses its single tool-free correction to request linked evidence, the
-existing Chat correction operation records the closed `github-review-evidence` kind.
+The `github.review.facts` event also records the number of accepted and withheld risk statements
+when the summary card receives an assessment. The same scope and revision bind the risk links
+to the facts already read in the turn. The event carries no prose, evidence labels, IDs, or links.
 
 `github.review.workflow` records when Keiko stages or recalls a draft, runs its advisory template
 check, receives confirmation, submits a review or reply, and verifies the published text. The

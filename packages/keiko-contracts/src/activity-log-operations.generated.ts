@@ -4447,7 +4447,6 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "tool-call-as-text",
           "approval-not-requested",
           "report-download-missing",
-          "github-review-evidence",
         ],
       },
       omittedFindingCount: {
@@ -35013,6 +35012,16 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         values: ["files", "runs", "statuses", "reviews", "threads"],
       },
+      riskCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      omittedRiskCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       language: {
         type: "string",
         dataClass: "closed-enum",
@@ -35064,65 +35073,6 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
       {
         field: "outcome",
         values: ["incomplete", "refused"],
-      },
-    ],
-  },
-  {
-    contractKind: "activity-log-operation",
-    schemaVersion: 1,
-    op: "github.review.summary-answer",
-    category: "gateway",
-    owner: "keiko-server",
-    emitter: "github.reviewActivity.recordGitHubReviewAnswer",
-    fields: {
-      completeness: {
-        type: "string",
-        dataClass: "completeness-state",
-        required: true,
-      },
-      loss: {
-        type: "string",
-        dataClass: "loss-state",
-        required: true,
-      },
-      outcome: {
-        type: "string",
-        dataClass: "closed-enum",
-        required: true,
-        values: ["linked", "facts-only", "facts-unavailable"],
-      },
-      language: {
-        type: "string",
-        dataClass: "closed-enum",
-        required: true,
-        values: ["en", "de"],
-      },
-      accepted: {
-        type: "integer",
-        dataClass: "count",
-        required: true,
-      },
-      omitted: {
-        type: "integer",
-        dataClass: "count",
-        required: true,
-      },
-      independent: {
-        type: "integer",
-        dataClass: "count",
-        required: true,
-      },
-    },
-    causal: "correlation",
-    lifecycle: "end",
-    analyzerProjection: "timeline",
-    failureClasses: ["github-operation-read"],
-    proofIds: ["github.review.summary-answer.body-free"],
-    releaseImpact: "minor",
-    diagnosticWhen: [
-      {
-        field: "outcome",
-        values: ["facts-unavailable"],
       },
     ],
   },

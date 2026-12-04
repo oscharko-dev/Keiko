@@ -42,5 +42,5 @@ it("preserves the complete GitHub read catalog and the declarations offered in C
       guidance: { en: gitHubChatGuidance("en"), de: gitHubChatGuidance("de") },
     }),
   );
-  expect(fingerprint).toBe("ef59e259f89260affd3c67e5dd80da25763a10c5893cd8d978870c401ae5b276");
+  expect(fingerprint).toBe("69d930dfaef498a13dd828f3e14e84d7920e2b0f737fa68a304ac127c0ca3b2c");
 });

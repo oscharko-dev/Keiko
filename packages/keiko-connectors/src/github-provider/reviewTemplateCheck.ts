@@ -165,24 +165,37 @@ function overLimit(text: string): AssemblyFailure | undefined {
     : { ok: false, reason: "too-long", count, maximum: GITHUB_REVIEW_BODY_MAX };
 }
 
+interface GeneratedReviewSection {
+  readonly heading: string;
+  readonly markdown: string;
+  readonly replaceAuthored?: true;
+}
+
 export function assembleGitHubReviewSections(
   template: TemplateSections,
   entries: readonly GitHubReviewSectionText[],
-  generated?: { readonly heading: string; readonly markdown: string },
+  generated?: GeneratedReviewSection,
+  additional?: GeneratedReviewSection,
 ): GitHubReviewSections {
   const expected = new Set(
     template.sections.map(({ heading }) => normalizeGitHubReviewHeading(heading)),
   );
-  const generatedKey =
-    generated === undefined ? undefined : normalizeGitHubReviewHeading(generated.heading);
-  if (generatedKey !== undefined && !expected.has(generatedKey))
-    return { ok: false, reason: "generated-section-missing" };
+  const generatedSections = new Map(
+    [generated, additional]
+      .filter((entry) => entry !== undefined)
+      .map((entry) => [normalizeGitHubReviewHeading(entry.heading), entry]),
+  );
+  for (const key of generatedSections.keys())
+    if (!expected.has(key)) return { ok: false, reason: "generated-section-missing" };
   const parsed = readSectionEntries(expected, entries);
   if ("ok" in parsed) return parsed;
   const { content, ignored } = parsed;
-  const markdown = renderReviewDocument(template, content, generatedKey, generated?.markdown ?? "");
+  const markdown = renderReviewDocument(template, content, generatedSections);
   const missing = template.sections
-    .filter(({ heading }) => !content.has(normalizeGitHubReviewHeading(heading)))
+    .filter(({ heading }) => {
+      const key = normalizeGitHubReviewHeading(heading);
+      return !content.has(key) && generatedSections.get(key)?.replaceAuthored !== true;
+    })
     .map(({ heading }) => heading);
   return (
     overLimit(markdown) ?? {
@@ -222,13 +235,14 @@ function readSectionEntries(
 function renderReviewDocument(
   template: TemplateSections,
   content: ReadonlyMap<string, string>,
-  generatedKey: string | undefined,
-  generated: string,
+  generated: ReadonlyMap<string, GeneratedReviewSection>,
 ): string {
   return template.sections
     .map(({ heading }) => {
       const key = normalizeGitHubReviewHeading(heading);
-      return [`## ${heading}`, generatedKey === key ? generated : "", content.get(key) ?? ""]
+      const section = generated.get(key);
+      const authored = section?.replaceAuthored === true ? "" : (content.get(key) ?? "");
+      return ["## " + heading, section?.markdown ?? "", authored]
         .filter((part) => part.length > 0)
         .join("\n\n");
     })

@@ -180,6 +180,18 @@ const PROVENANCE_FIELDS = [
   ["Check ", "githubReview.provenanceValidation"],
 ] as const satisfies readonly (readonly [string, WidgetMessageKey])[];
 
+function templateRevisionField(field: string): boolean {
+  return /^Template revision (?:none|[a-f0-9]{40}|local revision \d+ [a-f0-9]{64})$/u.test(field);
+}
+
+function provenanceField(values: readonly string[], prefix: string): string | undefined {
+  if (prefix === "Template revision ") return values.find(templateRevisionField);
+  return values.find(
+    (field) =>
+      field.startsWith(prefix) && (prefix !== "Template " || !templateRevisionField(field)),
+  );
+}
+
 export function GitHubReviewProvenanceFields({
   provenance,
   includeHead = true,
@@ -191,10 +203,10 @@ export function GitHubReviewProvenanceFields({
   const values = provenance.split(" | ").slice(1);
   return (
     <>
-      {PROVENANCE_FIELDS.flatMap(([prefix, label], index) => {
+      {PROVENANCE_FIELDS.flatMap(([prefix, label]) => {
         if (prefix === "Head " && !includeHead) return [];
-        const field = values[index];
-        if (field?.startsWith(prefix) !== true) return [];
+        const field = provenanceField(values, prefix);
+        if (field === undefined) return [];
         const value = field.slice(prefix.length);
         return (
           <Fragment key={label}>

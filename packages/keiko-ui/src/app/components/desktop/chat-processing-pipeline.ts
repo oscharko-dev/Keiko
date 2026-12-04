@@ -5,7 +5,7 @@ import {
   type ChatTurnState,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { WidgetMessageKey } from "@/lib/optional-widget-i18n";
-import { jiraToolLabel, jiraToolState } from "./jira-tool-presentation";
+import { gitHubPublicationLabel, jiraToolLabel, jiraToolState } from "./jira-tool-presentation";
 import {
   gitHubResultTitle,
   isGitHubCatalogLookup,
@@ -23,7 +23,8 @@ export type ChatProcessingState =
   | "failed"
   | "cancelled"
   | "attention"
-  | "blocked";
+  | "blocked"
+  | "not-published";
 
 export interface ChatProcessingStep {
   readonly id: string;
@@ -49,6 +50,7 @@ export const CHAT_PROCESSING_STATE_LABELS: Readonly<Record<ChatProcessingState, 
     cancelled: "chat.processing.cancelled",
     attention: "chat.processing.attention",
     blocked: "chat.processing.blocked",
+    "not-published": "githubReview.notPublished",
   };
 
 function approvalState(
@@ -115,20 +117,55 @@ function humanInputState(
   return state === "awaiting-input" && turnState === "pending" ? "input" : "blocked";
 }
 
+function gitHubPublicationState(
+  exchange: ChatToolExchange,
+  turnState: ChatTurnState | undefined,
+): ChatProcessingState {
+  const data = exchange.result?.data;
+  if (
+    exchange.result?.status === "completed" &&
+    data !== null &&
+    typeof data === "object" &&
+    "outcome" in data &&
+    (data.outcome === "published" || data.outcome === "observed")
+  )
+    return "done";
+  return mutationState(exchange, turnState) ?? "attention";
+}
+
+function gitHubApprovalStepState(
+  exchange: ChatToolExchange,
+  turnState: ChatTurnState | undefined,
+): ChatProcessingState | undefined {
+  const { approval } = exchange;
+  if (approval?.kind !== "mcp-chat-write" || approval.githubReview === undefined) return undefined;
+  if (jiraToolState(exchange, turnState) === "githubReview.notPublished") return "not-published";
+  return approval.state === "pending" ? undefined : gitHubPublicationState(exchange, turnState);
+}
+
+const TOOL_RESULT_STATES: Readonly<
+  Record<NonNullable<ChatToolExchange["result"]>["status"], ChatProcessingState>
+> = {
+  completed: "done",
+  denied: "blocked",
+  cancelled: "cancelled",
+  failed: "failed",
+  timeout: "failed",
+  invalid: "failed",
+  busy: "failed",
+};
+
 function exchangeState(
   exchange: ChatToolExchange,
   turnState: ChatTurnState | undefined,
 ): ChatProcessingState {
   const governedState =
+    gitHubApprovalStepState(exchange, turnState) ??
     humanInputState(exchange, turnState) ??
     approvalState(exchange, turnState) ??
     mutationState(exchange, turnState);
   if (governedState !== undefined) return governedState;
-  if (exchange.result !== undefined) {
-    if (exchange.result.status === "completed") return "done";
-    if (exchange.result.status === "denied") return "blocked";
-    return exchange.result.status === "cancelled" ? "cancelled" : "failed";
-  }
+  if (exchange.result !== undefined) return TOOL_RESULT_STATES[exchange.result.status];
   if (turnState === "pending") return "active";
   return turnState === "cancelled" ? "cancelled" : "attention";
 }
@@ -151,13 +188,17 @@ const DOCUMENT_VIEWS = new Map<string, WidgetMessageKey>([
 ]);
 
 function exchangeLabel(exchange: ChatToolExchange): WidgetMessageKey {
+  const github = isGitHubToolExchange(exchange);
+  const title = github ? gitHubResultTitle(exchange) : undefined;
+  if (title === "githubReview.verifiedPrevious" || title === "githubReview.verifiedPreviousReply")
+    return title;
+  const publication = gitHubPublicationLabel(exchange);
+  if (publication !== undefined) return publication;
   if (isGitHubCatalogLookup(exchange))
     return exchange.result?.status === "completed"
       ? "githubResults.catalogChecked"
       : "githubResults.catalogChecking";
-  return isGitHubToolExchange(exchange)
-    ? (gitHubResultTitle(exchange) ?? "githubResults.read")
-    : configuredExchangeLabel(exchange);
+  return github ? (title ?? "githubResults.read") : configuredExchangeLabel(exchange);
 }
 
 function configuredExchangeLabel(exchange: ChatToolExchange): WidgetMessageKey {
@@ -188,6 +229,34 @@ function needsContinuation(
   );
 }
 
+function githubReadKey(exchange: ChatToolExchange): string | undefined {
+  const tool = exchange.result?.toolRef?.canonicalId ?? exchange.call.name;
+  if (tool !== "keiko.github.read" && tool !== "github_read") return undefined;
+  const { repository, owner, number } = exchange.call.arguments;
+  return JSON.stringify([repository, owner, number]);
+}
+
+function correctedGitHubRead(exchange: ChatToolExchange): boolean {
+  const result = exchange.result;
+  if (result?.status === "invalid") return result.reason === "invalid-arguments";
+  if (result?.status !== "failed") return false;
+  const data = result.data;
+  const reason =
+    data !== null && typeof data === "object" && "reason" in data ? data.reason : undefined;
+  return reason === "unknown-operation" || reason === "invalid-arguments";
+}
+
+function visibleExchanges(exchanges: readonly ChatToolExchange[]): readonly ChatToolExchange[] {
+  const successful = new Set<string>();
+  const visible = exchanges.toReversed().filter((exchange) => {
+    const key = githubReadKey(exchange);
+    if (key === undefined) return true;
+    if (exchange.result?.status === "completed") successful.add(key);
+    return !successful.has(key) || !correctedGitHubRead(exchange);
+  });
+  return visible.reverse();
+}
+
 /** Only observed calls and the turn lifecycle become steps; a draft never implies a Jira write. */
 export function chatProcessingSteps(
   transcript: ChatToolTranscript | undefined,
@@ -195,7 +264,7 @@ export function chatProcessingSteps(
   showPending: boolean,
   waitingForDecision?: boolean,
 ): readonly ChatProcessingStep[] {
-  const exchanges = transcript?.exchanges ?? [];
+  const exchanges = visibleExchanges(transcript?.exchanges ?? []);
   if (exchanges.length === 0 && !(showPending && turnState === "pending")) return [];
   const steps: ChatProcessingStep[] = [
     { id: "request", label: "chat.processing.request", state: "done" },

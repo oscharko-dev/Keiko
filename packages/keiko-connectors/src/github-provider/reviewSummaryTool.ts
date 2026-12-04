@@ -16,6 +16,11 @@ import {
   type GitHubReviewFactGaps,
   type GitHubReviewFacts,
 } from "./reviewFacts.js";
+import {
+  GITHUB_REVIEW_RISKS_INPUT,
+  readGitHubReviewRisks,
+  verifiedGitHubReviewRisks,
+} from "./reviewBody.js";
 import { resolveGitHubReviewAccess, type GitHubReviewAccess } from "./reviewPull.js";
 import type { GitHubReadProviderOptions } from "./provider.js";
 import {
@@ -76,6 +81,11 @@ export const GITHUB_REVIEW_SUMMARY_FIELDS = {
   summaryPage: NUMBER,
   evidenceCount: NUMBER,
   evidence: { type: "array", items: LINK },
+  riskStatements: {
+    type: "array",
+    items: object({ text: TEXT, links: { type: "array", items: LINK } }, ["text", "links"]),
+  },
+  omittedRisks: NUMBER,
   nextPage: NUMBER,
   pageReference: TEXT,
   factSourcesMissing: NUMBER,
@@ -95,6 +105,7 @@ export const GITHUB_REVIEW_SUMMARY_DECLARATION = {
         number: GITHUB_READ_INPUT_FIELDS.number,
         language: GITHUB_REVIEW_LANGUAGE_INPUT,
         page: { ...NUMBER, minimum: 1, maximum: 1000 },
+        risks: GITHUB_REVIEW_RISKS_INPUT,
       },
       ["number"],
     ),
@@ -121,7 +132,7 @@ export const GITHUB_REVIEW_SUMMARY_DECLARATION = {
     policyReferences: ["adr-0128"],
     handlerRequirement: { id: GITHUB_REVIEW_SUMMARY, contractVersion: 1 },
     bounds: {
-      maxArgumentBytes: 512,
+      maxArgumentBytes: 4096,
       maxResultBytes: 65_536,
       maxResultCount: 1,
       maxDurationMs: 120_000,
@@ -137,8 +148,14 @@ export interface GitHubReviewFactsObservation {
   readonly language?: GitHubReviewLanguage;
   readonly pagination?: SummaryPagination;
   readonly gaps?: GitHubReviewFactGaps;
+  readonly risks?: SummaryRiskCounts | undefined;
   readonly reason?: GitHubReadRefusal | "page-out-of-range" | "internal";
   readonly error?: unknown;
+}
+
+interface SummaryRiskCounts {
+  readonly riskCount: number;
+  readonly omittedRiskCount: number;
 }
 
 interface SummaryPagination {
@@ -269,13 +286,22 @@ async function pinnedFacts(
   turn: GitHubReviewTurnState,
   token: string | undefined,
 ): Promise<Awaited<ReturnType<typeof readGitHubReviewFacts>>> {
-  const { args, binding, pull, read } = access;
+  const { args } = access;
   if (token !== undefined) {
     const restored = turn.openPage(access, token, requestedPage(args.page));
     return restored?.facts ?? { reason: "review-page-expired" };
   }
+  if (args.risks !== undefined && state?.facts !== undefined) return state.facts;
   if (requestedPage(args.page) > 1 && state !== undefined)
     return state.facts ?? { reason: "github-response-unavailable" };
+  return refreshFacts(access, state);
+}
+
+async function refreshFacts(
+  access: GitHubReviewAccess,
+  state: ReturnType<GitHubReviewTurnState["target"]>,
+): Promise<Awaited<ReturnType<typeof readGitHubReviewFacts>>> {
+  const { binding, pull, read } = access;
   const facts = await readGitHubReviewFacts(read, binding, pull);
   if (state !== undefined && !("reason" in facts)) state.facts = facts;
   return facts;
@@ -300,6 +326,30 @@ function refusedPage(
       };
 }
 
+function annotateSummary(
+  data: CatalogJsonObject,
+  input: CatalogJsonValue | undefined,
+  prior: GitHubReviewFacts | undefined,
+): { readonly data: CatalogJsonObject; readonly risks?: SummaryRiskCounts } {
+  if (!Array.isArray(input)) return { data };
+  const links = new Map(prior?.evidence.map((link) => [link.id, link]));
+  const verified = verifiedGitHubReviewRisks(links, readGitHubReviewRisks(input));
+  const rows = verified.map(({ text, links: sources }) => ({
+    text,
+    links: sources.map((link) => ({ ...link })),
+  }));
+  const shown = { ...data, riskStatements: rows, omittedRisks: input.length - rows.length };
+  // Keep the full fact page. A risk and its citations are either shown together or counted as omitted.
+  const fits = Buffer.byteLength(JSON.stringify(shown)) <= MAX_TEXT_BYTES;
+  return {
+    data: fits ? shown : { ...data, riskStatements: [], omittedRisks: input.length },
+    risks: {
+      riskCount: fits ? rows.length : 0,
+      omittedRiskCount: fits ? shown.omittedRisks : input.length,
+    },
+  };
+}
+
 async function execute<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
   requested: CatalogJsonObject,
@@ -314,12 +364,15 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   );
   if ("reason" in access) return githubReadRefusal(access.reason);
   const state = turn.target(options.reviewSnapshotOwner?.(context), access);
-  const facts = await pinnedFacts(access, state, turn, options.reviewPageReference?.(context));
+  const token = options.reviewPageReference?.(context);
+  const prior = token === undefined ? state?.facts : undefined;
+  const facts = await pinnedFacts(access, state, turn, token);
   if ("reason" in facts) return githubReadRefusal(facts.reason);
   const { owner, name } = access.pull.repository;
   const language = effectiveReviewLanguage(options, context, access.args.language);
   const result = summaryData(facts, access.args, `${owner}/${name}`, language);
   if ("reason" in result) return refusedPage(result.reason);
+  const annotation = annotateSummary(result.data, access.args.risks, prior);
   const unavailable = sourceGaps(facts);
   options.recordReviewFacts?.(context.correlationId, {
     outcome: unavailable === 0 ? "completed" : "incomplete",
@@ -327,11 +380,21 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     language,
     gaps: facts.gaps,
     pagination: result.pagination,
+    risks: annotation.risks,
   });
-  const page = result.data.nextPage;
-  if (typeof page !== "number") return { data: result.data };
-  const pageReference = turn.savePage(access, { page, facts });
-  return { data: { ...result.data, pageReference } };
+  return summaryWithContinuation(annotation.data, turn, access, facts);
+}
+
+function summaryWithContinuation(
+  data: CatalogJsonObject,
+  turn: GitHubReviewTurnState,
+  access: GitHubReviewAccess,
+  facts: GitHubReviewFacts,
+): ManagedMcpToolResult {
+  const page = data.nextPage;
+  return typeof page === "number"
+    ? { data: { ...data, pageReference: turn.savePage(access, { page, facts }) } }
+    : { data };
 }
 
 export function createGitHubReviewSummaryTool<Context extends ManagedMcpInvocationContext>(

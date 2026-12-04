@@ -1,6 +1,7 @@
 import {
   GITHUB_REVIEW_BODY_MAX,
   GITHUB_REVIEW_INLINE_MAX,
+  normalizeGitHubReviewHeading,
   type GitHubReviewInlineComment,
   type GitHubReviewLanguage,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -17,13 +18,39 @@ import {
   type GitHubReviewFacts,
 } from "./reviewFacts.js";
 import { gitHubReviewProse } from "./reviewProse.js";
-import { compareGitHubText } from "./authoredText.js";
+import { compareGitHubText, projectGitHubAuthoredText } from "./authoredText.js";
 import type { GitHubReviewTemplateCandidate } from "./reviewTemplates.js";
 import type { GitHubTemplateNotice } from "./reviewTurnState.js";
 
-export interface GitHubReviewEvidenceStatement {
+interface GitHubReviewEvidenceStatement {
   readonly text: string;
   readonly evidence: readonly string[];
+}
+
+export const GITHUB_REVIEW_RISKS_INPUT = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: {
+      text: { type: "string", maxLength: GITHUB_REVIEW_BODY_MAX },
+      evidence: { type: "array", items: { type: "string", maxLength: 120 } },
+    },
+    required: ["text", "evidence"],
+    additionalProperties: false,
+  },
+} as const;
+
+export function readGitHubReviewRisks(value: unknown): readonly GitHubReviewEvidenceStatement[] {
+  if (!Array.isArray(value)) return [];
+  const risks: readonly unknown[] = value;
+  return risks.flatMap((risk) => {
+    if (risk === null || typeof risk !== "object" || !("text" in risk) || !("evidence" in risk))
+      return [];
+    const { text, evidence } = risk;
+    if (typeof text !== "string" || !Array.isArray(evidence)) return [];
+    const ids: readonly unknown[] = evidence;
+    return ids.every((id): id is string => typeof id === "string") ? [{ text, evidence: ids }] : [];
+  });
 }
 
 export interface GitHubReviewContent {
@@ -116,7 +143,7 @@ function containsEscapedDocument(input: GitHubReviewContent): boolean {
 }
 
 function unlinkedFilePath(text: string): boolean {
-  return (text.match(/[\p{L}\p{N}_./-]+/gu) ?? []).some((token) => {
+  return (text.match(/[\p{L}\p{N}_./[\]-]+/gu) ?? []).some((token) => {
     const slash = token.lastIndexOf("/");
     return slash > 0 && /\.[\p{L}\p{N}]/u.test(token.slice(slash + 1));
   });
@@ -159,13 +186,20 @@ function namesLinkedSources(
   return !unlinkedFilePath(remaining);
 }
 
-export function renderGitHubReviewEvidence(
+export function verifiedGitHubReviewRisks(
   links: ReadonlyMap<string, GitHubReviewEvidenceLink>,
   statements: readonly GitHubReviewEvidenceStatement[],
-): readonly string[] {
+): readonly {
+  readonly text: string;
+  readonly links: readonly GitHubReviewEvidenceLink[];
+}[] {
   const sources = namedEvidence(links);
   return statements.flatMap((statement) => {
-    const text = gitHubReviewProse(statement.text);
+    const text = projectGitHubAuthoredText(
+      statement.text,
+      undefined,
+      Number.POSITIVE_INFINITY,
+    ).text.trim();
     const ids = [...new Set(statement.evidence)];
     const evidence = ids.flatMap((id) => {
       const link = links.get(id);
@@ -174,11 +208,21 @@ export function renderGitHubReviewEvidence(
     if (text.length === 0 || evidence.length === 0 || evidence.length !== ids.length) return [];
     const cited = new Set(evidence.map(({ label }) => sourceName(label)));
     if (!namesLinkedSources(text, cited, sources)) return [];
-    const anchors = evidence.map(({ label, href }) => {
+    return [{ text, links: evidence }];
+  });
+}
+
+function renderGitHubReviewEvidence(
+  links: ReadonlyMap<string, GitHubReviewEvidenceLink>,
+  statements: readonly GitHubReviewEvidenceStatement[],
+): readonly string[] {
+  return verifiedGitHubReviewRisks(links, statements).map((risk) => {
+    const anchors = risk.links.map(({ label, href }) => {
       const escaped = gitHubReviewProse(label).replaceAll("]", String.raw`\]`);
       return "[" + escaped + "](" + href + ")";
     });
-    return ["- " + text.replaceAll("\n", " ") + " (" + anchors.join(", ") + ")"];
+    const text = gitHubReviewProse(risk.text).replaceAll("\n", " ");
+    return "- " + text + " (" + anchors.join(", ") + ")";
   });
 }
 
@@ -205,9 +249,16 @@ function sourceRevision(source: GitHubReviewTemplateCandidate["source"] | undefi
     : source.commit;
 }
 
+interface GeneratedRiskSection {
+  readonly heading: string;
+  readonly markdown: string;
+  readonly replaceAuthored: true;
+}
+
 function reviewDocument(
   options: BodyOptions,
   summary: string,
+  risks?: GeneratedRiskSection,
 ):
   | {
       markdown: string;
@@ -230,10 +281,12 @@ function reviewDocument(
     };
   }
   const heading = candidate.template.summarySection;
-  const document = assembleGitHubReviewSections(candidate.template, options.input.sections, {
-    heading,
-    markdown: summary,
-  });
+  const document = assembleGitHubReviewSections(
+    candidate.template,
+    options.input.sections,
+    { heading, markdown: summary },
+    risks,
+  );
   if (!document.ok)
     return { reason: document.reason === "too-long" ? "too-long" : "invalid-arguments" };
   return {
@@ -257,6 +310,44 @@ function templateRefusalNotice(
   return `${label}: ${options.templateNotice}`;
 }
 
+const RISK_HEADINGS: ReadonlySet<string> = new Set([
+  "risk",
+  "risks",
+  "risk assessment",
+  "risiko",
+  "risiken",
+  "risikobewertung",
+]);
+
+function riskHeading(options: BodyOptions): string | undefined {
+  const template = options.template?.template;
+  return template?.sections.find(
+    ({ heading }) =>
+      heading !== template.summarySection &&
+      RISK_HEADINGS.has(normalizeGitHubReviewHeading(heading)),
+  )?.heading;
+}
+
+function placeReviewEvidence(
+  options: BodyOptions,
+  authored: string,
+  factBlock: string,
+  risks: readonly string[],
+): { readonly summaryBlock: string; readonly riskSection: GeneratedRiskSection | undefined } {
+  const factList = factBlock
+    .split("\n")
+    .map((line) => "- " + line)
+    .join("\n");
+  const heading = risks.length === 0 ? undefined : riskHeading(options);
+  const riskLines = risks.join("\n");
+  const summaryBlock = [authored, factList, heading === undefined ? riskLines : ""]
+    .filter((part) => part.length > 0)
+    .join("\n\n");
+  const riskSection: GeneratedRiskSection | undefined =
+    heading === undefined ? undefined : { heading, markdown: riskLines, replaceAuthored: true };
+  return { summaryBlock, riskSection };
+}
+
 export function reviewDraftBody(options: BodyOptions): GitHubReviewDraftBody | BodyRefusal {
   const input = options.input;
   if (input.comments.length > GITHUB_REVIEW_INLINE_MAX) return { reason: "keiko-limit" };
@@ -267,14 +358,8 @@ export function reviewDraftBody(options: BodyOptions): GitHubReviewDraftBody | B
   const factBlock = renderGitHubReviewFacts(options.facts, language);
   const links = new Map(options.facts.evidence.map((link) => [link.id, link]));
   const risks = renderGitHubReviewEvidence(links, input.risks);
-  const factList = factBlock
-    .split("\n")
-    .map((line) => "- " + line)
-    .join("\n");
-  const summaryBlock = [summary, factList, risks.join("\n")]
-    .filter((part) => part.length > 0)
-    .join("\n\n");
-  const document = reviewDocument(options, summaryBlock);
+  const { summaryBlock, riskSection } = placeReviewEvidence(options, summary, factBlock, risks);
+  const document = reviewDocument(options, summaryBlock, riskSection);
   if ("reason" in document) return document;
   const provenance = provenanceLine(options, document.findings.length);
   const notice = templateRefusalNotice(options, language);

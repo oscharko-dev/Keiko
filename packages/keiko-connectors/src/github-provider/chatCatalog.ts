@@ -31,6 +31,7 @@ import {
   GITHUB_REVIEW_SUMMARY_FIELDS,
   GITHUB_REVIEW_PAGE_REFUSAL,
 } from "./reviewSummaryTool.js";
+import { GITHUB_REVIEW_RISKS_INPUT } from "./reviewBody.js";
 import { GITHUB_REVIEW_WORKFLOW } from "./reviewTools.js";
 
 const BASE: readonly GitHubReadTool[] = [
@@ -139,6 +140,7 @@ const READ = declaration(
       page: GITHUB_READ_ANY_PAGE,
       template: GITHUB_TEMPLATE_NAME_INPUT,
       language: GITHUB_REVIEW_LANGUAGE_INPUT,
+      risks: GITHUB_REVIEW_RISKS_INPUT,
     },
     ["operation"],
   ),

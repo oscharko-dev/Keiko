@@ -56,6 +56,115 @@ function transcript(...exchanges: readonly ChatToolExchange[]): ChatToolTranscri
   return { schemaVersion: 1, exchanges };
 }
 
+function githubConfirmation(
+  operation: "github.submit-review" | "github.reply-to-review-comment",
+): ChatToolWriteApprovalView {
+  return {
+    kind: "mcp-chat-write",
+    approvalId: "github-approval",
+    chatId: "chat-1",
+    configurationDigest: "b".repeat(64),
+    invocationId: "github-invocation",
+    operation,
+    actionDigest: "a".repeat(64),
+    requestedAt: 1,
+    expiresAt: 2,
+    state: "revoked",
+    revokedBeforeClaim: true,
+    githubReview: {
+      repository: "fixture/sample",
+      repositoryId: 7,
+      number: 12,
+      head: "c".repeat(40),
+      event: "COMMENT",
+      body: "Synthetic review",
+      comments: [],
+      digest: "d".repeat(64),
+    },
+  };
+}
+
+it.each([
+  ["github.submit-review", "githubReview.publishReview"],
+  ["github.reply-to-review-comment", "githubReview.publishReply"],
+] as const)("shows a withdrawn %s as a neutral publication step", (operation, label) => {
+  const exchange = { ...call("github_read"), approval: githubConfirmation(operation) };
+  expect(chatProcessingSteps(transcript(exchange), "cancelled", false)[1]).toMatchObject({
+    label,
+    state: "not-published",
+  });
+});
+
+it("keeps a GitHub publication uncertain without a no-write receipt", () => {
+  const previous = githubConfirmation("github.submit-review");
+  if (previous.kind !== "mcp-chat-write") throw new Error("Missing GitHub confirmation");
+  const { revokedBeforeClaim: _receipt, ...approval } = previous;
+  const exchange = {
+    ...call("github_submit_review"),
+    approval: { ...approval, state: "expired" as const },
+  };
+  expect(chatProcessingSteps(transcript(exchange), "cancelled", false)[1]).toMatchObject({
+    label: "githubReview.publishReview",
+    state: "attention",
+  });
+});
+
+it("uses the expiry refusal to present a GitHub publication that was never sent", () => {
+  const prior = githubConfirmation("github.submit-review");
+  if (prior.kind !== "mcp-chat-write") throw new Error("Missing GitHub confirmation");
+  const { revokedBeforeClaim: _receipt, ...approval } = prior;
+  const exchange = completed(call("github_submit_review"));
+  if (exchange.result?.status !== "completed") throw new Error("Missing completed tool result");
+  const refused = {
+    ...exchange,
+    approval: { ...approval, state: "expired" as const },
+    result: { ...exchange.result, data: { outcome: "refused", reason: "approval-expired" } },
+  };
+  expect(chatProcessingSteps(transcript(refused), "completed", false)[1]).toMatchObject({
+    label: "githubReview.publishReview",
+    state: "not-published",
+  });
+});
+
+it("folds a corrected GitHub read in the progress list and retains unrelated failures", () => {
+  const failed = completed(call("github_read", "bad-args"));
+  if (failed.result?.status !== "completed") throw new Error("Missing completed tool result");
+  const bad = {
+    ...failed,
+    result: {
+      ...failed.result,
+      status: "failed" as const,
+      reason: "provider-reported-error" as const,
+      page: null,
+      data: { reason: "unknown-operation" },
+    },
+  };
+  const denied = {
+    ...bad,
+    call: { ...bad.call, id: "denied" },
+    result: { ...bad.result, data: { reason: "access-forbidden" } },
+  };
+  const invalid = {
+    ...bad,
+    call: { ...bad.call, id: "invalid" },
+    result: {
+      ...bad.result,
+      status: "invalid" as const,
+      reason: "invalid-arguments" as const,
+      data: null,
+    },
+  };
+  const retry = completed(call("github_read", "retry"));
+  expect(chatProcessingSteps(transcript(bad), "completed", false).map(({ id }) => id)).toContain(
+    "tool:bad-args",
+  );
+  const steps = chatProcessingSteps(transcript(bad, invalid, denied, retry), "completed", false);
+  expect(steps.map(({ id }) => id)).not.toContain("tool:bad-args");
+  expect(steps.map(({ id }) => id)).not.toContain("tool:invalid");
+  expect(steps.find(({ id }) => id === "tool:denied")?.state).toBe("failed");
+  expect(steps.find(({ id }) => id === "tool:retry")?.state).toBe("done");
+});
+
 function humanInputCall(
   state: NonNullable<ChatToolExchange["humanInput"]>["state"],
 ): ChatToolExchange {

@@ -1,5 +1,5 @@
 import { isGitHubToolExchange } from "./github-result-view";
-import { gitHubReviewRevokedBeforeClaim } from "./jira-approval-dispatch";
+import { gitHubReviewNotPublished } from "./jira-approval-dispatch";
 import {
   CHAT_TOOL_BATCH_TOOL_NAME,
   type ChatToolExchange,
@@ -192,28 +192,35 @@ const KNOWLEDGE_TOOLS: Readonly<
     details: "chat.review.details",
   },
 };
-function gitHubToolLabel(exchange: LabelledExchange): WidgetMessageKey {
-  const identity = exchange.result?.toolRef?.canonicalId ?? exchange.call.name;
+export function gitHubPublicationLabel(exchange: LabelledExchange): WidgetMessageKey | undefined {
+  const canonical = exchange.result?.toolRef?.canonicalId;
+  const approved =
+    exchange.approval?.kind === "mcp-chat-write" && exchange.approval.githubReview !== undefined
+      ? exchange.approval.operation
+      : undefined;
+  const identity = canonical ?? approved ?? exchange.call.name;
   switch (identity.replaceAll(/[.-]/gu, "_").replace(/^keiko_/u, "")) {
     case "github_submit_review":
       return "githubReview.publishReview";
     case "github_reply_to_review_comment":
       return "githubReview.publishReply";
     default:
-      return "githubResults.read";
+      return undefined;
   }
 }
 
 interface LabelledExchange {
   readonly call: Pick<ChatToolExchange["call"], "name" | "arguments">;
   readonly result?: ChatToolExchange["result"];
+  readonly approval?: ChatToolExchange["approval"];
 }
 /** The labels of a source tool: a Knowledge alias, or the Chat's connected-folder tool. */
 function sourceToolLabels(
   exchange: LabelledExchange,
 ): (typeof KNOWLEDGE_TOOLS)[string] | undefined {
-  if (isGitHubToolExchange(exchange))
-    return { label: gitHubToolLabel(exchange), details: "githubResults.viewResult" };
+  const publication = gitHubPublicationLabel(exchange);
+  if (publication !== undefined || isGitHubToolExchange(exchange))
+    return { label: publication ?? "githubResults.read", details: "githubResults.viewResult" };
   return KNOWLEDGE_TOOLS[exchange.call.name] ?? connectedFolderToolLabels(exchange);
 }
 /** A saved alias alone cannot turn an external payload into a Knowledge receipt. */
@@ -571,7 +578,7 @@ export function jiraToolState(
   exchange: ChatToolExchange,
   turnState: ChatTurnState | undefined,
 ): WidgetMessageKey {
-  if (gitHubReviewRevokedBeforeClaim(exchange.approval)) return MCP_OUTCOME_KEYS["not-dispatched"];
+  if (gitHubReviewNotPublished(exchange, turnState)) return "githubReview.notPublished";
   if (awaitsHumanInput(exchange, turnState)) return "chat.jira.humanInput.waiting";
   if (exchange.call.name.startsWith("mcp_") && exchange.mutationOutcome !== undefined)
     return MCP_OUTCOME_KEYS[exchange.mutationOutcome];

@@ -2716,6 +2716,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Nach der Bestätigung erscheint das Review auf GitHub unter deinem Konto.",
   "githubReview.consequenceReply":
     "Nach der Bestätigung erscheint die Antwort auf GitHub unter deinem Konto.",
+  "githubReview.summaryRisks": "Risiken",
+  "githubReview.summaryNoRisks": "Es wurden keine Risiken genannt.",
+  "githubReview.summaryOmittedRisks":
+    "Keiko hat {count} Risikoangaben ausgelassen, weil ihre Belege nicht geprüft werden konnten.",
+  "githubReview.notPublished": "Nicht veröffentlicht",
   "githubReview.publishReview": "Review veröffentlichen",
   "githubReview.publishReply": "Antwort veröffentlichen",
   "githubReview.declinePublication": "Nicht veröffentlichen",

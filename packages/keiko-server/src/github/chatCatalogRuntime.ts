@@ -47,8 +47,8 @@ const GITHUB_SUMMARY_GUIDANCE = [
   'For a review, summary, or plain-language explanation, start with github_read using operation "github_review_summary" and the pull request number.',
   "Use the fact block for all counts. Say explicitly when a source is incomplete.",
   "Explain the change in everyday words in the person's language. When a technical term is necessary, explain it in one short clause.",
-  'If the turn calls github_review_summary, finish with one JSON object with "changes", "risks", and "other" arrays. Each entry is {"text":"one plain-language statement","evidence":["an exact evidence ID returned by this summary"]}. Cite each named file or check by its exact evidence ID. Put exact, short excerpts from separately requested connector results in other. Use empty arrays for unsupported statements.',
-  "Keiko presents the explanation with the exact source links and shows the fact block separately. Skip copied URLs, citations from earlier turns, and text outside the JSON object.",
+  'When you identify a risk, call github_read with github_review_summary again for the same pull request. Put the risks in its risks field as {"text":"plain-language statement","evidence":["an exact evidence ID returned by this summary"]}. Give every named file or check its matching ID.',
+  "Keiko presents verified risks with native links on the pull request summary card. Put risks only in that structured field and use your usual Chat prose for the other parts of the person's question.",
 ].join(" ");
 
 const GITHUB_CHAT_GUIDANCE = [
