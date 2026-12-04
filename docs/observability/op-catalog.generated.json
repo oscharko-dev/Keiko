@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "d21c587bd7bb6333f2813a6bf86a41804789d987521ab2e39dd4f0d8a72fe77d",
+    "catalogDigest": "71d211175fbef12cfdcdb3d18d05f974d07cf2619773b0b3a85451276abf6c92",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36694,8 +36694,8 @@
         "failureClasses": ["github-transport"],
         "proofIds": ["github.transport.failed.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:76",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:488"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:77",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:503"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36728,8 +36728,8 @@
         "failureClasses": ["github-transport"],
         "proofIds": ["github.transport.write.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:58",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:501"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:59",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:516"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -128273,13 +128273,13 @@
     {
       "op": "github.transport.failed",
       "category": "http",
-      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:79",
+      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:80",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.transport.write",
       "category": "http",
-      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:61",
+      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:62",
       "package": "keiko-connector-runtime"
     },
     {
