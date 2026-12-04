@@ -90,7 +90,9 @@ export interface GitHubReviewTemplateSelection {
   readonly templates: readonly GitHubReviewTemplateCandidate[];
   readonly errors: readonly GitHubTemplateParseError[];
   readonly unavailable: readonly GitHubReadRefusal[];
+  /** Files remain in the pinned source listing. */
   readonly truncated: boolean;
+  readonly diagnosticsTruncated: boolean;
 }
 
 interface SelectionWork {
@@ -98,6 +100,7 @@ interface SelectionWork {
   readonly errors: GitHubTemplateParseError[];
   readonly unavailable: GitHubReadRefusal[];
   truncated: boolean;
+  diagnosticsTruncated: boolean;
 }
 
 const SHA = /^[a-f0-9]{40}$/iu;
@@ -213,7 +216,7 @@ function parseTemplate(
   else {
     const remaining = MAX_ERRORS - work.errors.length;
     work.errors.push(...parsed.errors.slice(0, remaining));
-    work.truncated ||= parsed.errors.length > remaining;
+    work.diagnosticsTruncated ||= parsed.errors.length > remaining;
   }
   recordTemplateObservation(options, {
     phase: "parse",
@@ -351,6 +354,7 @@ function selected(
     errors: work.errors,
     unavailable: work.unavailable,
     truncated: work.truncated,
+    diagnosticsTruncated: work.diagnosticsTruncated,
   };
 }
 
@@ -371,7 +375,13 @@ export async function loadGitHubReviewTemplates(
   subject: GitHubTemplateSubject,
   name?: string,
 ): Promise<GitHubReviewTemplateSelection> {
-  const work: SelectionWork = { templates: [], errors: [], unavailable: [], truncated: false };
+  const work: SelectionWork = {
+    templates: [],
+    errors: [],
+    unavailable: [],
+    truncated: false,
+    diagnosticsTruncated: false,
+  };
   await loadTemplatePage(options, subject, name, work);
   const choice = selected(work, subject, name);
   const listing = options.snapshot?.listing;

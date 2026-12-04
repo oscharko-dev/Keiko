@@ -1634,7 +1634,9 @@ an advisory when the head or base revision changed or the current revision canno
 Exact readback settles the existing mutation row and records the settled event under its original
 effect identity. When GitHub omits an inline comment's line or side from the REST review, readback joins
 its native comment ID to the original anchor in the pull request's review threads. The fallback
-requests anchor metadata only. `github.transport.write` marks the release of a request after its
+requests anchor metadata only. Native comment pages are bounded by the confirmed count. A
+byte-truncated page restarts the scan with a smaller page size before exact readback can settle.
+`github.transport.write` marks the release of a request after its
 authority and credential check. These events carry no body, inline text, repository, account, endpoint, credential, or
 approval preview.
 

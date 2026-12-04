@@ -71,6 +71,7 @@ export type GitHubReviewSubmitResult =
       readonly url: string;
       readonly reconciled: boolean;
       readonly revisionState?: "current" | "superseded" | "unverified";
+      readonly journalStatus?: "unavailable";
     }
   | {
       readonly outcome: "refused";
@@ -170,15 +171,14 @@ function nativeId(value: unknown): number | undefined {
 function nativeReviewPath(
   draft: GitHubReviewDraft,
   reviewId: number,
-  comments = false,
-  page = 1,
+  comments?: { readonly page: number; readonly size: number },
 ): GitHubRestReadRequest {
   return {
     kind: "rest",
     accept: "json",
     path: `/repositories/${String(draft.repository.id)}/pulls/${String(draft.number)}/reviews/${String(reviewId)}${comments ? "/comments" : ""}`,
     query: comments
-      ? new URLSearchParams({ per_page: "100", page: String(page) })
+      ? new URLSearchParams({ per_page: String(comments.size), page: String(comments.page) })
       : new URLSearchParams(),
   };
 }
@@ -245,20 +245,77 @@ async function nativeComments(
   read: GitHubReviewRead,
   draft: GitHubReviewDraft,
   id: number,
-): Promise<readonly GitHubReviewInlineComment[] | undefined> {
-  const comments = new Map<number, NativeInlineComment>();
-  for (let page = 1; page <= 2; page += 1) {
-    const reply = gitHubReviewReadReply(await read(nativeReviewPath(draft, id, true, page)));
-    if ("reason" in reply || !Array.isArray(reply.body)) return undefined;
-    for (const row of reply.body) {
-      const comment = parseInlineComment(row, draft.head, id, reply.exposesCredential);
-      if (comment === undefined || comments.has(comment.id)) return undefined;
-      comments.set(comment.id, comment);
-    }
-    if (reply.more !== true) return resolveInlineAnchors(read, draft, comments);
-    if (reply.body.length === 0) return undefined;
+): Promise<readonly GitHubReviewInlineComment[] | "different-count" | undefined> {
+  const maximumPageSize = 100;
+  // A smaller page changes the REST offset. Restart the bounded scan at page one.
+  for (let size = maximumPageSize; size > 0; size = Math.floor(size / 2)) {
+    const result = await collectNativeComments(read, draft, id, size);
+    if (result === "oversized") continue;
+    return result === undefined || result === "different-count"
+      ? result
+      : resolveInlineAnchors(read, draft, result);
   }
   return undefined;
+}
+
+interface ParsedCommentPage {
+  readonly rows: readonly unknown[];
+  readonly more: boolean;
+  readonly exposesCredential: ((text: string) => boolean) | undefined;
+}
+
+async function commentPage(
+  read: GitHubReviewRead,
+  draft: GitHubReviewDraft,
+  id: number,
+  page: number,
+  size: number,
+): Promise<ParsedCommentPage | "oversized" | undefined> {
+  const response = await read(nativeReviewPath(draft, id, { page, size }));
+  if (response.kind === "response" && response.status === 200 && response.truncated === true)
+    return "oversized";
+  const result = gitHubReviewReadReply(response);
+  if ("reason" in result || !Array.isArray(result.body) || result.body.length > size)
+    return undefined;
+  return {
+    rows: result.body,
+    more: result.more === true,
+    exposesCredential: result.exposesCredential,
+  };
+}
+
+async function collectNativeComments(
+  read: GitHubReviewRead,
+  draft: GitHubReviewDraft,
+  id: number,
+  size: number,
+): Promise<ReadonlyMap<number, NativeInlineComment> | "oversized" | "different-count" | undefined> {
+  const comments = new Map<number, NativeInlineComment>();
+  const expected = draft.comments.length;
+  const maxPages = Math.max(1, Math.ceil(expected / size));
+  for (let page = 1; page <= maxPages; page += 1) {
+    const batch = await commentPage(read, draft, id, page, size);
+    if (batch === undefined || batch === "oversized") return batch;
+    if (!addNativeComments(comments, batch, draft.head, id)) return undefined;
+    if (comments.size > expected) return "different-count";
+    if (!batch.more) return comments.size === expected ? comments : "different-count";
+    if (batch.rows.length !== size) return undefined;
+  }
+  return undefined;
+}
+
+function addNativeComments(
+  comments: Map<number, NativeInlineComment>,
+  page: ParsedCommentPage,
+  head: string,
+  reviewId: number,
+): boolean {
+  for (const row of page.rows) {
+    const comment = parseInlineComment(row, head, reviewId, page.exposesCredential);
+    if (comment === undefined || comments.has(comment.id)) return false;
+    comments.set(comment.id, comment);
+  }
+  return true;
 }
 
 function candidate(
@@ -291,6 +348,7 @@ async function reviewAlreadyExists(
       continue;
     const comments = await nativeComments(read, draft, id);
     if (comments === undefined) return "github-response-unavailable";
+    if (comments === "different-count") continue;
     if (gitHubReviewContentDigest(review.body, comments) === draft.digest)
       return "review-already-published";
   }
@@ -315,7 +373,11 @@ async function reviewMatches(
   )
     return false;
   const comments = await nativeComments(read, draft, id);
-  return comments !== undefined && gitHubReviewContentDigest(row.body, comments) === draft.digest;
+  return (
+    comments !== undefined &&
+    comments !== "different-count" &&
+    gitHubReviewContentDigest(row.body, comments) === draft.digest
+  );
 }
 
 function published(
@@ -598,8 +660,7 @@ export async function publishGitHubReview(
       : refused(reservation);
   }
   const result = await sendReview(ports, draft, event, pull);
-  ports.journal.settled(key, result);
-  return reviewHeadAfterPublication(ports, draft, result);
+  return reviewHeadAfterPublication(ports, draft, recordNativeOutcome(ports, key, result));
 }
 
 async function readOnlyReviewOutcome(
@@ -620,13 +681,21 @@ function rememberObservedOutcome(
   bodyDigest?: string,
 ): GitHubReviewSubmitResult {
   if (result.outcome === "refused") return result;
-  const observed = { ...result, outcome: "observed" } as const;
+  return recordNativeOutcome(ports, key, { ...result, outcome: "observed" }, bodyDigest);
+}
+
+function recordNativeOutcome(
+  ports: GitHubReviewSubmitPorts,
+  key: string,
+  result: GitHubReviewSubmitResult,
+  bodyDigest?: string,
+): GitHubReviewSubmitResult {
   try {
-    ports.journal.settled(key, observed, bodyDigest);
-    return observed;
+    ports.journal.settled(key, result, bodyDigest);
+    return result;
   } catch (error) {
     ports.failureLog.record(error);
-    return refused("storage-unavailable");
+    return result.outcome === "refused" ? result : { ...result, journalStatus: "unavailable" };
   }
 }
 
@@ -791,8 +860,7 @@ export async function publishGitHubReviewReply(
       ? observeReply(ports, reply, key, bodyDigest)
       : refused(reservation);
   const result = await sendReply(ports, reply);
-  ports.journal.settled(key, result, bodyDigest);
-  return result;
+  return recordNativeOutcome(ports, key, result, bodyDigest);
 }
 
 async function observeReply(

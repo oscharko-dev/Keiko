@@ -128,6 +128,7 @@ export type GitHubReviewResult =
       readonly total: number;
       readonly unavailable: readonly WidgetMessageKey[];
       readonly errors: readonly string[];
+      readonly diagnosticsTruncated: boolean;
     }
   | {
       readonly kind: "draft";
@@ -135,7 +136,13 @@ export type GitHubReviewResult =
       readonly findings: readonly string[];
       readonly omissions: readonly { label: WidgetMessageKey; count: number }[];
     }
-  | { readonly kind: "published"; readonly url?: string; readonly headUnverified: boolean }
+  | {
+      readonly kind: "published";
+      readonly url?: string;
+      readonly revisionUnverified: boolean;
+      readonly revisionChanged: boolean;
+      readonly journalUnavailable: boolean;
+    }
   | {
       readonly kind: "refused";
       readonly message: WidgetMessageKey;
@@ -176,6 +183,7 @@ function templateResult(data: GitHubResultRecord): GitHubReviewResult {
     errors,
     total: gitHubResultCount(data.templateCount) ?? templates.length,
     unavailable: [...new Set(unavailable)],
+    diagnosticsTruncated: data.diagnosticsTruncated === true,
   };
 }
 
@@ -215,35 +223,39 @@ const REVIEW_WORKFLOW = new Set([
   "github.reply-to-review-comment",
 ]);
 
-const REVIEW_REFUSALS = new Map<unknown, WidgetMessageKey>([
-  ["confirmation-required", "githubReview.confirmBeforePublishing"],
-  ["confirmation-declined", "githubReview.publicationDeclined"],
-  ["approval-expired", "githubReview.approvalExpired"],
-  ["approval-stale", "githubReview.confirmAgain"],
-  ["confirmation-unavailable", "githubReview.confirmAgain"],
-  ["confirmation-conflict", "githubReview.confirmAgain"],
-  ["missing-permission", "githubReview.permissionToPublish"],
-  ["access-forbidden", "githubReview.permissionToPublish"],
-  ["review-already-pending", "githubReview.pendingReview"],
-  ["own-pull-request", "githubReview.ownReview"],
-  ["closed-pull-request", "githubReview.closedPull"],
-  ["inline-anchor-invalid", "githubReview.adjustInlineAnchor"],
-  ["pull-request-changed", "githubReview.movedHead"],
-  ["outcome-unknown", "githubReview.approvalOutcomeUnknown"],
-  ["review-already-published", "githubReview.alreadyPublished"],
-  ["reply-already-published", "githubReview.alreadyPublished"],
-  ["reply-already-attempted", "githubReview.turnBlocked"],
-  ["turn-blocked", "githubReview.turnBlocked"],
-  ["turn-capacity", "githubReview.turnCapacity"],
-  ["identity-conflict", "githubReview.confirmAgain"],
-  ["storage-unavailable", "githubReview.storageUnavailable"],
-  ["template-not-selected", "githubReview.templateRetry"],
-  ["empty-summary", "githubReview.needsSummary"],
-  ["escaped-line-breaks", "githubReview.lineBreaks"],
-  ["too-long", "githubReview.shorterDraft"],
-  ["invalid-arguments", "githubReview.adjustDraft"],
-  ["reply-target-unavailable", "githubReview.replyTargetUnavailable"],
-]);
+const REVIEW_REFUSAL_GROUPS = [
+  ["githubReview.confirmBeforePublishing", ["confirmation-required"]],
+  ["githubReview.publicationDeclined", ["confirmation-declined"]],
+  ["githubReview.approvalExpired", ["approval-expired"]],
+  [
+    "githubReview.confirmAgain",
+    ["approval-stale", "confirmation-unavailable", "confirmation-conflict", "identity-conflict"],
+  ],
+  ["githubReview.permissionToPublish", ["missing-permission", "access-forbidden"]],
+  ["githubReview.providerRejected", ["review-rejected"]],
+  ["githubReview.pendingReview", ["review-already-pending"]],
+  ["githubReview.ownReview", ["own-pull-request"]],
+  ["githubReview.closedPull", ["closed-pull-request"]],
+  ["githubReview.adjustInlineAnchor", ["inline-anchor-invalid"]],
+  ["githubReview.movedHead", ["pull-request-changed"]],
+  ["githubReview.approvalOutcomeUnknown", ["outcome-unknown"]],
+  ["githubReview.alreadyPublished", ["review-already-published", "reply-already-published"]],
+  ["githubReview.turnBlocked", ["reply-already-attempted", "turn-blocked"]],
+  ["githubReview.turnCapacity", ["turn-capacity"]],
+  ["githubReview.storageUnavailable", ["storage-unavailable"]],
+  ["githubReview.templateRetry", ["template-not-selected"]],
+  ["githubReview.needsSummary", ["empty-summary"]],
+  ["githubReview.lineBreaks", ["escaped-line-breaks"]],
+  ["githubReview.shorterDraft", ["too-long"]],
+  ["githubReview.adjustDraft", ["invalid-arguments"]],
+  ["githubReview.replyTargetUnavailable", ["reply-target-unavailable"]],
+] as const satisfies readonly (readonly [WidgetMessageKey, readonly string[]])[];
+
+const REVIEW_REFUSALS = new Map<unknown, WidgetMessageKey>(
+  REVIEW_REFUSAL_GROUPS.flatMap(([label, reasons]) =>
+    reasons.map((reason) => [reason, label] as const),
+  ),
+);
 
 function workflowRefusal(data: GitHubResultRecord): GitHubReviewResult {
   if (data.reason === "keiko-limit")
@@ -291,7 +303,9 @@ function publishedReview(data: GitHubResultRecord): GitHubReviewResult {
   return {
     kind: "published",
     ...(url === undefined ? {} : { url }),
-    headUnverified: data.revisionState === "unverified",
+    revisionUnverified: data.revisionState === "unverified",
+    revisionChanged: data.revisionState === "superseded",
+    journalUnavailable: data.journalStatus === "unavailable",
   };
 }
 
@@ -468,10 +482,7 @@ function operationTitle(
 function workflowTitle(operation: string, data: GitHubResultRecord): WidgetMessageKey | undefined {
   if (data.outcome === "refused") return "githubReview.refused";
   if (data.outcome === "staged") return "githubReview.draft";
-  if (data.outcome === "published" || data.outcome === "observed") {
-    if (data.revisionState === "superseded") return "githubReview.publishedEarlierHead";
-    if (data.outcome === "observed") return "githubReview.verifiedPrevious";
-  }
+  if (data.outcome === "observed") return "githubReview.verifiedPrevious";
   return OPERATIONS.get(operation);
 }
 

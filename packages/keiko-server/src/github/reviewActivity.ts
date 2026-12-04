@@ -353,6 +353,13 @@ function recordVerifiedEffect(
     reconciled,
     ...(reason === undefined ? {} : { reason }),
   });
+  if (result.journalStatus === "unavailable")
+    recordGitHubReviewWorkflow(log, correlationId, {
+      phase: "readback",
+      outcome: "advisory",
+      reason: "storage-unavailable",
+      count: 1,
+    });
 }
 
 export function recordGitHubReviewFacts(

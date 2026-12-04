@@ -14,6 +14,7 @@ import {
 } from "../chat-tool-approvals.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { createGitHubChatAuthority } from "./chatAuthority.js";
+import { gitHubReplyRequiresConfirmation } from "./reviewIntent.js";
 
 type Current = ReturnType<ReturnType<typeof createGitHubChatAuthority>["resolve"]>;
 type Envelope = Extract<Current, { ok: true }>["envelope"];
@@ -60,7 +61,7 @@ const owner = createChatWriteApprovalOwner<UiHandlerDeps, Envelope, GitHubReview
   policy: (entry, envelope) => {
     if (!envelope.connectorScopes.includes("source-control.write")) return "denied";
     return entry.approval.operation === "github.reply-to-review-comment" &&
-      envelope.effectiveMode === "autonomous-delivery"
+      !gitHubReplyRequiresConfirmation(envelope.effectiveMode)
       ? "allowed"
       : "review-required";
   },

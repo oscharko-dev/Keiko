@@ -1065,3 +1065,7 @@ B2 and B3 with a byte-identical committed editor bundle record.
 The next review changes to the English and German notices were measured from `771b840fc`. The same
 Linux arm64 image passed the nine Chromium cases in 1.7 minutes and the updater freshness check. The
 editor bundle passed B1, B2 and B3 with 424 files and the same measurement fingerprint.
+
+The localized review receipts changed again during review of #4629. The original nine Chromium
+cases passed in 1.6 minutes in Linux arm64 with Node 26.13.1. The three updater records bind the
+revised catalogs and pass the freshness gate. The Editor bundle record remained byte-identical.

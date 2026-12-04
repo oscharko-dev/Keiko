@@ -632,6 +632,7 @@ function reviewContext(
     reviews: createGitHubChatReviews({
       deps,
       message: targets.message,
+      effectiveMode: authority.envelope.effectiveMode,
       subject: authority.envelope.subject,
       authority: authority.reference,
       pod,

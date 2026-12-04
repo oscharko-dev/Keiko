@@ -478,6 +478,18 @@ The pending review kept its existing ID and state. The temporary moving-head pul
 branch were cleaned up. The hermetic publication and reply tests exercise native permission
 refusals and primary and secondary rate-limit responses with their own user messages.
 
+The review fixes were checked again at `68fb83d40` with the ordinary Chat UI and verified local
+`keiko-qwen36-35b-8bit`. Ask for approval showed one exact confirmation before dispatch. One
+native comment review appeared with a matching normalized body, one matching inline anchor and
+the disclosure. An Ask for approval Workbench run on the same head displayed the exact review
+and left the native review count unchanged after denial.
+
+Hermetic review controls verify 201 inline comments across three native pages and the full
+512-comment Keiko limit across six pages. Immediate readback and replay identify the same
+effect with one dispatch. A byte-truncated page restarts the scan at half the page size. Count
+and native identity mismatches leave the outcome unverified. Separate Workbench controls send a
+late GitHub request after Stop in all three modes and observe zero further approval cards.
+
 ### Workbench approval in three modes (#4609 AC7)
 
 On 2026-12-04, the ordinary Coding Workbench ran with the local `keiko-qwen36-35b-8bit` model
@@ -491,6 +503,11 @@ the same review count before the panel opened and after the operator declined.
 | Ask for approval     | Yes                          | 0                       | 0                    |
 | Supervised workspace | Yes                          | 0                       | 0                    |
 | Full access          | Yes                          | 0                       | 0                    |
+
+The visual pass used the ordinary Workbench and the same verified local model at 1280 × 950 and
+860 × 950. Each mode showed the base branch label and the review card fit its width. Keyboard
+focus reached Deny in each mode. Pressing Enter declined the review and the native count stayed
+unchanged. The retained receipt consists of viewport dimensions, closed outcomes and counts.
 
 ### Risk evidence links (#4608 AC3)
 

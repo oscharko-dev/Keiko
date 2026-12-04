@@ -1282,6 +1282,8 @@ entire parent comment while displaying a bounded excerpt. Verified readback sett
 attempt. A review or reply that already reached dispatch can be read back without a new approval
 card. If authority ends before dispatch is possible, the journal retains the definite non-effect
 and a fresh turn can request approval after authority is restored.
+Full access requires an explicit standalone command naming the parent comment when a reply proceeds
+without an approval card. A verified native publication retains its receipt if local settlement fails.
 
 The template format limits section structure and rejects raw HTML blocks that can suppress later
 headings. The checker reads published Markdown up to the native body limit with a GFM parser and

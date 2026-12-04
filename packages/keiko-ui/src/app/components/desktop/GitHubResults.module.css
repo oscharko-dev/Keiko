@@ -202,6 +202,17 @@
   overflow-wrap: anywhere;
 }
 
+.cmpReviewMetadata {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+}
+
+.cmpReviewMetadata dd {
+  min-inline-size: 0;
+  margin: 0;
+}
+
 .cmpDiffBody:focus-visible {
   outline: 2px solid var(--focus-ring, var(--accent-text));
   outline-offset: -2px;

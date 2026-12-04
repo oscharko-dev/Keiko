@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "15f7da0759b98632b2e52ac2a5650a222d309706833e9c0e4d9ccc3e28a2cd5a",
+    "catalogDigest": "d21c587bd7bb6333f2813a6bf86a41804789d987521ab2e39dd4f0d8a72fe77d",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36433,8 +36433,8 @@
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:96",
         "emitterSites": [
-          "packages/keiko-server/src/github/reviewActivity.ts:365",
-          "packages/keiko-server/src/github/reviewActivity.ts:381"
+          "packages/keiko-server/src/github/reviewActivity.ts:372",
+          "packages/keiko-server/src/github/reviewActivity.ts:388"
         ]
       },
       {
@@ -36534,7 +36534,7 @@
         "proofIds": ["github.review.template.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:17",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:401"]
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:408"]
       },
       {
         "contractKind": "activity-log-operation",

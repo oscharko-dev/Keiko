@@ -121,6 +121,17 @@ export function fenceCloses(
   return markdownFenceCloses(fence, syntax === "github-markdown" ? line : line.trim());
 }
 
+function thematicBreak(text: string): boolean {
+  const marker = text.charAt(0);
+  if (marker !== "-" && marker !== "_" && marker !== "*") return false;
+  let count = 0;
+  for (const character of text) {
+    if (character === marker) count += 1;
+    else if (character !== " " && character !== "\t") return false;
+  }
+  return count >= 3;
+}
+
 function substantive(line: string): boolean {
   const text = line.trim();
   if (text.length === 0) return false;
@@ -200,8 +211,7 @@ export class SectionReader {
     const text = line.trimStart();
     if (text.length === 0 || text.startsWith(">")) return false;
     const startsList = /^(?:[-*+]|\d{1,9}[.)])[ \t]+/u.test(text);
-    const divider = /^(?:-{3,}|_{3,}|\*{3,})\s*$/u.test(text);
-    return !startsList && !divider;
+    return !startsList && !thematicBreak(text);
   }
 
   private flush(): void {

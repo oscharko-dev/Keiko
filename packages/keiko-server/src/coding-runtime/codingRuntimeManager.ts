@@ -3358,10 +3358,10 @@ function sidecarRuntimeEvent(
   if (!validation.ok) {
     return runtimeEvent(active, sequence, "failure-redacted", invalidSidecarEventDetails());
   }
-  const unavailable = unavailableRuntimeActionEvent(active, sequence, event, request);
-  if (unavailable !== undefined) return unavailable;
   if (event.nativeAction?.githubReview !== undefined)
     return githubReviewPermissionEvent(active, sequence, event, request);
+  const unavailable = unavailableRuntimeActionEvent(active, sequence, event, request);
+  if (unavailable !== undefined) return unavailable;
   const autonomous = autonomousDeliveryRuntimeEvent(active, sequence, event, request);
   if (autonomous !== undefined) return autonomous;
   const supervised = supervisedCodingRuntimeEvent(active, sequence, event, request);
@@ -3403,6 +3403,8 @@ function githubReviewPermissionEvent(
   event: SidecarPermissionEvent,
   request: CodingWorkbenchPermissionRequest,
 ): CodingWorkbenchRuntimeEvent {
+  const unavailable = unavailableRuntimeActionEvent(active, sequence, event, request);
+  if (unavailable !== undefined) return unavailable;
   const preview = event.nativeAction?.githubReview;
   if (
     request.nativePermission !== "mcp" ||

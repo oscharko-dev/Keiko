@@ -117,7 +117,7 @@ export function GitHubReviewConfirmation({ review }: { readonly review: Review }
         {action} · {review.repository} #{review.number}
       </p>
       {review.replyTo === undefined ? null : <ReplyTarget reply={review.replyTo} />}
-      <dl>
+      <dl className={styles.cmpReviewMetadata}>
         <dt>{t("githubReview.head")}</dt>
         <dd>
           <code className={styles.cmpDiffRaw}>{review.head}</code>

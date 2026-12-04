@@ -64,6 +64,27 @@ describe("GitHub review template grammar", () => {
     ]);
   });
 
+  it.each(["_ _ _", "*\t* *", "- - -"])("keeps %j out of the setext title", (divider) => {
+    const body = [
+      ...HEADER,
+      "language: en",
+      "---",
+      "## Summary",
+      "Details.",
+      "",
+      divider,
+      "---",
+      "",
+      "Checks",
+      "---",
+      "Verification.",
+    ].join("\n");
+    expect(parseGitHubReviewTemplate(body)).toMatchObject({
+      ok: true,
+      template: { sections: [{ heading: "Summary" }, { heading: "Checks" }] },
+    });
+  });
+
   it.each([
     "owner/.",
     "owner/..",

@@ -253,6 +253,64 @@ it("keeps unavailable template sources visible and offers a retry", () => {
   expect(screen.queryByText(/can continue without a template/u)).toBeNull();
 });
 
+it("keeps capped template diagnostics visible without a continuation control", () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.review-templates",
+      repository: "fixture/project",
+      number: 33,
+      outcome: "succeeded",
+      templates: [],
+      errors: [{ code: "unknown-key", key: "invalid", line: 6 }],
+      diagnosticsTruncated: true,
+      truncated: false,
+      templateCount: 0,
+    }),
+    POD_ID,
+  );
+  expect(screen.getByText("Some template validation errors were omitted.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();
+});
+
+it.each([
+  [
+    "en",
+    "The pull request revision changed after approval.",
+    "GitHub confirmed the publication. Keiko could not update its local record.",
+    "Open on GitHub",
+  ],
+  [
+    "de",
+    "Der Pull Request hat sich seit der Freigabe geändert.",
+    "GitHub hat die Veröffentlichung bestätigt. Keiko konnte den lokalen Beleg nicht aktualisieren.",
+    "Auf GitHub öffnen",
+  ],
+] as const)(
+  "keeps the verified publication and secondary notices in %s",
+  async (locale, title, notice, link) => {
+    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    renderTranscript(
+      readExchange({
+        operation: "github.submit-review",
+        repository: "fixture/project",
+        number: 33,
+        outcome: "observed",
+        revisionState: "superseded",
+        journalStatus: "unavailable",
+        reviewId: 7,
+        url: "https://github.com/fixture/project/pull/33#pullrequestreview-7",
+      }),
+    );
+    expect(await screen.findByText(title)).toBeVisible();
+    expect(screen.getByText(notice)).toBeVisible();
+    expect(screen.getByRole("link", { name: new RegExp(link, "u") })).toHaveAttribute(
+      "href",
+      expect.stringContaining("#pullrequestreview-7"),
+    );
+  },
+);
+
 it("names template sources and distinguishes an omitted item from a further page", async () => {
   const first = {
     operation: "github.review-templates",
@@ -291,6 +349,8 @@ it.each([
   ["de", "template-not-selected", "Versuche erneut, die Vorlagen zu laden"],
   ["en", "pull-request-changed", "The pull request changed."],
   ["de", "pull-request-changed", "Der Pull Request hat sich geändert."],
+  ["en", "review-rejected", "GitHub rejected the publication."],
+  ["de", "review-rejected", "GitHub hat die Veröffentlichung abgelehnt."],
 ] as const)(
   "shows closed review reason %s/%s in the reader's language",
   async (locale, reason, label) => {

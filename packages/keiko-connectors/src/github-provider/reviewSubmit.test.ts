@@ -1,4 +1,5 @@
 import { expect, it, vi, type Mock } from "vitest";
+import { GITHUB_REVIEW_INLINE_MAX } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { gitHubReviewContentDigest } from "./reviewBody.js";
 import {
   publishGitHubReview,
@@ -151,6 +152,25 @@ it("reconciles one review after GitHub applied the write and lost the response",
   expect(consume).toHaveBeenCalledTimes(1);
 });
 
+it("retains the verified native review when local readback settlement fails", async () => {
+  const { ports, write } = fixture();
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
+    outcome: "published",
+  });
+  const record = vi.fn();
+  const journal = {
+    ...ports.journal,
+    settled: (): never => {
+      throw new Error("Synthetic storage failure");
+    },
+  };
+  await expect(
+    publishGitHubReview({ ...ports, journal, failureLog: { record } }, draft, "APPROVE"),
+  ).resolves.toMatchObject({ outcome: "observed", reviewId: 42, journalStatus: "unavailable" });
+  expect(record).toHaveBeenCalledOnce();
+  expect(write).toHaveBeenCalledOnce();
+});
+
 it("keeps an identical historical review out of a new dispatch", async () => {
   const { ports, write, consume } = fixture();
   const existing = {
@@ -170,6 +190,41 @@ it("keeps an identical historical review out of a new dispatch", async () => {
   });
   expect(write).not.toHaveBeenCalled();
   expect(consume).not.toHaveBeenCalled();
+});
+
+it("keeps a historical review with a different inline count separate from the exact effect", async () => {
+  const { ports, write } = fixture();
+  const previous = {
+    id: 21,
+    user: { id: draft.accountId },
+    commit_id: head,
+    state: "APPROVED",
+    body,
+  };
+  const read: GitHubReviewSubmitPorts["read"] = (operation) => {
+    if (operation.kind !== "rest") return ports.read(operation);
+    if (operation.path.endsWith("/reviews") && write.mock.calls.length === 0)
+      return reply([previous]);
+    if (operation.path.endsWith("/21/comments")) {
+      return reply([
+        {
+          id: 7,
+          pull_request_review_id: 21,
+          original_commit_id: head,
+          path: "README.md",
+          body: "Earlier comment",
+          original_line: 2,
+          side: "RIGHT",
+        },
+      ]);
+    }
+    return ports.read(operation);
+  };
+  await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toMatchObject({
+    outcome: "published",
+    reviewId: 42,
+  });
+  expect(write).toHaveBeenCalledOnce();
 });
 
 it("reports a verified review on the confirmed revision if the pull request moves at dispatch", async () => {
@@ -512,6 +567,137 @@ it.each(["RIGHT", "LEFT"] as const)(
       read.mock.calls.filter(([operation]) => operation.kind === "review-thread-anchors"),
     ).toHaveLength(1);
     expect(write).toHaveBeenCalledTimes(1);
+  },
+);
+
+interface InlineReadbackCase {
+  readonly count: number;
+  readonly nativeCount?: number;
+  readonly repeatedId?: boolean;
+  readonly long?: boolean;
+}
+
+interface TestPage {
+  readonly page: number;
+  readonly size: number;
+  readonly truncated: boolean;
+}
+
+function nativeTestPage(
+  query: URLSearchParams,
+  native: readonly unknown[],
+  pages: TestPage[],
+): Promise<GitHubHttpReadResult> {
+  const page = Number(query.get("page"));
+  const size = Number(query.get("per_page"));
+  const rows = native.slice((page - 1) * size, page * size);
+  const truncated = Buffer.byteLength(JSON.stringify(rows)) > 1_000_000;
+  pages.push({ page, size, truncated });
+  return Promise.resolve({
+    kind: "response",
+    headers: new Headers(),
+    status: 200,
+    body: truncated ? undefined : rows,
+    truncated,
+    more: page * size < native.length,
+  });
+}
+
+function nativePageFixture(options: InlineReadbackCase): {
+  readonly anchored: GitHubReviewDraft;
+  readonly pages: TestPage[];
+  readonly ports: GitHubReviewSubmitPorts;
+  readonly write: Mock<GitHubReviewSubmitPorts["write"]>;
+} {
+  const { ports } = fixture();
+  const path = "README.md";
+  const text = options.long === true ? "review evidence ".repeat(730) : "Review note";
+  const comments = Array.from({ length: options.count }, (_, index) => ({
+    body: text,
+    path,
+    side: "RIGHT" as const,
+    line: index + 1,
+  }));
+  const anchored = { ...draft, comments, digest: gitHubReviewContentDigest(draft.body, comments) };
+  const native = comments.slice(0, options.nativeCount).map(({ path, body, line, side }) => ({
+    id: options.repeatedId === true && line === 201 ? 200 : line,
+    pull_request_review_id: 42,
+    original_commit_id: head,
+    original_line: line,
+    path,
+    body,
+    side,
+  }));
+  const pages: TestPage[] = [];
+  const review = {
+    id: 42,
+    user: { id: draft.accountId },
+    commit_id: head,
+    state: "APPROVED",
+    body,
+  };
+  const write = vi.fn<GitHubReviewSubmitPorts["write"]>(() => reply(review));
+  const read: GitHubReviewSubmitPorts["read"] = (operation) => {
+    if (operation.kind !== "rest") throw new Error("Unexpected anchor fallback");
+    if (operation.path.endsWith("/reviews/42/comments"))
+      return nativeTestPage(operation.query, native, pages);
+    if (operation.path.endsWith("/files")) {
+      const patch = `@@ -1,0 +1,${String(comments.length)} @@\n${"+line\n".repeat(comments.length)}`;
+      return reply([{ filename: path, patch }]);
+    }
+    if (operation.path.endsWith("/reviews"))
+      return reply(write.mock.calls.length > 0 ? [review] : []);
+    if (operation.path.endsWith("/reviews/42")) return reply(review);
+    return ports.read(operation);
+  };
+  return { anchored, pages, ports: { ...ports, read, write }, write };
+}
+
+it.each([201, GITHUB_REVIEW_INLINE_MAX])(
+  "reads all %i confirmed inline comments on publication and replay",
+  async (count) => {
+    const { anchored, pages, ports, write } = nativePageFixture({ count });
+    await expect(publishGitHubReview(ports, anchored, "APPROVE")).resolves.toMatchObject({
+      outcome: "published",
+      reviewId: 42,
+    });
+    const last = Math.ceil(count / 100);
+    expect(pages.map(({ page }) => page)).toEqual(
+      Array.from({ length: last }, (_, index) => index + 1),
+    );
+    pages.length = 0;
+    await expect(publishGitHubReview(ports, anchored, "APPROVE")).resolves.toMatchObject({
+      outcome: "observed",
+      reviewId: 42,
+    });
+    expect(pages.at(-1)?.page).toBe(last);
+    expect(write).toHaveBeenCalledOnce();
+  },
+);
+
+it("shrinks the native page after a byte-truncated response", async () => {
+  const { anchored, pages, ports, write } = nativePageFixture({ count: 100, long: true });
+  await expect(publishGitHubReview(ports, anchored, "APPROVE")).resolves.toMatchObject({
+    outcome: "published",
+    reviewId: 42,
+  });
+  expect(pages[0]).toEqual({ page: 1, size: 100, truncated: true });
+  expect(pages.slice(1)).toEqual([
+    { page: 1, size: 50, truncated: false },
+    { page: 2, size: 50, truncated: false },
+  ]);
+  expect(write).toHaveBeenCalledOnce();
+});
+
+it.each([{ nativeCount: 200 }, { repeatedId: true }])(
+  "retains uncertainty for an incomplete or repeated native comment",
+  async (options) => {
+    const { anchored, ports, write } = nativePageFixture({ count: 201, ...options });
+    await expect(publishGitHubReview(ports, anchored, "APPROVE")).resolves.toEqual({
+      outcome: "refused",
+      reason: "outcome-unknown",
+    });
+    expect(write).toHaveBeenCalledOnce();
   },
 );
 

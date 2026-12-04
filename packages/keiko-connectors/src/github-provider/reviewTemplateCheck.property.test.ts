@@ -296,6 +296,16 @@ describe("GitHub review structure", () => {
     ).toEqual([{ kind: "empty", heading: "Summary" }]);
   });
 
+  it.each(["**TODO**", "_TBD_", "~~TBA~~", "[TODO](https://example.com)"])(
+    "recognizes the rendered placeholder %j",
+    (placeholder) => {
+      const definition = { sections: [{ heading: "Summary", guidance: "" }] };
+      expect(checkGitHubReviewTemplate(definition, `## Summary\n\n${placeholder}`)).toEqual([
+        { kind: "empty", heading: "Summary" },
+      ]);
+    },
+  );
+
   it("bounds the Markdown lexer at the GitHub review character limit", () => {
     const definition = { sections: [{ heading: "Summary", guidance: "" }] };
     const prefix = "## Summary\n\n";

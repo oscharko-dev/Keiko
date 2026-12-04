@@ -139,6 +139,7 @@ const RESULT = object(
     url: TEXT,
     reconciled: { type: "boolean" },
     revisionState: { type: "string", enum: ["current", "superseded", "unverified"] },
+    journalStatus: { type: "string", enum: ["unavailable"] },
     draftId: ID,
     digest: ID,
     repository: GITHUB_READ_REPOSITORY,

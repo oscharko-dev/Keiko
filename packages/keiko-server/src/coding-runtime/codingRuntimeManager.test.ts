@@ -6896,4 +6896,10 @@ it.each(REVIEW_MODES)("holds GitHub review publication for exact approval in %s"
     nativeAction: { githubReview: REVIEW_PREVIEW },
   });
   expect(JSON.stringify(events)).not.toContain(REVIEW_PREVIEW.body);
+  const stopping = manager.stop("run-1991");
+  ask({ ...exact, requestId: "late-ask-after-stop" });
+  expect(events.filter(({ kind }) => kind === "permission-requested")).toHaveLength(1);
+  expect(manager.pendingApprovalReview("run-1991", "late-ask-after-stop")).toBeUndefined();
+  harness.children[0]?.exit(0);
+  await expect(stopping).resolves.toMatchObject({ ok: true, status: "stopped" });
 });

@@ -244,7 +244,7 @@ async function preview(
   };
 }
 
-it("binds a one-use workbench grant to the reviewed draft and lets a new identical approval replace an unclaimed call", async ({
+it("binds a one-use workbench grant to the reviewed draft and the approved native call", async ({
   onTestFinished,
 }) => {
   const f = fixture(onTestFinished);
@@ -255,8 +255,10 @@ it("binds a one-use workbench grant to the reviewed draft and lets a new identic
   );
   expect(f.owner.authorize(request)).toBe(true);
   expect(f.owner.consume(SUBMIT, { ...request.args, event: "APPROVE" })).toBeUndefined();
-  expect(f.owner.authorize({ ...request, callId: "call_two" })).toBe(true);
-  expect(f.owner.consume(SUBMIT, request.args)?.consumer.callId).toBe("call_two");
+  expect(f.owner.authorize({ ...request, messageId: "msg_assistant_two" })).toBe(false);
+  expect(f.owner.authorize({ ...request, callId: "call_two" })).toBe(false);
+  expect(f.owner.authorize(request)).toBe(true);
+  expect(f.owner.consume(SUBMIT, request.args)?.consumer.callId).toBe("call_one");
   expect(f.owner.consume(SUBMIT, request.args)).toBeUndefined();
   expect(f.owner.authorize({ ...request, toolName: REPLY, args: { comment: 44 } })).toBe(false);
   expect(f.write).not.toHaveBeenCalled();

@@ -119,8 +119,11 @@ function templateBody(index: number): string {
   ].join("\n");
 }
 
-function templateRequests(): { readonly request: GitHubReviewRead; readonly reads: number[] } {
-  const directory = Array.from({ length: 60 }, (_, index) => templateFile(index));
+function templateRequests(
+  count = 60,
+  text = templateBody,
+): { readonly request: GitHubReviewRead; readonly reads: number[] } {
+  const directory = Array.from({ length: count }, (_, index) => templateFile(index));
   const reads: number[] = [];
   const facts = upstream();
   const request: GitHubReviewRead = (operation) => {
@@ -134,11 +137,45 @@ function templateRequests(): { readonly request: GitHubReviewRead; readonly read
     return reply({
       ...file,
       encoding: "base64",
-      content: Buffer.from(templateBody(index)).toString("base64"),
+      content: Buffer.from(text(index)).toString("base64"),
     });
   };
   return { request, reads };
 }
+
+it("keeps capped diagnostics separate from a real template continuation", async () => {
+  const unknownKeys = Array.from(
+    { length: 13 },
+    (_, index) => `unknown${String(index)}: invalid`,
+  ).join("\n");
+  const { request, reads } = templateRequests(2, (index: number): string =>
+    templateBody(index).replace("language: en", `language: en\n${unknownKeys}`),
+  );
+  const tool = createGitHubReadProvider({
+    binding: () => binding,
+    request: (_binding, operation) => request(operation),
+    maxTextBytes: () => 2048,
+    activity: { recordRead: vi.fn() },
+    reviewSnapshotOwner: (context: ManagedMcpInvocationContext) => context,
+    reviewTemplates: () => ({}),
+  })
+    .tools()
+    .find(({ name }) => name === "github.review-templates");
+  if (tool === undefined) throw new Error("Missing GitHub template tool");
+  const { data } = await tool.execute(
+    { number: 2 },
+    {
+      invocationId: "malformed-templates",
+      correlationId: "malformed-templates",
+      signal: new AbortController().signal,
+      beforeEffect: () => true,
+    },
+  );
+  expect(reads).toHaveLength(2);
+  expect(data).not.toHaveProperty("pageReference");
+  expect(data).not.toHaveProperty("nextPage");
+  expect(data).toMatchObject({ diagnosticsTruncated: true, truncated: false });
+});
 
 it("stages only an offered template and makes the 60-file search explicitly pageable", async () => {
   const { request, reads } = templateRequests();

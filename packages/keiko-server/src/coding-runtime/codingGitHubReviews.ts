@@ -504,6 +504,8 @@ function reserveNativeReview(
   if (pending?.turnRef === next.turnRef && pending.expiresAt > Date.now())
     if (
       pending.consumer.sessionId !== next.consumer.sessionId ||
+      pending.consumer.messageId !== next.consumer.messageId ||
+      pending.consumer.callId !== next.consumer.callId ||
       pending.reviewedDigest !== next.reviewedDigest
     )
       return false;

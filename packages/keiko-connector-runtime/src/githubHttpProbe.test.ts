@@ -54,6 +54,34 @@ it("records a body-free release to GitHub only after the credential floor admits
 });
 
 describe("GitHub connector connection over governed HTTP", () => {
+  it("reports a byte-truncated review comment page and preserves a smaller native page", async () => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing fixture target");
+    const fetchImpl = vi.fn<typeof fetch>((input) => {
+      const url = input instanceof Request ? input.url : input;
+      const size = Number(new URL(url).searchParams.get("per_page"));
+      const comments = Array.from({ length: size }, (_, index) => ({
+        id: index + 1,
+        body: "Review evidence ".repeat(730),
+      }));
+      return Promise.resolve(Response.json(comments));
+    });
+    const transport = { fetchImpl, gatewayLog, resolveToken: (): string => TOKEN };
+    const target = { endpoints, addressClass: "public" } as const;
+    const page = (size: string): ReturnType<typeof requestGatewayGitHubRead> =>
+      requestGatewayGitHubRead(transport, target, {
+        kind: "rest",
+        path: "/repositories/8/pulls/2/reviews/42/comments",
+        accept: "json",
+        query: new URLSearchParams({ per_page: size, page: "1" }),
+      });
+    await expect(page("100")).resolves.toMatchObject({ kind: "response", truncated: true });
+    const small = await page("50");
+    expect(small).toMatchObject({ kind: "response", truncated: false });
+    if (small.kind !== "response") throw new Error("Expected a complete native page");
+    expect(small.body).toHaveLength(50);
+  });
+
   it("sends only the registered readback document through the GraphQL transport", async () => {
     const endpoints = githubConnectionEndpoints("https://github.com");
     if (endpoints === undefined) throw new Error("Missing GitHub target");

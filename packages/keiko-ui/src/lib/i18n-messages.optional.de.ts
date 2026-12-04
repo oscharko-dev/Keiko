@@ -2620,6 +2620,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubReview.templateErrors": "Vorlagen mit Fehlern",
   "githubReview.factsMissing": "GitHub konnte einige Fakten für dieses Review nicht liefern.",
   "githubReview.sourceRepository": "Repository des Pull Requests",
+  "githubReview.templateDiagnosticsShortened":
+    "Einige Fehler bei der Vorlagenprüfung wurden ausgelassen.",
   "githubReview.sourceOrganization": "Vorlagen-Repository der Organisation",
   "githubReview.sourcePersonal": "Persönliche Vorlagen",
   "githubReview.templateUnavailable": "Keiko konnte die Vorlagenquelle nicht lesen.",
@@ -2638,6 +2640,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubReview.confirmAgain": "Öffne den aktuellen Entwurf und fordere die Bestätigung erneut an.",
   "githubReview.permissionToPublish":
     "Diese GitHub-Verbindung hat keine Schreibrechte für Pull Requests. Prüfe die Rechte des GitHub-Pods und verifiziere die Verbindung.",
+  "githubReview.providerRejected":
+    "GitHub hat die Veröffentlichung abgelehnt. Prüfe den Pull Request und deine Berechtigungen, bevor du mit einer neuen Chatnachricht fortfährst.",
   "githubReview.pendingReview":
     "Du hast auf GitHub bereits ein ausstehendes Review. Schließe es dort ab oder verwirf es, bevor du es erneut versuchst.",
   "githubReview.ownReview":
@@ -2670,9 +2674,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Keiko konnte diese Aktion nicht abschließen. Prüfe den Pull Request auf GitHub und versuche es erneut.",
   "githubReview.draft": "Vorbereitetes GitHub-Review",
   "githubReview.published": "GitHub-Review veröffentlicht",
-  "githubReview.publishedEarlierHead": "Review für einen früheren Commit veröffentlicht",
-  "githubReview.publishedHeadUnverified":
-    "Keiko konnte den aktuellen Commit auf GitHub nicht verifizieren.",
+  "githubReview.revisionChangedAfterApproval":
+    "Der Pull Request hat sich seit der Freigabe geändert.",
+  "githubReview.publishedRevisionUnverified":
+    "Keiko konnte die aktuelle Revision des Pull Requests nicht verifizieren.",
+  "githubReview.localReceiptUnavailable":
+    "GitHub hat die Veröffentlichung bestätigt. Keiko konnte den lokalen Beleg nicht aktualisieren.",
   "githubReview.refused": "GitHub-Review-Aktion abgelehnt",
   "githubReview.verifiedPrevious": "Früheres GitHub-Review verifiziert",
   "githubReview.replyPublished": "GitHub-Antwort veröffentlicht",
@@ -2704,7 +2711,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubReview.omittedTemplatedDetails": "Freitextdetails wurden im Vorlagenentwurf ausgelassen",
   "githubReview.omittedUnknownSections": "Abschnitte außerhalb der Vorlage ausgelassen: {count}",
   "githubReview.omittedDuplicateSections": "Doppelte Abschnitte ausgelassen: {count}",
-  "githubReview.openPublished": "Veröffentlichten Eintrag auf GitHub öffnen",
+  "githubReview.openPublished": "Auf GitHub öffnen",
   "githubPods.empty": "Noch keine GitHub-Pods.",
   "githubPods.loadFailed": "GitHub-Pods konnten nicht geladen werden.",
   "githubPods.retry": "Erneut versuchen",

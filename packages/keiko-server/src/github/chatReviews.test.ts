@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { requestedReplyComment, requestedReviewEvent } from "./reviewIntent.js";
+import {
+  requestedChatReplyComment,
+  requestedReplyComment,
+  requestedReviewEvent,
+} from "./reviewIntent.js";
 
 it.each([
   "Publish it as a comment, do not approve",
@@ -36,6 +40,9 @@ it.each([
   "Reply to comment 42 with thanks. Keep it as a draft.",
   "Antworte auf Kommentar 42. Vorerst nur als Entwurf.",
   "Antworte auf Kommentar 42 mit Dank. Speichere nur einen Entwurf.",
+  "Reply to comment 42: only draft, do not send.",
+  "Reply to comment 42 with thanks, but keep it as a draft.",
+  "Antworte auf Kommentar 42 mit Dank, aber nur als Entwurf.",
 ])("requires the complete standalone reply command in %j", (command) => {
   expect(requestedReplyComment(command)).toBeUndefined();
   expect(requestedReplyComment(command, true)).toBeUndefined();
@@ -47,3 +54,16 @@ it.each(["Reply to comment 42.", "Bitte antworte auf Kommentar 42."])(
     expect(requestedReplyComment(command, true)).toBe(42);
   },
 );
+
+it.each([
+  ["governed-assist", 42],
+  ["supervised-coding", 42],
+  ["autonomous-delivery", undefined],
+] as const)("uses the confirmation boundary for Chat reply intent in %s", (mode, described) => {
+  expect(requestedChatReplyComment("Reply to comment 42.", mode)).toBe(42);
+  expect(requestedChatReplyComment("Reply to comment 42 with thanks.", mode)).toBe(described);
+  expect(requestedChatReplyComment("Antworte auf Kommentar 42 mit Dank.", mode)).toBe(described);
+  expect(
+    requestedChatReplyComment("Reply to comment 42: only draft, do not send.", mode),
+  ).toBeUndefined();
+});

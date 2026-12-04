@@ -33,14 +33,21 @@ function visibleText(text: string): string {
 
 const PLACEHOLDERS = new Set(["", "tbd", "tba", "todo", "...", "…", "-"]);
 
+function renderedText(token: Token): string {
+  if (token.type === "html") return "";
+  if (token.type === "br") return "\n";
+  if ("tokens" in token && Array.isArray(token.tokens))
+    return token.tokens.map(renderedText).join("");
+  return "text" in token && typeof token.text === "string" ? token.text : token.raw;
+}
+
 function hasReviewContent(token: Token): boolean {
   if (token.type === "space" || token.type === "def" || token.type === "hr") return false;
-  const source = visibleText(
-    token.type === "code" && typeof token.text === "string" ? token.text : token.raw,
-  );
   // Only an attribute-free container around projected plain text establishes visible HTML prose.
   const prose =
-    token.type === "html" ? /^<(div|p)>([^<>&]*)<\/\1>$/iu.exec(source.trim())?.[2] : source;
+    token.type === "html"
+      ? /^<(div|p)>([^<>&]*)<\/\1>$/iu.exec(visibleText(token.raw).trim())?.[2]
+      : visibleText(renderedText(token));
   return prose?.split("\n").some((line) => !PLACEHOLDERS.has(line.trim().toLowerCase())) === true;
 }
 
@@ -60,9 +67,9 @@ function publishedSections(tokens: readonly Token[]): readonly ReviewSection[] {
   return sections;
 }
 
-function reviewTokens(markdown: string): readonly Token[] | undefined {
+function readPublishedSections(markdown: string): readonly ReviewSection[] | undefined {
   try {
-    return Lexer.lex(markdown, { gfm: true });
+    return publishedSections(Lexer.lex(markdown, { gfm: true }));
   } catch (error) {
     // Extremely nested Markdown can exceed the parser's stack. The check is advisory.
     if (error instanceof RangeError) return undefined;
@@ -82,14 +89,14 @@ export function checkGitHubReviewTemplate(
 ): readonly GitHubReviewTemplateFinding[] {
   if (review.length > GITHUB_REVIEW_BODY_MAX && !isGitHubReviewBody(review))
     return [{ kind: "review-incomplete" }];
-  const tokens = reviewTokens(reviewText(review, provenance));
-  if (tokens === undefined) return [{ kind: "review-incomplete" }];
+  const sections = readPublishedSections(reviewText(review, provenance));
+  if (sections === undefined) return [{ kind: "review-incomplete" }];
   const expected = new Map(
     template.sections.map(({ heading }) => [normalizeGitHubReviewHeading(heading), heading]),
   );
   const found = new Map<string, boolean>();
   const extra: GitHubReviewTemplateFinding[] = [];
-  for (const section of publishedSections(tokens)) {
+  for (const section of sections) {
     const key = normalizeGitHubReviewHeading(section.heading);
     if (expected.has(key) && !found.has(key)) found.set(key, section.hasContent);
     else if (extra.length < GITHUB_REVIEW_FINDINGS_MAX) {

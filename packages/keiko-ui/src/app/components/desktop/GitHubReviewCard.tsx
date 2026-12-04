@@ -62,6 +62,27 @@ function Draft({
   );
 }
 
+function PublishedReview({
+  review,
+}: {
+  readonly review: Extract<GitHubReviewResult, { kind: "published" }>;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <>
+      {review.revisionChanged ? <p>{t("githubReview.revisionChangedAfterApproval")}</p> : null}
+      {review.revisionUnverified ? <p>{t("githubReview.publishedRevisionUnverified")}</p> : null}
+      {review.journalUnavailable ? <p>{t("githubReview.localReceiptUnavailable")}</p> : null}
+      {review.url === undefined ? null : (
+        <a href={review.url} className="sm-link" target="_blank" rel="noopener noreferrer">
+          {t("githubReview.openPublished")}
+          <span className="sr-only"> {t("githubResults.newTab")}</span>
+        </a>
+      )}
+    </>
+  );
+}
+
 function ReviewContent({ review }: { readonly review: GitHubReviewResult }): ReactNode {
   const t = useTranslate();
   switch (review.kind) {
@@ -74,17 +95,7 @@ function ReviewContent({ review }: { readonly review: GitHubReviewResult }): Rea
     case "refused":
       return <output>{t(review.message, { maximum: String(review.maximum ?? 0) })}</output>;
     case "published":
-      return (
-        <>
-          {review.headUnverified ? <p>{t("githubReview.publishedHeadUnverified")}</p> : null}
-          {review.url === undefined ? null : (
-            <a href={review.url} className="sm-link" target="_blank" rel="noopener noreferrer">
-              {t("githubReview.openPublished")}
-              <span className="sr-only"> {t("githubResults.newTab")}</span>
-            </a>
-          )}
-        </>
-      );
+      return <PublishedReview review={review} />;
   }
 }
 
@@ -126,6 +137,7 @@ function Templates({
           </ul>
         </details>
       )}
+      {review.diagnosticsTruncated ? <p>{t("githubReview.templateDiagnosticsShortened")}</p> : null}
     </>
   );
 }

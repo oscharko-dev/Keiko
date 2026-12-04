@@ -2474,6 +2474,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.openPullRequest": "Open pull request on GitHub",
   "githubReview.noTemplate": "The review can continue without a template.",
   "githubReview.templateErrors": "Templates with validation errors",
+  "githubReview.templateDiagnosticsShortened": "Some template validation errors were omitted.",
   "githubReview.factsMissing": "GitHub could not supply some review facts.",
   "githubReview.sourceRepository": "Pull request repository",
   "githubReview.sourceOrganization": "Organization template repository",
@@ -2492,6 +2493,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.confirmAgain": "Open the current draft and request confirmation again.",
   "githubReview.permissionToPublish":
     "This GitHub connection cannot write pull requests. Check the GitHub Pod's permissions and verify the connection.",
+  "githubReview.providerRejected":
+    "GitHub rejected the publication. Check the pull request and your permissions before starting a new turn.",
   "githubReview.pendingReview":
     "You already have a pending review on GitHub. Finish or discard it there before retrying.",
   "githubReview.ownReview":
@@ -2521,8 +2524,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Keiko could not complete this action. Check the pull request in GitHub and try again.",
   "githubReview.draft": "Staged GitHub review",
   "githubReview.published": "GitHub review published",
-  "githubReview.publishedEarlierHead": "Review published on an earlier revision",
-  "githubReview.publishedHeadUnverified": "Keiko could not verify the current revision on GitHub.",
+  "githubReview.revisionChangedAfterApproval": "The pull request revision changed after approval.",
+  "githubReview.publishedRevisionUnverified":
+    "Keiko could not verify the pull request's current revision.",
+  "githubReview.localReceiptUnavailable":
+    "GitHub confirmed the publication. Keiko could not update its local record.",
   "githubReview.refused": "GitHub review action refused",
   "githubReview.verifiedPrevious": "Earlier GitHub review verified",
   "githubReview.replyPublished": "GitHub reply published",
@@ -2553,7 +2559,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.omittedTemplatedDetails": "Freeform details omitted from the templated draft",
   "githubReview.omittedUnknownSections": "Sections outside the template omitted: {count}",
   "githubReview.omittedDuplicateSections": "Duplicate sections omitted: {count}",
-  "githubReview.openPublished": "Open published item on GitHub",
+  "githubReview.openPublished": "Open on GitHub",
   "githubPods.empty": "No GitHub Pods yet.",
   "githubPods.loadFailed": "GitHub Pods could not be loaded.",
   "githubPods.retry": "Retry",

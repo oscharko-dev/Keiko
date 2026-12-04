@@ -1,4 +1,5 @@
 import type {
+  ChatToolAuthorityEnvelope,
   ChatToolWriteApprovalView,
   EditorAgentGovernedAuthorityReference,
   GitHubChatToolAuthoritySubject,
@@ -45,13 +46,18 @@ import {
   recordGitHubReviewWorkflowOutcome,
 } from "./reviewActivity.js";
 import { gitHubReviewDrafts } from "./reviewDraftStore.js";
-import { requestedReplyComment, requestedReviewEvent } from "./reviewIntent.js";
+import {
+  requestedChatReplyComment,
+  requestedReplyComment,
+  requestedReviewEvent,
+} from "./reviewIntent.js";
 import { gitHubReviewJournal } from "./reviewJournal.js";
 import type { ResolvedGitHubPod } from "./podRuntime.js";
 
 interface ChatReviewOptions {
   readonly deps: UiHandlerDeps;
   readonly message: ChatMessage;
+  readonly effectiveMode: ChatToolAuthorityEnvelope["effectiveMode"];
   readonly subject: GitHubChatToolAuthoritySubject;
   readonly authority: EditorAgentGovernedAuthorityReference;
   readonly pod: ResolvedGitHubPod;
@@ -137,7 +143,7 @@ async function takeApproval(
     new Date().toISOString(),
     correlationId,
   );
-  if (decision.kind === "allowed") return { current: options.current, consume: options.current };
+  if (decision.kind === "allowed") return unconfirmedReplyGuard(options, action);
   if (decision.kind === "denied" || decision.kind === "claimed")
     return { reason: "approval-stale" };
   if (decision.kind === "review-required") {
@@ -149,6 +155,16 @@ async function takeApproval(
     await wait(decision.approval, signal);
   }
   return settledConfirmationGuard(options, registry, action, decision.approval);
+}
+
+function unconfirmedReplyGuard(
+  options: ChatReviewOptions,
+  action: GitHubReviewWriteIdentity,
+): ConfirmationDecision {
+  const target = action.githubReview.replyTo;
+  return target !== undefined && requestedReplyComment(options.message.content, true) === target.id
+    ? { current: options.current, consume: options.current }
+    : { reason: "confirmation-required" };
 }
 
 function settledConfirmationGuard(
@@ -291,7 +307,12 @@ async function observeReview(
 ): Promise<GitHubReviewSubmitResult> {
   const readOnly = guardedWritePorts(ports, { current: options.current, consume: () => false });
   const result = await publishGitHubReview(readOnly, draft, event);
-  if (result.outcome === "observed" && ports.journal.owns(key)) drafts.complete(draft.id);
+  if (
+    result.outcome === "observed" &&
+    result.journalStatus === undefined &&
+    ports.journal.owns(key)
+  )
+    drafts.complete(draft.id);
   return reportWorkflow(options, "readback", result);
 }
 
@@ -323,7 +344,7 @@ async function submitReview(
   if ("reason" in guard)
     return reportWorkflow(options, "confirm", { outcome: "refused", reason: guard.reason });
   const result = await publishGitHubReview(guardedWritePorts(ports, guard), draft, event);
-  if (result.outcome === "published") drafts.complete(id);
+  if (result.outcome === "published" && result.journalStatus === undefined) drafts.complete(id);
   return reportWorkflow(options, "submit", result);
 }
 
@@ -337,7 +358,10 @@ async function replyReview(
   argumentsDigest: string,
 ): Promise<GitHubReviewSubmitResult> {
   const ports = chatWritePorts(options, GITHUB_REPLY_TO_REVIEW_COMMENT, signal);
-  if (requestedReplyComment(options.message.content) !== reply.comment || reply.body.length === 0)
+  if (
+    requestedChatReplyComment(options.message.content, options.effectiveMode) !== reply.comment ||
+    reply.body.length === 0
+  )
     return reportWorkflow(options, "reply", NOT_CONFIRMED);
   if (ports === undefined) return reportWorkflow(options, "reply", writeTransportRefusal(options));
   const key = gitHubReviewReplyTargetKey(reply);
@@ -400,7 +424,8 @@ export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatR
       if (operation === GITHUB_SUBMIT_REVIEW)
         return requestedReviewEvent(text) !== undefined && drafts.latest() !== undefined;
       return (
-        operation === GITHUB_REPLY_TO_REVIEW_COMMENT && requestedReplyComment(text) !== undefined
+        operation === GITHUB_REPLY_TO_REVIEW_COMMENT &&
+        requestedChatReplyComment(text, options.effectiveMode) !== undefined
       );
     },
     guidance: (): string | undefined => {

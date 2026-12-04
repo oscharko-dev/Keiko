@@ -77,6 +77,7 @@ export const GITHUB_TEMPLATE_RESULT_FIELDS = {
   },
   unavailable: { type: "array", items: GITHUB_READ_REFUSAL_SCHEMA.reason },
   truncated: { type: "boolean" },
+  diagnosticsTruncated: { type: "boolean" },
   templateCount: NATURAL,
   nextPage: NATURAL,
   pageReference: STRING,
@@ -201,7 +202,9 @@ function safeResult(
     templateCount: selection.templates.length,
   } as const;
   const { offered, templates, tooLarge, full } = fittedTemplates(selection.templates, base);
-  const truncated = selection.truncated || full || errors.length < selection.errors.length;
+  const truncated = selection.truncated || full;
+  const diagnosticsTruncated =
+    selection.diagnosticsTruncated || errors.length < selection.errors.length;
   const rule =
     selection.unavailable.length > 0
       ? WITH_UNAVAILABLE_TEMPLATES
@@ -218,6 +221,7 @@ function safeResult(
         : errors,
       templates,
       truncated,
+      diagnosticsTruncated,
       ...(nextPage === undefined ? {} : { nextPage }),
       ...(rule === undefined ? {} : { rule }),
     },
