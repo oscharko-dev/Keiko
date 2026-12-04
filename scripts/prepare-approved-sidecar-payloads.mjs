@@ -451,10 +451,14 @@ export async function prepareApprovedSidecarPayloads(
 ) {
   const options = parsePrepareArgs(argv);
   const approvals = loadPortableRuntimeApprovals(root);
-  const results = [];
-  for (const runtime of approvals.sidecarRuntimes) {
-    results.push(await prepareRuntime(runtime, options.target, options, deps));
-  }
+  // One runtime after another: each one downloads and extracts into the same output root.
+  const results = await approvals.sidecarRuntimes.reduce(
+    async (prepared, runtime) => [
+      ...(await prepared),
+      await prepareRuntime(runtime, options.target, options, deps),
+    ],
+    Promise.resolve([]),
+  );
   return { results, target: options.target };
 }
 
