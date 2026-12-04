@@ -58,7 +58,9 @@ export function ghArguments(query) {
 // Every reason still fails the lane; a refused or unavailable listing is never an empty queue.
 export function ghFailureReason(stderr) {
   const status = /\bHTTP (\d{3})\b/u.exec(String(stderr ?? ""))?.[1];
-  if (status === "401" || status === "403") return { status, reason: "token-not-authorized" };
+  if (status === "401") return { status, reason: "token-not-authorized" };
+  // 403 is both a token without the alert permission and GitHub's secondary rate limit.
+  if (status === "403") return { status, reason: "token-refused-or-rate-limited" };
   if (status === "404") return { status, reason: "not-available-for-repository" };
   return { status: status ?? "unknown", reason: "request-failed" };
 }
@@ -73,17 +75,21 @@ export function missingCiCredential(env = process.env) {
 // `--paginate --slurp` returns every page as one outer array of pages. Without it, `per_page=100`
 // silently truncates: an untriaged alert on page two would be indistinguishable from no alert at
 // all, and this gate would report a clean queue precisely when it is least true.
-function runGh(query) {
-  if (missingCiCredential()) {
+// The seams exist for the tests; the lane always runs with the defaults.
+export function runGh(
+  query,
+  { env = process.env, spawn = spawnSync, executable = () => resolveHostExecutable("gh") } = {},
+) {
+  if (missingCiCredential(env)) {
     throw new Error(
-      "no secret-scanning read credential is configured (repository secret SECRET_SCANNING_READ_TOKEN)",
+      "no secret-scanning read credential is configured (SECRET_SCANNING_READ_TOKEN in the secret-scanning-read environment)",
     );
   }
-  const result = spawnSync(
+  const result = spawn(
     // Resolved through the repository's hardened resolver rather than a bare PATH lookup: a
     // writable directory earlier in PATH must not be able to substitute the binary that reads
     // this repository's security findings.
-    resolveHostExecutable("gh"),
+    executable(),
     ghArguments(query),
     { encoding: "utf8", timeout: GH_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 },
   );
