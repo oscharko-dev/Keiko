@@ -87,7 +87,7 @@ function verifyRows(receipt, expected, hostile = false) {
   }
 }
 
-function verifySummary(result, { raw }, hostile) {
+export function verifySummary(result, { raw }, hostile) {
   const [item] = result.items;
   const expected = [
     raw.number,
@@ -105,7 +105,7 @@ function verifySummary(result, { raw }, hostile) {
     item.head,
     item.fileCount,
     item.commentCount,
-    item.reviewCount,
+    item.reviewCommentCount,
   ];
   requireLab(JSON.stringify(actual) === JSON.stringify(expected), "browser-matrix-pull-mismatch");
   assertAuthoredText(item.text, raw.body, hostile);
