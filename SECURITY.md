@@ -91,7 +91,11 @@ An automated backstop runs this procedure nightly: `npm run check:secret-scannin
 open alert has no disposition recorded in
 [`docs/release/2296-dependency-security-closeout.md`](docs/release/2296-dependency-security-closeout.md)
 using exactly the four tokens below. It detects, it never resolves: closing an alert stays a
-maintainer act, and the lane deliberately withholds alert identifiers from its public log.
+maintainer act, and the lane deliberately withholds alert identifiers from its public log. The
+lane reads the alerts with the repository secret `SECRET_SCANNING_READ_TOKEN`, a read-only
+credential limited to this repository's secret-scanning alerts, because the workflow's own
+`GITHUB_TOKEN` cannot be granted that access. Without it the lane fails and names the missing
+credential; a refused listing reports its HTTP status class, never an empty queue.
 
 - `revoked`: a real credential or generated key. Revoke or rotate it through the owning system,
   remove tracked generated output, and retain private rotation evidence before resolving the alert.

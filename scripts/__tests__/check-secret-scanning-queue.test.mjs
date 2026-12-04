@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ghFailureReason,
+  missingCiCredential,
   EXIT_ERROR,
   EXIT_UNTRIAGED,
   alertQueries,
@@ -204,5 +206,45 @@ describe("check-secret-scanning-queue entry point", () => {
 
   it("returns a non-zero exit code when an alert is untriaged", () => {
     expect(main(seams({ readDocument: () => "# no dispositions\n" }))).toBe(EXIT_UNTRIAGED);
+  });
+});
+
+describe("check-secret-scanning-queue failure reasons", () => {
+  it("names a refused token without echoing GitHub's message", () => {
+    for (const status of ["401", "403"]) {
+      expect(
+        ghFailureReason(`gh: Resource not accessible by integration (HTTP ${status})`),
+      ).toEqual({
+        status,
+        reason: "token-not-authorized",
+      });
+    }
+  });
+
+  it("names a listing that is unavailable for the repository", () => {
+    expect(ghFailureReason("gh: Not Found (HTTP 404)")).toEqual({
+      status: "404",
+      reason: "not-available-for-repository",
+    });
+  });
+
+  it("keeps an unrecognized failure a plain request failure", () => {
+    expect(ghFailureReason("")).toEqual({ status: "unknown", reason: "request-failed" });
+    expect(ghFailureReason(undefined)).toEqual({ status: "unknown", reason: "request-failed" });
+    expect(ghFailureReason("gh: server error (HTTP 502)")).toEqual({
+      status: "502",
+      reason: "request-failed",
+    });
+    expect(ghFailureReason("HTTP 4031 seconds")).toEqual({
+      status: "unknown",
+      reason: "request-failed",
+    });
+  });
+
+  it("requires the dedicated read credential in GitHub Actions only", () => {
+    expect(missingCiCredential({ GITHUB_ACTIONS: "true" })).toBe(true);
+    expect(missingCiCredential({ GITHUB_ACTIONS: "true", GH_TOKEN: "" })).toBe(true);
+    expect(missingCiCredential({ GITHUB_ACTIONS: "true", GH_TOKEN: "x" })).toBe(false);
+    expect(missingCiCredential({})).toBe(false);
   });
 });
