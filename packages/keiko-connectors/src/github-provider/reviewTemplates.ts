@@ -90,7 +90,7 @@ interface SelectionWork {
 const SHA = /^[a-f0-9]{40}$/iu;
 const FILE = /^[\p{L}\p{M}\p{N} _.-]{1,180}\.md$/iu;
 const NATIVE_DIRECTORY_LIMIT = 1000;
-export const GITHUB_REVIEW_TEMPLATE_FILES_MAX = 50;
+const GITHUB_REVIEW_TEMPLATE_FILES_MAX = 50;
 const MAX_ENCODING_BYTES = Math.ceil(GITHUB_REVIEW_TEMPLATE_BYTES_MAX / 3) * 4;
 const MAX_ERRORS = 20;
 
