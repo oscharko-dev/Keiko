@@ -3,12 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { JiraMutationOutcome } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import { requestGatewayGitHubWrite } from "@oscharko-dev/keiko-connector-runtime";
 import {
   createGitHubRepositoryScope,
   publishGitHubReviewReply,
   type GitHubReviewSubmitPorts,
 } from "@oscharko-dev/keiko-connectors/github-provider";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -850,6 +851,8 @@ function replyTestRead(readVisible: () => boolean): GitHubReviewSubmitPorts["rea
   return (request) => {
     if (request.kind !== "rest") throw new Error("Unexpected request");
     if (request.path.endsWith("/comments/15")) return replyTestResponse(REPLY_TEST_PARENT);
+    if (request.path.endsWith("/comments/81"))
+      return readVisible() ? replyTestResponse(nativeReply) : replyTestResponse({}, 404);
     if (request.path.endsWith("/comments"))
       return replyTestResponse(readVisible() ? [nativeReply] : []);
     return replyTestResponse({
@@ -949,6 +952,75 @@ it("keeps an uncertain reply read-only across Chats until exact native readback 
       .prepare("SELECT phase, outcome FROM chat_tool_mutations WHERE turn_ref=?")
       .get(f.intent.turnRef),
   ).toMatchObject({ phase: "settled", outcome: "succeeded" });
+});
+
+it("keeps a native write stopped during admission retryable only with a fresh approval", async () => {
+  const f = fixture();
+  const remote = replyReadbackFixture();
+  const resolveToken = vi.fn(() => "synthetic-connection-token-only");
+  const fetchImpl = vi.fn<typeof fetch>(() => {
+    remote.reveal();
+    return Promise.resolve(Response.json({ id: 81 }));
+  });
+  const consume = vi.fn(() => true);
+  const ports = (
+    intent: ChatToolMutationIntent,
+    stop?: AbortController,
+  ): GitHubReviewSubmitPorts => ({
+    read: remote.read,
+    write: (operation): ReturnType<GitHubReviewSubmitPorts["write"]> => {
+      const request = requestGatewayGitHubWrite(
+        {
+          fetchImpl,
+          resolveToken,
+          gatewayLog: () => f.logs,
+          ...(stop === undefined ? {} : { signal: stop.signal }),
+        },
+        { endpoints: remote.reply.access.binding.endpoints, addressClass: "public" },
+        operation,
+      );
+      if (stop !== undefined)
+        queueMicrotask(() => {
+          stop.abort();
+        });
+      return request;
+    },
+    current: () => true,
+    consume,
+    journal: gitHubReviewJournal(f.journal, githubEffect(intent, "github.reply-to-review-comment")),
+    failureLog: { record: vi.fn() },
+  });
+  const first = ports(f.intent, new AbortController());
+  await expect(publishGitHubReviewReply(first, remote.reply)).resolves.toEqual({
+    outcome: "refused",
+    reason: "approval-stale",
+    notDispatched: true,
+  });
+  const settlement = f.db.prepare(
+    "SELECT phase, outcome FROM chat_tool_mutations WHERE turn_ref=?",
+  );
+  expect(settlement.get(f.intent.turnRef)).toEqual({ phase: "settled", outcome: "not-dispatched" });
+  const terminal = f.logs.events.find((event) => event.extra?.event === "settled");
+  expectActivityLogProof(
+    "chat.tool-mutation.emitted-line",
+    formatActivityLogProofLine(terminal ?? {}),
+  );
+  expect(terminal?.extra).toMatchObject({ outcome: "not-dispatched" });
+  await expect(publishGitHubReviewReply(first, remote.reply)).resolves.toMatchObject({
+    outcome: "refused",
+    reason: "confirmation-required",
+  });
+  expect(resolveToken).not.toHaveBeenCalled();
+  expect(fetchImpl).not.toHaveBeenCalled();
+  const second = intentFor(f.store, f.intent.chatId, "fresh-approval");
+  await expect(publishGitHubReviewReply(ports(second), remote.reply)).resolves.toMatchObject({
+    outcome: "published",
+    reviewId: 81,
+  });
+  expect(settlement.get(second.turnRef)).toEqual({ phase: "settled", outcome: "succeeded" });
+  expect(resolveToken).toHaveBeenCalledOnce();
+  expect(fetchImpl).toHaveBeenCalledOnce();
+  expect(consume).toHaveBeenCalledTimes(2);
 });
 
 it("distinguishes a full mutation turn from a storage failure", () => {

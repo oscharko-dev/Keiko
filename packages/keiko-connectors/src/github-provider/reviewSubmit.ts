@@ -105,9 +105,12 @@ export interface GitHubReviewJournal {
   readonly settled: (key: string, result: GitHubReviewSubmitResult, bodyDigest?: string) => void;
 }
 
+export type GitHubReviewWriteResult =
+  GitHubHttpReadResult | { readonly kind: "cancelled"; readonly notDispatched: true };
+
 export interface GitHubReviewSubmitPorts {
   readonly read: GitHubReviewRead;
-  readonly write: (request: GitHubReviewWriteRequest) => Promise<GitHubHttpReadResult>;
+  readonly write: (request: GitHubReviewWriteRequest) => Promise<GitHubReviewWriteResult>;
   readonly journal: GitHubReviewJournal;
   /** Checks the current submission admission and consumes its exact one-use proof at dispatch. */
   readonly current: () => boolean;
@@ -531,8 +534,10 @@ function nativeErrorDocument(input: unknown): boolean {
 }
 
 function createdEffect(
-  response: GitHubHttpReadResult,
+  response: GitHubReviewWriteResult,
 ): Extract<GitHubReviewSubmitResult, { outcome: "refused" }> | { readonly id: number | undefined } {
+  if (response.kind === "cancelled")
+    return { outcome: "refused", reason: "approval-stale", notDispatched: response.notDispatched };
   const parsed = gitHubReviewReadReply(response);
   if (!("reason" in parsed)) return { id: nativeId(gitHubJsonObject(parsed.body)?.id) };
   if (response.kind !== "response" && response.notDispatched === true)

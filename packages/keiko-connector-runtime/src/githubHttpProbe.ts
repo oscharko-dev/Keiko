@@ -17,6 +17,7 @@ import {
   type GitHubHttpReadResult,
   type GitHubOperationRequest,
   type GitHubReviewWriteRequest,
+  type GitHubReviewWriteResult,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import {
   ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
@@ -400,7 +401,7 @@ export function requestGatewayGitHubWrite(
   options: GitHubGatewayHttpOptions,
   target: GitHubTargetAdmission,
   operation: GitHubReviewWriteRequest,
-): Promise<GitHubHttpReadResult> {
+): Promise<GitHubReviewWriteResult> {
   const native = gitHubReviewWriteWire(operation);
   if (!targetCurrent(target) || native === undefined)
     return Promise.resolve({
@@ -424,25 +425,39 @@ export function requestGatewayGitHubWrite(
   );
 }
 
+function requestGitHubOperation(
+  options: GitHubGatewayHttpOptions,
+  target: GitHubTargetAdmission,
+  request: GitHubWireRequest,
+  phase: "read",
+): Promise<GitHubHttpReadResult>;
+function requestGitHubOperation(
+  options: GitHubGatewayHttpOptions,
+  target: GitHubTargetAdmission,
+  request: GitHubWireRequest,
+  phase: "write",
+): Promise<GitHubReviewWriteResult>;
 async function requestGitHubOperation(
   options: GitHubGatewayHttpOptions,
   target: GitHubTargetAdmission,
   request: GitHubWireRequest,
   phase: "read" | "write",
-): Promise<GitHubHttpReadResult> {
+): Promise<GitHubReviewWriteResult> {
   const timeout = AbortSignal.timeout(30_000);
   const signal =
     options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]);
-  let mayHaveDispatched = false;
+  const dispatchState = { mayHaveDispatched: false };
   try {
     const { response, token } = await dispatch(options, target, request, signal, () => {
-      mayHaveDispatched = true;
+      dispatchState.mayHaveDispatched = true;
     });
     const result = await readOperationResponse(response, token, request);
     options.signal?.throwIfAborted();
     return result;
   } catch (error) {
-    return recordGitHubOperationFailure(options, error, phase, mayHaveDispatched);
+    if (phase === "write" && !dispatchState.mayHaveDispatched && options.signal?.aborted === true)
+      return { kind: "cancelled", notDispatched: true };
+    return recordGitHubOperationFailure(options, error, phase, dispatchState.mayHaveDispatched);
   }
 }
 

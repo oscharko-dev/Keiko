@@ -513,6 +513,12 @@ At `fb00574cd`, the compact confirmation layout was checked again in Ask for app
 viewport sizes. The base branch was visible, the panel fit its width, the keyboard reached Deny,
 and a second native read confirmed no review was added.
 
+At `d511f8b93`, keyboard activation of Review now focused the visible approval heading at both
+viewport sizes. In ordinary Chat, the same local model also opened the exact reply confirmation for
+a described reply in Ask for approval and Supervised workspace. The parent and displayed text matched
+the confirmation in both modes. Native comment identities stayed identical before the decision and
+after denial.
+
 ### Risk evidence links (#4608 AC3)
 
 On 2026-12-04, ordinary Chat using the local `keiko-qwen36-35b-8bit` model read the fact card for

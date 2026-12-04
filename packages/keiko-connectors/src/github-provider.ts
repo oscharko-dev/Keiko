@@ -56,6 +56,7 @@ export {
   type GitHubReviewJournalRefusal,
   type GitHubReviewSubmitPorts,
   type GitHubReviewSubmitResult,
+  type GitHubReviewWriteResult,
 } from "./github-provider/reviewSubmit.js";
 export { resolveGitHubReviewAccess } from "./github-provider/reviewPull.js";
 export {

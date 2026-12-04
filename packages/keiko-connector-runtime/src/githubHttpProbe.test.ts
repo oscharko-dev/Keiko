@@ -53,6 +53,41 @@ it("records a body-free release to GitHub only after the credential floor admits
   expect(line).not.toContain(TOKEN);
 });
 
+it.each(["before", "after"] as const)(
+  "distinguishes cancellation %s a GitHub write can dispatch",
+  async (timing) => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing fixture target");
+    const controller = new AbortController();
+    const cancellation = new DOMException("Test stopped the request.", "AbortError");
+    const resolveToken = vi.fn(() => TOKEN);
+    const fetchImpl = vi.fn<typeof fetch>(() => {
+      controller.abort(cancellation);
+      return Promise.reject(cancellation);
+    });
+    const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
+    const pending = requestGatewayGitHubWrite(
+      { fetchImpl, resolveToken, signal: controller.signal, gatewayLog: () => ({ write }) },
+      { endpoints, addressClass: "public" },
+      { kind: "reply-review-comment", repositoryId: 8, number: 2, comment: 44, body: "Fixture" },
+    );
+    if (timing === "before") {
+      queueMicrotask(() => {
+        controller.abort(cancellation);
+      });
+      await expect(pending).resolves.toEqual({ kind: "cancelled", notDispatched: true });
+      expect(resolveToken).not.toHaveBeenCalled();
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(write.mock.calls.some(([event]) => event.op === "github.transport.write")).toBe(false);
+    } else {
+      await expect(pending).rejects.toBe(cancellation);
+      expect(resolveToken).toHaveBeenCalledOnce();
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(write.mock.calls.some(([event]) => event.op === "github.transport.write")).toBe(true);
+    }
+  },
+);
+
 describe("GitHub connector connection over governed HTTP", () => {
   it("reports a byte-truncated review comment page and preserves a smaller native page", async () => {
     const endpoints = githubConnectionEndpoints("https://github.com");

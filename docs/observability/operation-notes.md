@@ -1636,6 +1636,9 @@ effect identity. When GitHub omits an inline comment's line or side from the RES
 its native comment ID to the original anchor in the pull request's review threads. The fallback
 requests anchor metadata only. Native comment pages are bounded by the confirmed count. A
 byte-truncated page restarts the scan with a smaller page size before exact readback can settle.
+Stopping a write during outbound admission records `not-dispatched` in the mutation journal when
+the transport can prove the request stayed local. Once the write may have been sent, its outcome
+remains uncertain until readback settles it.
 `github.transport.write` marks the release of a request after its
 authority and credential check. These events carry no body, inline text, repository, account, endpoint, credential, or
 approval preview.

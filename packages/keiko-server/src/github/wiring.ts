@@ -22,6 +22,7 @@ import type {
   GitHubHttpReadResult,
   GitHubOperationRequest,
   GitHubReviewWriteRequest,
+  GitHubReviewWriteResult,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
 import {
@@ -68,7 +69,7 @@ export interface GitHubConnectionRuntime {
     identity: Identity,
     operation: GitHubReviewWriteRequest,
     context: ReadContext,
-  ) => Promise<GitHubHttpReadResult>;
+  ) => Promise<GitHubReviewWriteResult>;
 }
 
 interface GitHubRuntimeOptions extends OpenConnectorCredentialVaultOptions {
@@ -157,7 +158,7 @@ function createConnectionWrite(
   options: GitHubRuntimeOptions,
   execution: GitHubConnectionExecution,
 ): NonNullable<GitHubConnectionRuntime["write"]> {
-  return async (identity, operation, context): Promise<GitHubHttpReadResult> => {
+  return async (identity, operation, context): Promise<GitHubReviewWriteResult> => {
     const connection = execution.read(identity);
     if (connection === undefined || !context.current())
       return { kind: "stale-connection", notDispatched: true };
