@@ -108,6 +108,10 @@ const SUMMARY = defineActivityLogOperation({
       values: ["completed", "incomplete", "refused"],
     },
     unavailable: { type: "integer", dataClass: "count", required: true },
+    page: { type: "integer", dataClass: "count", required: false },
+    evidenceOffset: { type: "integer", dataClass: "count", required: false },
+    pageEvidence: { type: "integer", dataClass: "count", required: false },
+    evidenceCount: { type: "integer", dataClass: "count", required: false },
     source: {
       type: "string",
       dataClass: "closed-enum",
@@ -378,7 +382,7 @@ export function recordGitHubReviewFacts(
           ? {}
           : { errorKind: activityLogErrorKindOr(errorKindOf(error), "internal") }),
       },
-      { outcome, unavailable, ...(reason === undefined ? {} : { reason }) },
+      { outcome, unavailable, ...facts.pagination, ...(reason === undefined ? {} : { reason }) },
     ),
   );
   for (const source of SUMMARY.fields.source.values) {

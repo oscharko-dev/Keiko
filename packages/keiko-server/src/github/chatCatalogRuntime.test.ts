@@ -365,6 +365,10 @@ it("keeps fact-source failures visible in a summary and writes a body-free recei
       correlationId: CORRELATION,
       outcome: "incomplete",
       unavailable: 4,
+      page: 1,
+      evidenceOffset: 0,
+      pageEvidence: 0,
+      evidenceCount: 0,
     });
     expect(line).not.toContain(SECRET_CONTENT);
     expect(events.filter(({ op }) => op === "github.review.facts").slice(1)).toHaveLength(5);

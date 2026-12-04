@@ -56,6 +56,7 @@ function fixture(): {
     string,
     { turn: number; state: "attempted" | "rejected" | "not-dispatched" }
   >();
+  const history = new Map<string, string>();
   const consume = vi.fn(() => true);
   const write = vi.fn<GitHubReviewSubmitPorts["write"]>((operation) => {
     expect(operation).toEqual({
@@ -91,11 +92,13 @@ function fixture(): {
     journal: {
       state,
       owns: (key) => seen.has(key),
+      reviewHistoryFingerprint: (key) => history.get(key),
       check: () => undefined,
-      begin: (key, guard) => {
+      begin: (key, guard, _bodyDigest, historyFingerprint) => {
         if (state(key) !== "fresh") return "identity-conflict";
         if (!guard()) return "confirmation-required";
         seen.set(key, { turn, state: "attempted" });
+        if (historyFingerprint !== undefined) history.set(key, historyFingerprint);
         return undefined;
       },
       settled: (key, result) => {
@@ -153,6 +156,32 @@ it("reconciles one review after GitHub applied the write and lost the response",
   expect(consume).toHaveBeenCalledTimes(1);
 });
 
+it("keeps an edited historical review out of immediate and later readback", async () => {
+  const { ports } = fixture();
+  const previous = {
+    id: 21,
+    user: { id: draft.accountId },
+    commit_id: head,
+    state: "APPROVED",
+    body: "A different historical review.",
+  };
+  const write = vi.fn<GitHubReviewSubmitPorts["write"]>(() => {
+    previous.body = draft.body;
+    return Promise.reject(new Error("Synthetic lost response without a new review"));
+  });
+  const read: GitHubReviewSubmitPorts["read"] = (operation) => {
+    if (operation.kind !== "rest") return ports.read(operation);
+    if (operation.path.endsWith("/reviews")) return reply([previous]);
+    if (operation.path.endsWith("/reviews/21")) return reply(previous);
+    return ports.read(operation);
+  };
+  const current = { ...ports, read, write };
+  const uncertain = { outcome: "refused", reason: "outcome-unknown" };
+  await expect(publishGitHubReview(current, draft, "APPROVE")).resolves.toEqual(uncertain);
+  await expect(publishGitHubReview(current, draft, "APPROVE")).resolves.toEqual(uncertain);
+  expect(write).toHaveBeenCalledOnce();
+});
+
 it("retains the verified native review when local readback settlement fails", async () => {
   const { ports, write } = fixture();
   await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
@@ -202,10 +231,15 @@ it("keeps a historical review with a different inline count separate from the ex
     state: "APPROVED",
     body,
   };
-  const read: GitHubReviewSubmitPorts["read"] = (operation) => {
+  const read: GitHubReviewSubmitPorts["read"] = async (operation) => {
     if (operation.kind !== "rest") return ports.read(operation);
-    if (operation.path.endsWith("/reviews") && write.mock.calls.length === 0)
-      return reply([previous]);
+    if (operation.path.endsWith("/reviews")) {
+      const current = await ports.read(operation);
+      if (current.kind !== "response" || !Array.isArray(current.body))
+        throw new Error("Expected chronological review history");
+      const published: readonly unknown[] = current.body;
+      return reply([previous, ...published]);
+    }
     if (operation.path.endsWith("/21/comments")) {
       return reply([
         {
@@ -276,36 +310,47 @@ it("marks a verified review superseded if the base changes during publication", 
   expect(write).toHaveBeenCalledTimes(1);
 });
 
-it("keeps a native rate-limit refusal retryable with fresh confirmation", async () => {
-  const { ports, write, consume, nextTurn } = fixture();
-  write.mockResolvedValueOnce({
-    kind: "response",
-    status: 429,
-    headers: new Headers({ "retry-after": "60" }),
-    body: {
-      message: "You have exceeded a secondary rate limit.",
-      documentation_url:
-        "https://docs.github.com/rest/using-the-rest-api/rate-limits-for-the-rest-api",
-    },
-  });
-  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
-    outcome: "refused",
-    reason: "secondary-rate-limit",
-    providerRejection: 429,
-  });
-  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
-    outcome: "refused",
-    reason: "review-rejected",
-  });
-  expect(write).toHaveBeenCalledTimes(1);
-  nextTurn();
-  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
-    outcome: "published",
-    reviewId: 42,
-  });
-  expect(write).toHaveBeenCalledTimes(2);
-  expect(consume).toHaveBeenCalledTimes(2);
-});
+it.each([
+  [422, "review-rejected", "Validation Failed", {}],
+  [
+    429,
+    "secondary-rate-limit",
+    "You have exceeded a secondary rate limit.",
+    { "retry-after": "60" },
+  ],
+] as const)(
+  "keeps a native %i refusal retryable with fresh confirmation",
+  async (status, reason, message, headers) => {
+    const { ports, write, consume, nextTurn } = fixture();
+    write.mockResolvedValueOnce({
+      kind: "response",
+      status,
+      headers: new Headers(headers),
+      body: {
+        message,
+        documentation_url:
+          "https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request",
+      },
+    });
+    await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
+      outcome: "refused",
+      reason,
+      providerRejection: status,
+    });
+    await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
+      outcome: "refused",
+      reason: "review-rejected",
+    });
+    expect(write).toHaveBeenCalledTimes(1);
+    nextTurn();
+    await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
+      outcome: "published",
+      reviewId: 42,
+    });
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(consume).toHaveBeenCalledTimes(2);
+  },
+);
 
 it.each([
   {

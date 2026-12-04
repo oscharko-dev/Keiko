@@ -1,7 +1,9 @@
+import { Buffer } from "node:buffer";
 import type {
   CatalogJsonObject,
   CatalogJsonValue,
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import type { GitHubReviewLanguage } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type {
   ManagedMcpInvocationContext,
   ManagedMcpTool,
@@ -132,9 +134,17 @@ export const GITHUB_REVIEW_SUMMARY_DECLARATION = {
 export interface GitHubReviewFactsObservation {
   readonly outcome: "completed" | "incomplete" | "refused";
   readonly unavailable: number;
+  readonly pagination?: SummaryPagination;
   readonly gaps?: GitHubReviewFactGaps;
   readonly reason?: GitHubReadRefusal | "page-out-of-range" | "internal";
   readonly error?: unknown;
+}
+
+interface SummaryPagination {
+  readonly page: number;
+  readonly evidenceOffset: number;
+  readonly pageEvidence: number;
+  readonly evidenceCount: number;
 }
 
 function sourceGaps(facts: GitHubReviewFacts): number {
@@ -161,66 +171,95 @@ function requestedPage(value: CatalogJsonValue | undefined): number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 1;
 }
 
-function summaryPage(
-  facts: GitHubReviewFacts,
+interface SummaryPaging {
+  readonly facts: GitHubReviewFacts;
+  readonly common: CatalogJsonObject;
+  readonly total: number;
+}
+
+function fittingSummaryPage(
+  summary: SummaryPaging,
   page: number,
+  offset: number,
+  language: GitHubReviewLanguage,
 ):
-  | {
-      readonly offset: number;
-      readonly evidence: readonly CatalogJsonValue[];
-      readonly hasMore: boolean;
-      readonly partial: boolean;
-    }
+  | { readonly data: CatalogJsonObject; readonly size: number; readonly pageEvidence: number }
   | undefined {
-  const offset = (page - 1) * PAGE_SIZE;
-  const end = offset + PAGE_SIZE;
-  const total = Math.max(facts.areas?.length ?? 0, facts.evidence.length);
-  if (page > 1 && offset >= total) return undefined;
-  return {
-    offset,
-    evidence: facts.evidence.slice(offset, end).map((link) => ({ ...link })),
-    hasMore: end < total,
-    partial: page > 1 || end < total,
-  };
+  const maximum = Math.min(PAGE_SIZE, summary.total - offset);
+  for (let size = maximum; size >= Math.min(1, maximum); size -= 1) {
+    const end = offset + size;
+    const hasMore = end < summary.total;
+    const partial = page > 1 || hasMore;
+    const evidence = summary.facts.evidence.slice(offset, end).map((link) => ({ ...link }));
+    const data = {
+      ...summary.common,
+      summaryPage: page,
+      evidence,
+      truncated: partial,
+      ...(hasMore ? { nextPage: page + 1 } : {}),
+      ...(partial ? { rule: GITHUB_READ_INCOMPLETE_RULE } : {}),
+    };
+    const range = { offset, size };
+    // Both translations fit the same range, so changing language cannot skip a link or folder.
+    const blocks = {
+      en: renderGitHubReviewFacts(summary.facts, "en", range),
+      de: renderGitHubReviewFacts(summary.facts, "de", range),
+    };
+    const fits = Object.values(blocks).every(
+      (factBlock) => Buffer.byteLength(JSON.stringify({ ...data, factBlock })) <= MAX_TEXT_BYTES,
+    );
+    if (fits)
+      return {
+        data: { ...data, factBlock: blocks[language] },
+        size,
+        pageEvidence: evidence.length,
+      };
+  }
+  return undefined;
 }
 
 function summaryData(
   facts: GitHubReviewFacts,
   args: CatalogJsonObject,
   repository: string,
-): ManagedMcpToolResult {
+):
+  | { readonly data: CatalogJsonObject; readonly pagination: SummaryPagination }
+  | { readonly reason: "github-response-unavailable" | "page-out-of-range" } {
   const language = args.language === "de" ? "de" : "en";
-  const page = requestedPage(args.page);
-  const visible = summaryPage(facts, page);
-  if (visible === undefined)
-    return {
-      isError: true,
-      data: { outcome: "refused", ...GITHUB_REVIEW_PAGE_REFUSAL, truncated: false },
-    };
-  const data = {
-    outcome: "succeeded",
-    operation: GITHUB_REVIEW_SUMMARY,
-    repository,
-    revision: facts.head,
-    number: args.number ?? 0,
-    summaryUrl: facts.url,
-    summaryPage: page,
-    factBlock: renderGitHubReviewFacts(facts, language, {
-      offset: visible.offset,
-      size: PAGE_SIZE,
-    }),
-    factCounts: counts(facts),
-    factSourcesMissing: sourceGaps(facts),
-    evidenceCount: facts.evidence.length,
-    evidence: visible.evidence,
-    truncated: visible.partial,
-    ...(visible.hasMore ? { nextPage: page + 1 } : {}),
-    ...(visible.partial ? { rule: GITHUB_READ_INCOMPLETE_RULE } : {}),
+  const requested = requestedPage(args.page);
+  const evidenceCount = facts.evidence.length;
+  const summary: SummaryPaging = {
+    facts,
+    total: Math.max(facts.areas?.length ?? 0, evidenceCount),
+    common: {
+      outcome: "succeeded",
+      operation: GITHUB_REVIEW_SUMMARY,
+      repository,
+      revision: facts.head,
+      number: args.number ?? 0,
+      summaryUrl: facts.url,
+      factCounts: counts(facts),
+      factSourcesMissing: sourceGaps(facts),
+      evidenceCount,
+    },
   };
-  if (new TextEncoder().encode(JSON.stringify(data)).byteLength <= MAX_TEXT_BYTES) return { data };
-  return {
-    data: { ...data, evidence: [], truncated: true, rule: GITHUB_READ_INCOMPLETE_RULE },
-  };
+  let offset = 0;
+  for (let page = 1; page === 1 || offset < summary.total; page += 1) {
+    const visible = fittingSummaryPage(summary, page, offset, language);
+    if (visible === undefined) return { reason: "github-response-unavailable" };
+    if (page === requested)
+      return {
+        data: visible.data,
+        pagination: {
+          page,
+          evidenceOffset: offset,
+          pageEvidence: visible.pageEvidence,
+          evidenceCount,
+        },
+      };
+    offset += visible.size;
+  }
+  return { reason: "page-out-of-range" };
 }
 
 async function pinnedFacts(
@@ -259,15 +298,22 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   if ("reason" in facts) return githubReadRefusal(facts.reason);
   const { owner, name } = access.pull.repository;
   const result = summaryData(facts, access.args, `${owner}/${name}`);
-  if (result.isError === true) return result;
+  if ("reason" in result) {
+    if (result.reason === "github-response-unavailable") return githubReadRefusal(result.reason);
+    return {
+      isError: true,
+      data: { outcome: "refused", ...GITHUB_REVIEW_PAGE_REFUSAL, truncated: false },
+    };
+  }
   const unavailable = sourceGaps(facts);
   options.recordReviewFacts?.(context.correlationId, {
     outcome: unavailable === 0 ? "completed" : "incomplete",
     unavailable,
     gaps: facts.gaps,
+    pagination: result.pagination,
   });
   const page = result.data.nextPage;
-  if (typeof page !== "number") return result;
+  if (typeof page !== "number") return { data: result.data };
   const pageReference = turn.savePage(access, { kind: "summary", page, facts });
   return { data: { ...result.data, pageReference } };
 }

@@ -668,6 +668,12 @@ and rechecks the current native authority immediately before dispatch. The relay
 observed MCP success before forwarding it. A lost response, restart or new model call cannot
 create a second effect while that outcome remains unconfirmed.
 
+For GitHub review writes, the trusted native permission hook attaches the approved session,
+message and tool call identity to the outgoing relay request. The local adapter checks those
+values and the argument digest against its one-use grant. It removes the producer identity before
+validating the tool input. A missing or mismatched identity leaves the grant unused and refuses
+the call before provider dispatch.
+
 The local Coding Jira adapter also retains validated mutation results before relay delivery or
 recovery. A private permit callback captures the admitted descriptor, operation binding and the
 existing catalog compiler's projection once before dispatch. Successful and error results are

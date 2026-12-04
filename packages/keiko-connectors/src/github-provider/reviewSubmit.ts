@@ -97,11 +97,13 @@ export interface GitHubReviewJournal {
     bodyDigest?: string,
   ) => "fresh" | "rejected" | "not-dispatched" | "attempted";
   readonly owns: (key: string) => boolean;
+  readonly reviewHistoryFingerprint: (key: string) => string | undefined;
   readonly check: (key: string, bodyDigest?: string) => GitHubReviewJournalRefusal | undefined;
   readonly begin: (
     key: string,
     guard: () => boolean,
     bodyDigest?: string,
+    reviewHistoryFingerprint?: string,
   ) => GitHubReviewJournalRefusal | undefined;
   readonly settled: (key: string, result: GitHubReviewSubmitResult, bodyDigest?: string) => void;
 }
@@ -404,23 +406,79 @@ function published(
   };
 }
 
+interface ReviewHistory {
+  readonly ids: ReadonlySet<number>;
+  readonly fingerprint: string;
+}
+
+type ReviewPreflight = ReviewHistory | { readonly reason: GitHubReviewSubmitFailure };
+
+function reviewHistoryDigest(ids: ReadonlySet<number>): string {
+  return sha256Hex(canonicalise([...ids].sort((left, right) => left - right)));
+}
+
+function ownedReviews(reviews: readonly FactRow[], accountId: number): readonly FactRow[] {
+  return reviews.filter((row) => gitHubJsonObject(row.user)?.id === accountId);
+}
+
+function retainReviewId(ids: Set<number>, review: FactRow): number | undefined {
+  const id = nativeId(review.id);
+  if (id === undefined || ids.has(id)) return undefined;
+  ids.add(id);
+  return id;
+}
+
+interface ReviewHistoryProof {
+  readonly count: number;
+  readonly digest: string;
+}
+
+function reviewHistoryProof(fingerprint: string | undefined): ReviewHistoryProof | undefined {
+  const match = /^(0|[1-9]\d{0,15}):([0-9a-f]{64})$/u.exec(fingerprint ?? "");
+  const count = Number(match?.[1]);
+  const digest = match?.[2];
+  return Number.isSafeInteger(count) && digest !== undefined ? { count, digest } : undefined;
+}
+
+function finishReviewReadback(
+  draft: GitHubReviewDraft,
+  match: number | undefined,
+  earlier: ReadonlySet<number>,
+  proof: ReviewHistoryProof,
+): GitHubReviewSubmitResult {
+  if (match === undefined || earlier.size !== proof.count) return refused("outcome-unknown");
+  return reviewHistoryDigest(earlier) === proof.digest
+    ? published(draft, match, true)
+    : refused("outcome-unknown");
+}
+
 async function reconcile(
   read: GitHubReviewRead,
   draft: GitHubReviewDraft,
   event: GitHubReviewEvent,
   pull: GitHubReviewPull,
+  proof: ReviewHistoryProof,
 ): Promise<GitHubReviewSubmitResult> {
+  const owned = new Set<number>();
+  const earlier = new Set<number>();
   let match: number | undefined;
   for await (const page of gitHubPublicationPages(read, pull, "github.reviews")) {
     if ("reason" in page) return refused("outcome-unknown");
-    for (const review of page) {
-      const id = candidate(draft, event, review);
-      if (id === undefined || !(await reviewMatches(read, draft, event, id))) continue;
+    for (const review of ownedReviews(page, draft.accountId)) {
+      const id = retainReviewId(owned, review);
+      if (id === undefined) return refused("outcome-unknown");
+      // GitHub lists reviews chronologically. An edited historical review stays in this prefix.
+      if (earlier.size < proof.count) {
+        earlier.add(id);
+        continue;
+      }
+      if (candidate(draft, event, review) !== id || !(await reviewMatches(read, draft, event, id)))
+        continue;
       if (match !== undefined) return refused("outcome-unknown");
       match = id;
     }
   }
-  return match === undefined ? refused("outcome-unknown") : published(draft, match, true);
+  return finishReviewReadback(draft, match, earlier, proof);
 }
 
 function hunk(
@@ -463,14 +521,15 @@ async function validateDraft(
   draft: GitHubReviewDraft,
   event: GitHubReviewEvent,
   pull: GitHubReviewPull,
-): Promise<GitHubReviewSubmitFailure | undefined> {
-  if (!matchesDraftRevision(pull, draft)) return "pull-request-changed";
-  if (pull.state === "closed") return "closed-pull-request";
-  if (event !== "COMMENT" && pull.authorId === draft.accountId) return "own-pull-request";
-  return (
-    (await reviewHistoryRefusal(read, pull, draft, event)) ??
-    validateGitHubReviewAnchors(read, draft.comments, pull)
-  );
+): Promise<ReviewPreflight> {
+  if (!matchesDraftRevision(pull, draft)) return { reason: "pull-request-changed" };
+  if (pull.state === "closed") return { reason: "closed-pull-request" };
+  if (event !== "COMMENT" && pull.authorId === draft.accountId)
+    return { reason: "own-pull-request" };
+  const history = await readReviewHistory(read, pull, draft, event);
+  if ("reason" in history) return history;
+  const invalid = await validateGitHubReviewAnchors(read, draft.comments, pull);
+  return invalid === undefined ? history : { reason: invalid };
 }
 
 function matchesDraftRevision(pull: GitHubReviewPull, draft: GitHubReviewDraft): boolean {
@@ -481,25 +540,26 @@ function matchesDraftRevision(pull: GitHubReviewPull, draft: GitHubReviewDraft):
   );
 }
 
-async function reviewHistoryRefusal(
+async function readReviewHistory(
   read: GitHubReviewRead,
   pull: GitHubReviewPull,
   draft: GitHubReviewDraft,
   event: GitHubReviewEvent,
-): Promise<GitHubReviewSubmitFailure | undefined> {
+): Promise<ReviewPreflight> {
+  const ids = new Set<number>();
   let earlier: GitHubReviewSubmitFailure | undefined;
   for await (const reviews of gitHubPublicationPages(read, pull, "github.reviews")) {
-    if ("reason" in reviews) return reviews.reason;
-    if (
-      reviews.some(
-        (row) => row.state === "PENDING" && gitHubJsonObject(row.user)?.id === draft.accountId,
-      )
-    )
-      return "review-already-pending";
-    earlier ??= await reviewAlreadyExists(read, reviews, draft, event);
-    if (earlier === "github-response-unavailable") return earlier;
+    if ("reason" in reviews) return reviews;
+    const owned = ownedReviews(reviews, draft.accountId);
+    if (owned.some(({ state }) => state === "PENDING")) return { reason: "review-already-pending" };
+    if (!owned.every((review) => retainReviewId(ids, review) !== undefined))
+      return { reason: "github-response-unavailable" };
+    earlier ??= await reviewAlreadyExists(read, owned, draft, event);
+    if (earlier === "github-response-unavailable") return { reason: earlier };
   }
-  return earlier;
+  return earlier === undefined
+    ? { ids, fingerprint: `${String(ids.size)}:${reviewHistoryDigest(ids)}` }
+    : { reason: earlier };
 }
 
 export async function validateGitHubReviewAnchors(
@@ -573,6 +633,7 @@ async function sendReview(
   draft: GitHubReviewDraft,
   event: GitHubReviewEvent,
   pull: GitHubReviewPull,
+  history: ReviewHistory,
 ): Promise<GitHubReviewSubmitResult> {
   try {
     const response = await ports.write({
@@ -587,12 +648,16 @@ async function sendReview(
     const admission = createdEffect(response, ports.failureLog);
     if ("reason" in admission) return admission;
     const { id } = admission;
-    if (id !== undefined && (await reviewMatches(ports.read, draft, event, id)))
+    if (
+      id !== undefined &&
+      !history.ids.has(id) &&
+      (await reviewMatches(ports.read, draft, event, id))
+    )
       return published(draft, id, false);
   } catch (error) {
     ports.failureLog.record(error);
   }
-  return reconcileIfAvailable(ports, draft, event, pull);
+  return reconcileIfAvailable(ports, draft, event, pull, history.fingerprint);
 }
 
 async function preflightReview(
@@ -600,13 +665,13 @@ async function preflightReview(
   draft: GitHubReviewDraft,
   event: GitHubReviewEvent,
   pull: GitHubReviewPull,
-): Promise<GitHubReviewSubmitFailure | undefined> {
-  const invalid = await validateDraft(read, draft, event, pull);
-  if (invalid !== undefined) return invalid;
+): Promise<ReviewPreflight> {
+  const history = await validateDraft(read, draft, event, pull);
+  if ("reason" in history) return history;
   const latest = await readGitHubReviewPull(read, draft.repository, draft.number);
-  if ("reason" in latest) return latest.reason;
-  if (!matchesDraftRevision(latest, draft)) return "pull-request-changed";
-  return latest.state === "closed" ? "closed-pull-request" : undefined;
+  if ("reason" in latest) return latest;
+  if (!matchesDraftRevision(latest, draft)) return { reason: "pull-request-changed" };
+  return latest.state === "closed" ? { reason: "closed-pull-request" } : history;
 }
 
 /** Read-only check before asking the person to approve. Dispatch runs the check again. */
@@ -616,7 +681,9 @@ export async function validateGitHubReviewPublication(
   event: GitHubReviewEvent,
 ): Promise<GitHubReviewSubmitFailure | undefined> {
   const pull = await readGitHubReviewPull(read, draft.repository, draft.number);
-  return "reason" in pull ? pull.reason : preflightReview(read, draft, event, pull);
+  if ("reason" in pull) return pull.reason;
+  const preflight = await preflightReview(read, draft, event, pull);
+  return "reason" in preflight ? preflight.reason : undefined;
 }
 
 async function reconcileIfAvailable(
@@ -624,9 +691,12 @@ async function reconcileIfAvailable(
   draft: GitHubReviewDraft,
   event: GitHubReviewEvent,
   pull: GitHubReviewPull,
+  historyFingerprint: string | undefined,
 ): Promise<GitHubReviewSubmitResult> {
+  const proof = reviewHistoryProof(historyFingerprint);
+  if (proof === undefined) return refused("outcome-unknown");
   try {
-    return await reconcile(ports.read, draft, event, pull);
+    return await reconcile(ports.read, draft, event, pull, proof);
   } catch (error) {
     ports.failureLog.record(error);
     return refused("outcome-unknown");
@@ -637,9 +707,15 @@ function reserveReviewEffect(
   ports: GitHubReviewSubmitPorts,
   key: string,
   bodyDigest?: string,
+  historyFingerprint?: string,
 ): GitHubReviewSubmitFailure | undefined {
   try {
-    return ports.journal.begin(key, () => ports.current() && ports.consume(), bodyDigest);
+    return ports.journal.begin(
+      key,
+      () => ports.current() && ports.consume(),
+      bodyDigest,
+      historyFingerprint,
+    );
   } catch (error) {
     ports.failureLog.record(error);
     return "storage-unavailable";
@@ -672,16 +748,16 @@ export async function publishGitHubReview(
   if (state === "not-dispatched") return refused("confirmation-required");
   const pull = await readGitHubReviewPull(ports.read, draft.repository, draft.number);
   if ("reason" in pull) return refused(pull.reason);
-  if (state === "attempted") return readOnlyReviewOutcome(ports, draft, event, pull);
-  const invalid = await preflightReview(ports.read, draft, event, pull);
-  if (invalid !== undefined) return refused(invalid);
-  const reservation = reserveReviewEffect(ports, key);
+  if (state === "attempted") return readOnlyReviewOutcome(ports, draft, event, pull, key);
+  const history = await preflightReview(ports.read, draft, event, pull);
+  if ("reason" in history) return refused(history.reason);
+  const reservation = reserveReviewEffect(ports, key, undefined, history.fingerprint);
   if (reservation !== undefined) {
     return ports.journal.state(key) === "attempted"
-      ? readOnlyReviewOutcome(ports, draft, event, pull)
+      ? readOnlyReviewOutcome(ports, draft, event, pull, key)
       : refused(reservation);
   }
-  const result = await sendReview(ports, draft, event, pull);
+  const result = await sendReview(ports, draft, event, pull, history);
   return reviewHeadAfterPublication(ports, draft, recordNativeOutcome(ports, key, result));
 }
 
@@ -690,9 +766,17 @@ async function readOnlyReviewOutcome(
   draft: GitHubReviewDraft,
   event: GitHubReviewEvent,
   pull: GitHubReviewPull,
+  key: string,
 ): Promise<GitHubReviewSubmitResult> {
-  const result = await reconcileIfAvailable(ports, draft, event, pull);
-  const observed = rememberObservedOutcome(ports, gitHubReviewEffectKey(draft, event), result);
+  let historyFingerprint: string | undefined;
+  try {
+    historyFingerprint = ports.journal.reviewHistoryFingerprint(key);
+  } catch (error) {
+    ports.failureLog.record(error);
+    return refused("outcome-unknown");
+  }
+  const result = await reconcileIfAvailable(ports, draft, event, pull, historyFingerprint);
+  const observed = rememberObservedOutcome(ports, key, result);
   return reviewHeadAfterPublication(ports, draft, observed);
 }
 

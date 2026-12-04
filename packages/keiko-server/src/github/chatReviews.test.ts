@@ -17,9 +17,11 @@ it.each([
 it.each([
   ["Publish it", "COMMENT"],
   ["Publish as a comment", "COMMENT"],
+  ["Publish the draft as a comment, not an approval", "COMMENT"],
   ["Please approve the pull request.", "APPROVE"],
   ["Request changes", "REQUEST_CHANGES"],
   ["Veröffentliche als Kommentar", "COMMENT"],
+  ["Veröffentliche den Entwurf als Kommentar, nicht als Freigabe.", "COMMENT"],
   ["Genehmige den Pull Request", "APPROVE"],
   ["Fordere Änderungen an", "REQUEST_CHANGES"],
 ] as const)("accepts an explicit publication command %s", (content, event) => {

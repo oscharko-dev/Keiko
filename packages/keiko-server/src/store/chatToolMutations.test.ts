@@ -784,6 +784,29 @@ it("admits one exact reply body per target and human turn", () => {
   expect(second.begin(target, () => true, original)).toBe("identity-conflict");
 });
 
+it("persists only the GitHub history fingerprint at the guarded dispatch boundary", () => {
+  const f = fixture();
+  const key = "a".repeat(64);
+  const fingerprint = `1:${"b".repeat(64)}`;
+  const owner = gitHubReviewJournal(f.journal, githubEffect(f.intent));
+  expect(owner.begin(key, () => false, undefined, fingerprint)).toBe("confirmation-required");
+  expect(owner.reviewHistoryFingerprint(key)).toBeUndefined();
+  expect(f.journal.find(key)?.phase).toBe("prepared");
+  expect(owner.begin(key, () => true, undefined, fingerprint)).toBeUndefined();
+  expect(f.journal.find(key)?.phase).toBe("dispatched");
+  expect(owner.reviewHistoryFingerprint(key)).toBe(fingerprint);
+  expect(owner.owns(key)).toBe(true);
+  const project = f.store.createProject(process.cwd());
+  const other = intentFor(
+    f.store,
+    f.store.createChat(project.path, "Second synthetic chat", "model").id,
+  );
+  const readback = gitHubReviewJournal(f.journal, githubEffect(other));
+  expect(readback.state(key)).toBe("attempted");
+  expect(readback.reviewHistoryFingerprint(key)).toBe(fingerprint);
+  expect(readback.owns(key)).toBe(false);
+});
+
 it("refuses a second review before confirmation when the first outcome is unknown", () => {
   const f = fixture();
   const reviews = gitHubReviewJournal(f.journal, githubEffect(f.intent));

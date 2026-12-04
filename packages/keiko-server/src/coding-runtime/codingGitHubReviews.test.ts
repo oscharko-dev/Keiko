@@ -39,6 +39,7 @@ const scoped = {
 
 function nativeStore(registerCleanup: (callback: () => void) => void): {
   readonly store: ReturnType<typeof buildUiStoreOverDatabase>;
+  readonly snapshots: ReturnType<typeof createCodingRuntimeSnapshotStore>;
   readonly replaceTurn: () => void;
 } {
   const db = new DatabaseSync(":memory:");
@@ -49,7 +50,8 @@ function nativeStore(registerCleanup: (callback: () => void) => void): {
     store.close();
   });
   const now = new Date(1_000).toISOString();
-  createCodingRuntimeSnapshotStore(db).create({
+  const snapshots = createCodingRuntimeSnapshotStore(db);
+  snapshots.create({
     schemaVersion: "1",
     runId: RUN,
     state: "running",
@@ -62,7 +64,7 @@ function nativeStore(registerCleanup: (callback: () => void) => void): {
     taskDigest: AUTHORITY,
     workspaceDigest: AUTHORITY,
     operatorDigest: ACTOR,
-    authorityDigest: AUTHORITY,
+    authorityDigest: "d".repeat(64),
     bindingDigest: AUTHORITY,
     provenanceDigest: AUTHORITY,
     patchByteCount: 0,
@@ -84,6 +86,7 @@ function nativeStore(registerCleanup: (callback: () => void) => void): {
   history.bindNativeTurn(RUN, "msg_user_one", "Inspect the pull request");
   return {
     store,
+    snapshots,
     replaceTurn: (): void => {
       history.bindNativeTurn(RUN, "msg_user_two", "Read a different request");
     },
@@ -155,12 +158,13 @@ function fixture(registerCleanup: (callback: () => void) => void): {
   readonly abort: () => void;
   readonly replaceTurn: () => void;
 } {
-  const { store, replaceTurn } = nativeStore(registerCleanup);
+  const { store, snapshots, replaceTurn } = nativeStore(registerCleanup);
   const { transport, write, beforeReviews } = transportFixture();
   const controller = new AbortController();
   let mayWrite = true;
   const owner = createCodingGitHubReviews({
     store,
+    snapshots,
     transport,
     binding,
     current: () => scoped,
@@ -249,17 +253,24 @@ it("binds a one-use workbench grant to the reviewed draft and the approved nativ
 }) => {
   const f = fixture(onTestFinished);
   const request = await preview(f);
-  expect(f.owner.consume(SUBMIT, request.args)).toBeUndefined();
+  expect(f.owner.consume(SUBMIT, request.args, request)).toBeUndefined();
   expect(f.owner.authorize({ ...request, proof: { ...request.proof, digest: AUTHORITY } })).toBe(
     false,
   );
   expect(f.owner.authorize(request)).toBe(true);
-  expect(f.owner.consume(SUBMIT, { ...request.args, event: "APPROVE" })).toBeUndefined();
+  expect(f.owner.consume(SUBMIT, { ...request.args, event: "APPROVE" }, request)).toBeUndefined();
   expect(f.owner.authorize({ ...request, messageId: "msg_assistant_two" })).toBe(false);
   expect(f.owner.authorize({ ...request, callId: "call_two" })).toBe(false);
+  expect(
+    f.owner.consume(SUBMIT, request.args, { ...request, sessionId: "ses_two" }),
+  ).toBeUndefined();
+  expect(
+    f.owner.consume(SUBMIT, request.args, { ...request, messageId: "msg_two" }),
+  ).toBeUndefined();
+  expect(f.owner.consume(SUBMIT, request.args, { ...request, callId: "call_two" })).toBeUndefined();
   expect(f.owner.authorize(request)).toBe(true);
-  expect(f.owner.consume(SUBMIT, request.args)?.consumer.callId).toBe("call_one");
-  expect(f.owner.consume(SUBMIT, request.args)).toBeUndefined();
+  expect(f.owner.consume(SUBMIT, request.args, request)?.consumer.callId).toBe("call_one");
+  expect(f.owner.consume(SUBMIT, request.args, request)).toBeUndefined();
   expect(f.owner.authorize({ ...request, toolName: REPLY, args: { comment: 44 } })).toBe(false);
   expect(f.write).not.toHaveBeenCalled();
 });
@@ -272,7 +283,7 @@ it("does not accept a confirmation after the reviewed user turn changes", async 
   expect(f.owner.authorize(request)).toBe(true);
   f.replaceTurn();
   expect(f.owner.authorize(request)).toBe(false);
-  expect(f.owner.consume(SUBMIT, request.args)).toBeUndefined();
+  expect(f.owner.consume(SUBMIT, request.args, request)).toBeUndefined();
   expect(f.write).not.toHaveBeenCalled();
 });
 
@@ -282,7 +293,7 @@ it("releases the exact reviewed draft on the unchanged turn after a grant is con
   const f = fixture(onTestFinished);
   const request = await preview(f);
   expect(f.owner.authorize(request)).toBe(true);
-  const githubWrite = f.owner.consume(SUBMIT, request.args);
+  const githubWrite = f.owner.consume(SUBMIT, request.args, request);
   if (githubWrite === undefined) throw new Error("Missing grant after approval");
   const { draftId, digest } = request.args;
   if (typeof draftId !== "string" || typeof digest !== "string") throw new Error("Missing draft");
@@ -309,7 +320,7 @@ it("expires an unclaimed approval before the longer task authority ends", async 
   const request = await preview(f);
   expect(f.owner.authorize(request)).toBe(true);
   vi.setSystemTime(Date.now() + 301_000);
-  expect(f.owner.consume(SUBMIT, request.args)).toBeUndefined();
+  expect(f.owner.consume(SUBMIT, request.args, request)).toBeUndefined();
   expect(f.write).not.toHaveBeenCalled();
 });
 
@@ -319,7 +330,7 @@ it("refuses an approved Workbench review after a retarget with the same commits"
   const f = fixture(onTestFinished);
   const request = await preview(f);
   expect(f.owner.authorize(request)).toBe(true);
-  const githubWrite = f.owner.consume(SUBMIT, request.args);
+  const githubWrite = f.owner.consume(SUBMIT, request.args, request);
   if (githubWrite === undefined) throw new Error("Missing grant after approval");
   const { draftId, digest } = request.args;
   if (typeof draftId !== "string" || typeof digest !== "string") throw new Error("Missing draft");
@@ -336,7 +347,7 @@ it.each(["replaceTurn", "revoke", "abort"] as const)(
     const f = fixture(onTestFinished);
     const request = await preview(f);
     expect(f.owner.authorize(request)).toBe(true);
-    const githubWrite = f.owner.consume(SUBMIT, request.args);
+    const githubWrite = f.owner.consume(SUBMIT, request.args, request);
     if (githubWrite === undefined) throw new Error("Missing grant after approval");
     f.beforeReviews.callback = f[change];
     const { draftId, digest } = request.args;

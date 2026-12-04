@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "604eee868ca7d04f223591df480beb4f4fe613462e75f4ebdf8a9459f6231395",
+    "catalogDigest": "75a8d0b2604a0213dc8ae3e51516d013e2c905d1843430a3b0ca149a5fefd5ad",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36378,6 +36378,26 @@
             "dataClass": "count",
             "required": true
           },
+          "page": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "evidenceOffset": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "pageEvidence": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "evidenceCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
           "source": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -36433,8 +36453,8 @@
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:96",
         "emitterSites": [
-          "packages/keiko-server/src/github/reviewActivity.ts:372",
-          "packages/keiko-server/src/github/reviewActivity.ts:388"
+          "packages/keiko-server/src/github/reviewActivity.ts:376",
+          "packages/keiko-server/src/github/reviewActivity.ts:392"
         ]
       },
       {
@@ -36534,7 +36554,7 @@
         "proofIds": ["github.review.template.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:17",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:408"]
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:412"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36648,8 +36668,8 @@
         "failureClasses": ["github-review-workflow"],
         "proofIds": ["github.review.workflow.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:161",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:263"]
+        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:165",
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:267"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -109605,10 +109625,34 @@
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
+                  "name": "evidenceCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "evidenceOffset",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "page",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "pageEvidence",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
                 },
                 {
                   "name": "reason",
@@ -133589,7 +133633,7 @@
     {
       "op": "github.review.workflow",
       "category": "gateway",
-      "site": "packages/keiko-server/src/github/reviewActivity.ts:164",
+      "site": "packages/keiko-server/src/github/reviewActivity.ts:168",
       "package": "keiko-server"
     },
     {

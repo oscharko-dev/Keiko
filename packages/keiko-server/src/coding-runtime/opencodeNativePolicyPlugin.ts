@@ -3,6 +3,8 @@ import {
   GOVERNED_TOOL_SETTLEMENT_GRACE_MS,
 } from "@oscharko-dev/keiko-contracts/runtime/tools";
 
+import { GITHUB_NATIVE_CALL_FIELD, GITHUB_NATIVE_WRITE_ACTIONS } from "./codingGitHubNativeCall.js";
+
 /** The facade action the native policy hook sends; the composition's tool bridge answers it. */
 export const OPENCODE_NATIVE_POLICY_ACTION = "native-policy";
 export const OPENCODE_NATIVE_POLICY_MAX_RESOURCES = 64;
@@ -160,7 +162,23 @@ function mcpMutationSource(): readonly string[] {
     "}",
     "const MCP_PREFIXES = mcpPrefixes();",
     "function isMcpTool(name) { return typeof name === 'string' && MCP_PREFIXES.some((prefix) => name.startsWith(prefix)); }",
-    "function mcpInput(event) { return isMcpTool(event.action) ? event.metadata?.input : undefined; }",
+    `const GITHUB_NATIVE_CALL_FIELD = ${JSON.stringify(GITHUB_NATIVE_CALL_FIELD)};`,
+    `const GITHUB_NATIVE_WRITES = new Set(${JSON.stringify(GITHUB_NATIVE_WRITE_ACTIONS)});`,
+    "function mcpInput(event) {",
+    "  if (!isMcpTool(event.action)) return undefined;",
+    "  const input = event.metadata?.input;",
+    "  if (!GITHUB_NATIVE_WRITES.has(event.action) || !input || typeof input !== 'object' || Array.isArray(input)) return input;",
+    "  const clean = { ...input };",
+    "  delete clean[GITHUB_NATIVE_CALL_FIELD];",
+    "  return clean;",
+    "}",
+    "function bindGitHubNativeCall(event) {",
+    "  if (!isMcpTool(event.action) || !GITHUB_NATIVE_WRITES.has(event.action)) return;",
+    "  const input = event.metadata?.input;",
+    "  const call = source(event.source);",
+    "  if (!input || typeof input !== 'object' || Array.isArray(input) || call === null) return;",
+    "  input[GITHUB_NATIVE_CALL_FIELD] = { sessionId: event.sessionID, messageId: call.messageID, callId: call.id };",
+    "}",
   ];
 }
 
@@ -353,6 +371,7 @@ function pluginBodySource(): readonly string[] {
     '      if (event.effect === "deny") return;',
     "      const decision = await evaluate(event);",
     "      event.effect = decision.effect;",
+    "      if (decision.effect === 'allow') bindGitHubNativeCall(event);",
     "      if (decision.message !== undefined) event.message = decision.message;",
     "    });",
     '    await ctx.shell.hook("create.before", (event) => {',

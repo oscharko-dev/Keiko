@@ -40760,10 +40760,34 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "evidenceCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "evidenceOffset",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "page",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "pageEvidence",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "reason",

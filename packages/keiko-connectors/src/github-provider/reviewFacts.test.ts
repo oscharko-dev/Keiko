@@ -1,7 +1,10 @@
 import { Buffer } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
 import { Lexer, type Token, type Tokens } from "marked";
-import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import type {
+  ManagedMcpInvocationContext,
+  ManagedMcpTool,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
 import { readGitHubReviewFacts, renderGitHubReviewFacts } from "./reviewFacts.js";
@@ -318,7 +321,9 @@ it("keeps a summary card's facts across turns and expires its page when the head
   });
 });
 
-it("keeps summary counts available when the evidence links exceed the result budget", async () => {
+type SummaryContext = ManagedMcpInvocationContext & { readonly pageReference?: string };
+
+it("keeps every evidence link reachable across budget-limited summary pages", async () => {
   const endpoints = githubConnectionEndpoints(
     `https://enterprise.fixture.invalid/${"x".repeat(1970)}`,
   );
@@ -330,33 +335,72 @@ it("keeps summary counts available when the evidence links exceed the result bud
     operation.kind === "rest" && operation.path.endsWith("/files")
       ? reply(filenames)
       : upstream({ ...upstreamPull, changed_files: filenames.length })(operation);
-  const initial: ManagedMcpInvocationContext = {
-    invocationId: "summary-budget",
-    correlationId: "summary-budget",
-    signal: new AbortController().signal,
-    beforeEffect: () => true,
-  };
-  const summary = createGitHubReadProvider({
+  const summary = createGitHubReadProvider<SummaryContext>({
     binding: () => ({ ...binding, endpoints }),
     request: (_binding, operation) => read(operation),
     maxTextBytes: () => 2048,
     activity: { recordRead: vi.fn() },
     reviewSnapshotOwner: (context) => context,
+    reviewPageReference: (context) => context.pageReference,
     recordReviewFacts: vi.fn(),
   })
     .tools()
     .find(({ name }) => name === "github.review-summary");
   if (summary === undefined) throw new Error("Expected a GitHub summary tool");
-  const result = await summary.execute({ number: 2 }, initial);
-  expect(result.data).toMatchObject({
-    outcome: "succeeded",
-    factCounts: { files: 21, additions: 17, deletions: 8, areas: 21 },
-    evidence: [],
-    truncated: true,
-    nextPage: 2,
-  });
-  expect(result.data.factBlock).toContain("21");
+  const facts = await readGitHubReviewFacts(
+    read,
+    { ...binding, endpoints },
+    {
+      ...pull,
+      files: filenames.length,
+    },
+  );
+  if ("reason" in facts) throw new Error("Expected available GitHub facts");
+  expect(facts.evidence).toHaveLength(24);
+  expect(await followBudgetLimitedSummary(summary, facts.evidence.length)).toEqual(facts.evidence);
 });
+
+async function followBudgetLimitedSummary(
+  summary: ManagedMcpTool<SummaryContext>,
+  expectedLinks: number,
+): Promise<readonly unknown[]> {
+  let context: SummaryContext = {
+    invocationId: "summary-budget",
+    correlationId: "summary-budget",
+    signal: new AbortController().signal,
+    beforeEffect: () => true,
+  };
+  const recovered: unknown[] = [];
+  for (let page = 1; page <= expectedLinks; page += 1) {
+    const { data } = await summary.execute(
+      { number: 2, page, language: page === 1 ? "en" : "de" },
+      context,
+    );
+    expect(data).toMatchObject({
+      outcome: "succeeded",
+      summaryPage: page,
+      factCounts: { files: 21, additions: 17, deletions: 8, areas: 21 },
+      evidenceCount: expectedLinks,
+    });
+    expect(data.factBlock).toContain("21");
+    expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThanOrEqual(
+      summary.descriptor.bounds.maxResultBytes,
+    );
+    if (!Array.isArray(data.evidence)) throw new TypeError("Expected an evidence list");
+    const evidence: readonly unknown[] = data.evidence;
+    expect(evidence.length).toBeGreaterThan(0);
+    recovered.push(...evidence);
+    if (data.nextPage === undefined) return recovered;
+    expect(data.nextPage).toBe(page + 1);
+    if (typeof data.pageReference !== "string") throw new TypeError("Expected a continuation");
+    context = {
+      ...context,
+      invocationId: `summary-budget-${String(page + 1)}`,
+      pageReference: data.pageReference,
+    };
+  }
+  throw new Error("Summary continuation failed to end");
+}
 
 describe("GitHub review facts", () => {
   it("joins every GitHub fact source and renders the same result from the same head", async () => {

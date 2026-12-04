@@ -1274,8 +1274,11 @@ kind, head commit, base branch and commit, and digest of the normalized body and
 their existing approval channels. A draft can be composed and checked without publishing it.
 Template guidance is advisory and comes from a selected default-branch revision, a scoped
 organization template repository, or the user's Markdown skills. The published review carries
-the visible Keiko disclosure. The journal commits the effect identity before dispatch. When GitHub
-does not confirm the response, Keiko reads back the matching review and never repeats the POST.
+the visible Keiko disclosure. At dispatch, the journal stores the exact effect identity and a
+fingerprint of the account's chronological review history from preflight. If GitHub does not
+confirm the response, Keiko verifies that history and matches exactly one later review by head,
+event, normalized body and inline anchors. An edited historical review stays outside that search.
+An unavailable or changed history keeps the outcome uncertain and the original write read-only.
 An exact reply effect binds the GitHub account, target and normalized body across Chats and turns.
 The journal also reserves one reply per target in a turn. An exact approval binds a digest of the
 entire parent comment while displaying a bounded excerpt. Verified readback settles the original

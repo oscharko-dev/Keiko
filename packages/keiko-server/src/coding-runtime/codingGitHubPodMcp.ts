@@ -26,13 +26,20 @@ import { gitHubTemplateOptions, recordGitHubReviewFacts } from "../github/review
 import type { GitHubConnectionRuntime } from "../github/wiring.js";
 import type { UiStore } from "../store/types.js";
 import type { CodingJiraConnections, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
+import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 import {
   createCodingGitHubReviews,
   type CodingGitHubManagedContext,
   type CodingGitHubReviewAdmission,
 } from "./codingGitHubReviews.js";
 
-export const CODING_GITHUB_SERVER_NAME = "keiko-github";
+import {
+  bindGitHubNativeCall,
+  CODING_GITHUB_SERVER_NAME,
+  gitHubNativeCallIdentity,
+} from "./codingGitHubNativeCall.js";
+
+export { CODING_GITHUB_SERVER_NAME };
 
 export interface CodingGitHubPodBinding {
   readonly podId: string;
@@ -46,6 +53,7 @@ interface Deps {
   readonly githubPods?: GitHubPodRuntime | undefined;
   readonly githubConnections?: GitHubConnectionRuntime | undefined;
   readonly store?: UiStore | undefined;
+  readonly codingRuntimeSnapshotStore?: CodingRuntimeSnapshotStore | undefined;
 }
 
 export type CodingGitHubRunAuthority = Pick<
@@ -153,7 +161,12 @@ function nativeConnection(
     },
     call: async (name, args, context): ReturnType<ExternalMcpConnection["call"]> => {
       if (current(context) === undefined) throw noEffectError("not-admitted");
-      const githubWrite = TOOLS[name] === "write" ? reviews?.consume(name, args) : undefined;
+      const identity =
+        "githubNativeCall" in context
+          ? gitHubNativeCallIdentity(context.githubNativeCall)
+          : undefined;
+      const githubWrite =
+        TOOLS[name] === "write" ? reviews?.consume(name, args, identity) : undefined;
       if (TOOLS[name] === "write" && githubWrite === undefined) throw noEffectError("not-admitted");
       return githubCall(
         host,
@@ -321,11 +334,14 @@ class CodingGitHubPodService implements CodingGitHubPods {
     if (!beforeEffect()) throw denied();
     const entry = runEntry();
     await entry.host.admit(context.correlationId);
-    return entry.endpoint.fetch(request, {
+    const nativeCall = await bindGitHubNativeCall(request);
+    const invocation: CodingGitHubManagedContext = {
       ...context,
+      ...(nativeCall.identity === undefined ? {} : { githubNativeCall: nativeCall.identity }),
       signal: AbortSignal.any([context.signal, entry.lifetime.signal]),
       beforeEffect,
-    });
+    };
+    return entry.endpoint.fetch(nativeCall.request, invocation);
   }
 
   #entry(binding: CodingGitHubPodBinding, authority: CodingGitHubRunAuthority): Entry {
@@ -366,6 +382,7 @@ class CodingGitHubPodService implements CodingGitHubPods {
         ? undefined
         : createCodingGitHubReviews({
             store,
+            snapshots: this.#deps?.codingRuntimeSnapshotStore,
             binding,
             authority,
             transport: dependencies,

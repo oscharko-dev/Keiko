@@ -34985,6 +34985,26 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      page: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      evidenceOffset: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      pageEvidence: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      evidenceCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       source: {
         type: "string",
         dataClass: "closed-enum",

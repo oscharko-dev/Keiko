@@ -120,7 +120,12 @@ export interface ChatToolMutationStore {
       { readonly kind: "rejected"; readonly status: number } | { readonly kind: "not-dispatched" },
   ) => void;
   readonly acknowledgeManagedReadback: (invocationId: string) => void;
-  readonly beginDispatch: (invocationId: string, guard: () => boolean) => boolean;
+  readonly gitHubReviewHistoryFingerprint: (invocationId: string) => string | undefined;
+  readonly beginDispatch: (
+    invocationId: string,
+    guard: () => boolean,
+    gitHubReviewHistoryFingerprint?: string,
+  ) => boolean;
   readonly acknowledge: (invocationId: string, httpStatus: number) => ChatToolMutationRecord;
   readonly acknowledgeMcp: (invocationId: string, success: boolean) => ChatToolMutationRecord;
   readonly settle: (

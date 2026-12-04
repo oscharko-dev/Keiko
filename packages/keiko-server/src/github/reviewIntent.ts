@@ -18,10 +18,12 @@ export function requestedReviewEvent(text: string): GitHubReviewEvent | undefine
     .toLowerCase()
     .replace(/^(?:please|bitte)\s+/u, "");
   if (
-    /^(?:publish|submit|post)(?: it| the (?:draft|review|draft review))?(?: as a comment)?\.?$/u.test(
+    /^(?:publish|submit|post)(?: it| the (?:draft|review|draft review))?(?: as a comment(?:, not an approval)?)?\.?$/u.test(
       command,
     ) ||
-    /^veröffentliche(?: ihn| den entwurf| die review)?(?: als kommentar)?\.?$/u.test(command)
+    /^veröffentliche(?: ihn| den entwurf| die review)?(?: als kommentar(?:, nicht als freigabe)?)?\.?$/u.test(
+      command,
+    )
   )
     return "COMMENT";
   if (

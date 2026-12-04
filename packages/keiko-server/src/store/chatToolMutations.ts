@@ -56,6 +56,19 @@ function consumerColumns(intent: ChatToolMutationIntent): readonly (string | nul
       ];
 }
 class GuardDenied extends Error {}
+
+function assertGitHubReviewHistory(
+  current: ChatToolMutationRecord,
+  fingerprint: string | undefined,
+): void {
+  if (fingerprint === undefined) return;
+  if (
+    current.sourceKind !== "configured-mcp" ||
+    current.toolName !== GITHUB_SUBMIT_REVIEW ||
+    !/^(?:0|[1-9]\d{0,15}):[0-9a-f]{64}$/u.test(fingerprint)
+  )
+    throw journalConflict();
+}
 interface MutationChange {
   readonly record: ChatToolMutationRecord;
   readonly event: "response" | "settled" | "replayed";
@@ -513,20 +526,29 @@ class MutationStore implements ChatToolMutationStore {
         intent.batchDigest ?? null,
       );
   }
-  beginDispatch(invocationId: string, guard: () => boolean): boolean {
+  gitHubReviewHistoryFingerprint(invocationId: string): string | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT github_review_history_fingerprint AS fingerprint FROM chat_tool_mutations WHERE invocation_id = ?",
+      )
+      .get(invocationId);
+    return typeof row?.fingerprint === "string" ? row.fingerprint : undefined;
+  }
+  beginDispatch(invocationId: string, guard: () => boolean, historyFingerprint?: string): boolean {
     try {
       const record = durableWrite(this.db, (): ChatToolMutationRecord | undefined => {
         const current = this.requireRecord(invocationId);
         if (current.phase !== "prepared") return undefined;
         assertCurrentTurn(this.db, current);
         if (turnBarrier(this.db, current) !== undefined) return undefined;
+        assertGitHubReviewHistory(current, historyFingerprint);
         // A synchronous guard may atomically redeem an approval in this same transaction.
         if (!guardApproved(guard())) throw new GuardDenied();
         this.db
           .prepare(
-            "UPDATE chat_tool_mutations SET phase = 'dispatched', updated_at = ? WHERE invocation_id = ?",
+            "UPDATE chat_tool_mutations SET phase = 'dispatched', updated_at = ?, github_review_history_fingerprint = ? WHERE invocation_id = ?",
           )
-          .run(timestamp(this.now, current.updatedAt), invocationId);
+          .run(timestamp(this.now, current.updatedAt), historyFingerprint ?? null, invocationId);
         return this.requireRecord(invocationId);
       });
       if (record === undefined) return false;

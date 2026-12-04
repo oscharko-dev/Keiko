@@ -43,9 +43,10 @@ function beginGitHubEffect(
   store: ChatToolMutationStore,
   intent: McpChatToolMutationIntent,
   guard: () => boolean,
+  historyFingerprint: string | undefined,
 ): GitHubReviewJournalRefusal | undefined {
   try {
-    return dispatchGitHubEffect(store, intent, guard);
+    return dispatchGitHubEffect(store, intent, guard, historyFingerprint);
   } catch (error) {
     if (error instanceof UiStoreError && error.status === 409)
       return journalRefusal(store.checkRetryableEffect(intent)) ?? "identity-conflict";
@@ -57,6 +58,7 @@ function dispatchGitHubEffect(
   store: ChatToolMutationStore,
   intent: McpChatToolMutationIntent,
   guard: () => boolean,
+  historyFingerprint: string | undefined,
 ): GitHubReviewJournalRefusal | undefined {
   const refusal = journalRefusal(store.checkRetryableEffect(intent));
   if (refusal !== undefined) return refusal;
@@ -69,12 +71,16 @@ function dispatchGitHubEffect(
     if (prepared.kind !== "prepared") return "identity-conflict";
   }
   const approval: { accepted?: boolean } = {};
-  const started = store.beginDispatch(invocationId, () => {
-    const record = store.find(invocationId);
-    if (record === undefined || !sameMutationIdentity(record, intent)) return false;
-    approval.accepted = guard();
-    return approval.accepted;
-  });
+  const started = store.beginDispatch(
+    invocationId,
+    () => {
+      const record = store.find(invocationId);
+      if (record === undefined || !sameMutationIdentity(record, intent)) return false;
+      approval.accepted = guard();
+      return approval.accepted;
+    },
+    historyFingerprint,
+  );
   if (started) return undefined;
   if (approval.accepted === false) return "confirmation-required";
   return journalRefusal(store.checkRetryableEffect(intent)) ?? "identity-conflict";
@@ -116,8 +122,10 @@ export function gitHubReviewJournal(
       const record = store.find(key);
       return record?.chatId === identity.chatId && record.actorId === identity.actorId;
     },
+    reviewHistoryFingerprint: (key) => store.gitHubReviewHistoryFingerprint(key),
     check: (key, bodyDigest) => journalRefusal(store.checkRetryableEffect(intent(key, bodyDigest))),
-    begin: (key, guard, bodyDigest) => beginGitHubEffect(store, intent(key, bodyDigest), guard),
+    begin: (key, guard, bodyDigest, historyFingerprint) =>
+      beginGitHubEffect(store, intent(key, bodyDigest), guard, historyFingerprint),
     settled: (key, result, bodyDigest): void => {
       settleGitHubEffect(store, exactEffectId(key, bodyDigest), result);
     },

@@ -136,6 +136,7 @@ function replyPorts(
     consume: () => true,
     failureLog: { record: vi.fn() },
     journal: {
+      reviewHistoryFingerprint: () => undefined,
       state: (_key, digest) => (digest === identity ? state : "fresh"),
       owns: () => state !== "fresh",
       check: (): ReturnType<GitHubReviewSubmitPorts["journal"]["check"]> => {

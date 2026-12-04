@@ -14,7 +14,7 @@ import {
   migrateWorkspaceRootObjectIdentities,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 87;
+export const SCHEMA_VERSION = 88;
 
 interface Migration {
   readonly version: number;
@@ -3683,6 +3683,13 @@ export const MIGRATIONS: readonly Migration[] = [
           jira_state_json = json_remove(jira_state_json, '$.github')
       WHERE CASE WHEN json_valid(jira_state_json)
         THEN json_type(jira_state_json, '$.github') = 'object' ELSE FALSE END;`,
+  },
+  {
+    version: 88,
+    // Bind GitHub review reconciliation to the account's pre-dispatch history. No review data is stored.
+    sql: `ALTER TABLE chat_tool_mutations ADD COLUMN github_review_history_fingerprint TEXT
+      CHECK (github_review_history_fingerprint IS NULL OR
+        (length(github_review_history_fingerprint) BETWEEN 66 AND 81 AND github_review_history_fingerprint NOT GLOB '*[^0-9a-f:]*'));`,
   },
 ];
 

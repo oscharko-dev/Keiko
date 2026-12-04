@@ -41,13 +41,13 @@ import type { GitHubConnectionRuntime } from "../github/wiring.js";
 import type { CodingToolMutationConsumer } from "../store/chatToolMutationTypes.js";
 import type { UiStore } from "../store/types.js";
 import type { CodingGitHubPodBinding, CodingGitHubRunAuthority } from "./codingGitHubPodMcp.js";
+import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 
-export interface CodingGitHubNativeWrite {
+import { sameGitHubNativeCall, type GitHubNativeCall } from "./codingGitHubNativeCall.js";
+
+export interface CodingGitHubNativeWrite extends GitHubNativeCall {
   readonly toolName: string;
   readonly args: CatalogJsonObject;
-  readonly sessionId: string;
-  readonly messageId: string;
-  readonly callId: string;
   readonly proof?: CodingGitHubReviewProof | undefined;
 }
 
@@ -69,11 +69,13 @@ export interface CodingGitHubReviewAdmission {
 }
 
 export interface CodingGitHubManagedContext extends ManagedMcpInvocationContext {
+  readonly githubNativeCall?: GitHubNativeCall;
   readonly githubWrite?: WriteGrant;
 }
 
 interface Options {
   readonly store: UiStore;
+  readonly snapshots?: Pick<CodingRuntimeSnapshotStore, "get"> | undefined;
   readonly transport: GitHubConnectionRuntime;
   readonly authority: CodingGitHubRunAuthority;
   readonly binding: CodingGitHubPodBinding;
@@ -155,14 +157,21 @@ function codingReviewJournal(
   const { runId } = authority;
   const turn = currentTurn(options);
   const source = authority.currentInputAuthority?.();
+  const snapshot = options.snapshots?.get(runId);
   const journal = store.chatToolMutations;
-  if (turn === undefined || source === undefined || journal === undefined) return undefined;
+  if (
+    turn === undefined ||
+    source === undefined ||
+    snapshot?.operatorDigest !== source.principalDigest ||
+    journal === undefined
+  )
+    return undefined;
   return {
     journal: gitHubReviewJournal(journal, {
       ...turn,
       ...(consumer === undefined ? {} : { consumer }),
-      actorId: source.principalDigest,
-      authorityDigest: source.authority.envelopeDigest,
+      actorId: snapshot.operatorDigest,
+      authorityDigest: snapshot.authorityDigest,
       configurationDigest: sha256Hex(canonicalise(binding)),
       correlationId: runId,
       toolName: operation,
@@ -404,7 +413,11 @@ async function previewNativeReview(
 }
 
 export function createCodingGitHubReviews(options: Options): CodingGitHubReviewAdmission & {
-  readonly consume: (tool: string, args: CatalogJsonObject) => WriteGrant | undefined;
+  readonly consume: (
+    tool: string,
+    args: CatalogJsonObject,
+    identity: GitHubNativeCall | undefined,
+  ) => WriteGrant | undefined;
   readonly session: (context: CodingGitHubManagedContext) => GitHubReviewToolSession;
 } {
   const { runId } = options.authority;
@@ -418,7 +431,7 @@ export function createCodingGitHubReviews(options: Options): CodingGitHubReviewA
     preview: (tool, args, signal = new AbortController().signal) =>
       previewNativeReview(options, drafts, tool, args, signal),
     authorize: (request) => authorize(options, grants, request, drafts),
-    consume: (tool, args) => consumeGrant(options, grants, tool, args),
+    consume: (tool, args, identity) => consumeGrant(options, grants, tool, args, identity),
     session: (context) => reviewTools(options, drafts, context),
   };
 }
@@ -428,10 +441,18 @@ function consumeGrant(
   grants: Map<string, WriteGrant>,
   tool: string,
   args: CatalogJsonObject,
+  identity: GitHubNativeCall | undefined,
 ): WriteGrant | undefined {
   const digest = sha256Hex(canonicalise(args));
   const key = `${tool}:${digest}`;
   const entry = grants.get(key);
+  if (
+    entry !== undefined &&
+    (identity === undefined || !sameGitHubNativeCall(entry.consumer, identity))
+  ) {
+    recordNativeRefusal(options, "confirm", "confirmation-conflict");
+    return undefined;
+  }
   if (entry?.consumer.argumentsDigest === digest && currentGrant(options, entry)) {
     grants.delete(key);
     return entry;
@@ -503,9 +524,7 @@ function reserveNativeReview(
   const pending = grants.get(key);
   if (pending?.turnRef === next.turnRef && pending.expiresAt > Date.now())
     if (
-      pending.consumer.sessionId !== next.consumer.sessionId ||
-      pending.consumer.messageId !== next.consumer.messageId ||
-      pending.consumer.callId !== next.consumer.callId ||
+      !sameGitHubNativeCall(pending.consumer, next.consumer) ||
       pending.reviewedDigest !== next.reviewedDigest
     )
       return false;

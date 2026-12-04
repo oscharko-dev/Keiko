@@ -1618,7 +1618,9 @@ the current review session has yet to read. Events share the review's correlatio
 no heading, instruction, filename, branch, repository, credential or review text.
 
 `github.review.facts` records whether the review summary was complete, incomplete, or refused.
-`unavailable` counts missing fact groups. An incomplete result also records a closed refusal for
+`unavailable` counts missing fact groups. The result event records the page number, evidence offset,
+links on the page and total link count. A page may carry fewer than twenty entries to fit the result
+budget. The next page starts at the first unread entry. An incomplete result also records a closed refusal for
 each affected source (`files`, `runs`, `statuses`, `reviews` or `threads`). These events share a
 correlation and carry no fact values, file or check names, links, or review text.
 An expired review-page snapshot uses the closed `review-page-expired` reason in template and
@@ -1629,9 +1631,13 @@ check, receives confirmation, submits a review or reply, and verifies the publis
 phase identifies the count. Staging counts omitted inputs. Refusals and uncertain outcomes carry
 the closed reason, and successful readbacks distinguish a reconciled effect. Staging records
 `keiko-limit` and the supplied inline comment count when the preview limit is exceeded. A blocked
-turn, capacity limit, or action identity conflict has a distinct refusal. Readback records
-an advisory when the head or base revision changed or the current revision cannot be verified.
-Exact readback settles the existing mutation row and records the settled event under its original
+turn, capacity limit, or action identity conflict has a distinct refusal. A Workbench call with
+arguments that match a live grant and a missing or mismatched native identity records
+`confirmation-conflict` before provider dispatch. Readback records an advisory when the head or
+base revision changed or the current revision cannot be verified. Recovery of a review with an
+uncertain response compares the native history to a fingerprint held in the existing mutation
+row. Missing or changed history leaves the outcome `outcome-unknown`. Exact readback settles the
+existing mutation row and records the settled event under its original
 effect identity. When GitHub omits an inline comment's line or side from the REST review, readback joins
 its native comment ID to the original anchor in the pull request's review threads. The fallback
 requests anchor metadata only. Native comment pages are bounded by the confirmed count. A

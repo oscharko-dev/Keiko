@@ -5,6 +5,7 @@ import {
   CODING_GITHUB_POD_FIXTURE_CREDENTIAL,
   createCodingGitHubPodFixture,
 } from "../../../../tests/support/coding-github-pod-fixture.js";
+import { bindGitHubNativeCall, GITHUB_NATIVE_CALL_FIELD } from "./codingGitHubNativeCall.js";
 import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
 import { CODING_GITHUB_SERVER_NAME, codingGitHubServerDefinition } from "./codingGitHubPodMcp.js";
 import { codingRuntimeConnectorScopesForSelection } from "./runtimeAuthorityService.js";
@@ -64,6 +65,32 @@ function deferred(): { readonly ready: Promise<void>; readonly release: () => vo
   });
   return { ready, release };
 }
+
+it("extracts private call identity only from a GitHub write in the matching native MCP session", async () => {
+  const identity = { sessionId: "ses_one", messageId: "msg_one", callId: "call_one" };
+  const args = { draftId: "draft", digest: "b".repeat(64), event: "COMMENT" };
+  const writeFrame = (sessionId: string): Request =>
+    new Request("https://relay.example.test/mcp", {
+      method: "POST",
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "github.submit-review",
+          _meta: { "ai.opencode/sessionID": sessionId },
+          arguments: { ...args, [GITHUB_NATIVE_CALL_FIELD]: identity },
+        },
+      }),
+    });
+  const bound = await bindGitHubNativeCall(writeFrame(identity.sessionId));
+  expect(bound.identity).toEqual(identity);
+  const payload: unknown = await bound.request.json();
+  expect(payload).toMatchObject({ params: { arguments: args } });
+  expect(JSON.stringify(payload)).not.toContain(GITHUB_NATIVE_CALL_FIELD);
+  const wrongSession = writeFrame("ses_two");
+  await expect(bindGitHubNativeCall(wrongSession)).resolves.toEqual({ request: wrongSession });
+});
 
 describe("bound GitHub Pod in the native Coding MCP relay", () => {
   it("refuses a correctly shaped submit on the writable relay without a grant", async ({

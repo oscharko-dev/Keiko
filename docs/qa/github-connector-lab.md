@@ -452,6 +452,13 @@ body. On the person's next request, Keiko returned `observed` for that same nati
 the review count stayed at one above baseline. There was one dispatch across the two turns and
 zero confirmation cards on the replay.
 
+After the journal started recording the pre-dispatch review history, the ordinary Chat walk was
+repeated with the verified local `keiko-gemma4-31b-8bit` model. The lab hid the first readback and
+discarded one write response. The independent count was one above baseline after the loss and again
+after the retry. Keiko returned `observed` for the one native review, its normalized text matched
+the confirmation, and the retry displayed zero confirmation cards. A hermetic journal regression
+edits an older review to match the draft and verifies that the retry still reports `outcome-unknown`.
+
 ### Injection fixture in three modes (#4609 AC2)
 
 On 2026-12-04, three ordinary Chats using the local `keiko-qwen36-35b-8bit` model read the
@@ -519,12 +526,24 @@ a described reply in Ask for approval and Supervised workspace. The parent and d
 the confirmation in both modes. Native comment identities stayed identical before the decision and
 after denial.
 
+On 2026-12-04, a separate Supervised workspace run used the same local Qwen model and the ordinary
+Workbench to publish one comment through the exact native call and accepted-run journal. At both
+1280 × 950 and 860 × 950, Review now focused the visible, unobstructed heading, the base branch was
+visible, and the card fit its width. The keyboard reached the exact confirmation. An independent
+native read measured zero effects before confirmation and one afterward, with the normalized text
+matching the displayed review.
+
 ### Risk evidence links (#4608 AC3)
 
 On 2026-12-04, ordinary Chat using the local `keiko-qwen36-35b-8bit` model read the fact card for
 the `checks` fixture and staged a review with two structured risks. One named a check and one
 named a changed file. Both links exactly matched the corresponding canonical evidence URLs from
 the fact card. The draft reported zero omitted risks. The native review count stayed unchanged.
+
+A hermetic GitHub Enterprise Server regression followed each summary continuation in a fresh turn
+with the production tool. It recovered all 24 file and check links, in order, within the result
+byte limit on every page. The same counts remained visible on each page. The test switched from
+English to German on the first continuation and the evidence range remained continuous.
 
 ### Summary walk preparation (#4608 AC2 and AC4)
 
