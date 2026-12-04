@@ -298,6 +298,11 @@ was checked again:
   that case had lost its trace file, because a parallel Playwright run in the same checkout cleared
   `test-results/`.
 - All connector and Atlassian package tests passed: 374 files, 16,592 tests.
+- Against the synthetic Jira Data Center lab, with `gemma-4-31b-it`: the read/write preflight passed,
+  and a comment write passed through the browser in all three modes and by all three binding paths
+  (Ask for approval with the connector menu, Full access with the Pod dragged onto the canvas,
+  Supervised workspace with the keyboard ports). Each write added exactly one matching comment in
+  Jira, read back independently.
 - Since the live Jira lab run at `fd8cb10b2`, the only change to Jira product code is the Pod list
   reader in `useJiraPodChoices.ts`. It no longer reloads after every answer. The Chromium cases
   above cover that reader.
