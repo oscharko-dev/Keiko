@@ -4385,9 +4385,13 @@ describe("createWindowsTaskkillBudget — aggregate stall budget", () => {
 });
 
 describe("nodeWindowsTreeKillWith — the budget gates the spawn, not just the report", () => {
-  it.each([process.pid, process.ppid])(
-    "refuses protected pid %s before spending budget or spawning taskkill",
-    (pid) => {
+  // Labelled, not numbered: a pid in the title would change every run.
+  it.each([
+    ["this process", process.pid],
+    ["its parent", process.ppid],
+  ] as const)(
+    "refuses the protected pid of %s before spending budget or spawning taskkill",
+    (_label, pid) => {
       const budget: WindowsTaskkillBudget = {
         tryConsume: vi.fn(() => true),
         refund: vi.fn(),

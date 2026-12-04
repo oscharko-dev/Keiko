@@ -66,9 +66,10 @@ describe("isMainModule", () => {
 // suffix: isMainModule compares import.meta.url against that exact same canonical form, so
 // any decoration would make the guard permanently false and this test prove nothing (caught
 // in review — an earlier version of this file used a "?cache-busting" query for exactly
-// that mistaken reason). Freshness across the 8 cases instead relies on each of these 8
-// paths being imported nowhere else in this file and Vitest giving each test FILE its own
-// isolated module registry, so this is each path's first, real evaluation.
+// that mistaken reason). Freshness comes from a fresh module registry per case: some of these
+// scripts import others (check-lcov-source-mapping.mjs and check-sonar-pr-quality-gate.mjs both
+// import check-mutation-scope.mjs), so whichever case ran first would otherwise have cached its
+// dependency and the dependency's own case would never evaluate it again.
 describe("isMainModule call sites actually fire their CLI entry on direct execution", () => {
   const realArgv1 = process.argv[1];
 
@@ -89,6 +90,7 @@ describe("isMainModule call sites actually fire their CLI entry on direct execut
   ])(
     "%s",
     async (relativePath) => {
+      vi.resetModules();
       const absolutePath = resolve(import.meta.dirname, relativePath);
       process.argv[1] = absolutePath;
       const exitSpy = vi.spyOn(process, "exit").mockImplementation((code) => {

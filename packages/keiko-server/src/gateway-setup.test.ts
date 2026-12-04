@@ -142,7 +142,14 @@ const INVALID_VOICE_STRING_CASES = VOICE_STRING_SETUP_FIELDS.flatMap((field) =>
 );
 
 afterEach(async () => {
-  await Promise.all(handlerDeps.splice(0).map(stopConfiguredConversationReadiness));
+  // The graph's own dispose stops everything it started, including the background catalog check a
+  // saved configuration schedules. Stopping only the conversation readiness left that check running
+  // into the next test, where it read that test's fetch stub and logged its own metadata outcome.
+  await Promise.all(
+    handlerDeps
+      .splice(0)
+      .map((deps) => deps.dispose?.() ?? stopConfiguredConversationReadiness(deps)),
+  );
   for (const dir of tmpDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }

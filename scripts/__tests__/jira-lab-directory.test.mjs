@@ -35,11 +35,13 @@ describe("assertLabDirectoryOutsideTemporary", () => {
     expect(() => assertLabDirectoryOutsideTemporary(join(link, "inner"))).toThrow("temporary");
   });
 
-  it.each([
-    join(homedir(), "keiko-jira-lab-runs/x"),
-    join(homedir(), ".local/share/keiko-jira-new"),
-  ])("accepts %s, also when it does not exist yet", (path) =>
-    expect(assertLabDirectoryOutsideTemporary(path)).toBe(path),
+  // Relative to the home directory in the title: CI gives every run its own temporary home.
+  it.each(["keiko-jira-lab-runs/x", ".local/share/keiko-jira-new"])(
+    "accepts ~/%s, also when it does not exist yet",
+    (relative) => {
+      const path = join(homedir(), relative);
+      expect(assertLabDirectoryOutsideTemporary(path)).toBe(path);
+    },
   );
 
   it("does not mistake a sibling with the same prefix for a temporary directory", () => {

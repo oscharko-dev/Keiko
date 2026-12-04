@@ -500,9 +500,13 @@ describe("buildLspSpawnPlan", () => {
 });
 
 describe("nodeGroupKill — protected pid guard", () => {
-  it.each([process.pid, process.ppid])(
-    "refuses pid %s before taskkill and the direct-child fallback",
-    (pid) => {
+  // Labelled, not numbered: a pid in the title would change every run.
+  it.each([
+    ["this process", process.pid],
+    ["its parent", process.ppid],
+  ] as const)(
+    "refuses the pid of %s before taskkill and the direct-child fallback",
+    (_label, pid) => {
       const childKill = vi.fn();
       const child: KillableChild = { pid, kill: childKill };
       const killWindowsTree = vi.fn(() => "succeeded" as const);

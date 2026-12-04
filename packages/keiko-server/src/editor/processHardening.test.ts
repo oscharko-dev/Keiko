@@ -320,14 +320,16 @@ const immediate: KillScheduler = {
 
 describe("editor process TERM-to-KILL escalation", () => {
   it("schedules and unrefs the production kill deadline when freshly loaded", async () => {
+    vi.resetModules();
+    const { productionKillScheduler } = await import("./processHardening.js");
+    // The spies go in only after the fresh import: anything the slow module load itself schedules
+    // and unrefs is not this scheduler's call, and on a loaded runner it was counted (8 instead of 1).
     const probe = setTimeout((): void => undefined, 1);
     const timeoutPrototype = Object.getPrototypeOf(probe) as { unref(): unknown };
     clearTimeout(probe);
     const unref = vi.spyOn(timeoutPrototype, "unref");
     const scheduled = vi.spyOn(globalThis, "setTimeout");
     const callback = vi.fn();
-    vi.resetModules();
-    const { productionKillScheduler } = await import("./processHardening.js");
 
     const handle = productionKillScheduler.setTimer(callback, 321) as NodeJS.Timeout;
 
