@@ -1,5 +1,6 @@
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
+import { repetitionTag } from "./support/repetition.js";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -145,6 +146,7 @@ interface JournalJourneyContext {
   readonly chat: ChatResponse["chat"];
   readonly projectPath: string;
   readonly since: number;
+  readonly round: string;
 }
 
 async function exerciseDeniedCaptures(context: JournalJourneyContext): Promise<void> {
@@ -154,12 +156,31 @@ async function exerciseDeniedCaptures(context: JournalJourneyContext): Promise<v
   await sendTurn(context.chatWindow, "This disabled-memory turn must not create a Journal entry.");
   await expectPersistedCount(context.request, context.since, 0);
 
+  // The Journal lists every decision the server kept, and decisions outlive a test: a repeated run
+  // on the same server (the stability lane's --repeat-each) opens it on its earlier repetitions'
+  // rows. The expectation is the list the Journal itself received: on a server with no earlier
+  // decision the empty state shows, and in every run the disabled turn added no row.
   const memoryWindow = await openMemoryWindow(context.page);
+  const journalRead = context.page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.request().method() === "GET" &&
+      url.pathname === "/api/memory" &&
+      url.searchParams.has("since")
+    );
+  });
   await memoryWindow.getByRole("button", { name: "Journal", exact: true }).click();
-  await expect(memoryWindow.getByTestId("memory-journal-empty")).toBeVisible();
+  const earlierDecisions = ((await (await journalRead).json()) as RecentResponse).captures.length;
   const status = memoryWindow.getByRole("status");
   await expect(status).toHaveCount(1);
-  await expect(status).toHaveText("0 recent captures loaded");
+  await expect(status).toHaveText(`${String(earlierDecisions)} recent captures loaded`);
+  const visibleEmptyState = memoryWindow
+    .getByTestId("memory-journal-empty")
+    .filter({ visible: true });
+  await expect(visibleEmptyState).toHaveCount(earlierDecisions === 0 ? 1 : 0);
+  const rows = memoryWindow.getByTestId("memory-journal-row");
+  await expect(rows).toHaveCount(earlierDecisions);
+  expect(await rowCountSince(rows, context.since)).toBe(0);
   await memoryWindow.getByRole("button", { name: "Back" }).click();
   await context.page.getByRole("button", { name: "Close MemoriaViva window" }).click();
   await memoryControl.click();
@@ -180,8 +201,11 @@ async function rowCountSince(rows: Locator, since: number): Promise<number> {
   return rows.evaluateAll(
     (elements, from) =>
       elements.filter((element) => {
+        // A row without a readable time counts as new, so a row that lost its timestamp cannot hide.
         const time = element.querySelector("time")?.getAttribute("datetime");
-        return time !== null && time !== undefined && Date.parse(time) >= from;
+        if (time === null || time === undefined) return true;
+        const at = Date.parse(time);
+        return Number.isNaN(at) || at >= from;
       }).length,
     since,
   );
@@ -190,7 +214,11 @@ async function rowCountSince(rows: Locator, since: number): Promise<number> {
 async function captureAndOpenJournal(
   context: JournalJourneyContext,
 ): Promise<{ readonly memoryId: string; readonly memoryWindow: Locator; readonly row: Locator }> {
-  await sendTurn(context.chatWindow, `${CAPTURE_MARKER}: I keep a deterministic release window.`);
+  // A forgotten fact stays forgotten, so each repetition captures its own (see repetitionTag).
+  await sendTurn(
+    context.chatWindow,
+    `${CAPTURE_MARKER}: I keep a deterministic release window for round ${context.round}.`,
+  );
   await expectPersistedCount(context.request, context.since, 1);
   const recent = await fetchRecent(context.request, context.since);
   const memoryId = persistedCaptures(recent)[0]?.memoryId;
@@ -320,7 +348,7 @@ test.use({ viewport: { width: 1440, height: 1000 } });
 test("disabled capture stays empty; secret input stays absent; a captured fact is newest, legible and in use at once; Keep acknowledges it; failed Forget is closed; successful Forget removes it from Journal and retrieval @smoke", async ({
   page,
   request,
-}) => {
+}, testInfo) => {
   const since = Date.now() - 1_000;
   const { chat, projectPath } = await createChat(request);
   await activateChatModel(request);
@@ -328,7 +356,8 @@ test("disabled capture stays empty; secret input stays absent; a captured fact i
   await page.goto("/");
   const chatWindow = page.getByRole("region", { name: "Chat — Memory Journal E2E" });
   await expect(chatWindow).toBeVisible();
-  const context = { page, request, chatWindow, chat, projectPath, since };
+  const round = repetitionTag(testInfo);
+  const context = { page, request, chatWindow, chat, projectPath, since, round };
   await exerciseDeniedCaptures(context);
   const { memoryId, memoryWindow, row } = await captureAndOpenJournal(context);
   await keepCapture(context, memoryId, row);

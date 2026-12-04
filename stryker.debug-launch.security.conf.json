@@ -4,7 +4,8 @@
   "plugins": ["@stryker-mutator/vitest-runner"],
   "vitest": {
     "configFile": "vitest.config.ts",
-    "related": false
+    "related": false,
+    "pool": "forks"
   },
   "testFiles": [
     "packages/keiko-sandbox/src/debug-capsule.test.ts",
@@ -68,6 +69,7 @@
     "low": 100,
     "break": 100
   },
+  "disableTypeChecks": false,
   "coverageAnalysis": "perTest",
   "ignoreStatic": false,
   "timeoutMS": 30000,

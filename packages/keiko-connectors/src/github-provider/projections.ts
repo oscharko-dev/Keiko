@@ -146,7 +146,7 @@ function pullItem(input: UpstreamObject, context: ProjectionContext): CatalogJso
     ...field("merged", typeof input.merged === "boolean" ? input.merged : undefined),
     ...field("fileCount", integer(input.changed_files)),
     ...field("commentCount", integer(input.comments)),
-    ...field("reviewCount", integer(input.review_comments)),
+    ...field("reviewCommentCount", integer(input.review_comments)),
     ...field("commitCount", integer(input.commits)),
   };
 }

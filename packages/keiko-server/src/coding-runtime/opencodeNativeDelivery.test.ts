@@ -402,7 +402,9 @@ describe("the generated native plugins", () => {
     ["keiko_git_execute", { kind: "unstage", proposalId: mintProposalId("unstage") }, "git"],
     ["keiko_git_execute", { kind: "push", proposalId: mintProposalId("delivery") }, "delivery"],
   ] as const)(
-    "send %s as a request the facade's own parser accepts (%s -> %s)",
+    // The case index, not the arguments, names each case: some arguments carry a freshly minted
+    // proposal id, and a title that changes every run cannot be compared across runs.
+    "send %s as a request the facade's own parser accepts (case %#)",
     async (name, args, action) => {
       const native = await load("native", "autonomous-delivery");
       await toolOf(native, name).execute({ ...args }, CONTEXT);

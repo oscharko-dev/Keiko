@@ -172,13 +172,14 @@ describe("dev-stop tracked process cleanup", () => {
     expect(stopStale).toHaveBeenCalledWith(staleState, false);
   });
 
+  // The label names each case: the live pid in a title would change every run.
   it.each([
-    { runnerPid: "10", expectedAlive: false },
-    { runnerPid: 1.5, expectedAlive: false },
-    { runnerPid: 0, expectedAlive: false },
-    { runnerPid: 2_147_483_647, expectedAlive: false },
-    { runnerPid: process.pid, expectedAlive: true },
-  ])("validates production runner PID $runnerPid safely", async ({ runnerPid, expectedAlive }) => {
+    { label: "string 10", runnerPid: "10", expectedAlive: false },
+    { label: "1.5", runnerPid: 1.5, expectedAlive: false },
+    { label: "0", runnerPid: 0, expectedAlive: false },
+    { label: "2147483647", runnerPid: 2_147_483_647, expectedAlive: false },
+    { label: "this live process", runnerPid: process.pid, expectedAlive: true },
+  ])("validates production runner PID $label safely", async ({ runnerPid, expectedAlive }) => {
     const stopLive = vi.fn().mockResolvedValue(0);
     const stopStale = vi.fn().mockResolvedValue(0);
     const state = { runnerPid };

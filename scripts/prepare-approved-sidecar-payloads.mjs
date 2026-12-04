@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { spawnSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { loadPortableRuntimeApprovals } from "./portable-runtime-approvals.mjs";
 import { hashDirectoryTree, PORTABLE_TARGET_NAMES, sha256File } from "./portable-runtime.mjs";
@@ -23,7 +24,16 @@ import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { createPortableZipAdapter } from "./stage-portable-runtime.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const DOWNLOAD_TIMEOUT_MS = 300_000;
+// A hosted runner occasionally loses one download (a stalled connection ends in the timeout). A
+// bounded number of fresh attempts with a short pause absorbs that; a refused, redirected,
+// oversized or mismatching input is never retried. Worst case per input: three attempts of
+// DOWNLOAD_TIMEOUT_MS plus the pauses, so the three inputs of a runtime stay well inside the
+// 60-minute Portable assets job.
+const DOWNLOAD_TIMEOUT_MS = 180_000;
+export const DOWNLOAD_ATTEMPTS = 3;
+const RETRY_PAUSES_MS = Object.freeze([2_000, 5_000]);
+const MAX_RETRY_AFTER_MS = 30_000;
+const TRANSIENT_FETCH_MESSAGES = new Set(["fetch failed", "terminated"]);
 const LICENSE_MAX_BYTES = 1024 * 1024;
 const PROTOCOL_SCHEMA_MAX_BYTES = 16 * 1024 * 1024;
 const ARCHIVE_FINAL_HOSTS = Object.freeze([
@@ -35,7 +45,7 @@ const ARCHIVE_FINAL_HOSTS = Object.freeze([
 const RAW_EVIDENCE_FINAL_HOSTS = Object.freeze(["raw.githubusercontent.com"]);
 export const SPEC_EXECUTABLE_DIR = "bin";
 const SPEC_EVIDENCE_DIR = "evidence";
-const DEFAULT_PREPARE_DEPS = Object.freeze({ fetchFn: globalThis.fetch });
+const DEFAULT_PREPARE_DEPS = Object.freeze({ fetchFn: globalThis.fetch, sleep: delay });
 
 function fail(message) {
   throw new Error(`prepare-sidecar-payloads: ${message}`);
@@ -133,16 +143,79 @@ async function streamToFile(body, destination, maxBytes) {
   }
 }
 
+class TransientDownloadError extends Error {
+  name = "TransientDownloadError";
+
+  constructor(message, retryAfterMs) {
+    super(message);
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+function retryAfterMs(response) {
+  const seconds = Number(response.headers?.get?.("retry-after"));
+  return Number.isFinite(seconds) && seconds > 0
+    ? Math.min(seconds * 1000, MAX_RETRY_AFTER_MS)
+    : undefined;
+}
+
+async function discardBody(response) {
+  if (typeof response.body?.cancel === "function") await response.body.cancel();
+}
+
+function isTransientDownloadFailure(error) {
+  if (error instanceof TransientDownloadError) return true;
+  if (!(error instanceof Error)) return false;
+  if (error.name === "TimeoutError" || error.name === "AbortError") return true;
+  return error instanceof TypeError && TRANSIENT_FETCH_MESSAGES.has(error.message);
+}
+
+async function withDownloadRetry(attempt, download, context, deps) {
+  try {
+    await download();
+  } catch (error) {
+    if (attempt >= DOWNLOAD_ATTEMPTS || !isTransientDownloadFailure(error)) throw error;
+    const pause = error.retryAfterMs ?? RETRY_PAUSES_MS[attempt - 1] ?? 0;
+    console.error(
+      `approved ${context} download attempt ${String(attempt)} of ${String(DOWNLOAD_ATTEMPTS)} failed (${error.name}); retrying in ${String(pause)} ms`,
+    );
+    await (deps.sleep ?? delay)(pause);
+    await withDownloadRetry(attempt + 1, download, context, deps);
+  }
+}
+
 async function downloadVerified(url, expected, destination, allowedFinalHosts, context, deps) {
+  await withDownloadRetry(
+    1,
+    () => downloadVerifiedOnce(url, expected, destination, allowedFinalHosts, context, deps),
+    context,
+    deps,
+  );
+}
+
+async function downloadVerifiedOnce(url, expected, destination, allowedFinalHosts, context, deps) {
   const { maxBytes, sha256 } = expected;
   const response = await deps.fetchFn(url, {
     redirect: "follow",
     signal: globalThis.AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
   });
-  if (!response.ok) fail(`download failed for approved input: HTTP ${String(response.status)}`);
+  // The redirect checks come first: an unapproved redirect is refused, never retried, even when
+  // the host it reached answers with a transient status.
   const finalUrl = response.url === "" ? url : response.url;
-  assertApprovedResponseUrl(finalUrl, context, allowedFinalHosts);
-  assertImmutableSchemaRedirect(url, finalUrl, context);
+  try {
+    assertApprovedResponseUrl(finalUrl, context, allowedFinalHosts);
+    assertImmutableSchemaRedirect(url, finalUrl, context);
+  } catch (error) {
+    await discardBody(response);
+    throw error;
+  }
+  if (!response.ok) {
+    const message = `download failed for approved input: HTTP ${String(response.status)}`;
+    await discardBody(response);
+    if (response.status === 429 || response.status >= 500)
+      throw new TransientDownloadError(message, retryAfterMs(response));
+    fail(message);
+  }
   if (response.body === null || response.body === undefined) fail("approved input has no body");
   const digest = await streamToFile(response.body, destination, maxBytes);
   if (digest !== sha256) {
@@ -416,10 +489,14 @@ export async function prepareApprovedSidecarPayloads(
 ) {
   const options = parsePrepareArgs(argv);
   const approvals = loadPortableRuntimeApprovals(root);
-  const results = [];
-  for (const runtime of approvals.sidecarRuntimes) {
-    results.push(await prepareRuntime(runtime, options.target, options, deps));
-  }
+  // One runtime after another: each one downloads and extracts into the same output root.
+  const results = await approvals.sidecarRuntimes.reduce(
+    async (prepared, runtime) => [
+      ...(await prepared),
+      await prepareRuntime(runtime, options.target, options, deps),
+    ],
+    Promise.resolve([]),
+  );
   return { results, target: options.target };
 }
 

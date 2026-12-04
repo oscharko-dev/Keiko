@@ -214,3 +214,35 @@ Existing linked decisions and executable gates remain the source to check before
     the other defaulted readers stay module references, so the repair of the rest is precaution.
   - Retirement trigger: revisit when a lint rule rejects function parameters in effect dependency
     arrays across `keiko-ui`.
+
+- **Stryker's Vitest runner does not run the suite the way `npm test` does.**
+  - Scope and symptom: the scheduled security mutation lane (`npm run test:mutation:security`). Its
+    dry run failed before any mutant ran on tests that pass in the ordinary suite: "The process
+    Activity Log writer is already owned by another module graph", a missing persisted diagnostic,
+    and a helper-source digest that no longer matched its pin.
+  - Cause and correction: the runner defaults to the `threads` pool, where the Activity Log writer
+    refuses every claim off the main thread (ADR-0179), and Stryker's type-check preprocessor
+    writes `// @ts-nocheck` into every JS/TS file it copies into the sandbox, which changes the bytes
+    of files a test hashes. Both configs set `vitest.pool: "forks"` and `disableTypeChecks: false`;
+    Vitest only strips types, so the header bought nothing.
+  - Evidence and validation: 2026-12-04, scheduled run 47257864862 failed; reproduced locally with
+    `npx vitest run <file> --pool=threads` and a single-file Stryker `--dryRunOnly`, which passed
+    after the change. `scripts/__tests__/stryker-security-config.test.mjs` pins both settings.
+  - Retirement trigger: revisit when the Stryker Vitest runner changes its defaults or Keiko moves
+    the Activity Log writer off the main-thread rule.
+
+- **A failed Portable assets run is rerun whole, never with "Re-run failed jobs".**
+  - Scope and symptom: on `3f079163e` the linux-x64 job failed when one approved sidecar download
+    stalled into its 300 s timeout. Re-running only the failed job turned it green, and then
+    "Assemble portable release-trust bundle" failed with "`buildWorkflowAttempt` does not match
+    qualification input" for both macOS targets and "portable targets do not share one release
+    identity".
+  - Cause and correction: the release-trust bundle requires every target from one workflow
+    attempt, so a failed-jobs rerun mixes attempts and is refused by design. Rerun the whole run.
+    `prepare-approved-sidecar-payloads.mjs` now retries a timeout, a dropped connection, HTTP 429
+    or 5xx up to three times after a short pause (or the capped `Retry-After`); refusals,
+    redirects, oversized inputs and digest mismatches are never retried.
+  - Evidence and validation: 2026-12-04, run 47284383110 attempts 1 and 2; the "bounded download
+    retry" tests in `scripts/__tests__/portable-runtime-approvals.test.mjs`, eleven of them red on
+    the previous script.
+  - Retirement trigger: revisit if the bundle stops binding every target to one workflow attempt.

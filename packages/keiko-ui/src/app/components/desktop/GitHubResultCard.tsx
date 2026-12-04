@@ -26,7 +26,7 @@ import { GitHubDiffDialog, type GitHubDiffSubject } from "./GitHubDiffDialog";
 const ITEM_COUNTS: readonly (readonly [string, WidgetMessageKey])[] = [
   ["fileCount", "githubResults.fileCount"],
   ["commentCount", "githubResults.commentCount"],
-  ["reviewCount", "githubResults.reviewCommentCount"],
+  ["reviewCommentCount", "githubResults.reviewCommentCount"],
   ["commitCount", "githubResults.commitCount"],
   ["additions", "githubResults.additions"],
   ["deletions", "githubResults.deletions"],

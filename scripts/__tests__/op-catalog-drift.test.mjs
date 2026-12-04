@@ -93,6 +93,12 @@ function generateCurrentTypedRegistry() {
   return generateCurrentOpCatalog().typedRegistry;
 }
 
+// The scan runs once for the whole file, before any test: tests outside the drift block read the
+// catalog too, and under a shuffled order the first of them would otherwise pay for the scan.
+beforeAll(() => {
+  generateCurrentOpCatalog();
+}, REPOSITORY_SCAN_HOOK_TIMEOUT_MS);
+
 function readCheckedInCatalog() {
   return JSON.parse(readFileSync(CATALOG_PATH, "utf8"));
 }
@@ -557,10 +563,6 @@ describe("new failure-path observability", () => {
 });
 
 describe("op catalog drift", () => {
-  beforeAll(() => {
-    generateCurrentOpCatalog();
-  }, REPOSITORY_SCAN_HOOK_TIMEOUT_MS);
-
   it("binds the schema digest to the complete persisted envelope and closed vocabularies", () => {
     const material = activityLogSchemaDigestMaterial();
 
