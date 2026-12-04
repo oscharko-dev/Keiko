@@ -6,10 +6,21 @@ import {
   scalingRatio,
 } from "../../../tests/support/property-testing.js";
 import { parseGitHubReviewTemplate, readMarkdownH2Sections } from "./github-review-template.js";
+import { mentionsMarkdownTemplateMarker } from "./markdown-template-format.js";
 
 const HEADER = ["---", "keiko: github-review-template", "version: 1", "name: Team Review"];
 
 describe("GitHub review template grammar", () => {
+  it.each(["~~~", "```"])("keeps a marker inside a fence after delimiter %j", (delimiter) => {
+    const document = ["````markdown", delimiter, "keiko: github-review-template", "````"];
+    expect(mentionsMarkdownTemplateMarker(document.join("\n"), "github-review-template")).toBe(
+      false,
+    );
+    document.push("keiko: github-review-template");
+    expect(mentionsMarkdownTemplateMarker(document.join("\n"), "github-review-template")).toBe(
+      true,
+    );
+  });
   it.each([
     "owner/.",
     "owner/..",

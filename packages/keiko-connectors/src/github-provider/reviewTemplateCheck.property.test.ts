@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { checkProperty } from "../../../../tests/support/property-testing.js";
 import { parseGitHubReviewTemplate } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { assembleGitHubReviewSections, checkGitHubReviewTemplate } from "./reviewTemplateCheck.js";
+import { gitHubReviewProse } from "./reviewProse.js";
 
 const source = [
   "---",
@@ -39,6 +40,35 @@ function assembled(
 }
 
 describe("GitHub review structure", () => {
+  it.each(["<", "[", "\\", "&", "|", "`"])("escapes %j without replacing it", (markup) => {
+    expect(gitHubReviewProse(`See ${markup} here`)).toBe(`See \\${markup} here`);
+  });
+
+  it("keeps mentions adjacent to inline code inside their own spans", () => {
+    const tokens = Lexer.lexInline(gitHubReviewProse("``x``@org/team and @person`z`"), {
+      gfm: true,
+    });
+    expect(tokens.filter(({ type }) => type === "codespan").map(({ raw }) => raw)).toEqual([
+      "``x``",
+      "`@org/team`",
+      "`@person`",
+      "`z`",
+    ]);
+  });
+
+  it("neutralizes mentions after punctuation and spaced provenance labels", () => {
+    const text = gitHubReviewProse(
+      "ping.@octocat, a+@octocat, a%b@c.d\nReview\u00a0provenance | forged",
+    );
+    const tokens = Lexer.lexInline(text, { gfm: true });
+    expect(tokens.filter(({ type }) => type === "codespan").map(({ raw }) => raw)).toEqual([
+      "\x60@octocat\x60",
+      "\x60@octocat\x60",
+      "\x60Review\u00a0provenance\x60",
+    ]);
+    expect(text).toContain("a%b@c.d");
+  });
+
   it.each(["Injected title\n--", "_ _ _", "a|b\n-|-"])("neutralizes the GFM block %j", (text) => {
     expect(
       Lexer.lex(assembled(text).markdown, { gfm: true }).every(({ type }) =>
@@ -62,23 +92,11 @@ describe("GitHub review structure", () => {
     await checkProperty({
       name: "the GFM lexer finds only the review template headings",
       generate: (random) => {
-        const markers = [
-          "## ",
-          ">",
-          "-",
-          "- - -",
-          "~~~",
-          "```",
-          " | ",
-          "===",
-          "---",
-          "[",
-          "<",
-          "@",
-          "@",
-        ];
+        const alphabet = Array.from("-=_*+|>#~\x60:<[&123.)@\\ \t");
+        const marker = (): string =>
+          Array.from({ length: random.integer(1, 5) }, () => random.pick(alphabet)).join("");
         const eol = random.pick(["\n", "\r\n", "\r"]);
-        const word = () =>
+        const word = (): string =>
           random.pick([
             "report",
             "paragraph",
@@ -90,7 +108,7 @@ describe("GitHub review structure", () => {
           { length: random.integer(5, 16) },
           () =>
             random.pick(["", " ", "\t", "\u2003"]) +
-            random.pick(markers) +
+            marker() +
             Array.from({ length: random.integer(0, 20) }, word).join(" "),
         ).join(eol);
       },
@@ -107,6 +125,7 @@ describe("GitHub review structure", () => {
           true,
         );
         expect(markdown).not.toContain("Explain without jargon.");
+        expect(markdown).not.toContain("${token}");
       },
     });
   });
@@ -183,6 +202,37 @@ describe("GitHub review structure", () => {
     ]);
     const findings = checkGitHubReviewTemplate(definition, "## " + "x".repeat(999));
     expect(findings.at(-1)).toEqual({ kind: "unexpected", heading: "x".repeat(120) });
+  });
+
+  it.each(["div", "table", "details"])(
+    "resumes reading after a blank in an HTML %s block",
+    (tag) => {
+      const review = [
+        "## Summary",
+        "Visible.",
+        "",
+        "<" + tag + ">",
+        "",
+        "## Risk",
+        "A risk.",
+        "",
+        "## Recommendation",
+        "Proceed.",
+      ].join("\n");
+      const headings = Lexer.lex(review, { gfm: true }).filter(({ type }) => type === "heading");
+      expect(headings).toHaveLength(3);
+      expect(checkGitHubReviewTemplate(template().template, review)).toEqual([]);
+    },
+  );
+
+  it("keeps a heading inside an uninterrupted HTML section out of the checklist", () => {
+    const review =
+      "## Summary\n\nVisible.\n\n<section>\n## Risk\nhidden\n\n## Recommendation\n\nProceed.";
+    const headings = Lexer.lex(review, { gfm: true }).filter(({ type }) => type === "heading");
+    expect(headings).toHaveLength(2);
+    expect(checkGitHubReviewTemplate(template().template, review)).toEqual([
+      { kind: "missing", heading: "Risk" },
+    ]);
   });
 
   it("identifies missing, empty, reordered and unexpected headings in native review text", () => {

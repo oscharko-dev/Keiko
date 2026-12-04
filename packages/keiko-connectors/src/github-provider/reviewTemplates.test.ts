@@ -82,6 +82,30 @@ describe("GitHub review template source", () => {
     },
   );
 
+  it("keeps a second page of organization templates reachable after an empty repository directory", async () => {
+    const rows = Array.from({ length: 30 }, (_, index) => {
+      const name = `review-${String(index).padStart(2, "0")}.md`;
+      return { name, path: `.github/review-templates/${name}`, type: "file" };
+    });
+    const request: GitHubReviewTemplateRequest = (operation) => {
+      if (operation.path.endsWith("/commits"))
+        return Promise.resolve(response([{ sha: revision }]));
+      if (operation.path.endsWith("/review-templates"))
+        return Promise.resolve(operation.path.includes("/8/") ? response([], 404) : response(rows));
+      const file = operation.path.slice(operation.path.indexOf(".github/"));
+      const name = file.split("/").at(-1) ?? "";
+      const content = Buffer.from(template.replace("Default review", name)).toString("base64");
+      return Promise.resolve(response({ type: "file", path: file, encoding: "base64", content }));
+    };
+    const first = await loadGitHubReviewTemplates({ request, organization }, subject);
+    expect(first).toMatchObject({ truncated: true });
+    expect(first.templates).toHaveLength(20);
+    const last = await loadGitHubReviewTemplates({ request, organization, page: 2 }, subject);
+    expect(last).toMatchObject({ truncated: false });
+    expect(last.templates).toHaveLength(10);
+    expect(last.templates[0]?.template.name).toBe("review-20.md");
+  });
+
   it("reports a failed personal store without throwing", async () => {
     const request = vi
       .fn<GitHubReviewTemplateRequest>()

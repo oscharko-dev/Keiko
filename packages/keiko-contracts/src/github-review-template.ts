@@ -1,4 +1,4 @@
-import { readMarkdownH2Sections } from "./jira-description-sections.js";
+import { readMarkdownH2Sections } from "./markdown-section-reader.js";
 import { isGitHubOwnerAndRepo } from "./github-issue-reference.js";
 import {
   MARKDOWN_TEMPLATE_LIMITS,
@@ -17,7 +17,7 @@ import {
 export {
   GITHUB_REVIEW_CHECK_CHARS_MAX,
   readMarkdownH2Sections,
-} from "./jira-description-sections.js";
+} from "./markdown-section-reader.js";
 export {
   describeMarkdownTemplateParseErrors as describeGitHubTemplateParseErrors,
   type MarkdownTemplateParseError as GitHubTemplateParseError,

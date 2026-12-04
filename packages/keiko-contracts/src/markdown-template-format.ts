@@ -71,12 +71,36 @@ export function isMarkdownTemplateDocument(markdown: string, marker: string): bo
   return header.some((line) => isTemplateMarkerLine(line, marker));
 }
 
+export interface MarkdownFence {
+  readonly char: string;
+  readonly length: number;
+}
+
+export function markdownFenceOpening(line: string): MarkdownFence | undefined {
+  const text = line.replace(/^ {0,3}/u, "");
+  const marker = /^(`{3,}|~{3,})/u.exec(text)?.[0];
+  if (marker === undefined) return undefined;
+  const char = marker.charAt(0);
+  if (char === "\x60" && text.includes(char, marker.length)) return undefined;
+  return { char, length: marker.length };
+}
+
+export function markdownFenceCloses(fence: MarkdownFence, line: string): boolean {
+  const text = line.replace(/^ {0,3}/u, "").trimEnd();
+  if (text.length < fence.length) return false;
+  for (const char of text) if (char !== fence.char) return false;
+  return true;
+}
+
 export function mentionsMarkdownTemplateMarker(markdown: string, marker: string): boolean {
-  let fenced = false;
+  let fence: MarkdownFence | undefined;
   for (const line of splitTemplateDocument(markdown)) {
-    const text = line.trimStart();
-    if (text.startsWith("```") || text.startsWith("~~~")) fenced = !fenced;
-    else if (!fenced && isTemplateMarkerLine(line, marker)) return true;
+    if (fence !== undefined) {
+      if (markdownFenceCloses(fence, line)) fence = undefined;
+      continue;
+    }
+    fence = markdownFenceOpening(line);
+    if (fence === undefined && isTemplateMarkerLine(line, marker)) return true;
   }
   return false;
 }
