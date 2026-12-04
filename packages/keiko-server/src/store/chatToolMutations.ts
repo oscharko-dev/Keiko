@@ -523,8 +523,11 @@ class MutationStore implements ChatToolMutationStore {
     return change.record;
   }
   /** Only the managed GitHub HTTP owner can supply proof of a definitive native rejection. */
-  rejectGitHubEffect(invocationId: string, status: number): void {
-    if (!Number.isInteger(status) || status < 400 || status >= 500 || status === 408)
+  settleGitHubNonEffect(
+    invocationId: string,
+    evidence: Parameters<ChatToolMutationStore["settleGitHubNonEffect"]>[1],
+  ): void {
+    if (evidence.kind === "rejected" && !nativeGitHubRefusal(evidence.status))
       throw journalConflict();
     const record = durableWrite(this.db, (): ChatToolMutationRecord => {
       const current = this.requireRecord(invocationId);
@@ -537,9 +540,9 @@ class MutationStore implements ChatToolMutationStore {
         throw journalConflict();
       this.db
         .prepare(
-          "UPDATE chat_tool_mutations SET phase = 'settled', outcome = 'rejected', updated_at = ? WHERE invocation_id = ?",
+          "UPDATE chat_tool_mutations SET phase = 'settled', outcome = ?, updated_at = ? WHERE invocation_id = ?",
         )
-        .run(timestamp(this.now, current.updatedAt), invocationId);
+        .run(evidence.kind, timestamp(this.now, current.updatedAt), invocationId);
       return this.requireRecord(invocationId);
     });
     recordChatToolMutation(this.log, record, "settled");
@@ -574,6 +577,10 @@ class MutationStore implements ChatToolMutationStore {
     );
     return change.record;
   }
+}
+
+function nativeGitHubRefusal(status: number): boolean {
+  return Number.isInteger(status) && status >= 400 && status < 500 && status !== 408;
 }
 
 function guardApproved(result: unknown): boolean {

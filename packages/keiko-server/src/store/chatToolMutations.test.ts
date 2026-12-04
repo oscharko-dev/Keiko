@@ -14,6 +14,7 @@ import { rewindSchemaFixture } from "./legacySchemaTestFixture.js";
 import { runMigrations } from "./schema.js";
 import { createChatToolMutationStore, readChatToolMutationTurn } from "./chatToolMutations.js";
 import { observedChatToolMutationOutcome } from "./chatToolMutationState.js";
+import { gitHubReviewJournal } from "../github/reviewJournal.js";
 import type {
   JiraChatToolMutationIntent as ChatToolMutationIntent,
   ChatToolMutationStore,
@@ -664,6 +665,107 @@ function mcpIntent(
     operation: "mcp_synthetic_create_note_1",
   };
 }
+
+function githubEffect(
+  intent: ChatToolMutationIntent,
+  operation = "github.submit-review",
+): ReturnType<typeof mcpIntent> {
+  return { ...mcpIntent({ intent }), serverName: "keiko-github", toolName: operation, operation };
+}
+
+it.each(["rejected", "pending-reservation", "dispatched", "unknown"] as const)(
+  "keeps a durable managed GitHub %s separate from a fresh human turn",
+  (outcome) => {
+    const f = fixture();
+    const initial = githubEffect(f.intent);
+    expect(f.journal.prepareGitHubEffect(initial).kind).toBe("prepared");
+    expect(
+      f.journal.beginDispatch(initial.invocationId, () => outcome !== "pending-reservation"),
+    ).toBe(outcome !== "pending-reservation");
+    if (outcome === "rejected")
+      f.journal.settleGitHubNonEffect(initial.invocationId, { kind: "rejected", status: 429 });
+    if (outcome === "unknown") f.journal.settle(initial.invocationId, "unknown");
+    f.store.failChatTurn(f.intent.chatId, "synthetic-turn");
+    const next = githubEffect(intentFor(f.store, f.intent.chatId, "fresh-approval"));
+    if (outcome === "unknown" || outcome === "dispatched") {
+      expect(() => f.journal.prepareGitHubEffect(next)).toThrow("conflicts");
+      expect(f.journal.find(next.invocationId)?.turnRef).toBe(initial.turnRef);
+      return;
+    }
+    expect(() => f.journal.prepareGitHubEffect({ ...next, actionDigest: "d".repeat(64) })).toThrow(
+      "conflicts",
+    );
+    expect(f.journal.prepareGitHubEffect(next).kind).toBe("prepared");
+    expect(f.journal.find(next.invocationId)).toMatchObject({
+      turnRef: next.turnRef,
+      phase: "prepared",
+    });
+    expect(
+      f.db
+        .prepare("SELECT phase, outcome FROM chat_tool_mutations WHERE turn_ref=?")
+        .get(initial.turnRef),
+    ).toMatchObject({
+      phase: "settled",
+      outcome: outcome === "rejected" ? "rejected" : "not-dispatched",
+    });
+    expect(f.journal.beginDispatch(next.invocationId, () => true)).toBe(true);
+    expect(f.journal.beginDispatch(next.invocationId, () => true)).toBe(false);
+  },
+);
+
+it("keeps a native 429 terminal for the same turn and preserves the single active dispatch rule", () => {
+  const f = fixture();
+  const request = githubEffect(f.intent);
+  expect(f.journal.prepareGitHubEffect(request).kind).toBe("prepared");
+  const next = { ...request, invocationId: "second-effect", actionDigest: "d".repeat(64) };
+  expect(f.journal.prepareGitHubEffect(next).kind).toBe("prepared");
+  expect(f.journal.beginDispatch(request.invocationId, () => true)).toBe(true);
+  expect(f.journal.beginDispatch(next.invocationId, () => true)).toBe(false);
+  for (const status of [302, 408, 503]) {
+    expect(() => {
+      f.journal.settleGitHubNonEffect(request.invocationId, { kind: "rejected", status });
+    }).toThrow("conflicts");
+  }
+  f.journal.settleGitHubNonEffect(request.invocationId, { kind: "rejected", status: 429 });
+  expect(f.journal.prepareGitHubEffect(request).kind).toBe("replayed");
+  expect(f.journal.beginDispatch(request.invocationId, () => true)).toBe(false);
+  expect(f.journal.beginDispatch(next.invocationId, () => true)).toBe(true);
+});
+
+it("refuses the GitHub-only rejection proof for an external MCP record", () => {
+  const f = fixture();
+  const intent = mcpIntent(f);
+  f.journal.prepare(intent);
+  f.journal.beginDispatch(intent.invocationId, () => true);
+  expect(() => {
+    f.journal.settleGitHubNonEffect(intent.invocationId, { kind: "rejected", status: 429 });
+  }).toThrow("conflicts");
+  expect(f.journal.find(intent.invocationId)?.phase).toBe("dispatched");
+});
+
+it("admits one exact reply body per target and human turn", () => {
+  const f = fixture();
+  const operation = "github.reply-to-review-comment";
+  const target = "a".repeat(64);
+  const original = "b".repeat(64);
+  const revised = "c".repeat(64);
+  const first = gitHubReviewJournal(f.journal, githubEffect(f.intent, operation));
+  expect(first.begin(target, () => true, original)).toBe(true);
+  first.settled(target, {
+    outcome: "published",
+    reviewId: 5,
+    url: "https://example.invalid",
+    reconciled: false,
+  });
+  expect(first.matches(target, revised)).toBe(false);
+  expect(first.begin(target, () => true, revised)).toBe(false);
+  f.store.failChatTurn(f.intent.chatId, "synthetic-turn");
+  const next = intentFor(f.store, f.intent.chatId, "next-reply");
+  const second = gitHubReviewJournal(f.journal, githubEffect(next, operation));
+  expect(second.begin(target, () => true, revised)).toBe(true);
+  expect(second.matches(target, revised)).toBe(true);
+  expect(second.begin(target, () => true, original)).toBe(false);
+});
 it("journals a protocol success without a fabricated HTTP response or Jira binding", () => {
   const f = fixture();
   const intent = mcpIntent(f);

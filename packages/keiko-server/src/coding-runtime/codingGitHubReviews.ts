@@ -305,7 +305,7 @@ function authorize(
   if (!confirmedTool(options, request, drafts)) return false;
   const { sessionId, messageId, callId } = request;
   const argumentsDigest = sha256Hex(canonicalise(request.args));
-  grants.set(`${request.toolName}:${argumentsDigest}`, {
+  return reserveNativeReview(grants, request.toolName, {
     expiresAt: source.expiresAt,
     turnRef: turn.turnRef,
     reviewedDigest: request.reviewedDigest,
@@ -318,11 +318,30 @@ function authorize(
       argumentsDigest,
     },
   });
+}
+
+function reserveNativeReview(grants: Map<string, Pending>, tool: string, next: Pending): boolean {
+  const key = `${tool}:${next.consumer.argumentsDigest}`;
+  const pending = grants.get(key);
+  if (pending?.turnRef === next.turnRef && pending.expiresAt > Date.now())
+    return sameNativeReviewCall(pending, next);
+  grants.set(key, next);
   for (const key of grants.keys()) {
     if (grants.size <= MAX_GRANTS) break;
     grants.delete(key);
   }
   return true;
+}
+
+function sameNativeReviewCall(pending: Pending, next: Pending): boolean {
+  const left = pending.consumer;
+  const right = next.consumer;
+  return (
+    left.sessionId === right.sessionId &&
+    left.messageId === right.messageId &&
+    left.callId === right.callId &&
+    pending.reviewedDigest === next.reviewedDigest
+  );
 }
 
 function confirmedTool(

@@ -49,20 +49,23 @@ export type GitHubReviewSubmitFailure =
 
 export type GitHubReviewSubmitResult =
   | {
-      readonly outcome: "published";
+      readonly outcome: "published" | "observed";
       readonly reviewId: number;
       readonly url: string;
       readonly reconciled: boolean;
+      readonly revisionState?: "current" | "superseded" | "unverified";
     }
   | {
       readonly outcome: "refused";
       readonly reason: GitHubReviewSubmitFailure;
       /** A native GitHub error document proved that no write was accepted. Journal only. */
       readonly providerRejection?: number;
+      readonly notDispatched?: true;
     };
 
 export interface GitHubReviewJournal {
-  readonly attempted: (key: string) => boolean;
+  readonly state: (key: string) => "fresh" | "rejected" | "not-dispatched" | "attempted";
+  readonly owns: (key: string) => boolean;
   readonly matches: (key: string, bodyDigest: string) => boolean;
   readonly begin: (key: string, guard: () => boolean, bodyDigest?: string) => boolean;
   readonly settled: (key: string, result: GitHubReviewSubmitResult) => void;
@@ -361,6 +364,8 @@ function createdEffect(
 ): Extract<GitHubReviewSubmitResult, { outcome: "refused" }> | { readonly id: number | undefined } {
   const parsed = gitHubReviewReadReply(response);
   if (!("reason" in parsed)) return { id: nativeId(gitHubJsonObject(parsed.body)?.id) };
+  if (response.kind === "transport-failure" && response.notDispatched === true)
+    return { outcome: "refused", reason: parsed.reason, notDispatched: true };
   const status = nativeRefusalStatus(response);
   return status === undefined
     ? { id: undefined }
@@ -445,30 +450,53 @@ export async function publishGitHubReview(
 ): Promise<GitHubReviewSubmitResult> {
   if (!ports.current()) return refused("confirmation-required");
   const key = gitHubReviewEffectKey(draft, event);
+  const state = ports.journal.state(key);
+  if (state === "rejected") return refused("review-rejected");
+  if (state === "not-dispatched") return refused("confirmation-required");
   const pull = await readGitHubReviewPull(ports.read, draft.repository, draft.number);
   if ("reason" in pull) return refused(pull.reason);
-  if (ports.journal.attempted(key)) return confirmedReadback(ports, draft, event, pull);
+  if (state === "attempted") return readOnlyReviewOutcome(ports, draft, event, pull);
   const invalid = await preflightReview(ports.read, draft, event, pull);
   if (invalid !== undefined) return refused(invalid);
   if (!ports.journal.begin(key, () => ports.current() && ports.consume())) {
-    return ports.journal.attempted(key)
-      ? confirmedReadback(ports, draft, event, pull)
+    return ports.journal.state(key) === "attempted"
+      ? readOnlyReviewOutcome(ports, draft, event, pull)
       : refused("confirmation-required");
   }
   const result = await sendReview(ports, draft, event, pull);
   ports.journal.settled(key, result);
-  return result;
+  return reviewHeadAfterPublication(ports, draft, result);
 }
 
-function confirmedReadback(
+async function readOnlyReviewOutcome(
   ports: GitHubReviewSubmitPorts,
   draft: GitHubReviewDraft,
   event: GitHubReviewEvent,
   pull: GitHubReviewPull,
 ): Promise<GitHubReviewSubmitResult> {
-  return ports.current() && ports.consume()
-    ? reconcileIfAvailable(ports, draft, event, pull)
-    : Promise.resolve(refused("confirmation-required"));
+  const result = await reconcileIfAvailable(ports, draft, event, pull);
+  if (result.outcome === "refused") return result;
+  return reviewHeadAfterPublication(ports, draft, { ...result, outcome: "observed" });
+}
+
+async function reviewHeadAfterPublication(
+  ports: GitHubReviewSubmitPorts,
+  draft: GitHubReviewDraft,
+  result: GitHubReviewSubmitResult,
+): Promise<GitHubReviewSubmitResult> {
+  if (result.outcome === "refused") return result;
+  try {
+    const pull = await readGitHubReviewPull(ports.read, draft.repository, draft.number);
+    if (!("reason" in pull)) {
+      return {
+        ...result,
+        revisionState: pull.snapshot.head === draft.head ? "current" : "superseded",
+      };
+    }
+  } catch (error) {
+    ports.failure(error);
+  }
+  return { ...result, revisionState: "unverified" };
 }
 
 export interface GitHubReviewReply {
@@ -579,7 +607,10 @@ export async function publishGitHubReviewReply(
   if (pull.state === "closed") return refused("closed-pull-request");
   const key = replyEffectKey(reply);
   const bodyDigest = sha256Hex(reply.body);
-  if (ports.journal.attempted(key))
+  const state = ports.journal.state(key);
+  if (state === "rejected") return refused("review-rejected");
+  if (state === "not-dispatched") return refused("confirmation-required");
+  if (state === "attempted")
     return ports.journal.matches(key, bodyDigest)
       ? findReply(ports, reply)
       : refused("reply-already-attempted");

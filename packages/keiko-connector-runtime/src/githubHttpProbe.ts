@@ -372,7 +372,11 @@ export function requestGatewayGitHubWrite(
 ): Promise<GitHubHttpReadResult> {
   const native = gitHubReviewWriteWire(operation);
   if (!targetCurrent(target) || native === undefined)
-    return Promise.resolve({ kind: "transport-failure", reason: "target-refused" });
+    return Promise.resolve({
+      kind: "transport-failure",
+      reason: "target-refused",
+      notDispatched: true,
+    });
   return requestGitHubOperation(
     options,
     target,
@@ -423,7 +427,7 @@ function recordGitHubOperationFailure(
   const reason = gatewayFailureReason(error);
   recordGitHubTransportFailure(options, phase, reason);
   if (reason === "credential-in-body")
-    return { kind: "transport-failure", reason: "credential-reflected" };
+    return { kind: "transport-failure", reason: "credential-reflected", notDispatched: true };
   if (reason === "invalid-or-expired-token")
     return { kind: "response", status: 401, headers: new Headers(), body: undefined };
   return { kind: "transport-failure", reason };

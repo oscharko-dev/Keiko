@@ -57,7 +57,7 @@ import type { GitHubReviewReadTool } from "./reviewPull.js";
 import { createGitHubReviewWorkflowTools, type GitHubReviewToolSession } from "./reviewTools.js";
 
 export type GitHubHttpReadResult =
-  | Exclude<GitHubProbeResult, GitHubProbeResponse>
+  | (Exclude<GitHubProbeResult, GitHubProbeResponse> & { readonly notDispatched?: true })
   | { readonly kind: "stale-connection" }
   | GitHubReadResponse;
 

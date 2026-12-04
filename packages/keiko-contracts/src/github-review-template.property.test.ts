@@ -21,6 +21,43 @@ describe("GitHub review template grammar", () => {
       true,
     );
   });
+  it("ignores indented marker examples and does not close fences at a non-ASCII blank", () => {
+    expect(
+      mentionsMarkdownTemplateMarker("    keiko: github-review-template", "github-review-template"),
+    ).toBe(false);
+    expect(
+      readMarkdownH2Sections("```md\n```\u00a0\n## Hidden\n```\n## Visible").map(
+        ({ heading }) => heading,
+      ),
+    ).toEqual(["Visible"]);
+  });
+
+  it("accepts a disclosure-only template without allowing a hidden signature", () => {
+    const body = [...HEADER, "language: en", "provenance: disclosure", "---", "## Summary"];
+    expect(parseGitHubReviewTemplate(body.join("\n"))).toMatchObject({
+      ok: true,
+      template: { provenance: "disclosure" },
+    });
+  });
+
+  it("uses empty headings and whole setext paragraphs as section boundaries", () => {
+    expect(
+      readMarkdownH2Sections("## Summary\n\n#\nOutside\n\nDeployment\nRisks\n---\nInside"),
+    ).toEqual([
+      { heading: "Summary", text: "", line: 1, hasContent: false },
+      { heading: "Deployment\nRisks", text: "Inside", line: 6, hasContent: true },
+    ]);
+  });
+
+  it("retains visible HTML and the full title for section matching", () => {
+    const heading = `Summary${" ".repeat(220)}Appendix`;
+    expect(
+      readMarkdownH2Sections(`## ${heading}\n<div><!-- hidden -->Reviewed.</div>`),
+    ).toMatchObject([{ heading, hasContent: true }]);
+    expect(readMarkdownH2Sections("## Summary\n<div><!-- hidden --></div>")).toMatchObject([
+      { hasContent: false },
+    ]);
+  });
   it.each([
     "owner/.",
     "owner/..",

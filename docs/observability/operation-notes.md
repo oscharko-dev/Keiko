@@ -1623,9 +1623,11 @@ correlation and carry no fact values, file or check names, links, or review text
 
 `github.review.workflow` records when Keiko stages or recalls a draft, runs its advisory template
 check, receives confirmation, submits a review or reply, and verifies the published text. The
-phase identifies the count. Refusals and uncertain outcomes carry a closed reason. The GitHub
-transport records a `write` phase when the connector attempts the provider request. These events
-carry no body, inline text, repository, account, endpoint, credential, or approval preview.
+phase identifies the count. Refusals and uncertain outcomes carry a closed reason. Readback records
+an advisory when the verified effect belongs to a superseded head or the current head cannot be
+verified. The GitHub transport records a `write` phase when the connector attempts the provider
+request. These events carry no body, inline text, repository, account, endpoint, credential, or
+approval preview.
 
 `atlassian.credential.cleanup` records a failed vault rollback and the recovery of orphaned
 credential entries. Refusals carry a closed error kind. Recovery records the affected count

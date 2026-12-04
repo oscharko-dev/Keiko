@@ -225,12 +225,13 @@ function pinnedFacts(
   const { binding, pull, read } = access;
   const key = `${String(binding.accountId)}:${String(pull.repository.id)}:${String(pull.number)}:${pull.snapshot.head}:${pull.snapshot.base}`;
   const known = owner === undefined ? undefined : snapshots.get(owner);
-  const cached = known?.get(key);
-  if (cached !== undefined) return Promise.resolve(cached);
+  if (requestedPage(access.args.page) > 1 && owner !== undefined) {
+    return Promise.resolve(known?.get(key) ?? { reason: "github-response-unavailable" });
+  }
   return readGitHubReviewFacts(read, binding, pull).then((facts) => {
     if (owner !== undefined && !("reason" in facts)) {
       const current = snapshots.get(owner) ?? new Map<string, GitHubReviewFacts>();
-      if (current.size < 8) current.set(key, facts);
+      if (current.has(key) || current.size < 8) current.set(key, facts);
       snapshots.set(owner, current);
     }
     return facts;

@@ -55,7 +55,32 @@ export function normalizeGitHubReviewText(value: string): string {
 }
 
 function escapedBreaksOnly(value: string): boolean {
-  return !/[\r\n]/u.test(value) && (value.match(/\\n/gu)?.length ?? 0) >= 2;
+  return !/[\r\n]/u.test(value) && (withoutInlineCode(value).match(/\\n/gu)?.length ?? 0) >= 2;
+}
+
+/** GitHub code spans pair delimiter runs of the same length. Their examples are literal text. */
+function withoutInlineCode(value: string): string {
+  const runs = [...value.matchAll(/\x60+/gu)];
+  const next = new Map<number, number>();
+  const closing = Array<number | undefined>(runs.length);
+  for (let index = runs.length - 1; index >= 0; index -= 1) {
+    const length = runs[index]?.[0].length;
+    if (length === undefined) continue;
+    closing[index] = next.get(length);
+    next.set(length, index);
+  }
+  const prose: string[] = [];
+  let start = 0;
+  for (let index = 0; index < runs.length; index += 1) {
+    const end = closing[index];
+    if (end === undefined) continue;
+    const close = runs[end];
+    if (close === undefined) continue;
+    prose.push(value.slice(start, runs[index]?.index));
+    start = close.index + close[0].length;
+    index = end;
+  }
+  return [...prose, value.slice(start)].join(" ");
 }
 
 export function gitHubReviewReplyBody(value: string): string {

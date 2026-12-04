@@ -102,7 +102,11 @@ export interface ChatToolMutationStore {
   readonly find: (invocationId: string) => ChatToolMutationRecord | undefined;
   readonly prepare: (intent: ChatToolMutationIntent) => ChatToolMutationPreparation;
   readonly prepareGitHubEffect: (intent: McpChatToolMutationIntent) => ChatToolMutationPreparation;
-  readonly rejectGitHubEffect: (invocationId: string, status: number) => void;
+  readonly settleGitHubNonEffect: (
+    invocationId: string,
+    evidence:
+      { readonly kind: "rejected"; readonly status: number } | { readonly kind: "not-dispatched" },
+  ) => void;
   readonly beginDispatch: (invocationId: string, guard: () => boolean) => boolean;
   readonly acknowledge: (invocationId: string, httpStatus: number) => ChatToolMutationRecord;
   readonly acknowledgeMcp: (invocationId: string, success: boolean) => ChatToolMutationRecord;

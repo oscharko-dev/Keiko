@@ -1,6 +1,6 @@
 /**
  * Reads bounded heading structure from Markdown and native Jira wiki descriptions.
- * GitHub Markdown accepts long heading lines within the document bound and projects bounded titles.
+ * GitHub Markdown retains the source heading within the document bound.
  * A heading owns its subsections until the next heading at the same or shallower level.
  * Markdown fences and Jira macros use the delimiter rules of their declared syntax.
  */
@@ -53,15 +53,19 @@ function withoutClosingHashes(text: string): string {
 }
 
 /** `# Title`, `## Title ##`: one to six hashes, then a blank, then text. */
-function atxHeading(line: string): Heading | undefined {
+function atxHeading(line: string, allowEmpty: boolean): Heading | undefined {
   const start = leadingSpaces(line);
   if (start > 3) return undefined;
   let level = 0;
   while (line.codePointAt(start + level) === 35) level += 1;
   const after = line.charAt(start + level);
-  if (level < 1 || level > 6 || (after !== " " && after !== "\t")) return undefined;
+  if (level < 1 || level > 6 || !validAtxSeparator(after, allowEmpty)) return undefined;
   const title = withoutClosingHashes(line.slice(start + level).trim());
-  return title.length === 0 ? undefined : { level, title, syntax: "atx" };
+  return title.length === 0 && !allowEmpty ? undefined : { level, title, syntax: "atx" };
+}
+
+function validAtxSeparator(after: string, allowEmpty: boolean): boolean {
+  return after === " " || after === "\t" || (allowEmpty && after === "");
 }
 
 /** `h2. Title` of Jira wiki markup. */
@@ -146,9 +150,10 @@ export class SectionReader {
   private readonly open: number[] = [];
   private fence: Fence = undefined;
   private htmlClose: string | undefined;
+  private htmlComment = false;
   private lineIndex = 0;
-  /** A plain line is held until the next line shows whether it is a setext title. */
-  private pending: string | undefined;
+  /** GitHub Markdown can turn a whole paragraph into a setext title. */
+  private pending: { readonly startLine: number; readonly lines: string[] } | undefined;
 
   public constructor(private readonly syntax: SectionSyntax = "markdown") {}
 
@@ -162,33 +167,36 @@ export class SectionReader {
 
   private line(line: string): void {
     if (this.fence !== undefined) {
-      if (fenceCloses(this.fence, line, this.syntax)) this.fence = undefined;
-      this.content(line);
+      const closes = fenceCloses(this.fence, line, this.syntax);
+      if (closes) this.fence = undefined;
+      if (!closes || this.syntax !== "github-markdown") this.content(line);
       return;
     }
     if (this.syntax === "github-markdown" && this.html(line)) return;
-    const underline =
-      this.syntax === "jira-wiki" || this.pending === undefined
-        ? undefined
-        : setextLevel(line, this.syntax === "github-markdown" ? 1 : 3);
-    if (underline !== undefined && this.pending !== undefined) {
-      const title = this.pending.trim();
-      this.pending = undefined;
-      this.heading({ level: underline, title, syntax: "setext" }, this.lineIndex - 1);
-      return;
-    }
-    this.flush();
+    if (this.finishSetext(line)) return;
+    if (this.syntax !== "github-markdown") this.flush();
     this.classify(line);
+  }
+
+  private finishSetext(line: string): boolean {
+    if (this.syntax === "jira-wiki" || this.pending === undefined) return false;
+    const level = setextLevel(line, this.syntax === "github-markdown" ? 1 : 3);
+    if (level === undefined) return false;
+    const { lines, startLine } = this.pending;
+    this.pending = undefined;
+    this.heading({ level, title: lines.join("\n").trim(), syntax: "setext" }, startLine);
+    return true;
   }
 
   private html(line: string): boolean {
     const text = line.trimStart().toLowerCase();
-    if (this.htmlClose !== undefined) return this.advanceHtml(text, this.htmlClose);
+    if (this.htmlClose !== undefined) return this.advanceHtml(line, text, this.htmlClose);
     if (leadingSpaces(line) > 3) return false;
     const blockTag = /^<\/?([a-z][a-z\d-]*)(?=[\s/>])/u.exec(text)?.[1];
     if (blockTag !== undefined && GFM_BLANK_LINE_TAGS.has(blockTag)) {
       this.flush();
       this.htmlClose = "";
+      this.htmlContent(line);
       return true;
     }
     const close = htmlTextEnd(text);
@@ -198,38 +206,70 @@ export class SectionReader {
     return true;
   }
 
-  private advanceHtml(text: string, close: string): true {
+  private advanceHtml(line: string, text: string, close: string): true {
     const done = close === "" ? text === "" : text.includes(close);
-    if (done) this.htmlClose = undefined;
+    if (close === "" || close === "</pre>") this.htmlContent(line);
+    if (done) {
+      this.htmlClose = undefined;
+      this.htmlComment = false;
+    }
     return true;
   }
 
+  private htmlContent(line: string): void {
+    let text = line;
+    if (this.htmlComment) {
+      const end = text.indexOf("-->");
+      if (end < 0) return;
+      text = text.slice(end + 3);
+    }
+    const visible = text.replace(/<!--.*?-->/gu, "");
+    const unfinished = visible.indexOf("<!--");
+    this.htmlComment = unfinished >= 0;
+    const markup = unfinished < 0 ? visible : visible.slice(0, unfinished);
+    this.content(markup.replace(/<\/?[A-Za-z][^<>]*>/gu, ""));
+  }
+
   private classify(line: string): void {
-    if (this.syntax === "github-markdown" || line.length <= JIRA_HEADING_LINE_CHARS_MAX) {
+    const fits = this.syntax === "github-markdown" || line.length <= JIRA_HEADING_LINE_CHARS_MAX;
+    if (fits) {
       const heading = sectionHeading(line, this.syntax);
       if (heading !== undefined) {
+        this.flush();
         this.heading(heading);
         return;
       }
     }
     const opening = fenceOpening(line, this.syntax);
     if (opening !== undefined) {
+      this.flush();
       this.fence = opening;
-      this.content(line);
+      if (this.syntax !== "github-markdown") this.content(line);
       return;
     }
-    const settable =
-      this.syntax !== "jira-wiki" &&
-      (this.syntax === "github-markdown" || line.length <= JIRA_HEADING_LINE_CHARS_MAX) &&
-      leadingSpaces(line) <= 3;
-    if (settable && substantive(line)) this.pending = line;
-    else this.content(line);
+    if (fits && this.canHoldParagraph(line)) {
+      this.pending ??= { startLine: this.lineIndex, lines: [] };
+      this.pending.lines.push(line);
+    } else {
+      this.flush();
+      this.content(line);
+    }
+  }
+
+  private canHoldParagraph(line: string): boolean {
+    if (this.syntax === "jira-wiki" || leadingSpaces(line) > 3) return false;
+    if (this.syntax !== "github-markdown") return substantive(line);
+    const text = line.trimStart();
+    return (
+      text.length > 0 &&
+      !/^(?:>|(?:[-*+]|\d{1,9}[.)])[ \t]+|(?:-{3,}|_{3,}|\*{3,})\s*$)/u.test(text)
+    );
   }
 
   private flush(): void {
-    const line = this.pending;
+    const paragraph = this.pending;
     this.pending = undefined;
-    if (line !== undefined) this.content(line);
+    if (paragraph !== undefined) for (const line of paragraph.lines) this.content(line);
   }
 
   private content(line: string): void {
@@ -245,7 +285,7 @@ export class SectionReader {
       this.content(heading.title);
       return;
     }
-    const title = heading.title.slice(0, JIRA_HEADING_TITLE_CHARS_MAX);
+    const { title } = heading;
     this.headings.push({ ...heading, title, startLine, endLine: this.lineIndex + 1 });
     // The heading line is text of every section it sits inside, and ends the ones it is not in.
     for (const index of this.open) {
@@ -264,7 +304,10 @@ export class SectionReader {
 
 function sectionHeading(line: string, syntax: SectionSyntax): Heading | undefined {
   if (syntax === "jira-wiki") return wikiHeading(line);
-  return atxHeading(line) ?? (syntax === "markdown" ? wikiHeading(line) : undefined);
+  return (
+    atxHeading(line, syntax === "github-markdown") ??
+    (syntax === "markdown" ? wikiHeading(line) : undefined)
+  );
 }
 
 export interface MarkdownH2Section {

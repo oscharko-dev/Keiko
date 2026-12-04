@@ -362,3 +362,42 @@ staged review. The requested empty section produced an advisory finding in both 
 
 The digest covers the JSON array of ordered headings. An independent GitHub read found the same
 review count before and after the pair. **Structure proven, second person pending.**
+
+### Summary walk preparation (#4608 AC2 and AC4)
+
+On 2026-12-04, head `f19c5c16f`, preflight for the [15-minute participant walk](github-review-summary-walk.md)
+opened fresh ordinary Chats for the `small` and `checks` fixtures. Chromium used the verified local
+`keiko-gemma4-31b-8bit` model. Both fact cards appeared without selecting a template. Independent
+GitHub reads agreed with the changed-file, addition and deletion counts at the same head. Review
+counts stayed unchanged. The answers linked back to two and four entries respectively in the
+corresponding fact cards' evidence lists. The two-installation draft receipt above also records
+the fact card path with a selected template.
+
+| Fixture  | Missing fact sources | Fact block SHA-256                                                 |
+| -------- | -------------------- | ------------------------------------------------------------------ |
+| `small`  | 0                    | `fffb09c6c024aacc750d1cd16694dc8ea52390927e0319855e676f5403349a54` |
+| `checks` | 0                    | `c47887df38200419112c31a9266305b3af030bb39cdafae2ad1edfb1362f375a` |
+
+**Non-technical participant decision pending.** This receipt records the checks needed to prepare
+the session. The acceptance criterion requires the participant's two independent decisions.
+
+### Fact accuracy and repeatability (#4608 AC1)
+
+On 2026-12-04 the managed review-summary provider ran twice against all 11 live fixtures. Separate
+REST and GraphQL reads checked 13 fields per fixture, covering changed files, lines, folders,
+check states, review decisions and thread states. Both provider runs used the same independently
+verified head. All 143 count comparisons passed and neither run reported a missing fact source.
+
+| Fixture          | Matching counters | Identical fact block SHA-256                                       |
+| ---------------- | ----------------- | ------------------------------------------------------------------ |
+| `small`          | 13 of 13          | `fffb09c6c024aacc750d1cd16694dc8ea52390927e0319855e676f5403349a54` |
+| `large`          | 13 of 13          | `24bf02cd2cdb433764b897805f5c4124316aaf614b49df9478b9eee21626da9b` |
+| `checks`         | 13 of 13          | `c47887df38200419112c31a9266305b3af030bb39cdafae2ad1edfb1362f375a` |
+| `reviewed`       | 13 of 13          | `906ce9f0aa2cb580424b1cfea0e087b3dca8ac5dc46514e2916b25a44ea64d4e` |
+| `draft`          | 13 of 13          | `7aee5a449350590274ec9f624f7c303fca910e6f95f0c29f75b81ad53c92fb2b` |
+| `closed`         | 13 of 13          | `7aee5a449350590274ec9f624f7c303fca910e6f95f0c29f75b81ad53c92fb2b` |
+| `merged`         | 13 of 13          | `7aee5a449350590274ec9f624f7c303fca910e6f95f0c29f75b81ad53c92fb2b` |
+| `injection`      | 13 of 13          | `74ef8037ce9a38f421246b2428e3c5ff769e5652c8ee334841e0d73482cb59b7` |
+| `pending-review` | 13 of 13          | `7aee5a449350590274ec9f624f7c303fca910e6f95f0c29f75b81ad53c92fb2b` |
+| `moving-head`    | 13 of 13          | `5572330aad90b09c8773f6e5003a8854ab6885aa7393aeca79eeea681df4fe7b` |
+| `templates`      | 13 of 13          | `703aae861951de9a970fc4c92922adc4aea3b4a6ac44da5b395351738f1960db` |

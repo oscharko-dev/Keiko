@@ -90,6 +90,46 @@ describe("GitHub review template source", () => {
     },
   );
 
+  it("moves to the organization after the last unmatched repository page", async () => {
+    const rows = (size: number): readonly object[] =>
+      Array.from({ length: size }, (_, index) => {
+        const name = `review-${String(index).padStart(2, "0")}.md`;
+        return { name, path: `.github/review-templates/${name}`, type: "file" };
+      });
+    const request: GitHubReviewTemplateRequest = (operation) => {
+      const primary = operation.path.includes("/8/");
+      if (operation.path.endsWith("/commits"))
+        return Promise.resolve(response([{ sha: revision }]));
+      if (operation.path.endsWith("/review-templates"))
+        return Promise.resolve(response(rows(primary ? 21 : 30)));
+      const path = operation.path.slice(operation.path.indexOf(".github/"));
+      const name = path.split("/").at(-1) ?? "";
+      const document = template
+        .replace("Default review", name)
+        .replace("labels: [review]", primary ? "labels: [unmatched]" : "labels: [review]");
+      return Promise.resolve(
+        response({
+          type: "file",
+          path,
+          encoding: "base64",
+          content: Buffer.from(document).toString("base64"),
+        }),
+      );
+    };
+    const options = { request, organization, snapshot: {} };
+    expect(await loadGitHubReviewTemplates(options, subject)).toMatchObject({
+      templates: [],
+      truncated: true,
+    });
+    const second = await loadGitHubReviewTemplates({ ...options, page: 2 }, subject);
+    expect(second.templates).toHaveLength(20);
+    expect(second.templates[0]?.source.kind).toBe("organization-repository");
+    const last = await loadGitHubReviewTemplates({ ...options, page: 3 }, subject);
+    expect(last).toMatchObject({ truncated: false });
+    expect(last.templates).toHaveLength(10);
+    expect(last.templates[0]?.template.name).toBe("review-20.md");
+  });
+
   it("keeps a second page of organization templates reachable after an empty repository directory", async () => {
     const rows = Array.from({ length: 30 }, (_, index) => {
       const name = `review-${String(index).padStart(2, "0")}.md`;

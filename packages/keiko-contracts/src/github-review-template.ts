@@ -186,7 +186,7 @@ function readHeader(
   const name = reader.scalar("name", MARKDOWN_TEMPLATE_LIMITS.textChars);
   const version = reader.scalar("version", 8);
   const language = reader.scalar("language", 2);
-  const provenance = reader.scalar("provenance", 8);
+  const provenance = reader.scalar("provenance", "disclosure".length);
   requireValue(entries, "name", name, (value) => NAME.test(value), reader.errors);
   requireValue(
     entries,

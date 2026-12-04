@@ -75,7 +75,14 @@ interface TemplateOptions {
 
 /** Host-owned state. A later page uses the resolved default-branch commit and exact file list. */
 export interface GitHubReviewTemplateSnapshot {
-  listing?: Omit<RemoteSource, "path"> & { readonly paths: readonly string[] };
+  listing?: TemplateListing;
+}
+
+interface TemplateListing extends Omit<RemoteSource, "path"> {
+  readonly paths: readonly string[];
+  readonly firstPage: number;
+  nextPage: number;
+  matched: boolean;
 }
 
 export interface GitHubReviewTemplateSelection {
@@ -96,6 +103,8 @@ const SHA = /^[a-f0-9]{40}$/iu;
 const FILE = /^[\p{L}\p{M}\p{N} _.-]{1,180}\.md$/iu;
 const NATIVE_DIRECTORY_LIMIT = 1000;
 const TEMPLATE_FILES_PER_PAGE = 20;
+export const MAX_GITHUB_TEMPLATE_PAGES =
+  2 * Math.ceil(NATIVE_DIRECTORY_LIMIT / TEMPLATE_FILES_PER_PAGE);
 const MAX_ERRORS = 20;
 
 function unavailable(work: SelectionWork, reason: GitHubReadRefusal): void {
@@ -242,7 +251,16 @@ async function remoteTemplates(
     observeRemotePage(options, kind, work.unavailable.slice(failures), 0);
     return;
   }
-  const listing = { kind, repository, commit, paths };
+  const firstPage = options.page ?? 1;
+  const listing: TemplateListing = {
+    kind,
+    repository,
+    commit,
+    paths,
+    firstPage,
+    nextPage: firstPage,
+    matched: false,
+  };
   if (options.snapshot !== undefined) options.snapshot.listing = listing;
   await listedPage(options, work, listing);
 }
@@ -250,15 +268,16 @@ async function remoteTemplates(
 async function listedPage(
   options: TemplateOptions,
   work: SelectionWork,
-  listing: NonNullable<GitHubReviewTemplateSnapshot["listing"]>,
+  listing: TemplateListing,
 ): Promise<void> {
   const failures = work.unavailable.length;
-  const end = (options.page ?? 1) * TEMPLATE_FILES_PER_PAGE;
-  const { paths, ...source } = listing;
+  const end = ((options.page ?? 1) - listing.firstPage + 1) * TEMPLATE_FILES_PER_PAGE;
+  const { paths, kind, repository, commit } = listing;
   const page = paths.slice(end - TEMPLATE_FILES_PER_PAGE, end);
   work.truncated ||= end < paths.length;
-  await remotePage(source, page, options, work);
-  observeRemotePage(options, source.kind, work.unavailable.slice(failures), page.length);
+  await remotePage({ kind, repository, commit }, page, options, work);
+  if (work.unavailable.length === failures) listing.nextPage += 1;
+  observeRemotePage(options, kind, work.unavailable.slice(failures), page.length);
 }
 
 async function remotePage(
@@ -347,6 +366,8 @@ export async function loadGitHubReviewTemplates(
   const work: SelectionWork = { templates: [], errors: [], unavailable: [], truncated: false };
   await loadTemplatePage(options, subject, name, work);
   const choice = selected(work, subject, name);
+  const listing = options.snapshot?.listing;
+  if (listing !== undefined && choice.templates.length > 0) listing.matched = true;
   options.observe?.({
     phase: "select",
     source: choice.templates[0]?.source.kind ?? "none",
@@ -364,13 +385,32 @@ async function loadTemplatePage(
 ): Promise<void> {
   if ((options.page ?? 1) > 1) {
     const listing = options.snapshot?.listing;
-    if (listing === undefined) unavailable(work, "github-response-unavailable");
-    else await listedPage(options, work, listing);
+    if (listing === undefined || listing.nextPage !== options.page)
+      unavailable(work, "github-response-unavailable");
+    else await continueTemplateSource(options, subject, name, work, listing);
   } else {
     if (options.snapshot !== undefined) delete options.snapshot.listing;
     const canTryPersonal = await selectRemoteSources(options, subject, work, name);
     if (canTryPersonal) personalTemplates(options, work);
   }
+}
+
+async function continueTemplateSource(
+  options: TemplateOptions,
+  subject: GitHubTemplateSubject,
+  name: string | undefined,
+  work: SelectionWork,
+  listing: TemplateListing,
+): Promise<void> {
+  await listedPage(options, work, listing);
+  if (listing.matched || !canFallBack(selected(work, subject, name))) return;
+  const organization =
+    listing.kind === "repository" ? usableOrganization(options, subject.repository) : undefined;
+  if (organization !== undefined) {
+    await remoteTemplates(options, organization, "organization-repository", work);
+    if (!canFallBack(selected(work, subject, name))) return;
+  }
+  personalTemplates(options, work);
 }
 
 async function selectRemoteSources(

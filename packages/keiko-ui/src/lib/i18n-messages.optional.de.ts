@@ -2622,6 +2622,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubReview.partial": "Weitere Details stehen auf einer anderen Seite.",
   "githubReview.draft": "Vorbereitetes GitHub-Review",
   "githubReview.published": "GitHub-Review veröffentlicht",
+  "githubReview.publishedEarlierHead": "Review für einen früheren Commit veröffentlicht",
+  "githubReview.publishedHeadUnverified":
+    "Keiko konnte den aktuellen Commit auf GitHub nicht verifizieren.",
+  "githubReview.refused": "GitHub-Review-Aktion abgelehnt",
+  "githubReview.verifiedPrevious": "Früheres GitHub-Review verifiziert",
   "githubReview.replyPublished": "GitHub-Antwort veröffentlicht",
   "githubReview.confirm": "GitHub-Review bestätigen",
   "githubReview.confirmReply": "GitHub-Antwort bestätigen",

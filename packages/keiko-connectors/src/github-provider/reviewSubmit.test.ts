@@ -64,7 +64,8 @@ function fixture(): {
     write,
     failure: vi.fn(),
     journal: {
-      attempted: (key) => seen.has(key),
+      state: (key) => (seen.has(key) ? "attempted" : "fresh"),
+      owns: (key) => seen.has(key),
       matches: (key) => seen.has(key),
       begin: (key, guard) => {
         if (seen.has(key) || !guard()) return false;
@@ -109,9 +110,45 @@ it("reconciles one review after GitHub applied the write and lost the response",
   });
   await expect(
     publishGitHubReview(ports, { ...draft, id: "second-draft" }, "APPROVE"),
-  ).resolves.toMatchObject({ outcome: "published", reviewId: 42, reconciled: true });
+  ).resolves.toMatchObject({ outcome: "observed", reviewId: 42, reconciled: true });
   expect(write).toHaveBeenCalledTimes(1);
-  expect(consume).toHaveBeenCalledTimes(2);
+  expect(consume).toHaveBeenCalledTimes(1);
+});
+
+it("keeps an identical historical review out of a new dispatch", async () => {
+  const { ports, write, consume } = fixture();
+  const existing = {
+    id: 21,
+    user: { id: draft.accountId },
+    commit_id: head,
+    state: "APPROVED",
+    body,
+  };
+  const read: GitHubReviewSubmitPorts["read"] = (operation) =>
+    operation.kind === "rest" && operation.path.endsWith("/reviews")
+      ? reply([existing])
+      : ports.read(operation);
+  await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toEqual({
+    outcome: "refused",
+    reason: "review-already-published",
+  });
+  expect(write).not.toHaveBeenCalled();
+  expect(consume).not.toHaveBeenCalled();
+});
+
+it("reports a verified review on the confirmed revision if the pull request moves at dispatch", async () => {
+  const { ports, write } = fixture();
+  const read: GitHubReviewSubmitPorts["read"] = (operation) =>
+    operation.kind === "rest" && operation.path.endsWith("/pulls/2") && write.mock.calls.length > 0
+      ? reply({ ...upstreamPull, head: { sha: "f".repeat(40) } })
+      : ports.read(operation);
+  await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toMatchObject({
+    outcome: "published",
+    reviewId: 42,
+    reconciled: true,
+    revisionState: "superseded",
+  });
+  expect(write).toHaveBeenCalledTimes(1);
 });
 
 it("keeps a native rate-limit refusal retryable with fresh confirmation", async () => {
@@ -151,7 +188,7 @@ it.each([503, 408, 429])("reconciles an unproven HTTP %i without sending again",
     reason: "outcome-unknown",
   });
   expect(write).toHaveBeenCalledTimes(1);
-  expect(consume).toHaveBeenCalledTimes(2);
+  expect(consume).toHaveBeenCalledTimes(1);
 });
 
 it.each([

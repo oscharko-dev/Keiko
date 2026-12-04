@@ -16,6 +16,7 @@ import {
 } from "./reviewPull.js";
 import {
   loadGitHubReviewTemplates,
+  MAX_GITHUB_TEMPLATE_PAGES,
   type GitHubReviewTemplateCandidate,
   type GitHubReviewTemplateSelection,
   type GitHubReviewTemplateSnapshot,
@@ -71,6 +72,7 @@ export const GITHUB_TEMPLATE_RESULT_FIELDS = {
   unavailable: { type: "array", items: GITHUB_READ_REFUSAL_SCHEMA.reason },
   truncated: { type: "boolean" },
   templateCount: NATURAL,
+  nextPage: NATURAL,
 } as const;
 
 const GITHUB_TEMPLATE_RESULT = object(
@@ -102,7 +104,7 @@ export const GITHUB_REVIEW_TEMPLATE_DECLARATION = {
         repository: GITHUB_READ_REPOSITORY,
         number: GITHUB_READ_INPUT_FIELDS.number,
         template: GITHUB_TEMPLATE_NAME_INPUT,
-        page: { ...NATURAL, minimum: 1, maximum: 50 },
+        page: { ...NATURAL, minimum: 1, maximum: MAX_GITHUB_TEMPLATE_PAGES },
       },
       ["number"],
     ),
@@ -172,6 +174,7 @@ function candidate({ template, source }: GitHubReviewTemplateCandidate): Catalog
 function safeResult(
   selection: GitHubReviewTemplateSelection,
   pull: GitHubReviewPull,
+  page: number,
 ): CatalogJsonObject {
   const templates: CatalogJsonObject[] = [];
   const errors = selection.errors.slice(0, 20).map(({ code, key, line }) => ({
@@ -211,6 +214,7 @@ function safeResult(
     ...base,
     templates,
     truncated,
+    ...(selection.truncated ? { nextPage: page + 1 } : {}),
     ...(rule === undefined ? {} : { rule }),
   };
 }
@@ -226,7 +230,12 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   const { binding, pull, read } = access;
   const { template, page } = access.args;
   const index =
-    typeof page === "number" && Number.isSafeInteger(page) && page >= 1 && page <= 50 ? page : 1;
+    typeof page === "number" &&
+    Number.isSafeInteger(page) &&
+    page >= 1 &&
+    page <= MAX_GITHUB_TEMPLATE_PAGES
+      ? page
+      : 1;
   const name = typeof template === "string" ? template : undefined;
   const snapshot = templateSnapshot(
     snapshots,
@@ -246,7 +255,7 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     },
     name,
   );
-  return { data: safeResult(selection, pull) };
+  return { data: safeResult(selection, pull, index) };
 }
 
 type TemplateSnapshots = WeakMap<object, Map<string, GitHubReviewTemplateSnapshot>>;

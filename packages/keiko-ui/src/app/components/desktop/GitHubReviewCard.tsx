@@ -39,7 +39,6 @@ function Draft({
   const t = useTranslate();
   return (
     <>
-      {review.templateUnavailable ? <p>{t("githubReview.noTemplate")}</p> : null}
       <SafeMarkdown source={review.body} />
       {review.findings.length > 0 ? (
         <details open>
@@ -67,11 +66,16 @@ function ReviewContent({ review }: { readonly review: GitHubReviewResult }): Rea
     case "refused":
       return <p role="status">{review.message}</p>;
     case "published":
-      return review.url === undefined ? null : (
-        <a href={review.url} className="sm-link" target="_blank" rel="noopener noreferrer">
-          {t("githubReview.openPublished")}
-          <span className="sr-only"> {t("githubResults.newTab")}</span>
-        </a>
+      return (
+        <>
+          {review.headUnverified ? <p>{t("githubReview.publishedHeadUnverified")}</p> : null}
+          {review.url === undefined ? null : (
+            <a href={review.url} className="sm-link" target="_blank" rel="noopener noreferrer">
+              {t("githubReview.openPublished")}
+              <span className="sr-only"> {t("githubResults.newTab")}</span>
+            </a>
+          )}
+        </>
       );
   }
 }

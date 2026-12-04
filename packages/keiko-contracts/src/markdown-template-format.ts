@@ -86,7 +86,7 @@ export function markdownFenceOpening(line: string): MarkdownFence | undefined {
 }
 
 export function markdownFenceCloses(fence: MarkdownFence, line: string): boolean {
-  const text = line.replace(/^ {0,3}/u, "").trimEnd();
+  const text = line.replace(/^ {0,3}|[ \t]+$/gu, "");
   if (text.length < fence.length) return false;
   for (const char of text) if (char !== fence.char) return false;
   return true;
@@ -100,7 +100,8 @@ export function mentionsMarkdownTemplateMarker(markdown: string, marker: string)
       continue;
     }
     fence = markdownFenceOpening(line);
-    if (fence === undefined && isTemplateMarkerLine(line, marker)) return true;
+    if (fence === undefined && !/^ {0,3}\t|^ {4}/u.test(line) && isTemplateMarkerLine(line, marker))
+      return true;
   }
   return false;
 }

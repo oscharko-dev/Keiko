@@ -60,21 +60,23 @@ export function gitHubReviewJournal(
       ? sha256Hex(canonicalise([key, identity.chatId, identity.turnRef]))
       : key;
   return {
-    attempted: (key): boolean => {
+    state: (key): ReturnType<GitHubReviewJournal["state"]> => {
       const record = store.find(recordId(key));
-      return (
-        record !== undefined &&
-        record.phase !== "prepared" &&
-        (!retryable(record) || sameTurn(record, identity))
-      );
+      if (record === undefined || record.phase === "prepared") return "fresh";
+      if (record.outcome === "rejected" || record.outcome === "not-dispatched")
+        return sameTurn(record, identity) ? record.outcome : "fresh";
+      return "attempted";
+    },
+    owns: (key): boolean => {
+      const record = store.find(recordId(key));
+      return record?.chatId === identity.chatId && record.actorId === identity.actorId;
     },
     matches: (key, bodyDigest): boolean =>
       store.find(recordId(key))?.actionDigest === actionDigest(key, bodyDigest),
     begin: (key, guard, bodyDigest): boolean => {
-      const invocationId = recordId(key);
       const intent: McpChatToolMutationIntent = {
         ...identity,
-        invocationId,
+        invocationId: recordId(key),
         actionDigest: actionDigest(key, bodyDigest),
         sourceKind: "configured-mcp",
         podId: null,
@@ -86,8 +88,12 @@ export function gitHubReviewJournal(
     },
     settled: (key, result): void => {
       const id = recordId(key);
+      if (result.outcome === "refused" && result.notDispatched === true) {
+        store.settleGitHubNonEffect(id, { kind: "not-dispatched" });
+        return;
+      }
       if (result.outcome === "refused" && result.providerRejection !== undefined) {
-        store.rejectGitHubEffect(id, result.providerRejection);
+        store.settleGitHubNonEffect(id, { kind: "rejected", status: result.providerRejection });
         return;
       }
       if (result.outcome === "published") store.acknowledgeMcp(id, true);

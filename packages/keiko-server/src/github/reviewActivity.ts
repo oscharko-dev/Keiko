@@ -179,6 +179,14 @@ const WORKFLOW = defineActivityLogOperation({
       values: [
         "confirmation-required",
         "review-already-pending",
+        "review-already-published",
+        "reply-already-published",
+        "reply-already-attempted",
+        "access-forbidden",
+        "credential-reflected",
+        "missing-permission",
+        "primary-rate-limit",
+        "secondary-rate-limit",
         "own-pull-request",
         "closed-pull-request",
         "inline-anchor-invalid",
@@ -186,6 +194,8 @@ const WORKFLOW = defineActivityLogOperation({
         "review-rejected",
         "reply-target-unavailable",
         "pull-request-changed",
+        "review-revision-superseded",
+        "review-current-revision-unavailable",
         "remote-read-refused",
         "storage-unavailable",
       ],
@@ -240,13 +250,22 @@ export function recordGitHubReviewWorkflowOutcome(
   phase: WorkflowFacts["phase"],
   result: GitHubReviewSubmitResult,
 ): void {
-  if (result.outcome === "published") {
-    recordGitHubReviewWorkflow(log, correlationId, { phase, outcome: "completed", count: 1 });
-    if (phase === "submit")
+  if (result.outcome !== "refused") {
+    if (result.outcome === "published")
+      recordGitHubReviewWorkflow(log, correlationId, { phase, outcome: "completed", count: 1 });
+    if (phase === "submit" || phase === "readback")
       recordGitHubReviewWorkflow(log, correlationId, {
         phase: "readback",
-        outcome: "completed",
+        outcome: result.revisionState === "current" ? "completed" : "advisory",
         count: 1,
+        ...(result.revisionState === "current"
+          ? {}
+          : {
+              reason:
+                result.revisionState === "superseded"
+                  ? "review-revision-superseded"
+                  : "review-current-revision-unavailable",
+            }),
       });
     return;
   }
@@ -262,20 +281,9 @@ export function recordGitHubReviewWorkflowOutcome(
 function workflowReason(
   reason: Extract<GitHubReviewSubmitResult, { outcome: "refused" }>["reason"],
 ): NonNullable<WorkflowFacts["reason"]> {
-  switch (reason) {
-    case "confirmation-required":
-    case "review-already-pending":
-    case "own-pull-request":
-    case "closed-pull-request":
-    case "reply-target-unavailable":
-    case "inline-anchor-invalid":
-    case "outcome-unknown":
-    case "review-rejected":
-    case "pull-request-changed":
-      return reason;
-    default:
-      return "remote-read-refused";
-  }
+  return (
+    WORKFLOW.fields.reason.values.find((candidate) => candidate === reason) ?? "remote-read-refused"
+  );
 }
 
 export function recordGitHubReviewFacts(

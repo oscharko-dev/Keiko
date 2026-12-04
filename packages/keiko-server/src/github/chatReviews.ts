@@ -254,11 +254,16 @@ async function submitReview(
   const event = requestedReviewEvent(options.message.content);
   if (draft === undefined || event === undefined || ports === undefined)
     return reportWorkflow(options, "confirm", NOT_CONFIRMED);
-  if (!ports.journal.attempted(gitHubReviewEffectKey(draft, event))) {
-    const invalid = await validateGitHubReviewPublication(ports.read, draft, event);
-    if (invalid !== undefined)
-      return reportWorkflow(options, "confirm", { outcome: "refused", reason: invalid });
+  const key = gitHubReviewEffectKey(draft, event);
+  if (ports.journal.state(key) !== "fresh") {
+    const readOnly = guardedWritePorts(ports, { current: options.current, consume: () => false });
+    const result = await publishGitHubReview(readOnly, draft, event);
+    if (result.outcome === "observed" && ports.journal.owns(key)) drafts.complete(id);
+    return reportWorkflow(options, "readback", result);
   }
+  const invalid = await validateGitHubReviewPublication(ports.read, draft, event);
+  if (invalid !== undefined)
+    return reportWorkflow(options, "confirm", { outcome: "refused", reason: invalid });
   const guard = await submitGuard(options, draft, event, invocationId, signal);
   if (guard === undefined) return reportWorkflow(options, "confirm", NOT_CONFIRMED);
   const result = await publishGitHubReview(guardedWritePorts(ports, guard), draft, event);
@@ -299,6 +304,23 @@ async function replyReview(
   return reportWorkflow(options, "reply", result);
 }
 
+function reviewGuidance(options: ChatReviewOptions, current: GitHubReviewDraft): string {
+  const { correlationId } = options;
+  const log = options.deps.githubConnections?.activityLog;
+  if (log !== undefined)
+    recordGitHubReviewWorkflow(log, correlationId, {
+      phase: "name",
+      outcome: "completed",
+      count: 1,
+    });
+  const event = requestedReviewEvent(options.message.content);
+  const draft = `The open GitHub review draft is ${current.id} with digest ${current.digest}.`;
+  if (event === undefined)
+    return `${draft} If the person asks how to publish, offer these commands: Publish as a comment, Approve the pull request, or Request changes.`;
+  const input = JSON.stringify({ draftId: current.id, digest: current.digest, event });
+  return `${draft} The person explicitly requested ${event}. Invoke github_submit_review now with ${input}. Keiko shows the exact draft and waits for their decision in the approval card.`;
+}
+
 export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatReviews {
   const { deps, subject, correlationId } = options;
   const drafts = gitHubReviewDrafts(
@@ -320,14 +342,7 @@ export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatR
     },
     guidance: (): string | undefined => {
       const current = drafts.latest();
-      if (current === undefined) return undefined;
-      if (log !== undefined)
-        recordGitHubReviewWorkflow(log, correlationId, {
-          phase: "name",
-          outcome: "completed",
-          count: 1,
-        });
-      return `The open GitHub review draft is ${current.id} with digest ${current.digest}. Use these exact values if the person asks to publish it. If the person needs to clarify their intent, offer one of the explicit commands: Publish as a comment, Approve the pull request, or Request changes.`;
+      return current === undefined ? undefined : reviewGuidance(options, current);
     },
     forInvocation: (actionId, signal, guard): GitHubReviewToolSession => {
       const invocation = {

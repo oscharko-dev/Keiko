@@ -41,6 +41,7 @@ import {
 } from "./reviewSubmit.js";
 import { GITHUB_REVIEW_LANGUAGE_INPUT } from "./reviewSummaryTool.js";
 import { GITHUB_TEMPLATE_NAME_INPUT, reviewTemplatesForPull } from "./reviewTemplateTool.js";
+import { MAX_GITHUB_TEMPLATE_PAGES, type GitHubReviewTemplateSnapshot } from "./reviewTemplates.js";
 
 export const GITHUB_STAGE_REVIEW = "github.stage-review";
 export const GITHUB_SUBMIT_REVIEW = "github.submit-review";
@@ -122,12 +123,13 @@ const ISSUE = object({ kind: KEY, heading: KEY }, ["kind"]);
 const RESULT = object(
   {
     operation: KEY,
-    outcome: { type: "string", enum: ["staged", "published", "refused"] },
+    outcome: { type: "string", enum: ["staged", "published", "observed", "refused"] },
     reason: KEY,
     message: TEXT,
     reviewId: COUNT,
     url: TEXT,
     reconciled: { type: "boolean" },
+    revisionState: { type: "string", enum: ["current", "superseded", "unverified"] },
     draftId: ID,
     digest: ID,
     repository: GITHUB_READ_REPOSITORY,
@@ -137,7 +139,6 @@ const RESULT = object(
     factBlock: TEXT,
     findings: { type: "array", maxItems: 50, items: ISSUE },
     omittedRisks: COUNT,
-    templateUnavailable: { type: "boolean" },
   },
   ["operation", "outcome"],
 );
@@ -227,6 +228,8 @@ const READ_MESSAGES: Readonly<Record<string, string>> = {
   "too-long":
     "The review exceeds GitHub's body limit. Shorten it and stage it again before confirming.",
   "invalid-arguments": "Use the declared fields to prepare the review.",
+  "template-not-selected":
+    "Choose an available review template or ask Keiko to stage a review without a template.",
 };
 
 export function gitHubReviewWorkflowMessage(reason: GitHubReviewSubmitFailure): string {
@@ -306,24 +309,37 @@ async function stageReview<Context extends ManagedMcpInvocationContext>(
   const selection = await stageTemplate(options, access, context);
   if (selection?.unavailable[0] !== undefined)
     return refusal(GITHUB_STAGE_REVIEW, selection.unavailable[0]);
+  if (selection?.templates.length === 0)
+    return refusal(GITHUB_STAGE_REVIEW, "template-not-selected");
   return stageBody(session, access, context, facts, selection);
 }
 
-function stageTemplate<Context extends ManagedMcpInvocationContext>(
+async function stageTemplate<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
   access: GitHubReviewAccess,
   context: Context,
 ): Promise<Awaited<ReturnType<typeof reviewTemplatesForPull>> | undefined> {
   const { args, read, binding, pull } = access;
-  return typeof args.template !== "string"
-    ? Promise.resolve(undefined)
-    : reviewTemplatesForPull(
-        read,
-        binding,
-        pull,
-        options.reviewTemplates?.(context) ?? {},
-        args.template,
-      );
+  if (typeof args.template !== "string") return undefined;
+  const source = options.reviewTemplates?.(context);
+  const snapshot: GitHubReviewTemplateSnapshot = {};
+  for (let page = 1; page <= MAX_GITHUB_TEMPLATE_PAGES; page += 1) {
+    const selection = await reviewTemplatesForPull(
+      read,
+      binding,
+      pull,
+      { ...source, snapshot, page },
+      args.template,
+    );
+    if (
+      selection.templates.length > 0 ||
+      selection.unavailable.length > 0 ||
+      !selection.truncated ||
+      page === MAX_GITHUB_TEMPLATE_PAGES
+    )
+      return selection;
+  }
+  return undefined;
 }
 
 async function stageBody(
@@ -346,13 +362,7 @@ async function stageBody(
   const invalid = await validateGitHubReviewAnchors(access.read, draft.comments, pull);
   if (invalid !== undefined) return refusal(GITHUB_STAGE_REVIEW, invalid);
   if (!context.beforeEffect()) return refusal(GITHUB_STAGE_REVIEW, "authorization-changed");
-  return persistDraft(
-    session,
-    access,
-    draft,
-    facts.url,
-    selection !== undefined && template === undefined,
-  );
+  return persistDraft(session, access, draft, facts.url);
 }
 
 function persistDraft(
@@ -360,7 +370,6 @@ function persistDraft(
   access: GitHubReviewAccess,
   draft: GitHubReviewDraftBody,
   pullUrl: string,
-  templateUnavailable: boolean,
 ): ManagedMcpToolResult {
   const { pull, binding } = access;
   const stored = session.stage(
@@ -391,7 +400,6 @@ function persistDraft(
       factBlock: draft.factBlock,
       findings: draft.findings.map((finding) => ({ ...finding })),
       omittedRisks: draft.omittedRisks,
-      templateUnavailable,
     },
   };
 }

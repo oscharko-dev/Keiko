@@ -110,9 +110,8 @@ export type GitHubReviewResult =
       readonly kind: "draft";
       readonly body: string;
       readonly findings: readonly string[];
-      readonly templateUnavailable: boolean;
     }
-  | { readonly kind: "published"; readonly url?: string }
+  | { readonly kind: "published"; readonly url?: string; readonly headUnverified: boolean }
   | { readonly kind: "refused"; readonly message: string };
 
 function templateError(entry: unknown): readonly string[] {
@@ -162,9 +161,13 @@ function workflowResult(data: GitHubResultRecord): GitHubReviewResult | undefine
   if (typeof data.operation !== "string" || !REVIEW_WORKFLOW.has(data.operation)) return undefined;
   if (data.outcome === "refused" && typeof data.message === "string")
     return { kind: "refused", message: data.message };
-  if (data.outcome === "published") {
+  if (data.outcome === "published" || data.outcome === "observed") {
     const url = publicationHref(data.url);
-    return { kind: "published", ...(url === undefined ? {} : { url }) };
+    return {
+      kind: "published",
+      ...(url === undefined ? {} : { url }),
+      headUnverified: data.revisionState === "unverified",
+    };
   }
   if (data.outcome !== "staged" || typeof data.body !== "string") return undefined;
   const findings = Array.isArray(data.findings) ? data.findings.flatMap(reviewFinding) : [];
@@ -172,7 +175,6 @@ function workflowResult(data: GitHubResultRecord): GitHubReviewResult | undefine
     kind: "draft",
     body: data.body,
     findings,
-    templateUnavailable: data.templateUnavailable === true,
   };
 }
 
@@ -322,6 +324,16 @@ function operationTitle(
     OPERATION_BY_ALIAS.get(alias) === operation &&
     canonicalId === `keiko.${operation.replaceAll("-", ".")}`;
   if (!fromDispatcher && !direct) return undefined;
+  if (REVIEW_WORKFLOW.has(operation)) return workflowTitle(operation, data);
+  return OPERATIONS.get(operation);
+}
+
+function workflowTitle(operation: string, data: GitHubResultRecord): WidgetMessageKey | undefined {
+  if (data.outcome === "refused") return "githubReview.refused";
+  if (data.outcome === "staged") return "githubReview.draft";
+  if (data.outcome === "observed") return "githubReview.verifiedPrevious";
+  if (data.outcome === "published" && data.revisionState === "superseded")
+    return "githubReview.publishedEarlierHead";
   return OPERATIONS.get(operation);
 }
 

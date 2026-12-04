@@ -34,6 +34,7 @@ it("keeps refused and independently verified review writes body-free", () => {
     reviewId: 25,
     url: "https://github.com/synthetic/sample/pull/12#pullrequestreview-25",
     reconciled: true,
+    revisionState: "current",
   });
   const lines = events.map(formatActivityLogProofLine);
   expect(
@@ -144,6 +145,7 @@ function templatePull(files = 1): Awaited<ReturnType<GitHubConnectionRuntime["re
 }
 
 it("keeps summary pages on one fact snapshot and marks the omitted folders", async () => {
+  let conclusion = "success";
   const files = Array.from({ length: 23 }, (_, index) => ({
     filename: `folder-${String(index).padStart(2, "0")}/readme.md`,
   }));
@@ -154,7 +156,11 @@ it("keeps summary pages on one fact snapshot and marks the omitted folders", asy
       if (operation.path.endsWith("/pulls/12")) return Promise.resolve(templatePull(files.length));
       if (operation.path.endsWith("/files")) return Promise.resolve(templateResponse(files));
       if (operation.path.endsWith("/check-runs"))
-        return Promise.resolve(templateResponse({ check_runs: [] }));
+        return Promise.resolve(
+          templateResponse({
+            check_runs: [{ id: 8, name: "synthetic", status: "completed", conclusion }],
+          }),
+        );
       if (operation.path.endsWith("/status"))
         return Promise.resolve(templateResponse({ statuses: [] }));
       return Promise.resolve(templateResponse([]));
@@ -172,9 +178,11 @@ it("keeps summary pages on one fact snapshot and marks the omitted folders", asy
     const first = (await read(1)).data;
     expect(first).toHaveProperty("factBlock", expect.stringContaining("+3 more folders"));
     expect(first).toMatchObject({ nextPage: 2, truncated: true });
+    conclusion = "failure";
     const second = (await read(2)).data;
     expect(second).toHaveProperty("factBlock", expect.stringContaining("folder-22"));
     expect(second).toMatchObject({ summaryPage: 2, truncated: true });
+    expect(second).toHaveProperty("factCounts.passed", 1);
     await expect(read(3)).rejects.toMatchObject({
       providerResult: { outcome: "refused", reason: "page-out-of-range", truncated: false },
     });
@@ -183,6 +191,8 @@ it("keeps summary pages on one fact snapshot and marks the omitted folders", asy
         ([, operation]) => operation.kind === "rest" && operation.path.endsWith("/files"),
       ),
     ).toHaveLength(1);
+    const refreshed = (await read(1)).data;
+    expect(refreshed).toHaveProperty("factCounts.failed", 1);
   } finally {
     await runtime.close();
   }
