@@ -46,12 +46,10 @@ export type GitHubReviewTemplateParseResult =
   | { readonly ok: true; readonly template: GitHubReviewTemplate }
   | { readonly ok: false; readonly errors: readonly MarkdownTemplateParseError[] };
 
-const REQUIRED_KEYS: readonly string[] = ["keiko", "name", "version", "language"];
+const REQUIRED_KEY_NAMES = ["keiko", "name", "version", "language"] as const;
+const REQUIRED_KEYS: ReadonlySet<string> = new Set(REQUIRED_KEY_NAMES);
 const KEYS = [
-  "keiko",
-  "name",
-  "version",
-  "language",
+  ...REQUIRED_KEY_NAMES,
   "repositories",
   "baseBranches",
   "labels",
@@ -140,7 +138,7 @@ function requireValue(
   errors: MarkdownTemplateParseError[],
 ): void {
   const entry = entryOf(entries, key);
-  if (entry === undefined && REQUIRED_KEYS.includes(key)) {
+  if (entry === undefined && REQUIRED_KEYS.has(key)) {
     invalid(errors, key, 1, "missing-key");
   } else if (value !== undefined && !valid(value)) {
     invalid(errors, key, entry?.line ?? 1);

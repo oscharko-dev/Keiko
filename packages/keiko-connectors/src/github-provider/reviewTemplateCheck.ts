@@ -64,8 +64,8 @@ export function gitHubReviewProse(prose: string): string {
     .map((line) =>
       line
         .trimStart()
-        .replaceAll(/[\\`*_[\]<>!&#~=]/gu, "\\$&")
-        .replace(/^(-{3,})\s*$/u, "\\$1"),
+        .replaceAll(/[\\`*_[\]<>!&#~=]/gu, String.raw`\$&`)
+        .replace(/^(-{3,})\s*$/u, String.raw`\$1`),
     )
     .join("\n")
     .trim();
