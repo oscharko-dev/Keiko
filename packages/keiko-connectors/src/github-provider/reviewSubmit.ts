@@ -77,6 +77,7 @@ export type GitHubReviewSubmitResult =
   | {
       readonly outcome: "refused";
       readonly reason: GitHubReviewSubmitFailure;
+      readonly matchingEffectObserved?: true;
       /** A native GitHub error document proved that no write was accepted. Journal only. */
       readonly providerRejection?: number;
       readonly notDispatched?: true;
@@ -97,13 +98,13 @@ export interface GitHubReviewJournal {
     bodyDigest?: string,
   ) => "fresh" | "rejected" | "not-dispatched" | "attempted";
   readonly owns: (key: string) => boolean;
-  readonly reviewHistoryFingerprint: (key: string) => string | undefined;
+  readonly receipt: (key: string, bodyDigest?: string) => number | undefined;
+  readonly acknowledgeReceipt: (key: string, id: number, bodyDigest?: string) => void;
   readonly check: (key: string, bodyDigest?: string) => GitHubReviewJournalRefusal | undefined;
   readonly begin: (
     key: string,
     guard: () => boolean,
     bodyDigest?: string,
-    reviewHistoryFingerprint?: string,
   ) => GitHubReviewJournalRefusal | undefined;
   readonly settled: (key: string, result: GitHubReviewSubmitResult, bodyDigest?: string) => void;
 }
@@ -368,6 +369,20 @@ async function reviewAlreadyExists(
   return undefined;
 }
 
+async function matchingReviewExists(
+  read: GitHubReviewRead,
+  draft: GitHubReviewDraft,
+  event: GitHubReviewEvent,
+  pull: GitHubReviewPull,
+): Promise<boolean> {
+  for await (const page of gitHubPublicationPages(read, pull, "github.reviews")) {
+    if ("reason" in page) return false;
+    const match = await reviewAlreadyExists(read, page, draft, event);
+    if (match !== undefined) return match === "review-already-published";
+  }
+  return false;
+}
+
 async function reviewMatches(
   read: GitHubReviewRead,
   draft: GitHubReviewDraft,
@@ -408,14 +423,9 @@ function published(
 
 interface ReviewHistory {
   readonly ids: ReadonlySet<number>;
-  readonly fingerprint: string;
 }
 
 type ReviewPreflight = ReviewHistory | { readonly reason: GitHubReviewSubmitFailure };
-
-function reviewHistoryDigest(ids: ReadonlySet<number>): string {
-  return sha256Hex(canonicalise([...ids].sort((left, right) => left - right)));
-}
 
 function ownedReviews(reviews: readonly FactRow[], accountId: number): readonly FactRow[] {
   return reviews.filter((row) => gitHubJsonObject(row.user)?.id === accountId);
@@ -426,59 +436,6 @@ function retainReviewId(ids: Set<number>, review: FactRow): number | undefined {
   if (id === undefined || ids.has(id)) return undefined;
   ids.add(id);
   return id;
-}
-
-interface ReviewHistoryProof {
-  readonly count: number;
-  readonly digest: string;
-}
-
-function reviewHistoryProof(fingerprint: string | undefined): ReviewHistoryProof | undefined {
-  const match = /^(0|[1-9]\d{0,15}):([0-9a-f]{64})$/u.exec(fingerprint ?? "");
-  const count = Number(match?.[1]);
-  const digest = match?.[2];
-  return Number.isSafeInteger(count) && digest !== undefined ? { count, digest } : undefined;
-}
-
-function finishReviewReadback(
-  draft: GitHubReviewDraft,
-  match: number | undefined,
-  earlier: ReadonlySet<number>,
-  proof: ReviewHistoryProof,
-): GitHubReviewSubmitResult {
-  if (match === undefined || earlier.size !== proof.count) return refused("outcome-unknown");
-  return reviewHistoryDigest(earlier) === proof.digest
-    ? published(draft, match, true)
-    : refused("outcome-unknown");
-}
-
-async function reconcile(
-  read: GitHubReviewRead,
-  draft: GitHubReviewDraft,
-  event: GitHubReviewEvent,
-  pull: GitHubReviewPull,
-  proof: ReviewHistoryProof,
-): Promise<GitHubReviewSubmitResult> {
-  const owned = new Set<number>();
-  const earlier = new Set<number>();
-  let match: number | undefined;
-  for await (const page of gitHubPublicationPages(read, pull, "github.reviews")) {
-    if ("reason" in page) return refused("outcome-unknown");
-    for (const review of ownedReviews(page, draft.accountId)) {
-      const id = retainReviewId(owned, review);
-      if (id === undefined) return refused("outcome-unknown");
-      // GitHub lists reviews chronologically. An edited historical review stays in this prefix.
-      if (earlier.size < proof.count) {
-        earlier.add(id);
-        continue;
-      }
-      if (candidate(draft, event, review) !== id || !(await reviewMatches(read, draft, event, id)))
-        continue;
-      if (match !== undefined) return refused("outcome-unknown");
-      match = id;
-    }
-  }
-  return finishReviewReadback(draft, match, earlier, proof);
 }
 
 function hunk(
@@ -557,9 +514,7 @@ async function readReviewHistory(
     earlier ??= await reviewAlreadyExists(read, owned, draft, event);
     if (earlier === "github-response-unavailable") return { reason: earlier };
   }
-  return earlier === undefined
-    ? { ids, fingerprint: `${String(ids.size)}:${reviewHistoryDigest(ids)}` }
-    : { reason: earlier };
+  return earlier === undefined ? { ids } : { reason: earlier };
 }
 
 export async function validateGitHubReviewAnchors(
@@ -602,6 +557,7 @@ function nativeErrorDocument(input: unknown): boolean {
 
 function createdEffect(
   response: GitHubReviewWriteResult,
+  successStatus: 200 | 201,
   failureLog: GitHubReviewSubmitPorts["failureLog"],
 ): Extract<GitHubReviewSubmitResult, { outcome: "refused" }> | { readonly id: number | undefined } {
   if (response.kind === "cancelled")
@@ -615,7 +571,10 @@ function createdEffect(
     };
   }
   const parsed = gitHubReviewReadReply(response);
-  if (!("reason" in parsed)) return { id: nativeId(gitHubJsonObject(parsed.body)?.id) };
+  if (!("reason" in parsed))
+    return {
+      id: parsed.status === successStatus ? nativeId(gitHubJsonObject(parsed.body)?.id) : undefined,
+    };
   if (response.notDispatched === true)
     return { outcome: "refused", reason: parsed.reason, notDispatched: true };
   const status = nativeRefusalStatus(response);
@@ -628,36 +587,62 @@ function createdEffect(
       };
 }
 
-async function sendReview(
-  ports: GitHubReviewSubmitPorts,
-  draft: GitHubReviewDraft,
-  event: GitHubReviewEvent,
-  pull: GitHubReviewPull,
-  history: ReviewHistory,
-): Promise<GitHubReviewSubmitResult> {
+interface NativeEffect {
+  readonly key: string;
+  readonly bodyDigest?: string;
+  readonly verify: (id: number, reconciled: boolean) => Promise<GitHubReviewSubmitResult>;
+  readonly matchingEffectExists: () => Promise<boolean>;
+}
+
+function saveReceipt(ports: GitHubReviewSubmitPorts, effect: NativeEffect, id: number): boolean {
   try {
-    const response = await ports.write({
-      kind: "create-review",
-      repositoryId: draft.repository.id,
-      number: draft.number,
-      head: draft.head,
-      event,
-      body: draft.body,
-      comments: draft.comments,
-    });
-    const admission = createdEffect(response, ports.failureLog);
-    if ("reason" in admission) return admission;
-    const { id } = admission;
-    if (
-      id !== undefined &&
-      !history.ids.has(id) &&
-      (await reviewMatches(ports.read, draft, event, id))
-    )
-      return published(draft, id, false);
+    ports.journal.acknowledgeReceipt(effect.key, id, effect.bodyDigest);
+    return true;
   } catch (error) {
     ports.failureLog.record(error);
+    return false;
   }
-  return reconcileIfAvailable(ports, draft, event, pull, history.fingerprint);
+}
+
+async function sendNativeEffect(
+  ports: GitHubReviewSubmitPorts,
+  request: GitHubReviewWriteRequest,
+  effect: NativeEffect,
+  previousIds?: ReadonlySet<number>,
+): Promise<GitHubReviewSubmitResult> {
+  try {
+    const response = await ports.write(request);
+    const successStatus = request.kind === "create-review" ? 200 : 201;
+    const admission = createdEffect(response, successStatus, ports.failureLog);
+    if ("reason" in admission) return admission;
+    const { id } = admission;
+    if (id === undefined || previousIds?.has(id) === true) return refused("outcome-unknown");
+    const saved = saveReceipt(ports, effect, id);
+    const result = await effect.verify(id, false);
+    return saved || result.outcome === "refused"
+      ? result
+      : { ...result, journalStatus: "unavailable" };
+  } catch (error) {
+    ports.failureLog.record(error);
+    return refused("outcome-unknown");
+  }
+}
+
+async function readNativeEffect(
+  ports: GitHubReviewSubmitPorts,
+  effect: NativeEffect,
+): Promise<GitHubReviewSubmitResult> {
+  try {
+    // Matching content alone cannot establish that this request created the native effect.
+    const id = ports.journal.receipt(effect.key, effect.bodyDigest);
+    if (id !== undefined) return await effect.verify(id, true);
+    return (await effect.matchingEffectExists())
+      ? { outcome: "refused", reason: "outcome-unknown", matchingEffectObserved: true }
+      : refused("outcome-unknown");
+  } catch (error) {
+    ports.failureLog.record(error);
+    return refused("outcome-unknown");
+  }
 }
 
 async function preflightReview(
@@ -686,36 +671,13 @@ export async function validateGitHubReviewPublication(
   return "reason" in preflight ? preflight.reason : undefined;
 }
 
-async function reconcileIfAvailable(
-  ports: GitHubReviewSubmitPorts,
-  draft: GitHubReviewDraft,
-  event: GitHubReviewEvent,
-  pull: GitHubReviewPull,
-  historyFingerprint: string | undefined,
-): Promise<GitHubReviewSubmitResult> {
-  const proof = reviewHistoryProof(historyFingerprint);
-  if (proof === undefined) return refused("outcome-unknown");
-  try {
-    return await reconcile(ports.read, draft, event, pull, proof);
-  } catch (error) {
-    ports.failureLog.record(error);
-    return refused("outcome-unknown");
-  }
-}
-
 function reserveReviewEffect(
   ports: GitHubReviewSubmitPorts,
   key: string,
   bodyDigest?: string,
-  historyFingerprint?: string,
 ): GitHubReviewSubmitFailure | undefined {
   try {
-    return ports.journal.begin(
-      key,
-      () => ports.current() && ports.consume(),
-      bodyDigest,
-      historyFingerprint,
-    );
+    return ports.journal.begin(key, () => ports.current() && ports.consume(), bodyDigest);
   } catch (error) {
     ports.failureLog.record(error);
     return "storage-unavailable";
@@ -748,35 +710,47 @@ export async function publishGitHubReview(
   if (state === "not-dispatched") return refused("confirmation-required");
   const pull = await readGitHubReviewPull(ports.read, draft.repository, draft.number);
   if ("reason" in pull) return refused(pull.reason);
-  if (state === "attempted") return readOnlyReviewOutcome(ports, draft, event, pull, key);
+  const effect: NativeEffect = {
+    key,
+    matchingEffectExists: () => matchingReviewExists(ports.read, draft, event, pull),
+    verify: async (id, reconciled) =>
+      (await reviewMatches(ports.read, draft, event, id))
+        ? published(draft, id, reconciled)
+        : refused("outcome-unknown"),
+  };
+  if (state === "attempted") return readOnlyReviewOutcome(ports, draft, effect);
   const history = await preflightReview(ports.read, draft, event, pull);
   if ("reason" in history) return refused(history.reason);
-  const reservation = reserveReviewEffect(ports, key, undefined, history.fingerprint);
+  const reservation = reserveReviewEffect(ports, key);
   if (reservation !== undefined) {
     return ports.journal.state(key) === "attempted"
-      ? readOnlyReviewOutcome(ports, draft, event, pull, key)
+      ? readOnlyReviewOutcome(ports, draft, effect)
       : refused(reservation);
   }
-  const result = await sendReview(ports, draft, event, pull, history);
+  const result = await sendNativeEffect(
+    ports,
+    {
+      kind: "create-review",
+      repositoryId: draft.repository.id,
+      number: draft.number,
+      head: draft.head,
+      event,
+      body: draft.body,
+      comments: draft.comments,
+    },
+    effect,
+    history.ids,
+  );
   return reviewHeadAfterPublication(ports, draft, recordNativeOutcome(ports, key, result));
 }
 
 async function readOnlyReviewOutcome(
   ports: GitHubReviewSubmitPorts,
   draft: GitHubReviewDraft,
-  event: GitHubReviewEvent,
-  pull: GitHubReviewPull,
-  key: string,
+  effect: NativeEffect,
 ): Promise<GitHubReviewSubmitResult> {
-  let historyFingerprint: string | undefined;
-  try {
-    historyFingerprint = ports.journal.reviewHistoryFingerprint(key);
-  } catch (error) {
-    ports.failureLog.record(error);
-    return refused("outcome-unknown");
-  }
-  const result = await reconcileIfAvailable(ports, draft, event, pull, historyFingerprint);
-  const observed = rememberObservedOutcome(ports, key, result);
+  const result = await readNativeEffect(ports, effect);
+  const observed = rememberObservedOutcome(ports, effect.key, result);
   return reviewHeadAfterPublication(ports, draft, observed);
 }
 
@@ -865,65 +839,20 @@ function replyResult(
   return { outcome: "published", reviewId: id, url, reconciled };
 }
 
-async function findReply(
-  ports: GitHubReviewSubmitPorts,
-  reply: ReviewReply,
-): Promise<GitHubReviewSubmitResult> {
-  try {
-    const id = await priorReplyIdentity(ports.read, reply);
-    return id === undefined ? refused("outcome-unknown") : replyResult(reply, id, true);
-  } catch (error) {
-    ports.failureLog.record(error);
-    return refused("outcome-unknown");
-  }
-}
-
-async function priorReplyIdentity(
+async function verifyReplyReceipt(
   read: GitHubReviewRead,
   reply: ReviewReply,
-): Promise<number | undefined> {
-  let match: number | undefined;
-  for await (const page of gitHubPublicationPages(
-    read,
-    reply.access.pull,
-    "github.review-comments",
-  )) {
-    if ("reason" in page) return undefined;
-    for (const row of page) {
-      if (!replyMatches(reply, row)) continue;
-      const id = nativeId(row.id);
-      if (id === undefined || match !== undefined) return undefined;
-      match = id;
-    }
-  }
-  return match;
-}
-
-async function sendReply(
-  ports: GitHubReviewSubmitPorts,
-  reply: ReviewReply,
+  id: number,
+  reconciled: boolean,
 ): Promise<GitHubReviewSubmitResult> {
-  const { pull } = reply.access;
-  try {
-    const response = await ports.write({
-      kind: "reply-review-comment",
-      repositoryId: pull.repository.id,
-      number: pull.number,
-      comment: reply.comment,
-      body: reply.body,
-    });
-    const created = createdEffect(response, ports.failureLog);
-    if ("reason" in created) return created;
-    const { id } = created;
-    if (id !== undefined) {
-      const readback = gitHubReviewReadReply(await ports.read(nativeCommentPath(pull, id)));
-      const row = "reason" in readback ? undefined : gitHubJsonObject(readback.body);
-      if (row?.id === id && replyMatches(reply, row)) return replyResult(reply, id, false);
-    }
-  } catch (error) {
-    ports.failureLog.record(error);
-  }
-  return findReply(ports, reply);
+  const readback = gitHubReviewReadReply(await read(nativeCommentPath(reply.access.pull, id)));
+  if ("reason" in readback) return refused("outcome-unknown");
+  const row = gitHubJsonObject(readback.body);
+  return row?.id === id &&
+    readback.exposesCredential?.(reply.body) !== true &&
+    replyMatches(reply, row)
+    ? replyResult(reply, id, reconciled)
+    : refused("outcome-unknown");
 }
 
 export function gitHubReviewReplyTargetKey(reply: GitHubReviewReply): string {
@@ -955,7 +884,15 @@ export async function publishGitHubReviewReply(
   const state = ports.journal.state(key, bodyDigest);
   if (state === "rejected") return refused("review-rejected");
   if (state === "not-dispatched") return refused("confirmation-required");
-  if (state === "attempted") return observeReply(ports, reply, key, bodyDigest);
+  const effect: NativeEffect = {
+    key,
+    bodyDigest,
+    matchingEffectExists: async () =>
+      (await existingReplyRefusal(ports.read, reply.access.pull, reply)) ===
+      "reply-already-published",
+    verify: (id, reconciled) => verifyReplyReceipt(ports.read, reply, id, reconciled),
+  };
+  if (state === "attempted") return observeReply(ports, effect);
   const blocked = checkGitHubReviewJournal(ports, key, bodyDigest);
   if (blocked !== undefined) return refused(blocked);
   const verified = await validateGitHubReviewReplyPublication(ports.read, reply, approvedTarget);
@@ -963,20 +900,29 @@ export async function publishGitHubReviewReply(
   const reservation = reserveReviewEffect(ports, key, bodyDigest);
   if (reservation !== undefined)
     return ports.journal.state(key, bodyDigest) === "attempted"
-      ? observeReply(ports, reply, key, bodyDigest)
+      ? observeReply(ports, effect)
       : refused(reservation);
-  const result = await sendReply(ports, reply);
+  const { pull } = reply.access;
+  const result = await sendNativeEffect(
+    ports,
+    {
+      kind: "reply-review-comment",
+      repositoryId: pull.repository.id,
+      number: pull.number,
+      comment: reply.comment,
+      body: reply.body,
+    },
+    effect,
+  );
   return recordNativeOutcome(ports, key, result, bodyDigest);
 }
 
 async function observeReply(
   ports: GitHubReviewSubmitPorts,
-  reply: ReviewReply,
-  key: string,
-  bodyDigest: string,
+  effect: NativeEffect,
 ): Promise<GitHubReviewSubmitResult> {
-  const result = await findReply(ports, reply);
-  return rememberObservedOutcome(ports, key, result, bodyDigest);
+  const result = await readNativeEffect(ports, effect);
+  return rememberObservedOutcome(ports, effect.key, result, effect.bodyDigest);
 }
 
 export async function validateGitHubReviewReplyPublication(

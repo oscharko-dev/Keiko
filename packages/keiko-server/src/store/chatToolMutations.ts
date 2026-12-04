@@ -57,15 +57,19 @@ function consumerColumns(intent: ChatToolMutationIntent): readonly (string | nul
 }
 class GuardDenied extends Error {}
 
-function assertGitHubReviewHistory(
+function assertGitHubNativeEffect(
   current: ChatToolMutationRecord,
-  fingerprint: string | undefined,
+  success: boolean,
+  id: number | undefined,
 ): void {
-  if (fingerprint === undefined) return;
+  if (id === undefined) return;
   if (
+    !success ||
     current.sourceKind !== "configured-mcp" ||
-    current.toolName !== GITHUB_SUBMIT_REVIEW ||
-    !/^(?:0|[1-9]\d{0,15}):[0-9a-f]{64}$/u.test(fingerprint)
+    current.serverName !== "keiko-github" ||
+    !supportsRetryableEffect(current) ||
+    !Number.isSafeInteger(id) ||
+    id < 1
   )
     throw journalConflict();
 }
@@ -526,29 +530,28 @@ class MutationStore implements ChatToolMutationStore {
         intent.batchDigest ?? null,
       );
   }
-  gitHubReviewHistoryFingerprint(invocationId: string): string | undefined {
+  gitHubNativeEffectId(invocationId: string): number | undefined {
     const row = this.db
       .prepare(
-        "SELECT github_review_history_fingerprint AS fingerprint FROM chat_tool_mutations WHERE invocation_id = ?",
+        "SELECT github_native_effect_id AS effectId FROM chat_tool_mutations WHERE invocation_id = ?",
       )
       .get(invocationId);
-    return typeof row?.fingerprint === "string" ? row.fingerprint : undefined;
+    return typeof row?.effectId === "number" ? row.effectId : undefined;
   }
-  beginDispatch(invocationId: string, guard: () => boolean, historyFingerprint?: string): boolean {
+  beginDispatch(invocationId: string, guard: () => boolean): boolean {
     try {
       const record = durableWrite(this.db, (): ChatToolMutationRecord | undefined => {
         const current = this.requireRecord(invocationId);
         if (current.phase !== "prepared") return undefined;
         assertCurrentTurn(this.db, current);
         if (turnBarrier(this.db, current) !== undefined) return undefined;
-        assertGitHubReviewHistory(current, historyFingerprint);
         // A synchronous guard may atomically redeem an approval in this same transaction.
         if (!guardApproved(guard())) throw new GuardDenied();
         this.db
           .prepare(
-            "UPDATE chat_tool_mutations SET phase = 'dispatched', updated_at = ?, github_review_history_fingerprint = ? WHERE invocation_id = ?",
+            "UPDATE chat_tool_mutations SET phase = 'dispatched', updated_at = ? WHERE invocation_id = ?",
           )
-          .run(timestamp(this.now, current.updatedAt), historyFingerprint ?? null, invocationId);
+          .run(timestamp(this.now, current.updatedAt), invocationId);
         return this.requireRecord(invocationId);
       });
       if (record === undefined) return false;
@@ -585,24 +588,35 @@ class MutationStore implements ChatToolMutationStore {
     recordChatToolMutation(this.log, change.record, change.event);
     return change.record;
   }
-  acknowledgeMcp(invocationId: string, success: boolean): ChatToolMutationRecord {
+  acknowledgeMcp(
+    invocationId: string,
+    success: boolean,
+    gitHubNativeEffectId?: number,
+  ): ChatToolMutationRecord {
     const protocolOutcome = success ? "success" : "error";
     const change = durableWrite(this.db, (): MutationChange => {
       const current = this.requireRecord(invocationId);
       if (current.sourceKind !== "configured-mcp") throw journalConflict();
+      assertGitHubNativeEffect(current, success, gitHubNativeEffectId);
       if (current.protocolOutcome !== null) {
         if (current.protocolOutcome !== protocolOutcome) throw journalConflict();
+        if (
+          gitHubNativeEffectId !== undefined &&
+          this.gitHubNativeEffectId(invocationId) !== gitHubNativeEffectId
+        )
+          throw journalConflict();
         return { record: current, event: "replayed" };
       }
       if (current.phase !== "dispatched") throw journalConflict();
       this.db
         .prepare(
-          "UPDATE chat_tool_mutations SET phase = ?, protocol_outcome = ?, updated_at = ? WHERE invocation_id = ?",
+          "UPDATE chat_tool_mutations SET phase = ?, protocol_outcome = ?, updated_at = ?, github_native_effect_id = ? WHERE invocation_id = ?",
         )
         .run(
           success ? "acknowledged" : "dispatched",
           protocolOutcome,
           timestamp(this.now, current.updatedAt),
+          gitHubNativeEffectId ?? null,
           invocationId,
         );
       return { record: this.requireRecord(invocationId), event: "response" };
@@ -641,7 +655,12 @@ class MutationStore implements ChatToolMutationStore {
       const prior = this.requireRecord(invocationId);
       if (!supportsRetryableEffect(prior) || prior.phase === "prepared") throw journalConflict();
       if (prior.outcome === "succeeded") return { record: prior, event: "replayed" };
-      if (prior.phase === "settled" && prior.outcome !== "unknown") throw journalConflict();
+      if (
+        prior.phase === "settled" &&
+        prior.outcome !== "unknown" &&
+        prior.outcome !== "succeeded-unconfirmed"
+      )
+        throw journalConflict();
       this.db
         .prepare(
           "UPDATE chat_tool_mutations SET phase = 'settled', outcome = 'succeeded', protocol_outcome = 'success', updated_at = ? WHERE invocation_id = ?",

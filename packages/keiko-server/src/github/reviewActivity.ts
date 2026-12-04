@@ -323,7 +323,7 @@ export function recordGitHubReviewWorkflowOutcome(
   const { reason } = result;
   recordGitHubReviewWorkflow(log, correlationId, {
     phase,
-    count: 0,
+    count: result.matchingEffectObserved === true ? 1 : 0,
     outcome: reason === "outcome-unknown" ? "uncertain" : "refused",
     reason,
   });

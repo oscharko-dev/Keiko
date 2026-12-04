@@ -312,6 +312,19 @@ it("keeps capped template diagnostics visible without a continuation control", (
   expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();
 });
 
+it("keeps a matching native review distinct from a confirmed publication", () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.submit-review",
+      outcome: "refused",
+      reason: "outcome-unknown",
+      matchingEffectObserved: true,
+    }),
+  );
+  expect(screen.getByText(/This text is already on the pull request/u)).toBeVisible();
+  expect(screen.getByText(/Keiko could not verify the outcome/u)).toBeVisible();
+});
+
 it.each([
   [
     "en",

@@ -140,6 +140,7 @@ const RESULT = object(
     reconciled: { type: "boolean" },
     revisionState: { type: "string", enum: ["current", "superseded", "unverified"] },
     journalStatus: { type: "string", enum: ["unavailable"] },
+    matchingEffectObserved: { type: "boolean" },
     draftId: ID,
     digest: ID,
     repository: GITHUB_READ_REPOSITORY,
@@ -246,7 +247,7 @@ const READ_MESSAGES: Readonly<Record<string, string>> = {
   "pull-request-changed":
     "The pull request moved. Read its new revision and stage a new review before asking for confirmation.",
   "outcome-unknown":
-    "GitHub did not confirm the outcome. Keiko will check GitHub for this exact review without sending it again.",
+    "Keiko could not verify the outcome. Open the pull request on GitHub to check what arrived.",
   "review-rejected":
     "GitHub rejected the review. Check its current state, your permissions, and any inline comments before preparing a new review.",
   "reply-target-unavailable":
@@ -434,9 +435,18 @@ function submissionResult(
   operation: string,
   result: GitHubReviewSubmitResult,
 ): ManagedMcpToolResult {
-  return result.outcome === "refused"
-    ? refusal(operation, result.reason)
-    : { data: { operation, ...result } };
+  if (result.outcome !== "refused") return { data: { operation, ...result } };
+  const failure = refusal(operation, result.reason);
+  if (result.matchingEffectObserved !== true) return failure;
+  return {
+    ...failure,
+    data: {
+      ...failure.data,
+      matchingEffectObserved: true,
+      message:
+        "The same text is already on GitHub. Keiko could not verify the outcome of this attempt.",
+    },
+  };
 }
 
 async function runWorkflow<Context extends ManagedMcpInvocationContext>(

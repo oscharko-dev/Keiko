@@ -22,6 +22,7 @@ import { rewindSchemaFixture } from "./legacySchemaTestFixture.js";
 import { runMigrations } from "./schema.js";
 import { createChatToolMutationStore, readChatToolMutationTurn } from "./chatToolMutations.js";
 import { observedChatToolMutationOutcome } from "./chatToolMutationState.js";
+import { UiStoreError } from "./errors.js";
 import { gitHubReviewJournal } from "../github/reviewJournal.js";
 import { createGitHubConnectionRuntime } from "../github/wiring.js";
 import type {
@@ -784,17 +785,25 @@ it("admits one exact reply body per target and human turn", () => {
   expect(second.begin(target, () => true, original)).toBe("identity-conflict");
 });
 
-it("persists only the GitHub history fingerprint at the guarded dispatch boundary", () => {
+it("keeps the original GitHub creation acknowledgement through cross-Chat readback", () => {
   const f = fixture();
   const key = "a".repeat(64);
-  const fingerprint = `1:${"b".repeat(64)}`;
   const owner = gitHubReviewJournal(f.journal, githubEffect(f.intent));
-  expect(owner.begin(key, () => false, undefined, fingerprint)).toBe("confirmation-required");
-  expect(owner.reviewHistoryFingerprint(key)).toBeUndefined();
+  expect(owner.begin(key, () => false)).toBe("confirmation-required");
+  expect(owner.receipt(key)).toBeUndefined();
   expect(f.journal.find(key)?.phase).toBe("prepared");
-  expect(owner.begin(key, () => true, undefined, fingerprint)).toBeUndefined();
+  expect(() => {
+    owner.acknowledgeReceipt(key, 21);
+  }).toThrow(UiStoreError);
+  expect(owner.begin(key, () => true)).toBeUndefined();
   expect(f.journal.find(key)?.phase).toBe("dispatched");
-  expect(owner.reviewHistoryFingerprint(key)).toBe(fingerprint);
+  expect(owner.receipt(key)).toBeUndefined();
+  owner.acknowledgeReceipt(key, 21);
+  expect(() => {
+    owner.acknowledgeReceipt(key, 22);
+  }).toThrow(UiStoreError);
+  owner.settled(key, { outcome: "refused", reason: "outcome-unknown" });
+  expect(f.journal.find(key)?.outcome).toBe("succeeded-unconfirmed");
   expect(owner.owns(key)).toBe(true);
   const project = f.store.createProject(process.cwd());
   const other = intentFor(
@@ -803,8 +812,15 @@ it("persists only the GitHub history fingerprint at the guarded dispatch boundar
   );
   const readback = gitHubReviewJournal(f.journal, githubEffect(other));
   expect(readback.state(key)).toBe("attempted");
-  expect(readback.reviewHistoryFingerprint(key)).toBe(fingerprint);
+  expect(readback.receipt(key)).toBe(21);
   expect(readback.owns(key)).toBe(false);
+  readback.settled(key, {
+    outcome: "observed",
+    reviewId: 21,
+    url: "https://example.invalid",
+    reconciled: true,
+  });
+  expect(f.journal.find(key)?.outcome).toBe("succeeded");
 });
 
 it("refuses a second review before confirmation when the first outcome is unknown", () => {
@@ -815,6 +831,15 @@ it("refuses a second review before confirmation when the first outcome is unknow
   expect(reviews.check(first)).toBeUndefined();
   expect(reviews.begin(first, () => true)).toBeUndefined();
   expect(reviews.check(second)).toBe("turn-blocked");
+  expect(() => {
+    reviews.settled(first, {
+      outcome: "observed",
+      reviewId: 5,
+      url: "https://example.invalid",
+      reconciled: true,
+    });
+  }).toThrow(UiStoreError);
+  reviews.acknowledgeReceipt(first, 5);
   reviews.settled(first, { outcome: "refused", reason: "outcome-unknown" });
   expect(reviews.check(second)).toBe("turn-blocked");
   expect(f.journal.find(second)).toBeUndefined();
@@ -931,7 +956,7 @@ function replyReadbackFixture(): {
     read,
     write: (): ReturnType<GitHubReviewSubmitPorts["write"]> => {
       attempts += 1;
-      return replyTestResponse({}, 503);
+      return replyTestResponse({ id: 81 }, 201);
     },
     writes: () => attempts,
     reveal: (): void => {
@@ -986,7 +1011,7 @@ it("keeps a native write stopped during admission retryable only with a fresh ap
   const resolveToken = vi.fn(() => "synthetic-connection-token-only");
   const fetchImpl = vi.fn<typeof fetch>(() => {
     remote.reveal();
-    return Promise.resolve(Response.json({ id: 81 }));
+    return Promise.resolve(Response.json({ id: 81 }, { status: 201 }));
   });
   const consume = vi.fn(() => true);
   const ports = (
@@ -1064,7 +1089,7 @@ async function replyStorageTransport(
   const fetchImpl = vi.fn<typeof fetch>((_input, init) => {
     if (init?.method !== "POST") return Promise.resolve(Response.json({ id: 7, login: "fixture" }));
     onWrite();
-    return Promise.resolve(Response.json({ id: 81 }));
+    return Promise.resolve(Response.json({ id: 81 }, { status: 201 }));
   });
   const runtime = createGitHubConnectionRuntime({
     configPath: join(stateDir, "keiko.config.json"),

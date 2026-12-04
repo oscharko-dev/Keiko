@@ -444,20 +444,22 @@ native readback carried `Template none` in their provenance (#4607 AC6).
 
 ### Reconciliation after a lost response (#4609 AC4)
 
-On 2026-12-04, ordinary Chat using the local `keiko-qwen36-35b-8bit` model displayed an exact
-confirmation for a comment. A lab fault discarded the response to the approved native GitHub
-write and withheld the first reconciliation read. Keiko reported `outcome-unknown`. An
-independent GitHub read showed one new review at the confirmed head with a matching normalized
-body. On the person's next request, Keiko returned `observed` for that same native review and
-the review count stayed at one above baseline. There was one dispatch across the two turns and
-zero confirmation cards on the replay.
+On 2026-12-04, ordinary Chat using the verified local `keiko-gemma4-31b-8bit` model showed an exact
+confirmation for a comment. The lab retained GitHub's creation acknowledgement and withheld the
+first readback. Keiko reported `outcome-unknown`. A separate GitHub read showed one review above
+baseline at the confirmed head. The normalized text matched the preview. On the person's next
+request, Keiko reported `observed` for the acknowledged review and GitHub's count stayed one above
+baseline. There was one dispatch across both turns and zero confirmation cards on the replay.
 
-After the journal started recording the pre-dispatch review history, the ordinary Chat walk was
-repeated with the verified local `keiko-gemma4-31b-8bit` model. The lab hid the first readback and
-discarded one write response. The independent count was one above baseline after the loss and again
-after the retry. Keiko returned `observed` for the one native review, its normalized text matched
-the confirmation, and the retry displayed zero confirmation cards. A hermetic journal regression
-edits an older review to match the draft and verifies that the retry still reports `outcome-unknown`.
+A second ordinary Chat discarded GitHub's creation acknowledgement after the write. Independent
+reads again measured one native review above baseline with matching normalized text after the loss
+and after a retry. The retry kept the attempt unconfirmed. The walk recorded one dispatch and
+zero additional confirmation cards.
+
+A hermetic provider regression creates a matching review from another client between preflight
+and dispatch. Another edits a historical review to match the draft. In both tests the original
+attempt has no native receipt. The retry reports a matching review alongside `outcome-unknown`
+and the native write count remains one.
 
 ### Injection fixture in three modes (#4609 AC2)
 

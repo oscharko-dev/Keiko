@@ -46,6 +46,7 @@ function fixture(): {
     reply: unknown;
     status: number;
     applied: boolean;
+    onWrite?: () => void;
   };
 } {
   const controls: ReturnType<typeof fixture>["controls"] = {
@@ -105,6 +106,7 @@ function replyPorts(
 ): GitHubReviewSubmitPorts {
   let state: ReturnType<GitHubReviewSubmitPorts["journal"]["state"]> = "fresh";
   let identity: string | undefined;
+  let receipt: number | undefined;
   const write = vi.fn<GitHubReviewSubmitPorts["write"]>((request) => {
     expect(request).toEqual({
       kind: "reply-review-comment",
@@ -113,6 +115,7 @@ function replyPorts(
       comment: PARENT.id,
       body: REPLY_BODY,
     });
+    controls.onWrite?.();
     if (controls.applied) {
       controls.reply = {
         id: 11,
@@ -136,7 +139,10 @@ function replyPorts(
     consume: () => true,
     failureLog: { record: vi.fn() },
     journal: {
-      reviewHistoryFingerprint: () => undefined,
+      receipt: (_key, digest) => (digest === identity ? receipt : undefined),
+      acknowledgeReceipt: (_key, id): void => {
+        receipt = id;
+      },
       state: (_key, digest) => (digest === identity ? state : "fresh"),
       owns: () => state !== "fresh",
       check: (): ReturnType<GitHubReviewSubmitPorts["journal"]["check"]> => {
@@ -182,25 +188,31 @@ it.each([
   },
 );
 
-it("keeps a replay uncertain when two native replies match its confirmed text", async () => {
-  const { ports, reply, controls } = fixture();
-  controls.applied = false;
-  controls.status = 503;
-  await expect(publishGitHubReviewReply(ports, reply)).resolves.toMatchObject({
-    reason: "outcome-unknown",
-  });
-  controls.earlierReplies = [11, 12].map((id) => ({
-    id,
-    in_reply_to_id: PARENT.id,
-    pull_request_url: PULL_URL,
-    user: { id: reply.access.binding.accountId },
-    body: REPLY_BODY,
-  }));
-  await expect(publishGitHubReviewReply(ports, reply)).resolves.toMatchObject({
-    reason: "outcome-unknown",
-  });
-  expect(ports.write).toHaveBeenCalledOnce();
-});
+it.each([{ ids: [11] }, { ids: [11, 12] }])(
+  "keeps a replay uncertain with matching replies $ids and no receipt",
+  async ({ ids }) => {
+    const { ports, reply, controls } = fixture();
+    controls.applied = false;
+    controls.status = 503;
+    controls.onWrite = (): void => {
+      controls.earlierReplies = ids.map((id) => ({
+        id,
+        in_reply_to_id: PARENT.id,
+        pull_request_url: PULL_URL,
+        user: { id: reply.access.binding.accountId },
+        body: REPLY_BODY,
+      }));
+    };
+    await expect(publishGitHubReviewReply(ports, reply)).resolves.toMatchObject({
+      reason: "outcome-unknown",
+    });
+    await expect(publishGitHubReviewReply(ports, reply)).resolves.toMatchObject({
+      reason: "outcome-unknown",
+      matchingEffectObserved: true,
+    });
+    expect(ports.write).toHaveBeenCalledOnce();
+  },
+);
 
 it.each([
   { ...PARENT, in_reply_to_id: 7 },
@@ -254,25 +266,31 @@ it.each([
   const { ports, reply, controls } = fixture();
   Object.assign(controls, { status, applied });
   const outcome = await publishGitHubReviewReply(ports, reply);
-  if (applied) {
+  if (status === 201) {
     expect(outcome).toMatchObject({
       outcome: "published",
       reviewId: 11,
-      reconciled: status === 503,
+      reconciled: false,
     });
     await expect(publishGitHubReviewReply(ports, reply)).resolves.toMatchObject({
       outcome: "observed",
       reviewId: 11,
-    });
-    await expect(validateGitHubReviewReplyPublication(ports.read, reply)).resolves.toEqual({
-      reason: "reply-already-published",
     });
   } else {
     expect(outcome).toMatchObject({
       outcome: "refused",
       reason: status === 403 ? "access-forbidden" : "outcome-unknown",
     });
+    if (applied)
+      await expect(publishGitHubReviewReply(ports, reply)).resolves.toMatchObject({
+        outcome: "refused",
+        reason: "outcome-unknown",
+      });
   }
+  if (applied)
+    await expect(validateGitHubReviewReplyPublication(ports.read, reply)).resolves.toEqual({
+      reason: "reply-already-published",
+    });
   await expect(
     publishGitHubReviewReply(ports, { ...reply, body: "Different draft" }),
   ).resolves.toMatchObject({

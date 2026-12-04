@@ -217,7 +217,7 @@ describe("GitHub review template source", () => {
     expect(personal).not.toHaveBeenCalled();
   });
 
-  it("uses the personal revision when a committed template cannot be parsed and omits symlinks", async () => {
+  it("refuses an invalid committed template without reading another tier or symlinks", async () => {
     const request = vi
       .fn<GitHubReviewTemplateRequest>()
       .mockResolvedValueOnce(response([{ sha: revision }]))
@@ -228,19 +228,11 @@ describe("GitHub review template source", () => {
         ]),
       )
       .mockResolvedValueOnce(getFile(template.replace("version: 1", "version: unknown")));
-    const loaded = await loadGitHubReviewTemplates(
-      {
-        request,
-        personal: () => [{ body: template, digest: "b".repeat(64), revision: 3 }],
-      },
-      subject,
-    );
+    const personal = vi.fn(() => [{ body: template, digest: "b".repeat(64), revision: 3 }]);
+    const loaded = await loadGitHubReviewTemplates({ request, personal }, subject);
     expect(request).toHaveBeenCalledTimes(3);
     expect(loaded.errors).toEqual([{ code: "invalid-value", key: "version", line: 4 }]);
-    expect(loaded.templates[0]?.source).toEqual({
-      kind: "personal",
-      digest: "b".repeat(64),
-      revision: 3,
-    });
+    expect(loaded.templates).toEqual([]);
+    expect(personal).not.toHaveBeenCalled();
   });
 });

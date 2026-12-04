@@ -14,7 +14,7 @@ import {
   migrateWorkspaceRootObjectIdentities,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 88;
+export const SCHEMA_VERSION = 89;
 
 interface Migration {
   readonly version: number;
@@ -3686,10 +3686,18 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 88,
-    // Bind GitHub review reconciliation to the account's pre-dispatch history. No review data is stored.
+    // Historical fingerprint used by earlier GitHub review preview builds.
     sql: `ALTER TABLE chat_tool_mutations ADD COLUMN github_review_history_fingerprint TEXT
       CHECK (github_review_history_fingerprint IS NULL OR
         (length(github_review_history_fingerprint) BETWEEN 66 AND 81 AND github_review_history_fingerprint NOT GLOB '*[^0-9a-f:]*'));`,
+  },
+  {
+    version: 89,
+    // A native creation acknowledgement binds the exact receipt to its dispatch. A history
+    // fingerprint cannot establish which client made a concurrent write.
+    sql: `ALTER TABLE chat_tool_mutations DROP COLUMN github_review_history_fingerprint;
+      ALTER TABLE chat_tool_mutations ADD COLUMN github_native_effect_id INTEGER
+        CHECK (github_native_effect_id IS NULL OR github_native_effect_id BETWEEN 1 AND 9007199254740991);`,
   },
 ];
 

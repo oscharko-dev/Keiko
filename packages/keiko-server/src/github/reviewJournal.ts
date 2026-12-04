@@ -3,7 +3,7 @@ import type {
   GitHubReviewJournalRefusal,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import { sameMutationIdentity } from "../store/chatToolMutationState.js";
+import { journalConflict, sameMutationIdentity } from "../store/chatToolMutationState.js";
 import { UiStoreError } from "../store/errors.js";
 import type {
   ChatToolMutationRecord,
@@ -43,10 +43,9 @@ function beginGitHubEffect(
   store: ChatToolMutationStore,
   intent: McpChatToolMutationIntent,
   guard: () => boolean,
-  historyFingerprint: string | undefined,
 ): GitHubReviewJournalRefusal | undefined {
   try {
-    return dispatchGitHubEffect(store, intent, guard, historyFingerprint);
+    return dispatchGitHubEffect(store, intent, guard);
   } catch (error) {
     if (error instanceof UiStoreError && error.status === 409)
       return journalRefusal(store.checkRetryableEffect(intent)) ?? "identity-conflict";
@@ -58,7 +57,6 @@ function dispatchGitHubEffect(
   store: ChatToolMutationStore,
   intent: McpChatToolMutationIntent,
   guard: () => boolean,
-  historyFingerprint: string | undefined,
 ): GitHubReviewJournalRefusal | undefined {
   const refusal = journalRefusal(store.checkRetryableEffect(intent));
   if (refusal !== undefined) return refusal;
@@ -71,16 +69,12 @@ function dispatchGitHubEffect(
     if (prepared.kind !== "prepared") return "identity-conflict";
   }
   const approval: { accepted?: boolean } = {};
-  const started = store.beginDispatch(
-    invocationId,
-    () => {
-      const record = store.find(invocationId);
-      if (record === undefined || !sameMutationIdentity(record, intent)) return false;
-      approval.accepted = guard();
-      return approval.accepted;
-    },
-    historyFingerprint,
-  );
+  const started = store.beginDispatch(invocationId, () => {
+    const record = store.find(invocationId);
+    if (record === undefined || !sameMutationIdentity(record, intent)) return false;
+    approval.accepted = guard();
+    return approval.accepted;
+  });
   if (started) return undefined;
   if (approval.accepted === false) return "confirmation-required";
   return journalRefusal(store.checkRetryableEffect(intent)) ?? "identity-conflict";
@@ -122,10 +116,12 @@ export function gitHubReviewJournal(
       const record = store.find(key);
       return record?.chatId === identity.chatId && record.actorId === identity.actorId;
     },
-    reviewHistoryFingerprint: (key) => store.gitHubReviewHistoryFingerprint(key),
+    receipt: (key, bodyDigest) => store.gitHubNativeEffectId(exactEffectId(key, bodyDigest)),
+    acknowledgeReceipt: (key, id, bodyDigest): void => {
+      store.acknowledgeMcp(exactEffectId(key, bodyDigest), true, id);
+    },
     check: (key, bodyDigest) => journalRefusal(store.checkRetryableEffect(intent(key, bodyDigest))),
-    begin: (key, guard, bodyDigest, historyFingerprint) =>
-      beginGitHubEffect(store, intent(key, bodyDigest), guard, historyFingerprint),
+    begin: (key, guard, bodyDigest) => beginGitHubEffect(store, intent(key, bodyDigest), guard),
     settled: (key, result, bodyDigest): void => {
       settleGitHubEffect(store, exactEffectId(key, bodyDigest), result);
     },
@@ -137,19 +133,37 @@ function settleGitHubEffect(
   id: string,
   result: Parameters<GitHubReviewJournal["settled"]>[1],
 ): void {
+  if (result.outcome === "refused") {
+    settleGitHubRefusal(store, id, result);
+    return;
+  }
+  const receipt = store.gitHubNativeEffectId(id);
   if (result.outcome === "observed") {
+    if (receipt !== result.reviewId) throw journalConflict();
     store.acknowledgeManagedReadback(id);
     return;
   }
-  if (store.find(id)?.outcome === "succeeded") return;
-  if (result.outcome === "refused" && result.notDispatched === true) {
+  if (receipt === undefined) store.acknowledgeMcp(id, true, result.reviewId);
+  else if (receipt !== result.reviewId) throw journalConflict();
+  store.settle(id, "succeeded");
+}
+
+function settleGitHubRefusal(
+  store: ChatToolMutationStore,
+  id: string,
+  result: Extract<Parameters<GitHubReviewJournal["settled"]>[1], { outcome: "refused" }>,
+): void {
+  const prior = store.find(id);
+  if (prior?.outcome === "succeeded") return;
+  if (result.notDispatched === true) {
     store.settleManagedNonEffect(id, { kind: "not-dispatched" });
     return;
   }
-  if (result.outcome === "refused" && result.providerRejection !== undefined) {
+  if (result.providerRejection !== undefined) {
     store.settleManagedNonEffect(id, { kind: "rejected", status: result.providerRejection });
     return;
   }
-  if (result.outcome === "published") store.acknowledgeMcp(id, true);
-  store.settle(id, result.outcome === "published" ? "succeeded" : "unknown");
+  const acknowledged =
+    prior?.sourceKind === "configured-mcp" && prior.protocolOutcome === "success";
+  store.settle(id, acknowledged ? "succeeded-unconfirmed" : "unknown");
 }

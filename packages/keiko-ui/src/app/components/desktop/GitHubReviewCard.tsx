@@ -93,7 +93,14 @@ function ReviewContent({ review }: { readonly review: GitHubReviewResult }): Rea
     case "draft":
       return <Draft review={review} />;
     case "refused":
-      return <output>{t(review.message, { maximum: String(review.maximum ?? 0) })}</output>;
+      return (
+        <>
+          {review.matchingEffectObserved === true ? (
+            <p>{t("githubReview.alreadyPublished")}</p>
+          ) : null}
+          <output>{t(review.message, { maximum: String(review.maximum ?? 0) })}</output>
+        </>
+      );
     case "published":
       return <PublishedReview review={review} />;
   }

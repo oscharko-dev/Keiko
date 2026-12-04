@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createGitHubRepositoryScope } from "@oscharko-dev/keiko-connectors/github-provider";
+import type { ChatToolAuthorityEnvelope } from "@oscharko-dev/keiko-contracts";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
@@ -37,7 +38,12 @@ const scoped = {
   },
 } as const;
 
-function nativeStore(registerCleanup: (callback: () => void) => void): {
+type Mode = ChatToolAuthorityEnvelope["effectiveMode"];
+
+function nativeStore(
+  registerCleanup: (callback: () => void) => void,
+  requestedMode: Mode,
+): {
   readonly store: ReturnType<typeof buildUiStoreOverDatabase>;
   readonly snapshots: ReturnType<typeof createCodingRuntimeSnapshotStore>;
   readonly replaceTurn: () => void;
@@ -56,7 +62,7 @@ function nativeStore(registerCleanup: (callback: () => void) => void): {
     runId: RUN,
     state: "running",
     revision: 1,
-    requestedMode: "governed-assist",
+    requestedMode,
     runtimeSource: "keiko-sidecar",
     modelSource: "keiko-model-gateway",
     createdAt: now,
@@ -149,7 +155,10 @@ function transportFixture(): {
 
 type Owner = ReturnType<typeof createCodingGitHubReviews>;
 
-function fixture(registerCleanup: (callback: () => void) => void): {
+function fixture(
+  registerCleanup: (callback: () => void) => void,
+  mode: Mode = "governed-assist",
+): {
   readonly owner: Owner;
   readonly context: ManagedMcpInvocationContext;
   readonly write: ReturnType<typeof transportFixture>["write"];
@@ -158,7 +167,7 @@ function fixture(registerCleanup: (callback: () => void) => void): {
   readonly abort: () => void;
   readonly replaceTurn: () => void;
 } {
-  const { store, snapshots, replaceTurn } = nativeStore(registerCleanup);
+  const { store, snapshots, replaceTurn } = nativeStore(registerCleanup, mode);
   const { transport, write, beforeReviews } = transportFixture();
   const controller = new AbortController();
   let mayWrite = true;
@@ -287,27 +296,35 @@ it("does not accept a confirmation after the reviewed user turn changes", async 
   expect(f.write).not.toHaveBeenCalled();
 });
 
-it("releases the exact reviewed draft on the unchanged turn after a grant is consumed", async ({
-  onTestFinished,
-}) => {
-  const f = fixture(onTestFinished);
-  const request = await preview(f);
-  expect(f.owner.authorize(request)).toBe(true);
-  const githubWrite = f.owner.consume(SUBMIT, request.args, request);
-  if (githubWrite === undefined) throw new Error("Missing grant after approval");
-  const { draftId, digest } = request.args;
-  if (typeof draftId !== "string" || typeof digest !== "string") throw new Error("Missing draft");
-  await expect(
-    f.owner.session({ ...f.context, githubWrite }).submit(draftId, digest, "COMMENT", ""),
-  ).resolves.toMatchObject({
-    outcome: "refused",
-    reason: "access-forbidden",
-  });
-  await expect(f.owner.preview(SUBMIT, request.args)).resolves.toEqual({
-    reason: "review-rejected",
-  });
-  expect(f.write).toHaveBeenCalledTimes(1);
-});
+it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
+  "writes in Workbench mode %s only after the exact grant is consumed",
+  async (mode) => {
+    const f = fixture(onTestFinished, mode);
+    const request = await preview(f);
+    const { draftId, digest } = request.args;
+    if (typeof draftId !== "string" || typeof digest !== "string") throw new Error("Missing draft");
+    await expect(
+      f.owner.session(f.context).submit(draftId, digest, "COMMENT", ""),
+    ).resolves.toMatchObject({
+      outcome: "refused",
+    });
+    expect(f.write).not.toHaveBeenCalled();
+    expect(f.owner.authorize(request)).toBe(true);
+    expect(f.write).not.toHaveBeenCalled();
+    const githubWrite = f.owner.consume(SUBMIT, request.args, request);
+    if (githubWrite === undefined) throw new Error("Missing grant after approval");
+    await expect(
+      f.owner.session({ ...f.context, githubWrite }).submit(draftId, digest, "COMMENT", ""),
+    ).resolves.toMatchObject({
+      outcome: "refused",
+      reason: "access-forbidden",
+    });
+    await expect(f.owner.preview(SUBMIT, request.args)).resolves.toEqual({
+      reason: "review-rejected",
+    });
+    expect(f.write).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("expires an unclaimed approval before the longer task authority ends", async ({
   onTestFinished,

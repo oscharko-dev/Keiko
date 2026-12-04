@@ -1697,6 +1697,7 @@
     "keiko-server/coding-runtime/codexAppServerProtocol",
     "keiko-server/coding-runtime/codexRuntimeComposition",
     "keiko-server/coding-runtime/codingCommitProofCause",
+    "keiko-server/coding-runtime/codingGitHubNativeCall",
     "keiko-server/coding-runtime/codingGitHubPodMcp",
     "keiko-server/coding-runtime/codingGitHubReviews",
     "keiko-server/coding-runtime/codingHistoryRoutes",

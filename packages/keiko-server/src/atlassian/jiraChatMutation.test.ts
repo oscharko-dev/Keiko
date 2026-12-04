@@ -1722,7 +1722,7 @@ it("retains acknowledged uncertainty when terminal persistence fails", async () 
     checkRetryableEffect: journal.checkRetryableEffect.bind(journal),
     settleManagedNonEffect: journal.settleManagedNonEffect.bind(journal),
     acknowledgeManagedReadback: journal.acknowledgeManagedReadback.bind(journal),
-    gitHubReviewHistoryFingerprint: journal.gitHubReviewHistoryFingerprint.bind(journal),
+    gitHubNativeEffectId: journal.gitHubNativeEffectId.bind(journal),
     beginDispatch: journal.beginDispatch.bind(journal),
     acknowledge: journal.acknowledge.bind(journal),
     acknowledgeMcp: journal.acknowledgeMcp.bind(journal),

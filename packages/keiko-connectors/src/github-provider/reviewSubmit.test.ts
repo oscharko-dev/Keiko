@@ -56,7 +56,7 @@ function fixture(): {
     string,
     { turn: number; state: "attempted" | "rejected" | "not-dispatched" }
   >();
-  const history = new Map<string, string>();
+  const receipts = new Map<string, number>();
   const consume = vi.fn(() => true);
   const write = vi.fn<GitHubReviewSubmitPorts["write"]>((operation) => {
     expect(operation).toEqual({
@@ -76,7 +76,7 @@ function fixture(): {
         headers: new Headers(),
         body: {},
       });
-    return Promise.reject(new Error("Synthetic lost response"));
+    return reply(review);
   });
   const state: GitHubReviewSubmitPorts["journal"]["state"] = (key) => {
     const record = seen.get(key);
@@ -92,13 +92,15 @@ function fixture(): {
     journal: {
       state,
       owns: (key) => seen.has(key),
-      reviewHistoryFingerprint: (key) => history.get(key),
+      receipt: (key) => receipts.get(key),
+      acknowledgeReceipt: (key, id): void => {
+        receipts.set(key, id);
+      },
       check: () => undefined,
-      begin: (key, guard, _bodyDigest, historyFingerprint) => {
+      begin: (key, guard) => {
         if (state(key) !== "fresh") return "identity-conflict";
         if (!guard()) return "confirmation-required";
         seen.set(key, { turn, state: "attempted" });
-        if (historyFingerprint !== undefined) history.set(key, historyFingerprint);
         return undefined;
       },
       settled: (key, result) => {
@@ -142,15 +144,23 @@ it("does not write without a current confirmation or if one cannot be consumed",
   expect(write).not.toHaveBeenCalled();
 });
 
-it("reconciles one review after GitHub applied the write and lost the response", async () => {
+it("reconciles the acknowledged review after the first native readback is lost", async () => {
   const { ports, write, consume } = fixture();
-  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
-    outcome: "published",
-    reviewId: 42,
-    reconciled: true,
+  let first = true;
+  const read: GitHubReviewSubmitPorts["read"] = (operation) => {
+    if (first && operation.kind === "rest" && operation.path.endsWith("/reviews/42")) {
+      first = false;
+      return Promise.reject(new Error("Synthetic lost readback"));
+    }
+    return ports.read(operation);
+  };
+  const current = { ...ports, read };
+  await expect(publishGitHubReview(current, draft, "APPROVE")).resolves.toEqual({
+    outcome: "refused",
+    reason: "outcome-unknown",
   });
   await expect(
-    publishGitHubReview(ports, { ...draft, id: "second-draft" }, "APPROVE"),
+    publishGitHubReview(current, { ...draft, id: "second-draft" }, "APPROVE"),
   ).resolves.toMatchObject({ outcome: "observed", reviewId: 42, reconciled: true });
   expect(write).toHaveBeenCalledTimes(1);
   expect(consume).toHaveBeenCalledTimes(1);
@@ -178,7 +188,40 @@ it("keeps an edited historical review out of immediate and later readback", asyn
   const current = { ...ports, read, write };
   const uncertain = { outcome: "refused", reason: "outcome-unknown" };
   await expect(publishGitHubReview(current, draft, "APPROVE")).resolves.toEqual(uncertain);
+  await expect(publishGitHubReview(current, draft, "APPROVE")).resolves.toEqual({
+    ...uncertain,
+    matchingEffectObserved: true,
+  });
+  expect(write).toHaveBeenCalledOnce();
+});
+
+it("keeps a concurrent identical review unconfirmed without this attempt's native receipt", async () => {
+  const { ports } = fixture();
+  const concurrent = {
+    id: 21,
+    user: { id: draft.accountId },
+    commit_id: head,
+    state: "APPROVED",
+    body,
+  };
+  let visible = false;
+  const write = vi.fn<GitHubReviewSubmitPorts["write"]>(() => {
+    visible = true;
+    return Promise.reject(new Error("Synthetic lost response without a new review"));
+  });
+  const read: GitHubReviewSubmitPorts["read"] = (operation) => {
+    if (operation.kind !== "rest") return ports.read(operation);
+    if (operation.path.endsWith("/reviews")) return reply(visible ? [concurrent] : []);
+    if (operation.path.endsWith("/reviews/21")) return reply(concurrent);
+    return ports.read(operation);
+  };
+  const current = { ...ports, read, write };
+  const uncertain = { outcome: "refused", reason: "outcome-unknown" };
   await expect(publishGitHubReview(current, draft, "APPROVE")).resolves.toEqual(uncertain);
+  await expect(publishGitHubReview(current, draft, "APPROVE")).resolves.toEqual({
+    ...uncertain,
+    matchingEffectObserved: true,
+  });
   expect(write).toHaveBeenCalledOnce();
 });
 
@@ -271,7 +314,7 @@ it("reports a verified review on the confirmed revision if the pull request move
   await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toMatchObject({
     outcome: "published",
     reviewId: 42,
-    reconciled: true,
+    reconciled: false,
     revisionState: "superseded",
   });
   expect(write).toHaveBeenCalledTimes(1);
@@ -378,19 +421,19 @@ it.each([
   expect(write).toHaveBeenCalledOnce();
 });
 
-it("reconciles an unproven 503 when GitHub already applied the review", async () => {
+it("leaves an applied review unknown if the creation receipt was lost", async () => {
   const { ports, write, loseResponseWithStatus, nextTurn } = fixture();
   loseResponseWithStatus(503);
-  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
-    outcome: "published",
-    reviewId: 42,
-    reconciled: true,
-  });
+  const unknown = { outcome: "refused", reason: "outcome-unknown" };
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual(unknown);
   nextTurn();
-  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
-    outcome: "observed",
-    reviewId: 42,
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
+    ...unknown,
+    matchingEffectObserved: true,
   });
+  await expect(
+    ports.read({ kind: "rest", accept: "json", path: "/reviews", query: new URLSearchParams() }),
+  ).resolves.toMatchObject({ body: [{ id: 42, body }] });
   expect(write).toHaveBeenCalledTimes(1);
 });
 
@@ -473,20 +516,23 @@ it("keeps a write read-only across turns when connection storage fails during re
   expect(consume).toHaveBeenCalledOnce();
 });
 
-it.each([503, 408, 429])("reconciles an unproven HTTP %i without sending again", async (status) => {
-  const { ports, write, consume } = fixture();
-  write.mockResolvedValueOnce({ kind: "response", status, headers: new Headers(), body: {} });
-  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
-    outcome: "refused",
-    reason: "outcome-unknown",
-  });
-  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
-    outcome: "refused",
-    reason: "outcome-unknown",
-  });
-  expect(write).toHaveBeenCalledTimes(1);
-  expect(consume).toHaveBeenCalledTimes(1);
-});
+it.each([503, 408, 429])(
+  "keeps an unproven HTTP %i uncertain without sending again",
+  async (status) => {
+    const { ports, write, consume } = fixture();
+    write.mockResolvedValueOnce({ kind: "response", status, headers: new Headers(), body: {} });
+    await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
+      outcome: "refused",
+      reason: "outcome-unknown",
+    });
+    await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
+      outcome: "refused",
+      reason: "outcome-unknown",
+    });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(consume).toHaveBeenCalledTimes(1);
+  },
+);
 
 it.each([
   ["pull-request-changed", { ...upstreamPull, head: { sha: "f".repeat(40) } }],
@@ -530,7 +576,7 @@ it("leaves a pending review untouched and refuses an anchor outside a complete h
   expect(consume).not.toHaveBeenCalled();
 });
 
-it("reconciles a published review after the first thousand history entries", async () => {
+it("checks a thousand historical reviews before dispatch and reads only the acknowledged ID on replay", async () => {
   const { ports, write, consume } = fixture();
   const requestedPages: number[] = [];
   const published = {
@@ -563,12 +609,18 @@ it("reconciles a published review after the first thousand history entries", asy
       more,
     });
   };
-  await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toMatchObject({
+  const current = { ...ports, read };
+  await expect(publishGitHubReview(current, draft, "APPROVE")).resolves.toMatchObject({
     outcome: "published",
+    reviewId: 42,
+    reconciled: false,
+  });
+  await expect(publishGitHubReview(current, draft, "APPROVE")).resolves.toMatchObject({
+    outcome: "observed",
     reviewId: 42,
     reconciled: true,
   });
-  expect(requestedPages.filter((page) => page === 11)).toHaveLength(2);
+  expect(requestedPages).toEqual(Array.from({ length: 11 }, (_, index) => index + 1));
   expect(write).toHaveBeenCalledOnce();
   expect(consume).toHaveBeenCalledOnce();
 });

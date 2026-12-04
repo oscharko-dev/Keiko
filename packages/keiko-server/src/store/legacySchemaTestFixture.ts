@@ -35,6 +35,15 @@ interface VersionRollback {
 // `coding_runtime_snapshots` (no column added), so there is nothing to structurally undo at fixture
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
+  {
+    version: 89,
+    sql: `ALTER TABLE chat_tool_mutations DROP COLUMN github_native_effect_id;
+      ${migrationSql(88)}`,
+  },
+  {
+    version: 88,
+    sql: "ALTER TABLE chat_tool_mutations DROP COLUMN github_review_history_fingerprint;",
+  },
   { version: 87, sql: "ALTER TABLE chats DROP COLUMN github_pod_state_json;" },
   { version: 80, sql: "DROP INDEX idx_messages_user_chat_ts;" },
   { version: 79, sql: "DROP TABLE jira_report_exports;" },
@@ -123,7 +132,7 @@ const ROLLBACKS: readonly VersionRollback[] = [
     version: 34,
     sql: `ALTER TABLE coding_runtime_snapshots DROP COLUMN pause_reason;`,
   },
-  { version: 32, sql: `DROP TABLE git_journey_outcomes;\n${originalJourneyTableSql()}` },
+  { version: 32, sql: `DROP TABLE git_journey_outcomes;\n${migrationSql(27)}` },
   {
     version: 31,
     sql: `ALTER TABLE coding_runtime_description_jobs DROP COLUMN generation_binding;`,
@@ -286,9 +295,9 @@ const ROLLBACKS: readonly VersionRollback[] = [
   { version: 14, sql: `DROP TABLE workspace_trust_records;` },
 ];
 
-function originalJourneyTableSql(): string {
-  const migration = MIGRATIONS.find((entry) => entry.version === 27);
-  if (migration === undefined) throw new Error("Missing original journey table migration");
+function migrationSql(version: number): string {
+  const migration = MIGRATIONS.find((entry) => entry.version === version);
+  if (migration === undefined) throw new Error(`Missing migration ${String(version)}`);
   return migration.sql;
 }
 

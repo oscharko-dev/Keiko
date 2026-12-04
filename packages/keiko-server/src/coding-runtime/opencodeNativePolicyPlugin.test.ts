@@ -182,6 +182,17 @@ it("binds GitHub writes to the native producer call without changing the approva
     source: { type: "tool", messageID, id },
   });
   expect(harness.requests[0]?.mcpInput).toEqual(args);
+
+  const withoutSource = { ...args, [GITHUB_NATIVE_CALL_FIELD]: { callId: "model-supplied" } };
+  await harness.evaluate({
+    action,
+    sessionID,
+    resources: [],
+    effect: "ask",
+    metadata: { input: withoutSource },
+  });
+  expect(withoutSource).toEqual(args);
+  expect(harness.requests[1]?.mcpInput).toEqual(args);
 });
 
 describe("generated native policy plugin resource bounds (#3897)", () => {

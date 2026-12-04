@@ -1634,11 +1634,13 @@ the closed reason, and successful readbacks distinguish a reconciled effect. Sta
 turn, capacity limit, or action identity conflict has a distinct refusal. A Workbench call with
 arguments that match a live grant and a missing or mismatched native identity records
 `confirmation-conflict` before provider dispatch. Readback records an advisory when the head or
-base revision changed or the current revision cannot be verified. Recovery of a review with an
-uncertain response compares the native history to a fingerprint held in the existing mutation
-row. Missing or changed history leaves the outcome `outcome-unknown`. Exact readback settles the
-existing mutation row and records the settled event under its original
-effect identity. When GitHub omits an inline comment's line or side from the REST review, readback joins
+base revision changed or the current revision cannot be verified. The native creation receipt
+records a `response` event on the mutation journal before readback. The associated native ID is
+retained locally in that mutation row and stays out of the Activity Log. A missing receipt leaves
+the journal outcome `unknown`. A receipt without exact readback leaves the journal outcome
+`succeeded-unconfirmed`. Both use `outcome-unknown` in the review workflow. Exact readback settles
+the existing mutation row under its original effect identity. When GitHub omits an inline comment's
+line or side from the REST review, readback joins
 its native comment ID to the original anchor in the pull request's review threads. The fallback
 requests anchor metadata only. Native comment pages are bounded by the confirmed count. A
 byte-truncated page restarts the scan with a smaller page size before exact readback can settle.

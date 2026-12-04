@@ -6,7 +6,7 @@ import {
 
 export const CODING_GITHUB_SERVER_NAME = "keiko-github";
 export const GITHUB_NATIVE_CALL_FIELD = "__keikoGitHubNativeCall";
-const WRITE_TOOLS = [GITHUB_SUBMIT_REVIEW, GITHUB_REPLY_TO_REVIEW_COMMENT] as const;
+const WRITE_TOOLS: readonly string[] = [GITHUB_SUBMIT_REVIEW, GITHUB_REPLY_TO_REVIEW_COMMENT];
 export const GITHUB_NATIVE_WRITE_ACTIONS = WRITE_TOOLS.map((tool) =>
   mcpToolAction(CODING_GITHUB_SERVER_NAME, tool),
 );
@@ -45,7 +45,7 @@ export function gitHubNativeCallIdentity(value: unknown): GitHubNativeCall | und
 }
 
 function writeTool(value: unknown): boolean {
-  return WRITE_TOOLS.some((tool) => tool === value);
+  return typeof value === "string" && WRITE_TOOLS.includes(value);
 }
 
 function releaseNativeCallBinding(message: unknown):
@@ -92,7 +92,7 @@ export async function bindGitHubNativeCall(request: Request): Promise<{
   const headers = new Headers(request.headers);
   headers.delete("content-length");
   return {
-    request: new Request(request, { headers, body: binding.body }),
+    request: new Request(request, { method: "POST", headers, body: binding.body }),
     identity: binding.identity,
   };
 }

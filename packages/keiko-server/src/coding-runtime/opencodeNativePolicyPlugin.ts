@@ -175,8 +175,10 @@ function mcpMutationSource(): readonly string[] {
     "function bindGitHubNativeCall(event) {",
     "  if (!isMcpTool(event.action) || !GITHUB_NATIVE_WRITES.has(event.action)) return;",
     "  const input = event.metadata?.input;",
+    "  if (!input || typeof input !== 'object' || Array.isArray(input)) return;",
+    "  delete input[GITHUB_NATIVE_CALL_FIELD];",
     "  const call = source(event.source);",
-    "  if (!input || typeof input !== 'object' || Array.isArray(input) || call === null) return;",
+    "  if (call === null) return;",
     "  input[GITHUB_NATIVE_CALL_FIELD] = { sessionId: event.sessionID, messageId: call.messageID, callId: call.id };",
     "}",
   ];

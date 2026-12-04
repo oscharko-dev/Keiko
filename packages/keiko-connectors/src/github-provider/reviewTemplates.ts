@@ -350,7 +350,7 @@ function selected(
     return true;
   });
   return {
-    templates: work.unavailable.length === 0 ? templates : [],
+    templates: work.unavailable.length === 0 && work.errors.length === 0 ? templates : [],
     errors: work.errors,
     unavailable: work.unavailable,
     truncated: work.truncated,
@@ -446,7 +446,12 @@ async function selectRemoteSources(
 }
 
 function canFallBack(choice: GitHubReviewTemplateSelection): boolean {
-  return choice.templates.length === 0 && choice.unavailable.length === 0 && !choice.truncated;
+  return (
+    choice.templates.length === 0 &&
+    choice.errors.length === 0 &&
+    choice.unavailable.length === 0 &&
+    !choice.truncated
+  );
 }
 
 function personalTemplates(options: TemplateOptions, work: SelectionWork): void {

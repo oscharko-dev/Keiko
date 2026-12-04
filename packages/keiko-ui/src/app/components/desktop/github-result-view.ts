@@ -147,6 +147,7 @@ export type GitHubReviewResult =
       readonly kind: "refused";
       readonly message: WidgetMessageKey;
       readonly maximum?: number;
+      readonly matchingEffectObserved?: true;
     };
 
 interface GitHubReviewTemplateView {
@@ -266,7 +267,13 @@ function workflowRefusal(data: GitHubResultRecord): GitHubReviewResult {
     };
   const message =
     REVIEW_REFUSALS.get(data.reason) ?? gitHubReadRefusalHint(gitHubResultText(data.reason));
-  return { kind: "refused", message: message ?? "githubReview.refusedNextStep" };
+  return {
+    kind: "refused",
+    message: message ?? "githubReview.refusedNextStep",
+    ...(data.reason === "outcome-unknown" && data.matchingEffectObserved === true
+      ? { matchingEffectObserved: true as const }
+      : {}),
+  };
 }
 
 const DRAFT_OMISSION_LABELS = {
