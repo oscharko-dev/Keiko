@@ -11,8 +11,8 @@ import type { GitHubReadRefusal } from "./refusals.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 import { gitHubReviewContentDigest, normalizeGitHubReviewText } from "./reviewBody.js";
 import {
-  fetchFactPages,
   fetchGitHubReviewAnchors,
+  gitHubPublicationPages,
   type FactRow,
   type GitHubInlineAnchor,
 } from "./reviewFactsReads.js";
@@ -311,17 +311,17 @@ async function reconcile(
   event: GitHubReviewEvent,
   pull: GitHubReviewPull,
 ): Promise<GitHubReviewSubmitResult> {
-  const page = await fetchFactPages(read, pull, "github.reviews");
-  if ("reason" in page) return refused("outcome-unknown");
-  const matches: number[] = [];
-  for (const review of page.all) {
-    const id = candidate(draft, event, review);
-    if (id !== undefined && (await reviewMatches(read, draft, event, id))) matches.push(id);
+  let match: number | undefined;
+  for await (const page of gitHubPublicationPages(read, pull, "github.reviews")) {
+    if ("reason" in page) return refused("outcome-unknown");
+    for (const review of page) {
+      const id = candidate(draft, event, review);
+      if (id === undefined || !(await reviewMatches(read, draft, event, id))) continue;
+      if (match !== undefined) return refused("outcome-unknown");
+      match = id;
+    }
   }
-  const [id] = matches;
-  return id === undefined || matches.length > 1
-    ? refused("outcome-unknown")
-    : published(draft, id, true);
+  return match === undefined ? refused("outcome-unknown") : published(draft, match, true);
 }
 
 function hunk(
@@ -368,19 +368,31 @@ async function validateDraft(
   if (pull.snapshot.head !== draft.head) return "pull-request-changed";
   if (pull.state === "closed") return "closed-pull-request";
   if (event !== "COMMENT" && pull.authorId === draft.accountId) return "own-pull-request";
-  const reviews = await fetchFactPages(read, pull, "github.reviews");
-  if ("reason" in reviews)
-    return reviews.reason === "page-limit" ? "github-response-unavailable" : reviews.reason;
-  if (
-    reviews.all.some(
-      (row) => row.state === "PENDING" && gitHubJsonObject(row.user)?.id === draft.accountId,
-    )
-  )
-    return "review-already-pending";
   return (
-    (await reviewAlreadyExists(read, reviews.all, draft, event)) ??
+    (await reviewHistoryRefusal(read, pull, draft, event)) ??
     validateGitHubReviewAnchors(read, draft.comments, pull)
   );
+}
+
+async function reviewHistoryRefusal(
+  read: GitHubReviewRead,
+  pull: GitHubReviewPull,
+  draft: GitHubReviewDraft,
+  event: GitHubReviewEvent,
+): Promise<GitHubReviewSubmitFailure | undefined> {
+  let earlier: GitHubReviewSubmitFailure | undefined;
+  for await (const reviews of gitHubPublicationPages(read, pull, "github.reviews")) {
+    if ("reason" in reviews) return reviews.reason;
+    if (
+      reviews.some(
+        (row) => row.state === "PENDING" && gitHubJsonObject(row.user)?.id === draft.accountId,
+      )
+    )
+      return "review-already-pending";
+    earlier ??= await reviewAlreadyExists(read, reviews, draft, event);
+    if (earlier === "github-response-unavailable") return earlier;
+  }
+  return earlier;
 }
 
 export async function validateGitHubReviewAnchors(
@@ -389,16 +401,18 @@ export async function validateGitHubReviewAnchors(
   pull: GitHubReviewPull,
 ): Promise<GitHubReviewSubmitFailure | undefined> {
   if (comments.length === 0) return undefined;
-  const files = await fetchFactPages(read, pull, "github.pull-request-files");
-  if ("reason" in files)
-    return files.reason === "page-limit" ? "github-response-unavailable" : files.reason;
-  if (
-    !comments.every((comment) =>
-      anchorInPatch(comment, files.all.find((file) => file.filename === comment.path)?.patch),
-    )
-  )
-    return "inline-anchor-invalid";
-  return undefined;
+  const remaining = new Set(comments);
+  for await (const files of gitHubPublicationPages(read, pull, "github.pull-request-files")) {
+    if ("reason" in files) return files.reason;
+    for (const comment of remaining) {
+      const file = files.find(({ filename }) => filename === comment.path);
+      if (file === undefined) continue;
+      if (!anchorInPatch(comment, file.patch)) return "inline-anchor-invalid";
+      remaining.delete(comment);
+    }
+    if (remaining.size === 0) return undefined;
+  }
+  return "inline-anchor-invalid";
 }
 
 function nativeRefusalStatus(response: GitHubHttpReadResult): number | undefined {
@@ -624,17 +638,33 @@ async function findReply(
   reply: ReviewReply,
 ): Promise<GitHubReviewSubmitResult> {
   try {
-    const page = await fetchFactPages(ports.read, reply.access.pull, "github.review-comments");
-    if ("reason" in page) return refused("outcome-unknown");
-    const matches = page.all.filter((row) => replyMatches(reply, row));
-    const id = nativeId(matches[0]?.id);
-    return matches.length === 1 && id !== undefined
-      ? replyResult(reply, id, true)
-      : refused("outcome-unknown");
+    const id = await priorReplyIdentity(ports.read, reply);
+    return id === undefined ? refused("outcome-unknown") : replyResult(reply, id, true);
   } catch (error) {
     ports.failureLog.record(error);
     return refused("outcome-unknown");
   }
+}
+
+async function priorReplyIdentity(
+  read: GitHubReviewRead,
+  reply: ReviewReply,
+): Promise<number | undefined> {
+  let match: number | undefined;
+  for await (const page of gitHubPublicationPages(
+    read,
+    reply.access.pull,
+    "github.review-comments",
+  )) {
+    if ("reason" in page) return undefined;
+    for (const row of page) {
+      if (!replyMatches(reply, row)) continue;
+      const id = nativeId(row.id);
+      if (id === undefined || match !== undefined) return undefined;
+      match = id;
+    }
+  }
+  return match;
 }
 
 async function sendReply(
@@ -734,12 +764,11 @@ async function existingReplyRefusal(
   latest: GitHubReviewPull,
   reply: ReviewReply,
 ): Promise<GitHubReviewSubmitFailure | undefined> {
-  const earlier = await fetchFactPages(read, latest, "github.review-comments");
-  if ("reason" in earlier)
-    return earlier.reason === "page-limit" ? "github-response-unavailable" : earlier.reason;
-  return earlier.all.some((row) => replyMatches(reply, row))
-    ? "reply-already-published"
-    : undefined;
+  for await (const earlier of gitHubPublicationPages(read, latest, "github.review-comments")) {
+    if ("reason" in earlier) return earlier.reason;
+    if (earlier.some((row) => replyMatches(reply, row))) return "reply-already-published";
+  }
+  return undefined;
 }
 
 export async function readGitHubReviewReplyTarget(

@@ -1054,3 +1054,10 @@ clean export of `e984b9daa` on 2026-12-04: all nine updater Chromium cases passe
 the three producer records were refreshed and pass `npm run check:update-ui-evidence`, the
 fourteen captures were kept, and the editor bundle evidence recorded there passes
 `npm run check:editor-release-evidence`.
+
+## GitHub review workflow labels — 2026-12-04 (#4629)
+
+The original nine Chromium cases passed in 1.7 minutes in an isolated Linux arm64 checkout of
+`43bbeac9d` with Node 26.13.1 and Liberation fonts. The three updater records bind the English and
+German catalogs from that run, and the freshness check passed. The same build passed Editor B1,
+B2 and B3 with a byte-identical committed editor bundle record.

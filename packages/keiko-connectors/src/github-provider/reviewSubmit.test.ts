@@ -282,78 +282,148 @@ it("leaves a pending review untouched and refuses an anchor outside a complete h
   expect(consume).not.toHaveBeenCalled();
 });
 
-it.each(["RIGHT", "LEFT"] as const)(
-  "verifies REST inline text against the native thread on the %s side",
-  async (diffSide) => {
-    const { ports } = fixture();
-    const [comment] = [
-      { path: "README.md", side: "RIGHT", line: 2, body: "Please clarify." },
-    ] as const;
-    const comments = [comment];
-    const anchored = {
-      ...draft,
-      comments,
-      digest: gitHubReviewContentDigest(draft.body, comments),
-    };
-    const review = {
-      id: 42,
-      user: { id: draft.accountId },
-      commit_id: head,
-      state: "APPROVED",
-      body,
-    };
-    const write = vi.fn<GitHubReviewSubmitPorts["write"]>(() => reply(review));
-    const read: GitHubReviewSubmitPorts["read"] = (operation) => {
-      if (operation.kind === "review-threads") {
-        return reply({
-          data: {
-            node: {
-              databaseId: draft.repository.id,
-              pullRequest: {
-                number: draft.number,
-                reviewThreads: {
-                  pageInfo: { hasNextPage: false },
-                  nodes: [
-                    {
-                      path: comment.path,
-                      diffSide,
-                      originalLine: comment.line,
-                      originalStartLine: null,
-                      comments: { nodes: [{ databaseId: 99 }] },
-                    },
-                  ],
-                },
-              },
-            },
-          },
-        });
-      }
-      if (operation.path.endsWith("/files"))
-        return reply([{ filename: comment.path, patch: "@@ -1,1 +1,2 @@\n existing\n+added" }]);
-      if (operation.path.endsWith("/reviews"))
-        return reply(write.mock.calls.length === 0 ? [] : [review]);
-      if (operation.path.endsWith("/reviews/42")) return reply(review);
-      if (operation.path.endsWith("/comments"))
-        return reply([
-          {
-            id: 99,
-            pull_request_review_id: 42,
-            original_commit_id: head,
-            body: comment.body,
-            path: comment.path,
-            original_position: 2,
-          },
-        ]);
-      if (operation.path === "/repositories/8")
-        return reply({ id: 8, full_name: "team/product", node_id: "R_fixture" });
+it("reconciles a published review after the first thousand history entries", async () => {
+  const { ports, write, consume } = fixture();
+  const requestedPages: number[] = [];
+  const published = {
+    id: 42,
+    user: { id: draft.accountId },
+    commit_id: head,
+    state: "APPROVED",
+    body,
+  };
+  const read: GitHubReviewSubmitPorts["read"] = (operation) => {
+    if (operation.kind !== "rest" || !operation.path.endsWith("/reviews"))
       return ports.read(operation);
-    };
-    const result = await publishGitHubReview({ ...ports, read, write }, anchored, "APPROVE");
-    expect(result).toMatchObject(
-      diffSide === "RIGHT"
-        ? { outcome: "published", reviewId: 42 }
-        : { outcome: "refused", reason: "outcome-unknown" },
-    );
+    const page = Number(operation.query.get("page") ?? 1);
+    requestedPages.push(page);
+    const more = page <= 10;
+    const rows = more
+      ? Array.from({ length: 100 }, (_, index) => ({
+          id: 100 * page + index,
+          state: "COMMENTED",
+          user: { id: 12 },
+        }))
+      : write.mock.calls.length === 0
+        ? []
+        : [published];
+    return Promise.resolve({
+      kind: "response",
+      status: 200,
+      headers: new Headers(),
+      body: rows,
+      more,
+    });
+  };
+  await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toMatchObject({
+    outcome: "published",
+    reviewId: 42,
+    reconciled: true,
+  });
+  expect(requestedPages.filter((page) => page === 11)).toHaveLength(2);
+  expect(write).toHaveBeenCalledOnce();
+  expect(consume).toHaveBeenCalledOnce();
+});
+
+type Side = "RIGHT" | "LEFT";
+
+function nativeAnchorThreads(path: string, line: number, diffSide: Side): unknown {
+  const threads = Array.from({ length: 600 }, (_, index) => ({
+    path,
+    diffSide,
+    originalLine: line,
+    originalStartLine: null,
+    comments: { nodes: [{ databaseId: 10_000 + index }] },
+  }));
+  const last = threads.at(-1);
+  if (last === undefined) throw new Error("Missing recent thread");
+  last.comments.nodes = [{ databaseId: 99 }];
+  return {
+    data: {
+      node: {
+        databaseId: draft.repository.id,
+        pullRequest: {
+          number: draft.number,
+          reviewThreads: {
+            pageInfo: { hasPreviousPage: true, startCursor: "earlier" },
+            nodes: threads.slice(-50),
+          },
+        },
+      },
+    },
+  };
+}
+
+function inlineReadback(
+  side: Side,
+  diffSide: Side,
+): {
+  readonly anchored: GitHubReviewDraft;
+  readonly write: Mock<GitHubReviewSubmitPorts["write"]>;
+  readonly read: Mock<GitHubReviewSubmitPorts["read"]>;
+  readonly ports: GitHubReviewSubmitPorts;
+} {
+  const { ports } = fixture();
+  const comment = { path: "README.md", side, line: 2, body: "Please clarify." };
+  const comments = [comment];
+  const anchored = { ...draft, comments, digest: gitHubReviewContentDigest(draft.body, comments) };
+  const review = {
+    id: 42,
+    user: { id: draft.accountId },
+    commit_id: head,
+    state: "APPROVED",
+    body,
+  };
+  const write = vi.fn<GitHubReviewSubmitPorts["write"]>(() => reply(review));
+  const read = vi.fn<GitHubReviewSubmitPorts["read"]>((operation) => {
+    if (operation.kind === "review-thread-anchors") {
+      expect(operation.variables).toMatchObject({ last: 50, cursor: null });
+      return reply(nativeAnchorThreads(comment.path, comment.line, diffSide));
+    }
+    if (operation.kind !== "rest") throw new Error("Unexpected GraphQL operation");
+    if (operation.path.endsWith("/files"))
+      return reply([
+        { filename: comment.path, patch: "@@ -1,2 +1,2 @@\n existing\n-removed\n+added" },
+      ]);
+    if (operation.path.endsWith("/reviews"))
+      return reply(write.mock.calls.length === 0 ? [] : [review]);
+    if (operation.path.endsWith("/reviews/42")) return reply(review);
+    if (operation.path.endsWith("/comments"))
+      return reply([
+        {
+          id: 99,
+          pull_request_review_id: 42,
+          original_commit_id: head,
+          body: comment.body,
+          path: comment.path,
+          original_position: 2,
+        },
+      ]);
+    if (operation.path === "/repositories/8")
+      return reply({ id: 8, full_name: "team/product", node_id: "R_fixture" });
+    return ports.read(operation);
+  });
+  return { anchored, write, read, ports };
+}
+
+it.each(["RIGHT", "LEFT"] as const)(
+  "verifies a %s inline anchor in the most recent page of a 600-thread pull request",
+  async (side) => {
+    const { ports, write, read, anchored } = inlineReadback(side, side);
+    await expect(
+      publishGitHubReview({ ...ports, read, write }, anchored, "APPROVE"),
+    ).resolves.toMatchObject({ outcome: "published", reviewId: 42 });
+    expect(
+      read.mock.calls.filter(([operation]) => operation.kind === "review-thread-anchors"),
+    ).toHaveLength(1);
     expect(write).toHaveBeenCalledTimes(1);
   },
 );
+
+it("does not verify a comment when the native thread names the wrong side", async () => {
+  const { ports, write, read, anchored } = inlineReadback("RIGHT", "LEFT");
+  await expect(
+    publishGitHubReview({ ...ports, read, write }, anchored, "APPROVE"),
+  ).resolves.toEqual({ outcome: "refused", reason: "outcome-unknown" });
+  expect(write).toHaveBeenCalledTimes(1);
+});

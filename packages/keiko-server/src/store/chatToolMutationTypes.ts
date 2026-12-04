@@ -1,8 +1,8 @@
+import type { ConnectorMutationOutcome } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   AtlassianConnectorWriteFailureReason,
   JiraFieldValidationFailure,
   JiraMutationOperation,
-  JiraMutationOutcome,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 /** Actual private producer identities; no tool arguments or results are persisted. */
 export interface CodingToolMutationConsumer {
@@ -52,7 +52,7 @@ export type ChatToolMutationIntent = JiraChatToolMutationIntent | McpChatToolMut
 interface MutationObservation {
   readonly userMessageId: string | null;
   readonly phase: "prepared" | "dispatched" | "acknowledged" | "settled";
-  readonly outcome: JiraMutationOutcome | null;
+  readonly outcome: ConnectorMutationOutcome | null;
   readonly httpStatus: number | null;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -101,8 +101,10 @@ export interface ChatToolMutationLocalRefusal {
 export interface ChatToolMutationStore {
   readonly find: (invocationId: string) => ChatToolMutationRecord | undefined;
   readonly prepare: (intent: ChatToolMutationIntent) => ChatToolMutationPreparation;
-  readonly prepareGitHubEffect: (intent: McpChatToolMutationIntent) => ChatToolMutationPreparation;
-  readonly settleGitHubNonEffect: (
+  readonly prepareRetryableEffect: (
+    intent: McpChatToolMutationIntent,
+  ) => ChatToolMutationPreparation;
+  readonly settleManagedNonEffect: (
     invocationId: string,
     evidence:
       { readonly kind: "rejected"; readonly status: number } | { readonly kind: "not-dispatched" },
@@ -112,7 +114,7 @@ export interface ChatToolMutationStore {
   readonly acknowledgeMcp: (invocationId: string, success: boolean) => ChatToolMutationRecord;
   readonly settle: (
     invocationId: string,
-    outcome: JiraMutationOutcome,
+    outcome: ConnectorMutationOutcome,
     links?: ChatToolMutationLinkCounts,
     evidence?: ChatToolMutationSettleEvidence,
     refusal?: ChatToolMutationLocalRefusal,

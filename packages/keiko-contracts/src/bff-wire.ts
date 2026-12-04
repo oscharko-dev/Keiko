@@ -2,7 +2,8 @@ import type { JiraHumanInputView } from "./jira-human-input.js";
 import type { ModelCapability, NormalizedToolCall } from "./gateway.js";
 import type { ToolResultEnvelope } from "./governed-tool-catalog.js";
 import type { ChatToolReadGrantView, ChatToolWriteApprovalView } from "./chat-tool-authority.js";
-import type { JiraMutationOutcome } from "./jira-tool-execution.js";
+import type { ConnectorMutationOutcome } from "./jira-tool-execution.js";
+export type { ConnectorMutationOutcome } from "./jira-tool-execution.js";
 // Wire-safe entity types for the BFF (Back-For-Frontend) layer (ADR-0013 D4). These types
 // travel over the HTTP wire between the BFF and the React UI. The DI port interfaces
 // (UiStore, UiStoreFactoryOptions) remain in src/ui/store/types.ts to avoid a contracts→ui
@@ -556,7 +557,7 @@ export interface ChatToolExchange {
   readonly batchProgress?: ChatToolBatchProgress | undefined;
   readonly approval?: ChatToolWriteApprovalView | undefined;
   /** Durable remote-effect knowledge is independent from transport cancellation or denial. */
-  readonly mutationOutcome?: JiraMutationOutcome | undefined;
+  readonly mutationOutcome?: ConnectorMutationOutcome | undefined;
 }
 /** The phases of a Keiko-driven draft batch: grouping requirements, then drafting them in pages. */
 export const CHAT_TOOL_BATCH_PHASES = ["outlining", "drafting", "complete"] as const;

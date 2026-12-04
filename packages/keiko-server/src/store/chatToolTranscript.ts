@@ -1,3 +1,4 @@
+import type { ConnectorMutationOutcome } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   isJiraOperationBinding,
   jiraOperationActionDigest,
@@ -36,7 +37,6 @@ import {
   JIRA_MUTATION_OUTCOMES,
   JIRA_MUTATION_OPERATIONS,
   JIRA_MANAGED_READ_TOOLS,
-  type JiraMutationOutcome,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type {
   ToolDescriptor,
@@ -70,7 +70,7 @@ export type ChatToolTranscriptUpdate =
       readonly nativeArgumentsDigest?: string;
       readonly result: ToolResultEnvelope;
       readonly binding: ToolResultValidationBinding;
-      readonly mutationOutcome?: JiraMutationOutcome;
+      readonly mutationOutcome?: ConnectorMutationOutcome;
     }
   | {
       readonly kind: "started";
@@ -85,7 +85,7 @@ export type ChatToolTranscriptUpdate =
       readonly callId: string;
       readonly result: ToolResultEnvelope;
       readonly binding?: ToolResultValidationBinding;
-      readonly mutationOutcome?: JiraMutationOutcome;
+      readonly mutationOutcome?: ConnectorMutationOutcome;
       readonly draftProgress?: Readonly<Record<string, unknown>>;
     }
   | {

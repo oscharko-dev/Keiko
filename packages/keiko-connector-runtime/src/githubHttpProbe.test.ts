@@ -7,6 +7,7 @@ import {
   GitHubConnectionStorageError,
   githubConnectionEndpoints,
 } from "@oscharko-dev/keiko-connectors";
+import { githubReviewThreadAnchorOperation } from "@oscharko-dev/keiko-connectors/github-provider";
 import {
   requestGatewayGitHubRead,
   requestGatewayGitHubWrite,
@@ -53,6 +54,35 @@ it("records a body-free release to GitHub only after the credential floor admits
 });
 
 describe("GitHub connector connection over governed HTTP", () => {
+  it("sends only the registered readback document through the GraphQL transport", async () => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing GitHub target");
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({})));
+    const resolveToken = vi.fn(() => TOKEN);
+    const options = { fetchImpl, gatewayLog, resolveToken };
+    const target = { endpoints, addressClass: "public" } as const;
+    const variables = { repository: "fixture-node", number: 2, last: 50, cursor: null };
+    const operation = { kind: "review-thread-anchors", variables } as const;
+
+    await expect(
+      requestGatewayGitHubRead(options, target, { ...operation, contractDigest: "0".repeat(64) }),
+    ).resolves.toMatchObject({ reason: "target-refused" });
+    expect(resolveToken).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    const { contractDigest, document } = githubReviewThreadAnchorOperation;
+    await expect(
+      requestGatewayGitHubRead(options, target, { ...operation, contractDigest }),
+    ).resolves.toMatchObject({ kind: "response" });
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+      endpoints.graphqlUrl,
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ query: document, variables }),
+      }),
+    );
+  });
+
   it("refuses a stale read before dispatch without inventing a GitHub 401", async () => {
     const endpoints = githubConnectionEndpoints("https://github.com");
     if (endpoints === undefined) throw new Error("Missing fixture target");

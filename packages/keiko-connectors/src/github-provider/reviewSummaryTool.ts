@@ -25,6 +25,8 @@ import {
 } from "./refusals.js";
 import { GITHUB_READ_INPUT_FIELDS, GITHUB_READ_REPOSITORY } from "./registry.js";
 
+import type { GitHubReviewTurnState } from "./reviewTurnState.js";
+
 export const GITHUB_REVIEW_SUMMARY = "github.review-summary";
 export const GITHUB_REVIEW_LANGUAGE_INPUT = { type: "string", enum: ["en", "de"] } as const;
 const NUMBER = { type: "integer", minimum: 0 } as const;
@@ -219,37 +221,23 @@ function summaryData(
     : githubReadRefusal("github-response-unavailable");
 }
 
-type Snapshots = WeakMap<object, Map<string, GitHubReviewFacts>>;
-
-function pinnedFacts(
+async function pinnedFacts(
   access: GitHubReviewAccess,
-  snapshots: Snapshots,
-  owner: object | undefined,
+  state: ReturnType<GitHubReviewTurnState>,
 ): Promise<Awaited<ReturnType<typeof readGitHubReviewFacts>>> {
-  const { binding, pull, read } = access;
-  const key = `${String(binding.accountId)}:${String(pull.repository.id)}:${String(pull.number)}:${pull.snapshot.head}:${pull.snapshot.base}`;
-  const known = owner === undefined ? undefined : snapshots.get(owner);
-  if (requestedPage(access.args.page) > 1 && owner !== undefined) {
-    return Promise.resolve(known?.get(key) ?? { reason: "github-response-unavailable" });
-  }
-  return readGitHubReviewFacts(read, binding, pull).then((facts) => {
-    if (owner !== undefined && !("reason" in facts)) {
-      const current = snapshots.get(owner) ?? new Map<string, GitHubReviewFacts>();
-      current.delete(key);
-      current.set(key, facts);
-      const oldest = current.keys().next().value;
-      if (current.size > 8 && oldest !== undefined) current.delete(oldest);
-      snapshots.set(owner, current);
-    }
-    return facts;
-  });
+  const { args, binding, pull, read } = access;
+  if (requestedPage(args.page) > 1 && state !== undefined)
+    return state.facts ?? { reason: "github-response-unavailable" };
+  const facts = await readGitHubReviewFacts(read, binding, pull);
+  if (state !== undefined && !("reason" in facts)) state.facts = facts;
+  return facts;
 }
 
 async function execute<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
   requested: CatalogJsonObject,
   context: Context,
-  snapshots: Snapshots,
+  turn: GitHubReviewTurnState,
 ): Promise<ManagedMcpToolResult> {
   const access = await resolveGitHubReviewAccess(
     options,
@@ -258,7 +246,7 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     context,
   );
   if ("reason" in access) return githubReadRefusal(access.reason);
-  const facts = await pinnedFacts(access, snapshots, options.reviewSnapshotOwner?.(context));
+  const facts = await pinnedFacts(access, turn(options.reviewSnapshotOwner?.(context), access));
   if ("reason" in facts) return githubReadRefusal(facts.reason);
   const { owner, name } = access.pull.repository;
   const result = summaryData(facts, access.args, `${owner}/${name}`);
@@ -274,13 +262,13 @@ async function execute<Context extends ManagedMcpInvocationContext>(
 
 export function createGitHubReviewSummaryTool<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
+  turn: GitHubReviewTurnState,
 ): ManagedMcpTool<Context> {
-  const snapshots: Snapshots = new WeakMap();
   return {
     ...GITHUB_REVIEW_SUMMARY_DECLARATION,
     async execute(args, context): Promise<ManagedMcpToolResult> {
       try {
-        const result = await execute(options, args, context, snapshots);
+        const result = await execute(options, args, context, turn);
         if (result.isError === true) {
           const reason = result.data.reason;
           options.recordReviewFacts?.(context.correlationId, {

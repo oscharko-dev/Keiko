@@ -678,24 +678,24 @@ it.each(["rejected", "pending-reservation", "dispatched", "unknown"] as const)(
   (outcome) => {
     const f = fixture();
     const initial = githubEffect(f.intent);
-    expect(f.journal.prepareGitHubEffect(initial).kind).toBe("prepared");
+    expect(f.journal.prepareRetryableEffect(initial).kind).toBe("prepared");
     expect(
       f.journal.beginDispatch(initial.invocationId, () => outcome !== "pending-reservation"),
     ).toBe(outcome !== "pending-reservation");
     if (outcome === "rejected")
-      f.journal.settleGitHubNonEffect(initial.invocationId, { kind: "rejected", status: 429 });
+      f.journal.settleManagedNonEffect(initial.invocationId, { kind: "rejected", status: 429 });
     if (outcome === "unknown") f.journal.settle(initial.invocationId, "unknown");
     f.store.failChatTurn(f.intent.chatId, "synthetic-turn");
     const next = githubEffect(intentFor(f.store, f.intent.chatId, "fresh-approval"));
     if (outcome === "unknown" || outcome === "dispatched") {
-      expect(() => f.journal.prepareGitHubEffect(next)).toThrow("conflicts");
+      expect(() => f.journal.prepareRetryableEffect(next)).toThrow("conflicts");
       expect(f.journal.find(next.invocationId)?.turnRef).toBe(initial.turnRef);
       return;
     }
-    expect(() => f.journal.prepareGitHubEffect({ ...next, actionDigest: "d".repeat(64) })).toThrow(
-      "conflicts",
-    );
-    expect(f.journal.prepareGitHubEffect(next).kind).toBe("prepared");
+    expect(() =>
+      f.journal.prepareRetryableEffect({ ...next, actionDigest: "d".repeat(64) }),
+    ).toThrow("conflicts");
+    expect(f.journal.prepareRetryableEffect(next).kind).toBe("prepared");
     expect(f.journal.find(next.invocationId)).toMatchObject({
       turnRef: next.turnRef,
       phase: "prepared",
@@ -716,18 +716,18 @@ it.each(["rejected", "pending-reservation", "dispatched", "unknown"] as const)(
 it("keeps a native 429 terminal for the same turn and preserves the single active dispatch rule", () => {
   const f = fixture();
   const request = githubEffect(f.intent);
-  expect(f.journal.prepareGitHubEffect(request).kind).toBe("prepared");
+  expect(f.journal.prepareRetryableEffect(request).kind).toBe("prepared");
   const next = { ...request, invocationId: "second-effect", actionDigest: "d".repeat(64) };
-  expect(f.journal.prepareGitHubEffect(next).kind).toBe("prepared");
+  expect(f.journal.prepareRetryableEffect(next).kind).toBe("prepared");
   expect(f.journal.beginDispatch(request.invocationId, () => true)).toBe(true);
   expect(f.journal.beginDispatch(next.invocationId, () => true)).toBe(false);
   for (const status of [302, 408, 503]) {
     expect(() => {
-      f.journal.settleGitHubNonEffect(request.invocationId, { kind: "rejected", status });
+      f.journal.settleManagedNonEffect(request.invocationId, { kind: "rejected", status });
     }).toThrow("conflicts");
   }
-  f.journal.settleGitHubNonEffect(request.invocationId, { kind: "rejected", status: 429 });
-  expect(f.journal.prepareGitHubEffect(request).kind).toBe("replayed");
+  f.journal.settleManagedNonEffect(request.invocationId, { kind: "rejected", status: 429 });
+  expect(f.journal.prepareRetryableEffect(request).kind).toBe("replayed");
   expect(f.journal.beginDispatch(request.invocationId, () => true)).toBe(false);
   expect(f.journal.beginDispatch(next.invocationId, () => true)).toBe(true);
 });
@@ -738,7 +738,7 @@ it("refuses the GitHub-only rejection proof for an external MCP record", () => {
   f.journal.prepare(intent);
   f.journal.beginDispatch(intent.invocationId, () => true);
   expect(() => {
-    f.journal.settleGitHubNonEffect(intent.invocationId, { kind: "rejected", status: 429 });
+    f.journal.settleManagedNonEffect(intent.invocationId, { kind: "rejected", status: 429 });
   }).toThrow("conflicts");
   expect(f.journal.find(intent.invocationId)?.phase).toBe("dispatched");
 });

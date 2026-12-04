@@ -1,5 +1,10 @@
 import type { GitHubReviewInlineComment } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { githubReadOperations, type GitHubReadTool } from "./registry.js";
+import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import {
+  githubReadOperations,
+  githubReviewThreadAnchorOperation,
+  type GitHubReadTool,
+} from "./registry.js";
 import type { GitHubReadRefusal } from "./refusals.js";
 import {
   githubOperationRequest,
@@ -26,11 +31,10 @@ const OPERATIONS = new Map(githubReadOperations().map((entry) => [entry.tool, en
 const MAX_FILE_PAGES = 30;
 const MAX_SOURCE_PAGES = 10;
 
-export interface FactReadFailure {
-  readonly reason: GitHubReadRefusal | "page-limit";
-}
+export type FactReadFailure =
+  | { readonly reason: GitHubReadRefusal }
+  | { readonly reason: "page-limit"; readonly readCount: number };
 const BAD_RESPONSE = { reason: "github-response-unavailable" } as const;
-const PAGE_LIMIT = { reason: "page-limit" } as const;
 
 export type FactRow = Readonly<Record<string, unknown>>;
 
@@ -66,7 +70,7 @@ async function factPage(
   request: GitHubOperationRequest | undefined,
   items: string | undefined,
 ): Promise<
-  | FactReadFailure
+  | { readonly reason: GitHubReadRefusal }
   | {
       readonly rows: readonly FactRow[];
       readonly last: boolean;
@@ -100,7 +104,37 @@ export async function fetchFactPages(
     if (result.last)
       return { all, confidential: (value) => [...floors].some((floor) => floor(value)) };
   }
-  return PAGE_LIMIT;
+  return { reason: "page-limit", readCount: all.length };
+}
+
+type PublicationRead = Extract<
+  FactRead,
+  "github.reviews" | "github.review-comments" | "github.pull-request-files"
+>;
+
+/** A write must see a definitive native result before dispatch. Stop on the provider's final page,
+ * the caller's positive evidence, or its cancellation and authority boundary. */
+export async function* gitHubPublicationPages(
+  read: GitHubReviewRead,
+  pull: GitHubReviewPull,
+  key: PublicationRead,
+): AsyncGenerator<readonly FactRow[] | { readonly reason: GitHubReadRefusal }> {
+  const seen = new Set<string>();
+  for (let page = 1; ; page += 1) {
+    const result = await factPage(read, pageRequest(pull, key, page), undefined);
+    if ("reason" in result) {
+      yield result;
+      return;
+    }
+    const signature = sha256Hex(JSON.stringify(result.rows));
+    if (seen.has(signature)) {
+      yield BAD_RESPONSE;
+      return;
+    }
+    seen.add(signature);
+    yield result.rows;
+    if (result.last) return;
+  }
 }
 
 async function threadRepositoryId(
@@ -182,7 +216,7 @@ export async function fetchThreadFacts(
     cursors.add(page.next);
     cursor = page.next;
   }
-  return PAGE_LIMIT;
+  return { reason: "page-limit", readCount: states.length };
 }
 export type GitHubInlineAnchor = Pick<GitHubReviewInlineComment, "line" | "side">;
 
@@ -214,6 +248,14 @@ function collectAnchors(
   }
 }
 
+function previousThreadCursor(info: FactRow | undefined): string | null | undefined {
+  if (typeof info?.hasPreviousPage !== "boolean") return undefined;
+  if (!info.hasPreviousPage) return null;
+  return typeof info.startCursor === "string" && info.startCursor.length > 0
+    ? info.startCursor
+    : undefined;
+}
+
 async function anchorThreadPage(
   read: GitHubReviewRead,
   pull: Pick<GitHubReviewPull, "repository" | "number">,
@@ -222,9 +264,9 @@ async function anchorThreadPage(
 ): Promise<{ readonly rows: readonly FactRow[]; readonly next: string | null } | undefined> {
   const response = gitHubReviewReadReply(
     await read({
-      kind: "review-threads",
-      anchors: true,
-      variables: { repository, number: pull.number, first: 50, cursor },
+      kind: "review-thread-anchors",
+      contractDigest: githubReviewThreadAnchorOperation.contractDigest,
+      variables: { repository, number: pull.number, last: 50, cursor },
     }),
   );
   if ("reason" in response) return undefined;
@@ -232,7 +274,7 @@ async function anchorThreadPage(
   if (verified?.number !== pull.number) return undefined;
   const connection = gitHubJsonObject(verified.reviewThreads);
   const rows = factRows(connection?.nodes);
-  const next = threadCursor(gitHubJsonObject(connection?.pageInfo));
+  const next = previousThreadCursor(gitHubJsonObject(connection?.pageInfo));
   return rows === undefined || next === undefined ? undefined : { rows, next };
 }
 
@@ -248,7 +290,7 @@ export async function fetchGitHubReviewAnchors(
   const found = new Map<number, GitHubInlineAnchor>();
   const cursors = new Set<string>();
   let cursor: string | null = null;
-  for (let page = 0; page < MAX_SOURCE_PAGES; page += 1) {
+  for (;;) {
     const result = await anchorThreadPage(read, pull, node, cursor);
     if (result === undefined) return undefined;
     const { rows, next } = result;
@@ -258,5 +300,4 @@ export async function fetchGitHubReviewAnchors(
     cursors.add(next);
     cursor = next;
   }
-  return undefined;
 }

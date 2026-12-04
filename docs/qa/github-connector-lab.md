@@ -412,6 +412,28 @@ increased by one after the approval click. Independent readback matched the conf
 and its single inline comment, including the original head, line and side. The checker recomputed
 the same advisory from the published text.
 
+### Exact review publication in three modes (#4609 AC1, AC3 and AC6)
+
+On 2026-12-04, ordinary Chat in the dedicated `templates` fixture used the local
+`keiko-qwen36-35b-8bit` model in separate installations. Each exact confirmation was displayed and
+actionable. Independent GitHub reads found no change before the browser approval click and one
+new review afterward.
+
+| Mode                 | Comment         | Approve        | Request changes         |
+| -------------------- | --------------- | -------------- | ----------------------- |
+| Ask for approval     | `COMMENTED`, +1 | `APPROVED`, +1 | `CHANGES_REQUESTED`, +1 |
+| Supervised workspace | `COMMENTED`, +1 | `APPROVED`, +1 | `CHANGES_REQUESTED`, +1 |
+| Full access          | `COMMENTED`, +1 | `APPROVED`, +1 | `CHANGES_REQUESTED`, +1 |
+
+All nine reviews matched the confirmed head, normalized body and inline comment set. The Ask for
+approval comment had one inline comment. The independent native check joined its REST comment ID
+to the original line and side in the review thread. The checker recomputed the staged advisory
+for all three Ask for approval actions. All nine reviews carried the visible disclosure. A
+separate denial in Full access left the review count unchanged.
+
+The six Supervised workspace and Full access reviews were drafted without a template and the
+native readback carried `Template none` in their provenance (#4607 AC6).
+
 ### Summary walk preparation (#4608 AC2 and AC4)
 
 On 2026-12-04, head `f19c5c16f`, preflight for the [15-minute participant walk](github-review-summary-walk.md)

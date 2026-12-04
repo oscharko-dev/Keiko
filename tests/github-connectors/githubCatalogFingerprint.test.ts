@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   githubChatDeclarations,
   githubReadOperations,
+  githubReviewThreadAnchorOperation,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { codingGitHubServerDefinition } from "../../packages/keiko-server/src/coding-runtime/codingGitHubPodMcp.js";
@@ -24,6 +25,11 @@ it("preserves the complete GitHub read catalog and the declarations offered in C
   const fingerprint = sha256Hex(
     canonicalise({
       operations,
+      internalReadback: {
+        tool: githubReviewThreadAnchorOperation.tool,
+        identity: githubReviewThreadAnchorOperation.identity,
+        digest: githubReviewThreadAnchorOperation.contractDigest,
+      },
       chat,
       base: chat
         .filter(({ name }) => operations.some(({ tool }) => tool === name))
@@ -36,5 +42,5 @@ it("preserves the complete GitHub read catalog and the declarations offered in C
       guidance: GITHUB_CHAT_GUIDANCE,
     }),
   );
-  expect(fingerprint).toBe("d922b7845d74d790244ab9b878eefa628a26708b9801e574a7ab9011f2c5a6d5");
+  expect(fingerprint).toBe("c3fea90d2631c5d48d3208797d084b4e3840fe2f2bde5985a46acd106039f3a2");
 });

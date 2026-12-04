@@ -11,8 +11,8 @@ import {
   type GitHubVerifiedCandidate,
 } from "@oscharko-dev/keiko-connectors";
 import {
-  GITHUB_REVIEW_THREAD_ANCHORS_QUERY,
   GITHUB_REVIEW_THREADS_QUERY,
+  githubReviewThreadAnchorOperation,
   gitHubReviewWriteWire,
   type GitHubHttpReadResult,
   type GitHubOperationRequest,
@@ -265,22 +265,29 @@ function gatewayProbe(
 
 const READ_MAX_BYTES = 1_000_000;
 
+function graphWire(
+  request: Exclude<GitHubOperationRequest, { kind: "rest" }>,
+  target: GitHubTargetAdmission,
+): GitHubWireRequest | undefined {
+  const anchor = githubReviewThreadAnchorOperation;
+  if (request.kind === "review-thread-anchors" && request.contractDigest !== anchor.contractDigest)
+    return undefined;
+  const query = request.kind === "review-threads" ? GITHUB_REVIEW_THREADS_QUERY : anchor.document;
+  return {
+    url: target.endpoints.graphqlUrl,
+    method: "POST",
+    accept: "json",
+    sendCredential: true,
+    maxResponseBytes: READ_MAX_BYTES,
+    body: JSON.stringify({ query, variables: request.variables }),
+  };
+}
+
 function operationWire(
   request: GitHubOperationRequest,
   target: GitHubTargetAdmission,
 ): GitHubWireRequest | undefined {
-  if (request.kind === "review-threads") {
-    const query =
-      request.anchors === true ? GITHUB_REVIEW_THREAD_ANCHORS_QUERY : GITHUB_REVIEW_THREADS_QUERY;
-    return {
-      url: target.endpoints.graphqlUrl,
-      method: "POST",
-      accept: "json",
-      sendCredential: true,
-      maxResponseBytes: READ_MAX_BYTES,
-      body: JSON.stringify({ query, variables: request.variables }),
-    };
-  }
+  if (request.kind !== "rest") return graphWire(request, target);
   if (
     !request.path.startsWith("/") ||
     request.path.startsWith("//") ||

@@ -71,6 +71,7 @@ function upstream(readback = upstreamPull): GitHubReviewRead {
           },
         },
       });
+    if (operation.kind !== "rest") throw new Error("Unexpected anchor readback in summary");
     if (operation.path.endsWith("/files"))
       return operation.query.get("page") === "1"
         ? reply([{ filename: "client/one.ts" }], true)
@@ -285,7 +286,12 @@ describe("GitHub review facts", () => {
     expect(facts).toMatchObject({
       checkCounts: null,
       gaps: { runs: "page-limit", statuses: "access-forbidden" },
+      partial: [{ source: "runs", readCount: 10 }],
     });
+    if ("reason" in facts) throw new Error("Expected partial review facts");
+    expect(renderGitHubReviewFacts(facts, "en")).toContain(
+      "Keiko read 10 check runs. GitHub has additional results.",
+    );
     expect(checks).toBe(10);
     expect(largest).toBe(1);
   });

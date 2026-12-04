@@ -1,7 +1,7 @@
+import type { ConnectorMutationOutcome } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   JIRA_MUTATION_OPERATIONS,
   JIRA_MUTATION_OUTCOMES,
-  type JiraMutationOutcome,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { invalidRequest, UiStoreError } from "./errors.js";
 import type {
@@ -177,13 +177,13 @@ export function acknowledgedStatus(status: number | null): boolean {
 }
 // A local refusal before dispatch proves that this invocation caused no remote effect, and so does
 // a Jira client error that carries Jira's own error document (see `definitiveRejectionStatus`).
-const UNSTARTED: ReadonlySet<JiraMutationOutcome> = new Set(["not-dispatched", "rejected"]);
-const ACKNOWLEDGED: ReadonlySet<JiraMutationOutcome> = new Set([
+const UNSTARTED: ReadonlySet<ConnectorMutationOutcome> = new Set(["not-dispatched", "rejected"]);
+const ACKNOWLEDGED: ReadonlySet<ConnectorMutationOutcome> = new Set([
   "succeeded",
   "succeeded-unconfirmed",
 ]);
-const UNKNOWN: ReadonlySet<JiraMutationOutcome> = new Set(["unknown"]);
-const UNKNOWN_OR_REJECTED: ReadonlySet<JiraMutationOutcome> = new Set(["unknown", "rejected"]);
+const UNKNOWN: ReadonlySet<ConnectorMutationOutcome> = new Set(["unknown"]);
+const UNKNOWN_OR_REJECTED: ReadonlySet<ConnectorMutationOutcome> = new Set(["unknown", "rejected"]);
 // A timeout, a conflict and a rate limit say nothing about whether the request was applied.
 const AMBIGUOUS_CLIENT_STATUSES: ReadonlySet<number> = new Set([408, 409, 429]);
 /**
@@ -202,7 +202,7 @@ function jiraRejectionPossible(record: ChatToolMutationRecord): boolean {
 function allowedOutcomes(
   record: ChatToolMutationRecord,
   errorDocument: boolean,
-): ReadonlySet<JiraMutationOutcome> {
+): ReadonlySet<ConnectorMutationOutcome> {
   if (record.phase === "prepared") return UNSTARTED;
   if (mutationAcknowledged(record)) return ACKNOWLEDGED;
   // Status alone cannot prove absence of effects: a proxy can replace a response after commit. Only
@@ -211,7 +211,7 @@ function allowedOutcomes(
 }
 export function validateMutationSettlement(
   record: ChatToolMutationRecord,
-  outcome: JiraMutationOutcome,
+  outcome: ConnectorMutationOutcome,
   errorDocument = false,
 ): void {
   if (!OUTCOMES.has(outcome)) throw invalidRequest("Invalid mutation outcome.");
@@ -226,7 +226,7 @@ export function validateMutationSettlement(
 function rejectionSettled(record: ChatToolMutationRecord): boolean {
   return !mutationHasResponse(record) || jiraRejectionPossible(record);
 }
-function settledOutcome(record: ChatToolMutationRecord): JiraMutationOutcome | undefined {
+function settledOutcome(record: ChatToolMutationRecord): ConnectorMutationOutcome | undefined {
   switch (record.outcome) {
     case "succeeded":
     case "succeeded-unconfirmed":
@@ -248,7 +248,7 @@ function validHttpStatus(status: number | null): boolean {
 
 export function observedChatToolMutationOutcome(
   record: ChatToolMutationRecord,
-): JiraMutationOutcome | undefined {
+): ConnectorMutationOutcome | undefined {
   if (!validHttpStatus(record.httpStatus)) return undefined;
   if (record.phase === "settled") return settledOutcome(record);
   if (record.outcome !== null) return undefined;

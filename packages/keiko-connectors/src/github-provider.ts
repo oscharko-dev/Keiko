@@ -11,11 +11,11 @@ export {
   githubPodReadOperations,
   MAX_GITHUB_REPOSITORY_PAGE,
   GITHUB_REVIEW_THREADS_QUERY,
+  githubReviewThreadAnchorOperation,
   type GitHubReadOperation,
   type GitHubReadTool,
 } from "./github-provider/registry.js";
 export {
-  GITHUB_REVIEW_THREAD_ANCHORS_QUERY,
   gitHubReviewWriteWire,
   type GitHubOperationRequest,
   type GitHubReviewWriteRequest,

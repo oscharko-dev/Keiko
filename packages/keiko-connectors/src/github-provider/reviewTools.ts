@@ -1,3 +1,4 @@
+import { ESCAPED_LINE_BREAKS } from "../connector-document-validation.js";
 import type {
   CatalogJsonObject,
   CatalogJsonValue,
@@ -20,7 +21,6 @@ import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { GITHUB_READ_INPUT_FIELDS, GITHUB_READ_REPOSITORY } from "./registry.js";
 import type { GitHubReadProviderOptions } from "./provider.js";
 import {
-  GITHUB_REVIEW_ESCAPED_BREAKS,
   gitHubReviewContentDigest,
   gitHubReviewReplyBody,
   reviewDraftBody,
@@ -41,11 +41,8 @@ import {
   type GitHubReviewSubmitResult,
 } from "./reviewSubmit.js";
 import { GITHUB_REVIEW_LANGUAGE_INPUT } from "./reviewSummaryTool.js";
-import {
-  GITHUB_TEMPLATE_NAME_INPUT,
-  offeredGitHubReviewTemplate,
-  type GitHubReviewTemplateOffers,
-} from "./reviewTemplateTool.js";
+import { GITHUB_TEMPLATE_NAME_INPUT } from "./reviewTemplateTool.js";
+import type { GitHubReviewTurnState } from "./reviewTurnState.js";
 import type { GitHubReviewTemplateCandidate } from "./reviewTemplates.js";
 
 export const GITHUB_STAGE_REVIEW = "github.stage-review";
@@ -251,7 +248,7 @@ const READ_MESSAGES: Readonly<Record<string, string>> = {
   "primary-rate-limit":
     "GitHub's request limit is exhausted. Wait for the limit to reset before checking again.",
   "secondary-rate-limit": "GitHub asked Keiko to slow down. Wait before checking again.",
-  "escaped-line-breaks": GITHUB_REVIEW_ESCAPED_BREAKS,
+  "escaped-line-breaks": ESCAPED_LINE_BREAKS,
   "empty-summary": "Explain the change in a short summary before staging the review.",
   "too-long":
     "The review exceeds GitHub's body limit. Shorten it and stage it again before confirming.",
@@ -326,7 +323,7 @@ function content(args: CatalogJsonObject): GitHubReviewContent {
 
 async function stageReview<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
-  offers: GitHubReviewTemplateOffers,
+  turn: GitHubReviewTurnState,
   session: GitHubReviewToolSession,
   args: CatalogJsonObject,
   context: Context,
@@ -337,7 +334,7 @@ async function stageReview<Context extends ManagedMcpInvocationContext>(
   const name = access.args.template;
   const template =
     typeof name === "string"
-      ? offeredGitHubReviewTemplate(offers, options.reviewSnapshotOwner?.(context), access, name)
+      ? turn(options.reviewSnapshotOwner?.(context), access)?.offered(name)
       : undefined;
   if (typeof name === "string" && template === undefined) {
     options.reviewTemplates?.(context).observe?.({
@@ -427,7 +424,7 @@ function submissionResult(
 
 async function runWorkflow<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
-  offers: GitHubReviewTemplateOffers,
+  turn: GitHubReviewTurnState,
   name: string,
   args: CatalogJsonObject,
   context: Context,
@@ -435,7 +432,7 @@ async function runWorkflow<Context extends ManagedMcpInvocationContext>(
   const session = options.reviewSession?.(context);
   if (session === undefined || !context.beforeEffect())
     return refusal(name, "confirmation-required");
-  if (name === GITHUB_STAGE_REVIEW) return stageReview(options, offers, session, args, context);
+  if (name === GITHUB_STAGE_REVIEW) return stageReview(options, turn, session, args, context);
   if (name === GITHUB_SUBMIT_REVIEW) return submitWorkflow(session, args);
   return replyWorkflow(options, session, args, context);
 }
@@ -500,10 +497,10 @@ export function gitHubReviewEvent(value: unknown): GitHubReviewEvent | undefined
 
 export function createGitHubReviewWorkflowTools<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
-  offers: GitHubReviewTemplateOffers,
+  turn: GitHubReviewTurnState,
 ): readonly ManagedMcpTool<Context>[] {
   return GITHUB_REVIEW_WORKFLOW.map((definition) => ({
     ...definition,
-    execute: (args, context) => runWorkflow(options, offers, definition.name, args, context),
+    execute: (args, context) => runWorkflow(options, turn, definition.name, args, context),
   }));
 }

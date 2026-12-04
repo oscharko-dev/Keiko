@@ -40,10 +40,17 @@ export interface GitHubReviewFacts {
   readonly decisions: { readonly approved: number; readonly changesRequested: number } | null;
   readonly evidence: readonly GitHubReviewEvidenceLink[];
   readonly gaps: GitHubReviewFactGaps;
+  readonly partial?: readonly ReviewPartialCount[];
+}
+
+type ReviewSource = "files" | "runs" | "statuses" | "reviews" | "threads";
+interface ReviewPartialCount {
+  readonly source: ReviewSource;
+  readonly readCount: number;
 }
 
 export type GitHubReviewFactGaps = Readonly<
-  Partial<Record<"files" | "runs" | "statuses" | "reviews" | "threads", FactReadFailure["reason"]>>
+  Partial<Record<ReviewSource, FactReadFailure["reason"]>>
 >;
 
 type FactResult<T> = T | FactReadFailure;
@@ -196,6 +203,7 @@ export async function readGitHubReviewFacts(
     reviews: gap(reviews),
     threads: gap(threads),
   });
+  const partial = partialCounts({ files, runs, statuses, reviews, threads });
   return {
     url,
     head: pull.snapshot.head,
@@ -208,7 +216,20 @@ export async function readGitHubReviewFacts(
     decisions: decisions(available(reviews), pull.snapshot.head),
     evidence: [...changes.evidence, ...checks.evidence].sort((a, b) => compare(a.id, b.id)),
     gaps,
+    ...(partial.length === 0 ? {} : { partial }),
   };
+}
+
+function partialCounts(
+  sources: Readonly<Record<ReviewSource, object | FactReadFailure>>,
+): readonly ReviewPartialCount[] {
+  const keys: readonly ReviewSource[] = ["files", "runs", "statuses", "reviews", "threads"];
+  return keys.flatMap((source) => {
+    const result = sources[source];
+    return "readCount" in result && typeof result.readCount === "number"
+      ? [{ source, readCount: result.readCount }]
+      : [];
+  });
 }
 
 function gapFields(
@@ -243,6 +264,15 @@ const COPY = {
     changeRequests: "Requests for changes on this revision",
     decisions: "Review decisions",
     unavailable: "unavailable",
+    read: "Keiko read",
+    moreRows: "GitHub has additional results",
+    sources: {
+      files: "file entries",
+      runs: "check runs",
+      statuses: "statuses",
+      reviews: "reviews",
+      threads: "threads",
+    },
   },
   de: {
     files: "Geänderte Dateien",
@@ -269,6 +299,15 @@ const COPY = {
     changeRequests: "Änderungswünsche für diesen Stand",
     decisions: "Review-Entscheidungen",
     unavailable: "nicht verfügbar",
+    read: "Keiko hat",
+    moreRows: "GitHub hat weitere Ergebnisse",
+    sources: {
+      files: "Dateieinträge gelesen",
+      runs: "Prüfläufe gelesen",
+      statuses: "Statusmeldungen gelesen",
+      reviews: "Reviews gelesen",
+      threads: "Diskussionen gelesen",
+    },
   },
 } as const;
 
@@ -306,6 +345,10 @@ export function renderGitHubReviewFacts(
     choices === null
       ? `${copy.decisions}: ${copy.unavailable}.`
       : `${copy.approvals}: ${String(choices.approved)}. ${copy.changeRequests}: ${String(choices.changesRequested)}.`,
+    ...(facts.partial ?? []).map(
+      ({ source, readCount }) =>
+        `${copy.read} ${String(readCount)} ${copy.sources[source]}. ${copy.moreRows}.`,
+    ),
   ].join("\n");
 }
 

@@ -1,5 +1,4 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import { normalizeGitHubReviewHeading } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type {
   ManagedMcpInvocationContext,
   ManagedMcpTool,
@@ -13,7 +12,6 @@ import {
   resolveGitHubReviewAccess,
   type GitHubReviewPull,
   type GitHubReviewRead,
-  type GitHubReviewAccess,
 } from "./reviewPull.js";
 import {
   loadGitHubReviewTemplates,
@@ -23,9 +21,10 @@ import {
   type GitHubReviewTemplateSnapshot,
 } from "./reviewTemplates.js";
 
+import type { GitHubReviewTurnState } from "./reviewTurnState.js";
+
 export const GITHUB_REVIEW_TEMPLATES = "github.review-templates";
 const MAX_RESULT_BYTES = 60_000;
-const MAX_OFFERED_TEMPLATES = 80;
 const MAX_TEMPLATE_ERRORS = 20;
 const STRING = { type: "string" } as const;
 export const GITHUB_TEMPLATE_NAME_INPUT = { type: "string", maxLength: 120 } as const;
@@ -276,8 +275,7 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
   context: Context,
   args: CatalogJsonObject,
-  snapshots: TemplateSnapshots,
-  offers: GitHubReviewTemplateOffers,
+  turn: GitHubReviewTurnState,
 ): Promise<ManagedMcpToolResult> {
   const access = await resolveGitHubReviewAccess(options, GITHUB_REVIEW_TEMPLATES, args, context);
   if ("reason" in access) return githubReadRefusal(access.reason);
@@ -285,8 +283,8 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   const { template, page } = access.args;
   const index = templatePageNumber(page);
   const name = typeof template === "string" ? template : undefined;
-  const owner = options.reviewSnapshotOwner?.(context);
-  const snapshot = templateSnapshot(snapshots, owner, access, index, name);
+  const state = turn(options.reviewSnapshotOwner?.(context), access);
+  const snapshot = state?.listing(index, name);
   const selection = await reviewTemplatesForPull(
     read,
     binding,
@@ -299,93 +297,18 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     name,
   );
   const { data, offered } = safeResult(selection, pull, index);
-  if (owner !== undefined) rememberOfferedTemplates(offers, owner, access, offered);
+  state?.rememberOffers(offered);
   return { data };
-}
-
-type TemplateSnapshots = WeakMap<object, Map<string, GitHubReviewTemplateSnapshot>>;
-export type GitHubReviewTemplateOffers = WeakMap<
-  object,
-  Map<string, GitHubReviewTemplateCandidate>
->;
-
-function templateTarget(access: GitHubReviewAccess): string {
-  const { binding, pull } = access;
-  return JSON.stringify([
-    binding.accountId,
-    binding.endpoints.restUrl,
-    binding.scope.generation,
-    pull.repository.id,
-    pull.number,
-    pull.snapshot.head,
-    pull.snapshot.base,
-    pull.branch,
-    [...pull.labels].sort(),
-  ]);
-}
-
-function offerKey(target: string, name: string): string {
-  return JSON.stringify([target, normalizeGitHubReviewHeading(name)]);
-}
-
-function rememberOfferedTemplates(
-  offers: GitHubReviewTemplateOffers,
-  owner: object,
-  access: GitHubReviewAccess,
-  templates: readonly GitHubReviewTemplateCandidate[],
-): void {
-  const current = offers.get(owner) ?? new Map<string, GitHubReviewTemplateCandidate>();
-  const target = templateTarget(access);
-  for (const available of templates) {
-    const key = offerKey(target, available.template.name);
-    current.delete(key);
-    current.set(key, available);
-    const oldest = current.keys().next().value;
-    if (current.size > MAX_OFFERED_TEMPLATES && oldest !== undefined) current.delete(oldest);
-  }
-  offers.set(owner, current);
-}
-
-export function offeredGitHubReviewTemplate(
-  offers: GitHubReviewTemplateOffers,
-  owner: object | undefined,
-  access: GitHubReviewAccess,
-  name: string,
-): GitHubReviewTemplateCandidate | undefined {
-  return owner === undefined
-    ? undefined
-    : offers.get(owner)?.get(offerKey(templateTarget(access), name));
-}
-
-function templateSnapshot(
-  snapshots: TemplateSnapshots,
-  owner: object | undefined,
-  access: GitHubReviewAccess,
-  page: number,
-  name: string | undefined,
-): GitHubReviewTemplateSnapshot | undefined {
-  if (owner === undefined) return undefined;
-  const key = JSON.stringify([templateTarget(access), name]);
-  const current = snapshots.get(owner) ?? new Map<string, GitHubReviewTemplateSnapshot>();
-  if (page > 1) return current.get(key);
-  const snapshot: GitHubReviewTemplateSnapshot = {};
-  current.delete(key);
-  current.set(key, snapshot);
-  const oldest = current.keys().next().value;
-  if (current.size > 8 && oldest !== undefined) current.delete(oldest);
-  snapshots.set(owner, current);
-  return snapshot;
 }
 
 export function createGitHubReviewTemplateTool<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
-  offers: GitHubReviewTemplateOffers,
+  turn: GitHubReviewTurnState,
 ): ManagedMcpTool<Context> {
-  const snapshots: TemplateSnapshots = new WeakMap();
   return {
     ...GITHUB_REVIEW_TEMPLATE_DECLARATION,
     async execute(args, context): Promise<ManagedMcpToolResult> {
-      const result = await execute(options, context, args, snapshots, offers);
+      const result = await execute(options, context, args, turn);
       return { ...result, data: { ...result.data, operation: GITHUB_REVIEW_TEMPLATES } };
     },
   };

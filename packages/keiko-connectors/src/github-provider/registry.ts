@@ -84,6 +84,48 @@ export const GITHUB_REVIEW_THREADS_QUERY = `query KeikoPullRequestReviewThreads(
   }
 }`;
 
+const REVIEW_THREAD_ANCHORS_QUERY = `query KeikoPullRequestReviewThreadAnchors(
+  $repository: ID!, $number: Int!, $last: Int!, $cursor: String
+) {
+  node(id: $repository) {
+    ... on Repository {
+      databaseId
+      pullRequest(number: $number) {
+        number
+        reviewThreads(last: $last, before: $cursor) {
+          pageInfo { startCursor hasPreviousPage }
+          nodes {
+            path diffSide originalLine originalStartLine
+            comments(first: 1) { nodes { databaseId } }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+const REVIEW_THREAD_ANCHOR_TOOL = "github.review-thread-anchors";
+const REVIEW_THREAD_ANCHOR_QUERY_DIGEST = sha256Hex(REVIEW_THREAD_ANCHORS_QUERY);
+
+/** Internal readback only. REST identifies the comment but can omit its original line and side. */
+export const githubReviewThreadAnchorOperation = Object.freeze({
+  tool: REVIEW_THREAD_ANCHOR_TOOL,
+  effect: "remote-read",
+  permission: "pull_requests:read",
+  method: "POST",
+  nativePath: "/graphql",
+  identity: `${REVIEW_THREAD_ANCHOR_TOOL} ${REVIEW_THREAD_ANCHOR_QUERY_DIGEST}`,
+  document: REVIEW_THREAD_ANCHORS_QUERY,
+  contractDigest: sha256Hex(
+    canonicalise({
+      tool: REVIEW_THREAD_ANCHOR_TOOL,
+      effect: "remote-read",
+      permission: "pull_requests:read",
+      document: REVIEW_THREAD_ANCHOR_QUERY_DIGEST,
+    }),
+  ),
+} as const);
+
 const READS = {
   "github.repositories": [
     "List repositories visible to this connection",

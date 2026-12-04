@@ -1,18 +1,21 @@
-import { createJiraDraftStore, type JiraDraftStore } from "@oscharko-dev/keiko-connectors";
+import {
+  createConnectorDraftStore,
+  type ConnectorDraftStore,
+} from "@oscharko-dev/keiko-connectors";
 import type { GitHubReviewDraft } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { UiHandlerDeps } from "../deps.js";
 
-const stores = new WeakMap<UiHandlerDeps["store"], JiraDraftStore>();
+const stores = new WeakMap<UiHandlerDeps["store"], ConnectorDraftStore>();
 
-function storeFor(store: UiHandlerDeps["store"]): JiraDraftStore {
+function storeFor(store: UiHandlerDeps["store"]): ConnectorDraftStore {
   const found = stores.get(store);
   if (found !== undefined) return found;
-  const created = createJiraDraftStore();
+  const created = createConnectorDraftStore();
   stores.set(store, created);
   return created;
 }
 
-function extract(draft: ReturnType<JiraDraftStore["peek"]>): GitHubReviewDraft | undefined {
+function extract(draft: ReturnType<ConnectorDraftStore["peek"]>): GitHubReviewDraft | undefined {
   const item = draft?.items[0]?.review;
   if (draft === undefined || item === undefined) return undefined;
   const review = item as Omit<GitHubReviewDraft, "id">;

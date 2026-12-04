@@ -40,7 +40,7 @@ function beginGitHubEffect(
   if (existing === undefined || !sameTurn(existing, intent)) {
     if (existing !== undefined && existing.phase !== "prepared" && !retryable(existing))
       return false;
-    if (store.prepareGitHubEffect(intent).kind !== "prepared") return false;
+    if (store.prepareRetryableEffect(intent).kind !== "prepared") return false;
   } else if (existing.phase !== "prepared" || !sameMutationIdentity(existing, intent)) {
     return false;
   }
@@ -89,11 +89,11 @@ export function gitHubReviewJournal(
     settled: (key, result): void => {
       const id = recordId(key);
       if (result.outcome === "refused" && result.notDispatched === true) {
-        store.settleGitHubNonEffect(id, { kind: "not-dispatched" });
+        store.settleManagedNonEffect(id, { kind: "not-dispatched" });
         return;
       }
       if (result.outcome === "refused" && result.providerRejection !== undefined) {
-        store.settleGitHubNonEffect(id, { kind: "rejected", status: result.providerRejection });
+        store.settleManagedNonEffect(id, { kind: "rejected", status: result.providerRejection });
         return;
       }
       if (result.outcome === "published") store.acknowledgeMcp(id, true);

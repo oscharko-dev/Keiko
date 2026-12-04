@@ -19,31 +19,12 @@ export interface GitHubRestReadRequest {
 
 export type GitHubOperationRequest =
   | GitHubRestReadRequest
+  | { readonly kind: "review-threads"; readonly variables: CatalogJsonObject }
   | {
-      readonly kind: "review-threads";
+      readonly kind: "review-thread-anchors";
+      readonly contractDigest: string;
       readonly variables: CatalogJsonObject;
-      readonly anchors?: true;
     };
-
-export const GITHUB_REVIEW_THREAD_ANCHORS_QUERY = `query KeikoPullRequestReviewThreadAnchors(
-  $repository: ID!, $number: Int!, $first: Int!, $cursor: String
-) {
-  node(id: $repository) {
-    ... on Repository {
-      databaseId
-      pullRequest(number: $number) {
-        number
-        reviewThreads(first: $first, after: $cursor) {
-          pageInfo { endCursor hasNextPage }
-          nodes {
-            path diffSide originalLine originalStartLine
-            comments(first: 1) { nodes { databaseId } }
-          }
-        }
-      }
-    }
-  }
-}`;
 
 export type GitHubReviewWriteRequest = {
   readonly repositoryId: number;

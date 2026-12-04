@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { JiraMutationOutcome } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import type { ConnectorMutationOutcome } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { UiStoreError } from "./errors.js";
@@ -274,7 +274,7 @@ function retryableAttachment(
   );
 }
 
-function managedGitHubEffect(source: ChatToolMutationIntent | ChatToolMutationRecord): boolean {
+function supportsRetryableEffect(source: ChatToolMutationIntent | ChatToolMutationRecord): boolean {
   return (
     source.sourceKind === "configured-mcp" &&
     source.serverName === "keiko-github" &&
@@ -284,12 +284,12 @@ function managedGitHubEffect(source: ChatToolMutationIntent | ChatToolMutationRe
   );
 }
 
-function canRetryGitHubEffect(
+function canReprepareNonEffect(
   prior: ChatToolMutationRecord,
   next: ChatToolMutationIntent,
 ): boolean {
   return (
-    managedGitHubEffect(prior) &&
+    supportsRetryableEffect(prior) &&
     prior.operation === next.operation &&
     prior.actionDigest === next.actionDigest &&
     (prior.chatId !== next.chatId || prior.turnRef !== next.turnRef) &&
@@ -349,13 +349,13 @@ class MutationStore implements ChatToolMutationStore {
   prepare(intent: ChatToolMutationIntent): ChatToolMutationPreparation {
     return this.prepareIntent(intent, false);
   }
-  prepareGitHubEffect(intent: McpChatToolMutationIntent): ChatToolMutationPreparation {
-    if (!managedGitHubEffect(intent)) throw journalConflict();
+  prepareRetryableEffect(intent: McpChatToolMutationIntent): ChatToolMutationPreparation {
+    if (!supportsRetryableEffect(intent)) throw journalConflict();
     return this.prepareIntent(intent, true);
   }
   private prepareIntent(
     intent: ChatToolMutationIntent,
-    github: boolean,
+    retryAcrossTurns: boolean,
   ): ChatToolMutationPreparation {
     validateMutationIntent(intent);
     const result = durableWrite(this.db, (): ChatToolMutationPreparation => {
@@ -378,8 +378,9 @@ class MutationStore implements ChatToolMutationStore {
       if (blocked !== undefined) return blocked;
       const existingInvocation = this.find(intent.invocationId);
       if (existingInvocation !== undefined) {
-        if (!github || !canRetryGitHubEffect(existingInvocation, intent)) throw journalConflict();
-        this.archiveGitHubAttempt(existingInvocation);
+        if (!retryAcrossTurns || !canReprepareNonEffect(existingInvocation, intent))
+          throw journalConflict();
+        this.archiveNonEffectAttempt(existingInvocation);
       }
       const createdAt = timestamp(this.now);
       this.insertPrepared(intent, createdAt);
@@ -389,7 +390,7 @@ class MutationStore implements ChatToolMutationStore {
     return result;
   }
   /** Keep the historical attempt and free the effect id for a fresh human turn. */
-  private archiveGitHubAttempt(record: ChatToolMutationRecord): void {
+  private archiveNonEffectAttempt(record: ChatToolMutationRecord): void {
     const archivedId = createHash("sha256")
       .update(JSON.stringify([record.invocationId, record.chatId, record.turnRef]))
       .digest("hex");
@@ -522,18 +523,18 @@ class MutationStore implements ChatToolMutationStore {
     recordChatToolMutation(this.log, change.record, change.event);
     return change.record;
   }
-  /** Only the managed GitHub HTTP owner can supply proof of a definitive native rejection. */
-  settleGitHubNonEffect(
+  /** Requires definitive non-effect evidence from the managed transport. */
+  settleManagedNonEffect(
     invocationId: string,
-    evidence: Parameters<ChatToolMutationStore["settleGitHubNonEffect"]>[1],
+    evidence: Parameters<ChatToolMutationStore["settleManagedNonEffect"]>[1],
   ): void {
-    if (evidence.kind === "rejected" && !nativeGitHubRefusal(evidence.status))
+    if (evidence.kind === "rejected" && !definitiveNativeRefusalStatus(evidence.status))
       throw journalConflict();
     const record = durableWrite(this.db, (): ChatToolMutationRecord => {
       const current = this.requireRecord(invocationId);
       if (
         current.sourceKind !== "configured-mcp" ||
-        !managedGitHubEffect(current) ||
+        !supportsRetryableEffect(current) ||
         current.phase !== "dispatched" ||
         current.protocolOutcome !== null
       )
@@ -549,7 +550,7 @@ class MutationStore implements ChatToolMutationStore {
   }
   settle(
     invocationId: string,
-    outcome: JiraMutationOutcome,
+    outcome: ConnectorMutationOutcome,
     links?: ChatToolMutationLinkCounts,
     evidence?: ChatToolMutationSettleEvidence,
     refusal?: ChatToolMutationLocalRefusal,
@@ -579,7 +580,7 @@ class MutationStore implements ChatToolMutationStore {
   }
 }
 
-function nativeGitHubRefusal(status: number): boolean {
+function definitiveNativeRefusalStatus(status: number): boolean {
   return Number.isInteger(status) && status >= 400 && status < 500 && status !== 408;
 }
 

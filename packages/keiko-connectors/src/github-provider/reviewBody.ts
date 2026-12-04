@@ -14,8 +14,6 @@ import { renderGitHubReviewFacts, type GitHubReviewFacts } from "./reviewFacts.j
 import { gitHubReviewProse } from "./reviewProse.js";
 import type { GitHubReviewTemplateCandidate } from "./reviewTemplates.js";
 
-export const GITHUB_REVIEW_ESCAPED_BREAKS = String.raw`The text contains escaped line breaks (\n) and no real line break; send real line breaks instead.`;
-
 export interface GitHubReviewRisk {
   readonly text: string;
   readonly evidence: readonly string[];

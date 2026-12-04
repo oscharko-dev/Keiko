@@ -47,7 +47,6 @@ import {
 } from "./repositoryScope.js";
 import {
   createGitHubReviewTemplateTool,
-  type GitHubReviewTemplateOffers,
   type GitHubTemplateSourceOptions,
 } from "./reviewTemplateTool.js";
 import {
@@ -56,6 +55,7 @@ import {
 } from "./reviewSummaryTool.js";
 import type { GitHubReviewReadTool } from "./reviewPull.js";
 import { createGitHubReviewWorkflowTools, type GitHubReviewToolSession } from "./reviewTools.js";
+import { createGitHubReviewTurnState } from "./reviewTurnState.js";
 
 export type GitHubHttpReadResult =
   | (Exclude<GitHubProbeResult, GitHubProbeResponse> & { readonly notDispatched?: true })
@@ -590,13 +590,13 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
       },
     }),
   );
-  const offers: GitHubReviewTemplateOffers = new WeakMap();
+  const turn = createGitHubReviewTurnState();
   const review =
-    options.reviewTemplates === undefined ? [] : [createGitHubReviewTemplateTool(options, offers)];
+    options.reviewTemplates === undefined ? [] : [createGitHubReviewTemplateTool(options, turn)];
   const summary =
-    options.recordReviewFacts === undefined ? [] : [createGitHubReviewSummaryTool(options)];
+    options.recordReviewFacts === undefined ? [] : [createGitHubReviewSummaryTool(options, turn)];
   const workflows =
-    options.reviewSession === undefined ? [] : createGitHubReviewWorkflowTools(options, offers);
+    options.reviewSession === undefined ? [] : createGitHubReviewWorkflowTools(options, turn);
   const tools = Object.freeze([...reads, ...review, ...summary, ...workflows]);
   return Object.freeze({ id: "github", tools: () => tools });
 }
