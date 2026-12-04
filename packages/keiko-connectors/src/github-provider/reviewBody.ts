@@ -35,7 +35,15 @@ export interface GitHubReviewDraftBody {
   readonly factBlock: string;
   readonly findings: readonly GitHubReviewTemplateFinding[];
   readonly omittedRisks: number;
+  readonly omitted: ReviewOmissions;
   readonly provenance: string;
+}
+
+interface ReviewOmissions {
+  readonly untemplatedSections: number;
+  readonly templatedDetails: number;
+  readonly unknownSections: number;
+  readonly duplicateSections: number;
 }
 
 interface BodyOptions {
@@ -55,7 +63,9 @@ export function normalizeGitHubReviewText(value: string): string {
 }
 
 function escapedBreaksOnly(value: string): boolean {
-  return !/[\r\n]/u.test(value) && (withoutInlineCode(value).match(/\\n/gu)?.length ?? 0) >= 2;
+  if (/[\r\n]/u.test(value)) return false;
+  const prose = withoutInlineCode(value).replace(/(?:\b[a-z]:\\|\\\\[\w.-]+\\)[^\s<>"|?*]+/giu, "");
+  return (prose.match(/\\n/gu)?.length ?? 0) >= 2;
 }
 
 /** GitHub code spans pair delimiter runs of the same length. Their examples are literal text. */
@@ -145,11 +155,26 @@ function provenanceLine(options: BodyOptions, findingCount: number): string {
 function reviewDocument(
   options: BodyOptions,
   summary: string,
-): { markdown: string; findings: readonly GitHubReviewTemplateFinding[] } | BodyRefusal {
+):
+  | {
+      markdown: string;
+      findings: readonly GitHubReviewTemplateFinding[];
+      omitted: ReviewOmissions;
+    }
+  | BodyRefusal {
   const candidate = options.template;
   if (candidate === undefined) {
     const detail = gitHubReviewProse(options.input.details ?? "");
-    return { markdown: detail === "" ? summary : `${summary}\n\n${detail}`, findings: [] };
+    return {
+      markdown: detail === "" ? summary : `${summary}\n\n${detail}`,
+      findings: [],
+      omitted: {
+        untemplatedSections: options.input.sections.length,
+        templatedDetails: 0,
+        unknownSections: 0,
+        duplicateSections: 0,
+      },
+    };
   }
   const heading = candidate.template.summarySection;
   const document = assembleGitHubReviewSections(candidate.template, options.input.sections, {
@@ -158,7 +183,16 @@ function reviewDocument(
   });
   if (!document.ok)
     return { reason: document.reason === "too-long" ? "too-long" : "invalid-arguments" };
-  return { markdown: document.markdown, findings: document.findings };
+  return {
+    markdown: document.markdown,
+    findings: document.findings,
+    omitted: {
+      untemplatedSections: 0,
+      templatedDetails: Number((options.input.details ?? "").trim().length > 0),
+      unknownSections: document.ignored.notInTemplate,
+      duplicateSections: document.ignored.duplicate,
+    },
+  };
 }
 
 export function reviewDraftBody(options: BodyOptions): GitHubReviewDraftBody | BodyRefusal {
@@ -197,6 +231,7 @@ export function reviewDraftBody(options: BodyOptions): GitHubReviewDraftBody | B
     factBlock,
     findings,
     omittedRisks: input.risks.length - risks.length,
+    omitted: document.omitted,
     provenance,
   };
 }

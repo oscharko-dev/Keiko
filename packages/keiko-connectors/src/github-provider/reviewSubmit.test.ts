@@ -41,9 +41,13 @@ function fixture(): {
   readonly ports: GitHubReviewSubmitPorts;
   readonly write: Mock<GitHubReviewSubmitPorts["write"]>;
   readonly consume: Mock<GitHubReviewSubmitPorts["consume"]>;
+  readonly nextTurn: () => void;
+  readonly loseResponseWithStatus: (status: number) => void;
 } {
   let review: unknown;
-  const seen = new Set<string>();
+  let turn = 1;
+  let lostStatus: number | undefined;
+  const seen = new Map<string, { turn: number; state: "attempted" | "rejected" }>();
   const consume = vi.fn(() => true);
   const write = vi.fn<GitHubReviewSubmitPorts["write"]>((operation) => {
     expect(operation).toEqual({
@@ -56,25 +60,38 @@ function fixture(): {
       comments: draft.comments,
     });
     review = { id: 42, user: { id: draft.accountId }, commit_id: head, state: "APPROVED", body };
+    if (lostStatus !== undefined)
+      return Promise.resolve({
+        kind: "response",
+        status: lostStatus,
+        headers: new Headers(),
+        body: {},
+      });
     return Promise.reject(new Error("Synthetic lost response"));
   });
+  const state: GitHubReviewSubmitPorts["journal"]["state"] = (key) => {
+    const record = seen.get(key);
+    if (record === undefined || (record.state === "rejected" && record.turn !== turn))
+      return "fresh";
+    return record.state;
+  };
   const ports: GitHubReviewSubmitPorts = {
     current: () => true,
     consume,
     write,
     failureLog: { record: vi.fn() },
     journal: {
-      state: (key) => (seen.has(key) ? "attempted" : "fresh"),
+      state,
       owns: (key) => seen.has(key),
       matches: (key) => seen.has(key),
       begin: (key, guard) => {
-        if (seen.has(key) || !guard()) return false;
-        seen.add(key);
+        if (state(key) !== "fresh" || !guard()) return false;
+        seen.set(key, { turn, state: "attempted" });
         return true;
       },
       settled: (key, result) => {
         if (result.outcome === "refused" && result.providerRejection !== undefined)
-          seen.delete(key);
+          seen.set(key, { turn, state: "rejected" });
       },
     },
     read: (operation) => {
@@ -85,7 +102,17 @@ function fixture(): {
       return reply(upstreamPull);
     },
   };
-  return { ports, write, consume };
+  return {
+    ports,
+    write,
+    consume,
+    nextTurn: (): void => {
+      turn += 1;
+    },
+    loseResponseWithStatus: (status): void => {
+      lostStatus = status;
+    },
+  };
 }
 
 it("does not write without a current confirmation or if one cannot be consumed", async () => {
@@ -152,7 +179,7 @@ it("reports a verified review on the confirmed revision if the pull request move
 });
 
 it("keeps a native rate-limit refusal retryable with fresh confirmation", async () => {
-  const { ports, write, consume } = fixture();
+  const { ports, write, consume, nextTurn } = fixture();
   write.mockResolvedValueOnce({
     kind: "response",
     status: 429,
@@ -169,11 +196,33 @@ it("keeps a native rate-limit refusal retryable with fresh confirmation", async 
     providerRejection: 429,
   });
   await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
+    outcome: "refused",
+    reason: "review-rejected",
+  });
+  expect(write).toHaveBeenCalledTimes(1);
+  nextTurn();
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
     outcome: "published",
     reviewId: 42,
   });
   expect(write).toHaveBeenCalledTimes(2);
   expect(consume).toHaveBeenCalledTimes(2);
+});
+
+it("reconciles an unproven 503 when GitHub already applied the review", async () => {
+  const { ports, write, loseResponseWithStatus, nextTurn } = fixture();
+  loseResponseWithStatus(503);
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
+    outcome: "published",
+    reviewId: 42,
+    reconciled: true,
+  });
+  nextTurn();
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
+    outcome: "observed",
+    reviewId: 42,
+  });
+  expect(write).toHaveBeenCalledTimes(1);
 });
 
 it.each([503, 408, 429])("reconciles an unproven HTTP %i without sending again", async (status) => {

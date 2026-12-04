@@ -1,14 +1,17 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { CODING_JIRA_SERVER_NAME } from "./codingJiraPodBinding.js";
 import { CODING_GITHUB_SERVER_NAME } from "./codingGitHubPodMcp.js";
-import type { CodingGitHubReviewAdmission } from "./codingGitHubReviews.js";
+import type {
+  CodingGitHubReviewAdmission,
+  CodingGitHubReviewProof,
+} from "./codingGitHubReviews.js";
+import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
 import {
   GITHUB_REPLY_TO_REVIEW_COMMENT,
   GITHUB_SUBMIT_REVIEW,
   gitHubReviewWorkflowMessage,
   type GitHubReviewSubmitFailure,
 } from "@oscharko-dev/keiko-connectors/github-provider";
-import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
   bindNativeMcpHumanTurn,
   type NativeMcpMutationJournal,
@@ -4787,7 +4790,7 @@ function prepareNativeMcpMutation(
   run: PreparedRun,
   request: OpenCodeNativePolicyRequest,
   deps: Pick<ToolBridgeExecutionDeps, "mcpMutations" | "githubWriteReview">,
-  reviewedDigest: string | undefined,
+  proof: CodingGitHubReviewProof | undefined,
 ): boolean {
   const mutation = run.mcp?.actions.get(request.permission)?.mutation;
   if (mutation?.serverName === CODING_GITHUB_SERVER_NAME)
@@ -4796,7 +4799,7 @@ function prepareNativeMcpMutation(
       request,
       mutation.toolName,
       deps.githubWriteReview,
-      reviewedDigest,
+      proof,
     );
   return (
     mutation === undefined || prepareExternalMcpMutation(run, request, mutation, deps.mcpMutations)
@@ -4834,7 +4837,7 @@ function authorizeNativeGitHubWrite(
   request: OpenCodeNativePolicyRequest,
   toolName: string,
   review: CodingGitHubReviewAdmission | undefined,
-  reviewedDigest: string | undefined,
+  proof: CodingGitHubReviewProof | undefined,
 ): boolean {
   if (
     run.nativeMutationTurnBound !== true ||
@@ -4851,7 +4854,7 @@ function authorizeNativeGitHubWrite(
     sessionId: request.sessionID,
     messageId: request.source.messageID,
     callId: request.source.id,
-    reviewedDigest,
+    proof,
   });
 }
 
@@ -4891,7 +4894,7 @@ async function settleNativePolicyOutcome(
   const carried = decided.approvalCarried === true ? { approvalCarried: true as const } : {};
   if (!admission.ok)
     return { outcome: "authority-refused", authority: { reason: admission.reason }, ...carried };
-  if (!prepareNativeMcpMutation(run, request, deps, decided.reviewedGitHubDigest))
+  if (!prepareNativeMcpMutation(run, request, deps, decided.githubReviewProof))
     return { outcome: "authority-refused", ...carried };
   noteAdmittedEditTargets(run, request);
   noteAdmittedEditEvidence(run, request, decision.classification, { deps, sessionRelation });
@@ -5001,7 +5004,7 @@ export function withJiraWriteReview(
 
 type Ask = Extract<OpenCodeNativePolicyDecision, { readonly effect: "ask" }>;
 type ReviewedAsk =
-  | { readonly decision: Ask; readonly digest?: string }
+  | { readonly decision: Ask; readonly proof?: CodingGitHubReviewProof }
   | { readonly reason: GitHubReviewSubmitFailure };
 
 function githubWriteAsk(
@@ -5033,15 +5036,15 @@ async function exactGitHubWriteAsk(
     return { reason: "confirmation-required" };
   const preview = await owner.preview(tool, args, signal);
   if ("reason" in preview) return preview;
-  const digest = sha256Hex(canonicalise(preview));
+  const digest = gitHubNativeReviewDigest(preview.confirmation);
   return {
-    digest,
+    proof: { digest, turnRef: preview.turnRef },
     decision: {
       ...decision,
       event: {
         ...decision.event,
         approvalDigest: digest,
-        nativeAction: { ...nativeAction, githubReview: preview },
+        nativeAction: { ...nativeAction, githubReview: preview.confirmation },
       },
     },
   };
@@ -5080,7 +5083,7 @@ async function humanDecidedOutcome(
   const carried = carriedExternalApproval(run, request, decision);
   if (carried !== undefined) return carriedOutcome(carried, decision, context.recheck);
   let outcome: OpenCodeNativePolicyOutcome = "allowed";
-  let reviewedGitHubDigest: string | undefined;
+  let githubReviewProof: CodingGitHubReviewProof | undefined;
   if (decision.effect === "ask") {
     const ask = await githubWriteAsk(decision, run, request, deps, signal);
     if ("reason" in ask)
@@ -5088,12 +5091,12 @@ async function humanDecidedOutcome(
         outcome: "authority-refused",
         refusal: gitHubReviewWorkflowMessage(ask.reason),
       };
-    reviewedGitHubDigest = ask.digest;
+    githubReviewProof = ask.proof;
     outcome = await nativePolicyHumanDecision(run, ask.decision, signal, deps, context.approvals);
   }
   noteDeniedVerification(deps, request, outcome);
   if (outcome !== "allowed" && outcome !== "approved") return { outcome };
-  return staleAfterHumanDecision(decision, context.recheck) ?? { outcome, reviewedGitHubDigest };
+  return staleAfterHumanDecision(decision, context.recheck) ?? { outcome, githubReviewProof };
 }
 
 /**
@@ -5353,7 +5356,7 @@ function recordNativeStepChanged(
 }
 
 interface NativePolicySettlement {
-  readonly reviewedGitHubDigest?: string | undefined;
+  readonly githubReviewProof?: CodingGitHubReviewProof | undefined;
   readonly outcome: OpenCodeNativePolicyOutcome;
   readonly authority?: OpenCodeNativeAuthorityEvidence;
   /** The model-facing reason of a refusal found after the human's decision (a re-check). */

@@ -88,6 +88,8 @@ function upstream(readback = upstreamPull): GitHubReviewRead {
       return reply([
         { commit_id: head, user: { id: 15 }, state: "CHANGES_REQUESTED" },
         { commit_id: head, user: { id: 15 }, state: "APPROVED" },
+        { commit_id: head, user: { id: 15 }, state: "COMMENTED" },
+        { commit_id: head, user: { id: 17 }, state: "DISMISSED" },
         { commit_id: base, user: { id: 16 }, state: "CHANGES_REQUESTED" },
       ]);
     if (operation.path.endsWith("/pulls/2")) return reply(readback);
@@ -236,8 +238,31 @@ describe("GitHub review facts", () => {
     ).toEqual([...names].sort());
     expect(tokens.map(({ type }) => type)).not.toContain("link");
     expect(facts.checkCounts?.pending).toBe(1);
-    expect(facts.evidence.some(({ id }) => id === "run-")).toBe(false);
+    expect(facts.evidence.some(({ id }) => id.startsWith("run-"))).toBe(false);
   });
+
+  it.each([
+    ["skipped", "Checks were skipped or neutral", { skipped: 1, unknown: 0 }],
+    ["neutral", "Checks were skipped or neutral", { skipped: 1, unknown: 0 }],
+    ["unrecognized", "Check result unavailable", { skipped: 0, unknown: 1 }],
+  ] as const)(
+    "distinguishes a reported %s check from a successful one",
+    async (conclusion, text, counts) => {
+      const read: GitHubReviewRead = (operation) => {
+        if (operation.kind === "rest" && operation.path.endsWith("/check-runs"))
+          return reply({
+            check_runs: [{ id: 32, name: "Check", status: "completed", conclusion }],
+          });
+        if (operation.kind === "rest" && operation.path.endsWith("/status"))
+          return reply({ statuses: [] });
+        return upstream()(operation);
+      };
+      const facts = await readGitHubReviewFacts(read, binding, pull);
+      if ("reason" in facts) throw new Error("Fact block unavailable");
+      expect(facts.checkCounts).toMatchObject({ ...counts, passed: 0, failed: 0, pending: 0 });
+      expect(renderGitHubReviewFacts(facts, "en")).toContain(text);
+    },
+  );
 
   it("caps an indefinitely paginated source and preserves distinct closed failures", async () => {
     let active = 0;

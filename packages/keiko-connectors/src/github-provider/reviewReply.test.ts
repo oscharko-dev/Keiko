@@ -1,0 +1,206 @@
+import { expect, it, vi } from "vitest";
+import type { GitHubHttpReadResult } from "./provider.js";
+import { createGitHubRepositoryScope } from "./repositoryScope.js";
+import {
+  publishGitHubReviewReply,
+  validateGitHubReviewReplyPublication,
+  type GitHubReviewReply,
+  type GitHubReviewSubmitPorts,
+} from "./reviewSubmit.js";
+
+const REPOSITORY = { id: 8, owner: "team", name: "product" };
+const HEAD = "a".repeat(40);
+const BASE = "b".repeat(40);
+const PULL_URL = "https://api.github.com/repos/team/product/pulls/2";
+const PARENT = {
+  id: 10,
+  path: "README.md",
+  line: 3,
+  body: "Can you describe the handling?",
+  user: { login: "reviewer" },
+  pull_request_url: PULL_URL,
+};
+const NATIVE_PULL = {
+  number: 2,
+  state: "open",
+  head: { sha: HEAD },
+  base: { sha: BASE, ref: "main" },
+  user: { id: 3 },
+  changed_files: 1,
+  additions: 1,
+  deletions: 1,
+};
+
+function response(body: unknown, status = 200): Promise<GitHubHttpReadResult> {
+  return Promise.resolve({ kind: "response", status, headers: new Headers(), body });
+}
+
+function fixture(): {
+  readonly ports: GitHubReviewSubmitPorts;
+  readonly reply: GitHubReviewReply;
+  readonly controls: {
+    parent: typeof PARENT & { in_reply_to_id?: number };
+    reply: unknown;
+    status: number;
+    applied: boolean;
+  };
+} {
+  const controls: ReturnType<typeof fixture>["controls"] = {
+    parent: PARENT,
+    reply: undefined,
+    status: 201,
+    applied: true,
+  };
+  const read: GitHubReviewSubmitPorts["read"] = (query) => {
+    if (query.kind !== "rest") throw new Error("Unexpected request");
+    if (query.path.endsWith("/comments/10")) return response(controls.parent);
+    if (query.path.endsWith("/comments/11")) return response(controls.reply);
+    if (query.path.endsWith("/comments"))
+      return response(controls.reply === undefined ? [] : [controls.reply]);
+    return response(NATIVE_PULL);
+  };
+  const reply: GitHubReviewReply = {
+    comment: PARENT.id,
+    body: "A reply\nPrepared with Keiko",
+    access: {
+      args: {},
+      read,
+      pull: {
+        number: 2,
+        state: "open",
+        repository: REPOSITORY,
+        authorId: 3,
+        files: 1,
+        additions: 1,
+        deletions: 1,
+        merged: false,
+        branch: "main",
+        labels: [],
+        snapshot: { head: HEAD, base: BASE },
+      },
+      binding: {
+        accountId: 15,
+        scope: createGitHubRepositoryScope([REPOSITORY], REPOSITORY.id, 1),
+        endpoints: {
+          webUrl: "https://github.com",
+          restUrl: "https://api.github.com",
+          graphqlUrl: "https://api.github.com/graphql",
+          deployment: "github-com",
+        },
+      },
+    },
+  };
+  return { reply, controls, ports: replyPorts(read, controls) };
+}
+
+function replyPorts(
+  read: GitHubReviewSubmitPorts["read"],
+  controls: ReturnType<typeof fixture>["controls"],
+): GitHubReviewSubmitPorts {
+  let state: ReturnType<GitHubReviewSubmitPorts["journal"]["state"]> = "fresh";
+  let identity: string | undefined;
+  const write = vi.fn<GitHubReviewSubmitPorts["write"]>((request) => {
+    expect(request.kind).toBe("reply-review-comment");
+    if (controls.applied) {
+      controls.reply = {
+        id: 11,
+        in_reply_to_id: PARENT.id,
+        body: " " + request.body.replaceAll("\n", "\r\n") + " ",
+        user: { id: 15 },
+        pull_request_url: PULL_URL,
+      };
+    }
+    return response(
+      controls.status === 403
+        ? { message: "Forbidden", documentation_url: "https://docs.github.com/rest" }
+        : controls.reply,
+      controls.status,
+    );
+  });
+  return {
+    read,
+    write,
+    current: () => true,
+    consume: () => true,
+    failureLog: { record: vi.fn() },
+    journal: {
+      state: () => state,
+      owns: () => state !== "fresh",
+      matches: (_key, digest) => digest === identity,
+      begin: (_key, guard, digest): boolean => {
+        if (state !== "fresh" || !guard()) return false;
+        identity = digest;
+        state = "attempted";
+        return true;
+      },
+      settled: (_key, result): void => {
+        if (result.outcome === "refused" && result.providerRejection !== undefined)
+          state = "rejected";
+      },
+    },
+  };
+}
+
+it.each([
+  { ...PARENT, in_reply_to_id: 7 },
+  { ...PARENT, pull_request_url: PULL_URL.replace("/2", "/3") },
+])("refuses a child or wrong-pull target before publishing a reply", async (parent) => {
+  const { ports, reply, controls } = fixture();
+  controls.parent = parent;
+  await expect(validateGitHubReviewReplyPublication(ports.read, reply)).resolves.toEqual({
+    reason: "reply-target-unavailable",
+  });
+  await expect(publishGitHubReviewReply(ports, reply)).resolves.toEqual({
+    outcome: "refused",
+    reason: "reply-target-unavailable",
+  });
+  expect(ports.write).not.toHaveBeenCalled();
+});
+
+it("refuses a parent edit after the exact reply was reviewed", async () => {
+  const { ports, reply, controls } = fixture();
+  const target = await validateGitHubReviewReplyPublication(ports.read, reply);
+  if ("reason" in target) throw new Error("Expected the original parent");
+  controls.parent = { ...PARENT, body: "Edited parent." };
+  await expect(publishGitHubReviewReply(ports, reply, target)).resolves.toMatchObject({
+    reason: "reply-target-unavailable",
+  });
+  expect(ports.write).not.toHaveBeenCalled();
+});
+
+it.each([
+  [201, true],
+  [503, true],
+  [503, false],
+  [403, false],
+] as const)("dispatches one reply with status %d and applied=%s", async (status, applied) => {
+  const { ports, reply, controls } = fixture();
+  Object.assign(controls, { status, applied });
+  const outcome = await publishGitHubReviewReply(ports, reply);
+  if (applied) {
+    expect(outcome).toMatchObject({
+      outcome: "published",
+      reviewId: 11,
+      reconciled: status === 503,
+    });
+    await expect(publishGitHubReviewReply(ports, reply)).resolves.toMatchObject({
+      outcome: "observed",
+      reviewId: 11,
+    });
+    await expect(validateGitHubReviewReplyPublication(ports.read, reply)).resolves.toEqual({
+      reason: "reply-already-published",
+    });
+  } else {
+    expect(outcome).toMatchObject({
+      outcome: "refused",
+      reason: status === 403 ? "access-forbidden" : "outcome-unknown",
+    });
+  }
+  await expect(
+    publishGitHubReviewReply(ports, { ...reply, body: "Different draft" }),
+  ).resolves.toMatchObject({
+    outcome: "refused",
+    reason: status === 403 ? "review-rejected" : "reply-already-attempted",
+  });
+  expect(ports.write).toHaveBeenCalledTimes(1);
+});

@@ -55,6 +55,24 @@ const RESPONSE_HEADERS = [
   "x-ratelimit-reset",
 ] as const;
 
+const GITHUB_WRITE_DISPATCH = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "github.transport.write",
+  category: "http",
+  owner: "keiko-connector-runtime",
+  emitter: "githubHttpProbe.recordGitHubWriteDispatch",
+  fields: {
+    phase: { type: "string", dataClass: "closed-enum", required: true, values: ["dispatch"] },
+  },
+  causal: "correlation",
+  lifecycle: "start",
+  analyzerProjection: "timeline",
+  failureClasses: ["github-transport"],
+  proofIds: ["github.transport.write.body-free"],
+  releaseImpact: "minor",
+});
+
 const GITHUB_TRANSPORT_FAILURE = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -192,6 +210,7 @@ async function dispatch(
           throw new GitHubCredentialInBody();
         headers.set("Authorization", `Bearer ${token}`);
       }
+      if (request.write === true) recordGitHubWriteDispatch(options);
       return headers;
     },
     ...(request.body === undefined ? {} : { body: request.body, singleAttempt: true }),
@@ -457,6 +476,19 @@ function recordGitHubTransportFailure(
         correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
       },
       { phase, reason },
+    ),
+  );
+}
+
+function recordGitHubWriteDispatch(options: GitHubGatewayHttpOptions): void {
+  options.gatewayLog().write(
+    activityLogEvent(
+      GITHUB_WRITE_DISPATCH,
+      {
+        correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
+        level: "info",
+      },
+      { phase: "dispatch" },
     ),
   );
 }

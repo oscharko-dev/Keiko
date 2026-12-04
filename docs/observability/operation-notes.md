@@ -1564,7 +1564,7 @@ revoked authorization, a storage problem or an internal fault. Its correlation j
 transport and redacted diagnostic records. It carries no GitHub account, target URL, repository,
 credential reference, token or upstream response body.
 
-`github.transport.failed` records the closed `read` or `verify` phase and reason when the governed
+`github.transport.failed` records the closed `read`, `verify` or `write` phase and reason when the governed
 GitHub transport converts an exception into a connector outcome. Its correlation joins any
 gateway attempt, including when DNS admission or response projection fails outside the request.
 It carries no error message, upstream response, credential or endpoint.
@@ -1624,12 +1624,13 @@ correlation and carry no fact values, file or check names, links, or review text
 
 `github.review.workflow` records when Keiko stages or recalls a draft, runs its advisory template
 check, receives confirmation, submits a review or reply, and verifies the published text. The
-phase identifies the count. Refusals and uncertain outcomes carry a closed reason. Readback records
+phase identifies the count. Staging counts omitted inputs. Refusals and uncertain outcomes carry
+the closed reason, and successful readbacks distinguish a reconciled effect. Readback records
 an advisory when the verified effect belongs to a superseded head or the current head cannot be
 verified. When GitHub omits an inline comment's line or side from the REST review, readback joins
 its native comment ID to the original anchor in the pull request's review threads. The fallback
-requests anchor metadata only. The GitHub transport records a `write` phase when the connector attempts the provider
-request. These events carry no body, inline text, repository, account, endpoint, credential, or
+requests anchor metadata only. `github.transport.write` marks the release of a request after its
+authority and credential check. These events carry no body, inline text, repository, account, endpoint, credential, or
 approval preview.
 
 `atlassian.credential.cleanup` records a failed vault rollback and the recovery of orphaned

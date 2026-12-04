@@ -41032,6 +41032,12 @@
               "required": true
             },
             {
+              "name": "omitted",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -41046,6 +41052,12 @@
             {
               "name": "reason",
               "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "reconciled",
+              "type": "boolean",
               "dataClass": "closed-enum",
               "required": false
             }
@@ -41067,9 +41079,9 @@
       "failureClass": "github-transport",
       "requirementContract": "github-transport",
       "productSurfaces": ["keiko-connector-runtime"],
-      "lifecycleTransitions": ["failure"],
+      "lifecycleTransitions": ["failure", "start"],
       "lifecycleOperations": {
-        "start": [],
+        "start": ["github.transport.write"],
         "state": [],
         "end": [],
         "failure": ["github.transport.failed"],
@@ -41079,10 +41091,14 @@
         {
           "op": "github.transport.failed",
           "mode": "correlation"
+        },
+        {
+          "op": "github.transport.write",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": [],
+      "resourceSignals": ["github.transport.write"],
       "replayReferences": [],
       "operations": [
         {
@@ -41112,6 +41128,30 @@
             "causeChain": false
           },
           "proofIds": ["github.transport.failed.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.transport.write",
+          "owner": "keiko-connector-runtime",
+          "category": "http",
+          "lifecycle": "start",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "phase",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.transport.write.body-free"],
           "replayReferences": [],
           "missingObligations": []
         }

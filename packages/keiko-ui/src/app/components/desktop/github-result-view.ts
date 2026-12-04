@@ -110,6 +110,7 @@ export type GitHubReviewResult =
       readonly kind: "draft";
       readonly body: string;
       readonly findings: readonly string[];
+      readonly omissions: readonly { label: WidgetMessageKey; count: number }[];
     }
   | { readonly kind: "published"; readonly url?: string; readonly headUnverified: boolean }
   | { readonly kind: "refused"; readonly message: string };
@@ -157,24 +158,42 @@ const REVIEW_WORKFLOW = new Set([
   "github.reply-to-review-comment",
 ]);
 
+const DRAFT_OMISSION_LABELS = {
+  untemplatedSections: "githubReview.omittedUntemplatedSections",
+  templatedDetails: "githubReview.omittedTemplatedDetails",
+  unknownSections: "githubReview.omittedUnknownSections",
+  duplicateSections: "githubReview.omittedDuplicateSections",
+} as const satisfies Readonly<Record<string, WidgetMessageKey>>;
+
+function draftOmissions(data: unknown): readonly { label: WidgetMessageKey; count: number }[] {
+  const row = record(data);
+  return Object.entries(DRAFT_OMISSION_LABELS).flatMap(([key, label]) => {
+    const count = gitHubResultCount(row?.[key]) ?? 0;
+    return count > 0 ? [{ label, count }] : [];
+  });
+}
+
 function workflowResult(data: GitHubResultRecord): GitHubReviewResult | undefined {
   if (typeof data.operation !== "string" || !REVIEW_WORKFLOW.has(data.operation)) return undefined;
   if (data.outcome === "refused" && typeof data.message === "string")
     return { kind: "refused", message: data.message };
-  if (data.outcome === "published" || data.outcome === "observed") {
-    const url = publicationHref(data.url);
-    return {
-      kind: "published",
-      ...(url === undefined ? {} : { url }),
-      headUnverified: data.revisionState === "unverified",
-    };
-  }
+  if (data.outcome === "published" || data.outcome === "observed") return publishedReview(data);
   if (data.outcome !== "staged" || typeof data.body !== "string") return undefined;
   const findings = Array.isArray(data.findings) ? data.findings.flatMap(reviewFinding) : [];
   return {
     kind: "draft",
     body: data.body,
     findings,
+    omissions: draftOmissions(data.omitted),
+  };
+}
+
+function publishedReview(data: GitHubResultRecord): GitHubReviewResult {
+  const url = publicationHref(data.url);
+  return {
+    kind: "published",
+    ...(url === undefined ? {} : { url }),
+    headUnverified: data.revisionState === "unverified",
   };
 }
 
@@ -331,9 +350,10 @@ function operationTitle(
 function workflowTitle(operation: string, data: GitHubResultRecord): WidgetMessageKey | undefined {
   if (data.outcome === "refused") return "githubReview.refused";
   if (data.outcome === "staged") return "githubReview.draft";
-  if (data.outcome === "observed") return "githubReview.verifiedPrevious";
-  if (data.outcome === "published" && data.revisionState === "superseded")
-    return "githubReview.publishedEarlierHead";
+  if (data.outcome === "published" || data.outcome === "observed") {
+    if (data.revisionState === "superseded") return "githubReview.publishedEarlierHead";
+    if (data.outcome === "observed") return "githubReview.verifiedPrevious";
+  }
   return OPERATIONS.get(operation);
 }
 

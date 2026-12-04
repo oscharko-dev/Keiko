@@ -148,6 +148,15 @@ const RESULT = object(
     factBlock: TEXT,
     findings: { type: "array", maxItems: 50, items: ISSUE },
     omittedRisks: COUNT,
+    omitted: object(
+      {
+        untemplatedSections: COUNT,
+        templatedDetails: COUNT,
+        unknownSections: COUNT,
+        duplicateSections: COUNT,
+      },
+      [],
+    ),
     nextPage: COUNT,
   },
   ["operation", "outcome"],
@@ -207,6 +216,15 @@ export const GITHUB_REVIEW_WORKFLOW = [
 
 const READ_MESSAGES: Readonly<Record<string, string>> = {
   "confirmation-required": "Confirm the exact review in Keiko before publication.",
+  "confirmation-declined": "The review was declined. Keiko did not publish it.",
+  "confirmation-unavailable":
+    "Keiko cannot show a confirmation in this session. Open the review again.",
+  "confirmation-conflict":
+    "Another approval is waiting for this action. Finish it before retrying.",
+  "approval-expired": "The confirmation expired. Review the current draft again.",
+  "approval-stale": "The selected turn or its authority changed. Review the current draft again.",
+  "storage-unavailable":
+    "Keiko could not record the review safely. Check local storage before retrying.",
   "review-already-pending":
     "You already have a pending review on GitHub. Finish or discard it there, then try again.",
   "review-already-published": "GitHub already has this exact review on the staged revision.",
@@ -393,6 +411,7 @@ function persistDraft(
       factBlock: draft.factBlock,
       findings: draft.findings.map((finding) => ({ ...finding })),
       omittedRisks: draft.omittedRisks,
+      omitted: { ...draft.omitted },
     },
   };
 }

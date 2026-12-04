@@ -1,0 +1,327 @@
+import { DatabaseSync } from "node:sqlite";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { createGitHubRepositoryScope } from "@oscharko-dev/keiko-connectors/github-provider";
+import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
+import type { GitHubConnectionRuntime } from "../github/wiring.js";
+import { buildUiStoreOverDatabase, runMigrations } from "../store/index.js";
+import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
+import {
+  createCodingGitHubReviews,
+  type CodingGitHubNativeWrite,
+  type CodingGitHubReviewProof,
+} from "./codingGitHubReviews.js";
+
+const RUN = "review-qualification-run";
+const SUBMIT = "github.submit-review";
+const REPLY = "github.reply-to-review-comment";
+const ACTOR = "a".repeat(64);
+const AUTHORITY = "b".repeat(64);
+const HEAD = "c".repeat(40);
+const REPOSITORY = { id: 8, owner: "synthetic", name: "source" };
+const binding = {
+  podId: "9d961312-cc17-4044-82db-8665f7c59f22",
+  podGeneration: 1,
+  connectionId: "github:713680ba-349d-48d3-9140-6a6e4313bd12",
+  connectionGeneration: 1,
+};
+const scoped = {
+  accountId: 7,
+  scope: createGitHubRepositoryScope([REPOSITORY], REPOSITORY.id, 1),
+  endpoints: {
+    webUrl: "https://github.com",
+    restUrl: "https://api.github.com",
+    graphqlUrl: "https://api.github.com/graphql",
+    deployment: "github-com",
+  },
+} as const;
+
+function nativeStore(registerCleanup: (callback: () => void) => void): {
+  readonly store: ReturnType<typeof buildUiStoreOverDatabase>;
+  readonly replaceTurn: () => void;
+} {
+  const db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA foreign_keys=ON");
+  runMigrations(db);
+  const store = buildUiStoreOverDatabase(db);
+  registerCleanup(() => {
+    store.close();
+  });
+  const now = new Date(1_000).toISOString();
+  createCodingRuntimeSnapshotStore(db).create({
+    schemaVersion: "1",
+    runId: RUN,
+    state: "running",
+    revision: 1,
+    requestedMode: "governed-assist",
+    runtimeSource: "keiko-sidecar",
+    modelSource: "keiko-model-gateway",
+    createdAt: now,
+    updatedAt: now,
+    taskDigest: AUTHORITY,
+    workspaceDigest: AUTHORITY,
+    operatorDigest: ACTOR,
+    authorityDigest: AUTHORITY,
+    bindingDigest: AUTHORITY,
+    provenanceDigest: AUTHORITY,
+    patchByteCount: 0,
+    modelRequestCount: 0,
+  });
+  const history = store.codingHistory;
+  if (history === undefined) throw new Error("Missing Coding history");
+  history.begin({
+    projectPath: process.cwd(),
+    title: "Synthetic review",
+    modelId: "synthetic",
+    workspaceId: "workspace-one",
+    taskId: "task-one",
+    branch: "main",
+    operatorDigest: ACTOR,
+    runId: RUN,
+    intent: "Inspect the pull request",
+  });
+  history.bindNativeTurn(RUN, "msg_user_one", "Inspect the pull request");
+  return {
+    store,
+    replaceTurn: (): void => {
+      history.bindNativeTurn(RUN, "msg_user_two", "Read a different request");
+    },
+  };
+}
+
+function response(
+  body: unknown,
+  status = 200,
+): Awaited<ReturnType<GitHubConnectionRuntime["request"]>> {
+  return { kind: "response", status, headers: new Headers(), body };
+}
+
+function transportFixture(): {
+  readonly transport: GitHubConnectionRuntime;
+  readonly write: ReturnType<typeof vi.fn<NonNullable<GitHubConnectionRuntime["write"]>>>;
+  readonly beforeReviews: { callback?: () => void };
+} {
+  const beforeReviews: { callback?: () => void } = {};
+  const write = vi.fn<NonNullable<GitHubConnectionRuntime["write"]>>(() =>
+    Promise.resolve(
+      response({ message: "Forbidden", documentation_url: "https://docs.github.com/rest" }, 403),
+    ),
+  );
+  const transport: GitHubConnectionRuntime = {
+    activityLog: createBufferedServerLogSink(),
+    custody: {
+      list: () => [],
+      save: vi.fn(),
+      saveReplacement: vi.fn(),
+      verify: vi.fn(),
+      remove: vi.fn(),
+    },
+    withPodWriteLease: (operation) => operation(),
+    retireWithinPodWriteLease: () => false,
+    promoteWithinPodWriteLease: () => false,
+    read: () => undefined,
+    write,
+    request: (_identity, query) => {
+      if (query.kind === "rest" && query.path.endsWith("/reviews")) {
+        beforeReviews.callback?.();
+        return Promise.resolve(response([]));
+      }
+      return Promise.resolve(
+        response({
+          number: 7,
+          state: "open",
+          head: { sha: HEAD },
+          base: { sha: "d".repeat(40), ref: "main" },
+          user: { id: 5 },
+          changed_files: 0,
+          additions: 0,
+          deletions: 0,
+        }),
+      );
+    },
+  };
+  return { transport, write, beforeReviews };
+}
+
+type Owner = ReturnType<typeof createCodingGitHubReviews>;
+
+function fixture(registerCleanup: (callback: () => void) => void): {
+  readonly owner: Owner;
+  readonly context: ManagedMcpInvocationContext;
+  readonly write: ReturnType<typeof transportFixture>["write"];
+  readonly beforeReviews: ReturnType<typeof transportFixture>["beforeReviews"];
+  readonly revoke: () => void;
+  readonly abort: () => void;
+  readonly replaceTurn: () => void;
+} {
+  const { store, replaceTurn } = nativeStore(registerCleanup);
+  const { transport, write, beforeReviews } = transportFixture();
+  const controller = new AbortController();
+  let mayWrite = true;
+  const owner = createCodingGitHubReviews({
+    store,
+    transport,
+    binding,
+    current: () => scoped,
+    authority: {
+      runId: RUN,
+      signal: controller.signal,
+      currentScopes: () =>
+        mayWrite ? ["source-control.read", "source-control.write"] : ["source-control.read"],
+      currentInputAuthority: () => ({
+        taskId: "task-one",
+        principalDigest: ACTOR,
+        authority: { runId: RUN, envelopeDigest: AUTHORITY },
+        expiresAt: Date.now() + 3_600_000,
+      }),
+    },
+  });
+  const context: ManagedMcpInvocationContext = {
+    invocationId: "review-invocation",
+    correlationId: RUN,
+    signal: controller.signal,
+    beforeEffect: () => true,
+  };
+  return {
+    owner,
+    context,
+    write,
+    beforeReviews,
+    replaceTurn,
+    abort: (): void => {
+      controller.abort();
+    },
+    revoke: (): void => {
+      mayWrite = false;
+    },
+  };
+}
+
+async function preview(
+  f: ReturnType<typeof fixture>,
+): Promise<CodingGitHubNativeWrite & { readonly proof: CodingGitHubReviewProof }> {
+  const body = "A synthetic review";
+  const draft = f.owner.session(f.context).stage(
+    {
+      repository: REPOSITORY,
+      number: 7,
+      body,
+      head: HEAD,
+      digest: "e".repeat(64),
+      comments: [],
+      accountId: scoped.accountId,
+      pullUrl: "https://github.com/synthetic/source/pull/7",
+      instance: scoped.endpoints.restUrl,
+    },
+    {
+      body,
+      comments: [],
+      factBlock: "Synthetic facts",
+      findings: [],
+      omittedRisks: 0,
+      provenance: "",
+      omitted: {
+        untemplatedSections: 0,
+        templatedDetails: 0,
+        unknownSections: 0,
+        duplicateSections: 0,
+      },
+    },
+  );
+  if (draft === undefined) throw new Error("Missing draft");
+  const args = { draftId: draft.id, digest: draft.digest, event: "COMMENT" };
+  const shown = await f.owner.preview(SUBMIT, args);
+  if ("reason" in shown) throw new Error(shown.reason);
+  return {
+    toolName: SUBMIT,
+    args,
+    sessionId: "ses_one",
+    messageId: "msg_assistant_one",
+    callId: "call_one",
+    proof: { digest: gitHubNativeReviewDigest(shown.confirmation), turnRef: shown.turnRef },
+  };
+}
+
+it("binds a one-use workbench grant to the reviewed draft and lets a new identical approval replace an unclaimed call", async ({
+  onTestFinished,
+}) => {
+  const f = fixture(onTestFinished);
+  const request = await preview(f);
+  expect(f.owner.consume(SUBMIT, request.args)).toBeUndefined();
+  expect(f.owner.authorize({ ...request, proof: { ...request.proof, digest: AUTHORITY } })).toBe(
+    false,
+  );
+  expect(f.owner.authorize(request)).toBe(true);
+  expect(f.owner.consume(SUBMIT, { ...request.args, event: "APPROVE" })).toBeUndefined();
+  expect(f.owner.authorize({ ...request, callId: "call_two" })).toBe(true);
+  expect(f.owner.consume(SUBMIT, request.args)?.consumer.callId).toBe("call_two");
+  expect(f.owner.consume(SUBMIT, request.args)).toBeUndefined();
+  expect(f.owner.authorize({ ...request, toolName: REPLY, args: { comment: 44 } })).toBe(false);
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+it("does not accept a confirmation after the reviewed user turn changes", async ({
+  onTestFinished,
+}) => {
+  const f = fixture(onTestFinished);
+  const request = await preview(f);
+  expect(f.owner.authorize(request)).toBe(true);
+  f.replaceTurn();
+  expect(f.owner.authorize(request)).toBe(false);
+  expect(f.owner.consume(SUBMIT, request.args)).toBeUndefined();
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+it("releases the exact reviewed draft on the unchanged turn after a grant is consumed", async ({
+  onTestFinished,
+}) => {
+  const f = fixture(onTestFinished);
+  const request = await preview(f);
+  expect(f.owner.authorize(request)).toBe(true);
+  const githubWrite = f.owner.consume(SUBMIT, request.args);
+  if (githubWrite === undefined) throw new Error("Missing grant after approval");
+  const { draftId, digest } = request.args;
+  if (typeof draftId !== "string" || typeof digest !== "string") throw new Error("Missing draft");
+  await expect(
+    f.owner.session({ ...f.context, githubWrite }).submit(draftId, digest, "COMMENT", ""),
+  ).resolves.toMatchObject({
+    outcome: "refused",
+    reason: "access-forbidden",
+  });
+  expect(f.write).toHaveBeenCalledTimes(1);
+});
+
+it("expires an unclaimed approval before the longer task authority ends", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const f = fixture(onTestFinished);
+  const request = await preview(f);
+  expect(f.owner.authorize(request)).toBe(true);
+  vi.setSystemTime(Date.now() + 301_000);
+  expect(f.owner.consume(SUBMIT, request.args)).toBeUndefined();
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+it.each(["replaceTurn", "revoke", "abort"] as const)(
+  "stops an approved write when preflight encounters %s",
+  async (change) => {
+    const f = fixture(onTestFinished);
+    const request = await preview(f);
+    expect(f.owner.authorize(request)).toBe(true);
+    const githubWrite = f.owner.consume(SUBMIT, request.args);
+    if (githubWrite === undefined) throw new Error("Missing grant after approval");
+    f.beforeReviews.callback = f[change];
+    const { draftId, digest } = request.args;
+    if (typeof draftId !== "string" || typeof digest !== "string") throw new Error("Missing draft");
+    const result = await f.owner
+      .session({ ...f.context, githubWrite })
+      .submit(draftId, digest, "COMMENT", "");
+    expect(result).toMatchObject({ outcome: "refused" });
+    expect(f.write).not.toHaveBeenCalled();
+  },
+);

@@ -20,6 +20,8 @@ import {
   GITHUB_READ_INCOMPLETE_RULE,
   GITHUB_READ_REFUSAL_SCHEMA,
   githubReadRefusal,
+  isGitHubReadRefusal,
+  type GitHubReadRefusal,
 } from "./refusals.js";
 import { GITHUB_READ_INPUT_FIELDS, GITHUB_READ_REPOSITORY } from "./registry.js";
 
@@ -128,6 +130,8 @@ export interface GitHubReviewFactsObservation {
   readonly outcome: "completed" | "incomplete" | "refused";
   readonly unavailable: number;
   readonly gaps?: GitHubReviewFactGaps;
+  readonly reason?: GitHubReadRefusal | "page-out-of-range" | "internal";
+  readonly error?: unknown;
 }
 
 function sourceGaps(facts: GitHubReviewFacts): number {
@@ -231,7 +235,10 @@ function pinnedFacts(
   return readGitHubReviewFacts(read, binding, pull).then((facts) => {
     if (owner !== undefined && !("reason" in facts)) {
       const current = snapshots.get(owner) ?? new Map<string, GitHubReviewFacts>();
-      if (current.has(key) || current.size < 8) current.set(key, facts);
+      current.delete(key);
+      current.set(key, facts);
+      const oldest = current.keys().next().value;
+      if (current.size > 8 && oldest !== undefined) current.delete(oldest);
       snapshots.set(owner, current);
     }
     return facts;
@@ -269,17 +276,28 @@ export function createGitHubReviewSummaryTool<Context extends ManagedMcpInvocati
   options: GitHubReadProviderOptions<Context>,
 ): ManagedMcpTool<Context> {
   const snapshots: Snapshots = new WeakMap();
-  const refused = (correlationId: string): void =>
-    options.recordReviewFacts?.(correlationId, { outcome: "refused", unavailable: 0 });
   return {
     ...GITHUB_REVIEW_SUMMARY_DECLARATION,
     async execute(args, context): Promise<ManagedMcpToolResult> {
       try {
         const result = await execute(options, args, context, snapshots);
-        if (result.isError === true) refused(context.correlationId);
+        if (result.isError === true) {
+          const reason = result.data.reason;
+          options.recordReviewFacts?.(context.correlationId, {
+            outcome: "refused",
+            unavailable: 0,
+            reason:
+              isGitHubReadRefusal(reason) || reason === "page-out-of-range" ? reason : "internal",
+          });
+        }
         return { ...result, data: { ...result.data, operation: GITHUB_REVIEW_SUMMARY } };
       } catch (error) {
-        refused(context.correlationId);
+        options.recordReviewFacts?.(context.correlationId, {
+          outcome: "refused",
+          unavailable: 0,
+          reason: "internal",
+          error,
+        });
         throw error;
       }
     },

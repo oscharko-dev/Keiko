@@ -81,12 +81,9 @@ function wikiHeading(line: string): Heading | undefined {
 
 /** The level a setext underline gives the line above it: `=` is 1, `-` is 2. */
 function setextLevel(line: string, minimum = 3): number | undefined {
-  const text = line.trim();
-  if (text.length < minimum || leadingSpaces(line) > 3) return undefined;
-  const char = text.charAt(0);
-  if (char !== "=" && char !== "-") return undefined;
-  for (const other of text) if (other !== char) return undefined;
-  return char === "=" ? 1 : 2;
+  const delimiter = /^ {0,3}(=+|-+)[ \t]*$/u.exec(line)?.[1];
+  if (delimiter === undefined || delimiter.length < minimum) return undefined;
+  return delimiter.startsWith("=") ? 1 : 2;
 }
 
 // A wiki macro that closes on its own opening line (`{code}x = 1{code}`) is one line of text, not a
@@ -137,6 +134,17 @@ const GFM_BLANK_LINE_TAGS = new Set(
     "th thead title tr track ul"
   ).split(" "),
 );
+
+const COMPLETE_HTML_TAG =
+  /^(?:<\/[a-z][a-z\d-]*[ \t]*>|<[a-z][a-z\d-]*(?:[ \t]+[a-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^"'=<>` \t]+))?)*[ \t]*\/?>)[ \t]*$/iu;
+
+function blankLineHtmlBlock(text: string, interruptsParagraph: boolean): boolean {
+  const blockTag = /^<\/?([a-z][a-z\d-]*)(?=[ \t]|\/?>|$)/u.exec(text)?.[1];
+  return (
+    (blockTag !== undefined && GFM_BLANK_LINE_TAGS.has(blockTag)) ||
+    (!interruptsParagraph && COMPLETE_HTML_TAG.test(text))
+  );
+}
 
 function htmlTextEnd(text: string): string | undefined {
   if (text.startsWith("<!--")) return "-->";
@@ -192,8 +200,7 @@ export class SectionReader {
     const text = line.trimStart().toLowerCase();
     if (this.htmlClose !== undefined) return this.advanceHtml(line, text, this.htmlClose);
     if (leadingSpaces(line) > 3) return false;
-    const blockTag = /^<\/?([a-z][a-z\d-]*)(?=[\s/>])/u.exec(text)?.[1];
-    if (blockTag !== undefined && GFM_BLANK_LINE_TAGS.has(blockTag)) {
+    if (blankLineHtmlBlock(text, this.pending !== undefined)) {
       this.flush();
       this.htmlClose = "";
       this.htmlContent(line);

@@ -237,14 +237,26 @@ describe("GitHub review structure", () => {
     },
   );
 
-  it("keeps a heading inside an uninterrupted HTML section out of the checklist", () => {
-    const review =
-      "## Summary\n\nVisible.\n\n<section>\n## Risk\nhidden\n\n## Recommendation\n\nProceed.";
+  it.each([
+    "<section>\n## Risk\nHidden heading.",
+    '<span title="a > b">\n## Risk\n</span>',
+    "Risk\n\t---",
+    "Risk\n---\u00a0",
+  ])("excludes %j from the canonical heading sequence", (inside) => {
+    const review = "## Summary\n\nVisible.\n\n" + inside + "\n\n## Recommendation\n\nProceed.";
     const headings = Lexer.lex(review, { gfm: true }).filter(({ type }) => type === "heading");
     expect(headings).toHaveLength(2);
     expect(checkGitHubReviewTemplate(template().template, review)).toEqual([
       { kind: "missing", heading: "Risk" },
     ]);
+  });
+
+  it("does not start an inline HTML tag block in an open Markdown paragraph", () => {
+    const review =
+      "## Summary\n\nVisible.\n<span>\n## Risk\n\nObserved.\n\n## Recommendation\n\nProceed.";
+    const headings = Lexer.lex(review, { gfm: true }).filter(({ type }) => type === "heading");
+    expect(headings).toHaveLength(3);
+    expect(checkGitHubReviewTemplate(template().template, review)).toEqual([]);
   });
 
   it("identifies missing, empty, reordered and unexpected headings in native review text", () => {

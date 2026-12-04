@@ -397,6 +397,21 @@ staged review. The requested empty section produced an advisory finding in both 
 The digest covers the JSON array of ordered headings. An independent GitHub read found the same
 review count before and after the pair. **Structure proven, second person pending.**
 
+### Default-branch template and empty-section advisory (#4607 AC3 and AC4)
+
+On 2026-12-04, head `fd55afdd6`, a synthetic pull request replaced one heading in the review
+template. Ordinary Chat with the verified local `keiko-qwen36-35b-8bit` model staged all three
+headings from the default-branch version, with the same structure digest as the two-installation
+receipt. The staged provenance matched the independently read default-branch commit. The incoming
+branch's heading order differed. Asking that Chat to approve its own pull request returned
+`own-pull-request` before a confirmation card appeared.
+
+On the dedicated publication fixture, the same model staged a review with an empty Risks section.
+The advisory was visible and the exact confirmation remained available. GitHub's review count
+increased by one after the approval click. Independent readback matched the confirmed review text
+and its single inline comment, including the original head, line and side. The checker recomputed
+the same advisory from the published text.
+
 ### Summary walk preparation (#4608 AC2 and AC4)
 
 On 2026-12-04, head `f19c5c16f`, preflight for the [15-minute participant walk](github-review-summary-walk.md)

@@ -1,3 +1,4 @@
+import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
 import type { SidecarPermissionEvent } from "./codingSidecarEventParser.js";
 import { analyzeLogText } from "@oscharko-dev/keiko-activity-log/reader";
 import {
@@ -8,7 +9,6 @@ import {
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { decideOpenCodeNativePolicy } from "./opencodeNativePolicy.js";
-import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { mcpToolAction } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { DraftDeliveryFixture } from "../gitDelivery/draftDeliveryServiceTestSupport.js";
@@ -6854,7 +6854,7 @@ function nativeGitHubReviewAsk(
     throw new Error("Expected a native review ask");
   return {
     ...decision.event,
-    approvalDigest: sha256Hex(canonicalise(REVIEW_PREVIEW)),
+    approvalDigest: gitHubNativeReviewDigest(REVIEW_PREVIEW),
     nativeAction: { ...decision.event.nativeAction, githubReview: REVIEW_PREVIEW },
   };
 }
@@ -6885,6 +6885,9 @@ it.each(REVIEW_MODES)("holds GitHub review publication for exact approval in %s"
   });
   if (ask === undefined) throw new Error("Native permission channel did not open");
   const exact = nativeGitHubReviewAsk(mode, fixture.workspaceRoot);
+  ask({ ...exact, operatorStopped: true, requestId: "stopped-review" });
+  expect(events).toContainEqual(expect.objectContaining({ failureCode: "operator-stopped" }));
+  expect(manager.pendingApprovalReview("run-1991", "stopped-review")).toBeUndefined();
   ask({ ...exact, approvalDigest: "d".repeat(64) });
   expect(manager.pendingApprovalReview("run-1991", exact.requestId)).toBeUndefined();
   ask(exact);

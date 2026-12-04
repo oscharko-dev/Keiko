@@ -13,6 +13,7 @@ import {
   readGitHubReviewReplyTarget,
   resolveGitHubReviewAccess,
   validateGitHubReviewPublication,
+  validateGitHubReviewReplyPublication,
   type GitHubReadBinding,
   type GitHubReviewSubmitPorts,
   type GitHubReviewDraft,
@@ -28,6 +29,7 @@ import {
   recordGitHubReviewWorkflowOutcome,
 } from "../github/reviewActivity.js";
 import { gitHubReviewDrafts } from "../github/reviewDraftStore.js";
+import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
 import { requestedReplyComment } from "../github/reviewIntent.js";
 import { gitHubReviewJournal } from "../github/reviewJournal.js";
 import type { GitHubConnectionRuntime } from "../github/wiring.js";
@@ -41,7 +43,12 @@ export interface CodingGitHubNativeWrite {
   readonly sessionId: string;
   readonly messageId: string;
   readonly callId: string;
-  readonly reviewedDigest?: string | undefined;
+  readonly proof?: CodingGitHubReviewProof | undefined;
+}
+
+export interface CodingGitHubReviewProof {
+  readonly digest: string;
+  readonly turnRef: string;
 }
 
 export interface CodingGitHubReviewAdmission {
@@ -49,7 +56,10 @@ export interface CodingGitHubReviewAdmission {
     tool: string,
     args: CatalogJsonObject,
     signal?: AbortSignal,
-  ) => Promise<GitHubReviewConfirmation | { readonly reason: GitHubReviewSubmitFailure }>;
+  ) => Promise<
+    | { readonly confirmation: GitHubReviewConfirmation; readonly turnRef: string }
+    | { readonly reason: GitHubReviewSubmitFailure }
+  >;
   readonly authorize: (request: CodingGitHubNativeWrite) => boolean;
 }
 
@@ -67,13 +77,26 @@ interface Options {
 
 const REFUSED = { outcome: "refused", reason: "confirmation-required" } as const;
 const MAX_GRANTS = 32;
+const APPROVAL_TTL_MS = 5 * 60_000;
 interface WriteGrant {
   readonly consumer: CodingToolMutationConsumer;
   readonly reviewedDigest?: string | undefined;
-}
-interface Pending extends WriteGrant {
   readonly expiresAt: number;
   readonly turnRef: string;
+}
+
+function currentTurn(
+  options: Options,
+): ReturnType<NonNullable<UiStore["codingHistory"]>["nativeTurn"]> {
+  return options.store.codingHistory?.nativeTurn(options.authority.runId);
+}
+
+function currentGrant(options: Options, grant: WriteGrant): boolean {
+  return (
+    grant.expiresAt > Date.now() &&
+    grant.turnRef === currentTurn(options)?.turnRef &&
+    nativeWriteLive(options)
+  );
 }
 
 function nativeWriteLive(options: Options): boolean {
@@ -114,13 +137,13 @@ function previewTransport(
   };
 }
 
-type Preview = Awaited<ReturnType<CodingGitHubReviewAdmission["preview"]>>;
+type PreviewTarget = GitHubReviewConfirmation | { readonly reason: GitHubReviewSubmitFailure };
 
 async function previewReply(
   options: Options,
   args: CatalogJsonObject,
   signal: AbortSignal,
-): Promise<Preview> {
+): Promise<PreviewTarget> {
   if (!replyAllowed(options, args.comment)) return REFUSED;
   const ports = previewTransport(options, signal);
   const access = await resolveGitHubReviewAccess(
@@ -138,10 +161,9 @@ async function previewReply(
     },
   );
   if ("reason" in access) return access;
-  if (access.pull.state === "closed") return { reason: "closed-pull-request" };
   const reply = gitHubReviewReplyFromAccess(access);
   if (reply === undefined) return { reason: "invalid-arguments" };
-  const target = await readGitHubReviewReplyTarget(ports.read, reply);
+  const target = await validateGitHubReviewReplyPublication(ports.read, reply);
   return "reason" in target ? target : gitHubReplyConfirmation(reply, target);
 }
 
@@ -150,7 +172,7 @@ async function previewSubmission(
   draft: GitHubReviewDraft,
   args: CatalogJsonObject,
   signal: AbortSignal,
-): Promise<Preview> {
+): Promise<PreviewTarget> {
   const { read } = previewTransport(options, signal);
   const event = gitHubReviewEvent(args.event) ?? "COMMENT";
   const refusal = await validateGitHubReviewPublication(read, draft, event);
@@ -164,14 +186,15 @@ function journalFor(
 ): GitHubReviewSubmitPorts | undefined {
   const { binding, authority, store, transport } = options;
   const { runId } = authority;
-  const consumer = context.githubWrite?.consumer;
-  const turn = store.codingHistory?.nativeTurn(runId);
+  const grant = context.githubWrite;
+  const turn = currentTurn(options);
   const source = authority.currentInputAuthority?.();
   const journal = store.chatToolMutations;
   const write = transport.write;
   if (
-    consumer === undefined ||
-    turn === undefined ||
+    grant === undefined ||
+    !currentGrant(options, grant) ||
+    turn?.turnRef !== grant.turnRef ||
     source === undefined ||
     journal === undefined ||
     write === undefined
@@ -179,7 +202,7 @@ function journalFor(
     return undefined;
   const connection = { id: binding.connectionId, generation: binding.connectionGeneration };
   const current = (): boolean =>
-    nativeWriteLive(options) && context.beforeEffect() && !context.signal.aborted;
+    currentGrant(options, grant) && context.beforeEffect() && !context.signal.aborted;
   const request = { correlationId: runId, signal: context.signal, current };
   return {
     current,
@@ -188,7 +211,7 @@ function journalFor(
     write: (operation) => write(connection, operation, request),
     journal: gitHubReviewJournal(journal, {
       ...turn,
-      consumer,
+      consumer: grant.consumer,
       actorId: source.principalDigest,
       authorityDigest: source.authority.envelopeDigest,
       configurationDigest: sha256Hex(canonicalise(binding)),
@@ -214,13 +237,18 @@ function reviewTools(
   return {
     stage: (review, preview): GitHubReviewDraft | undefined => {
       const draft = drafts.stage(review);
-      recordGitHubReviewStage(log, runId, draft !== undefined, preview.findings.length);
+      recordGitHubReviewStage(log, runId, draft !== undefined, preview);
       return draft;
     },
     submit: async (id, digest, event = "COMMENT"): Promise<GitHubReviewSubmitResult> => {
       const ports = journalFor(options, context, GITHUB_SUBMIT_REVIEW);
       const draft = drafts.find(id, digest);
-      if (ports === undefined || draft === undefined) return REFUSED;
+      if (ports === undefined || draft === undefined)
+        return recordNativeRefusal(
+          options,
+          "submit",
+          draft === undefined ? "confirmation-required" : nativePortsFailure(options),
+        );
       const result = await publishGitHubReview(ports, draft, event);
       recordGitHubReviewWorkflowOutcome(log, runId, "submit", result);
       return result;
@@ -235,15 +263,18 @@ async function nativeReply(
   reply: Parameters<GitHubReviewToolSession["reply"]>[0],
 ): Promise<GitHubReviewSubmitResult> {
   const ports = journalFor(options, context, GITHUB_REPLY_TO_REVIEW_COMMENT);
-  if (ports === undefined || !replyAllowed(options, reply.comment)) return REFUSED;
+  if (!replyAllowed(options, reply.comment))
+    return recordNativeRefusal(options, "reply", "confirmation-required");
+  if (ports === undefined)
+    return recordNativeRefusal(options, "reply", nativePortsFailure(options));
   const reviewed = context.githubWrite?.reviewedDigest;
   if (reviewed === undefined)
     return recordReply(options, await publishGitHubReviewReply(ports, reply));
   const target = await readGitHubReviewReplyTarget(ports.read, reply);
   if ("reason" in target)
     return recordReply(options, { outcome: "refused", reason: target.reason });
-  if (sha256Hex(canonicalise(gitHubReplyConfirmation(reply, target))) !== reviewed)
-    return recordReply(options, REFUSED);
+  if (gitHubNativeReviewDigest(gitHubReplyConfirmation(reply, target)) !== reviewed)
+    return recordNativeRefusal(options, "reply", "approval-stale");
   return recordReply(options, await publishGitHubReviewReply(ports, reply, target));
 }
 
@@ -257,6 +288,52 @@ function recordReply(options: Options, result: GitHubReviewSubmitResult): GitHub
   return result;
 }
 
+function nativePortsFailure(options: Options): "storage-unavailable" | "approval-stale" {
+  return options.store.chatToolMutations === undefined ? "storage-unavailable" : "approval-stale";
+}
+
+function recordNativeRefusal(
+  options: Options,
+  phase: "confirm" | "submit" | "reply",
+  reason: GitHubReviewSubmitFailure,
+): GitHubReviewSubmitResult {
+  const result = { outcome: "refused", reason } as const;
+  recordGitHubReviewWorkflowOutcome(
+    options.transport.activityLog,
+    options.authority.runId,
+    phase,
+    result,
+  );
+  return result;
+}
+
+async function previewNativeReview(
+  options: Options,
+  drafts: ReturnType<typeof gitHubReviewDrafts>,
+  tool: string,
+  args: CatalogJsonObject,
+  signal: AbortSignal,
+): ReturnType<CodingGitHubReviewAdmission["preview"]> {
+  const turn = currentTurn(options);
+  if (!nativeWriteLive(options) || signal.aborted || turn === undefined) return REFUSED;
+  const draft = tool === GITHUB_SUBMIT_REVIEW ? findDraft(drafts, args) : undefined;
+  const confirmation =
+    tool === GITHUB_REPLY_TO_REVIEW_COMMENT
+      ? await previewReply(options, args, signal)
+      : draft === undefined
+        ? REFUSED
+        : await previewSubmission(options, draft, args, signal);
+  if ("reason" in confirmation) {
+    recordNativeRefusal(options, "confirm", confirmation.reason);
+    return confirmation;
+  }
+  if (turn.turnRef !== currentTurn(options)?.turnRef) {
+    recordNativeRefusal(options, "confirm", "approval-stale");
+    return { reason: "approval-stale" };
+  }
+  return { confirmation, turnRef: turn.turnRef };
+}
+
 export function createCodingGitHubReviews(options: Options): CodingGitHubReviewAdmission & {
   readonly consume: (tool: string, args: CatalogJsonObject) => WriteGrant | undefined;
   readonly session: (context: CodingGitHubManagedContext) => GitHubReviewToolSession;
@@ -267,50 +344,59 @@ export function createCodingGitHubReviews(options: Options): CodingGitHubReviewA
     `github-coding:${runId}`,
     sha256Hex(canonicalise(options.binding)),
   );
-  const grants = new Map<string, Pending>();
+  const grants = new Map<string, WriteGrant>();
   return {
-    preview: (tool, args, signal = new AbortController().signal): Promise<Preview> => {
-      if (!nativeWriteLive(options) || signal.aborted) return Promise.resolve(REFUSED);
-      if (tool === GITHUB_REPLY_TO_REVIEW_COMMENT) return previewReply(options, args, signal);
-      const draft = tool === GITHUB_SUBMIT_REVIEW ? findDraft(drafts, args) : undefined;
-      return draft === undefined
-        ? Promise.resolve(REFUSED)
-        : previewSubmission(options, draft, args, signal);
-    },
+    preview: (tool, args, signal = new AbortController().signal) =>
+      previewNativeReview(options, drafts, tool, args, signal),
     authorize: (request) => authorize(options, grants, request, drafts),
-    consume: (tool, args): WriteGrant | undefined => {
-      const key = `${tool}:${sha256Hex(canonicalise(args))}`;
-      const entry = grants.get(key);
-      grants.delete(key);
-      const currentTurn = options.store.codingHistory?.nativeTurn(runId);
-      return entry !== undefined &&
-        entry.turnRef === currentTurn?.turnRef &&
-        entry.expiresAt > Date.now() &&
-        nativeWriteLive(options)
-        ? entry
-        : undefined;
-    },
+    consume: (tool, args) => consumeGrant(options, grants, tool, args),
     session: (context) => reviewTools(options, drafts, context),
   };
 }
 
+function consumeGrant(
+  options: Options,
+  grants: Map<string, WriteGrant>,
+  tool: string,
+  args: CatalogJsonObject,
+): WriteGrant | undefined {
+  const digest = sha256Hex(canonicalise(args));
+  const key = `${tool}:${digest}`;
+  const entry = grants.get(key);
+  if (entry?.consumer.argumentsDigest === digest && currentGrant(options, entry)) {
+    grants.delete(key);
+    return entry;
+  }
+  const reason =
+    entry === undefined
+      ? "confirmation-required"
+      : entry.expiresAt <= Date.now()
+        ? "approval-expired"
+        : "approval-stale";
+  recordNativeRefusal(options, "confirm", reason);
+  return undefined;
+}
+
 function authorize(
   options: Options,
-  grants: Map<string, Pending>,
+  grants: Map<string, WriteGrant>,
   request: CodingGitHubNativeWrite,
   drafts: ReturnType<typeof gitHubReviewDrafts>,
 ): boolean {
-  if (!nativeWriteLive(options)) return false;
+  const reason = authorizeRefusal(options, request, drafts);
+  if (reason !== undefined) {
+    recordNativeRefusal(options, "confirm", reason);
+    return false;
+  }
   const source = options.authority.currentInputAuthority?.();
-  const turn = options.store.codingHistory?.nativeTurn(options.authority.runId);
+  const turn = currentTurn(options);
   if (source === undefined || turn === undefined) return false;
-  if (!confirmedTool(options, request, drafts)) return false;
   const { sessionId, messageId, callId } = request;
   const argumentsDigest = sha256Hex(canonicalise(request.args));
-  return reserveNativeReview(grants, request.toolName, {
-    expiresAt: source.expiresAt,
+  const reserved = reserveNativeReview(grants, request.toolName, {
+    expiresAt: Math.min(source.expiresAt, Date.now() + APPROVAL_TTL_MS),
     turnRef: turn.turnRef,
-    reviewedDigest: request.reviewedDigest,
+    reviewedDigest: request.proof?.digest,
     consumer: {
       kind: "coding",
       runId: options.authority.runId,
@@ -320,30 +406,48 @@ function authorize(
       argumentsDigest,
     },
   });
+  if (!reserved) recordNativeRefusal(options, "confirm", "confirmation-conflict");
+  else if (request.proof !== undefined)
+    recordGitHubReviewWorkflow(options.transport.activityLog, options.authority.runId, {
+      phase: "confirm",
+      outcome: "completed",
+      count: 1,
+    });
+  return reserved;
 }
 
-function reserveNativeReview(grants: Map<string, Pending>, tool: string, next: Pending): boolean {
+function authorizeRefusal(
+  options: Options,
+  request: CodingGitHubNativeWrite,
+  drafts: ReturnType<typeof gitHubReviewDrafts>,
+): GitHubReviewSubmitFailure | undefined {
+  if (!nativeWriteLive(options)) return "authorization-changed";
+  if (options.store.chatToolMutations === undefined) return "storage-unavailable";
+  if (request.proof !== undefined && request.proof.turnRef !== currentTurn(options)?.turnRef)
+    return "approval-stale";
+  return confirmedTool(options, request, drafts) ? undefined : "confirmation-required";
+}
+
+function reserveNativeReview(
+  grants: Map<string, WriteGrant>,
+  tool: string,
+  next: WriteGrant,
+): boolean {
   const key = `${tool}:${next.consumer.argumentsDigest}`;
   const pending = grants.get(key);
   if (pending?.turnRef === next.turnRef && pending.expiresAt > Date.now())
-    return sameNativeReviewCall(pending, next);
+    if (
+      pending.consumer.sessionId !== next.consumer.sessionId ||
+      pending.reviewedDigest !== next.reviewedDigest
+    )
+      return false;
+  grants.delete(key);
   grants.set(key, next);
   for (const key of grants.keys()) {
     if (grants.size <= MAX_GRANTS) break;
     grants.delete(key);
   }
   return true;
-}
-
-function sameNativeReviewCall(pending: Pending, next: Pending): boolean {
-  const left = pending.consumer;
-  const right = next.consumer;
-  return (
-    left.sessionId === right.sessionId &&
-    left.messageId === right.messageId &&
-    left.callId === right.callId &&
-    pending.reviewedDigest === next.reviewedDigest
-  );
 }
 
 function confirmedTool(
@@ -360,11 +464,5 @@ function confirmedTool(
     draft,
     gitHubReviewEvent(request.args.event) ?? "COMMENT",
   );
-  if (sha256Hex(canonicalise(review)) !== request.reviewedDigest) return false;
-  recordGitHubReviewWorkflow(options.transport.activityLog, options.authority.runId, {
-    phase: "confirm",
-    outcome: "completed",
-    count: 1,
-  });
-  return true;
+  return gitHubNativeReviewDigest(review) === request.proof?.digest;
 }

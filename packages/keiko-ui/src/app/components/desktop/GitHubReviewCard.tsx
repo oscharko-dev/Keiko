@@ -40,6 +40,13 @@ function Draft({
   return (
     <>
       <SafeMarkdown source={review.body} />
+      {review.omissions.length === 0 ? null : (
+        <ul className={styles.cmpResultProblems}>
+          {review.omissions.map(({ label, count }) => (
+            <li key={label}>{t(label, { count: String(count) })}</li>
+          ))}
+        </ul>
+      )}
       {review.findings.length > 0 ? (
         <details open>
           <summary>{t("githubReview.findings")}</summary>

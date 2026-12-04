@@ -228,6 +228,7 @@ const COPY = {
     failed: "Checks are failing",
     pending: "Checks are still running",
     passed: "Checks are green",
+    skipped: "Checks were skipped or neutral",
     none: "GitHub reports no checks",
     unknown: "Check result unavailable",
     passedCount: "passed",
@@ -253,6 +254,7 @@ const COPY = {
     failed: "Prüfungen sind fehlgeschlagen",
     pending: "Prüfungen laufen noch",
     passed: "Prüfungen sind grün",
+    skipped: "Prüfungen wurden übersprungen oder waren neutral",
     none: "GitHub meldet keine Prüfungen",
     unknown: "Prüfergebnis fehlt",
     passedCount: "bestanden",
@@ -280,9 +282,11 @@ function checksText(counts: CheckCounts | null, copy: Copy): string {
       ? copy.failed
       : counts.pending > 0
         ? copy.pending
-        : counts.unknown > 0 || counts.passed === 0
+        : counts.unknown > 0
           ? copy.unknown
-          : copy.passed;
+          : counts.passed > 0
+            ? copy.passed
+            : copy.skipped;
   return `${state} (${String(counts.passed)} ${copy.passedCount}, ${String(counts.failed)} ${copy.failedCount}, ${String(counts.pending)} ${copy.pendingCount}, ${String(counts.skipped)} ${copy.skippedCount}, ${String(counts.unknown)} ${copy.unknownCount})`;
 }
 

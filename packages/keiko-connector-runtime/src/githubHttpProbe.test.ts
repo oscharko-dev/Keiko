@@ -9,12 +9,48 @@ import {
 } from "@oscharko-dev/keiko-connectors";
 import {
   requestGatewayGitHubRead,
+  requestGatewayGitHubWrite,
   verifyGatewayGitHubConnection,
   type GitHubGatewayHttpOptions,
 } from "./githubHttpProbe.js";
 
 const TOKEN = "synthetic-connection-token-only";
 const gatewayLog = (): { write: () => void } => ({ write: () => undefined });
+
+it("records a body-free release to GitHub only after the credential floor admits the write", async () => {
+  const endpoints = githubConnectionEndpoints("https://github.com");
+  if (endpoints === undefined) throw new Error("Missing GitHub target");
+  const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
+  const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ id: 1 })));
+  const options: GitHubGatewayHttpOptions = {
+    fetchImpl,
+    gatewayLog: () => ({ write }),
+    resolveToken: () => TOKEN,
+  };
+  const target = { endpoints, addressClass: "public" } as const;
+  const draft = { kind: "reply-review-comment", repositoryId: 8, number: 2, comment: 44 } as const;
+  await expect(
+    requestGatewayGitHubWrite(options, target, { ...draft, body: TOKEN }),
+  ).resolves.toMatchObject({
+    notDispatched: true,
+  });
+  expect(write.mock.calls.some(([event]) => event.op === "github.transport.write")).toBe(false);
+  const body = "Synthetic reply";
+  await expect(
+    requestGatewayGitHubWrite(options, target, { ...draft, body }),
+  ).resolves.toMatchObject({
+    kind: "response",
+  });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  const event = write.mock.calls.find(([entry]) => entry.op === "github.transport.write")?.[0];
+  if (event === undefined) throw new Error("Write dispatch was not recorded");
+  const line = formatActivityLogProofLine(event);
+  expect(expectActivityLogProof("github.transport.write.body-free", line)).toMatchObject({
+    phase: "dispatch",
+  });
+  expect(line).not.toContain(body);
+  expect(line).not.toContain(TOKEN);
+});
 
 describe("GitHub connector connection over governed HTTP", () => {
   it("refuses a stale read before dispatch without inventing a GitHub 401", async () => {

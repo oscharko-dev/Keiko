@@ -41,6 +41,12 @@ export interface GitHubReviewDraft {
 export type GitHubReviewSubmitFailure =
   | GitHubReadRefusal
   | "confirmation-required"
+  | "confirmation-declined"
+  | "confirmation-unavailable"
+  | "confirmation-conflict"
+  | "approval-expired"
+  | "approval-stale"
+  | "storage-unavailable"
   | "review-already-pending"
   | "own-pull-request"
   | "closed-pull-request"
@@ -496,6 +502,25 @@ async function reconcileIfAvailable(
   }
 }
 
+function reserveReviewEffect(
+  ports: GitHubReviewSubmitPorts,
+  key: string,
+  bodyDigest?: string,
+): GitHubReviewSubmitFailure | undefined {
+  const attempt: { approved?: boolean } = {};
+  const guard = (): boolean => {
+    attempt.approved = ports.current() && ports.consume();
+    return attempt.approved;
+  };
+  try {
+    if (ports.journal.begin(key, guard, bodyDigest)) return undefined;
+    return attempt.approved === false ? "confirmation-required" : "storage-unavailable";
+  } catch (error) {
+    ports.failureLog.record(error);
+    return "storage-unavailable";
+  }
+}
+
 /** Commits the effect identity before dispatch. A previously attempted signature can only be read back. */
 export async function publishGitHubReview(
   ports: GitHubReviewSubmitPorts,
@@ -512,10 +537,11 @@ export async function publishGitHubReview(
   if (state === "attempted") return readOnlyReviewOutcome(ports, draft, event, pull);
   const invalid = await preflightReview(ports.read, draft, event, pull);
   if (invalid !== undefined) return refused(invalid);
-  if (!ports.journal.begin(key, () => ports.current() && ports.consume())) {
+  const reservation = reserveReviewEffect(ports, key);
+  if (reservation !== undefined) {
     return ports.journal.state(key) === "attempted"
       ? readOnlyReviewOutcome(ports, draft, event, pull)
-      : refused("confirmation-required");
+      : refused(reservation);
   }
   const result = await sendReview(ports, draft, event, pull);
   ports.journal.settled(key, result);
@@ -576,7 +602,8 @@ function replyMatches(reply: ReviewReply, row: FactRow): boolean {
   return (
     row.in_reply_to_id === reply.comment &&
     gitHubJsonObject(row.user)?.id === binding.accountId &&
-    row.body === reply.body &&
+    typeof row.body === "string" &&
+    normalizeGitHubReviewText(row.body) === normalizeGitHubReviewText(reply.body) &&
     typeof row.pull_request_url === "string" &&
     row.pull_request_url.toLowerCase() === `${binding.endpoints.restUrl}${path}`.toLowerCase()
   );
@@ -637,7 +664,7 @@ async function sendReply(
   return findReply(ports, reply);
 }
 
-function replyEffectKey(reply: ReviewReply): string {
+export function gitHubReviewReplyEffectKey(reply: GitHubReviewReply): string {
   const { pull, binding } = reply.access;
   return sha256Hex(
     canonicalise({
@@ -656,41 +683,57 @@ export async function publishGitHubReviewReply(
   reply: ReviewReply,
   approvedTarget?: GitHubReviewReplyTarget,
 ): Promise<GitHubReviewSubmitResult> {
-  const { pull } = reply.access;
   if (!ports.current() || reply.body.length === 0) return refused("confirmation-required");
-  if (pull.state === "closed") return refused("closed-pull-request");
-  const key = replyEffectKey(reply);
-  const bodyDigest = sha256Hex(reply.body);
+  const key = gitHubReviewReplyEffectKey(reply);
+  const bodyDigest = sha256Hex(normalizeGitHubReviewText(reply.body));
   const state = ports.journal.state(key);
   if (state === "rejected") return refused("review-rejected");
   if (state === "not-dispatched") return refused("confirmation-required");
   if (state === "attempted")
     return ports.journal.matches(key, bodyDigest)
-      ? findReply(ports, reply)
+      ? observeReply(ports, reply)
       : refused("reply-already-attempted");
-  const invalid = await preflightReply(ports.read, reply, approvedTarget);
-  if (invalid !== undefined) return refused(invalid);
-  if (!ports.journal.begin(key, () => ports.current() && ports.consume(), bodyDigest))
-    return refused("confirmation-required");
+  const verified = await validateGitHubReviewReplyPublication(ports.read, reply, approvedTarget);
+  if ("reason" in verified) return refused(verified.reason);
+  const reservation = reserveReviewEffect(ports, key, bodyDigest);
+  if (reservation !== undefined) return refused(reservation);
   const result = await sendReply(ports, reply);
   ports.journal.settled(key, result);
   return result;
 }
 
-async function preflightReply(
-  read: GitHubReviewRead,
+async function observeReply(
+  ports: GitHubReviewSubmitPorts,
   reply: ReviewReply,
-  approvedTarget: GitHubReviewReplyTarget | undefined,
-): Promise<GitHubReviewSubmitFailure | undefined> {
-  const target = await readGitHubReviewReplyTarget(read, reply);
-  if ("reason" in target) return target.reason;
-  if (approvedTarget !== undefined && canonicalise(approvedTarget) !== canonicalise(target))
-    return "reply-target-unavailable";
+): Promise<GitHubReviewSubmitResult> {
+  const result = await findReply(ports, reply);
+  return result.outcome === "refused" ? result : { ...result, outcome: "observed" };
+}
+
+export async function validateGitHubReviewReplyPublication(
+  read: GitHubReviewRead,
+  reply: GitHubReviewReply,
+  approvedTarget?: GitHubReviewReplyTarget,
+): Promise<GitHubReviewReplyTarget | { readonly reason: GitHubReviewSubmitFailure }> {
   const { pull } = reply.access;
+  if (pull.state === "closed") return { reason: "closed-pull-request" };
+  const target = await readGitHubReviewReplyTarget(read, reply);
+  if ("reason" in target) return target;
+  if (approvedTarget !== undefined && canonicalise(approvedTarget) !== canonicalise(target))
+    return { reason: "reply-target-unavailable" };
   const latest = await readGitHubReviewPull(read, pull.repository, pull.number);
-  if ("reason" in latest) return latest.reason;
-  if (latest.snapshot.head !== pull.snapshot.head) return "pull-request-changed";
-  if (latest.state === "closed") return "closed-pull-request";
+  if ("reason" in latest) return latest;
+  if (latest.snapshot.head !== pull.snapshot.head) return { reason: "pull-request-changed" };
+  if (latest.state === "closed") return { reason: "closed-pull-request" };
+  const prior = await existingReplyRefusal(read, latest, reply);
+  return prior === undefined ? target : { reason: prior };
+}
+
+async function existingReplyRefusal(
+  read: GitHubReviewRead,
+  latest: GitHubReviewPull,
+  reply: ReviewReply,
+): Promise<GitHubReviewSubmitFailure | undefined> {
   const earlier = await fetchFactPages(read, latest, "github.review-comments");
   if ("reason" in earlier)
     return earlier.reason === "page-limit" ? "github-response-unavailable" : earlier.reason;

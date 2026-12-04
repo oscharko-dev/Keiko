@@ -1,5 +1,5 @@
+import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
 import { bindSecurityLogCorrelation } from "@oscharko-dev/keiko-security";
-import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { isGitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { PortableTreeAttestationError } from "@oscharko-dev/keiko-security/portable-tree-attestation";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -3408,7 +3408,7 @@ function githubReviewPermissionEvent(
     request.nativePermission !== "mcp" ||
     request.actionClass !== "network-egress" ||
     !isGitHubReviewConfirmation(preview) ||
-    event.approvalDigest !== sha256Hex(canonicalise(preview)) ||
+    event.approvalDigest !== gitHubNativeReviewDigest(preview) ||
     !observeAskWithReview(active, event, undefined)
   )
     return supervisedPolicyFailureEvent(active, sequence, "approval-proof-stale");

@@ -34,6 +34,8 @@ const WITH_NO_TEMPLATE =
   "Tell the person when no applicable template can be used. Continue the review without a template.";
 const WITH_PARTIAL_TEMPLATES =
   "This template list is incomplete. Use the next page or read one named template on this page.";
+const WITH_PACKED_TEMPLATES =
+  "Some templates did not fit in the result. Read the template you need by exact name.";
 const WITH_UNAVAILABLE_TEMPLATES =
   "Keiko could not verify the highest-priority template source. Ask the person to retry or choose to proceed without a template.";
 
@@ -63,6 +65,7 @@ const CANDIDATE = object(
 export const GITHUB_TEMPLATE_RULES = [
   WITH_NO_TEMPLATE,
   WITH_PARTIAL_TEMPLATES,
+  WITH_PACKED_TEMPLATES,
   WITH_UNAVAILABLE_TEMPLATES,
 ] as const;
 export const GITHUB_TEMPLATE_RESULT_FIELDS = {
@@ -201,11 +204,7 @@ function safeResult(
   const rule =
     selection.unavailable.length > 0
       ? WITH_UNAVAILABLE_TEMPLATES
-      : truncated
-        ? WITH_PARTIAL_TEMPLATES
-        : templates.length === 0
-          ? WITH_NO_TEMPLATE
-          : undefined;
+      : templateResultRule(selection.truncated, truncated, templates.length);
   return {
     offered,
     data: {
@@ -222,6 +221,16 @@ function safeResult(
       ...(rule === undefined ? {} : { rule }),
     },
   };
+}
+
+function templateResultRule(
+  hasNextPage: boolean,
+  truncated: boolean,
+  visible: number,
+): (typeof GITHUB_TEMPLATE_RULES)[number] | undefined {
+  if (hasNextPage) return WITH_PARTIAL_TEMPLATES;
+  if (truncated) return WITH_PACKED_TEMPLATES;
+  return visible === 0 ? WITH_NO_TEMPLATE : undefined;
 }
 
 function fittedTemplates(
@@ -360,7 +369,10 @@ function templateSnapshot(
   const current = snapshots.get(owner) ?? new Map<string, GitHubReviewTemplateSnapshot>();
   if (page > 1) return current.get(key);
   const snapshot: GitHubReviewTemplateSnapshot = {};
-  if (current.size < 8 || current.has(key)) current.set(key, snapshot);
+  current.delete(key);
+  current.set(key, snapshot);
+  const oldest = current.keys().next().value;
+  if (current.size > 8 && oldest !== undefined) current.delete(oldest);
   snapshots.set(owner, current);
   return snapshot;
 }

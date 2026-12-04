@@ -12,13 +12,15 @@ import {
   GITHUB_STAGE_REVIEW,
   GITHUB_SUBMIT_REVIEW,
   gitHubReviewEffectKey,
+  gitHubReviewReplyEffectKey,
   gitHubReviewConfirmation,
   gitHubReplyConfirmation,
   publishGitHubReview,
   publishGitHubReviewReply,
-  readGitHubReviewReplyTarget,
   validateGitHubReviewPublication,
+  validateGitHubReviewReplyPublication,
   type GitHubReviewDraft,
+  type GitHubReviewSubmitFailure,
   type GitHubReviewSubmitResult,
   type GitHubReviewSubmitPorts,
   type GitHubReviewToolSession,
@@ -119,10 +121,11 @@ async function takeApproval(
   options: ChatReviewOptions,
   action: GitHubReviewWriteIdentity,
   signal: AbortSignal,
-): Promise<ReturnType<typeof confirmationGuard> | undefined> {
+): Promise<ConfirmationDecision> {
   const { deps, subject, authority, correlationId } = options;
   const registry = deps.atlassianActionApprovalRegistry;
-  if (registry === undefined || !options.current() || signal.aborted) return undefined;
+  if (registry === undefined) return { reason: "confirmation-unavailable" };
+  if (!options.current() || signal.aborted) return { reason: "approval-stale" };
   const decision = requestGitHubReviewApproval(
     deps,
     subject.chatId,
@@ -132,17 +135,42 @@ async function takeApproval(
     correlationId,
   );
   if (decision.kind === "allowed") return { current: options.current, consume: options.current };
-  if (decision.kind === "denied" || decision.kind === "claimed") return undefined;
+  if (decision.kind === "denied" || decision.kind === "claimed")
+    return { reason: "approval-stale" };
   if (decision.kind === "review-required") {
     const wait = options.consent();
     if (wait === undefined) {
       registry.revokeChatWriteApproval(decision.approval.approvalId, correlationId);
-      return undefined;
+      return { reason: "confirmation-unavailable" };
     }
     await wait(decision.approval, signal);
   }
-  const guard = confirmationGuard(options, registry, action, decision.approval);
-  return guard.current() ? guard : undefined;
+  return settledConfirmationGuard(options, registry, action, decision.approval);
+}
+
+function settledConfirmationGuard(
+  options: ChatReviewOptions,
+  registry: Registry,
+  action: GitHubReviewWriteIdentity,
+  approval: ChatToolWriteApprovalView,
+): ConfirmationDecision {
+  const guard = confirmationGuard(options, registry, action, approval);
+  if (guard.current()) return guard;
+  const retained = registry.getChatWriteApproval(approval.approvalId, options.correlationId);
+  return inactiveConfirmation(retained?.approval.state);
+}
+
+function inactiveConfirmation(
+  state: ChatToolWriteApprovalView["state"] | undefined,
+): ConfirmationDecision {
+  return {
+    reason:
+      state === "rejected"
+        ? "confirmation-declined"
+        : state === "expired" || state === undefined
+          ? "approval-expired"
+          : "approval-stale",
+  };
 }
 
 function newJournal(
@@ -180,6 +208,7 @@ const NOT_CONFIRMED = { outcome: "refused", reason: "confirmation-required" } as
 type Drafts = ReturnType<typeof gitHubReviewDrafts>;
 
 type WriteGuard = Pick<GitHubReviewSubmitPorts, "current" | "consume">;
+type ConfirmationDecision = WriteGuard | { readonly reason: GitHubReviewSubmitFailure };
 
 interface ChatReviewTransport extends Omit<GitHubReviewSubmitPorts, keyof WriteGuard | "write"> {
   readonly write: (
@@ -219,6 +248,15 @@ function guardedWritePorts(ports: ChatReviewTransport, guard: WriteGuard): GitHu
   };
 }
 
+function writeTransportRefusal(options: ChatReviewOptions): GitHubReviewSubmitResult {
+  const reason =
+    options.deps.store.chatToolMutations === undefined ||
+    options.message.canonicalTurnRef === undefined
+      ? "storage-unavailable"
+      : "authorization-changed";
+  return { outcome: "refused", reason };
+}
+
 async function submitGuard(
   options: ChatReviewOptions,
   draft: GitHubReviewDraft,
@@ -226,7 +264,7 @@ async function submitGuard(
   invocationId: string,
   signal: AbortSignal,
   argumentsDigest: string,
-): Promise<WriteGuard | undefined> {
+): Promise<ConfirmationDecision> {
   const action = writeIdentity(
     invocationId,
     GITHUB_SUBMIT_REVIEW,
@@ -235,7 +273,7 @@ async function submitGuard(
   );
   const guard = await takeApproval(options, action, signal);
   const log = options.deps.githubConnections?.activityLog;
-  if (guard !== undefined && log !== undefined)
+  if (!("reason" in guard) && log !== undefined)
     recordGitHubReviewWorkflow(log, options.correlationId, {
       phase: "confirm",
       outcome: "completed",
@@ -256,8 +294,10 @@ async function submitReview(
   const ports = chatWritePorts(options, GITHUB_SUBMIT_REVIEW, signal);
   const draft = drafts.find(id, digest);
   const event = requestedReviewEvent(options.message.content);
-  if (draft === undefined || event === undefined || ports === undefined)
+  if (draft === undefined || event === undefined)
     return reportWorkflow(options, "confirm", NOT_CONFIRMED);
+  if (ports === undefined)
+    return reportWorkflow(options, "confirm", writeTransportRefusal(options));
   const key = gitHubReviewEffectKey(draft, event);
   if (ports.journal.state(key) !== "fresh") {
     const readOnly = guardedWritePorts(ports, { current: options.current, consume: () => false });
@@ -269,7 +309,8 @@ async function submitReview(
   if (invalid !== undefined)
     return reportWorkflow(options, "confirm", { outcome: "refused", reason: invalid });
   const guard = await submitGuard(options, draft, event, invocationId, signal, argumentsDigest);
-  if (guard === undefined) return reportWorkflow(options, "confirm", NOT_CONFIRMED);
+  if ("reason" in guard)
+    return reportWorkflow(options, "confirm", { outcome: "refused", reason: guard.reason });
   const result = await publishGitHubReview(guardedWritePorts(ports, guard), draft, event);
   if (result.outcome === "published") drafts.complete(id);
   return reportWorkflow(options, "submit", result);
@@ -285,16 +326,15 @@ async function replyReview(
   argumentsDigest: string,
 ): Promise<GitHubReviewSubmitResult> {
   const ports = chatWritePorts(options, GITHUB_REPLY_TO_REVIEW_COMMENT, signal);
-  const { pull } = reply.access;
-  if (
-    ports === undefined ||
-    requestedReplyComment(options.message.content) !== reply.comment ||
-    reply.body.length === 0
-  )
+  if (requestedReplyComment(options.message.content) !== reply.comment || reply.body.length === 0)
     return reportWorkflow(options, "reply", NOT_CONFIRMED);
-  if (pull.state === "closed")
-    return reportWorkflow(options, "reply", { outcome: "refused", reason: "closed-pull-request" });
-  const target = await readGitHubReviewReplyTarget(ports.read, reply);
+  if (ports === undefined) return reportWorkflow(options, "reply", writeTransportRefusal(options));
+  if (ports.journal.state(gitHubReviewReplyEffectKey(reply)) !== "fresh") {
+    const readOnly = guardedWritePorts(ports, { current: options.current, consume: () => false });
+    const result = await publishGitHubReviewReply(readOnly, reply);
+    return reportWorkflow(options, "readback", result);
+  }
+  const target = await validateGitHubReviewReplyPublication(ports.read, reply);
   if ("reason" in target)
     return reportWorkflow(options, "reply", { outcome: "refused", reason: target.reason });
   const action = writeIdentity(
@@ -304,7 +344,8 @@ async function replyReview(
     gitHubReplyConfirmation(reply, target),
   );
   const guard = await takeApproval(options, action, signal);
-  if (guard === undefined) return reportWorkflow(options, "reply", NOT_CONFIRMED);
+  if ("reason" in guard)
+    return reportWorkflow(options, "confirm", { outcome: "refused", reason: guard.reason });
   const result = await publishGitHubReviewReply(guardedWritePorts(ports, guard), reply, target);
   return reportWorkflow(options, "reply", result);
 }
@@ -358,7 +399,7 @@ export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatR
         stage: (review, body): GitHubReviewDraft | undefined => {
           const result = drafts.stage(review);
           if (log !== undefined)
-            recordGitHubReviewStage(log, correlationId, result !== undefined, body.findings.length);
+            recordGitHubReviewStage(log, correlationId, result !== undefined, body);
           return result;
         },
         submit: (id, digest, _event, argumentsDigest): Promise<GitHubReviewSubmitResult> =>

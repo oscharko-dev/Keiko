@@ -1,0 +1,135 @@
+import { expect, it } from "vitest";
+import {
+  parseGitHubReviewTemplate,
+  readMarkdownH2Sections,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { checkGitHubReviewTemplate } from "./reviewTemplateCheck.js";
+import { gitHubReviewReplyBody, reviewDraftBody } from "./reviewBody.js";
+import type { GitHubReviewFacts } from "./reviewFacts.js";
+
+const REPOSITORY = { id: 8, owner: "team", name: "product" };
+const HEAD = "a".repeat(40);
+const REVISION = "b".repeat(40);
+const HREF = "https://github.com/team/product/pull/2/files#diff-synthetic";
+const FACTS: GitHubReviewFacts = {
+  url: "https://github.com/team/product/pull/2",
+  head: HEAD,
+  fileCount: 1,
+  additions: 2,
+  deletions: 1,
+  areas: [{ name: "src", files: 1 }],
+  checkCounts: { passed: 1, failed: 0, pending: 0, skipped: 0, unknown: 0 },
+  threads: { open: 0, resolved: 0 },
+  decisions: { approved: 0, changesRequested: 0 },
+  evidence: [{ id: "file-synthetic", label: "src/main.ts", href: HREF }],
+  gaps: {},
+};
+const OPTIONS = { facts: FACTS, head: HEAD, language: "en" } as const;
+const INPUT = { sections: [], risks: [], comments: [] } as const;
+
+function template(
+  provenance?: "disclosure",
+): NonNullable<Parameters<typeof reviewDraftBody>[0]["template"]> {
+  const parsed = parseGitHubReviewTemplate(
+    [
+      "---",
+      "keiko: github-review-template",
+      "name: Change Review",
+      "version: 1",
+      "language: en",
+      "summarySection: Summary",
+      ...(provenance === undefined ? [] : ["provenance: disclosure"]),
+      "---",
+      "## Summary",
+      "Review the change.",
+      "## Risks",
+      "Describe verified risks.",
+    ].join("\n"),
+  );
+  if (!parsed.ok) throw new Error("Missing synthetic template");
+  return {
+    template: parsed.template,
+    source: { kind: "repository", repository: REPOSITORY, commit: REVISION, path: "review.md" },
+  };
+}
+
+it("keeps verified risk links, records omitted inputs and recomputes the exact published checklist", () => {
+  const selected = template();
+  const result = reviewDraftBody({
+    ...OPTIONS,
+    template: selected,
+    input: {
+      ...INPUT,
+      summary: "Review these changes.",
+      details: "Unplaced freeform details.",
+      sections: [
+        { heading: "Risks", text: "" },
+        { heading: "Risks", text: "Duplicate" },
+        { heading: "Unrecognized", text: "Unplaced section" },
+      ],
+      risks: [
+        { text: "Linked risk.", evidence: ["file-synthetic"] },
+        { text: "Unsupported risk.", evidence: ["missing-id", "https://example.invalid/"] },
+      ],
+    },
+  });
+  if ("reason" in result) throw new Error(result.reason);
+  expect(result.body).toContain(`Linked risk. ([src/main.ts](${HREF}))`);
+  expect(result.body).not.toContain("Unsupported risk.");
+  expect(result.body).not.toContain("Unplaced");
+  expect(result).toMatchObject({
+    omittedRisks: 1,
+    omitted: {
+      untemplatedSections: 0,
+      templatedDetails: 1,
+      unknownSections: 1,
+      duplicateSections: 1,
+    },
+  });
+  expect(readMarkdownH2Sections(result.body).map(({ heading }) => heading)).toEqual([
+    "Summary",
+    "Risks",
+  ]);
+  expect(result.provenance).toContain(
+    `Template Change Review v1 | Template revision ${REVISION} | Head ${HEAD}`,
+  );
+  expect(result.provenance.endsWith("Prepared with Keiko")).toBe(true);
+  expect(checkGitHubReviewTemplate(selected.template, result.body, result.provenance)).toEqual(
+    result.findings,
+  );
+});
+
+it.each(["Move C:\\new\\node_modules", "Path `C:\\new\\node_modules`", "Line one\nLine two"])(
+  "keeps literal paths and real newlines in %j",
+  (summary) => {
+    const result = reviewDraftBody({
+      ...OPTIONS,
+      input: { ...INPUT, summary, sections: [{ heading: "Extra", text: "Unplaced" }] },
+    });
+    expect(result).toMatchObject({ omitted: { untemplatedSections: 1 } });
+  },
+);
+
+it("refuses a document supplied only with escaped breaks and preserves the fixed disclosure", () => {
+  expect(
+    reviewDraftBody({
+      ...OPTIONS,
+      input: { ...INPUT, summary: "Line one\\nLine two\\nLine three" },
+    }),
+  ).toEqual({ reason: "escaped-line-breaks" });
+  const result = reviewDraftBody({
+    ...OPTIONS,
+    template: template("disclosure"),
+    input: { ...INPUT, summary: "Synthetic change." },
+  });
+  expect(result).toMatchObject({
+    provenance: `Review provenance | Head ${HEAD} | Prepared with Keiko`,
+  });
+  expect(gitHubReviewReplyBody("Clear response.")).toBe("Clear response.\n\nPrepared with Keiko");
+  expect(
+    reviewDraftBody({
+      ...OPTIONS,
+      input: { ...INPUT, summary: "x".repeat(65_537) },
+    }),
+  ).toEqual({ reason: "too-long" });
+});

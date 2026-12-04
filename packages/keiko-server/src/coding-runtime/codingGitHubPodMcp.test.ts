@@ -8,6 +8,7 @@ import {
 import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
 import { CODING_GITHUB_SERVER_NAME, codingGitHubServerDefinition } from "./codingGitHubPodMcp.js";
 import { codingRuntimeConnectorScopesForSelection } from "./runtimeAuthorityService.js";
+import { createInMemoryUiStore } from "../store/index.js";
 
 const RUN = "github-coding-run-proof";
 
@@ -65,6 +66,31 @@ function deferred(): { readonly ready: Promise<void>; readonly release: () => vo
 }
 
 describe("bound GitHub Pod in the native Coding MCP relay", () => {
+  it("refuses a correctly shaped submit on the writable relay without a grant", async ({
+    onTestFinished,
+  }) => {
+    const store = createInMemoryUiStore();
+    onTestFinished(() => {
+      store.close();
+    });
+    const f = await createCodingGitHubPodFixture(RUN, onTestFinished, store);
+    const binding = f.native.resolve(f.view.id);
+    if (binding === undefined) throw new Error("Missing GitHub Pod binding");
+    const relay = f.native.connections(undefined, binding, {
+      runId: RUN,
+      currentScopes: () => ["source-control.read", "source-control.write"],
+    });
+    const list = await invoke(relay, RUN, "tools/list", {});
+    expect(list.tools?.map(({ name }) => name)).toContain("github.submit-review");
+    await expect(
+      invoke(relay, RUN, "tools/call", {
+        name: "github.submit-review",
+        arguments: { draftId: "valid-draft-id", digest: "a".repeat(64), event: "COMMENT" },
+      }),
+    ).resolves.toMatchObject({ isError: true });
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("uses the same provider for a run-scoped pull-request read and keeps its token in custody", async ({
     onTestFinished,
   }) => {

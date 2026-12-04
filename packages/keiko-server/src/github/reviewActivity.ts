@@ -1,12 +1,14 @@
-import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { errorKindOf, type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   activityLogEvent,
+  activityLogErrorKindOr,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type {
   GitHubPersonalTemplate,
   GitHubReviewFactsObservation,
   GitHubReviewSubmitResult,
+  GitHubReviewToolSession,
   GitHubTemplateObservation,
   GitHubTemplateSourceOptions,
 } from "@oscharko-dev/keiko-connectors/github-provider";
@@ -125,9 +127,11 @@ const SUMMARY = defineActivityLogOperation({
         "github-response-unavailable",
         "invalid-arguments",
         "invalid-or-expired-token",
+        "internal",
         "missing-permission",
         "not-github-api",
         "page-limit",
+        "page-out-of-range",
         "primary-rate-limit",
         "pull-request-changed",
         "redirect-refused",
@@ -173,19 +177,34 @@ const WORKFLOW = defineActivityLogOperation({
       values: ["completed", "advisory", "refused", "uncertain"],
     },
     count: { type: "integer", dataClass: "count", required: true },
+    reconciled: { type: "boolean", dataClass: "closed-enum", required: false },
+    omitted: { type: "integer", dataClass: "count", required: false },
     reason: {
       type: "string",
       dataClass: "closed-enum",
       required: false,
       values: [
         "confirmation-required",
+        "confirmation-declined",
+        "confirmation-unavailable",
+        "confirmation-conflict",
+        "approval-expired",
+        "approval-stale",
         "review-already-pending",
         "review-already-published",
         "reply-already-published",
         "reply-already-attempted",
         "access-forbidden",
+        "authorization-changed",
+        "connection-changed",
+        "connector-scope-missing",
         "credential-reflected",
+        "github-diff-unavailable",
+        "github-response-unavailable",
+        "invalid-arguments",
+        "invalid-or-expired-token",
         "missing-permission",
+        "not-github-api",
         "primary-rate-limit",
         "secondary-rate-limit",
         "own-pull-request",
@@ -195,9 +214,17 @@ const WORKFLOW = defineActivityLogOperation({
         "review-rejected",
         "reply-target-unavailable",
         "pull-request-changed",
+        "redirect-refused",
+        "repository-outside-scope",
+        "repository-unavailable",
+        "sso-authorization-required",
+        "target-refused",
+        "tls-untrusted",
+        "unreachable",
+        "unsupported-enterprise-server",
+        "unknown-operation",
         "review-revision-superseded",
         "review-current-revision-unavailable",
-        "remote-read-refused",
         "storage-unavailable",
       ],
     },
@@ -215,6 +242,8 @@ interface WorkflowFacts {
   readonly phase: (typeof WORKFLOW.fields.phase.values)[number];
   readonly outcome: (typeof WORKFLOW.fields.outcome.values)[number];
   readonly count: number;
+  readonly reconciled?: boolean;
+  readonly omitted?: number;
   readonly reason?: (typeof WORKFLOW.fields.reason.values)[number];
 }
 
@@ -231,17 +260,29 @@ export function recordGitHubReviewStage(
   log: ServerLogSink,
   correlationId: string,
   stored: boolean,
-  findings: number,
+  body: Pick<
+    Parameters<GitHubReviewToolSession["stage"]>[1],
+    "findings" | "omitted" | "omittedRisks"
+  >,
 ): void {
+  const { untemplatedSections, templatedDetails, unknownSections, duplicateSections } =
+    body.omitted;
+  const omitted =
+    untemplatedSections +
+    templatedDetails +
+    unknownSections +
+    duplicateSections +
+    body.omittedRisks;
   recordGitHubReviewWorkflow(log, correlationId, {
     phase: "stage",
     outcome: stored ? "completed" : "refused",
     count: stored ? 1 : 0,
+    omitted,
   });
   recordGitHubReviewWorkflow(log, correlationId, {
     phase: "check",
-    outcome: findings > 0 ? "advisory" : "completed",
-    count: findings,
+    outcome: body.findings.length > 0 ? "advisory" : "completed",
+    count: body.findings.length,
   });
 }
 
@@ -252,25 +293,10 @@ export function recordGitHubReviewWorkflowOutcome(
   result: GitHubReviewSubmitResult,
 ): void {
   if (result.outcome !== "refused") {
-    if (result.outcome === "published")
-      recordGitHubReviewWorkflow(log, correlationId, { phase, outcome: "completed", count: 1 });
-    if (phase === "submit" || phase === "readback")
-      recordGitHubReviewWorkflow(log, correlationId, {
-        phase: "readback",
-        outcome: result.revisionState === "current" ? "completed" : "advisory",
-        count: 1,
-        ...(result.revisionState === "current"
-          ? {}
-          : {
-              reason:
-                result.revisionState === "superseded"
-                  ? "review-revision-superseded"
-                  : "review-current-revision-unavailable",
-            }),
-      });
+    recordVerifiedEffect(log, correlationId, phase, result);
     return;
   }
-  const reason = workflowReason(result.reason);
+  const { reason } = result;
   recordGitHubReviewWorkflow(log, correlationId, {
     phase,
     count: 0,
@@ -279,12 +305,33 @@ export function recordGitHubReviewWorkflowOutcome(
   });
 }
 
-function workflowReason(
-  reason: Extract<GitHubReviewSubmitResult, { outcome: "refused" }>["reason"],
-): NonNullable<WorkflowFacts["reason"]> {
-  return (
-    WORKFLOW.fields.reason.values.find((candidate) => candidate === reason) ?? "remote-read-refused"
-  );
+function recordVerifiedEffect(
+  log: ServerLogSink,
+  correlationId: string,
+  phase: WorkflowFacts["phase"],
+  result: Extract<GitHubReviewSubmitResult, { outcome: "published" | "observed" }>,
+): void {
+  const { revisionState, reconciled } = result;
+  if (result.outcome === "published" && phase !== "readback")
+    recordGitHubReviewWorkflow(log, correlationId, {
+      phase,
+      outcome: "completed",
+      count: 1,
+      reconciled,
+    });
+  const reason =
+    revisionState === "superseded"
+      ? "review-revision-superseded"
+      : revisionState === "unverified"
+        ? "review-current-revision-unavailable"
+        : undefined;
+  recordGitHubReviewWorkflow(log, correlationId, {
+    phase: "readback",
+    outcome: reason === undefined ? "completed" : "advisory",
+    count: 1,
+    reconciled,
+    ...(reason === undefined ? {} : { reason }),
+  });
 }
 
 export function recordGitHubReviewFacts(
@@ -292,12 +339,18 @@ export function recordGitHubReviewFacts(
   correlationId: string,
   facts: GitHubReviewFactsObservation,
 ): void {
-  const { outcome, unavailable } = facts;
+  const { outcome, unavailable, reason, error } = facts;
   log.write(
     activityLogEvent(
       SUMMARY,
-      { correlationId, level: facts.outcome === "completed" ? "info" : "warn" },
-      { outcome, unavailable },
+      {
+        correlationId,
+        level: outcome === "completed" ? "info" : "warn",
+        ...(error === undefined
+          ? {}
+          : { errorKind: activityLogErrorKindOr(errorKindOf(error), "internal") }),
+      },
+      { outcome, unavailable, ...(reason === undefined ? {} : { reason }) },
     ),
   );
   for (const source of SUMMARY.fields.source.values) {
