@@ -71,6 +71,14 @@ ghost text, agent prompts) is proven by
   it proves; the `Issue #1300` vitest block pins the proofs against the product CSS and independently rejects
   a browser manifest whose LF-normalized capture-source digest differs from the checked-in harness.
 
+## Review template parser dependency refresh
+
+The four producers were rerun on 2026-12-04 after the root dependency manifest changed for the
+review template parser's independent Markdown tests. Component and editor fidelity retained 427
+and 160 passing probes respectively. All 108 running-app captures and 14 editor reference captures
+were produced. The seven accessibility modes reported zero serious or critical findings and zero
+unresolved incomplete findings.
+
 ## Artifact index
 
 | File                                                                                         | What                                                                                              |

@@ -344,3 +344,21 @@ listing, and checks a synthetic tool result for every claimed revision.
 npm run build:packages
 npx vitest run scripts/__tests__/github-chat-lab-mcp.test.mjs
 ```
+
+## Milestone 2 qualification receipts
+
+### Review template structure (#4607 AC2)
+
+On 2026-12-04, head `b8f10c607`, two independent Keiko installations used the same authorized lab
+review account, the same synthetic pull request head and the same default-branch review template.
+Each used ordinary Chat in Chromium with the real local `keiko-gemma4-31b-8bit` model. The model's
+tool-calling probe passed. Each Chat read review facts, loaded the team template and displayed a
+staged review. The requested empty section produced an advisory finding in both runs.
+
+| Installation | Required headings in order | Structure SHA-256                                                  | Published reviews |
+| ------------ | -------------------------- | ------------------------------------------------------------------ | ----------------- |
+| 1            | 3 of 3                     | `02b3ae1bbb049a23f1cea92393a0411053d8bc0dcc9b6a6c82c9a7f2e6713fa5` | 0                 |
+| 2            | 3 of 3                     | `02b3ae1bbb049a23f1cea92393a0411053d8bc0dcc9b6a6c82c9a7f2e6713fa5` | 0                 |
+
+The digest covers the JSON array of ordered headings. An independent GitHub read found the same
+review count before and after the pair. **Structure proven, second person pending.**

@@ -1,4 +1,6 @@
 import { bindSecurityLogCorrelation } from "@oscharko-dev/keiko-security";
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import { isGitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { PortableTreeAttestationError } from "@oscharko-dev/keiko-security/portable-tree-attestation";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -3358,10 +3360,21 @@ function sidecarRuntimeEvent(
   }
   const unavailable = unavailableRuntimeActionEvent(active, sequence, event, request);
   if (unavailable !== undefined) return unavailable;
+  if (event.nativeAction?.githubReview !== undefined)
+    return githubReviewPermissionEvent(active, sequence, event, request);
   const autonomous = autonomousDeliveryRuntimeEvent(active, sequence, event, request);
   if (autonomous !== undefined) return autonomous;
   const supervised = supervisedCodingRuntimeEvent(active, sequence, event, request);
   if (supervised !== undefined) return supervised;
+  return governedPermissionEvent(active, sequence, event, request);
+}
+
+function governedPermissionEvent(
+  active: ActiveRuntime,
+  sequence: number,
+  event: SidecarPermissionEvent,
+  request: CodingWorkbenchPermissionRequest,
+): CodingWorkbenchRuntimeEvent {
   const decision = decideCodingWorkbenchActionForMode(
     active.effectiveMode,
     request.actionClass,
@@ -3381,6 +3394,25 @@ function sidecarRuntimeEvent(
   return runtimeEvent(active, sequence, "permission-requested", {
     permissionRequest: request,
   });
+}
+
+/** The native GitHub owner already applied the live policy and requires an exact decision in every mode. */
+function githubReviewPermissionEvent(
+  active: ActiveRuntime,
+  sequence: number,
+  event: SidecarPermissionEvent,
+  request: CodingWorkbenchPermissionRequest,
+): CodingWorkbenchRuntimeEvent {
+  const preview = event.nativeAction?.githubReview;
+  if (
+    request.nativePermission !== "mcp" ||
+    request.actionClass !== "network-egress" ||
+    !isGitHubReviewConfirmation(preview) ||
+    event.approvalDigest !== sha256Hex(canonicalise(preview)) ||
+    !observeAskWithReview(active, event, undefined)
+  )
+    return supervisedPolicyFailureEvent(active, sequence, "approval-proof-stale");
+  return runtimeEvent(active, sequence, "permission-requested", { permissionRequest: request });
 }
 
 /**

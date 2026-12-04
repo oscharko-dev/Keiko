@@ -1138,18 +1138,12 @@ function compositionToolBridgeDeps(
     renderedResults: renderedResultLog(input),
     resolveWorkspaceRootAccess: input.resolveWorkspaceRootAccess,
     activityLog: input.activityLog ?? processServerLogSink(),
-    ...(input.nativeWorktrees === undefined ? {} : { nativeWorktrees: input.nativeWorktrees }),
-    ...(input.externalReadRoots === undefined
-      ? {}
-      : { externalReadRoots: input.externalReadRoots }),
-    ...(input.nativeWebSearch === undefined ? {} : { nativeWebSearch: input.nativeWebSearch }),
-    ...(input.jiraWritePreflight === undefined
-      ? {}
-      : { jiraWritePreflight: input.jiraWritePreflight }),
-    ...(input.jiraWriteReview === undefined ? {} : { jiraWriteReview: input.jiraWriteReview }),
-    ...(input.githubWriteReview === undefined
-      ? {}
-      : { githubWriteReview: input.githubWriteReview }),
+    nativeWorktrees: input.nativeWorktrees,
+    externalReadRoots: input.externalReadRoots,
+    nativeWebSearch: input.nativeWebSearch,
+    jiraWritePreflight: input.jiraWritePreflight,
+    jiraWriteReview: input.jiraWriteReview,
+    githubWriteReview: input.githubWriteReview,
   };
 }
 
