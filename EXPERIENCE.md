@@ -230,3 +230,17 @@ Existing linked decisions and executable gates remain the source to check before
     after the change. `scripts/__tests__/stryker-security-config.test.mjs` pins both settings.
   - Retirement trigger: revisit when the Stryker Vitest runner changes its defaults or Keiko moves
     the Activity Log writer off the main-thread rule.
+
+- **A failed Portable assets run is rerun whole, never with "Re-run failed jobs".**
+  - Scope and symptom: on `3f079163e` the linux-x64 job failed when one approved sidecar download
+    stalled into its 300 s timeout. Re-running only the failed job turned it green, and then
+    "Assemble portable release-trust bundle" failed with "`buildWorkflowAttempt` does not match
+    qualification input" for both macOS targets and "portable targets do not share one release
+    identity".
+  - Cause and correction: the release-trust bundle requires every target from one workflow
+    attempt, so a failed-jobs rerun mixes attempts and is refused by design. Rerun the whole run.
+    `prepare-approved-sidecar-payloads.mjs` now retries a timeout, a dropped connection, HTTP 429
+    or 5xx up to three times; refusals, redirects and digest mismatches are never retried.
+  - Evidence and validation: 2026-12-04, run 47284383110 attempts 1 and 2; three regression tests
+    in `scripts/__tests__/portable-runtime-approvals.test.mjs`, two of them red on the old script.
+  - Retirement trigger: revisit if the bundle stops binding every target to one workflow attempt.
