@@ -1188,8 +1188,8 @@ The loop, as a procedure an agent follows:
 3. Change the code on a branch; never a prompt sentence that steers one model.
 4. Measure on the development corpus against the baseline, same corpus version, same repetitions.
 5. Measure on the sealed holdout, across all qualified models.
-6. Open a normal pull request stating before, after, spread and what got worse. Only `oscharko`
-   integrates.
+6. Open a normal pull request stating before, after, spread and what got worse. Only `oscharko` or
+   `HendrikD2005` integrates.
 7. Stop when results stay within the noise band; do not keep changing code.
 
 The hard counters bind the loop from its first step: while the product violates a hard zero on the
