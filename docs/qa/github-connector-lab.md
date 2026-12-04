@@ -648,3 +648,30 @@ same pending confirmation after scrolling within Chat.
 | --------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | English               | [Default, light](github-review-card-evidence/en-confirmation-default-light-controls.png) | [Default, dark](github-review-card-evidence/en-confirmation-default-dark-controls.png) | [Wide, light](github-review-card-evidence/en-confirmation-wide-light-controls.png) | [Wide, dark](github-review-card-evidence/en-confirmation-wide-dark-controls.png) |
 | German                | [Default, light](github-review-card-evidence/de-confirmation-default-light-controls.png) | [Default, dark](github-review-card-evidence/de-confirmation-default-dark-controls.png) | [Wide, light](github-review-card-evidence/de-confirmation-wide-light-controls.png) | [Wide, dark](github-review-card-evidence/de-confirmation-wide-dark-controls.png) |
+
+#### Verified risks and confirmation spacing
+
+On 2026-12-04 the ordinary Chromium UI on `c04a482e9` used the verified local
+`keiko-gemma4-31b-8bit` model with the live GitHub Lab. Reopening the stored chats showed
+the same risk sections. The screenshots use authorized synthetic data.
+
+| Summary         | Verified risks | Canonical links | Card capture                                                                           |
+| --------------- | -------------- | --------------- | -------------------------------------------------------------------------------------- |
+| English, linked | 1              | 2               | [Verified risks](github-review-card-evidence/en-verified-risks-linked.png)             |
+| English, empty  | 0              | 0               | [Linked-evidence empty state](github-review-card-evidence/en-verified-risks-empty.png) |
+| German, linked  | 1              | 1               | [Geprüfte Risiken](github-review-card-evidence/de-verified-risks-linked.png)           |
+
+The English confirmation had an eight-pixel gap between the consequence and its first
+heading. The keyboard decline left the native review count unchanged. The verdict request
+contained zero attachments and zero document-context entries, and the composer file remained
+available. [English confirmation](github-review-card-evidence/en-confirmation-spacing.png)
+
+The German confirmation had the same gap before its first text block. Reloading while
+confirmation was pending preserved the pre-claim revocation, the neutral unpublished step
+and the instruction to decide again on the draft card. The verdict request contained zero
+attachments and zero document-context entries. The file stayed in the composer until reload,
+and the native review count stayed unchanged.
+
+The ordinary Chat regression saved the original uncited prose verbatim and omitted the
+unlinked risk from the staged review body. The card regression kept a later failed-check
+snapshot visible after an earlier passing assessment on the same Git commit.
