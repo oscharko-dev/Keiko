@@ -1061,3 +1061,7 @@ The original nine Chromium cases passed in 1.7 minutes in an isolated Linux arm6
 `43bbeac9d` with Node 26.13.1 and Liberation fonts. The three updater records bind the English and
 German catalogs from that run, and the freshness check passed. The same build passed Editor B1,
 B2 and B3 with a byte-identical committed editor bundle record.
+
+The next review changes to the English and German notices were measured from `771b840fc`. The same
+Linux arm64 image passed the nine Chromium cases in 1.7 minutes and the updater freshness check. The
+editor bundle passed B1, B2 and B3 with 424 files and the same measurement fingerprint.

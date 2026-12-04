@@ -79,6 +79,11 @@ and 160 passing probes respectively. All 108 running-app captures and 14 editor 
 were produced. The seven accessibility modes reported zero serious or critical findings and zero
 unresolved incomplete findings.
 
+The four producers ran again on 2026-12-04 from `771b840fc` after `marked` became a production
+dependency. Component and editor fidelity passed with zero gated differences. All 108 running-app
+and 14 editor reference captures completed. The seven accessibility modes reported zero violations
+and zero unresolved incomplete findings.
+
 ## Artifact index
 
 | File                                                                                         | What                                                                                              |
