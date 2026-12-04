@@ -1068,6 +1068,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "github-review-template",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: [],
+      end: ["github.review.template"],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["github.review.template"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["github.review.template"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["github.review.template"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "github-pod-lifecycle",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

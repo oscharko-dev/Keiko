@@ -16,6 +16,14 @@ export {
 } from "./github-provider/registry.js";
 export { type GitHubOperationRequest } from "./github-provider/requests.js";
 export {
+  GITHUB_REVIEW_TEMPLATES,
+  type GitHubTemplateSourceOptions,
+} from "./github-provider/reviewTemplateTool.js";
+export {
+  type GitHubPersonalTemplate,
+  type GitHubTemplateObservation,
+} from "./github-provider/reviewTemplates.js";
+export {
   createGitHubRepositoryScope,
   githubRepositorySlug,
   parseGitHubRepositoryIdentity,

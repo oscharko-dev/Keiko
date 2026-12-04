@@ -6,13 +6,15 @@ import {
 } from "./registry.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 
+export interface GitHubRestReadRequest {
+  readonly kind: "rest";
+  readonly path: string;
+  readonly query: URLSearchParams;
+  readonly accept: "json" | "diff";
+}
+
 export type GitHubOperationRequest =
-  | {
-      readonly kind: "rest";
-      readonly path: string;
-      readonly query: URLSearchParams;
-      readonly accept: "json" | "diff";
-    }
+  | GitHubRestReadRequest
   | { readonly kind: "review-threads"; readonly variables: CatalogJsonObject };
 
 /** How many items one page of a paged read asks GitHub for. */
@@ -138,6 +140,31 @@ export function githubRepositoryIdentityRequest(
     kind: "rest",
     path: `/repositories/${String(repository.id)}`,
     query: new URLSearchParams(),
+    accept: "json",
+  };
+}
+
+/** GitHub's commit list with no ref starts at the repository's default branch. */
+export function githubDefaultCommitRequest(repository: GitHubRepository): GitHubRestReadRequest {
+  return {
+    kind: "rest",
+    path: `/repositories/${String(repository.id)}/commits`,
+    query: new URLSearchParams({ per_page: "1" }),
+    accept: "json",
+  };
+}
+
+export function githubContentRequest(
+  repository: GitHubRepository,
+  path: string,
+  commit: string,
+): GitHubRestReadRequest | undefined {
+  const file = encodedFilePath(path);
+  if (file === undefined) return undefined;
+  return {
+    kind: "rest",
+    path: `/repositories/${String(repository.id)}/contents/${file}`,
+    query: new URLSearchParams({ ref: commit }),
     accept: "json",
   };
 }

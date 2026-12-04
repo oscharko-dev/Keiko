@@ -1,4 +1,5 @@
 import { readMarkdownH2Sections } from "./jira-description-sections.js";
+import { isGitHubOwnerAndRepo } from "./github-issue-reference.js";
 import { MARKDOWN_SKILL_LIMITS } from "./markdown-skills.js";
 import {
   MARKDOWN_TEMPLATE_LIMITS,
@@ -14,7 +15,10 @@ import {
   type RawTemplateEntry,
 } from "./markdown-template-format.js";
 
-export { readMarkdownH2Sections } from "./jira-description-sections.js";
+export {
+  GITHUB_REVIEW_CHECK_CHARS_MAX,
+  readMarkdownH2Sections,
+} from "./jira-description-sections.js";
 export {
   describeMarkdownTemplateParseErrors as describeGitHubTemplateParseErrors,
   type MarkdownTemplateParseError as GitHubTemplateParseError,
@@ -22,6 +26,7 @@ export {
 
 export const GITHUB_REVIEW_TEMPLATE_MARKER = "github-review-template";
 export const GITHUB_REVIEW_TEMPLATE_DIRECTORY = ".github/review-templates";
+const GITHUB_REVIEW_TEMPLATE_VERSION = 1;
 export const GITHUB_REVIEW_LANGUAGES = ["en", "de"] as const;
 export type GitHubReviewLanguage = (typeof GITHUB_REVIEW_LANGUAGES)[number];
 
@@ -39,7 +44,7 @@ export interface GitHubReviewTemplate {
   readonly labels: readonly string[];
   readonly sections: readonly GitHubReviewTemplateSection[];
   readonly summarySection: string;
-  readonly provenance: "full" | "template" | "none";
+  readonly provenance: "full" | "disclosure";
 }
 
 export type GitHubReviewTemplateParseResult =
@@ -60,8 +65,36 @@ type TemplateKey = (typeof KEYS)[number];
 const KEY_SET: ReadonlySet<string> = new Set(KEYS);
 const HEADING = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} .,:()/'’+&-]*$/u;
 const NAME = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]*$/u;
-const REPOSITORY = /^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/iu;
-const HIDDEN_OR_CONTROL = /<(?:!--|\/?[a-z])|[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/iu;
+const HIDDEN_OR_CONTROL =
+  /<!--|<\/?(?:details|pre|script|style|textarea)(?=[\s/>])|[\p{Cc}\p{Cs}\u034F\u061C\u115F\u1160\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\u{E0000}-\u{E007F}]/iu;
+
+/** GitHub repository filters compare case-insensitively. Branch filters are literal Git refs. */
+function templateRepository(value: string): boolean {
+  const [owner = ""] = value.split("/");
+  return (
+    isGitHubOwnerAndRepo(value) && !owner.includes("--") && !value.toLowerCase().endsWith(".git")
+  );
+}
+
+function templateBranch(value: string): boolean {
+  return (
+    value !== "@" &&
+    !/[~^:?*[\\\s]|\.\.|@\{/u.test(value) &&
+    !value.endsWith(".") &&
+    value
+      .split("/")
+      .every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock"))
+  );
+}
+
+/** A configured directory is a literal path inside the already approved repository. */
+export function isGitHubReviewTemplateDirectory(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 512 &&
+    value.split("/").every((part) => part !== "." && part !== ".." && /^[a-z\d_.-]+$/iu.test(part))
+  );
+}
 
 export function isGitHubReviewTemplateDocument(markdown: string): boolean {
   return isMarkdownTemplateDocument(markdown, GITHUB_REVIEW_TEMPLATE_MARKER);
@@ -71,7 +104,7 @@ export function mentionsGitHubReviewTemplateMarker(markdown: string): boolean {
   return mentionsMarkdownTemplateMarker(markdown, GITHUB_REVIEW_TEMPLATE_MARKER);
 }
 
-export { normalizeTemplateSectionHeading as normalizeGitHubReviewHeading } from "./markdown-template-format.js";
+export { normalizeGitHubReviewHeading };
 
 function invalid(
   errors: MarkdownTemplateParseError[],
@@ -87,6 +120,7 @@ function readSections(
   start: number,
   errors: MarkdownTemplateParseError[],
 ): readonly GitHubReviewTemplateSection[] {
+  // Tabs are ordinary indentation in Markdown guidance.
   const unsafe = lines.findIndex((line) => HIDDEN_OR_CONTROL.test(line.replaceAll("\t", "")));
   if (unsafe >= 0) {
     invalid(errors, "sections", start + unsafe + 1, "unsafe-pattern");
@@ -158,7 +192,7 @@ function readHeader(
     entries,
     "version",
     version,
-    (value) => /^[1-9]\d{0,7}$/u.test(value),
+    (value) => value === String(GITHUB_REVIEW_TEMPLATE_VERSION),
     reader.errors,
   );
   requireValue(
@@ -179,14 +213,14 @@ function readHeader(
     entries,
     "provenance",
     provenance,
-    (value) => value === "full" || value === "template" || value === "none",
+    (value) => value === "full" || value === "disclosure",
     reader.errors,
   );
   return {
     name: name ?? "",
     version: Number(version),
     language: language === "de" ? "de" : "en",
-    provenance: provenance === "none" || provenance === "template" ? provenance : "full",
+    provenance: provenance === "disclosure" ? provenance : "full",
   };
 }
 
@@ -215,13 +249,8 @@ function readTemplate(
   }
   return {
     ...header,
-    repositories: readList(reader, entries, "repositories", (value) => REPOSITORY.test(value)),
-    baseBranches: readList(
-      reader,
-      entries,
-      "baseBranches",
-      (value) => value.trim() === value && !/\s/u.test(value),
-    ),
+    repositories: readList(reader, entries, "repositories", templateRepository),
+    baseBranches: readList(reader, entries, "baseBranches", templateBranch),
     labels: readList(reader, entries, "labels", (value) => value.trim().length > 0),
     sections,
     summarySection: summarySection ?? "",

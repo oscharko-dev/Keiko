@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "d0e7115bf50fefb68e6bcec91fe69704631b86b34c5e63ae23361fe168ddc2bf",
+    "catalogDigest": "44fb4080c4f28f24a26082ffe25a3251ac99b37abdcea9a3e6d91006abc9b5ce",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36351,6 +36351,63 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "github.review.template",
+        "category": "gateway",
+        "owner": "keiko-server",
+        "emitter": "github.reviewActivity.recordGitHubReviewTemplate",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "phase": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["read", "parse", "select", "check"]
+          },
+          "source": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["repository", "organization-repository", "personal", "none"]
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["completed", "unavailable", "refused", "advisory"]
+          },
+          "count": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "end",
+        "diagnosticWhen": [
+          {
+            "field": "outcome",
+            "values": ["unavailable", "refused"]
+          }
+        ],
+        "analyzerProjection": "timeline",
+        "failureClasses": ["github-review-template"],
+        "proofIds": ["github.review.template.body-free"],
+        "releaseImpact": "minor",
+        "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:13",
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:56"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "github.transport.failed",
         "category": "http",
         "owner": "keiko-connector-runtime",
@@ -56811,6 +56868,27 @@
       {
         "contractKind": "activity-log-failure-class",
         "schemaVersion": 1,
+        "failureClass": "github-review-template",
+        "requiredProductSurfaces": ["keiko-server"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": [],
+          "end": ["github.review.template"],
+          "failure": [],
+          "loss": []
+        },
+        "requiredCausalOperations": ["github.review.template"],
+        "requiredLossOperations": [],
+        "requiredProofOperations": ["github.review.template"],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": ["github.review.template"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
         "failureClass": "github-pod-lifecycle",
         "requiredProductSurfaces": ["keiko-server"],
         "requiredLifecycleOperations": {
@@ -68108,8 +68186,8 @@
     "failureClassCoverage": {
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
-      "supportedClassCount": 425,
-      "completeClassCount": 425,
+      "supportedClassCount": 426,
+      "completeClassCount": 426,
       "completeness": "complete",
       "classes": [
         {
@@ -109336,6 +109414,74 @@
           "completeness": "complete"
         },
         {
+          "failureClass": "github-review-template",
+          "requirementContract": "github-review-template",
+          "productSurfaces": ["keiko-server"],
+          "lifecycleTransitions": ["end"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": [],
+            "end": ["github.review.template"],
+            "failure": [],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "github.review.template",
+              "mode": "correlation"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": ["github.review.template"],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "github.review.template",
+              "owner": "keiko-server",
+              "category": "gateway",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "count",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "phase",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "source",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["github.review.template.body-free"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
           "failureClass": "github-transport",
           "requirementContract": "github-transport",
           "productSurfaces": ["keiko-connector-runtime"],
@@ -132956,6 +133102,12 @@
       "package": "keiko-server"
     },
     {
+      "op": "github.review.template",
+      "category": "gateway",
+      "site": "packages/keiko-server/src/github/reviewActivity.ts:16",
+      "package": "keiko-server"
+    },
+    {
       "op": "grounded.entailment",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/grounded-entailment-stage.ts:166",
@@ -135228,6 +135380,7 @@
     "github.connection.activity",
     "github.operation.read",
     "github.pod.activity",
+    "github.review.template",
     "github.transport.failed",
     "grounded.entailment",
     "grounded.memory",

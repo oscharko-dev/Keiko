@@ -17,14 +17,30 @@ import {
   githubPodReadOperations,
   type GitHubReadTool,
 } from "./registry.js";
+import {
+  GITHUB_REVIEW_TEMPLATES,
+  GITHUB_REVIEW_TEMPLATE_DECLARATION,
+  GITHUB_TEMPLATE_NAME_INPUT,
+  GITHUB_TEMPLATE_RESULT_FIELDS,
+  GITHUB_TEMPLATE_RULES,
+} from "./reviewTemplateTool.js";
 
 const BASE: readonly GitHubReadTool[] = [
   "github.pull-requests",
   "github.review-queue",
   "github.pull-request",
 ];
-const OPERATIONS = githubPodReadOperations();
-const BASE_OPERATIONS = BASE.flatMap((name) => OPERATIONS.filter(({ tool }) => tool === name));
+const OPERATIONS = [
+  ...githubPodReadOperations(),
+  {
+    tool: GITHUB_REVIEW_TEMPLATES,
+    identity: GITHUB_REVIEW_TEMPLATES,
+    declaration: GITHUB_REVIEW_TEMPLATE_DECLARATION,
+  },
+];
+const BASE_OPERATIONS = BASE.flatMap((name) =>
+  githubPodReadOperations().filter(({ tool }) => tool === name),
+);
 const OPERATION = { type: "string", maxLength: 100 } as const;
 
 function object(
@@ -89,7 +105,7 @@ function declaration(
 
 const DISCOVER = declaration(
   "github.discover",
-  "Find GitHub reads for diffs, files, commits, checks, statuses, reviews and conversations.",
+  "Find GitHub reads for files, diffs, commits, checks, reviews, review templates and conversations.",
   object({}),
   DISCOVERY_RESULT,
 );
@@ -108,10 +124,25 @@ const READ = declaration(
       repository: GITHUB_READ_REPOSITORY,
       ...GITHUB_READ_INPUT_FIELDS,
       page: GITHUB_READ_ANY_PAGE,
+      template: GITHUB_TEMPLATE_NAME_INPUT,
     },
     ["operation"],
   ),
-  GITHUB_READ_RESULT,
+  object(
+    {
+      ...GITHUB_READ_RESULT.properties,
+      ...GITHUB_TEMPLATE_RESULT_FIELDS,
+      operation: {
+        type: "string",
+        enum: [...GITHUB_READ_RESULT.properties.operation.enum, GITHUB_REVIEW_TEMPLATES],
+      },
+      rule: {
+        type: "string",
+        enum: [...GITHUB_READ_REFUSAL_SCHEMA.rule.enum, ...GITHUB_TEMPLATE_RULES],
+      },
+    },
+    GITHUB_READ_RESULT.required,
+  ),
 );
 
 export function githubChatDeclarations(): readonly ManagedMcpToolDeclaration[] {

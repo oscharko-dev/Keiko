@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "d0e7115bf50fefb68e6bcec91fe69704631b86b34c5e63ae23361fe168ddc2bf"
+    "catalogDigest": "44fb4080c4f28f24a26082ffe25a3251ac99b37abdcea9a3e6d91006abc9b5ce"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 752,
-    "proofCount": 778,
-    "resolvedProofCount": 778,
-    "failureClassCount": 425,
+    "operationCount": 753,
+    "proofCount": 779,
+    "resolvedProofCount": 779,
+    "failureClassCount": 426,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -161,6 +161,7 @@
         "github.connection.activity",
         "github.operation.read",
         "github.pod.activity",
+        "github.review.template",
         "github.transport.failed",
         "http.request.body.cancelled",
         "http.request.body.failed",
@@ -979,6 +980,7 @@
     "activity-log-sink": ["memory-knowledge.loss", "runtime-packages.loss"],
     "activity-log-sink-failure": ["model-gateway.loss"],
     "github-operation-read": ["bff.dependency-failure"],
+    "github-review-template": ["bff.dependency-failure"],
     "github-pod-lifecycle": ["bff.dependency-failure"],
     "github-connection-custody": ["bff.dependency-failure"],
     "github-transport": ["bff.dependency-failure"],
@@ -2837,6 +2839,9 @@
     "github.pod.activity.body-free": [
       "packages/keiko-server/src/github/podRoutes.test.ts",
       "packages/keiko-server/src/github/podSupportAnalysis.test.ts"
+    ],
+    "github.review.template.body-free": [
+      "packages/keiko-server/src/github/chatCatalogRuntime.test.ts"
     ],
     "github.transport.failed.body-free": [
       "packages/keiko-connector-runtime/src/githubHttpProbe.test.ts"

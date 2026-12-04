@@ -1,11 +1,14 @@
 "use client";
 import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
-import type {
-  GitHubConnectionFailure,
-  GitHubConnectionIdentity,
-  GitHubConnectionView,
-  GitHubPodSelection,
-  GitHubPodView,
+import {
+  GITHUB_REVIEW_TEMPLATE_DIRECTORY,
+  isGitHubReviewTemplateDirectory,
+  type GitHubPodTemplateSource,
+  type GitHubConnectionFailure,
+  type GitHubConnectionIdentity,
+  type GitHubConnectionView,
+  type GitHubPodSelection,
+  type GitHubPodView,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   createGitHubPod,
@@ -45,6 +48,7 @@ function initialScope(pod: GitHubPodView | undefined, connectionId: string): Sco
   return {
     repositories: pod.repositories.map(({ id, owner, name }) => ({ id, owner, name })),
     defaultId: pod.defaultRepositoryId,
+    templateDirectory: pod.templateSource.directory,
     templateId:
       pod.templateSource.kind === "organization-repository"
         ? pod.templateSource.repositoryId
@@ -52,19 +56,26 @@ function initialScope(pod: GitHubPodView | undefined, connectionId: string): Sco
   };
 }
 
+function templateSelection(scope: Scope): GitHubPodTemplateSource | undefined {
+  const directory = scope.templateDirectory?.trim() || GITHUB_REVIEW_TEMPLATE_DIRECTORY;
+  if (!isGitHubReviewTemplateDirectory(directory)) return undefined;
+  const config = directory === GITHUB_REVIEW_TEMPLATE_DIRECTORY ? {} : { directory };
+  return scope.templateId === undefined
+    ? { kind: "repository", ...config }
+    : { kind: "organization-repository", repositoryId: scope.templateId, ...config };
+}
+
 function scopeInput(
   connection: GitHubConnectionIdentity,
   scope: Scope,
 ): GitHubPodSelection | undefined {
-  if (scope.defaultId === undefined) return undefined;
+  const templateSource = templateSelection(scope);
+  if (scope.defaultId === undefined || templateSource === undefined) return undefined;
   return {
     connection,
     repositories: scope.repositories,
     defaultRepositoryId: scope.defaultId,
-    templateSource:
-      scope.templateId === undefined
-        ? { kind: "repository" }
-        : { kind: "organization-repository", repositoryId: scope.templateId },
+    templateSource,
   };
 }
 
@@ -359,6 +370,24 @@ function TemplateSourceField({ scope, setScope, busy }: ScopeEditor): ReactNode 
   );
 }
 
+function TemplateDirectoryField({ scope, setScope, busy }: ScopeEditor): ReactNode {
+  const id = useId();
+  if (scope.defaultId === undefined) return null;
+  return (
+    <TextField
+      id={id}
+      labelKey="githubPods.templateDirectory"
+      hintKey="githubPods.templateDirectoryHint"
+      errorKey={
+        templateSelection(scope) === undefined ? "githubPods.templateDirectoryInvalid" : undefined
+      }
+      value={scope.templateDirectory ?? ""}
+      onChange={(templateDirectory) => setScope((prev) => ({ ...prev, templateDirectory }))}
+      disabled={busy}
+    />
+  );
+}
+
 function ScopeFields({
   connection,
   editor,
@@ -379,6 +408,7 @@ function ScopeFields({
       />
       {editor.scope.defaultId === undefined ? null : <DefaultRepositoryField {...editor} />}
       <TemplateSourceField {...editor} />
+      <TemplateDirectoryField {...editor} />
     </>
   );
 }

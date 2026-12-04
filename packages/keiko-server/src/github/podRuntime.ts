@@ -210,6 +210,7 @@ function compareScope(left: GitHubStoredPod, right: GitHubStoredPod): boolean {
       pod.connection.generation,
       pod.defaultRepositoryId,
       pod.templateSource.kind,
+      pod.templateSource.directory ?? null,
       pod.templateSource.kind === "organization-repository"
         ? pod.templateSource.repositoryId
         : null,

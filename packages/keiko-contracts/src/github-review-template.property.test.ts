@@ -1,10 +1,71 @@
 import { describe, expect, it } from "vitest";
-import { checkProperty } from "../../../tests/support/property-testing.js";
-import { parseGitHubReviewTemplate } from "./github-review-template.js";
+import {
+  checkProperty,
+  LINEAR_RATIO_MAX,
+  measureScaling,
+  scalingRatio,
+} from "../../../tests/support/property-testing.js";
+import { parseGitHubReviewTemplate, readMarkdownH2Sections } from "./github-review-template.js";
 
 const HEADER = ["---", "keiko: github-review-template", "version: 1", "name: Team Review"];
 
 describe("GitHub review template grammar", () => {
+  it.each([
+    "owner/.",
+    "owner/..",
+    "owner/x.git",
+    "owner--name/repo",
+    "owner-/repo",
+    "x".repeat(40) + "/repo",
+  ])("refuses the invalid repository filter %s", (repo) => {
+    expect(
+      parseGitHubReviewTemplate(
+        [...HEADER, "language: en", `repositories: [${repo}]`, "---", "## Summary"].join("\n"),
+      ),
+    ).toEqual({ ok: false, errors: [{ code: "invalid-value", key: "repositories", line: 6 }] });
+  });
+
+  it.each(["main*", "../main", "some/.lock", "release//main"])(
+    "refuses the nonliteral branch %s",
+    (branch) => {
+      expect(
+        parseGitHubReviewTemplate(
+          [...HEADER, "language: en", `baseBranches: [${branch}]`, "---", "## Summary"].join("\n"),
+        ),
+      ).toEqual({ ok: false, errors: [{ code: "invalid-value", key: "baseBranches", line: 6 }] });
+    },
+  );
+
+  it("keeps visible angle-bracket examples, Unicode text and tabs", () => {
+    const guidance = "Use <Component> when a<b.\tTeam 👩‍💻 reviews Überga\u00ADben.";
+    const result = parseGitHubReviewTemplate(
+      [...HEADER, "language: de", "---", "## Zusammenfassung", guidance].join("\n"),
+    );
+    expect(result).toMatchObject({ ok: true, template: { sections: [{ guidance }] } });
+  });
+
+  it.each(["", "## "])("scales linearly to a 1 MiB line with prefix %j", (prefix) => {
+    const size = 1 << 18;
+    const scaling = measureScaling({
+      size,
+      maximumSize: size,
+      build: (length) => prefix + "x".repeat(length - prefix.length),
+      run: readMarkdownH2Sections,
+    });
+    expect(scaling.measurable).toBe(true);
+    expect(scalingRatio(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
+  });
+  it("refuses an unknown schema version and a disclosure opt-out", () => {
+    const body = ["language: en", "provenance: none", "---", "## Summary"].join("\n");
+    const versioned = [...HEADER, body].join("\n").replace("version: 1", "version: 2");
+    expect(parseGitHubReviewTemplate(versioned)).toEqual({
+      ok: false,
+      errors: [
+        { code: "invalid-value", key: "version", line: 3 },
+        { code: "invalid-value", key: "provenance", line: 6 },
+      ],
+    });
+  });
   it("preserves the order and guidance of Markdown H2 sections across line endings", async () => {
     await checkProperty({
       name: "review template holds the source section order across line endings",

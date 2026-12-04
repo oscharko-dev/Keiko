@@ -613,6 +613,7 @@ function scopedGitHubSource(
     const context: GitHubCatalogContext = {
       ...activeContext(deps, turn, authority, signal, pod, sourceAuthority),
       maxTextBytes: textAllowance(deps, modelId),
+      personalReviewTemplates: deps.store.markdownSkills.githubReviewTemplates,
       explicitPull: targets.explicit,
       continuation: targets.continuation,
       listSnapshots: new Map(),

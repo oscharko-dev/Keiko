@@ -4,7 +4,10 @@
  * headings. Projected native Data Center descriptions use jira-wiki mode, where only hN. headings
  * count; numbered lists and setext-looking prose are content, never section headings.
  *
- * Both modes retain the same line/title bounds and section hierarchy. Markdown fences belong only
+ * GitHub review templates and the checker share this reader in GitHub Markdown mode. Jira modes
+ * retain the existing line and title bounds. GitHub Markdown scans a bounded document for long
+ * headings and bounds their projected titles so the template parser can report the invalid section.
+ * Markdown fences belong only
  * to Markdown; native wiki blocks use matching {code} or {noformat} macros. A deeper
  * heading belongs to the enclosing section; the next heading of the same or a shallower level
  * ends it. Nothing backtracks: every line is classified in time linear in its bounded length.
@@ -13,7 +16,8 @@ import { markdownBlocksToJiraWiki, readsAsMarkdownOnly } from "./jira-markdown-w
 
 export const JIRA_HEADING_LINE_CHARS_MAX = 512;
 export const JIRA_HEADING_TITLE_CHARS_MAX = 200;
-const DESCRIPTION_CHARS_MAX = 1 << 20;
+export const GITHUB_REVIEW_CHECK_CHARS_MAX = 1 << 20;
+const DESCRIPTION_CHARS_MAX = GITHUB_REVIEW_CHECK_CHARS_MAX;
 const PLACEHOLDERS: ReadonlySet<string> = new Set(["tbd", "tba", "todo", "...", "…", "-"]);
 
 export interface JiraDescriptionSection {
@@ -135,6 +139,7 @@ class SectionReader {
   public readonly headings: HeadingSpan[] = [];
   private readonly open: number[] = [];
   private fence: Fence = undefined;
+  private htmlClose: string | undefined;
   private lineIndex = 0;
   /** A plain line is held until the next line shows whether it is a setext title. */
   private pending: string | undefined;
@@ -155,6 +160,7 @@ class SectionReader {
       this.content(line);
       return;
     }
+    if (this.syntax === "github-markdown" && this.html(line)) return;
     const underline =
       this.syntax === "jira-wiki" || this.pending === undefined ? undefined : setextLevel(line);
     if (underline !== undefined && this.pending !== undefined) {
@@ -165,6 +171,25 @@ class SectionReader {
     }
     this.flush();
     this.classify(line);
+  }
+
+  private html(line: string): boolean {
+    const text = line.trimStart().toLowerCase();
+    if (this.htmlClose !== undefined) {
+      if (text.includes(this.htmlClose)) this.htmlClose = undefined;
+      return true;
+    }
+    if (text.startsWith("<!--")) {
+      this.flush();
+      if (!text.includes("-->", 4)) this.htmlClose = "-->";
+      return true;
+    }
+    const tag = /^<(details|pre|script|style|textarea|table|div)(?=[\s/>])/u.exec(text)?.[1];
+    if (tag === undefined) return false;
+    this.flush();
+    const close = `</${tag}>`;
+    if (!text.includes(close)) this.htmlClose = close;
+    return true;
   }
 
   private classify(line: string): void {
@@ -208,7 +233,8 @@ class SectionReader {
       this.content(heading.title);
       return;
     }
-    this.headings.push({ ...heading, startLine, endLine: this.lineIndex + 1 });
+    const title = heading.title.slice(0, JIRA_HEADING_TITLE_CHARS_MAX);
+    this.headings.push({ ...heading, title, startLine, endLine: this.lineIndex + 1 });
     // The heading line is text of every section it sits inside, and ends the ones it is not in.
     for (const index of this.open) {
       const section = this.sections[index];
@@ -216,7 +242,7 @@ class SectionReader {
     }
     while (this.open.length > 0 && this.levelOf(this.open.at(-1)) >= heading.level) this.open.pop();
     this.open.push(this.sections.length);
-    this.sections.push({ level: heading.level, title: heading.title, hasContent: false });
+    this.sections.push({ level: heading.level, title, hasContent: false });
   }
 
   private levelOf(index: number | undefined): number {

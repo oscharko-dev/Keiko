@@ -330,6 +330,7 @@
     "eslint-plugin-sonarjs": "^4.2.1",
     "fallow": "3.35.0",
     "knip": "6.47.0",
+    "marked": "18.4.0",
     "pdfjs-dist": "6.5.438",
     "prettier": "^3.0.0",
     "semver": "^7.8.5",

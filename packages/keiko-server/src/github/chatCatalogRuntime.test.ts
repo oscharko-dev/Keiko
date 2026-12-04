@@ -59,6 +59,116 @@ function invocation(): CatalogHandlerContext<GitHubCatalogConsumer> {
   };
 }
 
+function templateRuntime(
+  request: GitHubConnectionRuntime["request"],
+  events: ServerLogEvent[],
+): ReturnType<typeof createGitHubChatCatalogRuntime> {
+  return createGitHubChatCatalogRuntime(
+    {
+      custody: {
+        list: () => [],
+        save: vi.fn(),
+        saveReplacement: vi.fn(),
+        verify: vi.fn(),
+        remove: vi.fn(),
+      },
+      activityLog: {
+        write: (event): void => {
+          events.push(event);
+        },
+      },
+      withPodWriteLease: (operation) => operation(),
+      retireWithinPodWriteLease: () => false,
+      promoteWithinPodWriteLease: () => false,
+      read: () => undefined,
+      request,
+    },
+    undefined,
+  );
+}
+
+const HEAD = "a".repeat(40);
+const DEFAULT_COMMIT = "b".repeat(40);
+const TEMPLATE_PATH = ".github/review-templates/review.md";
+
+function templateResponse(body: unknown): Awaited<ReturnType<GitHubConnectionRuntime["request"]>> {
+  return { kind: "response", status: 200, headers: new Headers(), body };
+}
+
+it("keeps a malformed committed template advisory through the managed host and records each phase", async () => {
+  const events: ServerLogEvent[] = [];
+  const request = vi
+    .fn<GitHubConnectionRuntime["request"]>()
+    .mockResolvedValueOnce(
+      templateResponse({
+        number: 12,
+        state: "open",
+        head: { sha: HEAD },
+        base: { sha: DEFAULT_COMMIT, ref: "main" },
+        user: { id: 2 },
+        changed_files: 1,
+        additions: 2,
+        deletions: 1,
+      }),
+    )
+    .mockResolvedValueOnce(templateResponse([{ sha: DEFAULT_COMMIT }]))
+    .mockResolvedValueOnce(
+      templateResponse([{ name: "review.md", path: TEMPLATE_PATH, type: "file" }]),
+    )
+    .mockResolvedValueOnce(
+      templateResponse({
+        path: TEMPLATE_PATH,
+        type: "file",
+        encoding: "base64",
+        content: Buffer.from(
+          [
+            "---",
+            "keiko: github-review-template",
+            "version: 1",
+            "name: Safe",
+            "language: xx",
+            "---",
+            "## Summary",
+            SECRET_CONTENT,
+          ].join("\n"),
+        ).toString("base64"),
+      }),
+    );
+  const runtime = templateRuntime(request, events);
+  try {
+    const managed = await runtime.get();
+    const tool = managed.handlerBindings.find(
+      ({ catalogAction }) => catalogAction === "github.read",
+    );
+    if (tool === undefined) throw new Error("Missing GitHub read dispatcher");
+    const result = await tool.execute(
+      { operation: "github_review_templates", number: 12 },
+      invocation(),
+    );
+    expect(result.data).toMatchObject({
+      outcome: "succeeded",
+      templates: [],
+      errors: [{ code: "invalid-value", key: "language", line: 5 }],
+    });
+    expect(result.data.rule).toContain("Continue the review without a template");
+    expect(request).toHaveBeenCalledTimes(4);
+    const proof = events
+      .filter(({ op }) => op === "github.review.template")
+      .map(formatActivityLogProofLine);
+    expect(
+      proof.map((line) => expectActivityLogProof("github.review.template.body-free", line)),
+    ).toEqual([
+      expect.objectContaining({ phase: "parse", outcome: "refused", correlationId: CORRELATION }),
+      expect.objectContaining({ phase: "read", outcome: "completed", correlationId: CORRELATION }),
+      expect.objectContaining({ phase: "select", outcome: "advisory", correlationId: CORRELATION }),
+    ]);
+    expect(proof.join("\n")).not.toContain(SECRET_CONTENT);
+    expect(proof.join("\n")).not.toContain(TEMPLATE_PATH);
+  } finally {
+    await runtime.close();
+  }
+});
+
 describe("GitHub Chat catalog composition", () => {
   it("uses the managed host and read-only registry and persists a body-free hidden-content count", async () => {
     const events: ServerLogEvent[] = [];

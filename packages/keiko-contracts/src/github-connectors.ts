@@ -1,8 +1,11 @@
 export {
+  GITHUB_REVIEW_CHECK_CHARS_MAX,
   GITHUB_REVIEW_LANGUAGES,
   GITHUB_REVIEW_TEMPLATE_DIRECTORY,
+  GITHUB_REVIEW_TEMPLATE_MARKER,
   describeGitHubTemplateParseErrors,
   isGitHubReviewTemplateDocument,
+  isGitHubReviewTemplateDirectory,
   mentionsGitHubReviewTemplateMarker,
   normalizeGitHubReviewHeading,
   parseGitHubReviewTemplate,
@@ -123,9 +126,10 @@ export interface GitHubPodRepository extends GitHubRepositoryIdentity {
   };
 }
 
-export type GitHubPodTemplateSource =
+export type GitHubPodTemplateSource = { readonly directory?: string } & (
   | { readonly kind: "repository" }
-  | { readonly kind: "organization-repository"; readonly repositoryId: number };
+  | { readonly kind: "organization-repository"; readonly repositoryId: number }
+);
 
 export interface GitHubPodSelection {
   readonly connection: GitHubConnectionIdentity;

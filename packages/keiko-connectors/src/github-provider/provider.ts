@@ -45,6 +45,11 @@ import {
   type GitHubRepository,
   type GitHubRepositoryScope,
 } from "./repositoryScope.js";
+import {
+  createGitHubReviewTemplateTool,
+  type GITHUB_REVIEW_TEMPLATES,
+  type GitHubTemplateSourceOptions,
+} from "./reviewTemplateTool.js";
 
 export type GitHubHttpReadResult =
   | Exclude<GitHubProbeResult, GitHubProbeResponse>
@@ -78,7 +83,7 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   readonly selectArguments?: (
     requested: CatalogJsonObject,
     context: Context,
-    operation: GitHubReadTool,
+    operation: GitHubReadTool | typeof GITHUB_REVIEW_TEMPLATES,
   ) => CatalogJsonObject | null;
   /** Binds the pages of one changed-file list to each other; see `GitHubFileListBinding`. */
   readonly fileList?: GitHubFileListBinding<Context>;
@@ -90,6 +95,7 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
     context: Context,
   ) => Promise<GitHubHttpReadResult>;
   readonly activity: GitHubReadActivity;
+  readonly reviewTemplates?: (context: Context) => GitHubTemplateSourceOptions;
 }
 
 type GitHubReadFailure =
@@ -565,17 +571,18 @@ export async function observeRead<Result extends ManagedMcpToolResult>(
 export function createGitHubReadProvider<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
 ): ManagedMcpProvider<Context> {
-  const tools = Object.freeze(
-    githubPodReadOperations().map((operation) =>
-      Object.freeze({
-        ...operation.declaration,
-        execute(args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> {
-          return observeRead(options.activity, operation.tool, context, (requestEffect) =>
-            execute(options, operation, args, context, requestEffect),
-          );
-        },
-      }),
-    ),
+  const reads = githubPodReadOperations().map((operation) =>
+    Object.freeze({
+      ...operation.declaration,
+      execute(args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> {
+        return observeRead(options.activity, operation.tool, context, (requestEffect) =>
+          execute(options, operation, args, context, requestEffect),
+        );
+      },
+    }),
   );
+  const review =
+    options.reviewTemplates === undefined ? [] : [createGitHubReviewTemplateTool(options)];
+  const tools = Object.freeze([...reads, ...review]);
   return Object.freeze({ id: "github", tools: () => tools });
 }

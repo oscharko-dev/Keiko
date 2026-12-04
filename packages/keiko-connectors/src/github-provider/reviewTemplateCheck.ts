@@ -1,53 +1,71 @@
 import {
+  GITHUB_REVIEW_CHECK_CHARS_MAX,
   normalizeGitHubReviewHeading,
   readMarkdownH2Sections,
   type GitHubReviewTemplate,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { projectGitHubAuthoredText } from "./authoredText.js";
+import { gitHubReviewProse } from "./reviewProse.js";
 
-export interface GitHubReviewTemplateFinding {
-  readonly kind: "missing" | "empty" | "reordered" | "unexpected";
-  readonly heading: string;
-}
+export type GitHubReviewTemplateFinding =
+  | { readonly kind: "missing" | "empty" | "reordered" | "unexpected"; readonly heading: string }
+  | { readonly kind: "review-incomplete" };
 
-/** Fixed grammar for the visible provenance line at the end of a published review. */
-export const GITHUB_REVIEW_PROVENANCE_PREFIX = "Review provenance | ";
-
-function reviewText(review: string): string {
-  const lines = review.replaceAll(/\r\n?/gu, "\n").trimEnd().split("\n");
-  if (lines.at(-1)?.startsWith(GITHUB_REVIEW_PROVENANCE_PREFIX) === true) lines.pop();
+function reviewText(review: string, provenance: string | undefined): string {
+  const visible = projectGitHubAuthoredText(review, undefined, Number.POSITIVE_INFINITY).text;
+  const lines = visible.replaceAll(/\r\n?/gu, "\n").trimEnd().split("\n");
+  if (provenance !== undefined && lines.at(-1) === provenance) lines.pop();
   return lines.join("\n");
 }
 
 type TemplateSections = Pick<GitHubReviewTemplate, "sections">;
+const MAX_FINDINGS = 50;
+const GITHUB_REVIEW_BODY_MAX = 65_536;
+const GITHUB_REVIEW_SECTIONS_MAX = 50;
 
-/** Recomputes the advisory check from the review, including a review read back from GitHub. */
+/** Recomputes the advisory check from the review and the exact optional host-owned trailer. */
 export function checkGitHubReviewTemplate(
   template: TemplateSections,
   review: string,
+  provenance?: string,
 ): readonly GitHubReviewTemplateFinding[] {
+  if (review.length > GITHUB_REVIEW_CHECK_CHARS_MAX) return [{ kind: "review-incomplete" }];
   const expected = new Map(
     template.sections.map(({ heading }) => [normalizeGitHubReviewHeading(heading), heading]),
   );
-  const found = new Map<string, { heading: string; hasContent: boolean }>();
+  const found = new Map<string, boolean>();
   const extra: GitHubReviewTemplateFinding[] = [];
-  for (const section of readMarkdownH2Sections(reviewText(review))) {
+  for (const section of readMarkdownH2Sections(reviewText(review, provenance))) {
     const key = normalizeGitHubReviewHeading(section.heading);
-    if (expected.has(key) && !found.has(key)) found.set(key, section);
-    else extra.push({ kind: "unexpected", heading: section.heading });
+    if (expected.has(key) && !found.has(key)) found.set(key, section.hasContent);
+    else if (extra.length < MAX_FINDINGS) {
+      extra.push({ kind: "unexpected", heading: section.heading.slice(0, 120) });
+    }
   }
-  const findings: GitHubReviewTemplateFinding[] = [];
-  for (const [key, heading] of expected) {
-    const section = found.get(key);
-    if (section === undefined) findings.push({ kind: "missing", heading });
-    else if (!section.hasContent) findings.push({ kind: "empty", heading });
-  }
-  const expectedPresent = [...expected.keys()].filter((key) => found.has(key));
-  for (const [index, [key, section]] of [...found].entries()) {
-    if (key !== expectedPresent[index])
-      findings.push({ kind: "reordered", heading: section.heading });
+  const findings = structureFindings(expected, found);
+  if (findings.length + extra.length > MAX_FINDINGS || extra.length === MAX_FINDINGS) {
+    return [...findings, ...extra].slice(0, MAX_FINDINGS - 1).concat({ kind: "review-incomplete" });
   }
   return [...findings, ...extra];
+}
+
+function structureFindings(
+  expected: ReadonlyMap<string, string>,
+  found: ReadonlyMap<string, boolean>,
+): GitHubReviewTemplateFinding[] {
+  const findings: GitHubReviewTemplateFinding[] = [];
+  for (const [key, heading] of expected) {
+    const present = found.get(key);
+    if (present === undefined) findings.push({ kind: "missing", heading });
+    else if (!present) findings.push({ kind: "empty", heading });
+  }
+  const present = [...expected.keys()].filter((key) => found.has(key));
+  for (const [index, key] of [...found.keys()].entries()) {
+    const heading = expected.get(key);
+    if (key !== present[index] && heading !== undefined)
+      findings.push({ kind: "reordered", heading });
+  }
+  return findings;
 }
 
 export interface GitHubReviewSectionText {
@@ -55,26 +73,30 @@ export interface GitHubReviewSectionText {
   readonly text: string;
 }
 
-/** Model prose is inserted as visible text. The composer supplies Markdown structure and links. */
-export function gitHubReviewProse(prose: string): string {
-  const visible = projectGitHubAuthoredText(prose, undefined, Number.POSITIVE_INFINITY).text;
-  return visible
-    .replaceAll(/\r\n?/gu, "\n")
-    .split("\n")
-    .map((line) =>
-      line
-        .trimStart()
-        .replaceAll(/[\\`*_[\]<>!&#~=]/gu, String.raw`\$&`)
-        .replace(/^(-{3,})\s*$/u, String.raw`\$1`),
-    )
-    .join("\n")
-    .trim();
-}
+export type GitHubReviewSections =
+  | {
+      readonly ok: true;
+      readonly markdown: string;
+      readonly missing: readonly string[];
+      readonly ignored: { readonly notInTemplate: number; readonly duplicate: number };
+      readonly findings: readonly GitHubReviewTemplateFinding[];
+    }
+  | {
+      readonly ok: false;
+      readonly reason: "too-long" | "too-many-sections";
+      readonly count: number;
+      readonly maximum: number;
+    }
+  | { readonly ok: false; readonly reason: "generated-section-missing" };
 
-/** A trusted host can add its generated facts or provenance without expanding the tool schema. */
-export interface GitHubReviewSections {
-  readonly markdown: string;
-  readonly unknown: readonly string[];
+type AssemblyFailure = Extract<GitHubReviewSections, { ok: false; count: number }>;
+
+function overLimit(text: string): AssemblyFailure | undefined {
+  if (text.length <= GITHUB_REVIEW_BODY_MAX) return undefined;
+  const count = Array.from(text).length;
+  return count <= GITHUB_REVIEW_BODY_MAX
+    ? undefined
+    : { ok: false, reason: "too-long", count, maximum: GITHUB_REVIEW_BODY_MAX };
 }
 
 export function assembleGitHubReviewSections(
@@ -82,20 +104,52 @@ export function assembleGitHubReviewSections(
   entries: readonly GitHubReviewSectionText[],
   generated?: { readonly heading: string; readonly markdown: string },
 ): GitHubReviewSections {
+  if (entries.length > GITHUB_REVIEW_SECTIONS_MAX) {
+    return {
+      ok: false,
+      reason: "too-many-sections",
+      count: entries.length,
+      maximum: GITHUB_REVIEW_SECTIONS_MAX,
+    };
+  }
   const expected = new Set(
     template.sections.map(({ heading }) => normalizeGitHubReviewHeading(heading)),
   );
+  const generatedKey =
+    generated === undefined ? undefined : normalizeGitHubReviewHeading(generated.heading);
+  if (generatedKey !== undefined && !expected.has(generatedKey))
+    return { ok: false, reason: "generated-section-missing" };
   const content = new Map<string, string>();
-  const unknown: string[] = [];
+  const ignored = { notInTemplate: 0, duplicate: 0 };
   for (const entry of entries) {
     const key = normalizeGitHubReviewHeading(entry.heading);
-    if (!expected.has(key) || content.has(key)) unknown.push(entry.heading);
-    else content.set(key, gitHubReviewProse(entry.text));
+    if (!expected.has(key)) ignored.notInTemplate += 1;
+    else if (content.has(key)) ignored.duplicate += 1;
+    else {
+      const oversized = overLimit(entry.text);
+      if (oversized !== undefined) return oversized;
+      content.set(key, gitHubReviewProse(entry.text));
+    }
   }
-  const markdown = template.sections.map(({ heading }) => {
-    const text = content.get(normalizeGitHubReviewHeading(heading)) ?? "";
-    const facts = generated?.heading === heading ? generated.markdown : "";
-    return [`## ${heading}`, facts, text].filter((part) => part.length > 0).join("\n\n");
-  });
-  return { markdown: markdown.join("\n\n"), unknown };
+  const markdown = template.sections
+    .map(({ heading }) => {
+      const key = normalizeGitHubReviewHeading(heading);
+      const facts = generatedKey === key ? (generated?.markdown ?? "") : "";
+      return [`## ${heading}`, facts, content.get(key) ?? ""]
+        .filter((part) => part.length > 0)
+        .join("\n\n");
+    })
+    .join("\n\n");
+  const missing = template.sections
+    .filter(({ heading }) => !content.has(normalizeGitHubReviewHeading(heading)))
+    .map(({ heading }) => heading);
+  return (
+    overLimit(markdown) ?? {
+      ok: true,
+      markdown,
+      missing,
+      ignored,
+      findings: checkGitHubReviewTemplate(template, markdown),
+    }
+  );
 }
