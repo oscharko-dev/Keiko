@@ -15,9 +15,11 @@ const FIXTURE_SERVER_NAMES = ["browser-fixture", "browser-import-local", "browse
 // Every test leaves the server list as it found it, also when it failed half-way, so a repeated run
 // starts from the same list. The request runs inside the paired page: the settings routes refused
 // Playwright's own request context (403), and the earlier guard returned silently on that refusal,
-// which left the fixture servers registered for every later test of the run.
-test.afterEach(async ({ page }) => {
-  if (page.url() === "about:blank") return; // The app was never opened, so nothing was added.
+// which left the fixture servers registered for every later test of the run. A test that already
+// failed keeps its own error: its cleanup still runs, but a refused cleanup (for example before the
+// page was paired) does not replace that error with a second one.
+test.afterEach(async ({ page }, testInfo) => {
+  if (page.url() === "about:blank" || page.isClosed()) return; // Nothing was added through it.
   const status = await page.evaluate(async (names: readonly string[]): Promise<number> => {
     const response = await fetch("/api/mcp/servers", { credentials: "same-origin" });
     if (!response.ok) return response.status;
@@ -32,6 +34,7 @@ test.afterEach(async ({ page }) => {
     });
     return removed.status;
   }, FIXTURE_SERVER_NAMES);
+  if (testInfo.status !== testInfo.expectedStatus) return;
   expect(status, "removing the fixture MCP servers through the paired page").toBe(200);
 });
 
