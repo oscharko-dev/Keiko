@@ -144,7 +144,10 @@ function fieldOperation(tool: string): JiraFieldOperation | undefined {
 
 type PreflightDeps = JiraChatAdmissionOptions["deps"] &
   JiraChatAttachmentDeps &
-  Pick<UiHandlerDeps, "store" | "atlassianConnectorCredentials" | "jiraDraftStore" | "activityLog">;
+  Pick<
+    UiHandlerDeps,
+    "store" | "atlassianConnectorCredentials" | "connectorDraftStore" | "activityLog"
+  >;
 
 export interface JiraChatTemplatePreflightPorts {
   readonly deps: PreflightDeps;
@@ -415,15 +418,15 @@ async function draftPreflight(
   const args = ports.writeArguments(action);
   if (args === undefined) return undefined;
   const startedAt = Date.now();
-  const { jiraDraftStore } = ports.deps;
-  const draft = readableChatDraft(jiraDraftStore, context.chatId, args);
+  const { connectorDraftStore } = ports.deps;
+  const draft = readableChatDraft(connectorDraftStore, context.chatId, args);
   const refusal = await draftValidationRefusal(ports, action, context, draft);
   // The advice records its own refusal, so this draft is not also logged as submitted.
   const advice = untracedAdviceOf(ports, draft, refusal !== undefined, context);
   if (advice !== undefined) return untracedReviewRefusal(ports, action, context, advice);
   recordDraftPreflight(ports, context, {
     reason: draft.ok ? refusal?.reason : draft.reason,
-    sizes: draftSizes(jiraDraftStore, context.chatId, args, draft),
+    sizes: draftSizes(connectorDraftStore, context.chatId, args, draft),
     violationCount: refusal?.violationCount ?? 0,
     violationRuleCounts: refusal?.violationRuleCounts,
     startedAt,
@@ -508,7 +511,7 @@ function recordDraftPreflight(
 }
 /** The counts of the staged draft a call names (zero for an inline or unavailable draft). */
 function draftSizes(
-  store: PreflightDeps["jiraDraftStore"],
+  store: PreflightDeps["connectorDraftStore"],
   chatId: string,
   args: Readonly<Record<string, unknown>>,
   draft: ReturnType<typeof readableChatDraft>,

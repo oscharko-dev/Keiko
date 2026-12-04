@@ -138,7 +138,7 @@ export interface GitHubTemplateSourceOptions {
   readonly observe?: Parameters<typeof loadGitHubReviewTemplates>[0]["observe"];
 }
 
-export async function reviewTemplatesForPull(
+async function reviewTemplatesForPull(
   read: GitHubReviewRead,
   binding: GitHubReadBinding,
   pull: GitHubReviewPull,

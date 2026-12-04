@@ -750,7 +750,7 @@ it("admits one exact reply body per target and human turn", () => {
   const original = "b".repeat(64);
   const revised = "c".repeat(64);
   const first = gitHubReviewJournal(f.journal, githubEffect(f.intent, operation));
-  expect(first.begin(target, () => true, original)).toBe(true);
+  expect(first.begin(target, () => true, original)).toBeUndefined();
   first.settled(target, {
     outcome: "published",
     reviewId: 5,
@@ -758,13 +758,51 @@ it("admits one exact reply body per target and human turn", () => {
     reconciled: false,
   });
   expect(first.matches(target, revised)).toBe(false);
-  expect(first.begin(target, () => true, revised)).toBe(false);
+  expect(first.begin(target, () => true, revised)).toBe("identity-conflict");
   f.store.failChatTurn(f.intent.chatId, "synthetic-turn");
   const next = intentFor(f.store, f.intent.chatId, "next-reply");
   const second = gitHubReviewJournal(f.journal, githubEffect(next, operation));
-  expect(second.begin(target, () => true, revised)).toBe(true);
+  expect(second.begin(target, () => true, revised)).toBeUndefined();
   expect(second.matches(target, revised)).toBe(true);
-  expect(second.begin(target, () => true, original)).toBe(false);
+  expect(second.begin(target, () => true, original)).toBe("identity-conflict");
+});
+
+it("refuses a second review before confirmation when the first outcome is unknown", () => {
+  const f = fixture();
+  const reviews = gitHubReviewJournal(f.journal, githubEffect(f.intent));
+  const first = "a".repeat(64);
+  const second = "b".repeat(64);
+  expect(reviews.check(first)).toBeUndefined();
+  expect(reviews.begin(first, () => true)).toBeUndefined();
+  expect(reviews.check(second)).toBe("turn-blocked");
+  reviews.settled(first, { outcome: "refused", reason: "outcome-unknown" });
+  expect(reviews.check(second)).toBe("turn-blocked");
+  expect(f.journal.find(second)).toBeUndefined();
+  expect(
+    reviews.begin(second, () => {
+      throw new Error("Confirmation must stay unconsumed");
+    }),
+  ).toBe("turn-blocked");
+  expect(f.journal.find(second)).toBeUndefined();
+});
+
+it("distinguishes a full mutation turn from a storage failure", () => {
+  const f = fixture();
+  const reviews = gitHubReviewJournal(f.journal, githubEffect(f.intent));
+  for (let index = 1; index <= 32; index += 1) {
+    const key = index.toString(16).padStart(64, "0");
+    expect(reviews.begin(key, () => true)).toBeUndefined();
+    reviews.settled(key, {
+      outcome: "published",
+      reviewId: index,
+      url: "https://example.invalid",
+      reconciled: false,
+    });
+  }
+  const full = "e".repeat(64);
+  expect(reviews.check(full)).toBe("turn-capacity");
+  expect(reviews.begin(full, () => true)).toBe("turn-capacity");
+  expect(f.journal.find(full)).toBeUndefined();
 });
 it("journals a protocol success without a fabricated HTTP response or Jira binding", () => {
   const f = fixture();

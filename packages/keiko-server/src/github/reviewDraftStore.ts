@@ -1,19 +1,7 @@
-import {
-  createConnectorDraftStore,
-  type ConnectorDraftStore,
-} from "@oscharko-dev/keiko-connectors";
+import type { ConnectorDraftStore } from "@oscharko-dev/keiko-connectors";
 import type { GitHubReviewDraft } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { UiHandlerDeps } from "../deps.js";
-
-const stores = new WeakMap<UiHandlerDeps["store"], ConnectorDraftStore>();
-
-function storeFor(store: UiHandlerDeps["store"]): ConnectorDraftStore {
-  const found = stores.get(store);
-  if (found !== undefined) return found;
-  const created = createConnectorDraftStore();
-  stores.set(store, created);
-  return created;
-}
+import { connectorDraftsForStore } from "../store/connectorDrafts.js";
 
 function extract(draft: ReturnType<ConnectorDraftStore["peek"]>): GitHubReviewDraft | undefined {
   const item = draft?.items[0]?.review;
@@ -32,7 +20,7 @@ export function gitHubReviewDrafts(
   readonly find: (id: string, digest: string) => GitHubReviewDraft | undefined;
   readonly complete: (id: string) => void;
 } {
-  const drafts = storeFor(store);
+  const drafts = connectorDraftsForStore(store);
   return {
     latest: (): GitHubReviewDraft | undefined => {
       const current = drafts.latest(owner);

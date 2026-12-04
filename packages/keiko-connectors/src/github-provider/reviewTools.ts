@@ -12,6 +12,7 @@ import type {
 import {
   GITHUB_REVIEW_BODY_MAX,
   GITHUB_REVIEW_EVENTS,
+  GITHUB_REVIEW_INLINE_MAX,
   isGitHubReviewBody,
   type GitHubReviewEvent,
   type GitHubReviewInlineComment,
@@ -42,6 +43,7 @@ import {
 } from "./reviewSubmit.js";
 import { GITHUB_REVIEW_LANGUAGE_INPUT } from "./reviewSummaryTool.js";
 import { GITHUB_TEMPLATE_NAME_INPUT } from "./reviewTemplateTool.js";
+import { GITHUB_REVIEW_FINDINGS_MAX } from "./reviewTemplateCheck.js";
 import type { GitHubReviewTurnState } from "./reviewTurnState.js";
 import type { GitHubReviewTemplateCandidate } from "./reviewTemplates.js";
 
@@ -52,6 +54,7 @@ export const GITHUB_REPLY_TO_REVIEW_COMMENT = "github.reply-to-review-comment";
 type Stage = Omit<GitHubReviewDraft, "id">;
 export interface GitHubReviewToolSession {
   readonly stage: (review: Stage, body: GitHubReviewDraftBody) => GitHubReviewDraft | undefined;
+  readonly stageLimitReached?: (count: number) => void;
   readonly submit: (
     id: string,
     digest: string,
@@ -87,16 +90,11 @@ const COMMENT = object(
 );
 const SECTIONS = {
   type: "array",
-  maxItems: 50,
   items: object({ heading: KEY, text: TEXT }, ["heading", "text"]),
 } as const;
 const RISKS = {
   type: "array",
-  maxItems: 50,
-  items: object({ text: TEXT, evidence: { type: "array", maxItems: 20, items: KEY } }, [
-    "text",
-    "evidence",
-  ]),
+  items: object({ text: TEXT, evidence: { type: "array", items: KEY } }, ["text", "evidence"]),
 } as const;
 const TARGET = {
   number: GITHUB_READ_INPUT_FIELDS.number,
@@ -111,7 +109,12 @@ const STAGE_INPUT = object(
     details: TEXT,
     sections: SECTIONS,
     risks: RISKS,
-    comments: { type: "array", maxItems: 50, items: COMMENT },
+    // Stage enforces this after schema validation so the tool can explain its local limit.
+    comments: {
+      type: "array",
+      items: COMMENT,
+      description: `Keiko can verify up to ${String(GITHUB_REVIEW_INLINE_MAX)} inline comments.`,
+    },
   },
   ["number", "summary"],
 );
@@ -143,7 +146,8 @@ const RESULT = object(
     head: ID,
     body: TEXT,
     factBlock: TEXT,
-    findings: { type: "array", maxItems: 50, items: ISSUE },
+    findings: { type: "array", maxItems: GITHUB_REVIEW_FINDINGS_MAX, items: ISSUE },
+    maximum: COUNT,
     omittedRisks: COUNT,
     omitted: object(
       {
@@ -222,6 +226,11 @@ const READ_MESSAGES: Readonly<Record<string, string>> = {
   "approval-stale": "The selected turn or its authority changed. Review the current draft again.",
   "storage-unavailable":
     "Keiko could not record the review safely. Check local storage before retrying.",
+  "turn-blocked":
+    "Another write in this turn is still running or unverified. Check its result on GitHub before asking again.",
+  "turn-capacity": "This turn has reached its write limit. Start a new turn for this review.",
+  "identity-conflict":
+    "The saved action no longer matches this request. Open the current draft and ask again.",
   "review-already-pending":
     "You already have a pending review on GitHub. Finish or discard it there, then try again.",
   "review-already-published": "GitHub already has this exact review on the staged revision.",
@@ -252,6 +261,7 @@ const READ_MESSAGES: Readonly<Record<string, string>> = {
   "empty-summary": "Explain the change in a short summary before staging the review.",
   "too-long":
     "The review exceeds GitHub's body limit. Shorten it and stage it again before confirming.",
+  "keiko-limit": `Keiko can verify and show up to ${String(GITHUB_REVIEW_INLINE_MAX)} inline comments in one review. Split the draft into smaller reviews.`,
   "invalid-arguments": "Use the declared fields to prepare the review.",
   "template-not-selected":
     "Read the named template with the GitHub review-templates operation. Follow its next page when needed, or ask the person to proceed without a template.",
@@ -272,6 +282,7 @@ function refusal(operation: string, reason: string, nextPage?: number): ManagedM
       outcome: "refused",
       reason,
       ...(nextPage === undefined ? {} : { nextPage }),
+      ...(reason === "keiko-limit" ? { maximum: GITHUB_REVIEW_INLINE_MAX } : {}),
       message:
         READ_MESSAGES[reason] ??
         "Check the GitHub Pod and pull request. Keiko could not complete this operation.",
@@ -359,14 +370,18 @@ async function stageBody(
   template: GitHubReviewTemplateCandidate | undefined,
 ): Promise<ManagedMcpToolResult> {
   const { args, pull } = access;
+  const input = content(args);
   const draft = reviewDraftBody({
     head: pull.snapshot.head,
     facts,
     language: args.language === "de" ? "de" : "en",
-    input: content(args),
+    input,
     ...(template === undefined ? {} : { template }),
   });
-  if ("reason" in draft) return refusal(GITHUB_STAGE_REVIEW, draft.reason);
+  if ("reason" in draft) {
+    if (draft.reason === "keiko-limit") session.stageLimitReached?.(input.comments.length);
+    return refusal(GITHUB_STAGE_REVIEW, draft.reason);
+  }
   const invalid = await validateGitHubReviewAnchors(access.read, draft.comments, pull);
   if (invalid !== undefined) return refusal(GITHUB_STAGE_REVIEW, invalid);
   if (!context.beforeEffect()) return refusal(GITHUB_STAGE_REVIEW, "authorization-changed");

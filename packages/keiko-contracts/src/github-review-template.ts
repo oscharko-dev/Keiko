@@ -6,16 +6,19 @@ import {
   entryOf,
   frontMatterOf,
   isMarkdownTemplateDocument,
+  markdownFenceCloses,
+  markdownFenceOpening,
   mentionsMarkdownTemplateMarker,
   normalizeTemplateSectionHeading as normalizeGitHubReviewHeading,
   scanTemplateFrontMatter,
   splitTemplateDocument,
+  type MarkdownFence,
   type MarkdownTemplateParseError,
   type RawTemplateEntry,
 } from "./markdown-template-format.js";
 
 export {
-  GITHUB_REVIEW_CHECK_CHARS_MAX,
+  DESCRIPTION_CHARS_MAX as GITHUB_REVIEW_CHECK_CHARS_MAX,
   readMarkdownH2Sections,
 } from "./markdown-section-reader.js";
 export {
@@ -67,6 +70,7 @@ const HEADING = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} .,:()/'’+&-]*$/u;
 const NAME = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]*$/u;
 const HIDDEN_OR_CONTROL =
   /<!--|<\/?(?:details|pre|script|style|textarea)(?=[\s/>])|[\p{Cc}\p{Cs}\u034F\u061C\u115F\u1160\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\u{E0000}-\u{E007F}]/iu;
+const RAW_HTML_BLOCK = /^ {0,3}(?:<\/?[a-z][a-z\d-]*(?=[ \t]|\/?>|$)|<\?|<![a-z]|<!\[CDATA\[)/iu;
 
 /** GitHub repository filters compare case-insensitively. Branch filters are literal Git refs. */
 function templateRepository(value: string): boolean {
@@ -115,14 +119,29 @@ function invalid(
   errors.push({ code, key, line });
 }
 
+function unsafeSectionLine(lines: readonly string[]): number | undefined {
+  let fence: MarkdownFence | undefined;
+  // Tabs are ordinary indentation in Markdown guidance.
+  for (const [index, line] of lines.entries()) {
+    if (HIDDEN_OR_CONTROL.test(line.replaceAll("\t", ""))) return index;
+    if (fence !== undefined) {
+      if (markdownFenceCloses(fence, line)) fence = undefined;
+    } else {
+      // Templates declare their sections in Markdown. A raw block can swallow a later heading.
+      if (RAW_HTML_BLOCK.test(line)) return index;
+      fence = markdownFenceOpening(line);
+    }
+  }
+  return undefined;
+}
+
 function readSections(
   lines: readonly string[],
   start: number,
   errors: MarkdownTemplateParseError[],
 ): readonly GitHubReviewTemplateSection[] {
-  // Tabs are ordinary indentation in Markdown guidance.
-  const unsafe = lines.findIndex((line) => HIDDEN_OR_CONTROL.test(line.replaceAll("\t", "")));
-  if (unsafe >= 0) {
+  const unsafe = unsafeSectionLine(lines);
+  if (unsafe !== undefined) {
     invalid(errors, "sections", start + unsafe + 1, "unsafe-pattern");
     return [];
   }

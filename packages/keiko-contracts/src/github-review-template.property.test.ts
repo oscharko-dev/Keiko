@@ -40,6 +40,21 @@ describe("GitHub review template grammar", () => {
     });
   });
 
+  it("rejects raw HTML that can swallow template headings and accepts fenced examples", () => {
+    const prefix = [...HEADER, "language: en", "---", "## Summary"];
+    const raw = ["<div>", "## Secondary"];
+    expect(parseGitHubReviewTemplate([...prefix, ...raw].join("\n"))).toEqual({
+      ok: false,
+      errors: [{ code: "unsafe-pattern", key: "sections", line: 8 }],
+    });
+    expect(
+      parseGitHubReviewTemplate([...prefix, "```html", ...raw, "```", "## Visible"].join("\n")),
+    ).toMatchObject({
+      ok: true,
+      template: { sections: [{ heading: "Summary" }, { heading: "Visible" }] },
+    });
+  });
+
   it("uses empty headings and whole setext paragraphs as section boundaries", () => {
     expect(
       readMarkdownH2Sections("## Summary\n\n#\nOutside\n\nDeployment\nRisks\n---\nInside"),
@@ -49,15 +64,6 @@ describe("GitHub review template grammar", () => {
     ]);
   });
 
-  it("retains visible HTML and the full title for section matching", () => {
-    const heading = `Summary${" ".repeat(220)}Appendix`;
-    expect(
-      readMarkdownH2Sections(`## ${heading}\n<div><!-- hidden -->Reviewed.</div>`),
-    ).toMatchObject([{ heading, hasContent: true }]);
-    expect(readMarkdownH2Sections("## Summary\n<div><!-- hidden --></div>")).toMatchObject([
-      { hasContent: false },
-    ]);
-  });
   it.each([
     "owner/.",
     "owner/..",

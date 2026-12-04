@@ -1,6 +1,10 @@
-import type { GitHubReviewJournal } from "@oscharko-dev/keiko-connectors/github-provider";
+import type {
+  GitHubReviewJournal,
+  GitHubReviewJournalRefusal,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { sameMutationIdentity } from "../store/chatToolMutationState.js";
+import { UiStoreError } from "../store/errors.js";
 import type {
   ChatToolMutationRecord,
   ChatToolMutationStore,
@@ -18,10 +22,6 @@ type Identity = Omit<
   | "serverName"
 >;
 
-function retryable(record: ChatToolMutationRecord): boolean {
-  return record.outcome === "rejected" || record.outcome === "not-dispatched";
-}
-
 function sameTurn(record: ChatToolMutationRecord, identity: Identity): boolean {
   return record.chatId === identity.chatId && record.turnRef === identity.turnRef;
 }
@@ -34,20 +34,57 @@ function beginGitHubEffect(
   store: ChatToolMutationStore,
   intent: McpChatToolMutationIntent,
   guard: () => boolean,
-): boolean {
+): GitHubReviewJournalRefusal | undefined {
+  try {
+    return dispatchGitHubEffect(store, intent, guard);
+  } catch (error) {
+    if (error instanceof UiStoreError && error.status === 409) return "identity-conflict";
+    throw error;
+  }
+}
+
+function dispatchGitHubEffect(
+  store: ChatToolMutationStore,
+  intent: McpChatToolMutationIntent,
+  guard: () => boolean,
+): GitHubReviewJournalRefusal | undefined {
+  const refusal = store.checkRetryableEffect(intent);
+  if (refusal !== undefined) return refusal;
   const { invocationId } = intent;
   const existing = store.find(invocationId);
   if (existing === undefined || !sameTurn(existing, intent)) {
-    if (existing !== undefined && existing.phase !== "prepared" && !retryable(existing))
-      return false;
-    if (store.prepareRetryableEffect(intent).kind !== "prepared") return false;
-  } else if (existing.phase !== "prepared" || !sameMutationIdentity(existing, intent)) {
-    return false;
+    const prepared = store.prepareRetryableEffect(intent);
+    if (prepared.kind === "blocked")
+      return prepared.reason === "capacity" ? "turn-capacity" : "turn-blocked";
+    if (prepared.kind !== "prepared") return "identity-conflict";
   }
-  return store.beginDispatch(invocationId, () => {
+  const approval: { accepted?: boolean } = {};
+  const started = store.beginDispatch(invocationId, () => {
     const record = store.find(invocationId);
-    return record !== undefined && sameMutationIdentity(record, intent) && guard();
+    if (record === undefined || !sameMutationIdentity(record, intent)) return false;
+    approval.accepted = guard();
+    return approval.accepted;
   });
+  if (started) return undefined;
+  if (approval.accepted === false) return "confirmation-required";
+  return store.checkRetryableEffect(intent) ?? "identity-conflict";
+}
+
+function effectIntent(
+  identity: Identity,
+  invocationId: string,
+  digest: string,
+): McpChatToolMutationIntent {
+  return {
+    ...identity,
+    invocationId,
+    actionDigest: digest,
+    sourceKind: "configured-mcp",
+    podId: null,
+    bindingGeneration: null,
+    credentialGeneration: null,
+    serverName: "keiko-github",
+  };
 }
 
 /** Review signatures survive turn changes. A reply is limited to one effect per target and turn. */
@@ -59,6 +96,8 @@ export function gitHubReviewJournal(
     identity.operation === "github.reply-to-review-comment"
       ? sha256Hex(canonicalise([key, identity.chatId, identity.turnRef]))
       : key;
+  const intent = (key: string, bodyDigest?: string): McpChatToolMutationIntent =>
+    effectIntent(identity, recordId(key), actionDigest(key, bodyDigest));
   return {
     state: (key): ReturnType<GitHubReviewJournal["state"]> => {
       const record = store.find(recordId(key));
@@ -73,19 +112,8 @@ export function gitHubReviewJournal(
     },
     matches: (key, bodyDigest): boolean =>
       store.find(recordId(key))?.actionDigest === actionDigest(key, bodyDigest),
-    begin: (key, guard, bodyDigest): boolean => {
-      const intent: McpChatToolMutationIntent = {
-        ...identity,
-        invocationId: recordId(key),
-        actionDigest: actionDigest(key, bodyDigest),
-        sourceKind: "configured-mcp",
-        podId: null,
-        bindingGeneration: null,
-        credentialGeneration: null,
-        serverName: "keiko-github",
-      };
-      return beginGitHubEffect(store, intent, guard);
-    },
+    check: (key, bodyDigest) => store.checkRetryableEffect(intent(key, bodyDigest)),
+    begin: (key, guard, bodyDigest) => beginGitHubEffect(store, intent(key, bodyDigest), guard),
     settled: (key, result): void => {
       const id = recordId(key);
       if (result.outcome === "refused" && result.notDispatched === true) {

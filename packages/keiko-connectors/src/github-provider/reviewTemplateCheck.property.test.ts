@@ -259,6 +259,17 @@ describe("GitHub review structure", () => {
     expect(checkGitHubReviewTemplate(template().template, review)).toEqual([]);
   });
 
+  it("counts visible HTML, ignores an HTML comment, and compares the complete heading", () => {
+    const heading = `Summary${" ".repeat(220)}Appendix`;
+    const definition = { sections: [{ heading, guidance: "" }] };
+    expect(
+      checkGitHubReviewTemplate(definition, `## ${heading}\n<div><!-- hidden -->Reviewed.</div>`),
+    ).toEqual([]);
+    expect(
+      checkGitHubReviewTemplate(definition, `## ${heading}\n<div><!-- hidden --></div>`),
+    ).toEqual([{ kind: "empty", heading }]);
+  });
+
   it("identifies missing, empty, reordered and unexpected headings in native review text", () => {
     const { template: definition } = template();
     const actual = checkGitHubReviewTemplate(

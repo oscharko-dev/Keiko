@@ -226,6 +226,10 @@ const WORKFLOW = defineActivityLogOperation({
         "review-revision-superseded",
         "review-current-revision-unavailable",
         "storage-unavailable",
+        "turn-blocked",
+        "turn-capacity",
+        "identity-conflict",
+        "keiko-limit",
       ],
     },
   },
@@ -254,6 +258,19 @@ export function recordGitHubReviewWorkflow(
 ): void {
   const level = facts.outcome === "refused" || facts.outcome === "uncertain" ? "warn" : "info";
   log.write(activityLogEvent(WORKFLOW, { correlationId, level }, { ...facts }));
+}
+
+export function recordGitHubReviewInlineLimit(
+  log: ServerLogSink,
+  correlationId: string,
+  count: number,
+): void {
+  recordGitHubReviewWorkflow(log, correlationId, {
+    phase: "stage",
+    outcome: "refused",
+    count,
+    reason: "keiko-limit",
+  });
 }
 
 export function recordGitHubReviewStage(

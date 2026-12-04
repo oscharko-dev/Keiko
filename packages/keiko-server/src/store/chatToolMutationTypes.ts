@@ -67,6 +67,7 @@ export type ChatToolMutationRecord = MutationObservation &
 export type ChatToolMutationPreparation =
   | { readonly kind: "prepared" | "replayed"; readonly record: ChatToolMutationRecord }
   | { readonly kind: "blocked"; readonly reason: "unknown-effect" | "in-flight" | "capacity" };
+export type ManagedEffectRefusal = "turn-blocked" | "turn-capacity" | "identity-conflict";
 /**
  * Body-free counts of the issue links one write asked for (#4176): requested, present afterwards,
  * and not present. They describe the settled write on the Activity Log and are never persisted.
@@ -101,6 +102,9 @@ export interface ChatToolMutationLocalRefusal {
 export interface ChatToolMutationStore {
   readonly find: (invocationId: string) => ChatToolMutationRecord | undefined;
   readonly prepare: (intent: ChatToolMutationIntent) => ChatToolMutationPreparation;
+  readonly checkRetryableEffect: (
+    intent: McpChatToolMutationIntent,
+  ) => ManagedEffectRefusal | undefined;
   readonly prepareRetryableEffect: (
     intent: McpChatToolMutationIntent,
   ) => ChatToolMutationPreparation;

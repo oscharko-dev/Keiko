@@ -1,8 +1,8 @@
+import { Lexer, type Token, type Tokens } from "marked";
 import {
   GITHUB_REVIEW_BODY_MAX,
   GITHUB_REVIEW_CHECK_CHARS_MAX,
   normalizeGitHubReviewHeading,
-  readMarkdownH2Sections,
   type GitHubReviewTemplate,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { projectGitHubAuthoredText } from "./authoredText.js";
@@ -13,15 +13,66 @@ export type GitHubReviewTemplateFinding =
   | { readonly kind: "review-incomplete" };
 
 function reviewText(review: string, provenance: string | undefined): string {
-  const visible = projectGitHubAuthoredText(review, undefined, Number.POSITIVE_INFINITY).text;
-  const lines = visible.replaceAll(/\r\n?/gu, "\n").trimEnd().split("\n");
+  const lines = review.replaceAll(/\r\n?/gu, "\n").trimEnd().split("\n");
   if (provenance !== undefined && lines.at(-1) === provenance) lines.pop();
   return lines.join("\n");
 }
 
+interface ReviewSection {
+  readonly heading: string;
+  hasContent: boolean;
+}
+
+function isHeading(token: Token): token is Tokens.Heading {
+  return token.type === "heading";
+}
+
+function visibleText(text: string): string {
+  return projectGitHubAuthoredText(text, undefined, Number.POSITIVE_INFINITY).text;
+}
+
+const PLACEHOLDERS = new Set(["", "tbd", "tba", "todo", "...", "…", "-"]);
+
+function hasReviewContent(token: Token): boolean {
+  if (token.type === "space" || token.type === "def" || token.type === "hr") return false;
+  const source = visibleText(
+    token.type === "code" && typeof token.text === "string" ? token.text : token.raw,
+  );
+  if (token.type === "html" && /^\s*<(?:script|style|textarea)(?=[\s/>])/iu.test(source))
+    return false;
+  const visible = token.type === "html" ? source.replace(/<[^<>]*>/gu, "") : source;
+  return visible.split("\n").some((line) => !PLACEHOLDERS.has(line.trim().toLowerCase()));
+}
+
+/** GitHub's block grammar determines the heading boundaries. Only the advisory sees these tokens. */
+function publishedSections(tokens: readonly Token[]): readonly ReviewSection[] {
+  const sections: ReviewSection[] = [];
+  let open: ReviewSection | undefined;
+  for (const token of tokens) {
+    if (isHeading(token) && token.depth <= 2) {
+      open =
+        token.depth === 2 ? { heading: visibleText(token.text), hasContent: false } : undefined;
+      if (open !== undefined) sections.push(open);
+    } else if (open !== undefined && !open.hasContent) {
+      open.hasContent = hasReviewContent(token);
+    }
+  }
+  return sections;
+}
+
+function reviewTokens(markdown: string): readonly Token[] | undefined {
+  try {
+    return Lexer.lex(markdown, { gfm: true });
+  } catch (error) {
+    // Extremely nested Markdown can exceed the parser's stack. The check is advisory.
+    if (error instanceof RangeError) return undefined;
+    throw error;
+  }
+}
+
 type TemplateSections = Pick<GitHubReviewTemplate, "sections">;
-const MAX_FINDINGS = 50;
-const GITHUB_REVIEW_SECTIONS_MAX = 50;
+/** Bounds the advisory and leaves space in its result for a visible incomplete marker. */
+export const GITHUB_REVIEW_FINDINGS_MAX = 50;
 
 /** Recomputes the advisory check from the review and the exact optional host-owned trailer. */
 export function checkGitHubReviewTemplate(
@@ -30,21 +81,28 @@ export function checkGitHubReviewTemplate(
   provenance?: string,
 ): readonly GitHubReviewTemplateFinding[] {
   if (review.length > GITHUB_REVIEW_CHECK_CHARS_MAX) return [{ kind: "review-incomplete" }];
+  const tokens = reviewTokens(reviewText(review, provenance));
+  if (tokens === undefined) return [{ kind: "review-incomplete" }];
   const expected = new Map(
     template.sections.map(({ heading }) => [normalizeGitHubReviewHeading(heading), heading]),
   );
   const found = new Map<string, boolean>();
   const extra: GitHubReviewTemplateFinding[] = [];
-  for (const section of readMarkdownH2Sections(reviewText(review, provenance))) {
+  for (const section of publishedSections(tokens)) {
     const key = normalizeGitHubReviewHeading(section.heading);
     if (expected.has(key) && !found.has(key)) found.set(key, section.hasContent);
-    else if (extra.length < MAX_FINDINGS) {
+    else if (extra.length < GITHUB_REVIEW_FINDINGS_MAX) {
       extra.push({ kind: "unexpected", heading: section.heading.slice(0, 120) });
     }
   }
   const findings = structureFindings(expected, found);
-  if (findings.length + extra.length > MAX_FINDINGS || extra.length === MAX_FINDINGS) {
-    return [...findings, ...extra].slice(0, MAX_FINDINGS - 1).concat({ kind: "review-incomplete" });
+  if (
+    findings.length + extra.length > GITHUB_REVIEW_FINDINGS_MAX ||
+    extra.length === GITHUB_REVIEW_FINDINGS_MAX
+  ) {
+    return [...findings, ...extra]
+      .slice(0, GITHUB_REVIEW_FINDINGS_MAX - 1)
+      .concat({ kind: "review-incomplete" });
   }
   return [...findings, ...extra];
 }
@@ -83,7 +141,7 @@ export type GitHubReviewSections =
     }
   | {
       readonly ok: false;
-      readonly reason: "too-long" | "too-many-sections";
+      readonly reason: "too-long";
       readonly count: number;
       readonly maximum: number;
     }
@@ -104,14 +162,6 @@ export function assembleGitHubReviewSections(
   entries: readonly GitHubReviewSectionText[],
   generated?: { readonly heading: string; readonly markdown: string },
 ): GitHubReviewSections {
-  if (entries.length > GITHUB_REVIEW_SECTIONS_MAX) {
-    return {
-      ok: false,
-      reason: "too-many-sections",
-      count: entries.length,
-      maximum: GITHUB_REVIEW_SECTIONS_MAX,
-    };
-  }
   const expected = new Set(
     template.sections.map(({ heading }) => normalizeGitHubReviewHeading(heading)),
   );

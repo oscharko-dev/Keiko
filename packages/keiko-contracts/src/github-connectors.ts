@@ -25,6 +25,8 @@ export const MAX_GITHUB_POD_REPOSITORIES = 50;
 export const GITHUB_REVIEW_EVENTS = ["COMMENT", "APPROVE", "REQUEST_CHANGES"] as const;
 export type GitHubReviewEvent = (typeof GITHUB_REVIEW_EVENTS)[number];
 export const GITHUB_REVIEW_BODY_MAX = 65_536;
+/** Bounds per-anchor diff verification and the exact confirmation document. */
+export const GITHUB_REVIEW_INLINE_MAX = 512;
 
 export interface GitHubReviewInlineComment {
   readonly path: string;
@@ -117,7 +119,7 @@ export function isGitHubReviewConfirmation(value: unknown): value is GitHubRevie
     typeof value.digest === "string" &&
     /^[a-f0-9]{64}$/u.test(value.digest) &&
     Array.isArray(value.comments) &&
-    value.comments.length <= 50 &&
+    value.comments.length <= GITHUB_REVIEW_INLINE_MAX &&
     value.comments.every(validInlineComment)
   );
 }

@@ -57,7 +57,7 @@ export function readJiraDraftRoute(ctx: RouteContext, deps: UiHandlerDeps): Rout
   const digest = ctx.url.searchParams.get("digest") ?? "";
   if (!DRAFT_ID.test(draftId) || !CHAT_ID.test(chatId) || !DRAFT_DIGEST.test(digest))
     return refused(ctx, deps, "invalid-input", startedAt);
-  const draft = deps.jiraDraftStore?.peek(draftId, chatId);
+  const draft = deps.connectorDraftStore?.peek(draftId, chatId);
   if (draft === undefined) return refused(ctx, deps, "draft-not-found", startedAt);
   if (draft.digest !== digest) return refused(ctx, deps, "draft-changed", startedAt);
   return {

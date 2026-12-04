@@ -1277,6 +1277,13 @@ organization template repository, or the user's Markdown skills. The published r
 the visible Keiko disclosure. The journal commits the effect identity before dispatch. When GitHub
 does not confirm the response, Keiko reads back the matching review and never repeats the POST.
 
+The template format limits section structure and rejects raw HTML blocks that can suppress later
+headings. The checker reads published Markdown with a GFM parser and recomputes findings from the
+visible text. The review confirmation carries up to 512 inline comments to bound anchor
+verification and preview size. Keiko reports its own limit before creating a draft. Publication
+preflight and readback follow native pagination. Summary reads can return a partial result and
+state how many entries they read.
+
 The shared action vocabulary and registered outcome event include all twenty-two rows. The managed
 tools map to this same table: `jira.create` → `create-issue`, `jira.edit` → `update-issue-fields`,
 `jira.assign` → `assign-issue`, `jira.comment` → `add-issue-comment`, and `jira.transition` →

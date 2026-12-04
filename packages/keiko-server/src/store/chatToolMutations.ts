@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ConnectorMutationOutcome } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  GITHUB_REPLY_TO_REVIEW_COMMENT,
+  GITHUB_SUBMIT_REVIEW,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { UiStoreError } from "./errors.js";
@@ -20,6 +24,7 @@ import type {
   ChatToolMutationMetrics,
   ChatToolMutationRecord,
   ChatToolMutationPreparation,
+  ManagedEffectRefusal,
   ChatToolMutationLocalRefusal,
   ChatToolMutationSettleEvidence,
   ChatToolMutationStore,
@@ -274,13 +279,16 @@ function retryableAttachment(
   );
 }
 
+/** Only registered providers able to prove a non-effect can reuse an effect key in another turn. */
+const RETRYABLE_MANAGED_EFFECTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["keiko-github", new Set([GITHUB_SUBMIT_REVIEW, GITHUB_REPLY_TO_REVIEW_COMMENT])],
+]);
+
 function supportsRetryableEffect(source: ChatToolMutationIntent | ChatToolMutationRecord): boolean {
   return (
     source.sourceKind === "configured-mcp" &&
-    source.serverName === "keiko-github" &&
     source.toolName === source.operation &&
-    (source.operation === "github.submit-review" ||
-      source.operation === "github.reply-to-review-comment")
+    RETRYABLE_MANAGED_EFFECTS.get(source.serverName)?.has(source.operation) === true
   );
 }
 
@@ -297,6 +305,19 @@ function canReprepareNonEffect(
       prior.outcome === "rejected" ||
       prior.outcome === "not-dispatched")
   );
+}
+
+function effectConflict(
+  prior: ChatToolMutationRecord | undefined,
+  intent: McpChatToolMutationIntent,
+): ManagedEffectRefusal | undefined {
+  if (!supportsRetryableEffect(intent)) return "identity-conflict";
+  if (prior === undefined) return undefined;
+  const sameTurn = prior.chatId === intent.chatId && prior.turnRef === intent.turnRef;
+  const compatible = sameTurn
+    ? prior.phase === "prepared" && sameMutationIdentity(prior, intent)
+    : canReprepareNonEffect(prior, intent);
+  return compatible ? undefined : "identity-conflict";
 }
 
 /** One SQLite commit precedes every possible external effect; nested savepoints are insufficient. */
@@ -348,6 +369,23 @@ class MutationStore implements ChatToolMutationStore {
   }
   prepare(intent: ChatToolMutationIntent): ChatToolMutationPreparation {
     return this.prepareIntent(intent, false);
+  }
+  checkRetryableEffect(intent: McpChatToolMutationIntent): ManagedEffectRefusal | undefined {
+    const prior = this.find(intent.invocationId);
+    const conflict = effectConflict(prior, intent);
+    if (conflict !== undefined) return conflict;
+    if (
+      prior?.phase === "prepared" &&
+      prior.chatId === intent.chatId &&
+      prior.turnRef === intent.turnRef
+    )
+      return turnBarrier(this.db, intent) === undefined ? undefined : "turn-blocked";
+    const refusal = blockedTurn(this.db, intent);
+    return refusal?.kind !== "blocked"
+      ? undefined
+      : refusal.reason === "capacity"
+        ? "turn-capacity"
+        : "turn-blocked";
   }
   prepareRetryableEffect(intent: McpChatToolMutationIntent): ChatToolMutationPreparation {
     if (!supportsRetryableEffect(intent)) throw journalConflict();

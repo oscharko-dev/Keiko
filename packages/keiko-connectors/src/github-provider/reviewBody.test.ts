@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 import {
   parseGitHubReviewTemplate,
   readMarkdownH2Sections,
+  GITHUB_REVIEW_INLINE_MAX,
+  isGitHubReviewConfirmation,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { checkGitHubReviewTemplate } from "./reviewTemplateCheck.js";
 import { gitHubReviewReplyBody, reviewDraftBody } from "./reviewBody.js";
@@ -26,6 +28,37 @@ const FACTS: GitHubReviewFacts = {
 };
 const OPTIONS = { facts: FACTS, head: HEAD, language: "en" } as const;
 const INPUT = { sections: [], risks: [], comments: [] } as const;
+
+it("stages and confirms sixty inline comments, with a specific refusal for the protective cap", () => {
+  const comments = Array.from({ length: GITHUB_REVIEW_INLINE_MAX + 1 }, (_, index) => ({
+    path: "src/main.ts",
+    line: index + 1,
+    side: "RIGHT" as const,
+    body: "Synthetic comment",
+  }));
+  const input = { ...INPUT, summary: "Review the affected file." };
+  const draft = reviewDraftBody({
+    ...OPTIONS,
+    input: { ...input, comments: comments.slice(0, 60) },
+  });
+  if ("reason" in draft) throw new Error("Could not stage the review");
+  expect(draft.comments).toEqual(comments.slice(0, 60));
+  expect(
+    isGitHubReviewConfirmation({
+      repository: "team/product",
+      repositoryId: 8,
+      number: 2,
+      head: HEAD,
+      event: "COMMENT",
+      body: draft.body,
+      digest: "a".repeat(64),
+      comments: draft.comments,
+    }),
+  ).toBe(true);
+  expect(reviewDraftBody({ ...OPTIONS, input: { ...input, comments } })).toEqual({
+    reason: "keiko-limit",
+  });
+});
 
 function template(
   provenance?: "disclosure",

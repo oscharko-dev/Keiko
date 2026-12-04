@@ -235,7 +235,7 @@ function sourceSelectionPorts(
   const { deps, message, correlationId, mcp } = options;
   return {
     guidance: jiraTurnGuidance(
-      deps.jiraDraftStore,
+      deps.connectorDraftStore,
       message.chatId,
       deps.activityLog,
       correlationId,

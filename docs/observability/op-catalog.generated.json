@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "6a46eb7546608e74d074431531d36cb22dec019057e028224b759cced23cecdf",
+    "catalogDigest": "b682b5e5c590b6b5bf6f8e7f6f9f3ba93feba893b311814c7bb925f6c7c162c7",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36431,8 +36431,8 @@
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:95",
         "emitterSites": [
-          "packages/keiko-server/src/github/reviewActivity.ts:344",
-          "packages/keiko-server/src/github/reviewActivity.ts:360"
+          "packages/keiko-server/src/github/reviewActivity.ts:361",
+          "packages/keiko-server/src/github/reviewActivity.ts:377"
         ]
       },
       {
@@ -36531,7 +36531,7 @@
         "proofIds": ["github.review.template.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:17",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:380"]
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:397"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36624,7 +36624,11 @@
               "unknown-operation",
               "review-revision-superseded",
               "review-current-revision-unavailable",
-              "storage-unavailable"
+              "storage-unavailable",
+              "turn-blocked",
+              "turn-capacity",
+              "identity-conflict",
+              "keiko-limit"
             ]
           }
         },
@@ -36641,7 +36645,7 @@
         "proofIds": ["github.review.workflow.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:159",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:256"]
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:260"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -133854,7 +133858,7 @@
     {
       "op": "jira.template-preflight-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/jiraChatTemplatePreflight.ts:242",
+      "site": "packages/keiko-server/src/atlassian/jiraChatTemplatePreflight.ts:245",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

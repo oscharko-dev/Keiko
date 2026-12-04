@@ -22,7 +22,7 @@ import {
 type CheckState = "passed" | "failed" | "pending" | "skipped" | "unknown";
 type CheckCounts = Readonly<Record<CheckState, number>>;
 
-export interface GitHubReviewEvidenceLink {
+interface GitHubReviewEvidenceLink {
   readonly id: string;
   readonly label: string;
   readonly href: string;

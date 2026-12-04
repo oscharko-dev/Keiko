@@ -47,6 +47,9 @@ export type GitHubReviewSubmitFailure =
   | "approval-expired"
   | "approval-stale"
   | "storage-unavailable"
+  | "turn-blocked"
+  | "turn-capacity"
+  | "identity-conflict"
   | "review-already-pending"
   | "own-pull-request"
   | "closed-pull-request"
@@ -74,11 +77,23 @@ export type GitHubReviewSubmitResult =
       readonly notDispatched?: true;
     };
 
+export type GitHubReviewJournalRefusal =
+  | "confirmation-required"
+  | "storage-unavailable"
+  | "turn-blocked"
+  | "turn-capacity"
+  | "identity-conflict";
+
 export interface GitHubReviewJournal {
   readonly state: (key: string) => "fresh" | "rejected" | "not-dispatched" | "attempted";
   readonly owns: (key: string) => boolean;
   readonly matches: (key: string, bodyDigest: string) => boolean;
-  readonly begin: (key: string, guard: () => boolean, bodyDigest?: string) => boolean;
+  readonly check: (key: string, bodyDigest?: string) => GitHubReviewJournalRefusal | undefined;
+  readonly begin: (
+    key: string,
+    guard: () => boolean,
+    bodyDigest?: string,
+  ) => GitHubReviewJournalRefusal | undefined;
   readonly settled: (key: string, result: GitHubReviewSubmitResult) => void;
 }
 
@@ -521,14 +536,21 @@ function reserveReviewEffect(
   key: string,
   bodyDigest?: string,
 ): GitHubReviewSubmitFailure | undefined {
-  const attempt: { approved?: boolean } = {};
-  const guard = (): boolean => {
-    attempt.approved = ports.current() && ports.consume();
-    return attempt.approved;
-  };
   try {
-    if (ports.journal.begin(key, guard, bodyDigest)) return undefined;
-    return attempt.approved === false ? "confirmation-required" : "storage-unavailable";
+    return ports.journal.begin(key, () => ports.current() && ports.consume(), bodyDigest);
+  } catch (error) {
+    ports.failureLog.record(error);
+    return "storage-unavailable";
+  }
+}
+
+export function checkGitHubReviewJournal(
+  ports: Pick<GitHubReviewSubmitPorts, "journal" | "failureLog">,
+  key: string,
+  bodyDigest?: string,
+): GitHubReviewJournalRefusal | undefined {
+  try {
+    return ports.journal.check(key, bodyDigest);
   } catch (error) {
     ports.failureLog.record(error);
     return "storage-unavailable";
@@ -708,6 +730,10 @@ export function gitHubReviewReplyEffectKey(reply: GitHubReviewReply): string {
   );
 }
 
+export function gitHubReviewReplyBodyDigest(reply: GitHubReviewReply): string {
+  return sha256Hex(normalizeGitHubReviewText(reply.body));
+}
+
 export async function publishGitHubReviewReply(
   ports: GitHubReviewSubmitPorts,
   reply: ReviewReply,
@@ -715,7 +741,7 @@ export async function publishGitHubReviewReply(
 ): Promise<GitHubReviewSubmitResult> {
   if (!ports.current() || reply.body.length === 0) return refused("confirmation-required");
   const key = gitHubReviewReplyEffectKey(reply);
-  const bodyDigest = sha256Hex(normalizeGitHubReviewText(reply.body));
+  const bodyDigest = gitHubReviewReplyBodyDigest(reply);
   const state = ports.journal.state(key);
   if (state === "rejected") return refused("review-rejected");
   if (state === "not-dispatched") return refused("confirmation-required");

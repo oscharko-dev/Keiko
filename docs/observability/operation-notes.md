@@ -1625,7 +1625,9 @@ correlation and carry no fact values, file or check names, links, or review text
 `github.review.workflow` records when Keiko stages or recalls a draft, runs its advisory template
 check, receives confirmation, submits a review or reply, and verifies the published text. The
 phase identifies the count. Staging counts omitted inputs. Refusals and uncertain outcomes carry
-the closed reason, and successful readbacks distinguish a reconciled effect. Readback records
+the closed reason, and successful readbacks distinguish a reconciled effect. Staging records
+`keiko-limit` and the supplied inline comment count when the preview limit is exceeded. A blocked
+turn, capacity limit, or action identity conflict has a distinct refusal. Readback records
 an advisory when the verified effect belongs to a superseded head or the current head cannot be
 verified. When GitHub omits an inline comment's line or side from the REST review, readback joins
 its native comment ID to the original anchor in the pull request's review threads. The fallback

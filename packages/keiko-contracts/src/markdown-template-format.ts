@@ -3,6 +3,7 @@ export const MARKDOWN_TEMPLATE_LIMITS = Object.freeze({
   keyChars: 128,
   textChars: 120,
   listItems: 50,
+  // Template sections are carried as structure and guidance in a single model turn.
   sections: 50,
   errors: 20,
 });

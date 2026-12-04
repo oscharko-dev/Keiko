@@ -75,7 +75,8 @@
   "dependencies": {
     "@oscharko-dev/keiko-contracts": "1.5.14",
     "@oscharko-dev/keiko-security": "1.5.14",
-    "@oscharko-dev/keiko-tool-catalog": "1.5.14"
+    "@oscharko-dev/keiko-tool-catalog": "1.5.14",
+    "marked": "18.4.0"
   },
   "private": true
 }

@@ -1,6 +1,6 @@
 /**
  * Reads bounded heading structure from Markdown and native Jira wiki descriptions.
- * GitHub Markdown retains the source heading within the document bound.
+ * Strict GitHub templates retain the source heading within the document bound.
  * A heading owns its subsections until the next heading at the same or shallower level.
  * Markdown fences and Jira macros use the delimiter rules of their declared syntax.
  */
@@ -12,8 +12,7 @@ import {
 
 export const JIRA_HEADING_LINE_CHARS_MAX = 512;
 export const JIRA_HEADING_TITLE_CHARS_MAX = 200;
-export const GITHUB_REVIEW_CHECK_CHARS_MAX = 1 << 20;
-export const DESCRIPTION_CHARS_MAX = GITHUB_REVIEW_CHECK_CHARS_MAX;
+export const DESCRIPTION_CHARS_MAX = 1 << 20;
 const PLACEHOLDERS: ReadonlySet<string> = new Set(["tbd", "tba", "todo", "...", "…", "-"]);
 
 export interface JiraDescriptionSection {
@@ -125,42 +124,13 @@ function substantive(line: string): boolean {
   return !(PLACEHOLDERS.has(text.toLowerCase()) || /^<[^<>]*>$/u.test(text));
 }
 
-// CommonMark type 6 blocks continue through the first blank line, even after a closing tag.
-const GFM_BLANK_LINE_TAGS = new Set(
-  (
-    "address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt " +
-    "fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li " +
-    "link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td tfoot " +
-    "th thead title tr track ul"
-  ).split(" "),
-);
-
-const COMPLETE_HTML_TAG =
-  /^(?:<\/[a-z][a-z\d-]*[ \t]*>|<[a-z][a-z\d-]*(?:[ \t]+[a-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^"'=<>` \t]+))?)*[ \t]*\/?>)[ \t]*$/iu;
-
-function blankLineHtmlBlock(text: string, interruptsParagraph: boolean): boolean {
-  const blockTag = /^<\/?([a-z][a-z\d-]*)(?=[ \t]|\/?>|$)/u.exec(text)?.[1];
-  return (
-    (blockTag !== undefined && GFM_BLANK_LINE_TAGS.has(blockTag)) ||
-    (!interruptsParagraph && COMPLETE_HTML_TAG.test(text))
-  );
-}
-
-function htmlTextEnd(text: string): string | undefined {
-  if (text.startsWith("<!--")) return "-->";
-  const tag = /^<(pre|script|style|textarea)(?=[\s/>])/u.exec(text)?.[1];
-  return tag === undefined ? undefined : `</${tag}>`;
-}
-
 export class SectionReader {
   public readonly sections: { level: number; title: string; hasContent: boolean }[] = [];
   public readonly headings: HeadingSpan[] = [];
   private readonly open: number[] = [];
   private fence: Fence = undefined;
-  private htmlClose: string | undefined;
-  private htmlComment = false;
   private lineIndex = 0;
-  /** GitHub Markdown can turn a whole paragraph into a setext title. */
+  /** GitHub templates recognize a whole setext title before applying heading validation. */
   private pending: { readonly startLine: number; readonly lines: string[] } | undefined;
 
   public constructor(private readonly syntax: SectionSyntax = "markdown") {}
@@ -180,7 +150,6 @@ export class SectionReader {
       if (!closes || this.syntax !== "github-markdown") this.content(line);
       return;
     }
-    if (this.syntax === "github-markdown" && this.html(line)) return;
     if (this.finishSetext(line)) return;
     if (this.syntax !== "github-markdown") this.flush();
     this.classify(line);
@@ -194,47 +163,6 @@ export class SectionReader {
     this.pending = undefined;
     this.heading({ level, title: lines.join("\n").trim(), syntax: "setext" }, startLine);
     return true;
-  }
-
-  private html(line: string): boolean {
-    const text = line.trimStart().toLowerCase();
-    if (this.htmlClose !== undefined) return this.advanceHtml(line, text, this.htmlClose);
-    if (leadingSpaces(line) > 3) return false;
-    if (blankLineHtmlBlock(text, this.pending !== undefined)) {
-      this.flush();
-      this.htmlClose = "";
-      this.htmlContent(line);
-      return true;
-    }
-    const close = htmlTextEnd(text);
-    if (close === undefined) return false;
-    this.flush();
-    if (!text.includes(close, 4)) this.htmlClose = close;
-    return true;
-  }
-
-  private advanceHtml(line: string, text: string, close: string): true {
-    const done = close === "" ? text === "" : text.includes(close);
-    if (close === "" || close === "</pre>") this.htmlContent(line);
-    if (done) {
-      this.htmlClose = undefined;
-      this.htmlComment = false;
-    }
-    return true;
-  }
-
-  private htmlContent(line: string): void {
-    let text = line;
-    if (this.htmlComment) {
-      const end = text.indexOf("-->");
-      if (end < 0) return;
-      text = text.slice(end + 3);
-    }
-    const visible = text.replace(/<!--.*?-->/gu, "");
-    const unfinished = visible.indexOf("<!--");
-    this.htmlComment = unfinished >= 0;
-    const markup = unfinished < 0 ? visible : visible.slice(0, unfinished);
-    this.content(markup.replace(/<\/?[A-Za-z][^<>]*>/gu, ""));
   }
 
   private classify(line: string): void {
@@ -324,7 +252,7 @@ export interface MarkdownH2Section {
   readonly hasContent: boolean;
 }
 
-/** GitHub Markdown H2 sections and their original content, with one-based source lines. */
+/** Strict template H2 sections and original guidance, with one-based source lines. */
 export function readMarkdownH2Sections(markdown: string): readonly MarkdownH2Section[] {
   const lines = markdown.slice(0, DESCRIPTION_CHARS_MAX).replace(/\r\n?/gu, "\n").split("\n");
   const reader = new SectionReader("github-markdown");

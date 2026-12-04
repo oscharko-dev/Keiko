@@ -127,11 +127,13 @@ function replyPorts(
       state: () => state,
       owns: () => state !== "fresh",
       matches: (_key, digest) => digest === identity,
-      begin: (_key, guard, digest): boolean => {
-        if (state !== "fresh" || !guard()) return false;
+      check: () => undefined,
+      begin: (_key, guard, digest): ReturnType<GitHubReviewSubmitPorts["journal"]["begin"]> => {
+        if (state !== "fresh") return "identity-conflict";
+        if (!guard()) return "confirmation-required";
         identity = digest;
         state = "attempted";
-        return true;
+        return undefined;
       },
       settled: (_key, result): void => {
         if (result.outcome === "refused" && result.providerRejection !== undefined)

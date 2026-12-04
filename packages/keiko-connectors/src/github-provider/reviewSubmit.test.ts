@@ -6,6 +6,7 @@ import {
   type GitHubReviewSubmitPorts,
 } from "./reviewSubmit.js";
 import type { GitHubHttpReadResult } from "./provider.js";
+import { gitHubReviewWorkflowMessage } from "./reviewTools.js";
 
 const head = "a".repeat(40);
 const body = "A review with independently collected facts.";
@@ -84,10 +85,12 @@ function fixture(): {
       state,
       owns: (key) => seen.has(key),
       matches: (key) => seen.has(key),
+      check: () => undefined,
       begin: (key, guard) => {
-        if (state(key) !== "fresh" || !guard()) return false;
+        if (state(key) !== "fresh") return "identity-conflict";
+        if (!guard()) return "confirmation-required";
         seen.set(key, { turn, state: "attempted" });
-        return true;
+        return undefined;
       },
       settled: (key, result) => {
         if (result.outcome === "refused" && result.providerRejection !== undefined)
@@ -207,6 +210,32 @@ it("keeps a native rate-limit refusal retryable with fresh confirmation", async 
   });
   expect(write).toHaveBeenCalledTimes(2);
   expect(consume).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  {
+    reason: "missing-permission",
+    headers: { "x-accepted-github-permissions": "pull_requests=write" },
+    nextStep: "permission to write pull requests",
+  },
+  {
+    reason: "primary-rate-limit",
+    headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1900000000" },
+    nextStep: "Wait for the limit to reset",
+  },
+] as const)("reports a native $reason confirmation failure in plain language", async (entry) => {
+  const { ports, write } = fixture();
+  write.mockResolvedValueOnce({
+    kind: "response",
+    status: 403,
+    headers: new Headers(entry.headers),
+    body: { message: "Synthetic refusal", documentation_url: "https://docs.github.com/rest" },
+  });
+  const result = await publishGitHubReview(ports, draft, "APPROVE");
+  expect(result).toEqual({ outcome: "refused", reason: entry.reason, providerRejection: 403 });
+  if (result.outcome !== "refused") throw new Error("Expected a refusal");
+  expect(gitHubReviewWorkflowMessage(result.reason)).toContain(entry.nextStep);
+  expect(write).toHaveBeenCalledOnce();
 });
 
 it("reconciles an unproven 503 when GitHub already applied the review", async () => {

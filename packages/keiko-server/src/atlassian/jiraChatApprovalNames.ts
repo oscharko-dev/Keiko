@@ -237,14 +237,14 @@ function updateFields(updates: unknown): readonly string[] {
     : [];
 }
 export function jiraApprovalFieldReferences(
-  deps: Pick<UiHandlerDeps, "jiraDraftStore">,
+  deps: Pick<UiHandlerDeps, "connectorDraftStore">,
   chatId: string,
   tool: string,
   args: Readonly<Record<string, unknown>>,
 ): readonly string[] {
   const keys: string[] = [];
   if (tool === "jira.draft") {
-    const resolved = chatDraftArguments(deps.jiraDraftStore, chatId, args);
+    const resolved = chatDraftArguments(deps.connectorDraftStore, chatId, args);
     for (const item of resolved.ok ? (parseJiraDraft(resolved.arguments)?.items ?? []) : [])
       keys.push(...fieldKeys(item.fields));
   } else {

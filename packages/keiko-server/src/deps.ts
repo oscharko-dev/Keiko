@@ -22,7 +22,7 @@ import {
   type ConfiguredMcpConnections,
 } from "./mcp/mcpConfiguredConnections.js";
 import type {
-  JiraDraftStore,
+  ConnectorDraftStore,
   JiraReportComplianceChecker,
   JiraReportStore,
 } from "@oscharko-dev/keiko-connectors";
@@ -1138,7 +1138,7 @@ export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
   /** In-memory Jira reports (#4181): the tool resumes them and the export route reads them. */
   readonly jiraReportStore?: JiraReportStore;
   /** In-memory staged backlog drafts (#4178): the staging tool appends, approval and runs read. */
-  readonly jiraDraftStore?: JiraDraftStore;
+  readonly connectorDraftStore?: ConnectorDraftStore;
   /** The shared template checker (#4177); absent until a template set is active. */
   readonly jiraReportChecker?: JiraReportComplianceChecker;
   /** Accepted Chat turn scope reused by grounded preparation, tools and answer repair. */
@@ -5673,7 +5673,7 @@ function installChatToolCatalogs(
   };
   const installed = installJiraChatCatalogRuntime(deps, log);
   // A staged draft resolves only on the connection it was stored with (#4354, #4353 AC4).
-  installed.jiraDraftStore?.bindConnection((chatId) =>
+  installed.connectorDraftStore?.bindConnection((chatId) =>
     currentJiraChatConnectionFingerprint(installed, chatId),
   );
   const configured = installConnectedFolderChatCatalogRuntime(

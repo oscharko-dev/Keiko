@@ -4,10 +4,14 @@ import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/
 import {
   GITHUB_REPLY_TO_REVIEW_COMMENT,
   GITHUB_SUBMIT_REVIEW,
+  checkGitHubReviewJournal,
   gitHubReplyConfirmation,
   gitHubReviewConfirmation,
+  gitHubReviewEffectKey,
   gitHubReviewEvent,
   gitHubReviewReplyFromAccess,
+  gitHubReviewReplyEffectKey,
+  gitHubReviewReplyBodyDigest,
   publishGitHubReview,
   publishGitHubReviewReply,
   readGitHubReviewReplyTarget,
@@ -24,6 +28,7 @@ import {
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { recordGitHubChatSourceError } from "../github/chatAuthority.js";
 import {
+  recordGitHubReviewInlineLimit,
   recordGitHubReviewStage,
   recordGitHubReviewWorkflow,
   recordGitHubReviewWorkflowOutcome,
@@ -139,6 +144,49 @@ function previewTransport(
 
 type PreviewTarget = GitHubReviewConfirmation | { readonly reason: GitHubReviewSubmitFailure };
 
+function codingReviewJournal(
+  options: Options,
+  operation: string,
+  consumer?: CodingToolMutationConsumer,
+): Pick<GitHubReviewSubmitPorts, "journal" | "failureLog"> | undefined {
+  const { binding, authority, store } = options;
+  const { runId } = authority;
+  const turn = currentTurn(options);
+  const source = authority.currentInputAuthority?.();
+  const journal = store.chatToolMutations;
+  if (turn === undefined || source === undefined || journal === undefined) return undefined;
+  return {
+    journal: gitHubReviewJournal(journal, {
+      ...turn,
+      ...(consumer === undefined ? {} : { consumer }),
+      actorId: source.principalDigest,
+      authorityDigest: source.authority.envelopeDigest,
+      configurationDigest: sha256Hex(canonicalise(binding)),
+      correlationId: runId,
+      toolName: operation,
+      operation,
+    }),
+    failureLog: {
+      record: (error): void => {
+        recordGitHubChatSourceError(undefined, runId, "authority", error);
+      },
+    },
+  };
+}
+
+function nativeJournalRefusal(
+  options: Options,
+  operation: string,
+  key: string,
+  bodyDigest?: string,
+): GitHubReviewSubmitFailure | undefined {
+  const journal = codingReviewJournal(options, operation);
+  if (journal === undefined) return nativePortsFailure(options);
+  return journal.journal.state(key) === "fresh"
+    ? checkGitHubReviewJournal(journal, key, bodyDigest)
+    : undefined;
+}
+
 async function previewReply(
   options: Options,
   args: CatalogJsonObject,
@@ -163,6 +211,13 @@ async function previewReply(
   if ("reason" in access) return access;
   const reply = gitHubReviewReplyFromAccess(access);
   if (reply === undefined) return { reason: "invalid-arguments" };
+  const blocked = nativeJournalRefusal(
+    options,
+    GITHUB_REPLY_TO_REVIEW_COMMENT,
+    gitHubReviewReplyEffectKey(reply),
+    gitHubReviewReplyBodyDigest(reply),
+  );
+  if (blocked !== undefined) return { reason: blocked };
   const target = await validateGitHubReviewReplyPublication(ports.read, reply);
   return "reason" in target ? target : gitHubReplyConfirmation(reply, target);
 }
@@ -175,7 +230,9 @@ async function previewSubmission(
 ): Promise<PreviewTarget> {
   const { read } = previewTransport(options, signal);
   const event = gitHubReviewEvent(args.event) ?? "COMMENT";
-  const refusal = await validateGitHubReviewPublication(read, draft, event);
+  const refusal =
+    nativeJournalRefusal(options, GITHUB_SUBMIT_REVIEW, gitHubReviewEffectKey(draft, event)) ??
+    (await validateGitHubReviewPublication(read, draft, event));
   return refusal === undefined ? gitHubReviewConfirmation(draft, event) : { reason: refusal };
 }
 
@@ -184,18 +241,14 @@ function journalFor(
   context: CodingGitHubManagedContext,
   operation: string,
 ): GitHubReviewSubmitPorts | undefined {
-  const { binding, authority, store, transport } = options;
+  const { binding, authority, transport } = options;
   const { runId } = authority;
   const grant = context.githubWrite;
-  const turn = currentTurn(options);
-  const source = authority.currentInputAuthority?.();
-  const journal = store.chatToolMutations;
+  const journal = codingReviewJournal(options, operation, grant?.consumer);
   const write = transport.write;
   if (
     grant === undefined ||
     !currentGrant(options, grant) ||
-    turn?.turnRef !== grant.turnRef ||
-    source === undefined ||
     journal === undefined ||
     write === undefined
   )
@@ -209,21 +262,7 @@ function journalFor(
     consume: current,
     read: (operation) => transport.request(connection, operation, request),
     write: (operation) => write(connection, operation, request),
-    journal: gitHubReviewJournal(journal, {
-      ...turn,
-      consumer: grant.consumer,
-      actorId: source.principalDigest,
-      authorityDigest: source.authority.envelopeDigest,
-      configurationDigest: sha256Hex(canonicalise(binding)),
-      correlationId: runId,
-      toolName: operation,
-      operation,
-    }),
-    failureLog: {
-      record: (error): void => {
-        recordGitHubChatSourceError(undefined, runId, "authority", error);
-      },
-    },
+    ...journal,
   };
 }
 
@@ -235,6 +274,9 @@ function reviewTools(
   const log = options.transport.activityLog;
   const { runId } = options.authority;
   return {
+    stageLimitReached: (count): void => {
+      recordGitHubReviewInlineLimit(log, runId, count);
+    },
     stage: (review, preview): GitHubReviewDraft | undefined => {
       const draft = drafts.stage(review);
       recordGitHubReviewStage(log, runId, draft !== undefined, preview);

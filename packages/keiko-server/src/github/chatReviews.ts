@@ -12,6 +12,8 @@ import {
   GITHUB_STAGE_REVIEW,
   GITHUB_SUBMIT_REVIEW,
   gitHubReviewEffectKey,
+  checkGitHubReviewJournal,
+  gitHubReviewReplyBodyDigest,
   gitHubReviewReplyEffectKey,
   gitHubReviewConfirmation,
   gitHubReplyConfirmation,
@@ -37,6 +39,7 @@ import {
 } from "./reviewApproval.js";
 import { gitHubReviewApprovalDigest } from "./reviewApprovalDigest.js";
 import {
+  recordGitHubReviewInlineLimit,
   recordGitHubReviewStage,
   recordGitHubReviewWorkflow,
   recordGitHubReviewWorkflowOutcome,
@@ -282,6 +285,20 @@ async function submitGuard(
   return guard;
 }
 
+async function observeReview(
+  options: ChatReviewOptions,
+  drafts: Drafts,
+  ports: ChatReviewTransport,
+  draft: GitHubReviewDraft,
+  event: GitHubReviewEvent,
+  key: string,
+): Promise<GitHubReviewSubmitResult> {
+  const readOnly = guardedWritePorts(ports, { current: options.current, consume: () => false });
+  const result = await publishGitHubReview(readOnly, draft, event);
+  if (result.outcome === "observed" && ports.journal.owns(key)) drafts.complete(draft.id);
+  return reportWorkflow(options, "readback", result);
+}
+
 async function submitReview(
   options: ChatReviewOptions,
   drafts: Drafts,
@@ -299,13 +316,11 @@ async function submitReview(
   if (ports === undefined)
     return reportWorkflow(options, "confirm", writeTransportRefusal(options));
   const key = gitHubReviewEffectKey(draft, event);
-  if (ports.journal.state(key) !== "fresh") {
-    const readOnly = guardedWritePorts(ports, { current: options.current, consume: () => false });
-    const result = await publishGitHubReview(readOnly, draft, event);
-    if (result.outcome === "observed" && ports.journal.owns(key)) drafts.complete(id);
-    return reportWorkflow(options, "readback", result);
-  }
-  const invalid = await validateGitHubReviewPublication(ports.read, draft, event);
+  if (ports.journal.state(key) !== "fresh")
+    return observeReview(options, drafts, ports, draft, event, key);
+  const invalid =
+    checkGitHubReviewJournal(ports, key) ??
+    (await validateGitHubReviewPublication(ports.read, draft, event));
   if (invalid !== undefined)
     return reportWorkflow(options, "confirm", { outcome: "refused", reason: invalid });
   const guard = await submitGuard(options, draft, event, invocationId, signal, argumentsDigest);
@@ -329,12 +344,17 @@ async function replyReview(
   if (requestedReplyComment(options.message.content) !== reply.comment || reply.body.length === 0)
     return reportWorkflow(options, "reply", NOT_CONFIRMED);
   if (ports === undefined) return reportWorkflow(options, "reply", writeTransportRefusal(options));
-  if (ports.journal.state(gitHubReviewReplyEffectKey(reply)) !== "fresh") {
+  const key = gitHubReviewReplyEffectKey(reply);
+  if (ports.journal.state(key) !== "fresh") {
     const readOnly = guardedWritePorts(ports, { current: options.current, consume: () => false });
     const result = await publishGitHubReviewReply(readOnly, reply);
     return reportWorkflow(options, "readback", result);
   }
-  const target = await validateGitHubReviewReplyPublication(ports.read, reply);
+  const blocked = checkGitHubReviewJournal(ports, key, gitHubReviewReplyBodyDigest(reply));
+  const target =
+    blocked === undefined
+      ? await validateGitHubReviewReplyPublication(ports.read, reply)
+      : { reason: blocked };
   if ("reason" in target)
     return reportWorkflow(options, "reply", { outcome: "refused", reason: target.reason });
   const action = writeIdentity(
@@ -396,6 +416,9 @@ export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatR
         current: (): boolean => options.current() && guard() && !signal.aborted,
       };
       return {
+        stageLimitReached: (count): void => {
+          if (log !== undefined) recordGitHubReviewInlineLimit(log, correlationId, count);
+        },
         stage: (review, body): GitHubReviewDraft | undefined => {
           const result = drafts.stage(review);
           if (log !== undefined)

@@ -1,5 +1,6 @@
 import {
   GITHUB_REVIEW_BODY_MAX,
+  GITHUB_REVIEW_INLINE_MAX,
   type GitHubReviewInlineComment,
   type GitHubReviewLanguage,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -14,7 +15,7 @@ import { renderGitHubReviewFacts, type GitHubReviewFacts } from "./reviewFacts.j
 import { gitHubReviewProse } from "./reviewProse.js";
 import type { GitHubReviewTemplateCandidate } from "./reviewTemplates.js";
 
-export interface GitHubReviewRisk {
+interface GitHubReviewRisk {
   readonly text: string;
   readonly evidence: readonly string[];
 }
@@ -53,7 +54,8 @@ interface BodyOptions {
 }
 
 interface BodyRefusal {
-  readonly reason: "empty-summary" | "escaped-line-breaks" | "too-long" | "invalid-arguments";
+  readonly reason:
+    "empty-summary" | "escaped-line-breaks" | "too-long" | "invalid-arguments" | "keiko-limit";
 }
 
 export function normalizeGitHubReviewText(value: string): string {
@@ -195,6 +197,7 @@ function reviewDocument(
 
 export function reviewDraftBody(options: BodyOptions): GitHubReviewDraftBody | BodyRefusal {
   const input = options.input;
+  if (input.comments.length > GITHUB_REVIEW_INLINE_MAX) return { reason: "keiko-limit" };
   if (containsEscapedDocument(input)) return { reason: "escaped-line-breaks" };
   const summary = gitHubReviewProse(input.summary);
   if (summary === "") return { reason: "empty-summary" };
