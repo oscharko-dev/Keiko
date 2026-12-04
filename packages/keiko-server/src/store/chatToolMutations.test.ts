@@ -1,9 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { JiraMutationOutcome } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { requestGatewayGitHubWrite } from "@oscharko-dev/keiko-connector-runtime";
+import { GitHubConnectionStorageError } from "@oscharko-dev/keiko-connectors";
+import { NO_LOCAL_VAULT_KEYCHAIN } from "@oscharko-dev/keiko-security/secret-vault";
 import {
   createGitHubRepositoryScope,
   publishGitHubReviewReply,
@@ -21,6 +23,7 @@ import { runMigrations } from "./schema.js";
 import { createChatToolMutationStore, readChatToolMutationTurn } from "./chatToolMutations.js";
 import { observedChatToolMutationOutcome } from "./chatToolMutationState.js";
 import { gitHubReviewJournal } from "../github/reviewJournal.js";
+import { createGitHubConnectionRuntime } from "../github/wiring.js";
 import type {
   JiraChatToolMutationIntent as ChatToolMutationIntent,
   ChatToolMutationStore,
@@ -1022,6 +1025,99 @@ it("keeps a native write stopped during admission retryable only with a fresh ap
   expect(fetchImpl).toHaveBeenCalledOnce();
   expect(consume).toHaveBeenCalledTimes(2);
 });
+
+async function replyStorageTransport(
+  f: Fixture,
+  onWrite: () => void,
+): Promise<{
+  readonly stateDir: string;
+  readonly write: GitHubReviewSubmitPorts["write"];
+  readonly fetchImpl: ReturnType<typeof vi.fn<typeof fetch>>;
+}> {
+  const stateDir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-review-storage-"));
+  dispose.push(() => {
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+  const fetchImpl = vi.fn<typeof fetch>((_input, init) => {
+    if (init?.method !== "POST") return Promise.resolve(Response.json({ id: 7, login: "fixture" }));
+    onWrite();
+    return Promise.resolve(Response.json({ id: 81 }));
+  });
+  const runtime = createGitHubConnectionRuntime({
+    configPath: join(stateDir, "keiko.config.json"),
+    env: {},
+    keychainAccess: NO_LOCAL_VAULT_KEYCHAIN,
+    activityLog: f.logs,
+    egress: () => undefined,
+    fetchImpl,
+  });
+  const context = {
+    correlationId: f.intent.correlationId,
+    current: (): boolean => true,
+    signal: new AbortController().signal,
+  };
+  const saved = await runtime.custody.save(
+    "https://github.com",
+    "synthetic-only",
+    undefined,
+    context,
+  );
+  const send = runtime.write;
+  if (saved.status !== "saved" || send === undefined)
+    throw new Error("Missing fixture write transport");
+  fetchImpl.mockClear();
+  return { stateDir, fetchImpl, write: (operation) => send(saved.connection, operation, context) };
+}
+
+it.each(["github-connections.metadata.json", "github-connector-credentials.vault"])(
+  "records a durable non-effect for a GitHub write refused by %s",
+  async (file) => {
+    const f = fixture();
+    const remote = replyReadbackFixture();
+    const transport = await replyStorageTransport(f, remote.reveal);
+    const consume = vi.fn(() => true);
+    const record = vi.fn();
+    const ports = (intent: ChatToolMutationIntent): GitHubReviewSubmitPorts => ({
+      read: remote.read,
+      write: transport.write,
+      current: () => true,
+      consume,
+      journal: gitHubReviewJournal(
+        f.journal,
+        githubEffect(intent, "github.reply-to-review-comment"),
+      ),
+      failureLog: { record },
+    });
+    const path = join(transport.stateDir, "credentials", file);
+    const bytes = readFileSync(path);
+    writeFileSync(path, "invalid storage fixture", { mode: 0o600 });
+    try {
+      await expect(publishGitHubReviewReply(ports(f.intent), remote.reply)).resolves.toEqual({
+        outcome: "refused",
+        reason: "storage-unavailable",
+        notDispatched: true,
+      });
+    } finally {
+      writeFileSync(path, bytes, { mode: 0o600 });
+    }
+    expect(record).toHaveBeenCalledExactlyOnceWith(expect.any(GitHubConnectionStorageError));
+    const row = f.db.prepare("SELECT phase, outcome FROM chat_tool_mutations WHERE turn_ref=?");
+    expect(row.get(f.intent.turnRef)).toEqual({ phase: "settled", outcome: "not-dispatched" });
+    await expect(publishGitHubReviewReply(ports(f.intent), remote.reply)).resolves.toEqual({
+      outcome: "refused",
+      reason: "confirmation-required",
+    });
+    expect(transport.fetchImpl).not.toHaveBeenCalled();
+    const next = intentFor(f.store, f.intent.chatId, "fresh-storage-approval");
+    await expect(publishGitHubReviewReply(ports(next), remote.reply)).resolves.toMatchObject({
+      outcome: "published",
+      reviewId: 81,
+    });
+    expect(row.get(next.turnRef)).toEqual({ phase: "settled", outcome: "succeeded" });
+    expect(transport.fetchImpl).toHaveBeenCalledOnce();
+    expect(consume).toHaveBeenCalledTimes(2);
+  },
+);
 
 it("distinguishes a full mutation turn from a storage failure", () => {
   const f = fixture();

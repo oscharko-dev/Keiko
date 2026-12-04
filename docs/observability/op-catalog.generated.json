@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "958eb7d1ef2a027b088fed34cb3ccd33cdb450b0d82c2c2c502aa93b2280f1b2",
+    "catalogDigest": "604eee868ca7d04f223591df480beb4f4fe613462e75f4ebdf8a9459f6231395",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36695,7 +36695,7 @@
         "proofIds": ["github.transport.failed.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:77",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:502"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:505"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36729,7 +36729,7 @@
         "proofIds": ["github.transport.write.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:59",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:515"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:518"]
       },
       {
         "contractKind": "activity-log-operation",

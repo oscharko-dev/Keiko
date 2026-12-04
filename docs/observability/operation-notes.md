@@ -1639,6 +1639,8 @@ byte-truncated page restarts the scan with a smaller page size before exact read
 Cancellation or a refusal during outbound admission records `not-dispatched` in the mutation
 journal when the transport can prove the request stayed local. Once the write may have been sent,
 its outcome remains uncertain until readback settles it.
+Connection metadata and credential storage faults before release keep their body-free diagnostic
+and settle the mutation as `not-dispatched`.
 `github.transport.write` marks the release of a request after its
 authority and credential check. These events carry no body, inline text, repository, account, endpoint, credential, or
 approval preview.

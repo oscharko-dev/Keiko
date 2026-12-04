@@ -6,6 +6,7 @@ import type {
   GitHubReviewReplyTarget,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import type { GitHubConnectionStorageError } from "../github-connection-custody.js";
 import type { GitHubHttpReadResult } from "./provider.js";
 import type { GitHubReviewWriteRequest, GitHubRestReadRequest } from "./requests.js";
 import type { GitHubReadRefusal } from "./refusals.js";
@@ -106,7 +107,13 @@ export interface GitHubReviewJournal {
 }
 
 export type GitHubReviewWriteResult =
-  GitHubHttpReadResult | { readonly kind: "cancelled"; readonly notDispatched: true };
+  | GitHubHttpReadResult
+  | { readonly kind: "cancelled"; readonly notDispatched: true }
+  | {
+      readonly kind: "storage-unavailable";
+      readonly error: GitHubConnectionStorageError;
+      readonly notDispatched: true;
+    };
 
 export interface GitHubReviewSubmitPorts {
   readonly read: GitHubReviewRead;
@@ -535,9 +542,18 @@ function nativeErrorDocument(input: unknown): boolean {
 
 function createdEffect(
   response: GitHubReviewWriteResult,
+  failureLog: GitHubReviewSubmitPorts["failureLog"],
 ): Extract<GitHubReviewSubmitResult, { outcome: "refused" }> | { readonly id: number | undefined } {
   if (response.kind === "cancelled")
     return { outcome: "refused", reason: "approval-stale", notDispatched: response.notDispatched };
+  if (response.kind === "storage-unavailable") {
+    failureLog.record(response.error);
+    return {
+      outcome: "refused",
+      reason: "storage-unavailable",
+      notDispatched: response.notDispatched,
+    };
+  }
   const parsed = gitHubReviewReadReply(response);
   if (!("reason" in parsed)) return { id: nativeId(gitHubJsonObject(parsed.body)?.id) };
   if (response.notDispatched === true)
@@ -568,7 +584,7 @@ async function sendReview(
       body: draft.body,
       comments: draft.comments,
     });
-    const admission = createdEffect(response);
+    const admission = createdEffect(response, ports.failureLog);
     if ("reason" in admission) return admission;
     const { id } = admission;
     if (id !== undefined && (await reviewMatches(ports.read, draft, event, id)))
@@ -812,7 +828,7 @@ async function sendReply(
       comment: reply.comment,
       body: reply.body,
     });
-    const created = createdEffect(response);
+    const created = createdEffect(response, ports.failureLog);
     if ("reason" in created) return created;
     const { id } = created;
     if (id !== undefined) {

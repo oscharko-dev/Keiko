@@ -133,6 +133,29 @@ describe("GitHub connector connection over governed HTTP", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("keeps the local storage fault and non-dispatch proof when credential materialization fails", async () => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing fixture target");
+    const fault = new GitHubConnectionStorageError("read", "permission-denied", new Error(TOKEN));
+    const fetchImpl = vi.fn<typeof fetch>();
+    const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
+    await expect(
+      requestGatewayGitHubWrite(
+        {
+          fetchImpl,
+          gatewayLog: () => ({ write }),
+          resolveToken: () => {
+            throw fault;
+          },
+        },
+        { endpoints, addressClass: "public" },
+        { kind: "reply-review-comment", repositoryId: 8, number: 2, comment: 44, body: "Fixture" },
+      ),
+    ).resolves.toEqual({ kind: "storage-unavailable", error: fault, notDispatched: true });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(write.mock.calls.some(([event]) => event.op === "github.transport.write")).toBe(false);
+  });
+
   it("reports a byte-truncated review comment page and preserves a smaller native page", async () => {
     const endpoints = githubConnectionEndpoints("https://github.com");
     if (endpoints === undefined) throw new Error("Missing fixture target");

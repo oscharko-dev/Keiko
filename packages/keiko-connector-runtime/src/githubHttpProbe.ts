@@ -467,7 +467,7 @@ function recordGitHubOperationFailure(
   error: unknown,
   phase: "read" | "write",
   notDispatched: boolean,
-): GitHubHttpReadResult {
+): GitHubReviewWriteResult {
   options.signal?.throwIfAborted();
   const evidence = notDispatched ? { notDispatched: true as const } : {};
   if (error instanceof GitHubConnectionCustodyError) {
@@ -475,7 +475,10 @@ function recordGitHubOperationFailure(
       return { kind: "stale-connection", ...evidence };
     throw error;
   }
-  if (error instanceof GitHubConnectionStorageError) throw error;
+  if (error instanceof GitHubConnectionStorageError) {
+    if (notDispatched) return { kind: "storage-unavailable", error, notDispatched: true };
+    throw error;
+  }
   const reason = gatewayFailureReason(error);
   recordGitHubTransportFailure(options, phase, reason);
   if (reason === "credential-in-body")

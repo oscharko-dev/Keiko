@@ -159,7 +159,14 @@ function createConnectionWrite(
   execution: GitHubConnectionExecution,
 ): NonNullable<GitHubConnectionRuntime["write"]> {
   return async (identity, operation, context): Promise<GitHubReviewWriteResult> => {
-    const connection = execution.read(identity);
+    let connection: ReturnType<GitHubConnectionExecution["read"]>;
+    try {
+      connection = execution.read(identity);
+    } catch (error) {
+      if (error instanceof GitHubConnectionStorageError)
+        return { kind: "storage-unavailable", error, notDispatched: true };
+      throw error;
+    }
     if (connection === undefined || !context.current())
       return { kind: "stale-connection", notDispatched: true };
     const endpoints = githubConnectionEndpoints(connection.view.baseUrl);

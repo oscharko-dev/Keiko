@@ -1,5 +1,6 @@
 import { expect, it, vi, type Mock } from "vitest";
 import { GITHUB_REVIEW_INLINE_MAX } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { GitHubConnectionStorageError } from "../github-connection-custody.js";
 import { gitHubReviewContentDigest } from "./reviewBody.js";
 import {
   publishGitHubReview,
@@ -356,6 +357,18 @@ it.each([
   },
   {
     response: {
+      kind: "storage-unavailable",
+      notDispatched: true,
+      error: new GitHubConnectionStorageError(
+        "read",
+        "permission-denied",
+        new Error("Fixture fault"),
+      ),
+    },
+    reason: "storage-unavailable",
+  },
+  {
+    response: {
       kind: "response",
       status: 401,
       headers: new Headers(),
@@ -374,6 +387,8 @@ it.each([
       reason,
       notDispatched: true,
     });
+    if (response.kind === "storage-unavailable")
+      expect(ports.failureLog.record).toHaveBeenCalledExactlyOnceWith(response.error);
     await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
       outcome: "refused",
       reason: "confirmation-required",
@@ -387,6 +402,31 @@ it.each([
     expect(consume).toHaveBeenCalledTimes(2);
   },
 );
+
+it("keeps a write read-only across turns when connection storage fails during readback", async () => {
+  const { ports, write, nextTurn, consume } = fixture();
+  let blocked = true;
+  const fault = new GitHubConnectionStorageError(
+    "read",
+    "permission-denied",
+    new Error("Fixture fault"),
+  );
+  const read: GitHubReviewSubmitPorts["read"] = (operation) =>
+    blocked && write.mock.calls.length > 0 ? Promise.reject(fault) : ports.read(operation);
+  await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toEqual({
+    outcome: "refused",
+    reason: "outcome-unknown",
+  });
+  expect(ports.failureLog.record).toHaveBeenCalledWith(fault);
+  blocked = false;
+  nextTurn();
+  await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toMatchObject({
+    outcome: "observed",
+    reviewId: 42,
+  });
+  expect(write).toHaveBeenCalledOnce();
+  expect(consume).toHaveBeenCalledOnce();
+});
 
 it.each([503, 408, 429])("reconciles an unproven HTTP %i without sending again", async (status) => {
   const { ports, write, consume } = fixture();
