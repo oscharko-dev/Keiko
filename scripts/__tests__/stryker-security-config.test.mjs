@@ -37,6 +37,21 @@ describe("security mutation Stryker configuration", () => {
     expect(config.concurrency).toBe(16);
   });
 
+  // The Activity Log writer refuses every claim off the main thread (ADR-0179: a worker shares the
+  // pid but not the process-wide owner slot), so a test that opens a writer fails in a worker
+  // thread. Stryker's Vitest runner defaults to the `threads` pool, and the scheduled dry run of
+  // 2026-12-04 died on exactly that refusal (debugLaunchPlan's npm-closure test, OpenCode's V2
+  // transport-failure evidence). Both mutation configs run the tests in forked processes, as the
+  // ordinary suite does.
+  it.each(["stryker.security.conf.json", "stryker.debug-launch.security.conf.json"])(
+    "runs %s in forked processes, where a test may own the Activity Log writer",
+    async (path) => {
+      const config = JSON.parse(await readFile(path, "utf8"));
+
+      expect(config.vitest.pool).toBe("forks");
+    },
+  );
+
   // Stryker's default dry-run budget is five minutes, and the covered matrix outgrew it: the
   // scheduled lane died at exactly 5:01 with "Initial test run timed out!" on six consecutive days
   // (2026-09-07..09-12), BEFORE a single mutant ran -- so the issue it filed reported a "mutation
