@@ -2630,6 +2630,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubReview.requestChanges": "Änderungen anfordern",
   "githubReview.reply": "Auf Kommentar {id} antworten",
   "githubReview.head": "Commit",
+  "githubReview.preview": "Formatierte Vorschau",
   "githubReview.digest": "Prüfsumme des Inhalts",
   "githubReview.inline": "Inline-Kommentar in {path}, {side}, Zeile {line}",
   "githubReview.left": "ursprüngliche Datei",

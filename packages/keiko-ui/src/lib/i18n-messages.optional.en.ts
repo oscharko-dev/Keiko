@@ -2486,6 +2486,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.requestChanges": "Request changes",
   "githubReview.reply": "Reply to comment {id}",
   "githubReview.head": "Commit",
+  "githubReview.preview": "Rendered preview",
   "githubReview.digest": "Content digest",
   "githubReview.inline": "Inline comment on {path}, {side}, line {line}",
   "githubReview.left": "original file",

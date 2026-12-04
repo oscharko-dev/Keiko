@@ -32,19 +32,26 @@ export {
   GITHUB_STAGE_REVIEW,
   GITHUB_SUBMIT_REVIEW,
   GITHUB_REPLY_TO_REVIEW_COMMENT,
+  gitHubReviewReplyFromAccess,
+  gitHubReviewWorkflowMessage,
   gitHubReviewEvent,
   type GitHubReviewToolSession,
 } from "./github-provider/reviewTools.js";
 export {
   publishGitHubReview,
   publishGitHubReviewReply,
+  readGitHubReviewReplyTarget,
+  validateGitHubReviewPublication,
   gitHubReviewEffectKey,
   gitHubReviewConfirmation,
+  gitHubReplyConfirmation,
   type GitHubReviewDraft,
+  type GitHubReviewSubmitFailure,
   type GitHubReviewJournal,
   type GitHubReviewSubmitPorts,
   type GitHubReviewSubmitResult,
 } from "./github-provider/reviewSubmit.js";
+export { resolveGitHubReviewAccess } from "./github-provider/reviewPull.js";
 export {
   type GitHubPersonalTemplate,
   type GitHubTemplateObservation,

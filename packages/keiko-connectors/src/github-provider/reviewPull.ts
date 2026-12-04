@@ -126,7 +126,7 @@ export interface GitHubReviewAccess {
 }
 
 export async function resolveGitHubReviewAccess<Context extends ManagedMcpInvocationContext>(
-  options: GitHubReadProviderOptions<Context>,
+  options: Pick<GitHubReadProviderOptions<Context>, "binding" | "selectArguments" | "request">,
   operation: GitHubReviewReadTool,
   requested: CatalogJsonObject,
   context: Context,

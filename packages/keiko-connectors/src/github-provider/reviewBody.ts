@@ -1,12 +1,12 @@
-import type {
-  GitHubReviewInlineComment,
-  GitHubReviewLanguage,
+import {
+  GITHUB_REVIEW_BODY_MAX,
+  type GitHubReviewInlineComment,
+  type GitHubReviewLanguage,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { sha256Hex, canonicalise } from "@oscharko-dev/keiko-security/hashing";
 import {
   assembleGitHubReviewSections,
   checkGitHubReviewTemplate,
-  GITHUB_REVIEW_BODY_MAX,
   type GitHubReviewSectionText,
   type GitHubReviewTemplateFinding,
 } from "./reviewTemplateCheck.js";
@@ -56,6 +56,11 @@ export function normalizeGitHubReviewText(value: string): string {
 
 function escapedBreaksOnly(value: string): boolean {
   return !/[\r\n]/u.test(value) && (value.match(/\\n/gu)?.length ?? 0) >= 2;
+}
+
+export function gitHubReviewReplyBody(value: string): string {
+  const body = gitHubReviewProse(value);
+  return body.length === 0 ? "" : `${body}\n\nPrepared with Keiko`;
 }
 
 function containsEscapedDocument(input: GitHubReviewContent): boolean {

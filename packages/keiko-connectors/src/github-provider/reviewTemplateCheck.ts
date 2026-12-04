@@ -1,4 +1,5 @@
 import {
+  GITHUB_REVIEW_BODY_MAX,
   GITHUB_REVIEW_CHECK_CHARS_MAX,
   normalizeGitHubReviewHeading,
   readMarkdownH2Sections,
@@ -20,7 +21,6 @@ function reviewText(review: string, provenance: string | undefined): string {
 
 type TemplateSections = Pick<GitHubReviewTemplate, "sections">;
 const MAX_FINDINGS = 50;
-export const GITHUB_REVIEW_BODY_MAX = 65_536;
 const GITHUB_REVIEW_SECTIONS_MAX = 50;
 
 /** Recomputes the advisory check from the review and the exact optional host-owned trailer. */

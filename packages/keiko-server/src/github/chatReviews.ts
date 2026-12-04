@@ -3,15 +3,21 @@ import type {
   EditorAgentGovernedAuthorityReference,
   GitHubChatToolAuthoritySubject,
 } from "@oscharko-dev/keiko-contracts";
-import type { GitHubReviewEvent } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type {
+  GitHubReviewConfirmation,
+  GitHubReviewEvent,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   GITHUB_REPLY_TO_REVIEW_COMMENT,
   GITHUB_STAGE_REVIEW,
   GITHUB_SUBMIT_REVIEW,
   gitHubReviewEffectKey,
   gitHubReviewConfirmation,
+  gitHubReplyConfirmation,
   publishGitHubReview,
   publishGitHubReviewReply,
+  readGitHubReviewReplyTarget,
+  validateGitHubReviewPublication,
   type GitHubReviewDraft,
   type GitHubReviewSubmitResult,
   type GitHubReviewSubmitPorts,
@@ -34,6 +40,7 @@ import {
   recordGitHubReviewWorkflowOutcome,
 } from "./reviewActivity.js";
 import { gitHubReviewDrafts } from "./reviewDraftStore.js";
+import { requestedReplyComment, requestedReviewEvent } from "./reviewIntent.js";
 import { gitHubReviewJournal } from "./reviewJournal.js";
 import type { ResolvedGitHubPod } from "./podRuntime.js";
 
@@ -59,44 +66,17 @@ export interface GitHubChatReviews {
 }
 
 type ReviewOperation = typeof GITHUB_SUBMIT_REVIEW | typeof GITHUB_REPLY_TO_REVIEW_COMMENT;
-type Effect = Pick<
-  GitHubReviewDraft,
-  "body" | "head" | "repository" | "number" | "digest" | "comments"
->;
-
-function requestedReviewEvent(text: string): GitHubReviewEvent | undefined {
-  if (
-    !/^\s*(?:(?:please|can you|could you|bitte|kannst du)\s+){0,2}(?:publish|submit|post|approve|request changes|comment|veröffentliche|sende|genehmige|gib|fordere|kommentiere)\b/iu.test(
-      text,
-    )
-  )
-    return undefined;
-  if (
-    /(?:\brequest(?:s|ed)? changes\b|\bchange request\b|änderungswünsche?|änderungen anfordern|fordere.*änderungen)/iu.test(
-      text,
-    )
-  )
-    return "REQUEST_CHANGES";
-  if (/\b(?:approve|approval|genehmige|freigeben|freigabe|gib.*frei)\b/iu.test(text))
-    return "APPROVE";
-  return "COMMENT";
-}
-
 function writeIdentity(
   invocationId: string,
   operation: ReviewOperation,
-  effect: Effect,
-  event: GitHubReviewEvent,
-  replyTo?: number,
+  repositoryId: number,
+  githubReview: GitHubReviewConfirmation,
 ): GitHubReviewWriteIdentity {
-  const githubReview = gitHubReviewConfirmation(effect, event, replyTo);
   return {
     invocationId,
     operation,
     githubReview,
-    actionDigest: sha256Hex(
-      canonicalise({ operation, repositoryId: effect.repository.id, githubReview }),
-    ),
+    actionDigest: sha256Hex(canonicalise({ operation, repositoryId, githubReview })),
   };
 }
 
@@ -243,11 +223,13 @@ async function submitGuard(
   event: GitHubReviewEvent,
   invocationId: string,
   signal: AbortSignal,
-  journal: GitHubReviewSubmitPorts["journal"],
 ): Promise<WriteGuard | undefined> {
-  if (journal.attempted(gitHubReviewEffectKey(draft, event)))
-    return { current: options.current, consume: (): boolean => false };
-  const action = writeIdentity(invocationId, GITHUB_SUBMIT_REVIEW, draft, event);
+  const action = writeIdentity(
+    invocationId,
+    GITHUB_SUBMIT_REVIEW,
+    draft.repository.id,
+    gitHubReviewConfirmation(draft, event),
+  );
   const guard = await takeApproval(options, action, signal);
   const log = options.deps.githubConnections?.activityLog;
   if (guard !== undefined && log !== undefined)
@@ -272,7 +254,12 @@ async function submitReview(
   const event = requestedReviewEvent(options.message.content);
   if (draft === undefined || event === undefined || ports === undefined)
     return reportWorkflow(options, "confirm", NOT_CONFIRMED);
-  const guard = await submitGuard(options, draft, event, invocationId, signal, ports.journal);
+  if (!ports.journal.attempted(gitHubReviewEffectKey(draft, event))) {
+    const invalid = await validateGitHubReviewPublication(ports.read, draft, event);
+    if (invalid !== undefined)
+      return reportWorkflow(options, "confirm", { outcome: "refused", reason: invalid });
+  }
+  const guard = await submitGuard(options, draft, event, invocationId, signal);
   if (guard === undefined) return reportWorkflow(options, "confirm", NOT_CONFIRMED);
   const result = await publishGitHubReview(guardedWritePorts(ports, guard), draft, event);
   if (result.outcome === "published") drafts.complete(id);
@@ -280,16 +267,6 @@ async function submitReview(
 }
 
 type Reply = Parameters<GitHubReviewToolSession["reply"]>[0];
-
-function hasReplyIntent(content: string): boolean {
-  return /^\s*(?:(?:please|can you|could you|bitte|kannst du)\s+){0,2}(?:reply|antworte|antworten)\b/iu.test(
-    content,
-  );
-}
-
-function requestedReply(content: string, id: number): boolean {
-  return hasReplyIntent(content) && content.match(/\d+/gu)?.includes(String(id)) === true;
-}
 
 async function replyReview(
   options: ChatReviewOptions,
@@ -301,30 +278,24 @@ async function replyReview(
   const { pull } = reply.access;
   if (
     ports === undefined ||
-    !requestedReply(options.message.content, reply.comment) ||
+    requestedReplyComment(options.message.content) !== reply.comment ||
     reply.body.length === 0
   )
     return reportWorkflow(options, "reply", NOT_CONFIRMED);
   if (pull.state === "closed")
     return reportWorkflow(options, "reply", { outcome: "refused", reason: "closed-pull-request" });
-  const head = pull.snapshot.head;
+  const target = await readGitHubReviewReplyTarget(ports.read, reply);
+  if ("reason" in target)
+    return reportWorkflow(options, "reply", { outcome: "refused", reason: target.reason });
   const action = writeIdentity(
     invocationId,
     GITHUB_REPLY_TO_REVIEW_COMMENT,
-    {
-      repository: pull.repository,
-      number: pull.number,
-      head,
-      body: reply.body,
-      comments: [],
-      digest: sha256Hex(reply.body),
-    },
-    "COMMENT",
-    reply.comment,
+    pull.repository.id,
+    gitHubReplyConfirmation(reply, target),
   );
   const guard = await takeApproval(options, action, signal);
   if (guard === undefined) return reportWorkflow(options, "reply", NOT_CONFIRMED);
-  const result = await publishGitHubReviewReply(guardedWritePorts(ports, guard), reply);
+  const result = await publishGitHubReviewReply(guardedWritePorts(ports, guard), reply, target);
   return reportWorkflow(options, "reply", result);
 }
 
@@ -343,7 +314,9 @@ export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatR
         return /\b(?:draft|stage|prepare|entwurf|entwirf|bereite|verfasse)\b/iu.test(text);
       if (operation === GITHUB_SUBMIT_REVIEW)
         return requestedReviewEvent(text) !== undefined && drafts.latest() !== undefined;
-      return operation === GITHUB_REPLY_TO_REVIEW_COMMENT && hasReplyIntent(text);
+      return (
+        operation === GITHUB_REPLY_TO_REVIEW_COMMENT && requestedReplyComment(text) !== undefined
+      );
     },
     guidance: (): string | undefined => {
       const current = drafts.latest();
@@ -354,7 +327,7 @@ export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatR
           outcome: "completed",
           count: 1,
         });
-      return `The open GitHub review draft is ${current.id} with digest ${current.digest}. Use these exact values if the person asks to publish it.`;
+      return `The open GitHub review draft is ${current.id} with digest ${current.digest}. Use these exact values if the person asks to publish it. If the person needs to clarify their intent, offer one of the explicit commands: Publish as a comment, Approve the pull request, or Request changes.`;
     },
     forInvocation: (actionId, signal, guard): GitHubReviewToolSession => {
       const invocation = {

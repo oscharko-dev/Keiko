@@ -24,12 +24,21 @@ export const MAX_GITHUB_POD_REPOSITORIES = 50;
 
 export const GITHUB_REVIEW_EVENTS = ["COMMENT", "APPROVE", "REQUEST_CHANGES"] as const;
 export type GitHubReviewEvent = (typeof GITHUB_REVIEW_EVENTS)[number];
+export const GITHUB_REVIEW_BODY_MAX = 65_536;
 
 export interface GitHubReviewInlineComment {
   readonly path: string;
   readonly line: number;
   readonly side: "LEFT" | "RIGHT";
   readonly body: string;
+}
+
+export interface GitHubReviewReplyTarget {
+  readonly id: number;
+  readonly author: string;
+  readonly path: string;
+  readonly line: number | null;
+  readonly excerpt: string;
 }
 
 export interface GitHubReviewConfirmation {
@@ -40,7 +49,7 @@ export interface GitHubReviewConfirmation {
   readonly body: string;
   readonly comments: readonly GitHubReviewInlineComment[];
   readonly digest: string;
-  readonly replyTo?: number;
+  readonly replyTo?: GitHubReviewReplyTarget;
 }
 
 const REVIEW_EVENTS: ReadonlySet<unknown> = new Set(GITHUB_REVIEW_EVENTS);
@@ -53,6 +62,26 @@ function reviewTextFits(value: unknown, limit: number): boolean {
   return typeof value === "string" && value.length > 0 && value.length <= limit;
 }
 
+export function isGitHubReviewBody(value: unknown): value is string {
+  if (typeof value !== "string" || !reviewTextFits(value, GITHUB_REVIEW_BODY_MAX * 2)) return false;
+  return (
+    value.length <= GITHUB_REVIEW_BODY_MAX || Array.from(value).length <= GITHUB_REVIEW_BODY_MAX
+  );
+}
+
+function validReviewReplyTarget(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 5 &&
+    positiveReviewCount(value.id) &&
+    reviewTextFits(value.author, 128) &&
+    reviewTextFits(value.path, 1024) &&
+    (value.line === null || positiveReviewCount(value.line)) &&
+    typeof value.excerpt === "string" &&
+    value.excerpt.length <= 640
+  );
+}
+
 function validInlineComment(value: unknown): boolean {
   return (
     isRecord(value) &&
@@ -60,13 +89,14 @@ function validInlineComment(value: unknown): boolean {
     reviewTextFits(value.path, 1024) &&
     positiveReviewCount(value.line) &&
     (value.side === "LEFT" || value.side === "RIGHT") &&
-    reviewTextFits(value.body, 131_072)
+    isGitHubReviewBody(value.body)
   );
 }
 
 function reviewTargetValid(value: Record<string, unknown>): boolean {
   return (
-    (value.replyTo === undefined || positiveReviewCount(value.replyTo)) &&
+    (value.replyTo === undefined ||
+      (value.event === "COMMENT" && validReviewReplyTarget(value.replyTo))) &&
     typeof value.repository === "string" &&
     /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\/[A-Za-z0-9._-]{1,100}$/u.test(value.repository) &&
     positiveReviewCount(value.number) &&
@@ -81,7 +111,7 @@ export function isGitHubReviewConfirmation(value: unknown): value is GitHubRevie
     isRecord(value) &&
     Object.keys(value).length === (value.replyTo === undefined ? 7 : 8) &&
     reviewTargetValid(value) &&
-    reviewTextFits(value.body, 131_072) &&
+    isGitHubReviewBody(value.body) &&
     typeof value.digest === "string" &&
     /^[a-f0-9]{64}$/u.test(value.digest) &&
     Array.isArray(value.comments) &&

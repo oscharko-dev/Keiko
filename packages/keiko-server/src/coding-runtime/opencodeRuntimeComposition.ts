@@ -2,7 +2,12 @@ import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/go
 import { CODING_JIRA_SERVER_NAME } from "./codingJiraPodBinding.js";
 import { CODING_GITHUB_SERVER_NAME } from "./codingGitHubPodMcp.js";
 import type { CodingGitHubReviewAdmission } from "./codingGitHubReviews.js";
-import { GITHUB_SUBMIT_REVIEW } from "@oscharko-dev/keiko-connectors/github-provider";
+import {
+  GITHUB_REPLY_TO_REVIEW_COMMENT,
+  GITHUB_SUBMIT_REVIEW,
+  gitHubReviewWorkflowMessage,
+  type GitHubReviewSubmitFailure,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
   bindNativeMcpHumanTurn,
@@ -4760,9 +4765,9 @@ function nativePolicyResult(
 ): OpenCodeToolBridgeResponse {
   const { outcome } = settled;
   if (outcome === "allowed" || outcome === "approved") return nativePolicyResponse("allow");
+  if (settled.refusal !== undefined) return nativePolicyResponse("deny", settled.refusal);
   if (outcome === "authority-refused" || outcome === "cancelled")
     return nativePolicyResponse("deny", nativeAuthorityRefusalMessage(settled.authority?.reason));
-  if (settled.refusal !== undefined) return nativePolicyResponse("deny", settled.refusal);
   if (decision.effect === "deny") return nativePolicyResponse("deny", decision.message);
   return nativePolicyResponse(
     "deny",
@@ -4995,28 +5000,39 @@ export function withJiraWriteReview(
 }
 
 type Ask = Extract<OpenCodeNativePolicyDecision, { readonly effect: "ask" }>;
+type ReviewedAsk =
+  | { readonly decision: Ask; readonly digest?: string }
+  | { readonly reason: GitHubReviewSubmitFailure };
 
 function githubWriteAsk(
   decision: Ask,
   run: PreparedRun,
   request: OpenCodeNativePolicyRequest,
   deps: ToolBridgeExecutionDeps,
-): { readonly decision: Ask; readonly digest?: string } | undefined {
+  signal: AbortSignal | undefined,
+): Promise<ReviewedAsk> {
   const tool = run.mcp?.actions.get(request.permission)?.mutation;
-  if (tool?.serverName !== CODING_GITHUB_SERVER_NAME || tool.toolName !== GITHUB_SUBMIT_REVIEW)
-    return { decision: withJiraWriteReview(decision, run, request, deps) };
-  return exactGitHubWriteAsk(decision, request, deps.githubWriteReview);
+  if (
+    tool?.serverName !== CODING_GITHUB_SERVER_NAME ||
+    (tool.toolName !== GITHUB_SUBMIT_REVIEW && tool.toolName !== GITHUB_REPLY_TO_REVIEW_COMMENT)
+  )
+    return Promise.resolve({ decision: withJiraWriteReview(decision, run, request, deps) });
+  return exactGitHubWriteAsk(decision, tool.toolName, request, deps.githubWriteReview, signal);
 }
 
-function exactGitHubWriteAsk(
+async function exactGitHubWriteAsk(
   decision: Ask,
+  tool: string,
   request: OpenCodeNativePolicyRequest,
   owner: CodingGitHubReviewAdmission | undefined,
-): { readonly decision: Ask; readonly digest: string } | undefined {
+  signal: AbortSignal | undefined,
+): Promise<ReviewedAsk> {
   const args = request.mcpInput === undefined ? undefined : jsonArguments(request.mcpInput);
-  const preview = args === undefined ? undefined : owner?.preview(args);
   const nativeAction = decision.event.nativeAction;
-  if (preview === undefined || nativeAction === undefined) return undefined;
+  if (args === undefined || nativeAction === undefined || owner === undefined)
+    return { reason: "confirmation-required" };
+  const preview = await owner.preview(tool, args, signal);
+  if ("reason" in preview) return preview;
   const digest = sha256Hex(canonicalise(preview));
   return {
     digest,
@@ -5066,11 +5082,11 @@ async function humanDecidedOutcome(
   let outcome: OpenCodeNativePolicyOutcome = "allowed";
   let reviewedGitHubDigest: string | undefined;
   if (decision.effect === "ask") {
-    const ask = githubWriteAsk(decision, run, request, deps);
-    if (ask === undefined)
+    const ask = await githubWriteAsk(decision, run, request, deps, signal);
+    if ("reason" in ask)
       return {
         outcome: "authority-refused",
-        refusal: "Stage the exact GitHub review before asking for confirmation.",
+        refusal: gitHubReviewWorkflowMessage(ask.reason),
       };
     reviewedGitHubDigest = ask.digest;
     outcome = await nativePolicyHumanDecision(run, ask.decision, signal, deps, context.approvals);

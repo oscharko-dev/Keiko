@@ -46,7 +46,15 @@ function fixture(): {
   const seen = new Set<string>();
   const consume = vi.fn(() => true);
   const write = vi.fn<GitHubReviewSubmitPorts["write"]>((operation) => {
-    expect(operation).toMatchObject({ kind: "create-review", head, body });
+    expect(operation).toEqual({
+      kind: "create-review",
+      repositoryId: draft.repository.id,
+      number: draft.number,
+      head,
+      body,
+      event: "APPROVE",
+      comments: draft.comments,
+    });
     review = { id: 42, user: { id: draft.accountId }, commit_id: head, state: "APPROVED", body };
     return Promise.reject(new Error("Synthetic lost response"));
   });
@@ -57,12 +65,16 @@ function fixture(): {
     failure: vi.fn(),
     journal: {
       attempted: (key) => seen.has(key),
+      matches: (key) => seen.has(key),
       begin: (key, guard) => {
         if (seen.has(key) || !guard()) return false;
         seen.add(key);
         return true;
       },
-      settled: vi.fn(),
+      settled: (key, result) => {
+        if (result.outcome === "refused" && result.providerRejection !== undefined)
+          seen.delete(key);
+      },
     },
     read: (operation) => {
       if (operation.kind !== "rest") throw new Error("Unexpected operation");
@@ -99,7 +111,47 @@ it("reconciles one review after GitHub applied the write and lost the response",
     publishGitHubReview(ports, { ...draft, id: "second-draft" }, "APPROVE"),
   ).resolves.toMatchObject({ outcome: "published", reviewId: 42, reconciled: true });
   expect(write).toHaveBeenCalledTimes(1);
-  expect(consume).toHaveBeenCalledTimes(1);
+  expect(consume).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a native rate-limit refusal retryable with fresh confirmation", async () => {
+  const { ports, write, consume } = fixture();
+  write.mockResolvedValueOnce({
+    kind: "response",
+    status: 429,
+    headers: new Headers({ "retry-after": "60" }),
+    body: {
+      message: "You have exceeded a secondary rate limit.",
+      documentation_url:
+        "https://docs.github.com/rest/using-the-rest-api/rate-limits-for-the-rest-api",
+    },
+  });
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
+    outcome: "refused",
+    reason: "secondary-rate-limit",
+    providerRejection: 429,
+  });
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toMatchObject({
+    outcome: "published",
+    reviewId: 42,
+  });
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(consume).toHaveBeenCalledTimes(2);
+});
+
+it.each([503, 408, 429])("reconciles an unproven HTTP %i without sending again", async (status) => {
+  const { ports, write, consume } = fixture();
+  write.mockResolvedValueOnce({ kind: "response", status, headers: new Headers(), body: {} });
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
+    outcome: "refused",
+    reason: "outcome-unknown",
+  });
+  await expect(publishGitHubReview(ports, draft, "APPROVE")).resolves.toEqual({
+    outcome: "refused",
+    reason: "outcome-unknown",
+  });
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(consume).toHaveBeenCalledTimes(2);
 });
 
 it.each([

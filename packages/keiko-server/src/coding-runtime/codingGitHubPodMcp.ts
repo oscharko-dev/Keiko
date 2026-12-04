@@ -299,7 +299,9 @@ class CodingGitHubPodService implements CodingGitHubPods {
       return this.#entry(binding, authority).reviews;
     };
     return {
-      preview: (args) => reviews()?.preview(args),
+      preview: (tool, args, signal) =>
+        reviews()?.preview(tool, args, signal) ??
+        Promise.resolve({ reason: "confirmation-required" }),
       authorize: (request) => reviews()?.authorize(request) === true,
     };
   }
@@ -366,7 +368,7 @@ class CodingGitHubPodService implements CodingGitHubPods {
             binding,
             authority,
             transport: dependencies,
-            current: () => !lifetime.signal.aborted && this.#current(binding) !== undefined,
+            current: () => (lifetime.signal.aborted ? undefined : this.#current(binding)?.binding),
           });
     const host = this.#host(binding, dependencies, current, reviews, lifetime);
     const endpoint = createMcpRelayEndpoint(
