@@ -115,21 +115,70 @@ function containsEscapedDocument(input: GitHubReviewContent): boolean {
   ].some(escapedBreaksOnly);
 }
 
+function unlinkedFilePath(text: string): boolean {
+  return (text.match(/[\p{L}\p{N}_./-]+/gu) ?? []).some((token) => {
+    const slash = token.lastIndexOf("/");
+    return slash > 0 && /\.[\p{L}\p{N}]/u.test(token.slice(slash + 1));
+  });
+}
+
+function sourceName(value: string): string {
+  return value.normalize("NFC").toLowerCase().replaceAll(/\s+/gu, " ").trim();
+}
+
+function namedEvidence(
+  links: ReadonlyMap<string, GitHubReviewEvidenceLink>,
+): readonly { readonly name: string; readonly pattern: RegExp }[] {
+  const names = new Set([...links.values()].map(({ label }) => sourceName(label)));
+  return [...names]
+    .filter((name) => name !== "")
+    .sort((left, right) => right.length - left.length)
+    .map((name) => {
+      const literal = name.replaceAll(/[.*+?^$(){}|[\]\\]/gu, String.raw`\$&`);
+      return {
+        name,
+        pattern: new RegExp(String.raw`(?<![\p{L}\p{N}_/-])${literal}(?![\p{L}\p{N}_/-])`, "gu"),
+      };
+    });
+}
+
+function namesLinkedSources(
+  text: string,
+  cited: ReadonlySet<string>,
+  sources: ReturnType<typeof namedEvidence>,
+): boolean {
+  if (/https?:\/\//iu.test(text)) return false;
+  let remaining = sourceName(text);
+  // Match longer names first so a cited "Build UI" does not separately name a check called "Build".
+  for (const { name, pattern } of sources) {
+    pattern.lastIndex = 0;
+    if (!pattern.test(remaining)) continue;
+    if (!cited.has(name)) return false;
+    remaining = remaining.replaceAll(pattern, " ");
+  }
+  return !unlinkedFilePath(remaining);
+}
+
 export function renderGitHubReviewEvidence(
   links: ReadonlyMap<string, GitHubReviewEvidenceLink>,
   statements: readonly GitHubReviewEvidenceStatement[],
 ): readonly string[] {
+  const sources = namedEvidence(links);
   return statements.flatMap((statement) => {
     const text = gitHubReviewProse(statement.text);
-    const evidence = [...new Set(statement.evidence)].flatMap((key) => {
-      const link = links.get(key);
-      if (link === undefined) return [];
-      const label = gitHubReviewProse(link.label).replaceAll("]", String.raw`\]`);
-      return [`[${label}](${link.href})`];
+    const ids = [...new Set(statement.evidence)];
+    const evidence = ids.flatMap((id) => {
+      const link = links.get(id);
+      return link === undefined ? [] : [link];
     });
-    return text.length === 0 || evidence.length === 0
-      ? []
-      : [`- ${text.replaceAll("\n", " ")} (${evidence.join(", ")})`];
+    if (text.length === 0 || evidence.length === 0 || evidence.length !== ids.length) return [];
+    const cited = new Set(evidence.map(({ label }) => sourceName(label)));
+    if (!namesLinkedSources(text, cited, sources)) return [];
+    const anchors = evidence.map(({ label, href }) => {
+      const escaped = gitHubReviewProse(label).replaceAll("]", String.raw`\]`);
+      return "[" + escaped + "](" + href + ")";
+    });
+    return ["- " + text.replaceAll("\n", " ") + " (" + anchors.join(", ") + ")"];
   });
 }
 

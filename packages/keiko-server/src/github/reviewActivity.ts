@@ -119,6 +119,7 @@ export interface GitHubReviewAnswerObservation {
   readonly language: GitHubReviewLanguage;
   readonly accepted: number;
   readonly omitted: number;
+  readonly independent: number;
 }
 
 const SUMMARY_ANSWER = defineActivityLogOperation({
@@ -143,6 +144,7 @@ const SUMMARY_ANSWER = defineActivityLogOperation({
     },
     accepted: { type: "integer", dataClass: "count", required: true },
     omitted: { type: "integer", dataClass: "count", required: true },
+    independent: { type: "integer", dataClass: "count", required: true },
   },
   causal: "correlation",
   lifecycle: "end",

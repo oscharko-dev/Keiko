@@ -1629,7 +1629,8 @@ An expired summary snapshot or a legacy template continuation uses the closed
 
 `github.review.summary-answer` records how ordinary Chat presented the summary. It records
 `linked`, `facts-only`, or `facts-unavailable`, the UI language, and the number of accepted and
-omitted statements. The facts event and answer event share a correlation. For an unstructured
+omitted GitHub statements plus the number of excerpts from independently completed results. The
+facts event and answer event share a correlation. For an unstructured
 answer, `omitted` counts the rejected answer once. The event carries no prose or evidence labels,
 IDs, or links. When the Chat uses its single tool-free correction to request linked evidence, the
 existing Chat correction operation records the closed `github-review-evidence` kind.

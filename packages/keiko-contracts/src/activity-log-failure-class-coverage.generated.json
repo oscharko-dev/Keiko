@@ -40846,6 +40846,12 @@
               "required": true
             },
             {
+              "name": "independent",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "language",
               "type": "string",
               "dataClass": "closed-enum",

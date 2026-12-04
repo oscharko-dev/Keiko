@@ -553,12 +553,16 @@ it("keeps an uncited model risk out of the ordinary GitHub Chat summary", async 
   expect(guidance.map(({ content }) => content).join("\n")).toContain(
     "Write the review summary, all authored sections, findings, and inline comments in the selected template's language.",
   );
-  expect(lastNativeResult(f)?.data).toMatchObject({
+  const summary = lastNativeResult(f)?.data;
+  expect(summary).toMatchObject({
     operation: "github.review-summary",
     outcome: "succeeded",
     factSourcesMissing: 0,
-    evidence: expect.arrayContaining([expect.objectContaining({ label: "src/deploy.ts" })]),
   });
+  expect(summary).toHaveProperty(
+    "evidence",
+    expect.arrayContaining([expect.objectContaining({ label: "src/deploy.ts" })]),
+  );
   const answer = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "assistant");
   expect(answer?.content).not.toContain(unsupported);
   expect(answer?.content).toContain("GitHub summary");
@@ -617,6 +621,48 @@ it("renders each accepted Chat risk with the known native link and withholds unk
     omitted: 2,
   });
   expect(receipt).not.toMatch(/Deployment needs a second look|Deployment readiness|check_run_id/u);
+});
+
+it("omits a Chat risk when its evidence covers a check but not the file it names", async () => {
+  const misbound = "A rollback may need manual work in src/deploy.ts.";
+  const f = await fixture({
+    actions: [SUMMARY_READ],
+    githubReply: reviewSummaryReply,
+    finalText: JSON.stringify({
+      changes: [],
+      risks: [{ text: misbound, evidence: ["run-42"] }],
+    }),
+  });
+  const result = await send(f, "Explain the risks of pull request #7", "unlinked-file-risk");
+  expect(result.status).toBe(200);
+  const answer = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "assistant");
+  expect(answer?.content).not.toContain(misbound);
+  expect(answer?.content).toContain(SUMMARY_CHECK_LINK);
+});
+
+it("keeps a requested MCP result alongside the grounded GitHub summary after correction", async () => {
+  const unsupported = "An independent result says src/deploy.ts cannot roll back.";
+  const f = await fixture({
+    actions: [SUMMARY_READ, { name: CONFIGURED_READ, arguments: {} }],
+    githubReply: reviewSummaryReply,
+    finalText: "The configured status is Synthetic third source response. Check the deployment.",
+    repairedText: JSON.stringify({
+      changes: [],
+      risks: [{ text: "Check the deployment.", evidence: ["run-42"] }],
+      other: [unsupported],
+    }),
+  });
+  const mcp = installConfiguredRead(f.deps);
+  const result = await send(f, "Explain pull request #7 and read the configured status.");
+  expect(result.status).toBe(200);
+  expect(mcp).toHaveBeenCalledOnce();
+  const answer = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "assistant");
+  expect(answer?.content).toContain(SUMMARY_CHECK_LINK);
+  expect(answer?.content).toContain("Synthetic third source response");
+  expect(answer?.content).not.toContain(unsupported);
+  const event = f.activity.events.find(({ op }) => op === "github.review.summary-answer");
+  expect(event?.extra).toMatchObject({ independent: 1 });
+  expect(JSON.stringify(event)).not.toContain("Synthetic third source response");
 });
 
 it("answers a German approval request without a draft before any model or GitHub call", async () => {

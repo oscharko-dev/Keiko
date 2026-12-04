@@ -6,7 +6,7 @@ import {
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { codingGitHubServerDefinition } from "../../packages/keiko-server/src/coding-runtime/codingGitHubPodMcp.js";
-import { GITHUB_CHAT_GUIDANCE } from "../../packages/keiko-server/src/github/chatCatalogRuntime.js";
+import { gitHubChatGuidance } from "../../packages/keiko-server/src/github/chatCatalogRuntime.js";
 
 it("preserves the complete GitHub read catalog and the declarations offered in Chat and Coding", () => {
   const operations = githubReadOperations().map(({ declaration, ...operation }) => {
@@ -39,8 +39,8 @@ it("preserves the complete GitHub read catalog and the declarations offered in C
         description: coding.description,
         tools: Object.entries(coding.tools),
       },
-      guidance: GITHUB_CHAT_GUIDANCE,
+      guidance: { en: gitHubChatGuidance("en"), de: gitHubChatGuidance("de") },
     }),
   );
-  expect(fingerprint).toBe("91a4462bcb75b45fa131b60a6d54cc79d833a7280d5080b819f15c99e57fff7a");
+  expect(fingerprint).toBe("ef59e259f89260affd3c67e5dd80da25763a10c5893cd8d978870c401ae5b276");
 });

@@ -103,6 +103,7 @@ it("keeps verified risk links, records omitted inputs and recomputes the exact p
       risks: [
         { text: "Linked risk.", evidence: ["file-synthetic"] },
         { text: "Unsupported risk.", evidence: ["missing-id", "https://example.invalid/"] },
+        { text: "The path src/other.ts is unverified.", evidence: ["file-synthetic"] },
       ],
     },
   });
@@ -111,9 +112,10 @@ it("keeps verified risk links, records omitted inputs and recomputes the exact p
   expect(result.body).toContain("- Changed files:");
   expect(result.body).toContain("\n- Checks are green");
   expect(result.body).not.toContain("Unsupported risk.");
+  expect(result.body).not.toContain("src/other.ts");
   expect(result.body).not.toContain("Unplaced");
   expect(result).toMatchObject({
-    omittedRisks: 1,
+    omittedRisks: 2,
     omitted: {
       untemplatedSections: 0,
       templatedDetails: 1,

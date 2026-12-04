@@ -15,6 +15,7 @@ const COPY = {
   en: {
     changes: "What changed",
     risks: "Risks to check",
+    other: "Other results",
     failedCheck: "A GitHub check failed. Review the linked check results before deciding.",
     factsOnly: "See the GitHub summary for the verified facts and sources.",
     unavailable: "The GitHub facts for this summary are unavailable.",
@@ -22,6 +23,7 @@ const COPY = {
   de: {
     changes: "Was sich ändert",
     risks: "Risiken zur Prüfung",
+    other: "Weitere Ergebnisse",
     failedCheck:
       "Eine GitHub-Prüfung ist fehlgeschlagen. Prüfe vor der Entscheidung die verlinkten Ergebnisse.",
     factsOnly: "Die GitHub-Zusammenfassung zeigt die geprüften Fakten und Belege.",
@@ -45,8 +47,9 @@ export const GITHUB_REVIEW_ANSWER_FORMAT = {
     properties: {
       changes: { type: "array", items: STATEMENT_SCHEMA },
       risks: { type: "array", items: STATEMENT_SCHEMA },
+      other: { type: "array", items: { type: "string" } },
     },
-    required: ["changes", "risks"],
+    required: ["changes", "risks", "other"],
     additionalProperties: false,
   },
 } as const satisfies NonNullable<GatewayCallRequest["responseFormat"]>;
@@ -127,16 +130,63 @@ function summarySources(exchanges: readonly ChatToolExchange[]): SummarySources 
   return { completed, failedChecks, links };
 }
 
-function readStatement(
-  raw: unknown,
-  links: ReadonlyMap<string, GitHubReviewEvidenceLink>,
-): readonly GitHubReviewEvidenceStatement[] {
+function readStatement(raw: unknown): readonly GitHubReviewEvidenceStatement[] {
   const entry = plainRecord(raw);
   if (typeof entry?.text !== "string" || !Array.isArray(entry.evidence)) return [];
-  const ids: readonly unknown[] = entry.evidence;
-  const evidence = ids.filter((id): id is string => typeof id === "string" && links.has(id));
-  // A claim that names several sources is only as complete as its least-supported reference.
-  return evidence.length === entry.evidence.length ? [{ text: entry.text, evidence }] : [];
+  const evidence: readonly unknown[] = entry.evidence;
+  return evidence.every((id): id is string => typeof id === "string")
+    ? [{ text: entry.text, evidence }]
+    : [];
+}
+
+function textLeaves(data: unknown): readonly string[] {
+  if (typeof data === "string") return [data];
+  if (Array.isArray(data)) return (data as readonly unknown[]).flatMap(textLeaves);
+  return Object.values(plainRecord(data) ?? {}).flatMap(textLeaves);
+}
+
+/** Use the same readable text blocks that a configured MCP connector made available to Chat. */
+function readableConnectorText(data: unknown): readonly string[] {
+  const blocks = plainRecord(data)?.content;
+  if (!Array.isArray(blocks)) return [];
+  return (blocks as readonly unknown[]).flatMap((raw) => {
+    const block = plainRecord(raw);
+    return block?.type === "text" && typeof block.text === "string" ? [block.text] : [];
+  });
+}
+
+/** Independently settled results can contribute literal excerpts to the same assistant answer. */
+function independentExcerpts(
+  exchanges: readonly ChatToolExchange[],
+  raw: unknown,
+): readonly string[] {
+  const other: readonly unknown[] = Array.isArray(raw) ? raw : [];
+  const requested = other.filter(
+    (line): line is string => typeof line === "string" && line.trim() !== "",
+  );
+  const excerpts = exchanges.flatMap(({ result }) => {
+    const source = result?.toolRef?.canonicalId;
+    if (
+      result?.status !== "completed" ||
+      source === undefined ||
+      source.startsWith("keiko.github.")
+    )
+      return [];
+    const leaves = requested.length === 0 ? [] : textLeaves(result.data);
+    const selected = requested.filter((quote) => leaves.some((leaf) => leaf.includes(quote)));
+    return selected.length > 0 ? selected : readableConnectorText(result.data);
+  });
+  return [...new Set(excerpts.map((line) => line.trim()).filter(Boolean))];
+}
+
+function quoteExcerpt(text: string): string {
+  return (
+    "> " +
+    text
+      .replaceAll(/[\\_*~\x60[\]<>|&]/gu, String.raw`\$&`)
+      .replaceAll(/\r\n?/gu, "\n")
+      .replaceAll("\n", "\n> ")
+  );
 }
 
 function renderGroup(
@@ -145,10 +195,7 @@ function renderGroup(
 ): { readonly lines: readonly string[]; readonly omitted: number } {
   if (!Array.isArray(raw)) return { lines: [], omitted: 0 };
   const rows: readonly unknown[] = raw;
-  const lines = renderGitHubReviewEvidence(
-    links,
-    rows.flatMap((entry) => readStatement(entry, links)),
-  );
+  const lines = renderGitHubReviewEvidence(links, rows.flatMap(readStatement));
   return { lines, omitted: rows.length - lines.length };
 }
 
@@ -177,9 +224,10 @@ export function gitHubReviewAnswerRepair(
     if (changes.omitted + risks.omitted === 0) return undefined;
   }
   return [
-    "Rewrite the GitHub summary as one JSON object with the array keys changes and risks. Return only the object.",
-    'For every item supply text and evidence, such as {"text":"One concrete plain-language statement","evidence":["the exact ID from the GitHub summary"]}.',
+    "Rewrite the GitHub summary as one JSON object with the array keys changes, risks, and other. Return only the object.",
+    'For each item in changes or risks supply text and evidence, such as {"text":"One concrete plain-language statement","evidence":["the exact ID from the GitHub summary"]}.',
     "Use the facts and evidence already returned. Provide a concrete risk only when that source supports it, and include all of its evidence IDs. Use an empty array when nothing is supported.",
+    "Each named file or check needs its own matching evidence ID. Write independent requested results as exact short text excerpts in other. Use an empty array if this turn has no independent result.",
     "One valid source ID in this turn is " + exampleId + ".",
   ].join(" ");
 }
@@ -192,12 +240,20 @@ export function renderGitHubChatReviewAnswer(
   const sources = summarySources(exchanges);
   if (sources === undefined) return undefined;
   const copy = COPY[language];
+  const response = reviewProposal(answer);
+  const independent = independentExcerpts(exchanges, response?.other);
+  const other = summarySection(copy.other, independent.map(quoteExcerpt));
   if (!sources.completed)
     return {
-      content: copy.unavailable,
-      observation: { outcome: "facts-unavailable", language, accepted: 0, omitted: 1 },
+      content: [copy.unavailable, ...other].join("\n\n"),
+      observation: {
+        outcome: "facts-unavailable",
+        language,
+        accepted: 0,
+        omitted: 1,
+        independent: independent.length,
+      },
     };
-  const response = reviewProposal(answer);
   const changes = renderGroup(response?.changes, sources.links);
   const risks = renderGroup(response?.risks, sources.links);
   const accepted = changes.lines.length + risks.lines.length;
@@ -211,9 +267,16 @@ export function renderGitHubChatReviewAnswer(
     ...(accepted === 0 ? [copy.factsOnly] : []),
     ...summarySection(copy.changes, changes.lines),
     ...summarySection(copy.risks, riskLines),
+    ...other,
   ];
   return {
     content: sections.join("\n\n"),
-    observation: { outcome: accepted === 0 ? "facts-only" : "linked", language, accepted, omitted },
+    observation: {
+      outcome: accepted === 0 ? "facts-only" : "linked",
+      language,
+      accepted,
+      omitted,
+      independent: independent.length,
+    },
   };
 }
