@@ -2682,6 +2682,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "GitHub hat die Veröffentlichung bestätigt. Keiko konnte den lokalen Beleg nicht aktualisieren.",
   "githubReview.refused": "GitHub-Review-Aktion abgelehnt",
   "githubReview.verifiedPrevious": "Früheres GitHub-Review verifiziert",
+  "githubReview.verifiedPreviousReply": "Frühere GitHub-Antwort verifiziert",
   "githubReview.replyPublished": "GitHub-Antwort veröffentlicht",
   "githubReview.confirm": "GitHub-Review bestätigen",
   "githubReview.confirmReply": "GitHub-Antwort bestätigen",

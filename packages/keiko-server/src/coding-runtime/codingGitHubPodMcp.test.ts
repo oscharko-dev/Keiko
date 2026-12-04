@@ -113,7 +113,10 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
         name: "github.submit-review",
         arguments: { draftId, digest, event: "COMMENT" },
       }),
-    ).resolves.toMatchObject({ isError: true });
+    ).resolves.toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: "The tool call failed. Nothing was changed." }],
+    });
     expect(f.fetchImpl).not.toHaveBeenCalled();
     expect(f.activity.events.find(({ op }) => op === "github.review.workflow")).toMatchObject({
       extra: { phase: "confirm", outcome: "refused", reason: "confirmation-required" },

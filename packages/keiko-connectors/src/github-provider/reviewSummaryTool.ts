@@ -217,9 +217,10 @@ function summaryData(
     ...(visible.hasMore ? { nextPage: page + 1 } : {}),
     ...(visible.partial ? { rule: GITHUB_READ_INCOMPLETE_RULE } : {}),
   };
-  return new TextEncoder().encode(JSON.stringify(data)).byteLength <= MAX_TEXT_BYTES
-    ? { data }
-    : githubReadRefusal("github-response-unavailable");
+  if (new TextEncoder().encode(JSON.stringify(data)).byteLength <= MAX_TEXT_BYTES) return { data };
+  return {
+    data: { ...data, evidence: [], truncated: true, rule: GITHUB_READ_INCOMPLETE_RULE },
+  };
 }
 
 async function pinnedFacts(

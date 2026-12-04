@@ -2531,6 +2531,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "GitHub confirmed the publication. Keiko could not update its local record.",
   "githubReview.refused": "GitHub review action refused",
   "githubReview.verifiedPrevious": "Earlier GitHub review verified",
+  "githubReview.verifiedPreviousReply": "Earlier GitHub reply verified",
   "githubReview.replyPublished": "GitHub reply published",
   "githubReview.confirm": "Confirm GitHub review",
   "githubReview.confirmReply": "Confirm GitHub reply",

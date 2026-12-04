@@ -482,7 +482,11 @@ function operationTitle(
 function workflowTitle(operation: string, data: GitHubResultRecord): WidgetMessageKey | undefined {
   if (data.outcome === "refused") return "githubReview.refused";
   if (data.outcome === "staged") return "githubReview.draft";
-  if (data.outcome === "observed") return "githubReview.verifiedPrevious";
+  if (data.outcome === "observed") {
+    return operation === "github.reply-to-review-comment"
+      ? "githubReview.verifiedPreviousReply"
+      : "githubReview.verifiedPrevious";
+  }
   return OPERATIONS.get(operation);
 }
 

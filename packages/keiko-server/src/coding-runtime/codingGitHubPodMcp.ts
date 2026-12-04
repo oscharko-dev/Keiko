@@ -16,6 +16,7 @@ import {
   createManagedMcpHost,
   createMcpRelayEndpoint,
   ManagedMcpError,
+  noEffectError,
 } from "@oscharko-dev/keiko-mcp";
 import { localConnectorPodOwnerDigest } from "../connector-pod-lifecycle.js";
 import { recordGitHubPodBinding } from "../github/podActivity.js";
@@ -151,9 +152,9 @@ function nativeConnection(
       return nativeTools(host);
     },
     call: async (name, args, context): ReturnType<ExternalMcpConnection["call"]> => {
-      if (current(context) === undefined) throw denied();
+      if (current(context) === undefined) throw noEffectError("not-admitted");
       const githubWrite = TOOLS[name] === "write" ? reviews?.consume(name, args) : undefined;
-      if (TOOLS[name] === "write" && githubWrite === undefined) throw denied();
+      if (TOOLS[name] === "write" && githubWrite === undefined) throw noEffectError("not-admitted");
       return githubCall(
         host,
         name,

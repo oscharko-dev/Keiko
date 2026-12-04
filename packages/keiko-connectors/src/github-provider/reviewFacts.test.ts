@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
 import { Lexer, type Token, type Tokens } from "marked";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { githubConnectionEndpoints } from "../github-connection-url.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
 import { readGitHubReviewFacts, renderGitHubReviewFacts } from "./reviewFacts.js";
 import type { GitHubReviewToolSession } from "./reviewTools.js";
@@ -315,6 +316,46 @@ it("keeps a summary card's facts across turns and expires its page when the head
   await expect(summary.execute({ number: 2, page: 2 }, next)).resolves.toMatchObject({
     data: { reason: "review-page-expired" },
   });
+});
+
+it("keeps summary counts available when the evidence links exceed the result budget", async () => {
+  const endpoints = githubConnectionEndpoints(
+    `https://enterprise.fixture.invalid/${"x".repeat(1970)}`,
+  );
+  if (endpoints === undefined) throw new Error("Expected a valid enterprise context path");
+  const filenames = Array.from({ length: 21 }, (_, index) => ({
+    filename: `${String(index)}${"\x60".repeat(248)}/file.ts`,
+  }));
+  const read: GitHubReviewRead = (operation) =>
+    operation.kind === "rest" && operation.path.endsWith("/files")
+      ? reply(filenames)
+      : upstream({ ...upstreamPull, changed_files: filenames.length })(operation);
+  const initial: ManagedMcpInvocationContext = {
+    invocationId: "summary-budget",
+    correlationId: "summary-budget",
+    signal: new AbortController().signal,
+    beforeEffect: () => true,
+  };
+  const summary = createGitHubReadProvider({
+    binding: () => ({ ...binding, endpoints }),
+    request: (_binding, operation) => read(operation),
+    maxTextBytes: () => 2048,
+    activity: { recordRead: vi.fn() },
+    reviewSnapshotOwner: (context) => context,
+    recordReviewFacts: vi.fn(),
+  })
+    .tools()
+    .find(({ name }) => name === "github.review-summary");
+  if (summary === undefined) throw new Error("Expected a GitHub summary tool");
+  const result = await summary.execute({ number: 2 }, initial);
+  expect(result.data).toMatchObject({
+    outcome: "succeeded",
+    factCounts: { files: 21, additions: 17, deletions: 8, areas: 21 },
+    evidence: [],
+    truncated: true,
+    nextPage: 2,
+  });
+  expect(result.data.factBlock).toContain("21");
 });
 
 describe("GitHub review facts", () => {

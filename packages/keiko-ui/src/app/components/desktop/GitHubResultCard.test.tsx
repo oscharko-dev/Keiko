@@ -351,6 +351,44 @@ it.each([
   },
 );
 
+it.each([
+  ["en", "Earlier GitHub reply verified", "Open on GitHub"],
+  ["de", "Frühere GitHub-Antwort verifiziert", "Auf GitHub öffnen"],
+] as const)(
+  "names a verified earlier reply on the card and in Chat in %s",
+  async (locale, title, link) => {
+    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const exchange = {
+      call: { ...call, name: "github_reply_to_review_comment" },
+      result: {
+        ...identity,
+        toolRef: {
+          ...identity.toolRef,
+          canonicalId: "keiko.github.reply.to.review.comment" as CanonicalToolId,
+        },
+        status: "completed",
+        reason: "none",
+        page: { truncated: false, reason: "none", cursor: null },
+        data: {
+          operation: "github.reply-to-review-comment",
+          repository: "fixture/project",
+          number: 33,
+          outcome: "observed",
+          url: "https://github.com/fixture/project/pull/33#discussion_r7",
+        },
+      },
+    } satisfies ChatToolExchange;
+    renderTranscript(exchange);
+    expect(await screen.findByRole("heading", { name: title })).toBeVisible();
+    expect(screen.getByLabelText(new RegExp(title, "u"), { selector: "li" })).toBeVisible();
+    expect(screen.getByRole("link", { name: new RegExp(link, "u") })).toHaveAttribute(
+      "href",
+      "https://github.com/fixture/project/pull/33#discussion_r7",
+    );
+  },
+);
+
 it("names template sources and distinguishes an omitted item from a further page", async () => {
   const first = {
     operation: "github.review-templates",

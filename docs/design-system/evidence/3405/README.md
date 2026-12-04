@@ -1069,3 +1069,8 @@ editor bundle passed B1, B2 and B3 with 424 files and the same measurement finge
 The localized review receipts changed again during review of #4629. The original nine Chromium
 cases passed in 1.6 minutes in Linux arm64 with Node 26.13.1. The three updater records bind the
 revised catalogs and pass the freshness gate. The Editor bundle record remained byte-identical.
+
+The English and German verified-reply labels were added during the review. The original nine
+Chromium cases passed in 1.3 minutes on macOS arm64 with the approved Node 26.13.1 release,
+including real BFF outage recovery. The three updater records bind the revised catalogs. The
+committed captures remain from the earlier Linux run.
