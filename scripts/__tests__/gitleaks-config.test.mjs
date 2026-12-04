@@ -264,6 +264,7 @@ describe(".gitleaks.toml allowlists", () => {
     // SonarCloud reads a credential-shaped literal in this file as a leaked key (S6418).
     expect(repositoryConfig).not.toContain(`${prefix}-${value}`);
     expect(repositoryConfig).not.toMatch(/secret-[0-9a-f]{16}"/u);
+    expect(repositoryConfig).not.toMatch(/TOKEN = "vault-custodied-secret/u);
   });
 
   it("limits the PR #4573 api_key path fixture to its one commit, path, rule and exact line", () => {
