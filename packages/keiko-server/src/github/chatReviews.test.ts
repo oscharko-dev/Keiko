@@ -40,9 +40,6 @@ it.each([
   "Reply to comment 42 with thanks. Keep it as a draft.",
   "Antworte auf Kommentar 42. Vorerst nur als Entwurf.",
   "Antworte auf Kommentar 42 mit Dank. Speichere nur einen Entwurf.",
-  "Reply to comment 42: only draft, do not send.",
-  "Reply to comment 42 with thanks, but keep it as a draft.",
-  "Antworte auf Kommentar 42 mit Dank, aber nur als Entwurf.",
 ])("requires the complete standalone reply command in %j", (command) => {
   expect(requestedReplyComment(command)).toBeUndefined();
   expect(requestedReplyComment(command, true)).toBeUndefined();
@@ -63,7 +60,24 @@ it.each([
   expect(requestedChatReplyComment("Reply to comment 42.", mode)).toBe(42);
   expect(requestedChatReplyComment("Reply to comment 42 with thanks.", mode)).toBe(described);
   expect(requestedChatReplyComment("Antworte auf Kommentar 42 mit Dank.", mode)).toBe(described);
-  expect(
-    requestedChatReplyComment("Reply to comment 42: only draft, do not send.", mode),
-  ).toBeUndefined();
+  expect(requestedChatReplyComment("Reply to comment 42: do not publish the branch.", mode)).toBe(
+    described,
+  );
+  expect(requestedChatReplyComment("Reply to comment 42: do not post secrets in logs.", mode)).toBe(
+    described,
+  );
+  expect(requestedChatReplyComment("Antworte auf Kommentar 42: Bitte nicht senden.", mode)).toBe(
+    described,
+  );
+});
+
+it.each([
+  "Reply to comment 42: only draft, do not send.",
+  "Reply to comment 42 with thanks, but keep it as a draft.",
+  "Reply to comment 42: just prepare it, I will send it myself.",
+  "Antworte auf Kommentar 42 mit Dank, aber nur als Entwurf.",
+])("admits ambiguous descriptions only in confirmation modes %j", (command) => {
+  expect(requestedChatReplyComment(command, "governed-assist")).toBe(42);
+  expect(requestedChatReplyComment(command, "supervised-coding")).toBe(42);
+  expect(requestedChatReplyComment(command, "autonomous-delivery")).toBeUndefined();
 });

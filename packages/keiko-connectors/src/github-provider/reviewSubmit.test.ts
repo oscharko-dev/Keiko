@@ -675,6 +675,47 @@ it.each([201, GITHUB_REVIEW_INLINE_MAX])(
   },
 );
 
+it("keeps a historical review with another page separate after the confirmed inline count", async () => {
+  const { anchored, ports, write } = nativePageFixture({ count: 100 });
+  const previous = {
+    id: 21,
+    user: { id: draft.accountId },
+    commit_id: head,
+    state: "APPROVED",
+    body,
+  };
+  const earlier = anchored.comments.map((comment, index) => ({
+    id: index + 1000,
+    pull_request_review_id: 21,
+    original_commit_id: head,
+    original_line: comment.line,
+    ...comment,
+  }));
+  const read: GitHubReviewSubmitPorts["read"] = (operation) => {
+    if (operation.kind !== "rest") return ports.read(operation);
+    if (operation.path.endsWith("/reviews") && write.mock.calls.length === 0)
+      return reply([previous]);
+    if (operation.path.endsWith("/21/comments")) {
+      expect(operation.query.get("page")).toBe("1");
+      return Promise.resolve({
+        kind: "response",
+        headers: new Headers(),
+        status: 200,
+        body: earlier,
+        more: true,
+      });
+    }
+    return ports.read(operation);
+  };
+  await expect(publishGitHubReview({ ...ports, read }, anchored, "APPROVE")).resolves.toMatchObject(
+    {
+      outcome: "published",
+      reviewId: 42,
+    },
+  );
+  expect(write).toHaveBeenCalledOnce();
+});
+
 it("shrinks the native page after a byte-truncated response", async () => {
   const { anchored, pages, ports, write } = nativePageFixture({ count: 100, long: true });
   await expect(publishGitHubReview(ports, anchored, "APPROVE")).resolves.toMatchObject({

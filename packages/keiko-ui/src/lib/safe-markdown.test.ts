@@ -121,6 +121,26 @@ describe("parseSafeMarkdown — inline code", () => {
     expect(inlineCode).toBeDefined();
     expect(inlineCode?.text).toBe("npm install");
   });
+
+  it.each([
+    ["Look at ``a`b```c`` next", "a`b```c"],
+    ["Look at `` `folder` `` next", "`folder`"],
+    ["Look at ``  `` next", "  "],
+    ["Look at `` first\nsecond `` next", "first second"],
+  ])("matches a complete delimiter run in %j", (source, text) => {
+    expect(parseSafeMarkdown(source)[0]?.children).toEqual([
+      { kind: "text", text: "Look at " },
+      { kind: "inline-code", text },
+      { kind: "text", text: " next" },
+    ]);
+  });
+
+  it("keeps unmatched delimiter runs literal while parsing a later complete span", () => {
+    expect(parseSafeMarkdown("Look at ```open then `name`")[0]?.children).toEqual([
+      { kind: "text", text: "Look at ```open then " },
+      { kind: "inline-code", text: "name" },
+    ]);
+  });
 });
 
 // ---------------------------------------------------------------------------

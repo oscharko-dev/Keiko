@@ -11,6 +11,7 @@ import { ApiError } from "@/lib/api-shared-primitives";
 import { addGitHubPodRepository, listGitHubPods } from "@/lib/github-pods-api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
+import { GitHubReviewConfirmation } from "./GitHubReviewConfirmation";
 import { JiraChatTools } from "./JiraChatTools";
 
 vi.mock("@/lib/github-pods-api", async (original) => ({
@@ -234,6 +235,45 @@ function renderTranscript(
     </I18nProvider>,
   );
 }
+
+const FOLDER_WITH_BACKTICK = "src/version`_draft_";
+const FOLDER_CODE_SPAN = "``" + FOLDER_WITH_BACKTICK + "``";
+
+it("keeps a GitHub folder name literal in the review summary", () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.review-summary",
+      repository: "fixture/project",
+      number: 33,
+      outcome: "succeeded",
+      factBlock: `Folders: ${FOLDER_CODE_SPAN}`,
+    }),
+  );
+  const card = screen.getByRole("region", { name: "Pull request summary" });
+  expect(within(card).getByText(FOLDER_WITH_BACKTICK, { selector: "code" })).toBeVisible();
+});
+
+it("shows the same literal folder name in the confirmation preview", async () => {
+  const user = userEvent.setup();
+  render(
+    <I18nProvider>
+      <GitHubReviewConfirmation
+        review={{
+          repository: "fixture/project",
+          repositoryId: 1,
+          number: 33,
+          head: "a".repeat(40),
+          digest: "b".repeat(64),
+          event: "COMMENT",
+          body: `See ${FOLDER_CODE_SPAN}`,
+          comments: [],
+        }}
+      />
+    </I18nProvider>,
+  );
+  await user.click(screen.getByText("Rendered preview", { selector: "summary" }));
+  expect(screen.getByText(FOLDER_WITH_BACKTICK, { selector: "code" })).toBeVisible();
+});
 
 it("keeps unavailable template sources visible and offers a retry", () => {
   renderTranscript(

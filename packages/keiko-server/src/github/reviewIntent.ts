@@ -52,33 +52,7 @@ export function requestedReplyComment(text: string, bareCommand = false): number
 function replySuffixAccepted(suffix: string, bareCommand: boolean): boolean {
   if (suffix === "" || suffix === ".") return true;
   if (bareCommand) return false;
+  // The confirmation card is the authority for descriptions, which can include quoted prose.
   const description = suffix.replace(/^(?:[ \t]*:[ \t]*|[ \t]+(?:with|mit)[ \t]+)/iu, "");
-  return (
-    description !== suffix && /^[^.!?\r\n]+[.!?]?$/u.test(description) && !draftOnly(description)
-  );
-}
-
-const DRAFT_ONLY_CLAUSES = [
-  "only draft",
-  "draft only",
-  "as a draft",
-  "do not send",
-  "do not post",
-  "do not publish",
-  "don t send",
-  "don t post",
-  "don t publish",
-  "als entwurf",
-  "nur entwerfen",
-  "nicht senden",
-  "nicht abschicken",
-  "nicht veröffentlichen",
-];
-
-function draftOnly(description: string): boolean {
-  const words = ` ${description
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .join(" ")} `;
-  return DRAFT_ONLY_CLAUSES.some((clause) => words.includes(` ${clause} `));
+  return description !== suffix && /^[^.!?\r\n]+[.!?]?$/u.test(description);
 }

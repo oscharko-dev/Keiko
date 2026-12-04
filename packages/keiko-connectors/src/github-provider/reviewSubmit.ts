@@ -301,7 +301,8 @@ async function collectNativeComments(
     if (!batch.more) return comments.size === expected ? comments : "different-count";
     if (batch.rows.length !== size) return undefined;
   }
-  return undefined;
+  // Each page was full and advertised a next page, so the review has extra comments.
+  return "different-count";
 }
 
 function addNativeComments(

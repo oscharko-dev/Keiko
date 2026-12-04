@@ -509,6 +509,10 @@ The visual pass used the ordinary Workbench and the same verified local model at
 focus reached Deny in each mode. Pressing Enter declined the review and the native count stayed
 unchanged. The retained receipt consists of viewport dimensions, closed outcomes and counts.
 
+At `fb00574cd`, the compact confirmation layout was checked again in Ask for approval at both
+viewport sizes. The base branch was visible, the panel fit its width, the keyboard reached Deny,
+and a second native read confirmed no review was added.
+
 ### Risk evidence links (#4608 AC3)
 
 On 2026-12-04, ordinary Chat using the local `keiko-qwen36-35b-8bit` model read the fact card for
