@@ -517,80 +517,206 @@ describe("prepare approved sidecar payloads", () => {
     ).rejects.toThrow(/redirect target host is not approved for archive/u);
   });
 
-  it("retries a timed-out or 5xx download with a fresh attempt and never retries a refusal", async () => {
-    const { binary, zip, license } = localInputs();
-    const fakeRepoRoot = fixtureRepoRoot(approvalsForLocal(zip, license, binary));
-    const timeout = Object.assign(new Error("The operation was aborted due to timeout"), {
-      name: "TimeoutError",
-    });
-    const outcomes = [
-      () => Promise.reject(timeout),
-      () => Promise.resolve({ ok: false, status: 503, url: "", body: null }),
+  describe("bounded download retry", () => {
+    const timeoutError = () =>
+      Object.assign(new Error("The operation was aborted due to timeout"), {
+        name: "TimeoutError",
+      });
+    const abortError = () => Object.assign(new Error("aborted"), { name: "AbortError" });
+    const httpStatus =
+      (status, headers = {}) =>
       () =>
         Promise.resolve({
-          ok: true,
-          status: 200,
-          url: "https://raw.githubusercontent.com/anomalyco/opencode/immutable/archive.zip",
-          body: (async function* body() {
-            yield zip;
-          })(),
-        }),
-    ];
-    let calls = 0;
-    const fetchFn = () => outcomes[calls++]();
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { prepareApprovedSidecarPayloads } =
-      await import("../prepare-approved-sidecar-payloads.mjs");
-    await expect(
-      prepareApprovedSidecarPayloads(
-        ["--target", "macos-arm64", "--output-root", join(tempRoot(), "out")],
-        { fetchFn },
-        fakeRepoRoot,
-      ),
-    ).rejects.toThrow(/redirect target host is not approved for archive/u);
-    expect(calls).toBe(3);
-  });
+          ok: false,
+          status,
+          url: "",
+          body: null,
+          headers: new globalThis.Headers(headers),
+        });
+    const rawHostRedirect = (zip) => () =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        url: "https://raw.githubusercontent.com/anomalyco/opencode/immutable/archive.zip",
+        body: (async function* body() {
+          yield zip;
+        })(),
+      });
 
-  it("stops after the bounded number of download attempts and reports the last failure", async () => {
-    const { binary, zip, license } = localInputs();
-    const fakeRepoRoot = fixtureRepoRoot(approvalsForLocal(zip, license, binary));
-    let calls = 0;
-    const fetchFn = () => {
-      calls += 1;
-      return Promise.reject(new TypeError("fetch failed"));
-    };
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { DOWNLOAD_ATTEMPTS, prepareApprovedSidecarPayloads } =
-      await import("../prepare-approved-sidecar-payloads.mjs");
-    await expect(
-      prepareApprovedSidecarPayloads(
-        ["--target", "macos-arm64", "--output-root", join(tempRoot(), "out")],
-        { fetchFn },
+    async function runDownload(outcomes, extraArgs = []) {
+      const { binary, zip, license, licensePath } = localInputs();
+      const fakeRepoRoot = fixtureRepoRoot(approvalsForLocal(zip, license, binary));
+      const queue = typeof outcomes === "function" ? outcomes({ zip }) : outcomes;
+      const pauses = [];
+      let calls = 0;
+      const fetchFn = () => {
+        const next = queue[Math.min(calls, queue.length - 1)];
+        calls += 1;
+        return next();
+      };
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const { prepareApprovedSidecarPayloads } =
+        await import("../prepare-approved-sidecar-payloads.mjs");
+      const outputRoot = join(tempRoot(), "out");
+      const run = prepareApprovedSidecarPayloads(
+        [
+          "--target",
+          "macos-arm64",
+          "--output-root",
+          outputRoot,
+          "--license",
+          licensePath,
+          ...extraArgs,
+        ],
+        {
+          fetchFn,
+          sleep: (ms) => {
+            pauses.push(ms);
+            return Promise.resolve();
+          },
+          protocolSchemaVerifier: () => Promise.resolve(),
+        },
         fakeRepoRoot,
-      ),
-    ).rejects.toThrow(/fetch failed/u);
-    expect(DOWNLOAD_ATTEMPTS).toBe(3);
-    expect(calls).toBe(DOWNLOAD_ATTEMPTS);
-  });
+      );
+      return { run, outputRoot, binary, calls: () => calls, pauses };
+    }
 
-  it("does not retry a refused download", async () => {
-    const { binary, zip, license } = localInputs();
-    const fakeRepoRoot = fixtureRepoRoot(approvalsForLocal(zip, license, binary));
-    let calls = 0;
-    const fetchFn = () => {
-      calls += 1;
-      return Promise.resolve({ ok: false, status: 404, url: "", body: null });
-    };
-    const { prepareApprovedSidecarPayloads } =
-      await import("../prepare-approved-sidecar-payloads.mjs");
-    await expect(
-      prepareApprovedSidecarPayloads(
-        ["--target", "macos-arm64", "--output-root", join(tempRoot(), "out")],
-        { fetchFn },
-        fakeRepoRoot,
-      ),
-    ).rejects.toThrow(/HTTP 404/u);
-    expect(calls).toBe(1);
+    it.each([
+      ["a timeout", () => Promise.reject(timeoutError())],
+      ["an abort", () => Promise.reject(abortError())],
+      ["a failed fetch", () => Promise.reject(new TypeError("fetch failed"))],
+      ["a terminated connection", () => Promise.reject(new TypeError("terminated"))],
+      ["HTTP 429", httpStatus(429)],
+      ["HTTP 500", httpStatus(500)],
+      ["HTTP 502", httpStatus(502)],
+    ])("retries after %s and then applies the ordinary checks", async (_label, transient) => {
+      const download = await runDownload(({ zip }) => [transient, rawHostRedirect(zip)]);
+      await expect(download.run).rejects.toThrow(
+        /redirect target host is not approved for archive/u,
+      );
+      expect(download.calls()).toBe(2);
+      expect(download.pauses).toEqual([2_000]);
+    });
+
+    it("completes the payload after a connection that drops mid-stream", async () => {
+      const download = await runDownload(({ zip }) => [
+        () =>
+          Promise.resolve({
+            ok: true,
+            status: 200,
+            url: "https://release-assets.githubusercontent.com/approved-asset",
+            body: (async function* dropped() {
+              yield zip.subarray(0, Math.floor(zip.length / 2));
+              throw new TypeError("terminated");
+            })(),
+          }),
+        () =>
+          Promise.resolve({
+            ok: true,
+            status: 200,
+            url: "https://release-assets.githubusercontent.com/approved-asset",
+            body: (async function* complete() {
+              yield zip;
+            })(),
+          }),
+      ]);
+      const summary = await download.run;
+      expect(summary.results).toHaveLength(1);
+      expect(download.calls()).toBe(2);
+      const executable = join(
+        download.outputRoot,
+        "macos-arm64",
+        "opencode-compatible",
+        "payload",
+        "bin",
+        "opencode",
+      );
+      expect(readFileSync(executable)).toEqual(download.binary);
+    });
+
+    it("waits as long as Retry-After asks, within its cap", async () => {
+      const download = await runDownload(({ zip }) => [
+        httpStatus(429, { "retry-after": "7" }),
+        httpStatus(503, { "retry-after": "3600" }),
+        rawHostRedirect(zip),
+      ]);
+      await expect(download.run).rejects.toThrow(/not approved for archive/u);
+      expect(download.pauses).toEqual([7_000, 30_000]);
+    });
+
+    it("stops after the bounded number of attempts and reports the last failure", async () => {
+      const { DOWNLOAD_ATTEMPTS } = await import("../prepare-approved-sidecar-payloads.mjs");
+      const download = await runDownload([() => Promise.reject(new TypeError("fetch failed"))]);
+      await expect(download.run).rejects.toThrow(/fetch failed/u);
+      expect(DOWNLOAD_ATTEMPTS).toBe(3);
+      expect(download.calls()).toBe(DOWNLOAD_ATTEMPTS);
+      expect(download.pauses).toEqual([2_000, 5_000]);
+    });
+
+    it.each([
+      ["HTTP 404", httpStatus(404), /HTTP 404/u],
+      ["HTTP 403", httpStatus(403), /HTTP 403/u],
+      ["an unexpected TypeError", () => Promise.reject(new TypeError("bad url")), /bad url/u],
+    ])("does not retry %s", async (_label, refusal, message) => {
+      const download = await runDownload([refusal]);
+      await expect(download.run).rejects.toThrow(message);
+      expect(download.calls()).toBe(1);
+      expect(download.pauses).toEqual([]);
+    });
+
+    it("does not retry a digest mismatch", async () => {
+      const download = await runDownload([
+        () =>
+          Promise.resolve({
+            ok: true,
+            status: 200,
+            url: "https://release-assets.githubusercontent.com/approved-asset",
+            body: (async function* tampered() {
+              yield Buffer.from("not the approved archive");
+            })(),
+          }),
+      ]);
+      await expect(download.run).rejects.toThrow(/digest mismatch/u);
+      expect(download.calls()).toBe(1);
+    });
+
+    it("does not retry an input over its approved size", async () => {
+      const download = await runDownload(({ zip }) => [
+        () =>
+          Promise.resolve({
+            ok: true,
+            status: 200,
+            url: "https://release-assets.githubusercontent.com/approved-asset",
+            body: (async function* oversize() {
+              yield zip;
+              yield Buffer.from("overflow");
+            })(),
+          }),
+      ]);
+      await expect(download.run).rejects.toThrow(/size is outside limits/u);
+      expect(download.calls()).toBe(1);
+    });
+
+    it("discards the body of a refused response before it gives up", async () => {
+      let cancelled = 0;
+      const download = await runDownload([
+        () =>
+          Promise.resolve({
+            ok: false,
+            status: 404,
+            url: "",
+            headers: new globalThis.Headers(),
+            body: {
+              cancel: () => {
+                cancelled += 1;
+                return Promise.resolve();
+              },
+            },
+          }),
+      ]);
+      await expect(download.run).rejects.toThrow(/HTTP 404/u);
+      expect(cancelled).toBe(1);
+    });
   });
 
   it("rejects protocol schema redirects to mutable raw paths", async () => {
