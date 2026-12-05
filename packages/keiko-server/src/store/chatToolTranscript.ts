@@ -4,7 +4,10 @@ import {
   type JiraOperationBinding,
 } from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
-import { gitHubReviewApprovalDigest } from "../github/reviewApprovalDigest.js";
+import {
+  gitHubMutationApprovalDigest,
+  gitHubReviewApprovalDigest,
+} from "../github/reviewApprovalDigest.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
   type ChatClaimNotice,
@@ -23,6 +26,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   isChatToolReadGrantView,
+  matchesGitHubMutationApprovalCall,
   isChatToolWriteApprovalView,
 } from "@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire";
 import type {
@@ -343,6 +347,8 @@ function approvalActionDigest(
   sourceDigest?: string,
   humanInputRevision?: string,
 ): string {
+  if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
+    return gitHubMutationApprovalDigest(argumentsDigest, approval.githubMutation);
   if (approval.kind === "mcp-chat-write" && approval.githubReview !== undefined)
     return gitHubReviewApprovalDigest(approval.operation, argumentsDigest, approval.githubReview);
   return approval.kind === "jira-chat-write"
@@ -355,6 +361,15 @@ function approvalActionDigest(
       )
     : sha256Hex(canonicalise({ operation: approval.operation, argumentsDigest }));
 }
+function matchesApprovalOperation(
+  call: ChatToolExchange["call"],
+  approval: ChatToolWriteApprovalView,
+): boolean {
+  if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
+    return matchesGitHubMutationApprovalCall(call, approval);
+  return call.name === approval.operation.replace(/[.-]/gu, "_");
+}
+
 function matchesApprovalCall(
   approval: ChatToolWriteApprovalView,
   call: ChatToolExchange["call"],
@@ -369,7 +384,7 @@ function matchesApprovalCall(
     approval.chatId === identity.chatId &&
     approval.invocationId ===
       sha256Hex(canonicalise({ messageId: identity.messageId, callId: call.id })) &&
-    call.name === approval.operation.replace(/[.-]/gu, "_") &&
+    matchesApprovalOperation(call, approval) &&
     approval.actionDigest ===
       approvalActionDigest(
         approval,

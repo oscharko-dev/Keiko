@@ -1,4 +1,7 @@
-import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type {
+  GitHubMutationConfirmation,
+  GitHubReviewConfirmation,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 
 export function gitHubNativeReviewDigest(review: GitHubReviewConfirmation): string {
@@ -12,4 +15,13 @@ export function gitHubReviewApprovalDigest(
   githubReview: GitHubReviewConfirmation,
 ): string {
   return sha256Hex(canonicalise({ operation, argumentsDigest, githubReview }));
+}
+
+export function gitHubMutationApprovalDigest(
+  argumentsDigest: string,
+  githubMutation: GitHubMutationConfirmation,
+): string {
+  return sha256Hex(
+    canonicalise({ operation: githubMutation.operation, argumentsDigest, githubMutation }),
+  );
 }

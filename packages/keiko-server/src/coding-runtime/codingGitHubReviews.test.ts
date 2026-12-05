@@ -118,6 +118,7 @@ function transportFixture(): {
     ),
   );
   const transport: GitHubConnectionRuntime = {
+    reserveSearch: () => undefined,
     activityLog: createBufferedServerLogSink(),
     custody: {
       list: () => [],
@@ -373,6 +374,38 @@ it.each(["replaceTurn", "revoke", "abort"] as const)(
       .session({ ...f.context, githubWrite })
       .submit(draftId, digest, "COMMENT", "");
     expect(result).toMatchObject({ outcome: "refused" });
+    expect(f.write).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
+  "requires the exact reviewed repository and thread before resolving feedback in %s",
+  (mode) => {
+    const f = fixture(onTestFinished, mode);
+    const args = { number: 7, threadId: "PRRT_fixture", repository: "synthetic/source" };
+    const owner = f.owner;
+    const target = owner.previewThread(args);
+    expect(target?.resources).toEqual([
+      "github.resolve-thread",
+      "synthetic/source#7",
+      "PRRT_fixture",
+    ]);
+    expect(owner.previewThread({ ...args, repository: "other/outside" })).toBeUndefined();
+    const call = {
+      sessionId: "session_one",
+      messageId: "msg_assistant_one",
+      callId: "call_one",
+      toolName: "github.resolve-thread",
+      args,
+    };
+    expect(owner.authorize(call)).toBe(false);
+    if (!target) throw new Error("Missing GitHub target preview");
+    expect(
+      owner.authorize({ ...call, args: { ...args, threadId: "different" }, proof: target.proof }),
+    ).toBe(false);
+    expect(owner.authorize({ ...call, proof: target.proof })).toBe(true);
+    expect(owner.consume(call.toolName, args, call)).toBeDefined();
+    expect(owner.consume(call.toolName, args, call)).toBeUndefined();
     expect(f.write).not.toHaveBeenCalled();
   },
 );

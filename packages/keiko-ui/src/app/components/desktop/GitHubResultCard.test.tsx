@@ -7,6 +7,8 @@ import type {
   CanonicalToolId,
   CatalogJsonObject,
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { activityLogOperationSchema } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { GITHUB_WRITE_LABELS, gitHubResultView } from "./github-result-view";
 import { ApiError } from "@/lib/api-shared-primitives";
 import { addGitHubPodRepository, listGitHubPods } from "@/lib/github-pods-api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
@@ -67,6 +69,28 @@ interface ResultFixture {
 }
 
 const RESULT_FIXTURES: readonly ResultFixture[] = [
+  {
+    operation: "github.issue",
+    title: ["GitHub issue", "GitHub-Issue"],
+    item: {
+      number: 33,
+      title: "Test",
+      labels: ["design"],
+      assignees: ["fixture"],
+      milestone: "Winter",
+    },
+    facts: [
+      ["Labels: design", "Labels: design"],
+      ["Assignees: fixture", "Zuständige: fixture"],
+      ["Milestone: Winter", "Meilenstein: Winter"],
+    ],
+  },
+  {
+    operation: "github.search-code",
+    title: ["GitHub code search", "GitHub-Codesuche"],
+    item: { path: "lib/synthetic.ts" },
+    facts: [["lib/synthetic.ts", "lib/synthetic.ts"]],
+  },
   {
     operation: "github.pull-request",
     title: ["GitHub pull request", "GitHub-Pull-Request"],
@@ -235,6 +259,184 @@ function renderTranscript(
     </I18nProvider>,
   );
 }
+
+it("shows a verified change only for the write dispatcher's completed readback", () => {
+  const read = readExchange({
+    operation: "github.create-issue",
+    outcome: "completed",
+    number: 3,
+    repository: "fixture/project",
+  });
+  if (read.result === undefined) throw new Error("Missing synthetic result");
+  const write: ChatToolExchange = {
+    call: { ...call, name: "github_write" },
+    result: {
+      ...read.result,
+      toolRef: { ...identity.toolRef, canonicalId: "keiko.github.write" as CanonicalToolId },
+    },
+  };
+  const rendered = renderTranscript(write);
+  expect(screen.getByText("Change verified on GitHub for #3.")).toBeVisible();
+  rendered.unmount();
+  renderTranscript(read);
+  expect(screen.queryByText("Change verified on GitHub for #3.")).toBeNull();
+});
+
+it("presents only the verified merge blockers in plain language", () => {
+  const refused = refusalExchange(
+    {
+      operation: "github.merge-pull-request",
+      outcome: "refused",
+      reason: "merge-blocked",
+      blockers: ["approvals-missing", "conflicts", "synthetic unknown blocker"],
+    },
+    "keiko.github.write" as CanonicalToolId,
+  );
+  renderTranscript({ ...refused, call: { ...call, name: "github_write" } });
+  expect(screen.getByText("Required approvals are missing.")).toBeVisible();
+  expect(screen.getByText("The branches have merge conflicts.")).toBeVisible();
+  expect(screen.queryByText("synthetic unknown blocker")).toBeNull();
+});
+
+it("gives every registered GitHub write refusal an explicit or shared read explanation", () => {
+  for (const operation of Object.keys(GITHUB_WRITE_LABELS)) {
+    const reasons = activityLogOperationSchema(operation)?.fields.reason?.values;
+    if (!reasons?.length) throw new Error(`Missing refusal vocabulary for ${operation}`);
+    for (const reason of reasons) {
+      const row = refusalExchange(
+        { operation, outcome: "refused", reason },
+        "keiko.github.write" as CanonicalToolId,
+      );
+      const hint = gitHubResultView({
+        ...row,
+        call: { ...call, name: "github_write" },
+      })?.refusalHint;
+      expect(hint, `${operation}: ${reason}`).toBeDefined();
+      expect(hint, `${operation}: ${reason}`).not.toBe("githubChange.cannotVerify");
+    }
+  }
+});
+
+const WRITE_REFUSAL_COPY = [
+  [
+    ["removal-preview-sensitive"],
+    [
+      "milestone title may contain a credential",
+      "Meilensteintitel könnte einen Zugangsschlüssel enthalten",
+    ],
+  ],
+  [
+    ["approval-expired", "approval-stale"],
+    ["approval is no longer valid", "Bestätigung ist nicht mehr gültig"],
+  ],
+  [
+    ["confirmation-conflict", "confirmation-unavailable"],
+    ["could not obtain confirmation", "konnte keine Bestätigung einholen"],
+  ],
+  [["invalid-arguments"], ["did not send the change", "hat die Änderung nicht gesendet"]],
+  [
+    ["merge-rejected", "review-rejected"],
+    ["GitHub rejected the change", "GitHub hat die Änderung abgelehnt"],
+  ],
+  [["storage-unavailable"], ["local record", "lokalen Eintrag"]],
+  [
+    ["authorization-changed", "connection-changed"],
+    [
+      "GitHub connection or its permissions changed",
+      "GitHub-Verbindung oder ihre Berechtigungen haben sich geändert",
+    ],
+  ],
+  [
+    ["access-forbidden", "missing-permission"],
+    ["GitHub denied access", "GitHub hat den Zugriff auf die Änderung verweigert"],
+  ],
+  [
+    ["future-write-refusal"],
+    ["could not verify the change", "konnte die Änderung nicht verifizieren"],
+  ],
+] as const;
+
+it.each([
+  ["en", 0],
+  ["de", 1],
+] as const)(
+  "describes write refusals without claiming a read failed in %s",
+  async (locale, index) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    try {
+      await loadLocaleMessages(locale);
+      await loadOptionalWidgetMessages(locale);
+      for (const [reasons, wording] of WRITE_REFUSAL_COPY) {
+        for (const reason of reasons) {
+          const result = refusalExchange(
+            { operation: "github.merge-pull-request", outcome: "refused", reason },
+            "keiko.github.write" as CanonicalToolId,
+          );
+          const view = renderTranscript({ ...result, call: { ...call, name: "github_write" } });
+          expect(screen.getByText(wording[index], { exact: false })).toBeVisible();
+          view.unmount();
+        }
+      }
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  },
+);
+
+it.each([
+  ["en", "Searched 8 of 12 repositories.", "Wait 14 seconds before continuing this search."],
+  ["de", "8 von 12 Repositorys durchsucht.", "Warte 14 Sekunden, bevor du diese Suche fortsetzt."],
+] as const)(
+  "shows Pod search coverage and the local wait in %s",
+  async (locale, progress, wait) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    try {
+      await loadLocaleMessages(locale);
+      await loadOptionalWidgetMessages(locale);
+      const data = {
+        operation: "github.search-code",
+        searchedRepositories: 8,
+        totalRepositories: 12,
+      };
+      const complete = renderTranscript(readExchange(data));
+      expect(screen.getByText(progress)).toBeVisible();
+      expect(screen.queryByText(wait)).toBeNull();
+      complete.unmount();
+      renderTranscript(
+        refusalExchange({ ...data, reason: "search-window-limit", retryAfterSeconds: 14 }),
+      );
+      expect(screen.getByText(progress)).toBeVisible();
+      expect(screen.getByText(wait)).toBeVisible();
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  },
+);
+
+it("continues only a saved, explicitly paused Pod search using its server-minted cursor", async () => {
+  const cursor = "pod-" + "a".repeat(32) + "-8-1";
+  const data = {
+    operation: "github.search-code",
+    repository: "fixture/project",
+    truncated: true,
+    nextCursor: cursor,
+    reason: "search-window-limit",
+    retryAfterSeconds: 14,
+    searchedRepositories: 8,
+    totalRepositories: 12,
+  };
+  const failed = renderTranscript(refusalExchange({ ...data, reason: "access-forbidden" }), POD_ID);
+  expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();
+  failed.unmount();
+  sendMessage.mockResolvedValue({ status: "completed" });
+  renderTranscript(refusalExchange(data), POD_ID);
+  await userEvent.click(screen.getByRole("button", { name: "Show more GitHub results" }));
+  expect(sendMessage).toHaveBeenCalledWith(
+    expect.objectContaining({
+      text: expect.stringContaining("[github-continue:synthetic-result:cursor=" + cursor + "]"),
+    }),
+  );
+});
 
 const FOLDER_WITH_BACKTICK = "src/version`_draft_";
 const FOLDER_CODE_SPAN = "``" + FOLDER_WITH_BACKTICK + "``";
@@ -1436,6 +1638,7 @@ describe("GitHub tool receipts in Chat history", () => {
   it.each([
     ["github.pull-request-files", { path: "src/fixture.ts" }],
     ["github.check-runs", { checkName: "ci/build" }],
+    ["github.search-code", { query: "fixture phrase" }],
   ] as const)(
     "offers no continuation for a filtered %s read whose call cannot be referenced",
     (operation, filters) => {

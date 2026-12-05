@@ -21,7 +21,7 @@ import {
   migrateWorkspaceRootObjectIdentities,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 91;
+export const SCHEMA_VERSION = 92;
 
 interface Migration {
   readonly version: number;
@@ -3738,6 +3738,19 @@ export const MIGRATIONS: readonly Migration[] = [
         finishGroundedMemoryPurge(db, result, activityLog);
       };
     },
+  },
+  {
+    version: 92,
+    // Archive a completed attempt and its private receipt together when a later turn repeats it.
+    sql: `ALTER TABLE chat_tool_github_receipts RENAME TO chat_tool_github_receipts_v90;
+      CREATE TABLE chat_tool_github_receipts (
+        invocation_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_tool_mutations(invocation_id) ON DELETE CASCADE ON UPDATE CASCADE,
+        native_effect_id INTEGER NOT NULL CHECK (native_effect_id BETWEEN 1 AND 9007199254740991),
+        native_resource_number INTEGER CHECK (native_resource_number IS NULL OR native_resource_number BETWEEN 1 AND 9007199254740991)
+      ) STRICT;
+      INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id)
+        SELECT invocation_id, native_effect_id FROM chat_tool_github_receipts_v90;
+      DROP TABLE chat_tool_github_receipts_v90;`,
   },
 ];
 

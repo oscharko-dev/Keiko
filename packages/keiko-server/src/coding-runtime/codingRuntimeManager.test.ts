@@ -6816,12 +6816,12 @@ const REVIEW_PREVIEW: GitHubReviewConfirmation = {
   comments: [],
 };
 
-function nativeGitHubReviewAsk(
+function nativeGitHubAsk(
   mode: (typeof REVIEW_MODES)[number],
   workspaceRoot: string,
+  toolName: string,
 ): SidecarPermissionEvent {
   const serverName = "keiko-github";
-  const toolName = "github.submit-review";
   const permission = mcpToolAction(serverName, toolName);
   const decision = decideOpenCodeNativePolicy({
     mode,
@@ -6852,12 +6852,61 @@ function nativeGitHubReviewAsk(
   expect(decision.effect).toBe("ask");
   if (decision.effect !== "ask" || decision.event.nativeAction === undefined)
     throw new Error("Expected a native review ask");
+  return decision.event;
+}
+
+function nativeGitHubReviewAsk(
+  mode: (typeof REVIEW_MODES)[number],
+  workspaceRoot: string,
+): SidecarPermissionEvent {
+  const event = nativeGitHubAsk(mode, workspaceRoot, "github.submit-review");
+  if (!event.nativeAction) throw new Error("Missing GitHub review action");
   return {
-    ...decision.event,
+    ...event,
     approvalDigest: gitHubNativeReviewDigest(REVIEW_PREVIEW),
-    nativeAction: { ...decision.event.nativeAction, githubReview: REVIEW_PREVIEW },
+    nativeAction: { ...event.nativeAction, githubReview: REVIEW_PREVIEW },
   };
 }
+
+it.each(REVIEW_MODES)(
+  "holds a native GitHub thread resolution for a person in %s",
+  async (mode) => {
+    const fixture = createManagedFixture();
+    const harness = createSpawnHarness();
+    let ask: ((event: SidecarPermissionEvent) => void) | undefined;
+    const manager = createTestCodingRuntimeManager({
+      supervisor: testSupervisor(harness.spawn),
+      processEnv: {},
+      nowIso: () => "2026-07-07T13:00:00.000Z",
+      openCodeLifecycleAdapter: {
+        handshake: (input) => {
+          ask = input.onPermission;
+          return Promise.resolve({ ok: true });
+        },
+      },
+    });
+    await manager.start({
+      ...governedAssistRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      requestedMode: mode,
+      effectiveMode: mode,
+    });
+    if (!ask) throw new Error("Missing native approval channel");
+    const event = nativeGitHubAsk(mode, fixture.workspaceRoot, "github.resolve-thread");
+    if (!event.nativeAction) throw new Error("Missing native action");
+    const digest = "f".repeat(64);
+    const resources = ["github.resolve-thread", "synthetic/sample#7", "PRRT_fixture"];
+    const nativeAction = { ...event.nativeAction, resources, githubThreadDigest: digest };
+    ask({ ...event, nativeAction, approvalDigest: "a".repeat(64) });
+    expect(manager.pendingApprovalReview("run-1991", event.requestId)).toBeUndefined();
+    ask({ ...event, nativeAction, approvalDigest: digest });
+    expect(manager.pendingApprovalReview("run-1991", event.requestId)).toMatchObject({
+      nativeAction: { resources },
+    });
+    const stopping = manager.stop("run-1991");
+    harness.children[0]?.exit(0);
+    await stopping;
+  },
+);
 
 it.each(REVIEW_MODES)("holds GitHub review publication for exact approval in %s", async (mode) => {
   const fixture = createManagedFixture();

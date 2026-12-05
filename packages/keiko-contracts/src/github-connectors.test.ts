@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { validateChatToolWriteApprovalView } from "./chat-tool-authority.js";
 import {
+  GITHUB_EVERYDAY_WRITE_OPERATIONS,
   GITHUB_REVIEW_BODY_MAX,
   GITHUB_REVIEW_EVENTS,
   GITHUB_REVIEW_INLINE_MAX,
+  isGitHubMutationConfirmation,
   isGitHubReviewBody,
   isGitHubReviewConfirmation,
   isGitHubReviewPublicationChoice,
@@ -168,6 +170,85 @@ describe("GitHub write approval receipts in Chat", () => {
     expect(validateChatToolWriteApprovalView({ ...approval, operation }).ok).toBe(false);
   });
 
+  const target = { repository: "fixture/project", repositoryId: 7 };
+  const merge = {
+    headSha: "a".repeat(40),
+    baseSha: "b".repeat(40),
+    baseRef: "dev",
+    number: 9,
+    strategy: "squash",
+  };
+  it.each(GITHUB_EVERYDAY_WRITE_OPERATIONS)("binds approval and preview to %s", (operation) => {
+    const merging = operation === "github.merge-pull-request";
+    const githubMutation = {
+      ...target,
+      operation,
+      ...(merging ? { merge } : {}),
+      ...(operation === "github.delete-branch"
+        ? { branchDeletion: { headSha: "a".repeat(40), openPullCount: 0 } }
+        : {}),
+    };
+    const view = { ...approval, operation, githubMutation };
+    expect(validateChatToolWriteApprovalView(view).ok).toBe(true);
+    expect(
+      validateChatToolWriteApprovalView({ ...view, state: "revoked", revokedBeforeClaim: true }).ok,
+    ).toBe(true);
+    expect(validateChatToolWriteApprovalView({ ...view, revokedBeforeClaim: true }).ok).toBe(false);
+    expect(validateChatToolWriteApprovalView({ ...approval, operation }).ok).toBe(false);
+    expect(
+      validateChatToolWriteApprovalView({ ...view, operation: "github.submit-review" }).ok,
+    ).toBe(false);
+    expect(validateChatToolWriteApprovalView({ ...view, operation: "github.write" }).ok).toBe(
+      false,
+    );
+    const wrongOperation = merging ? "github.delete-branch" : "github.merge-pull-request";
+    expect(validateChatToolWriteApprovalView({ ...view, operation: wrongOperation }).ok).toBe(
+      false,
+    );
+    expect(
+      validateChatToolWriteApprovalView({
+        ...view,
+        githubMutation: { ...target, operation, ...(merging ? {} : { merge }) },
+      }).ok,
+    ).toBe(false);
+  });
+
+  it.each([
+    null,
+    {},
+    { headSha: merge.headSha, openPullCount: -1 },
+    { headSha: merge.headSha, openPullCount: 0.1 },
+    { headSha: merge.headSha, openPullCount: "1" },
+    { headSha: merge.headSha, openPullCount: Number.MAX_SAFE_INTEGER + 1 },
+    { headSha: "X".repeat(40), openPullCount: 0 },
+    { headSha: merge.headSha, openPullCount: 0, privateIds: [] },
+  ])("rejects a malformed public branch-deletion preview", (branchDeletion) => {
+    expect(
+      isGitHubMutationConfirmation({
+        ...target,
+        operation: "github.delete-branch",
+        branchDeletion,
+      }),
+    ).toBe(false);
+  });
+
+  it("rejects a missing native mutation preview", () => {
+    expect(isGitHubMutationConfirmation(undefined)).toBe(false);
+  });
+
+  it("rejects the generic GitHub dispatcher and an unknown GitHub preview", () => {
+    expect(validateChatToolWriteApprovalView({ ...approval, operation: "github.write" }).ok).toBe(
+      false,
+    );
+    expect(
+      validateChatToolWriteApprovalView({
+        ...approval,
+        operation: "github.unknown",
+        githubMutation: { ...target, operation: "github.unknown" },
+      }).ok,
+    ).toBe(false);
+  });
+
   it("admits a pre-claim withdrawal receipt only on a revoked GitHub action", () => {
     const view = { ...approval, operation: "github.submit-review", githubReview: REVIEW };
     const revoked = { ...view, state: "revoked", revokedBeforeClaim: true };
@@ -180,4 +261,73 @@ describe("GitHub write approval receipts in Chat", () => {
       false,
     );
   });
+});
+
+describe("GitHub connector approval targets", () => {
+  const change = { repositoryId: 7, operation: "github.update-issue" };
+  it.each([
+    "a/.",
+    "a/..",
+    "a/repo.git",
+    "a/name.GIT",
+    "a/b/c",
+    "bad owner/repo",
+    "a/space here",
+    "a/über",
+    "a/" + "x".repeat(101),
+    "x".repeat(64) + "/repo",
+  ])("rejects %s on both review and mutation confirmations", (repository) => {
+    expect(isGitHubReviewConfirmation({ ...REVIEW, repository })).toBe(false);
+    expect(isGitHubMutationConfirmation({ ...change, repository })).toBe(false);
+  });
+
+  it.each(["enterprise_user/repo", "org/.github", "org/repo.ext"])(
+    "preserves the valid connector target %s",
+    (repository) => {
+      expect(isGitHubReviewConfirmation({ ...REVIEW, repository })).toBe(true);
+      expect(isGitHubMutationConfirmation({ ...change, repository })).toBe(true);
+    },
+  );
+
+  const merge = {
+    number: 7,
+    baseRef: "dev",
+    baseSha: DIGEST.slice(0, 40),
+    headSha: "a".repeat(40),
+    strategy: "merge-commit",
+  };
+  it.each([
+    ["empty head", { headSha: "" }],
+    ["short head", { headSha: "a".repeat(39) }],
+    ["long head", { headSha: "a".repeat(41) }],
+    ["uppercase head", { headSha: "A".repeat(40) }],
+    ["uppercase base", { baseSha: "B".repeat(40) }],
+    ["strategy", { strategy: "fast-forward" }],
+    ["extra field", { extra: true }],
+    ["empty ref", { baseRef: "" }],
+    ["oversize ref", { baseRef: "x".repeat(1025) }],
+    ["control", { baseRef: "de\nv" }],
+    ["traversal", { baseRef: "../dev" }],
+    ["option", { baseRef: "-dev" }],
+    ["symbolic HEAD", { baseRef: "HEAD" }],
+    ["full ref", { baseRef: "refs/heads/dev" }],
+  ])("rejects an invalid merge %s", (_label, patch) => {
+    expect(
+      isGitHubMutationConfirmation({
+        ...change,
+        operation: "github.merge-pull-request",
+        repository: "fixture/project",
+        merge: { ...merge, ...patch },
+      }),
+    ).toBe(false);
+  });
+
+  it.each([-1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1, "7"])(
+    "rejects repository ID %s",
+    (repositoryId) => {
+      expect(
+        isGitHubMutationConfirmation({ ...change, repository: "fixture/project", repositoryId }),
+      ).toBe(false);
+    },
+  );
 });

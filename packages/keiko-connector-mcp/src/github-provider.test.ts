@@ -1,3 +1,4 @@
+import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -102,12 +103,25 @@ function fixtureRemote(onRead?: ObserveRead): {
   const remoteReads: string[] = [];
   const deliveries: object[] = [];
   let review: unknown;
+  const issue = { id: 76, number: 2, state: "open" };
   let loseWriteResponse = false;
+  const handleIssue = async (request: Request): Promise<Response> => {
+    if (request.method === "PATCH") {
+      const change = (await request.json()) as { readonly state: string };
+      deliveries.push(change);
+      issue.state = change.state;
+    } else {
+      expect(request.method).toBe("GET");
+      remoteReads.push(new URL(request.url).pathname);
+    }
+    return Response.json(issue);
+  };
   const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
     expect(url.host).toBe("api.github.com");
     const { pathname: path } = url;
+    if (path === "/repositories/8/issues/2") return handleIssue(request);
     if (path === "/graphql") return Response.json(fixtureBody(path));
     if (request.method === "POST") {
       expect(path).toBe("/repositories/8/pulls/2/reviews");
@@ -682,5 +696,94 @@ it("keeps the default review profile within the catalog bound without a write ex
   } finally {
     await connection.close();
     f.close();
+  }
+});
+
+it("uses the registered issue operation through the stdio human confirmation and native readback", async () => {
+  const f = fixture(true);
+  const app = await f.compose();
+  const version = "2026-07-28";
+  const protocol = protocolFixture(app, version, true, true);
+  const identity = "keiko.github.update.issue";
+  const describe = app.provider.tools().find(({ name }) => name === "connector_describe");
+  try {
+    await protocol.ready();
+    const meta = await describe?.execute({ operation: identity }, call(noConfirmation));
+    const args = {
+      operation: identity,
+      contractDigest: meta?.data.contractDigest,
+      arguments: { number: 2, state: "closed" },
+    };
+    const params = { name: "connector_execute_write", arguments: args };
+    await declinePublication(protocol, version, params, f.fixtureRemote.deliveries);
+    const pending = await protocol.publish(params);
+    expect(pending).toMatchObject({ result: { resultType: "input_required" } });
+    expect(f.fixtureRemote.deliveries).toEqual([]);
+    const state = pending.result?.requestState;
+    if (!state) throw new Error("Missing bound confirmation");
+    const approved = {
+      ...params,
+      requestState: state,
+      inputResponses: { confirm: { action: "accept", content: { approve: true } } },
+    };
+    expect(await protocol.publish(approved)).toMatchObject({
+      result: {
+        structuredContent: { operation: "github.update-issue", outcome: "completed", number: 2 },
+      },
+    });
+    expect(f.fixtureRemote.remoteReads).toContain("/repositories/8/issues/2");
+    expect(f.fixtureRemote.deliveries).toEqual([{ state: "closed" }]);
+    await protocol.publish(approved);
+    expect(f.fixtureRemote.deliveries).toHaveLength(1);
+  } finally {
+    await protocol.close();
+    f.close();
+  }
+});
+
+it("withholds unverified native merge, refuses foreign repositories before any fetch, and omits disabled writes", async () => {
+  const f = fixture(true),
+    reader = fixture(false);
+  try {
+    const app = await f.compose();
+    const readOnly = await reader.compose();
+    const get = (
+      runtime: ConnectorApplication,
+      id: string,
+    ): Promise<ManagedMcpToolResult> | undefined =>
+      runtime.provider
+        .tools()
+        .find(({ name }) => name === "connector_describe")
+        ?.execute({ operation: id }, call(noConfirmation));
+    for (const id of ["keiko.github.merge.pull.request", "keiko.github.write"])
+      expect(await get(app, id)).toMatchObject({ isError: true });
+    expect(await get(readOnly, "keiko.github.update.issue")).toMatchObject({ isError: true });
+    expect(await get(app, "keiko.github.update.issue")).toMatchObject({
+      data: { effect: "write" },
+    });
+    const before = f.fixtureRemote.remoteReads.length;
+    expect(
+      await operation(
+        app,
+        "keiko.github.update.issue",
+        { repository: "other/unbound", number: 2, state: "closed" },
+        call(noConfirmation),
+        "write",
+      ),
+    ).toMatchObject({ reason: "repository-outside-scope" });
+    expect(
+      await operation(
+        app,
+        "keiko.github.delete.branch",
+        { branch: "example" },
+        { ...call(noConfirmation), supportsConfirmation: false },
+        "write",
+      ),
+    ).toMatchObject({ reason: "confirmation-unavailable" });
+    expect(f.fixtureRemote.deliveries).toHaveLength(0);
+    expect(f.fixtureRemote.remoteReads).toHaveLength(before);
+  } finally {
+    f.close();
+    reader.close();
   }
 });

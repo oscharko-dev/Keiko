@@ -1624,6 +1624,38 @@ it("admits closed write-approval SSE frames and rejects private or mismatched pr
     expect(isDesktopChatStreamEvent(frame)).toBe(false);
 });
 
+it.each([
+  ["github_write", "github.create-pull-request", true],
+  ["github_write", "github_create_pull_request", true],
+  ["github_write", "github.update-pull-request", false],
+  ["github_create_pull_request", "github.create-pull-request", false],
+])(
+  "validates the concrete GitHub approval on its compact tool call",
+  (name, requested, accepted) => {
+    const operation = "github.create-pull-request";
+    const call = { id: "call-1", name, arguments: { operation: requested } };
+    const approval = {
+      kind: "mcp-chat-write",
+      approvalId: "approval-1",
+      chatId: "chat-1",
+      configurationDigest: "a".repeat(64),
+      invocationId: "invocation-1",
+      operation,
+      actionDigest: "b".repeat(64),
+      requestedAt: 1000,
+      expiresAt: 2000,
+      state: "pending",
+      githubMutation: { operation, repository: "fixture/selected", repositoryId: 7 },
+    };
+    expect(
+      isDesktopChatStreamEvent({
+        event: "tool-write-approval",
+        data: { call, approval, messageId: "message-1" },
+      }),
+    ).toBe(accepted);
+  },
+);
+
 it("refuses a write-call argument accessor without propagating its private exception", () => {
   const call = { id: "call-1", name: "jira_comment" };
   Object.defineProperty(call, "arguments", {

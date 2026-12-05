@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { URL, pathToFileURL } from "node:url";
+import { URL, pathToFileURL, fileURLToPath } from "node:url";
+import { format, resolveConfig } from "prettier";
+
+import { githubReadOperations } from "@oscharko-dev/keiko-connectors/github-provider";
+import { productionRestWrites } from "./openapi-write-samples.mjs";
 
 const TREE = "2ffaf02fb335954c9f580adf4b92df39505123e3";
 const VERSION = "2022-11-28";
 // Review and update this pin after regenerating from the verified upstream descriptions.
-const MANIFEST_SHA256 = "a92c51c159e41e4235791a4e1aad3ccad646767e245e2a58be43870a15b623f5";
+const MANIFEST_SHA256 = "acdf1e7a5bfed2b2a83d640388caaa71e5706e9622daff288c8af3345b3d639d";
 const DESCRIPTION_ROOT = `https://raw.githubusercontent.com/github/rest-api-description/${TREE}/descriptions`;
 const DESTINATION = new URL(
   "../../../docs/local-knowledge/github-api-coverage/manifest.json",
@@ -26,24 +30,14 @@ const SOURCES = [
   { id: "ghes-3.23", sha256: "9d5d4b6471e42c7a816b017b3220ef4408a961703cd9433caacaf0ca00514459" },
 ];
 
-const CONNECTOR_READS = new Set([
-  "GET /meta",
-  "GET /user",
-  "GET /user/repos",
-  "GET /repos/{owner}/{repo}",
-  "GET /repos/{owner}/{repo}/pulls",
-  "GET /repos/{owner}/{repo}/pulls/{pull_number}",
-  "GET /repos/{owner}/{repo}/pulls/{pull_number}/commits",
-  "GET /repos/{owner}/{repo}/pulls/{pull_number}/files",
-  "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews",
-  "GET /repos/{owner}/{repo}/pulls/{pull_number}/comments",
-  "GET /repos/{owner}/{repo}/issues/{issue_number}/comments",
-  "GET /repos/{owner}/{repo}/contents/{path}",
-  "GET /repos/{owner}/{repo}/compare/{basehead}",
-  "GET /repos/{owner}/{repo}/commits/{ref}/check-runs",
-  "GET /repos/{owner}/{repo}/commits/{ref}/status",
-  "GET /search/issues",
-]);
+const REGISTRY_READS = new Set(
+  githubReadOperations()
+    .filter(({ method }) => method === "GET")
+    .map(({ identity }) => identity),
+);
+// Connection deployment/account verification and the Pod's native repository identity lookup.
+const CONNECTION_READS = new Set(["GET /meta", "GET /user", "GET /repos/{owner}/{repo}"]);
+const REST_WRITES = productionRestWrites();
 
 function digest(value) {
   return createHash("sha256").update(value).digest("hex");
@@ -89,11 +83,105 @@ function normalizedParameters(spec, path, operation) {
   return sortedKeys(parameters.keys()).map((key) => parameters.get(key));
 }
 
+function objectShape(schema) {
+  requireValue(
+    schema?.type === "object" && schema.properties !== undefined,
+    "unsupported-body-schema",
+  );
+  const nested = Object.entries(schema.properties).filter(
+    ([, property]) => property.items?.type === "object",
+  );
+  return {
+    properties: sortedKeys(Object.keys(schema.properties)),
+    required: sortedKeys(schema.required ?? []),
+    alternatives: (schema.anyOf ?? []).map((branch) => {
+      requireValue(Array.isArray(branch.required), "unsupported-body-choice");
+      return sortedKeys(branch.required);
+    }),
+    items: Object.fromEntries(
+      nested.map(([name, property]) => [name, objectShape(property.items)]),
+    ),
+  };
+}
+
+function checkObject(body, shape) {
+  const keys = Object.keys(body);
+  requireValue(
+    keys.every((key) => shape.properties.includes(key)),
+    "unknown-write-body-key",
+  );
+  requireValue(
+    shape.required.every((key) => keys.includes(key)),
+    "missing-write-body-key",
+  );
+  requireValue(
+    shape.alternatives.length === 0 ||
+      shape.alternatives.some((option) => option.every((key) => keys.includes(key))),
+    "missing-write-body-choice",
+  );
+  for (const [name, child] of Object.entries(shape.items)) {
+    if (!Object.hasOwn(body, name)) continue;
+    requireValue(Array.isArray(body[name]), "invalid-write-body-items");
+    for (const item of body[name]) checkObject(item, child);
+  }
+}
+
+function checkWriteBodies(contract, bodies) {
+  for (const body of bodies) {
+    if (body === undefined) requireValue(!contract?.required, "missing-write-body");
+    else {
+      requireValue(contract !== null, "unexpected-write-body");
+      checkObject(body, contract.schema);
+    }
+  }
+}
+
+function emittedKeys(bodies) {
+  const keys = bodies.map((body) => Object.keys(body ?? {}));
+  const properties = sortedKeys(new Set(keys.flat()));
+  return {
+    properties,
+    always: properties.filter((key) => keys.every((sample) => sample.includes(key))),
+  };
+}
+
+function writeContract(operation, bodies) {
+  const request = operation.requestBody;
+  const contract =
+    request === undefined
+      ? null
+      : {
+          required: request.required === true,
+          schema: objectShape(request.content?.["application/json"]?.schema),
+        };
+  checkWriteBodies(contract, bodies);
+  return contract;
+}
+
+function exactKeys(names, keys) {
+  return names.size === keys.length && keys.every((key) => names.has(key));
+}
+
+function collectRoute({ connections, writes, selected }, spec, methods, operation, identity) {
+  if (CONNECTION_READS.has(identity))
+    connections.set(identity, normalizedParameters(spec, methods, operation));
+  if (REST_WRITES.has(identity))
+    writes.set(identity, {
+      parameters: normalizedParameters(spec, methods, operation),
+      body: writeContract(operation, REST_WRITES.get(identity)),
+      emitted: emittedKeys(REST_WRITES.get(identity)),
+    });
+  if (REGISTRY_READS.has(identity))
+    selected.set(identity, normalizedParameters(spec, methods, operation));
+}
+
 function collectSource(spec) {
   requireValue(spec.openapi?.startsWith("3.0.") && spec.paths !== undefined, "invalid-source");
   const operations = new Map();
   const familyCounts = new Map();
   const selected = new Map();
+  const connections = new Map();
+  const writes = new Map();
   for (const [path, methods] of Object.entries(spec.paths)) {
     for (const [method, operation] of Object.entries(methods)) {
       if (!METHODS.has(method)) continue;
@@ -102,12 +190,20 @@ function collectSource(spec) {
       requireValue(typeof family === "string" && family.length > 0, "missing-family");
       operations.set(identity, family);
       familyCounts.set(family, (familyCounts.get(family) ?? 0) + 1);
-      if (CONNECTOR_READS.has(identity))
-        selected.set(identity, normalizedParameters(spec, methods, operation));
+      collectRoute({ connections, writes, selected }, spec, methods, operation, identity);
     }
   }
-  requireValue(selected.size === CONNECTOR_READS.size, "missing-connector-route");
-  return { operations, familyCounts, selected, pathCount: Object.keys(spec.paths).length };
+  requireValue(selected.size === REGISTRY_READS.size, "missing-registry-read");
+  requireValue(connections.size === CONNECTION_READS.size, "missing-connection-read");
+  requireValue(writes.size === REST_WRITES.size, "missing-write-route");
+  return {
+    operations,
+    familyCounts,
+    selected,
+    connections,
+    writes,
+    pathCount: Object.keys(spec.paths).length,
+  };
 }
 
 function sourceRows(source, union) {
@@ -128,13 +224,14 @@ function sourceRows(source, union) {
         source.familyCounts.get(family),
       ]),
     ),
-    connectorRequests: Object.fromEntries(
-      sortedKeys(source.selected.keys()).map((identity) => [
-        identity,
-        source.selected.get(identity),
-      ]),
-    ),
+    connectorRequests: sortedRecord(source.selected),
+    connectionRequests: sortedRecord(source.connections),
+    connectorWrites: sortedRecord(source.writes),
   };
+}
+
+function sortedRecord(map) {
+  return Object.fromEntries(sortedKeys(map.keys()).map((key) => [key, map.get(key)]));
 }
 
 async function loadSource(directory, { id, sha256 }) {
@@ -157,7 +254,7 @@ export async function buildGitHubOpenApiManifest(directory) {
     sortedKeys(union.keys()).map((identity) => [identity, union.get(identity)]),
   );
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     upstreamRevision: TREE,
     restVersion: VERSION,
     operationCount: union.size,
@@ -173,14 +270,26 @@ export function validateGitHubOpenApiManifest(manifest) {
   for (const [index, { id, sha256 }] of SOURCES.entries()) {
     const source = manifest.sources[index];
     requireValue(source?.id === id && source.sha256 === sha256, "source-provenance");
-    requireValue(
-      [...CONNECTOR_READS].every(
-        (identity) =>
-          Object.hasOwn(source.connectorRequests, identity) &&
-          Object.hasOwn(manifest.operations[identity] ?? {}, id),
-      ),
-      "missing-connector-route",
-    );
+    for (const [expected, record] of [
+      [REGISTRY_READS, source.connectorRequests],
+      [CONNECTION_READS, source.connectionRequests],
+      [REST_WRITES, source.connectorWrites],
+    ]) {
+      requireValue(
+        record !== undefined &&
+          exactKeys(expected, Object.keys(record)) &&
+          Object.keys(record).every((key) => Object.hasOwn(manifest.operations[key] ?? {}, id)),
+        "connector-route-set",
+      );
+    }
+    for (const [identity, bodies] of REST_WRITES) {
+      const record = source.connectorWrites[identity];
+      checkWriteBodies(record.body, bodies);
+      requireValue(
+        JSON.stringify(record.emitted) === JSON.stringify(emittedKeys(bodies)),
+        "write-emission-drift",
+      );
+    }
   }
   requireValue(digest(JSON.stringify(manifest)) === MANIFEST_SHA256, "manifest-drift");
 }
@@ -200,7 +309,9 @@ async function main([mode, directory]) {
   requireValue((mode === "--write" || mode === "--check") && Boolean(directory), "usage");
   const manifest = await buildGitHubOpenApiManifest(directory);
   if (mode === "--write") {
-    await writeFile(DESTINATION, `${JSON.stringify(manifest, null, 2)}\n`);
+    const filepath = fileURLToPath(DESTINATION);
+    const options = await resolveConfig(filepath);
+    await writeFile(DESTINATION, await format(JSON.stringify(manifest), { ...options, filepath }));
   } else {
     const recorded = await checkTrackedManifest();
     requireValue(JSON.stringify(recorded) === JSON.stringify(manifest), "manifest-drift");

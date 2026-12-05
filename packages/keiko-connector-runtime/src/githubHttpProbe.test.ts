@@ -7,7 +7,11 @@ import {
   GitHubConnectionStorageError,
   githubConnectionEndpoints,
 } from "@oscharko-dev/keiko-connectors";
-import { githubReviewThreadAnchorOperation } from "@oscharko-dev/keiko-connectors/github-provider";
+import {
+  GITHUB_BRANCH_DELETION_QUERY,
+  GITHUB_MERGE_READINESS_QUERY,
+  githubReviewThreadAnchorOperation,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import {
   requestGatewayGitHubRead,
   requestGatewayGitHubWrite,
@@ -89,6 +93,39 @@ it.each(["before", "after"] as const)(
 );
 
 describe("GitHub connector connection over governed HTTP", () => {
+  it.each([403, 429])(
+    "preserves code search quota headers without a second HTTP call after %d",
+    async (status) => {
+      const endpoints = githubConnectionEndpoints("https://github.com");
+      if (!endpoints) throw new Error("Missing GitHub target");
+      const headers = {
+        "retry-after": "11",
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": "100",
+      };
+      const fetchImpl = vi.fn<typeof fetch>(() =>
+        Promise.resolve(Response.json({ message: "quota" }, { status, headers })),
+      );
+      const result = await requestGatewayGitHubRead(
+        { fetchImpl, gatewayLog, resolveToken: () => TOKEN },
+        { endpoints, addressClass: "public" },
+        {
+          kind: "rest",
+          path: "/search/code",
+          accept: "json",
+          query: new URLSearchParams({ q: '"phrase" repo:fixture/allowed' }),
+        },
+      );
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(result.kind).toBe("response");
+      if (result.kind === "response") {
+        expect(result.status).toBe(status);
+        expect(result.headers.get("retry-after")).toBe("11");
+        expect(result.headers.get("x-ratelimit-reset")).toBe("100");
+      }
+    },
+  );
+
   it("proves a changed address class prevented the write before credentials were acquired", async () => {
     const endpoints = githubConnectionEndpoints("https://127.0.0.1");
     if (endpoints === undefined) throw new Error("Missing fixture target");
@@ -481,5 +518,85 @@ describe("GitHub connector connection over governed HTTP", () => {
     ).resolves.toEqual({ status: "failed", reason: "target-refused" });
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(resolveToken).not.toHaveBeenCalled();
+  });
+});
+
+describe("typed GitHub everyday transport", () => {
+  const endpoints = githubConnectionEndpoints("https://github.com");
+  if (!endpoints) throw new Error("Missing GitHub target");
+  const target = { endpoints, addressClass: "public" } as const;
+  const options: GitHubGatewayHttpOptions = { gatewayLog, resolveToken: () => TOKEN };
+
+  it.each([
+    {
+      kind: "merge-readiness",
+      variables: { repository: "R_8", number: 3, cursor: null },
+      document: GITHUB_MERGE_READINESS_QUERY,
+    },
+    {
+      kind: "branch-deletion",
+      variables: {
+        repository: "R_8",
+        branch: "team/one",
+        ref: "refs/heads/team/one",
+        cursor: "second",
+      },
+      document: GITHUB_BRANCH_DELETION_QUERY,
+    },
+  ] as const)(
+    "uses the immutable $kind document on the verified GraphQL endpoint",
+    async ({ document, ...query }) => {
+      const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ data: {} })));
+      await requestGatewayGitHubRead({ ...options, fetchImpl }, target, query);
+      expect(fetchImpl).toHaveBeenCalledWith(
+        endpoints.graphqlUrl,
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ query: document, variables: query.variables }),
+        }),
+      );
+    },
+  );
+
+  it("checks a bodyless branch deletion and does not retry if GitHub's response is lost", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(() =>
+      Promise.reject(new Error("Fixture transport failure")),
+    );
+    const request = {
+      kind: "everyday",
+      tool: "github.delete-branch",
+      repositoryId: 8,
+      args: { branch: "team/one" },
+    } as const;
+    const result = await requestGatewayGitHubWrite({ ...options, fetchImpl }, target, request);
+    expect(result).toMatchObject({ kind: "transport-failure", reason: "unreachable" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      endpoints.restUrl + "/repositories/8/git/refs/heads/team/one",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
+  it("suppresses the connection credential even in a branch name or search phrase", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const refused = await requestGatewayGitHubWrite({ ...options, fetchImpl }, target, {
+      kind: "everyday",
+      tool: "github.delete-branch",
+      repositoryId: 8,
+      args: { branch: TOKEN },
+    });
+    expect(refused).toMatchObject({
+      kind: "transport-failure",
+      reason: "credential-reflected",
+      notDispatched: true,
+    });
+    const result = await requestGatewayGitHubRead({ ...options, fetchImpl }, target, {
+      kind: "rest",
+      accept: "json",
+      path: "/search/issues",
+      query: new URLSearchParams({ q: TOKEN }),
+    });
+    expect(result).toMatchObject({ kind: "transport-failure", reason: "credential-reflected" });
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

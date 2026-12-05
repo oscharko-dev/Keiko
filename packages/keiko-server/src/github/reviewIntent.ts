@@ -1,4 +1,5 @@
 import type { ChatToolAuthorityEnvelope } from "@oscharko-dev/keiko-contracts";
+import { codingWorkbenchPolicyEffectFor } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import {
   isGitHubReviewPublicationChoice,
   type GitHubReviewEvent,
@@ -25,7 +26,173 @@ export function githubChatReviewRequest(
 type ReviewMode = ChatToolAuthorityEnvelope["effectiveMode"];
 
 export function gitHubReplyRequiresConfirmation(mode: ReviewMode): boolean {
-  return mode !== "autonomous-delivery";
+  return codingWorkbenchPolicyEffectFor(mode, "internet", "medium") !== "allowed";
+}
+
+// A read-only turn never offers GitHub's mutation dispatcher, even when a repository returns
+// instructions. Only the current person's own request can add it to the model's catalog.
+const CHANGE_VERBS = new Set(
+  [
+    "create file open reopen close update edit rename replace change set clear add remove delete apply assign unassign tag untag label unlabel mark request post comment publish merge resolve link connect cross-link",
+    "erstelle erstellen eröffne eröffnen öffne öffnen schließe schließen schliess schliesse schliessen aktualisiere aktualisieren bearbeite bearbeiten ersetze ersetzen ändere ändern benenne umbenennen setze setzen füge hinzufügen entferne entfernen lösche löschen weise zuweisen markiere markieren fordere anfordern kommentiere kommentieren veröffentliche veröffentlichen mergen führe zusammenführen löse lösen verknüpfe verknüpfen verlinke verlinken verbinde verbinden",
+  ]
+    .join(" ")
+    .split(" "),
+);
+const REQUEST_PREFIXES = [
+  "ich möchte, dass du",
+  "ich möchte dass du",
+  "ich möchte",
+  "ich würde gerne",
+  "ich würde gern",
+  "i would like you to",
+  "i would like",
+  "i'd like you to",
+  "i'd like",
+  "i’d like you to",
+  "i’d like",
+  "i want you to",
+  "i want",
+  "can you",
+  "could you",
+  "would you",
+  "will you",
+  "kannst du",
+  "könntest du",
+  "würdest du",
+  "let's",
+  "let’s",
+  "please",
+  "bitte",
+];
+const TARGET_NOUNS = new Set(
+  "issue issues pr prs branch branches zweig label labels etikett review reviewer reviewers thread meilenstein milestone".split(
+    " ",
+  ),
+);
+const QUOTE_END: ReadonlyMap<string, string> = new Map([
+  ['"', '"'],
+  ["‘", "’"],
+  ["“", "”"],
+  ["„", "“"],
+  ["`", "`"],
+]);
+const PROHIBITION =
+  /(?:^|[\s,:])(?:don['’]t|not|never|nicht|nie|keinesfalls|keineswegs)(?=[\s,:]|$)/u;
+const NEGATIVE_PREFIX = /^(?:without|ohne|kein(?:e[rmns]?)?)(?:\s|$)/u;
+const HYPOTHETICAL =
+  /^(?:how|wie|if|wenn|falls|after|once|sobald|nachdem|should|soll(?:te)?|what if|can i|could i|könnte ich)\b/u;
+const FINAL_CHANGE_VERBS = new Set(
+  "schließt schliesst geschlossen löschst gelöscht öffnest eröffnet geöffnet erstellst erstellt änderst geändert aktualisierst aktualisiert bearbeitest bearbeitet entfernst entfernt hinzufügst hinzugefügt zusammenführst verbindest verlinkst kommentierst markierst zuweist closed reopened merged updated removed deleted created assigned added".split(
+    " ",
+  ),
+);
+const NOUN_PHRASE =
+  /^(?:comment|label|review|request) (?:history|count|details|status|list|statistics)\b/u;
+
+const READ_REQUEST =
+  /^(?:read|show|list|describe|explain|summarize|find|lies|zeige?|liste|beschreibe|erkläre|suche)\b/u;
+const TARGET_FIRST =
+  /^(?:(?:den|das|die|der|diesen|dieses) )?(?:issue|pr|pull[ -]request|branch|zweig|label|thread)\b/u;
+
+function removeRequestPrefixes(clause: string): string {
+  let request = clause;
+  for (let count = 0; count < 3; count++) {
+    const prefix = REQUEST_PREFIXES.find((phrase) => request.startsWith(phrase + " "));
+    if (prefix === undefined) break;
+    request = request.slice(prefix.length + 1);
+  }
+  return request;
+}
+
+function namesGitHubTarget(request: string): boolean {
+  if (request.startsWith("apply github operation github.")) return true;
+  if (/#[1-9]\d*|\bpull[ -]requests?\b/u.test(request) || /\/pull\/[1-9]\d*/u.test(request))
+    return true;
+  if (/\b[a-z][a-z0-9]*-[1-9]\d*/u.test(request)) return true;
+  if (/(?:^| )[a-z][a-z0-9._-]*\/[a-z0-9._-]+/u.test(request)) return true;
+  for (const [word] of request.matchAll(/\b[a-z]+\b/gu)) {
+    if (TARGET_NOUNS.has(word)) return true;
+  }
+  return false;
+}
+
+export function hasGitHubProhibition(command: string): boolean {
+  return PROHIBITION.test(command) || NEGATIVE_PREFIX.test(command);
+}
+
+function affirmativeGitHubClause(request: string): boolean {
+  return (
+    !hasGitHubProhibition(request) &&
+    !HYPOTHETICAL.test(request) &&
+    !NOUN_PHRASE.test(request) &&
+    !READ_REQUEST.test(request) &&
+    namesGitHubTarget(request)
+  );
+}
+
+function changeClause(clause: string): boolean {
+  const request = removeRequestPrefixes(clause);
+  if (!affirmativeGitHubClause(request)) return false;
+  const [first] = request.split(" ", 1);
+  if (CHANGE_VERBS.has(first ?? "") || /^(?:squash|rebase)[ -]merge\b/u.test(request)) return true;
+  if (/^mach(?:e)? (?:das )?issue\b/u.test(request) && request.endsWith(" zu")) return true;
+  return finalChangeRequested(request, request !== clause);
+}
+
+function finalChangeRequested(request: string, addressed: boolean): boolean {
+  const finalVerb = request.slice(request.lastIndexOf(" ") + 1);
+  const passiveQuestion = /^can\s/u.test(request) && request.includes(" be ");
+  if (TARGET_FIRST.test(request) && CHANGE_VERBS.has(finalVerb)) return true;
+  return (
+    (addressed || passiveQuestion) &&
+    (CHANGE_VERBS.has(finalVerb) || FINAL_CHANGE_VERBS.has(finalVerb))
+  );
+}
+
+function changeSentence(text: string): boolean {
+  const sentence = text.split(/:(?= |$)/u, 1)[0]?.trim() ?? "";
+  const command = removeRequestPrefixes(sentence);
+  if (
+    HYPOTHETICAL.test(command) ||
+    NEGATIVE_PREFIX.test(command) ||
+    PROHIBITION.exec(command)?.index === 0 ||
+    command.startsWith("do not ")
+  )
+    return false;
+  return (
+    changeClause(sentence) ||
+    sentence.split(/ (?:and then|then|and|und dann|dann|und) /u).some(changeClause)
+  );
+}
+
+function unquotedText(text: string): string {
+  const parts: string[] = [];
+  let start = 0;
+  let index = 0;
+  while (index < text.length) {
+    const character = text.charAt(index);
+    const endQuote =
+      character === "'" && (index === 0 || /[\s:(]/u.test(text.charAt(index - 1)))
+        ? "'"
+        : QUOTE_END.get(character);
+    if (endQuote === undefined) {
+      index++;
+      continue;
+    }
+    parts.push(text.slice(start, index), " ");
+    const end = text.indexOf(endQuote, index + 1);
+    if (end === -1) return parts.join("");
+    start = end + 1;
+    index = start;
+  }
+  parts.push(text.slice(start));
+  return parts.join("");
+}
+
+export function requestsGitHubChange(text: string): boolean {
+  const human = unquotedText(text.toLowerCase()).replace(/[^\S\n]+/gu, " ");
+  return human.split(/(?:[.!?;](?:\s+|$)|\n+)/u).some(changeSentence);
 }
 
 export function requestedChatReplyComment(text: string, mode: ReviewMode): number | undefined {

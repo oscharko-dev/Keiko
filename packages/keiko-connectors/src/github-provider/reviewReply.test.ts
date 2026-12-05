@@ -108,6 +108,7 @@ function replyPorts(
   let identity: string | undefined;
   let receipt: number | undefined;
   const write = vi.fn<GitHubReviewSubmitPorts["write"]>((request) => {
+    if (request.kind !== "reply-review-comment") throw new Error("Expected a review reply");
     expect(request).toEqual({
       kind: "reply-review-comment",
       repositoryId: REPOSITORY.id,

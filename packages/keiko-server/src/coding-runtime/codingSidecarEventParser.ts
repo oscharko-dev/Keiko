@@ -74,6 +74,8 @@ export interface SidecarNativeAction {
   readonly jira?: CodingWorkbenchNativeJiraWriteReview | undefined;
   /** Server-owned review preview; the sidecar event parser never accepts it from the model. */
   readonly githubReview?: GitHubReviewConfirmation | undefined;
+  /** Digest of a thread resolution preview bound by the native GitHub owner. Never parsed from sidecar input. */
+  readonly githubThreadDigest?: string | undefined;
 }
 
 const NATIVE_ACTION_MAX_RESOURCES = 64;

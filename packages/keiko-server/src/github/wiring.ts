@@ -18,11 +18,12 @@ import {
   type GitHubConnectionExecution,
   type GitHubStoredConnection,
 } from "@oscharko-dev/keiko-connectors";
-import type {
-  GitHubHttpReadResult,
-  GitHubOperationRequest,
-  GitHubReviewWriteRequest,
-  GitHubReviewWriteResult,
+import {
+  createGitHubSearchWindow,
+  type GitHubHttpReadResult,
+  type GitHubOperationRequest,
+  type GitHubReviewWriteRequest,
+  type GitHubReviewWriteResult,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
 import {
@@ -44,6 +45,7 @@ interface ReadContext {
 }
 
 export interface GitHubConnectionRuntime {
+  readonly reserveSearch: ReturnType<typeof createGitHubSearchWindow>;
   readonly withPodWriteLease: <T>(operation: () => T) => T;
   /** Inside `withPodWriteLease` only: retires a connection that no Pod uses any more. */
   readonly retireWithinPodWriteLease: (connectionId: string, correlationId: string) => boolean;
@@ -245,6 +247,7 @@ export function createGitHubConnectionRuntime(
   });
   return {
     custody,
+    reserveSearch: createGitHubSearchWindow(),
     activityLog: options.activityLog,
     read: execution.read,
     withPodWriteLease: execution.withCustodyLease,

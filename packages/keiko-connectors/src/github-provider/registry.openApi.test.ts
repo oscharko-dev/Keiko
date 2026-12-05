@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import { GITHUB_BRANCH_DELETION_QUERY } from "./branchDeletion.js";
+import { GITHUB_MERGE_READINESS_QUERY } from "./mergeReadiness.js";
 import { githubReadOperations, GITHUB_REVIEW_THREADS_QUERY } from "./registry.js";
-import { githubOperationRequest } from "./requests.js";
+import { gitHubReviewWriteWire, githubOperationRequest } from "./requests.js";
 
 interface Parameter {
   readonly name: string;
@@ -29,6 +31,7 @@ const argumentsFixture = {
   repository: "fixture/sample",
   number: 7,
   page: 2,
+  query: "fixture",
   state: "open",
   path: "src/fixture.ts",
   commit: "a".repeat(40),
@@ -41,6 +44,15 @@ const argumentsFixture = {
 // The route each read is actually sent to, written out so that a change to any of them, or a
 // repository route that is not addressed by ID, fails here.
 const WIRE_PATHS: Readonly<Record<string, readonly [template: string, emitted: string]>> = {
+  "github.issue": [
+    "/repositories/{repository_id}/issues/{issue_number}",
+    "/repositories/8/issues/7",
+  ],
+  "github.search-issues": ["/search/issues", "/search/issues"],
+  "github.search-pulls": ["/search/issues", "/search/issues"],
+  "github.search-code": ["/search/code", "/search/code"],
+  "github.branches": ["/repositories/{repository_id}/branches", "/repositories/8/branches"],
+  "github.commits": ["/repositories/{repository_id}/commits", "/repositories/8/commits"],
   "github.repositories": ["/user/repos", "/user/repos"],
   "github.pull-requests": ["/repositories/{repository_id}/pulls", "/repositories/8/pulls"],
   "github.review-queue": ["/search/issues", "/search/issues"],
@@ -140,6 +152,61 @@ describe("GitHub registry against upstream API descriptions", () => {
           ),
         );
       }
+    },
+  );
+
+  it("sends the required users array when removing only teams", () => {
+    const wire = gitHubReviewWriteWire({
+      kind: "everyday",
+      repositoryId: repository.id,
+      tool: "github.remove-reviewers",
+      args: { number: 7, teamReviewers: ["engineers"] },
+    });
+    expect(wire?.method).toBe("DELETE");
+    expect(JSON.parse(wire?.body ?? "null")).toEqual({
+      reviewers: [],
+      team_reviewers: ["engineers"],
+    });
+  });
+
+  it.each(manifest.sources)("pins exactly the registry REST read routes for $id", (source) => {
+    const reads = new Set(
+      githubReadOperations()
+        .filter(({ method }) => method === "GET")
+        .map(({ identity }) => identity),
+    );
+    expect(new Set(Object.keys(source.connectorRequests))).toEqual(reads);
+  });
+
+  it("pins the qualified branch-deletion Ref and pull-request document", () => {
+    expect(sha256Hex(GITHUB_BRANCH_DELETION_QUERY)).toBe(
+      "431881a902fa53355aa5c37919bbafb90f20501ee7b5a4cc2fffd6227ac403b2",
+    );
+  });
+
+  it("pins the merge-readiness document validated on all six deployment schemas", () => {
+    expect(sha256Hex(GITHUB_MERGE_READINESS_QUERY)).toBe(
+      "fddb9309cc4e1577a61330522895d77e0da86c313a6774b8b933613f7a61034a",
+    );
+  });
+
+  it.each([
+    ["github.mark-ready", "22b40b5c9cc4a40a09a9b8c5ff76231cd95a42bbef8b23551895ac67bb6ab0a6"],
+    ["github.resolve-thread", "1da2dd13915217df67aed3be5fbb5a77a52220b1ffe1ea6668ed3c4963594d33"],
+    ["github.reopen-thread", "36798b70ab8cbadbd3a1f0dd4b45b8925a74ca1c7c22d7ed607f70a35a3778d8"],
+  ] as const)(
+    "pins the validated %s mutation as sent by the production transport",
+    (tool, digest) => {
+      const wire = gitHubReviewWriteWire({
+        kind: "everyday",
+        tool,
+        repositoryId: repository.id,
+        nodeId: "PR_fixture",
+        args: { number: 7 },
+      });
+      expect(wire).toMatchObject({ method: "POST", path: "/graphql", graphql: true });
+      const body = JSON.parse(wire?.body ?? "null") as { readonly query: string };
+      expect(sha256Hex(body.query)).toBe(digest);
     },
   );
 

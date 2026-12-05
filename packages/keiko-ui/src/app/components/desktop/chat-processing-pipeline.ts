@@ -133,12 +133,25 @@ function gitHubPublicationState(
   return mutationState(exchange, turnState) ?? "attention";
 }
 
+function githubChangeState(exchange: ChatToolExchange): ChatProcessingState | undefined {
+  const result = exchange.result;
+  if (result === undefined) return undefined;
+  if (result.status === "cancelled") return "cancelled";
+  const data = result.data;
+  if (data === null || typeof data !== "object" || !("outcome" in data)) return "attention";
+  if (data.outcome === "completed" && result.status === "completed") return "done";
+  if ("reason" in data && data.reason === "outcome-unknown") return "attention";
+  return "blocked";
+}
+
 function gitHubApprovalStepState(
   exchange: ChatToolExchange,
   turnState: ChatTurnState | undefined,
 ): ChatProcessingState | undefined {
   const { approval } = exchange;
-  if (approval?.kind !== "mcp-chat-write" || approval.githubReview === undefined) return undefined;
+  if (approval?.kind !== "mcp-chat-write") return undefined;
+  if (approval.githubMutation !== undefined) return githubChangeState(exchange);
+  if (approval.githubReview === undefined) return undefined;
   if (jiraToolState(exchange, turnState) === "githubReview.notPublished") return "not-published";
   return approval.state === "pending" ? undefined : gitHubPublicationState(exchange, turnState);
 }

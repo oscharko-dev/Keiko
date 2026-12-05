@@ -1,4 +1,4 @@
-import { isGitHubToolExchange } from "./github-result-view";
+import { GITHUB_WRITE_LABELS, isGitHubToolExchange } from "./github-result-view";
 import { gitHubReviewNotPublished } from "./jira-approval-dispatch";
 import {
   CHAT_TOOL_BATCH_TOOL_NAME,
@@ -192,7 +192,25 @@ const KNOWLEDGE_TOOLS: Readonly<
     details: "chat.review.details",
   },
 };
+function gitHubChangeLabel(exchange: LabelledExchange): WidgetMessageKey | undefined {
+  if (
+    exchange.approval?.kind === "mcp-chat-write" &&
+    exchange.approval.githubMutation !== undefined
+  )
+    return GITHUB_WRITE_LABELS[exchange.approval.githubMutation.operation];
+  if (
+    exchange.call.name === "github_write" &&
+    (exchange.result === undefined || exchange.result.toolRef?.canonicalId === "keiko.github.write")
+  )
+    return "githubChange.change";
+  return undefined;
+}
+
 export function gitHubPublicationLabel(exchange: LabelledExchange): WidgetMessageKey | undefined {
+  return gitHubChangeLabel(exchange) ?? gitHubReviewLabel(exchange);
+}
+
+function gitHubReviewLabel(exchange: LabelledExchange): WidgetMessageKey | undefined {
   const canonical = exchange.result?.toolRef?.canonicalId;
   const approved =
     exchange.approval?.kind === "mcp-chat-write" && exchange.approval.githubReview !== undefined

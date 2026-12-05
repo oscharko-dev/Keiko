@@ -498,7 +498,7 @@ export class AtlassianActionApprovalRegistry {
     const beforeClaim =
       approval.state === "pending" &&
       revoked.kind === "mcp-chat-write" &&
-      revoked.githubReview !== undefined;
+      (revoked.githubReview !== undefined || revoked.githubMutation !== undefined);
     this.retainWriteApproval(
       {
         ...entry,

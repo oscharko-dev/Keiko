@@ -307,6 +307,7 @@ export function jiraChatCatalogRoutes(
 }
 
 export interface JiraChatAdmissionOptions {
+  readonly reciprocalLink?: boolean;
   readonly sourcePreparation?: import("./jiraChatRequirementBinding.js").JiraChatSourcePreparation;
   readonly deps: JiraChatAuthorityDeps & Pick<UiHandlerDeps, "atlassianActionApprovalRegistry">;
   readonly context: () => JiraChatCatalogContext;

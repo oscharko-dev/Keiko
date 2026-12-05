@@ -21,3 +21,7 @@ export {
   type JiraMutationExecution,
 } from "./jiraMutationExecution.js";
 export { gitHubReviewJournal, type GitHubJournalIdentity } from "./reviewJournal.js";
+export {
+  executeConfirmedGitHubWrite,
+  type ConfirmedGitHubWriteSession,
+} from "./confirmedGitHubWrite.js";

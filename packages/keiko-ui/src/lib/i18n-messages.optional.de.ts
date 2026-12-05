@@ -2812,6 +2812,117 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.viewResult": "GitHub-Ergebnis anzeigen",
   "githubResults.catalogChecking": "Verfügbare GitHub-Aktionen werden geprüft",
   "githubResults.catalogChecked": "Keiko hat die verfügbaren GitHub-Aktionen geprüft",
+  "githubChange.field.repository": "Repository",
+  "githubChange.field.number": "Nummer des Issues oder Pull Requests",
+  "githubChange.field.title": "Titel",
+  "githubChange.field.body": "Text",
+  "githubChange.field.state": "Status",
+  "githubChange.field.removedLabels": "Zu entfernende Labels",
+  "githubChange.field.removedAssignees": "Zu entfernende Zuständige",
+  "githubChange.field.removedMilestoneTitle": "Titel des Meilensteins",
+  "githubChange.removalSensitive":
+    "Ein Label, ein Benutzername oder ein Meilensteintitel könnte einen Zugangsschlüssel enthalten. Prüfe die Änderung auf GitHub.",
+  "githubChange.field.removedMilestone": "Zu entfernender Meilenstein",
+  "githubChange.field.labels": "Labels",
+  "githubChange.field.assignees": "Zuständige Personen",
+  "githubChange.field.reviewers": "Reviewer",
+  "githubChange.field.teamReviewers": "Reviewer-Teams",
+  "githubChange.field.milestone": "Meilenstein",
+  "githubChange.field.branch": "Branch",
+  "githubChange.field.head": "Quellrevision oder Quellbranch",
+  "githubChange.field.base": "Zielbranch",
+  "githubChange.field.draft": "Entwurf",
+  "githubChange.field.commit": "Commit",
+  "githubChange.field.threadId": "ID des Review-Threads",
+  "githubChange.field.strategy": "Merge-Strategie",
+  "githubChange.field.baseRef": "Zielbranch",
+  "githubChange.field.openPullCount":
+    "Offene Pull Requests mit diesem Quell-Branch (Löschen kann sie schließen)",
+  "githubChange.incompletePreflight":
+    "GitHub hat mehr Seiten geliefert, als Keiko prüfen kann. Die Änderung erfordert eine vollständige Prüfung.",
+  "githubChange.branchDefault": "Der Standard-Branch kann nicht gelöscht werden.",
+  "githubChange.branchProtected": "Dieser Branch ist geschützt und kann nicht gelöscht werden.",
+  "githubChange.branchOpenBase":
+    "Ein offener Pull Request hat diesen Ziel-Branch. Ändere das Ziel oder schließe ihn vor dem Löschen.",
+  "githubChange.branchChanged":
+    "Der Branch oder seine offenen Pull Requests haben sich geändert. Prüfe die Auswirkungen vor dem Löschen.",
+  "githubChange.field.baseSha": "Ziel-Commit",
+  "githubChange.field.headSha": "Quell-Commit",
+  "githubChange.blocker.checks-failing":
+    "Die erforderlichen Prüfungen sind noch nicht erfolgreich.",
+  "githubChange.blocker.approvals-missing": "Erforderliche Freigaben fehlen.",
+  "githubChange.blocker.conflicts": "Die Branches haben Merge-Konflikte.",
+  "githubChange.blocker.branch-protection": "Der Branch-Schutz verhindert das Zusammenführen.",
+  "githubChange.blocker.merge-queue-position": "Das Repository verlangt seine Merge-Warteschlange.",
+  "githubChange.blocker.provider-policy": "Eine Repository-Regel verhindert das Zusammenführen.",
+  "githubChange.blocker.pr-not-open": "Der Pull Request ist geschlossen.",
+  "githubChange.blocker.pr-already-merged": "Der Pull Request wurde bereits zusammengeführt.",
+  "githubChange.blocker.draft-pr": "Der Pull Request ist noch ein Entwurf.",
+  "githubChange.blocker.strategy-unavailable": "Die gewählte Merge-Strategie ist nicht verfügbar.",
+  "githubChange.blocker.readiness-unknown":
+    "GitHub konnte die Voraussetzungen für das Zusammenführen nicht prüfen.",
+  "githubChange.blocker.provider-error": "GitHub konnte die Repository-Regeln nicht prüfen.",
+  "githubChange.create-issue": "Issue erstellen",
+  "githubChange.update-issue": "Issue oder Pull Request bearbeiten",
+  "githubChange.comment-issue": "Kommentar hinzufügen",
+  "githubChange.create-pull-request": "Pull Request erstellen",
+  "githubChange.update-pull-request": "Pull Request bearbeiten",
+  "githubChange.mark-ready": "Pull Request zum Review freigeben",
+  "githubChange.request-reviewers": "Review anfordern",
+  "githubChange.remove-reviewers": "Reviewer entfernen",
+  "githubChange.create-branch": "Remote-Branch erstellen",
+  "githubChange.delete-branch": "Remote-Branch löschen",
+  "githubChange.resolve-thread": "Review-Diskussion erledigen",
+  "githubChange.reopen-thread": "Review-Diskussion wieder öffnen",
+  "githubChange.merge-pull-request": "Pull Request mergen",
+  "githubChange.issue": "GitHub-Issue",
+  "githubChange.search-issues": "GitHub-Issue-Suche",
+  "githubChange.search-pulls": "GitHub-Pull-Request-Suche",
+  "githubChange.search-code": "GitHub-Codesuche",
+  "githubChange.branches": "GitHub-Branches",
+  "githubChange.commits": "GitHub-Commitverlauf",
+  "githubChange.confirm": "GitHub-Änderung bestätigen",
+  "githubChange.noChange": "Diese Änderung wurde nicht an GitHub gesendet.",
+  "githubChange.change": "Änderung auf GitHub",
+  "githubChange.verified": "Änderung auf GitHub bestätigt.",
+  "githubChange.verifiedNumber": "Änderung für #{number} auf GitHub bestätigt.",
+  "githubChange.approvalInvalid":
+    "Die Bestätigung ist nicht mehr gültig. Prüfe die Änderung erneut, bevor du sie sendest.",
+  "githubChange.confirmationUnavailable":
+    "Keiko konnte keine Bestätigung einholen. Die Änderung wurde nicht an GitHub gesendet.",
+  "githubChange.invalidRequest":
+    "Keiko hat die Änderung nicht gesendet. Prüfe Repository, Ziel und die angegebenen Werte.",
+  "githubChange.nativeRejection":
+    "GitHub hat die Änderung abgelehnt. Prüfe vor einem neuen Versuch die Repository-Regeln und den aktuellen Stand.",
+  "githubChange.storageUnavailable":
+    "Keiko konnte den lokalen Eintrag zu dieser Änderung nicht verifizieren. Prüfe GitHub vor einem neuen Versuch.",
+  "githubChange.connectionChanged":
+    "Die GitHub-Verbindung oder ihre Berechtigungen haben sich geändert. Prüfe den aktuellen Stand auf GitHub und verbinde den Pod erneut.",
+  "githubChange.accessDenied":
+    "GitHub hat den Zugriff auf die Änderung verweigert. Prüfe die Repository-Berechtigungen des verbundenen Kontos.",
+  "githubChange.unsafeConnection":
+    "Keiko hat den Vorgang angehalten, weil die Verbindung oder die Antwort nicht sicher geprüft werden konnte. Prüfe die Verbindung des GitHub-Pods.",
+  "githubChange.apiUnavailable":
+    "Keiko konnte die Antwort der GitHub-API nicht prüfen. Prüfe den aktuellen Stand auf GitHub.",
+  "githubChange.turnBusy":
+    "Dieser Chat-Schritt kann keine weitere Änderung starten. Prüfe die ausstehende Aktion im Chat.",
+  "githubChange.repeatBlocked":
+    "Eine frühere Aktion steht im Konflikt mit dieser Anfrage. Prüfe ihr Ergebnis auf GitHub, bevor du eine weitere Anfrage stellst.",
+  "githubChange.interrupted":
+    "Die Aktion wurde unterbrochen. Prüfe den aktuellen Stand auf GitHub, bevor du sie erneut startest.",
+  "githubChange.cannotVerify":
+    "Keiko konnte die Änderung nicht verifizieren. Prüfe vor einem neuen Versuch den aktuellen Stand auf GitHub.",
+  "githubChange.targetChanged":
+    "Der Pull Request hat sich nach der Vorschau geändert. Keiko hat den Merge nicht gesendet. Prüfe die aktuellen Revisionen und fordere ihn erneut an.",
+  "githubChange.unknown":
+    "Das Ergebnis ist ungewiss. Prüfe das Ziel auf GitHub vor einem erneuten Versuch.",
+  "githubChange.mergeBlocked": "Die aktuellen Prüfungen oder Branch-Regeln verhindern den Merge.",
+  "githubChange.declined": "Die Änderung wurde abgelehnt.",
+  "githubChange.requireConfirmation":
+    "Fordere diese Änderung ausdrücklich im Chat an, um sie vor dem Senden zu prüfen.",
+  "githubChange.labels": "Labels: {value}",
+  "githubChange.assignees": "Zuständige: {value}",
+  "githubChange.milestone": "Meilenstein: {value}",
   "githubResults.read": "GitHub lesen",
   "githubResults.pullRequest": "GitHub-Pull-Request",
   "githubResults.pullRequests": "GitHub-Pull-Requests",
@@ -2911,6 +3022,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.nativeRefused": "GitHub hat einige Dateiinhalte oder Patches ausgelassen.",
   "githubResults.hidden": "Verborgene Inhalte entfernt: {count}",
   "githubResults.empty": "Keine Ergebnisse.",
+  "githubResults.searchCoverage": "{searched} von {total} Repositorys durchsucht.",
+  "githubResults.searchWait": "Warte {seconds} Sekunden, bevor du diese Suche fortsetzt.",
+  "githubResults.searchWindow":
+    "Das lokale Suchfenster ist ausgeschöpft. Warte, bevor du die Suche fortsetzt.",
   "githubResults.searchIncomplete":
     "GitHub konnte die Suche nicht abschließen. Diese Liste kann unvollständig sein. Frage erneut oder grenze die Anfrage ein.",
   "githubResults.compareFileCap":

@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { assertLabRepository } from "../testing/github-chat-lab/lab-api.mjs";
 import { withLabLock } from "../testing/github-chat-lab/lab-lock.mjs";
+import { mergeFixtureSuffix } from "../testing/github-chat-lab/merge-link-fixtures.mjs";
 import { provisionRepository } from "../testing/github-chat-lab/seed-author.mjs";
 import {
   loadLabAuthorSession,
@@ -26,6 +27,14 @@ const AUTHOR = "synthetic-author-fixture-token";
 const REVIEWER = "synthetic-reviewer-fixture-token";
 const DEAD_PID = 1_900_000_000;
 const cleanups = [];
+
+it("keeps qualification merge generations in the private lab directory", () => {
+  expect(mergeFixtureSuffix()).toBe("");
+  expect(mergeFixtureSuffix("after-base-update")).toBe("-after-base-update");
+  for (const invalid of ["", "../previous", "record.json", "x".repeat(33)]) {
+    expect(() => mergeFixtureSuffix(invalid)).toThrow("merge-fixture-generation-invalid");
+  }
+});
 
 function scratch(root = homedir()) {
   const directory = mkdtempSync(join(root, ".keiko-github-guard-"));
