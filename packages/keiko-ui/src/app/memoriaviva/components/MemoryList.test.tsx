@@ -522,6 +522,33 @@ describe("MemoryListContent — old proposed records", () => {
 });
 
 describe("MemoryListContent — direct delete", () => {
+  it("reloads the standing profile after Unpin conflicts", async () => {
+    const user = userEvent.setup();
+    const entry = { memoryId: "contested", text: "A standing preference", pinned: true };
+    const fetchImpl = vi
+      .fn<typeof fetchMemories>()
+      .mockResolvedValueOnce({ ...makeListResponse([]), profile: [entry] })
+      .mockResolvedValue({ ...makeListResponse([]), profile: [{ ...entry, pinned: false }] });
+    const unpin = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        Response.json({ error: { code: "CONFLICT", message: "Stale status" } }, { status: 409 }),
+      );
+    try {
+      renderDefaultList(fetchImpl);
+      const stale = await screen.findByRole("button", { name: "Unpin A standing preference" });
+      await user.click(stale);
+      expect(
+        await screen.findByRole("button", { name: "Pin A standing preference" }),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Unpin A standing preference" })).toBeNull();
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      expect(unpin).toHaveBeenCalledTimes(1);
+    } finally {
+      unpin.mockRestore();
+    }
+  });
+
   it("keeps keyboard focus on the next entry's named Unpin control when a profile row disappears", async () => {
     const user = userEvent.setup();
     const next = { memoryId: "next", text: "A different profile fact", pinned: true };

@@ -240,3 +240,55 @@ it("shows the server profile and records requesting, cancelling and confirming a
     resetClientDiagnosticWriter();
   }
 });
+
+it.each([
+  {
+    outcome: "the preview count is zero",
+    count: 0,
+    message: "There are no memories or unused proposals to delete.",
+  },
+  {
+    outcome: "the confirmation returns no IDs",
+    count: 1,
+    message: "The memories and unused proposals have been deleted.",
+  },
+])("refreshes an already-cleared window and profile when $outcome", async ({ count, message }) => {
+  const record = makeRecord();
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({
+      ...makeListResponse([record]),
+      profile: [{ memoryId: "pinned", text: "A stale profile fact", pinned: true }],
+    })
+    .mockResolvedValue(makeListResponse());
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation((input, init) =>
+      Promise.resolve(
+        Response.json(
+          init?.method === "POST"
+            ? { forgotten: true, memoryIds: [], count: 0 }
+            : String(input).includes("summary=clear")
+              ? { count, revision: "a".repeat(64) }
+              : MEMORY_ALLOWED,
+        ),
+      ),
+    );
+  try {
+    const user = userEvent.setup();
+    render(<MemoriaVivaWindow fetchMemoriesImpl={read} />);
+    expect(await screen.findByText(record.body)).toBeVisible();
+    expect(screen.getByText("A stale profile fact")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Delete everything" }));
+    if (count > 0) {
+      const confirmation = await screen.findByRole("alertdialog");
+      await user.click(within(confirmation).getByRole("button", { name: "Delete everything" }));
+    }
+    expect(await screen.findByText(message)).toBeVisible();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(record.body)).toBeNull();
+    expect(screen.queryByText("A stale profile fact")).toBeNull();
+  } finally {
+    request.mockRestore();
+  }
+});

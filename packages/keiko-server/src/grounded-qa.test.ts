@@ -5186,11 +5186,11 @@ describe("handleGroundedAsk", () => {
         [],
       );
       const model: ModelPort = {
-        call: (request) =>
+        call: (request, signal) =>
           (request.messages[0]?.content.includes("You extract few durable facts")
             ? extracted
             : answered
-          ).call(request),
+          ).call(request, signal),
       };
       const vault = createMemoryVault({
         memoryDir: join(tmp, "grounding-origin-vault"),

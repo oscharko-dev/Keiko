@@ -18,6 +18,7 @@ import type {
   MemoryWindowClearPreviewWire,
   PersonalMemoryProfileEntryWire,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import type { IncomingMessage } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -755,7 +756,7 @@ function windowClearPreview(
     .map(({ id, scope, status, updatedAt }) =>
       JSON.stringify([id, scopeKey(scope), status, updatedAt]),
     )
-    .sort();
+    .sort(compareStrings);
   return {
     count: revisions.length,
     revision: createHash("sha256").update(JSON.stringify(revisions), "utf8").digest("hex"),

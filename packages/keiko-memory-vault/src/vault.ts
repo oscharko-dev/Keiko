@@ -1195,28 +1195,19 @@ function buildMemoryReadOps(db: DatabaseSync, opts: ResolvedOptions): MemoryRead
     },
     listMemoryScopes: (): readonly MemoryScope[] => listMemoryScopeRows(db),
     listMemoryCenterPage: (options): MemoryCenterPage => readMemoryCenterPage(db, opts, options),
-    listMemoriesAcrossScopes: (
-      scopes: readonly MemoryScope[],
-      options?: ListMemoriesOptions,
-    ): readonly MemoryRecord[] => {
+    listMemoriesAcrossScopes: (scopes, options): readonly MemoryRecord[] => {
       for (const scope of scopes) gateMemoryScope(scope);
       const effective = gateListOptions(options ?? {});
       const nowMs = effective.nowMs ?? opts.now();
       return listMemoriesAcrossScopeRows(db, scopes, effective, nowMs, opts.cipher);
     },
-    listMemoriesByScope: (
-      scope: MemoryScope,
-      options?: ListMemoriesOptions,
-    ): readonly MemoryRecord[] => {
+    listMemoriesByScope: (scope, options): readonly MemoryRecord[] => {
       gateMemoryScope(scope);
       const effective = gateListOptions(options ?? {});
       const nowMs = effective.nowMs ?? opts.now();
       return listMemoriesByScopeRows(db, scope, effective, nowMs, opts.cipher);
     },
-    listMemoryMetadataByScope: (
-      scope: MemoryScope,
-      options?: ListMemoriesOptions,
-    ): ReturnType<MemoryVaultStore["listMemoryMetadataByScope"]> => {
+    listMemoryMetadataByScope: (scope, options): readonly MemoryMetadata[] => {
       gateMemoryScope(scope);
       const effective = gateListOptions(options ?? {});
       const nowMs = effective.nowMs ?? opts.now();

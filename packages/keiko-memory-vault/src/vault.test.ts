@@ -494,8 +494,10 @@ describe("deleting a record inside a supersession lineage (#4223)", () => {
       expect(vault.deleteMemories(ids.map((id) => ({ id: id as MemoryId, options })))).toHaveLength(
         length,
       );
-      const neighbourQueries = statements.mock.contexts.filter((statement) =>
-        statement.sourceSQL.includes("AND kind = 'supersedes' ORDER BY created_at ASC"),
+      const neighbourQueries = statements.mock.contexts.filter(
+        (statement) =>
+          statement instanceof StatementSync &&
+          statement.sourceSQL.includes("AND kind = 'supersedes' ORDER BY created_at ASC"),
       );
       expect(neighbourQueries.length).toBeLessThanOrEqual(length * 2);
       expect(vault.listMemoriesAcrossScopes(vault.listMemoryScopes())).toEqual([]);
