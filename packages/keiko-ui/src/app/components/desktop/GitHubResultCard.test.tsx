@@ -521,7 +521,7 @@ it("shows provenance as a labelled disclosure on the staged review", async () =>
   );
   expect(screen.getByText("Review template")).not.toBeVisible();
   expect(screen.getByText("a".repeat(40))).not.toBeVisible();
-  await userEvent.click(screen.getByText("Details", { selector: "summary" }));
+  await userEvent.click(screen.getByText("Review details", { selector: "summary" }));
   expect(screen.getByText("Review template")).toBeVisible();
   expect(screen.getByText("revision checklist v1")).toBeVisible();
   expect(screen.getByText("Template revision")).toBeVisible();

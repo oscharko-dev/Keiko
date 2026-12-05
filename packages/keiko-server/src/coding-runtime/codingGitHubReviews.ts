@@ -28,7 +28,7 @@ import {
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { recordGitHubChatSourceError } from "../github/chatAuthority.js";
 import {
-  recordGitHubReviewInlineLimit,
+  recordGitHubReviewStageRefusal,
   recordGitHubReviewStage,
   recordGitHubReviewWorkflow,
   recordGitHubReviewWorkflowOutcome,
@@ -310,8 +310,8 @@ function reviewTools(
   const log = options.transport.activityLog;
   const { runId } = options.authority;
   return {
-    stageLimitReached: (count): void => {
-      recordGitHubReviewInlineLimit(log, runId, count);
+    stageRefused: (reason, count): void => {
+      recordGitHubReviewStageRefusal(log, runId, reason, count);
     },
     stage: (review, preview): GitHubReviewDraft | undefined => {
       const draft = drafts.stage(review);

@@ -153,17 +153,31 @@ function sourceName(value: string): string {
   return value.normalize("NFC").toLowerCase().replaceAll(/\s+/gu, " ").trim();
 }
 
+interface NamedSource {
+  /** The full evidence names this name stands for; a file's basename stands for every such file. */
+  readonly owners: readonly string[];
+  readonly pattern: RegExp;
+}
+
 function namedEvidence(
   links: ReadonlyMap<string, GitHubReviewEvidenceLink>,
-): readonly { readonly name: string; readonly pattern: RegExp }[] {
-  const names = new Set([...links.values()].map(({ label }) => sourceName(label)));
-  return [...names]
-    .filter((name) => name !== "")
-    .sort((left, right) => right.length - left.length)
-    .map((name) => {
+): readonly NamedSource[] {
+  const owners = new Map<string, Set<string>>();
+  const own = (name: string, owner: string): void => {
+    if (name !== "") owners.set(name, (owners.get(name) ?? new Set()).add(owner));
+  };
+  for (const { id, label } of links.values()) {
+    const name = sourceName(label);
+    own(name, name);
+    // A risk that names a changed file by its basename names that file too.
+    if (id.startsWith("file-")) own(name.slice(name.lastIndexOf("/") + 1), name);
+  }
+  return [...owners]
+    .sort(([left], [right]) => right.length - left.length)
+    .map(([name, names]) => {
       const literal = name.replaceAll(/[.*+?^$(){}|[\]\\]/gu, String.raw`\$&`);
       return {
-        name,
+        owners: [...names],
         pattern: new RegExp(String.raw`(?<![\p{L}\p{N}_/-])${literal}(?![\p{L}\p{N}_/-])`, "gu"),
       };
     });
@@ -172,15 +186,15 @@ function namedEvidence(
 function namesLinkedSources(
   text: string,
   cited: ReadonlySet<string>,
-  sources: ReturnType<typeof namedEvidence>,
+  sources: readonly NamedSource[],
 ): boolean {
   if (/https?:\/\//iu.test(text)) return false;
   let remaining = sourceName(text);
   // Match longer names first so a cited "Build UI" does not separately name a check called "Build".
-  for (const { name, pattern } of sources) {
+  for (const { owners, pattern } of sources) {
     pattern.lastIndex = 0;
     if (!pattern.test(remaining)) continue;
-    if (!cited.has(name)) return false;
+    if (!owners.some((owner) => cited.has(owner))) return false;
     remaining = remaining.replaceAll(pattern, " ");
   }
   return !unlinkedFilePath(remaining);

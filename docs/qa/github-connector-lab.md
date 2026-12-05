@@ -675,3 +675,24 @@ and the native review count stayed unchanged.
 The ordinary Chat regression saved the original uncited prose verbatim and omitted the
 unlinked risk from the staged review body. The card regression kept a later failed-check
 snapshot visible after an earlier passing assessment on the same Git commit.
+
+### Closure regression pass
+
+On 2026-12-05 the final changes were checked against the live GitHub Lab, the Jira Lab and the
+Coding Workbench with verified local models. The changes record every refused stage request with
+its closed reason, recognize a published review's provenance trailer by its grammar, and withhold
+a risk that names a changed file only by its basename.
+
+| Surface                                        | Model                   | Result                                                                                 |
+| ---------------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------- |
+| Workbench review approval, three modes         | `keiko-qwen36-35b-8bit` | Exact preview, no effect before the decision, decline left GitHub unchanged            |
+| Chat summary, small and failing-check requests | `keiko-gemma4-31b-8bit` | Zero evidence IDs in the answer, linked failing checks on the card, zero reviews added |
+| Two people, one template                       | Gemma and Qwen          | Same section structure, different content, remote review count unchanged               |
+| Jira Pod read and writes, three modes          | `gemma-4-31b-it`        | One matching comment per write mode, 31 Jira browser tests passed                      |
+
+The first Workbench attempt in two modes ended without the approval: the model staged the draft
+and then stopped, or reported that it could not see the review tools. The repeated attempts
+passed. A German request produced German prose under the English template headings. The
+template guidance asks for the template language, so this remains model behaviour and does not
+change the section structure. The Activity Log showed the `template-not-selected` refusal before
+the model selected the template and staged again.

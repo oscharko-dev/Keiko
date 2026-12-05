@@ -1079,3 +1079,8 @@ The audit follow-up added English and German wording for the publication decisio
 receipt. The complete nine-case producer passed in 1.6 minutes on Linux arm64 with Node 26.13.1,
 including real BFF outage recovery. The updater freshness and editor release checks passed. The
 three producer records bind the revised catalogs, and the published captures retain their renderer.
+
+The final label pass renamed the GitHub review details summary in English and German. The complete
+nine-case producer passed on Linux arm64 with Node 26.13.1, including real BFF outage recovery.
+The three producer records bind the revised catalogs and pass the freshness gate; the published
+captures are kept from the earlier run.

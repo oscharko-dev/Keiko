@@ -139,6 +139,62 @@ it("keeps verified risk links, records omitted inputs and recomputes the exact p
   );
 });
 
+it("withholds a risk that names a changed file by its basename without linking that file", () => {
+  const facts: GitHubReviewFacts = {
+    ...FACTS,
+    evidence: [
+      ...FACTS.evidence,
+      { id: "run-1", label: "Build", href: "https://github.com/team/product/pull/2/checks" },
+    ],
+  };
+  const result = reviewDraftBody({
+    ...OPTIONS,
+    facts,
+    input: {
+      ...INPUT,
+      summary: "Synthetic change.",
+      risks: [
+        { text: "main.ts breaks the build.", evidence: ["run-1"] },
+        { text: "The change in main.ts is untested.", evidence: ["file-synthetic"] },
+        { text: "The Build check fails.", evidence: ["run-1"] },
+      ],
+    },
+  });
+  if ("reason" in result) throw new Error(result.reason);
+  expect(result.omittedRisks).toBe(1);
+  expect(result.body).not.toContain("main.ts breaks the build.");
+  expect(result.body).toContain(`The change in main.ts is untested. ([src/main.ts](${HREF}))`);
+  expect(result.body).toContain("The Build check fails.");
+});
+
+it("recomputes the recorded check from the published text alone", () => {
+  const selected = template();
+  const result = reviewDraftBody({
+    ...OPTIONS,
+    template: selected,
+    input: { ...INPUT, summary: "Synthetic change." },
+  });
+  if ("reason" in result) throw new Error(result.reason);
+  expect(result.findings).toEqual([{ kind: "empty", heading: "Risks" }]);
+  expect(result.provenance).toContain("| Check advisory 1 |");
+  expect(result.body.endsWith(result.provenance)).toBe(true);
+  // An audit has only the text GitHub returns, with CRLF line ends and no trailer argument.
+  const published = result.body.replaceAll("\n", "\r\n");
+  expect(checkGitHubReviewTemplate(selected.template, published)).toEqual(result.findings);
+  const conforming = reviewDraftBody({
+    ...OPTIONS,
+    template: selected,
+    input: {
+      ...INPUT,
+      summary: "Synthetic change.",
+      sections: [{ heading: "Risks", text: "None found." }],
+    },
+  });
+  if ("reason" in conforming) throw new Error(conforming.reason);
+  expect(conforming.provenance).toContain("| Check conforms |");
+  expect(checkGitHubReviewTemplate(selected.template, conforming.body)).toEqual([]);
+});
+
 it.each(["Move C:\\new\\node_modules", "Path `C:\\new\\node_modules`", "Line one\nLine two"])(
   "keeps literal paths and real newlines in %j",
   (summary) => {

@@ -481,7 +481,7 @@ it("labels exact confirmation text and exposes hidden characters without changin
   expect(screen.getByText("a".repeat(40))).not.toBeVisible();
   expect(screen.getByText("Base branch")).not.toBeVisible();
   const user = userEvent.setup();
-  await user.click(screen.getByText("Details", { selector: "summary" }));
+  await user.click(screen.getByText("Review details", { selector: "summary" }));
   expect(screen.getByText("Base branch")).toBeVisible();
   expect(screen.getByText("c".repeat(40)).parentElement).toHaveTextContent("release");
   await user.click(screen.getByText("Exact text", { selector: "summary" }));

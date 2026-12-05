@@ -2704,7 +2704,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubReview.head": "Geprüfter Stand",
   "githubReview.commentOnly": "Nur kommentieren (keine Freigabe)",
   "githubReview.exactText": "Exakter Text",
-  "githubReview.details": "Details",
+  "githubReview.details": "Review-Details",
   "githubReview.provenanceTemplate": "Review-Vorlage",
   "githubReview.provenanceRevision": "Version der Vorlage",
   "githubReview.provenanceValidation": "Vorlagenprüfung",

@@ -1634,8 +1634,10 @@ to the facts already read in the turn. The event carries no prose, evidence labe
 `github.review.workflow` records when Keiko stages or recalls a draft, runs its advisory template
 check, receives confirmation, submits a review or reply, and verifies the published text. The
 phase identifies the count. Staging counts omitted inputs. Refusals and uncertain outcomes carry
-the closed reason, and successful readbacks distinguish a reconciled effect. Staging records
-`keiko-limit` and the supplied inline comment count when the preview limit is exceeded. A blocked
+the closed reason, and successful readbacks distinguish a reconciled effect. Every refused stage
+request records its closed reason (for example `empty-summary`, `escaped-line-breaks`, `too-long`,
+`template-not-selected`, `inline-anchor-invalid` or `keiko-limit`) and the supplied inline comment
+count. A blocked
 turn, capacity limit, or action identity conflict has a distinct refusal. A Workbench call with
 arguments that match a live grant and a missing or mismatched native identity records
 `confirmation-conflict` before provider dispatch. Readback records an advisory when the head or

@@ -65,9 +65,14 @@ export const GITHUB_SUBMIT_REVIEW = "github.submit-review";
 export const GITHUB_REPLY_TO_REVIEW_COMMENT = "github.reply-to-review-comment";
 
 type Stage = Omit<GitHubReviewDraft, "id">;
+type DraftBodyRefusal = Extract<ReturnType<typeof reviewDraftBody>, { readonly reason: unknown }>;
+/** Every closed reason a stage request can be refused for before a draft is stored. */
+type GitHubReviewStageRefusal =
+  GitHubReviewSubmitFailure | "template-not-selected" | DraftBodyRefusal["reason"];
 export interface GitHubReviewToolSession {
   readonly stage: (review: Stage, body: GitHubReviewDraftBody) => GitHubReviewDraft | undefined;
-  readonly stageLimitReached?: (count: number) => void;
+  /** Reports a refused stage request; `count` is the inline comment count it carried. */
+  readonly stageRefused?: (reason: GitHubReviewStageRefusal, count: number) => void;
   readonly submit: (
     id: string,
     digest: string,
@@ -338,15 +343,26 @@ async function stageReview<Context extends ManagedMcpInvocationContext>(
   args: CatalogJsonObject,
   context: Context,
 ): Promise<ManagedMcpToolResult> {
+  const refused = (reason: GitHubReviewStageRefusal): ManagedMcpToolResult =>
+    stageRefusal(session, args, reason);
   const access = await resolveGitHubReviewAccess(options, GITHUB_STAGE_REVIEW, args, context);
-  if ("reason" in access) return refusal(GITHUB_STAGE_REVIEW, access.reason);
+  if ("reason" in access) return refused(access.reason);
   const state = turn.target(options.reviewSnapshotOwner?.(context), access);
   const selection = await stageTemplate(access, state, options.reviewTemplates?.(context));
-  if ("reason" in selection) return refusal(GITHUB_STAGE_REVIEW, selection.reason);
+  if ("reason" in selection) return refused(selection.reason);
   const facts = await readGitHubReviewFacts(access.read, access.binding, access.pull);
-  if ("reason" in facts) return refusal(GITHUB_STAGE_REVIEW, facts.reason);
+  if ("reason" in facts) return refused(facts.reason);
   const language = effectiveReviewLanguage(options, context, access.args.language);
   return stageBody(session, access, context, facts, { ...selection, language });
+}
+
+function stageRefusal(
+  session: GitHubReviewToolSession,
+  args: CatalogJsonObject,
+  reason: GitHubReviewStageRefusal,
+): ManagedMcpToolResult {
+  session.stageRefused?.(reason, rows(args.comments).length);
+  return refusal(GITHUB_STAGE_REVIEW, reason);
 }
 
 interface DraftTemplateSelection {
@@ -407,13 +423,10 @@ async function stageBody(
     ...(selection.template === undefined ? {} : { template: selection.template }),
     ...(selection.notice === null ? {} : { templateNotice: selection.notice }),
   });
-  if ("reason" in draft) {
-    if (draft.reason === "keiko-limit") session.stageLimitReached?.(input.comments.length);
-    return refusal(GITHUB_STAGE_REVIEW, draft.reason);
-  }
+  if ("reason" in draft) return stageRefusal(session, args, draft.reason);
   const invalid = await validateGitHubReviewAnchors(access.read, draft.comments, pull);
-  if (invalid !== undefined) return refusal(GITHUB_STAGE_REVIEW, invalid);
-  if (!context.beforeEffect()) return refusal(GITHUB_STAGE_REVIEW, "authorization-changed");
+  if (invalid !== undefined) return stageRefusal(session, args, invalid);
+  if (!context.beforeEffect()) return stageRefusal(session, args, "authorization-changed");
   return persistDraft(session, access, draft, facts.url);
 }
 

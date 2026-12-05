@@ -12,9 +12,16 @@ export type GitHubReviewTemplateFinding =
   | { readonly kind: "missing" | "empty" | "reordered" | "unexpected"; readonly heading: string }
   | { readonly kind: "review-incomplete" };
 
+/** The fixed grammar of the host-owned trailer that ends every published review. */
+const PROVENANCE_PREFIX = "Review provenance | ";
+
 function reviewText(review: string, provenance: string | undefined): string {
   const lines = review.replaceAll(/\r\n?/gu, "\n").trimEnd().split("\n");
-  if (provenance !== undefined && lines.at(-1) === provenance) lines.pop();
+  const last = lines.at(-1) ?? "";
+  // An audit of published text has only that text: the trailer is recognized by its grammar.
+  const trailer =
+    provenance === undefined ? last.startsWith(PROVENANCE_PREFIX) : last === provenance;
+  if (trailer) lines.pop();
   return lines.join("\n");
 }
 
@@ -81,7 +88,10 @@ type TemplateSections = Pick<GitHubReviewTemplate, "sections">;
 /** Bounds the advisory and leaves space in its result for a visible incomplete marker. */
 export const GITHUB_REVIEW_FINDINGS_MAX = 50;
 
-/** Recomputes the advisory check from the review and the exact optional host-owned trailer. */
+/**
+ * Recomputes the advisory check from a review. With `provenance` only that exact trailer is removed;
+ * without it, published text is audited on its own and its trailing provenance line is ignored.
+ */
 export function checkGitHubReviewTemplate(
   template: TemplateSections,
   review: string,

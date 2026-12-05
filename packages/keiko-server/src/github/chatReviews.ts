@@ -41,7 +41,7 @@ import {
 } from "./reviewApproval.js";
 import { gitHubReviewApprovalDigest } from "./reviewApprovalDigest.js";
 import {
-  recordGitHubReviewInlineLimit,
+  recordGitHubReviewStageRefusal,
   recordGitHubReviewStage,
   recordGitHubReviewWorkflow,
   recordGitHubReviewWorkflowOutcome,
@@ -492,8 +492,8 @@ export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatR
         current: (): boolean => options.current() && guard() && !signal.aborted,
       };
       return {
-        stageLimitReached: (count): void => {
-          if (log !== undefined) recordGitHubReviewInlineLimit(log, correlationId, count);
+        stageRefused: (reason, count): void => {
+          if (log !== undefined) recordGitHubReviewStageRefusal(log, correlationId, reason, count);
         },
         stage: (review, body): GitHubReviewDraft | undefined => {
           const result = drafts.stage(review);

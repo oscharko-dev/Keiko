@@ -2552,7 +2552,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.head": "Reviewed commit",
   "githubReview.commentOnly": "Comment only (no approval)",
   "githubReview.exactText": "Exact text",
-  "githubReview.details": "Details",
+  "githubReview.details": "Review details",
   "githubReview.provenanceTemplate": "Review template",
   "githubReview.provenanceRevision": "Template revision",
   "githubReview.provenanceValidation": "Template validation",

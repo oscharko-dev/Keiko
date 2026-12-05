@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { DE_MESSAGES } from "@/lib/i18n-messages.de";
 import { EN_MESSAGES } from "@/lib/i18n-messages.en";
+import { OPTIONAL_WIDGET_DE_MESSAGES } from "@/lib/i18n-messages.optional.de";
+import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import { translateCodingWorkbench } from "./coding-workbench-i18n";
 import { DE_CODING_WORKBENCH_MESSAGES } from "./coding-workbench-i18n.de";
 import {
@@ -10,6 +12,14 @@ import {
 } from "./coding-workbench-i18n.en";
 
 describe("Coding Workbench translations", () => {
+  // A GitHub review approval shows the review's own disclosure above the approval's details.
+  it.each([
+    [OPTIONAL_WIDGET_EN_MESSAGES, EN_CODING_WORKBENCH_MESSAGES],
+    [OPTIONAL_WIDGET_DE_MESSAGES, DE_CODING_WORKBENCH_MESSAGES],
+  ])("names the review details apart from the approval details", (widget, workbench) => {
+    expect(widget["githubReview.details"]).not.toBe(workbench["codingWorkbench.approval.details"]);
+  });
+
   // #4068: the Workbench names the installation kind the server found and the one step for it.
   it.each([
     ["codingWorkbench.runtime.npmRuntimePackageMissing", "npm"],

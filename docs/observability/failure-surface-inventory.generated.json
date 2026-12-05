@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a50dfdd78822367897960aa5cbdc52203f128dfe29cf236f57bb0a9d8cc4b69d"
+    "catalogDigest": "ed63955fcfb8beb0aa204f5776288f5c423956f51bd94d4079c2e99a1baf6534"
   },
   "autonomyContext": {
     "role": "closed-context",

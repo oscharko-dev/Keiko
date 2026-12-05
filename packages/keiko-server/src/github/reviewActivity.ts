@@ -190,6 +190,10 @@ const WORKFLOW = defineActivityLogOperation({
         "turn-capacity",
         "identity-conflict",
         "keiko-limit",
+        "template-not-selected",
+        "escaped-line-breaks",
+        "empty-summary",
+        "too-long",
       ],
     },
   },
@@ -220,16 +224,20 @@ export function recordGitHubReviewWorkflow(
   log.write(activityLogEvent(WORKFLOW, { correlationId, level }, { ...facts }));
 }
 
-export function recordGitHubReviewInlineLimit(
+type GitHubReviewStageRefusal = Parameters<NonNullable<GitHubReviewToolSession["stageRefused"]>>[0];
+
+/** Records a refused stage request; `count` is the number of inline comments it carried. */
+export function recordGitHubReviewStageRefusal(
   log: ServerLogSink,
   correlationId: string,
+  reason: GitHubReviewStageRefusal,
   count: number,
 ): void {
   recordGitHubReviewWorkflow(log, correlationId, {
     phase: "stage",
     outcome: "refused",
     count,
-    reason: "keiko-limit",
+    reason,
   });
 }
 

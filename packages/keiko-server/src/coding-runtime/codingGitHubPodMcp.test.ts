@@ -187,6 +187,57 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
     });
   });
 
+  it.for([
+    ["empty-summary", "   "],
+    ["escaped-line-breaks", "Private line one\\nPrivate line two\\nPrivate line three"],
+  ])(
+    "records a body-free %s refusal when a stage request is refused",
+    async ([reason, summary], { onTestFinished }) => {
+      const store = createInMemoryUiStore();
+      onTestFinished(() => {
+        store.close();
+      });
+      const f = await createCodingGitHubPodFixture(RUN, onTestFinished, store);
+      const binding = f.native.resolve(f.view.id);
+      if (binding === undefined) throw new Error("Missing GitHub Pod binding");
+      const relay = f.native.connections(undefined, binding, {
+        runId: RUN,
+        currentScopes: () => ["source-control.read", "source-control.write"],
+      });
+      f.fetchImpl.mockImplementation((input) => {
+        const url = input instanceof Request ? input.url : String(input);
+        return Promise.resolve(
+          url.endsWith("/pulls/7")
+            ? Response.json({
+                number: 7,
+                state: "open",
+                head: { sha: "a".repeat(40) },
+                base: { sha: "b".repeat(40), ref: "main" },
+                user: { id: 20 },
+                changed_files: 0,
+                additions: 0,
+                deletions: 0,
+              })
+            : Response.json({}, { status: 404 }),
+        );
+      });
+      f.activity.clear();
+      const staged = await invoke(relay, RUN, "tools/call", {
+        name: "github.stage-review",
+        arguments: { number: 7, summary },
+      });
+      expect(staged.isError).toBe(true);
+      const workflow = f.activity.events.filter(({ op }) => op === "github.review.workflow");
+      expect(workflow).toHaveLength(1);
+      expect(workflow[0]).toMatchObject({
+        correlationId: RUN,
+        level: "warn",
+        extra: { phase: "stage", outcome: "refused", reason, count: 0 },
+      });
+      expect(JSON.stringify(f.activity.events)).not.toContain("Private line");
+    },
+  );
+
   it("uses the same provider for a run-scoped pull-request read and keeps its token in custody", async ({
     onTestFinished,
   }) => {

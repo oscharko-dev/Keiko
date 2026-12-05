@@ -687,7 +687,7 @@ it("keeps the person's three-part question in prose while the card supplies the 
     "Write the plain-language Chat summary in English, the selected Chat language.",
   );
   expect(guidance).toContain(
-    "Write the review summary, all authored sections, findings, and inline comments in the selected template's language.",
+    "Write the review summary, all authored sections, risks, findings, and inline comments in the selected template's language.",
   );
 });
 

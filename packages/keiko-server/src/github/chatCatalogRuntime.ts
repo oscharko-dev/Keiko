@@ -47,7 +47,7 @@ const GITHUB_SUMMARY_GUIDANCE = [
   'For a review, summary, or plain-language explanation, start with github_read using operation "github_review_summary" and the pull request number.',
   "Use the fact block for all counts. Say explicitly when a source is incomplete.",
   "Explain the change in everyday words in the person's language. When a technical term is necessary, explain it in one short clause.",
-  'When you identify a risk, call github_read with github_review_summary again for the same pull request. Put the risks in its risks field as {"text":"plain-language statement","evidence":["an exact evidence ID returned by this summary"]}. Give every named file or check its matching ID.',
+  'When you identify a risk, call github_read with github_review_summary again for the same pull request. Put the risks in its risks field as {"text":"plain-language statement","evidence":["an exact evidence ID returned by this summary"]}. Give every named file or check its matching ID. Never show IDs or hashes in your answer.',
   "Keiko presents verified risks with native links on the pull request summary card. Put risks only in that structured field and use your usual Chat prose for the other parts of the person's question.",
 ].join(" ");
 
@@ -65,7 +65,7 @@ export function gitHubChatGuidance(language: GitHubReviewLanguage): string {
   const languageName = language === "de" ? "German" : "English";
   return [
     GITHUB_CHAT_GUIDANCE,
-    "Write the review summary, all authored sections, findings, and inline comments in the selected template's language. Its language is part of the template result.",
+    "Write the review summary, all authored sections, risks, findings, and inline comments in the selected template's language. Its language is part of the template result.",
     "Write the plain-language Chat summary in " +
       languageName +
       ", the selected Chat language. Without a template, use that same language throughout the review, even when the general conversation defaults to another language.",
