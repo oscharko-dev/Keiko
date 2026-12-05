@@ -12,6 +12,7 @@ const credential = "ghp_" + "x".repeat(36);
 function preview(
   row: Record<string, unknown>,
   args: GitHubEverydayWriteInput["arguments"],
+  exposesCredential?: (value: string) => boolean,
 ): ReturnType<typeof previewGitHubIssueRemovals> {
   const input = {
     operation: "github.update-issue",
@@ -26,6 +27,7 @@ function preview(
       status: 200,
       body: { number: 3, id: 7, ...row },
       headers: new Headers(),
+      ...(exposesCredential ? { exposesCredential } : {}),
     }),
   );
 }
@@ -41,6 +43,33 @@ it.each([
     expect(JSON.stringify(result)).not.toContain(credential);
   },
 );
+it.each([
+  ["labels", { labels: [{ name: "synthetic-decodable-label" }] }, { labels: [] }],
+  ["login", { assignees: [{ login: "synthetic-decodable-login" }] }, { assignees: [] }],
+  [
+    "milestone",
+    { milestone: { number: 4, title: "synthetic-decodable-milestone" } },
+    { milestone: null },
+  ],
+  [
+    "projected title",
+    { milestone: { number: 4, title: "synthetic-<!--remove-->decodable-title" } },
+    { milestone: null },
+  ],
+] as const)(
+  "checks the custodian's predicate before disclosing the decoded %s",
+  async (_field, row, args) => {
+    const checked: string[] = [];
+    const result = await preview(row, args, (value) => {
+      checked.push(value);
+      return value.includes("synthetic-decodable-");
+    });
+    expect(result).toEqual({ reason: "removal-preview-sensitive" });
+    expect(checked.some((value) => value.includes("synthetic-decodable-"))).toBe(true);
+    expect(JSON.stringify(result)).not.toContain("synthetic-");
+  },
+);
+
 it("omits a removal-free preview when labels are unchanged or only added", async () => {
   for (const labels of [["bug"], ["BUG", "triage"]])
     await expect(preview({ labels: [{ name: "Bug" }] }, { labels })).resolves.toEqual({});

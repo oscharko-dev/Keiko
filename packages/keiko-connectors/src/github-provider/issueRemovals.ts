@@ -16,7 +16,15 @@ interface Refusal {
 type Preview = { readonly issueRemovals?: GitHubIssueRemovals } | Refusal;
 const unavailable: Refusal = { reason: "github-response-unavailable" };
 
-function removedNames(current: unknown, proposed: unknown, property: string): string[] | Refusal {
+type Confidential = ((text: string) => boolean) | undefined;
+const sensitive: Refusal = { reason: "removal-preview-sensitive" };
+
+function removedNames(
+  current: unknown,
+  proposed: unknown,
+  property: string,
+  exposesCredential: Confidential,
+): string[] | Refusal {
   if (proposed === undefined) return [];
   if (!Array.isArray(current) || !Array.isArray(proposed)) return unavailable;
   const kept = new Set(
@@ -27,32 +35,40 @@ function removedNames(current: unknown, proposed: unknown, property: string): st
   for (const item of current) {
     const name = gitHubJsonObject(item)?.[property];
     if (typeof name !== "string") return unavailable;
+    if (exposesCredential?.(name) === true) return sensitive;
     if (kept.has(name.toLowerCase())) continue;
-    if (redactCredentialShapes(name, [], true) !== name)
-      return { reason: "removal-preview-sensitive" };
+    if (redactCredentialShapes(name, [], true) !== name) return sensitive;
     removed.push(name);
   }
   return removed.sort(compareGitHubText);
 }
 
-function milestoneToRemove(current: unknown, proposed: unknown): GitHubIssueRemovals | Refusal {
+function milestoneToRemove(
+  current: unknown,
+  proposed: unknown,
+  exposesCredential: Confidential,
+): GitHubIssueRemovals | Refusal {
   if (proposed === undefined || current === null) return {};
   const milestone = gitHubJsonObject(current);
   if (!nativeNumber(milestone?.number)) return unavailable;
   if (milestone.number === proposed) return {};
+  if (typeof milestone.title === "string" && exposesCredential?.(milestone.title) === true)
+    return sensitive;
   const { text } = projectGitHubAuthoredText(milestone.title, undefined, 100);
+  if (exposesCredential?.(text) === true) return sensitive;
   return { removedMilestone: milestone.number, ...(text ? { removedMilestoneTitle: text } : {}) };
 }
 
 function removals(
   row: Readonly<Record<string, unknown>>,
   args: GitHubEverydayWriteInput["arguments"],
+  exposesCredential: Confidential,
 ): Preview {
-  const labels = removedNames(row.labels, args.labels, "name");
+  const labels = removedNames(row.labels, args.labels, "name", exposesCredential);
   if ("reason" in labels) return labels;
-  const assignees = removedNames(row.assignees, args.assignees, "login");
+  const assignees = removedNames(row.assignees, args.assignees, "login", exposesCredential);
   if ("reason" in assignees) return assignees;
-  const milestone = milestoneToRemove(row.milestone, args.milestone);
+  const milestone = milestoneToRemove(row.milestone, args.milestone, exposesCredential);
   if ("reason" in milestone) return milestone;
   const issueRemovals = {
     ...(labels.length ? { removedLabels: labels } : {}),
@@ -78,5 +94,5 @@ export async function previewGitHubIssueRemovals(
   const row = gitHubJsonObject(reply.body);
   if (row?.number !== args.number || !nativeNumber(row.id))
     return { reason: "github-response-unavailable" };
-  return removals(row, args);
+  return removals(row, args, reply.exposesCredential);
 }

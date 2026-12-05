@@ -714,6 +714,33 @@ it.each(["throw-write", "throw-readback", "native-rejection"] as const)(
   },
 );
 
+it("withholds a removal preview when the transport detects decoded credential material", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("governed-assist", "Replace the labels of issue #7", consent);
+  const marker = "synthetic-custodian-protected-label";
+  f.request.mockResolvedValue({
+    kind: "response",
+    status: 200,
+    headers: new Headers(),
+    exposesCredential: (value) => value.includes(marker),
+    body: { id: 8, number: 7, labels: [{ name: marker }] },
+  });
+  const write = f.reviews.write;
+  if (!write) throw new Error("Missing GitHub change session");
+  const receipt = await write(
+    { ...ordinaryInput(), arguments: { number: 7, labels: [] } },
+    "metadata-disclosure",
+    f.signal,
+    () => true,
+  );
+  expect(receipt.data).toMatchObject({ reason: "removal-preview-sensitive" });
+  expect(JSON.stringify(receipt)).not.toContain(marker);
+  expect(consent).not.toHaveBeenCalled();
+  expect(f.write).not.toHaveBeenCalled();
+  expect(f.db.prepare("SELECT COUNT(*) AS count FROM chat_tool_mutations").get()).toMatchObject({
+    count: 0,
+  });
+});
 it.each([false, true])(
   "rechecks a removal-free replacement and preserves its journal identity (drift %s)",
   async (drift) => {
