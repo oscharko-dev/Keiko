@@ -2714,6 +2714,24 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubChange.change": "Change on GitHub",
   "githubChange.verified": "Change verified on GitHub.",
   "githubChange.verifiedNumber": "Change verified on GitHub for #{number}.",
+  "githubChange.approvalInvalid":
+    "The approval is no longer valid. Review the change again before sending it.",
+  "githubChange.confirmationUnavailable":
+    "Keiko could not obtain confirmation. The change was not sent to GitHub.",
+  "githubChange.invalidRequest":
+    "Keiko did not send the change. Check the repository, target and requested values.",
+  "githubChange.nativeRejection":
+    "GitHub rejected the change. Check the repository rules and current state before trying again.",
+  "githubChange.storageUnavailable":
+    "Keiko could not verify the local record of this change. Check GitHub before trying again.",
+  "githubChange.connectionChanged":
+    "The GitHub connection or its permissions changed. Check the current state on GitHub and reconnect the Pod.",
+  "githubChange.accessDenied":
+    "GitHub denied access to the requested change. Check the connected account’s repository permissions.",
+  "githubChange.cannotVerify":
+    "Keiko could not verify the change. Check the current state on GitHub before trying again.",
+  "githubChange.targetChanged":
+    "The pull request changed after the preview. Keiko did not send the merge. Review the current revisions and request it again.",
   "githubChange.unknown":
     "GitHub did not confirm the outcome. Check the target before trying again.",
   "githubChange.mergeBlocked":
@@ -2816,6 +2834,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.nativeRefused": "GitHub omitted some file content or patches.",
   "githubResults.hidden": "Hidden content removed: {count}",
   "githubResults.empty": "No results.",
+  "githubResults.searchCoverage": "Searched {searched} of {total} repositories.",
+  "githubResults.searchWait": "Wait {seconds} seconds before continuing this search.",
+  "githubResults.searchWindow":
+    "The local search window is full. Wait before continuing this search.",
   "githubResults.searchIncomplete":
     "GitHub could not finish the search. This list may be incomplete. Ask again or narrow the request.",
   "githubResults.compareFileCap":

@@ -1,3 +1,4 @@
+import type { ToolResultEnvelope } from "./governed-tool-catalog.js";
 import { isSafeGitRefName } from "./git-repository.js";
 import { isRecord } from "./contract-validation-primitives.js";
 export { MARKDOWN_TEMPLATE_PARSE_ERROR_CODES } from "./markdown-template-format.js";
@@ -112,6 +113,29 @@ export interface GitHubMergeConfirmation {
   readonly baseRef: string;
   readonly strategy: "merge-commit" | "squash" | "rebase";
 }
+const POD_SEARCH_OPERATIONS: ReadonlySet<unknown> = new Set([
+  "github.search-issues",
+  "github.search-pulls",
+  "github.search-code",
+]);
+/** The sole failed GitHub read with a resumable cursor. The provider rechecks the fingerprint against the current Pod and saved query. */
+export function isGitHubPausedSearchPage(result: ToolResultEnvelope | undefined): boolean {
+  if (
+    result?.status !== "failed" ||
+    result.reason !== "provider-reported-error" ||
+    result.toolRef?.canonicalId !== "keiko.github.read"
+  )
+    return false;
+  const value = result.data;
+  if (!isRecord(value) || !POD_SEARCH_OPERATIONS.has(value.operation)) return false;
+  return (
+    value.reason === "search-window-limit" &&
+    value.truncated === true &&
+    typeof value.nextCursor === "string" &&
+    /^pod-[a-f0-9]{32}-\d{1,4}-[1-9]\d{0,2}$/u.test(value.nextCursor)
+  );
+}
+
 export interface GitHubIssueRemovals {
   readonly removedLabels?: readonly string[];
   readonly removedAssignees?: readonly string[];

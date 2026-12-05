@@ -1,5 +1,8 @@
 import type { EditorAgentGovernedAuthorityReference } from "@oscharko-dev/keiko-contracts";
-import type { GitHubReviewLanguage } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  isGitHubPausedSearchPage,
+  type GitHubReviewLanguage,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
   parseGitHubPullLink,
@@ -437,7 +440,8 @@ function resultRecord(exchange: StoredExchange): Readonly<Record<string, unknown
   const result = exchange.result;
   const github = result?.toolRef?.canonicalId.startsWith("keiko.github.") === true;
   const data = result?.data;
-  if (result?.status !== "completed" || !github) return undefined;
+  if (!github) return undefined;
+  if (result?.status !== "completed" && !isGitHubPausedSearchPage(result)) return undefined;
   if (typeof data !== "object" || data === null || Array.isArray(data)) return undefined;
   return data as Readonly<Record<string, unknown>>;
 }

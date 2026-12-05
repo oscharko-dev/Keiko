@@ -2873,6 +2873,24 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubChange.change": "Änderung auf GitHub",
   "githubChange.verified": "Änderung auf GitHub bestätigt.",
   "githubChange.verifiedNumber": "Änderung für #{number} auf GitHub bestätigt.",
+  "githubChange.approvalInvalid":
+    "Die Bestätigung ist nicht mehr gültig. Prüfe die Änderung erneut, bevor du sie sendest.",
+  "githubChange.confirmationUnavailable":
+    "Keiko konnte keine Bestätigung einholen. Die Änderung wurde nicht an GitHub gesendet.",
+  "githubChange.invalidRequest":
+    "Keiko hat die Änderung nicht gesendet. Prüfe Repository, Ziel und die angegebenen Werte.",
+  "githubChange.nativeRejection":
+    "GitHub hat die Änderung abgelehnt. Prüfe vor einem neuen Versuch die Repository-Regeln und den aktuellen Stand.",
+  "githubChange.storageUnavailable":
+    "Keiko konnte den lokalen Eintrag zu dieser Änderung nicht verifizieren. Prüfe GitHub vor einem neuen Versuch.",
+  "githubChange.connectionChanged":
+    "Die GitHub-Verbindung oder ihre Berechtigungen haben sich geändert. Prüfe den aktuellen Stand auf GitHub und verbinde den Pod erneut.",
+  "githubChange.accessDenied":
+    "GitHub hat den Zugriff auf die Änderung verweigert. Prüfe die Repository-Berechtigungen des verbundenen Kontos.",
+  "githubChange.cannotVerify":
+    "Keiko konnte die Änderung nicht verifizieren. Prüfe vor einem neuen Versuch den aktuellen Stand auf GitHub.",
+  "githubChange.targetChanged":
+    "Der Pull Request hat sich nach der Vorschau geändert. Keiko hat den Merge nicht gesendet. Prüfe die aktuellen Revisionen und fordere ihn erneut an.",
   "githubChange.unknown":
     "Das Ergebnis ist ungewiss. Prüfe das Ziel auf GitHub vor einem erneuten Versuch.",
   "githubChange.mergeBlocked": "Die aktuellen Prüfungen oder Branch-Regeln verhindern den Merge.",
@@ -2981,6 +2999,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.nativeRefused": "GitHub hat einige Dateiinhalte oder Patches ausgelassen.",
   "githubResults.hidden": "Verborgene Inhalte entfernt: {count}",
   "githubResults.empty": "Keine Ergebnisse.",
+  "githubResults.searchCoverage": "{searched} von {total} Repositorys durchsucht.",
+  "githubResults.searchWait": "Warte {seconds} Sekunden, bevor du diese Suche fortsetzt.",
+  "githubResults.searchWindow":
+    "Das lokale Suchfenster ist ausgeschöpft. Warte, bevor du die Suche fortsetzt.",
   "githubResults.searchIncomplete":
     "GitHub konnte die Suche nicht abschließen. Diese Liste kann unvollständig sein. Frage erneut oder grenze die Anfrage ein.",
   "githubResults.compareFileCap":

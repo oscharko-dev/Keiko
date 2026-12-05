@@ -13,7 +13,6 @@ import {
   gitHubPullRequestHref,
   gitHubResultCount,
   gitHubResultText,
-  gitHubReadRefusalHint,
   type GitHubResultRecord,
   type GitHubResultView,
   type GitHubReadContinuation,
@@ -256,10 +255,17 @@ function EmptyResult({ trimmed }: { readonly trimmed: boolean }): ReactNode {
 
 function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode {
   const t = useOptionalWidgetTranslate();
-  const reason = gitHubReadRefusalHint(view.reason);
   return (
     <>
-      {view.reason === undefined ? null : <p>{t(reason ?? "githubResults.refused")}</p>}
+      {view.searchCoverage === undefined ? null : (
+        <p>{t("githubResults.searchCoverage", view.searchCoverage)}</p>
+      )}
+      {view.searchRetrySeconds === undefined ? null : (
+        <p>{t("githubResults.searchWait", { seconds: view.searchRetrySeconds })}</p>
+      )}
+      {view.refusalHint === undefined || view.searchRetrySeconds !== undefined ? null : (
+        <p>{t(view.refusalHint)}</p>
+      )}
       {view.blockers === undefined ? null : (
         <ul>
           {view.blockers.map((code) => (

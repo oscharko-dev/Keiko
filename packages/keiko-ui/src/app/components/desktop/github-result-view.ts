@@ -8,6 +8,7 @@ import {
   GITHUB_REVIEW_INLINE_MAX,
   type GitHubEverydayWriteOperation,
   isGitHubPodId,
+  isGitHubPausedSearchPage,
   isGitHubReviewPublicationChoice,
   type GitHubReviewPublicationChoice,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -16,22 +17,49 @@ import type { WidgetMessageKey } from "@/lib/optional-widget-i18n";
 export type GitHubResultRecord = Readonly<Record<string, unknown>>;
 
 const READ_REFUSALS = new Map<string, WidgetMessageKey>([
-  ["outcome-unknown", "githubChange.unknown"],
-  ["merge-blocked", "githubChange.mergeBlocked"],
-  ["confirmation-required", "githubChange.requireConfirmation"],
-  ["confirmation-declined", "githubChange.declined"],
   ["repository-outside-scope", "githubResults.outsideScope"],
   ["connector-scope-missing", "githubResults.scopeMissing"],
   ["github-diff-unavailable", "githubResults.diffRefused"],
   ["pull-request-changed", "githubResults.listChanged"],
   ["invalid-or-expired-token", "githubResults.tokenExpired"],
   ["missing-permission", "githubResults.permissionMissing"],
+  ["search-window-limit", "githubResults.searchWindow"],
   ["primary-rate-limit", "githubResults.rateLimit"],
   ["secondary-rate-limit", "githubResults.rateLimit"],
   ["repository-unavailable", "githubResults.repositoryUnavailable"],
   ["review-page-expired", "githubReview.pageExpired"],
   ["sso-authorization-required", "githubResults.ssoRequired"],
 ]);
+
+const WRITE_REFUSALS = new Map<string, WidgetMessageKey>([
+  ["outcome-unknown", "githubChange.unknown"],
+  ["merge-blocked", "githubChange.mergeBlocked"],
+  ["confirmation-required", "githubChange.requireConfirmation"],
+  ["confirmation-declined", "githubChange.declined"],
+  ["approval-expired", "githubChange.approvalInvalid"],
+  ["approval-stale", "githubChange.approvalInvalid"],
+  ["confirmation-conflict", "githubChange.confirmationUnavailable"],
+  ["confirmation-unavailable", "githubChange.confirmationUnavailable"],
+  ["invalid-arguments", "githubChange.invalidRequest"],
+  ["merge-rejected", "githubChange.nativeRejection"],
+  ["review-rejected", "githubChange.nativeRejection"],
+  ["storage-unavailable", "githubChange.storageUnavailable"],
+  ["connection-changed", "githubChange.connectionChanged"],
+  ["authorization-changed", "githubChange.connectionChanged"],
+  ["access-forbidden", "githubChange.accessDenied"],
+  ["missing-permission", "githubChange.accessDenied"],
+  ["pull-request-changed", "githubChange.targetChanged"],
+]);
+
+function resultRefusalHint(
+  exchange: ChatToolExchange,
+  reason: string | undefined,
+): WidgetMessageKey | undefined {
+  if (reason === undefined) return undefined;
+  if (exchange.result?.toolRef?.canonicalId !== "keiko.github.write")
+    return READ_REFUSALS.get(reason) ?? "githubResults.refused";
+  return WRITE_REFUSALS.get(reason) ?? READ_REFUSALS.get(reason) ?? "githubChange.cannotVerify";
+}
 
 export function gitHubReadRefusalHint(reason: string | undefined): WidgetMessageKey | undefined {
   return reason === undefined ? undefined : READ_REFUSALS.get(reason);
@@ -157,6 +185,9 @@ export interface GitHubResultView {
   readonly items: readonly GitHubResultRecord[];
   readonly repository: string | undefined;
   readonly reason: string | undefined;
+  readonly searchCoverage?: { readonly searched: number; readonly total: number };
+  readonly searchRetrySeconds?: number;
+  readonly refusalHint?: WidgetMessageKey | undefined;
   readonly issue?: boolean;
   readonly blockers?: readonly GitMergeReadinessBlockerCode[];
   readonly writeReceipt?: { readonly number?: number; readonly mergeCommit?: string };
@@ -619,7 +650,9 @@ function readContinuation(
   data: GitHubResultRecord,
   repository: string | undefined,
 ): GitHubReadContinuation | undefined {
-  if (exchange.result?.status !== "completed" || repository === undefined) return undefined;
+  if (repository === undefined) return undefined;
+  if (exchange.result?.status !== "completed" && !isGitHubPausedSearchPage(exchange.result))
+    return undefined;
   const operation = gitHubResultText(data.operation);
   if (operation === undefined) return undefined;
   const pointer = continuationPointer(operation, data);
@@ -725,6 +758,28 @@ function mergeBlockers(data: GitHubResultRecord): Pick<GitHubResultView, "blocke
   return { blockers: data.blockers.filter(isGitMergeReadinessBlockerCode) };
 }
 
+const SEARCH_READS: ReadonlySet<unknown> = new Set([
+  "github.search-code",
+  "github.search-issues",
+  "github.search-pulls",
+]);
+
+function searchStatus(
+  data: GitHubResultRecord,
+): Pick<GitHubResultView, "searchCoverage" | "searchRetrySeconds"> {
+  if (!SEARCH_READS.has(data.operation)) return {};
+  const searched = gitHubResultCount(data.searchedRepositories);
+  const total = gitHubResultCount(data.totalRepositories);
+  const wait =
+    data.reason === "search-window-limit" ? gitHubResultCount(data.retryAfterSeconds) : undefined;
+  return {
+    ...(searched !== undefined && total !== undefined && searched <= total
+      ? { searchCoverage: { searched, total } }
+      : {}),
+    ...(wait === undefined ? {} : { searchRetrySeconds: wait }),
+  };
+}
+
 const ISSUE_READS: ReadonlySet<unknown> = new Set(["github.issue", "github.search-issues"]);
 
 export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView | undefined {
@@ -737,12 +792,15 @@ export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView |
     ? data.items.map(record).filter((item) => item !== undefined)
     : [];
   const repository = gitHubRepositoryName(data.repository);
+  const reason = gitHubResultText(data.reason);
   return {
     title,
     items,
     repository,
-    reason: gitHubResultText(data.reason),
+    reason,
+    refusalHint: resultRefusalHint(exchange, reason),
     issue: ISSUE_READS.has(data.operation),
+    ...searchStatus(data),
     ...mergeBlockers(data),
     ...writeReceipt(exchange, data),
     trimmed: data.truncated === true,

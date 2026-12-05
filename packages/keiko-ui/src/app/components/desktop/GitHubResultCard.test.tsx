@@ -280,6 +280,120 @@ it("shows a verified change only for the write dispatcher's completed readback",
   expect(screen.queryByText("Change verified on GitHub for #3.")).toBeNull();
 });
 
+const WRITE_REFUSAL_COPY = [
+  [
+    ["approval-expired", "approval-stale"],
+    ["approval is no longer valid", "Bestätigung ist nicht mehr gültig"],
+  ],
+  [
+    ["confirmation-conflict", "confirmation-unavailable"],
+    ["could not obtain confirmation", "konnte keine Bestätigung einholen"],
+  ],
+  [["invalid-arguments"], ["did not send the change", "hat die Änderung nicht gesendet"]],
+  [
+    ["merge-rejected", "review-rejected"],
+    ["GitHub rejected the change", "GitHub hat die Änderung abgelehnt"],
+  ],
+  [["storage-unavailable"], ["local record", "lokalen Eintrag"]],
+  [
+    ["authorization-changed", "connection-changed"],
+    [
+      "GitHub connection or its permissions changed",
+      "GitHub-Verbindung oder ihre Berechtigungen haben sich geändert",
+    ],
+  ],
+  [
+    ["access-forbidden", "missing-permission"],
+    ["GitHub denied access", "GitHub hat den Zugriff auf die Änderung verweigert"],
+  ],
+  [
+    ["future-write-refusal"],
+    ["could not verify the change", "konnte die Änderung nicht verifizieren"],
+  ],
+] as const;
+
+it.each([
+  ["en", 0],
+  ["de", 1],
+] as const)(
+  "describes write refusals without claiming a read failed in %s",
+  async (locale, index) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    try {
+      await loadLocaleMessages(locale);
+      await loadOptionalWidgetMessages(locale);
+      for (const [reasons, wording] of WRITE_REFUSAL_COPY) {
+        for (const reason of reasons) {
+          const result = refusalExchange(
+            { operation: "github.merge-pull-request", outcome: "refused", reason },
+            "keiko.github.write" as CanonicalToolId,
+          );
+          const view = renderTranscript({ ...result, call: { ...call, name: "github_write" } });
+          expect(screen.getByText(wording[index], { exact: false })).toBeVisible();
+          view.unmount();
+        }
+      }
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  },
+);
+
+it.each([
+  ["en", "Searched 8 of 12 repositories.", "Wait 14 seconds before continuing this search."],
+  ["de", "8 von 12 Repositorys durchsucht.", "Warte 14 Sekunden, bevor du diese Suche fortsetzt."],
+] as const)(
+  "shows Pod search coverage and the local wait in %s",
+  async (locale, progress, wait) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    try {
+      await loadLocaleMessages(locale);
+      await loadOptionalWidgetMessages(locale);
+      const data = {
+        operation: "github.search-code",
+        searchedRepositories: 8,
+        totalRepositories: 12,
+      };
+      const complete = renderTranscript(readExchange(data));
+      expect(screen.getByText(progress)).toBeVisible();
+      expect(screen.queryByText(wait)).toBeNull();
+      complete.unmount();
+      renderTranscript(
+        refusalExchange({ ...data, reason: "search-window-limit", retryAfterSeconds: 14 }),
+      );
+      expect(screen.getByText(progress)).toBeVisible();
+      expect(screen.getByText(wait)).toBeVisible();
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  },
+);
+
+it("continues only a saved, explicitly paused Pod search using its server-minted cursor", async () => {
+  const cursor = "pod-" + "a".repeat(32) + "-8-1";
+  const data = {
+    operation: "github.search-code",
+    repository: "fixture/project",
+    truncated: true,
+    nextCursor: cursor,
+    reason: "search-window-limit",
+    retryAfterSeconds: 14,
+    searchedRepositories: 8,
+    totalRepositories: 12,
+  };
+  const failed = renderTranscript(refusalExchange({ ...data, reason: "access-forbidden" }), POD_ID);
+  expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();
+  failed.unmount();
+  sendMessage.mockResolvedValue({ status: "completed" });
+  renderTranscript(refusalExchange(data), POD_ID);
+  await userEvent.click(screen.getByRole("button", { name: "Show more GitHub results" }));
+  expect(sendMessage).toHaveBeenCalledWith(
+    expect.objectContaining({
+      text: expect.stringContaining("[github-continue:synthetic-result:cursor=" + cursor + "]"),
+    }),
+  );
+});
+
 const FOLDER_WITH_BACKTICK = "src/version`_draft_";
 const FOLDER_CODE_SPAN = "``" + FOLDER_WITH_BACKTICK + "``";
 
