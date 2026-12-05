@@ -1,6 +1,7 @@
 import type { Duplex } from "node:stream";
 import type { WebSocket, RawData, WebSocketServer } from "ws";
-import { resolveCorrelationId } from "./correlation.js";
+import { resolveCorrelationId, UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import type { IncomingMessage } from "node:http";
 import type { UiHandlerDeps } from "./deps.js";
 import { isAllowedHost } from "./host-check.js";
@@ -158,7 +159,12 @@ export function voiceSocketExceedsCap(openSocketCount: number, maxOpenSockets: n
 // terminates the Node process. Attach a NOOP listener before close(), then fall back to
 // terminate() after a bounded grace so a stuck rejected socket cannot pin the server for ws's
 // default 30 s close-timeout.
-export function closeRejectedSocket(ws: WebSocket, code: number, reason: string): void {
+export function closeRejectedSocket(
+  ws: WebSocket,
+  code: number,
+  reason: string,
+  correlationId: string = UNKNOWN_CORRELATION_ID,
+): void {
   ws.on("error", () => {
     // NOOP — swallow protocol errors on a socket we are already rejecting.
   });
@@ -166,8 +172,19 @@ export function closeRejectedSocket(ws: WebSocket, code: number, reason: string)
   const terminateTimer = setTimeout(() => {
     try {
       ws.terminate();
-    } catch {
-      // NOOP — terminate is best-effort; a socket already gone is fine.
+    } catch (error) {
+      // Terminate is best-effort and the socket is already refused; the failure is recorded so a
+      // socket that could not be torn down is visible, and it never reaches the timer's caller.
+      emitServerDiagnostic(
+        undefined,
+        serverDiagnosticFromError({
+          correlationId,
+          operation: "voice.transport.terminate-rejected-socket",
+          source: "voice.transport",
+          error,
+          redact: (message: string): string => message,
+        }),
+      );
     }
   }, VOICE_REJECT_TERMINATE_TIMEOUT_MS);
   ws.on("close", () => {
@@ -192,7 +209,7 @@ export function rejectVoiceSocketForCapacity(
       refusal,
     ),
   );
-  closeRejectedSocket(ws, 1013, closeReason);
+  closeRejectedSocket(ws, 1013, closeReason, correlationId);
 }
 
 // Starts the first-frame deadline for a freshly upgraded socket. The caller clears the returned
@@ -211,7 +228,7 @@ export function startVoiceInitialFrameDeadline(
         { transport },
       ),
     );
-    closeRejectedSocket(ws, 1008, "initial session frame deadline exceeded");
+    closeRejectedSocket(ws, 1008, "initial session frame deadline exceeded", correlationId);
   }, timeoutMs);
   timer.unref();
   return timer;
