@@ -41,12 +41,9 @@ import {
   validateMemoryValidityInterval,
 } from "./memory-validation.js";
 import {
-  validateMemoryAcceptance,
-  validateMemoryArchive,
   validateMemoryForget,
   validateMemoryPin,
   validateMemoryProposal,
-  validateMemoryRejection,
   validateMemorySupersession,
   validateMemoryUnpin,
   validateMemoryUpdate,
@@ -203,7 +200,7 @@ describe("frozen-constant arrays", () => {
     expect(MEMORY_SENSITIVITIES).toEqual(["public", "confidential", "restricted"]);
   });
 
-  it("MEMORY_STATUSES enumerates all eight lifecycle states", () => {
+  it("MEMORY_STATUSES includes the retired private proposal state", () => {
     expect(MEMORY_STATUSES).toEqual([
       "proposed",
       "accepted",
@@ -287,12 +284,6 @@ describe("MEMORY_STATUS_TRANSITIONS", () => {
     expect(MEMORY_STATUS_TRANSITIONS.forgotten).toEqual([]);
   });
 
-  it("allows proposed captures to settle or be acknowledged for deletion", () => {
-    expect([...MEMORY_STATUS_TRANSITIONS.proposed].sort()).toEqual(
-      ["accepted", "conflicted", "expired", "forgotten", "rejected", "superseded"].sort(),
-    );
-  });
-
   it("accepted → superseded, archived, forgotten, conflicted, expired are legal", () => {
     expect([...MEMORY_STATUS_TRANSITIONS.accepted].sort()).toEqual(
       ["archived", "conflicted", "expired", "forgotten", "superseded"].sort(),
@@ -303,6 +294,10 @@ describe("MEMORY_STATUS_TRANSITIONS", () => {
     expect([...MEMORY_STATUS_TRANSITIONS.superseded].sort()).toEqual(
       ["archived", "forgotten"].sort(),
     );
+  });
+
+  it("a retired proposal can only be forgotten", () => {
+    expect(MEMORY_STATUS_TRANSITIONS.proposed).toEqual(["forgotten"]);
   });
 
   it("archived can be restored to accepted or acknowledged for deletion", () => {
@@ -414,6 +409,15 @@ describe("validateMemoryValidityInterval", () => {
 
 // ─── validateMemoryProvenance ────────────────────────────────────────────────
 describe("validateMemoryProvenance", () => {
+  it("accepts only closed work surfaces and keeps older provenance readable", () => {
+    const provenance = happyProvenance();
+    expect(validateMemoryProvenance(provenance).ok).toBe(true);
+    expect(validateMemoryProvenance({ ...provenance, sourceSurface: "voice" }).ok).toBe(true);
+    expect(validateMemoryProvenance({ ...provenance, sourceSurface: "unregistered" }).ok).toBe(
+      false,
+    );
+  });
+
   it("accepts the happy fixture", () => {
     expect(validateMemoryProvenance(happyProvenance()).ok).toBe(true);
   });
@@ -940,31 +944,6 @@ describe("operation validators", () => {
     ).toBe(false);
   });
 
-  it("validateMemoryAcceptance accepts a happy acceptance and rejects empty IDs", () => {
-    const happy = {
-      schemaVersion: MEMORY_SCHEMA_VERSION,
-      proposalId: "prop-1",
-      mintedMemoryId: "mem-1",
-      reviewerId: "rev-1",
-      acceptedAt: 0,
-    };
-    expect(validateMemoryAcceptance(happy).ok).toBe(true);
-    expect(validateMemoryAcceptance({ ...happy, mintedMemoryId: "" }).ok).toBe(false);
-    expect(validateMemoryAcceptance({ ...happy, sensitivityOverride: "secret" }).ok).toBe(false);
-  });
-
-  it("validateMemoryRejection requires a non-empty reason", () => {
-    const happy = {
-      schemaVersion: MEMORY_SCHEMA_VERSION,
-      proposalId: "prop-1",
-      reviewerId: "rev-1",
-      rejectedAt: 0,
-      reason: "out of scope",
-    };
-    expect(validateMemoryRejection(happy).ok).toBe(true);
-    expect(validateMemoryRejection({ ...happy, reason: "" }).ok).toBe(false);
-  });
-
   it("validateMemoryUpdate rejects a no-op update (no patches set)", () => {
     const noop = {
       schemaVersion: MEMORY_SCHEMA_VERSION,
@@ -1030,17 +1009,6 @@ describe("operation validators", () => {
         memoryId: "mem-1",
         reviewerId: "rev-1",
         unpinnedAt: 0,
-      }).ok,
-    ).toBe(true);
-  });
-
-  it("validateMemoryArchive accepts the happy envelope", () => {
-    expect(
-      validateMemoryArchive({
-        schemaVersion: MEMORY_SCHEMA_VERSION,
-        memoryId: "mem-1",
-        reviewerId: "rev-1",
-        archivedAt: 0,
       }).ok,
     ).toBe(true);
   });

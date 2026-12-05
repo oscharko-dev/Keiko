@@ -149,9 +149,7 @@ vi.mock("@/lib/api", async (original) => {
 });
 
 vi.mock("@/lib/memory-session-api", () => ({
-  acceptMemoryProposal: vi.fn(),
   forgetMemory: vi.fn(),
-  rejectMemoryProposal: vi.fn(),
   loadMemoryAutonomyMode: vi.fn().mockResolvedValue({
     requestedMode: "governed-assist",
     effectiveMode: "governed-assist",

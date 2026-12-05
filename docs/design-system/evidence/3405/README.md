@@ -1084,3 +1084,12 @@ The final label pass renamed the GitHub review details summary in English and Ge
 nine-case producer passed on Linux arm64 with Node 26.13.1, including real BFF outage recovery.
 The three producer records bind the revised catalogs and pass the freshness gate; the published
 captures are kept from the earlier run.
+
+
+## MemoriaViva window — 2026-12-05
+
+The English and German catalogs include the simplified memory window and the proposal and source
+labels. The nine original Chromium updater cases passed in 2.0 minutes on Linux arm64 with Node
+26.13.1 and the OS keychain off. The three producer records bind the updated sources. The original
+fourteen captures retain their renderer. The same Linux build passed the editor bundle budgets
+(B1, B2 and B3) across its 424 static files.

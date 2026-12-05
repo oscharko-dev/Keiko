@@ -35,6 +35,7 @@ interface VersionRollback {
 // `coding_runtime_snapshots` (no column added), so there is nothing to structurally undo at fixture
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
+  { version: 92, sql: "ALTER TABLE chat_messages DROP COLUMN memory_learning_source;" },
   // V91 removes the memory result from stored grounded answers (#4215); its one table records a
   // scrub of the store files that is still owed.
   { version: 91, sql: "DROP TABLE store_pending_scrubs;" },

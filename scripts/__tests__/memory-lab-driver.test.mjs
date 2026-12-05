@@ -81,6 +81,18 @@ function fakeProduct({
       };
     },
     "POST /api/desktop/chat": (body) => {
+      const restatement = "remember about this project: ";
+      if (body.content.startsWith(restatement)) {
+        const seed = body.content.slice(restatement.length);
+        const id = "fresh-" + String(counter++);
+        memories.unshift({
+          id,
+          body: edit === undefined ? seed : edit(seed),
+          status: "accepted",
+          scope: { kind: "project" },
+        });
+        return { memory: { actions: [{ kind: "candidate", status: "accepted", proposalId: id }] } };
+      }
       const action = body.content === FORGET ? forgetAction : undefined;
       if (action?.forgotten === true) {
         const index = memories.findIndex((memory) => memory.id === action.memoryId);
@@ -104,11 +116,6 @@ function fakeProduct({
     const url = new URL(path, "http://127.0.0.1");
     const direct = routes[`${method} ${url.pathname}`];
     if (direct !== undefined) return { status: 200, json: direct(body) };
-    const accept = /^\/api\/memory\/proposals\/([^/]+)\/accept$/u.exec(url.pathname);
-    if (method === "POST" && accept !== null) {
-      find(accept[1]).status = "accepted";
-      return { status: 200, json: { memory: find(accept[1]) } };
-    }
     const forget = forgetResponse(method, url.pathname, body);
     if (forget !== undefined) return forget;
     const single = /^\/api\/memory\/([^/]+)$/u.exec(url.pathname);
@@ -323,17 +330,21 @@ describe("the oracle arm's seeding", () => {
     });
   });
 
-  it("accepts a parked seed by its id and makes its body exact", async () => {
+  it("restates a parked seed without changing its original proposal", async () => {
     const product = fakeProduct({
       status: "proposed",
       edit: (seed) => seed.replace(/\.$/u, ""),
     });
     const result = await runScenario(scenario(), product.instance, context());
-    expect(product.calls.filter((call) => call.includes("/accept"))).toHaveLength(2);
+    expect(product.calls.some((call) => call.includes("/accept"))).toBe(false);
+    expect(product.memories.filter((memory) => memory.status === "proposed")).toHaveLength(2);
     expect(product.calls.filter((call) => call.startsWith("PATCH"))).toHaveLength(2);
-    expect(product.memories.map((memory) => memory.body).toSorted()).toEqual(
-      [SPACES, TABLES].toSorted(),
-    );
+    expect(
+      product.memories
+        .filter((memory) => memory.status === "accepted")
+        .map((memory) => memory.body)
+        .toSorted(),
+    ).toEqual([SPACES, TABLES].toSorted());
     expect(result.oracle.preconditionMet).toBe(true);
   });
 

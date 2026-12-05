@@ -45,6 +45,19 @@ built checkout of the named commit.
 
 Every run: 186 units, no failed unit, evidence scan clean.
 
+**The baseline of record is the run of 2026-11-21 at `bc57815cb`** (owner decision of 2026-12-05,
+recorded on #4209 and #4210). It was measured from a separate, built checkout of `bc57815cb`, driven
+from a checkout of `e0d1c5c9a`, on the set `3bf4ca9da53e`: 62 scenarios, 103 probes per repetition,
+309 probes in three repetitions, 186 units. Its models are `gemma-4-31b-it` for answering and
+learning and `qwen3-embedding-8b` for embeddings. Every later measurement on the same set is compared
+with this row. It is the product before #4481, not the product before any memory change: the first
+baseline of 2026-11-04 measured that product, on a retired set, and cannot be repeated (see
+[Earlier rounds on the curated set](#earlier-rounds-on-the-curated-set)). It measures the `product`
+arm with memory on in Full access, so it does not complete the baseline procedure of
+[the lab guide](memoria-viva-lab.md#baseline-and-model-qualification-4209) (three configurations, each
+with the `off`, `product` and `oracle` arms, on every qualified model), and one model pair is not a
+qualification of a second model. Both stay open on #4209.
+
 **The run of 2026-12-05 repeats the run of 2026-11-21 on memory behaviour that a lab run cannot tell
 apart.** `e0d1c5c9a` is the head of the pull request; on `dev` it is the squash `70097fbf6`. Between
 that and `5aa4cbd04` (`git diff 70097fbf6 5aa4cbd04`) the five memory packages and the server's

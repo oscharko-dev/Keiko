@@ -6,8 +6,7 @@ import { useLocale, type Locale, type MessageValues } from "@/lib/i18n";
 const VOICE_EN_MESSAGES = {
   "common.tryAgain": "Try again",
   "common.dismiss": "Dismiss",
-  "memoria.approve": "Approve",
-  "memoria.reject": "Reject",
+  "chat.memory.notUsed": "Keiko does not use this.",
   "voice.error.noMicrophone": "No microphone was found. Connect a microphone and try again.",
   "voice.dictation.starting": "Starting microphone…",
   "voice.dictation.stop": "Stop dictation",
@@ -56,7 +55,6 @@ const VOICE_EN_MESSAGES = {
   "voice.realtime.memory.one": "1 recalled memory active.",
   "voice.realtime.memory.many": "{count} recalled memories active.",
   "voice.realtime.memory.contextActive": "MemoriaViva context active.",
-  "voice.realtime.memory.updateFailed": "Unable to update memory.",
   "voice.realtime.memory.region": "MemoriaViva voice memory",
   "voice.realtime.status": "Realtime voice status",
   "voice.realtime.connected": "Realtime voice connected.",
@@ -83,8 +81,7 @@ const VOICE_EN_MESSAGES = {
 const VOICE_DE_MESSAGES: VoiceMessageCatalog = {
   "common.tryAgain": "Erneut versuchen",
   "common.dismiss": "Ausblenden",
-  "memoria.approve": "Freigeben",
-  "memoria.reject": "Ablehnen",
+  "chat.memory.notUsed": "Keiko nutzt das nicht.",
   "voice.error.noMicrophone":
     "Es wurde kein Mikrofon gefunden. Schließe ein Mikrofon an und versuche es erneut.",
   "voice.dictation.starting": "Mikrofon wird gestartet…",
@@ -136,7 +133,6 @@ const VOICE_DE_MESSAGES: VoiceMessageCatalog = {
   "voice.realtime.memory.one": "1 abgerufene Erinnerung aktiv.",
   "voice.realtime.memory.many": "{count} abgerufene Erinnerungen aktiv.",
   "voice.realtime.memory.contextActive": "MemoriaViva-Kontext aktiv.",
-  "voice.realtime.memory.updateFailed": "Erinnerung konnte nicht aktualisiert werden.",
   "voice.realtime.memory.region": "MemoriaViva-Sprachspeicher",
   "voice.realtime.status": "Realtime-Voice-Status",
   "voice.realtime.connected": "Realtime Voice verbunden.",

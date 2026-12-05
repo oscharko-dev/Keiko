@@ -120,33 +120,19 @@ import { handleCloneRepository } from "./gitRepositoryRoutes.js";
 import {
   handleListMemories,
   handleListMemoryTombstones,
-  handleMemoryReviewQueue,
   handleGetMemory,
   handleEditMemory,
   handlePinMemory,
   handleUnpinMemory,
-  handleArchiveMemory,
   handleForgetMemory,
   handleForgetMemories,
   handleDeleteMemory,
-  handleCorrectMemory,
-  handleResolveMemoryConflict,
-  handleAcceptMemoryProposal,
-  handleGetCorrectionPredecessors,
-  handleRejectMemoryProposal,
 } from "./memory-handlers.js";
 import {
   handleMemoryRetrieveContext,
   handleMemoryCaptureFromConversation,
 } from "./memory-conv-handlers.js";
-import {
-  handleApplyConsolidationReviewItem,
-  handleCancelConsolidationJob,
-  handleCreateConsolidationJob,
-  handleGetConsolidationJob,
-} from "./memory-consolidation-handlers.js";
 import { handleRunMaintenance } from "./memory-maintenance-handlers.js";
-import { handleGetMemoryHealthScan } from "./memory-health-scan-handlers.js";
 import {
   handleGetGitHubIssueReaderAuthorization,
   handlePutGitHubIssueReaderAuthorization,
@@ -1447,65 +1433,20 @@ export const API_ROUTES: readonly RouteDefinition[] = [
     pattern: "/api/coding-workbench/github-authorization",
     handler: handlePutGitHubIssueReaderAuthorization,
   },
-  { method: "GET", pattern: "/api/memory/review-queue", handler: handleMemoryReviewQueue },
-  { method: "GET", pattern: "/api/memory/health-scan", handler: handleGetMemoryHealthScan },
   { method: "GET", pattern: "/api/memory/tombstones", handler: handleListMemoryTombstones },
   { method: "POST", pattern: "/api/memory/forget", handler: handleForgetMemories },
-  {
-    method: "POST",
-    pattern: "/api/memory/conflicts/resolve",
-    handler: handleResolveMemoryConflict,
-  },
   { method: "GET", pattern: "/api/memory/:id", handler: handleGetMemory },
   { method: "PATCH", pattern: "/api/memory/:id", handler: handleEditMemory },
   { method: "POST", pattern: "/api/memory/:id/pin", handler: handlePinMemory },
   { method: "POST", pattern: "/api/memory/:id/unpin", handler: handleUnpinMemory },
-  { method: "POST", pattern: "/api/memory/:id/archive", handler: handleArchiveMemory },
   { method: "POST", pattern: "/api/memory/:id/forget", handler: handleForgetMemory },
   { method: "DELETE", pattern: "/api/memory/:id", handler: handleDeleteMemory },
-  { method: "POST", pattern: "/api/memory/:id/correct", handler: handleCorrectMemory },
-  {
-    method: "GET",
-    pattern: "/api/memory/proposals/:id/correction-predecessors",
-    handler: handleGetCorrectionPredecessors,
-  },
-  {
-    method: "POST",
-    pattern: "/api/memory/proposals/:id/accept",
-    handler: handleAcceptMemoryProposal,
-  },
-  {
-    method: "POST",
-    pattern: "/api/memory/proposals/:id/reject",
-    handler: handleRejectMemoryProposal,
-  },
   // Issue #212 — Conversation Center memory wiring.
   { method: "POST", pattern: "/api/memory/context", handler: handleMemoryRetrieveContext },
   {
     method: "POST",
     pattern: "/api/memory/capture-from-conversation",
     handler: handleMemoryCaptureFromConversation,
-  },
-  // Issue #208 — explicit consolidation jobs for the MemoriaViva review surface.
-  {
-    method: "POST",
-    pattern: "/api/memory/consolidation/jobs",
-    handler: handleCreateConsolidationJob,
-  },
-  {
-    method: "GET",
-    pattern: "/api/memory/consolidation/jobs/:jobId",
-    handler: handleGetConsolidationJob,
-  },
-  {
-    method: "POST",
-    pattern: "/api/memory/consolidation/jobs/:jobId/cancel",
-    handler: handleCancelConsolidationJob,
-  },
-  {
-    method: "POST",
-    pattern: "/api/memory/consolidation/jobs/:jobId/review-items/:itemId/apply",
-    handler: handleApplyConsolidationReviewItem,
   },
   // Issue #204 — bounded, user-triggerable memory maintenance (consolidate + decay + forget).
   { method: "POST", pattern: "/api/memory/maintenance", handler: handleRunMaintenance },

@@ -41,11 +41,7 @@ export interface ConflictsOptions {
   readonly cancellationSignal?: () => boolean;
 }
 
-// This layer has ONE fused conflict reason, so it matches the whole shared vocabulary: the English
-// particles, the negative quantifiers, and the German particles. The word list itself is owned by
-// keiko-contracts (MEMORY_NEGATION_VOCABULARY) and is shared with the governance layer (#209
-// conflict.ts), which reads only the "english-particle" tier because it reports a "no"/"false" flip
-// under its own `polarity-mismatch` reason. Neither layer keeps a private copy any more.
+// Both English and German wording feed the same conflict reason in the local planner.
 const NEGATION_TOKENS = memoryNegationTokens(MEMORY_NEGATION_TIERS);
 
 export function hasNegation(body: string): boolean {

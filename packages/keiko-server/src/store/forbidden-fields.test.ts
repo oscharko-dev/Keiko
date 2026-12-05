@@ -103,6 +103,8 @@ const ALLOWED_CHAT_MESSAGES_COLUMNS = new Set([
   // capture surface and autonomy mode. No text, provider or credential metadata.
   "memory_learning",
   "memory_learning_mode",
+  // V92 adds only a closed source category for a pending learning mark.
+  "memory_learning_source",
 ]);
 
 // V44 retains private per-chat composer text and its CAS revision, without provider metadata.

@@ -15,35 +15,18 @@ export { KEIKO_MEMORY_GOVERNANCE_VERSION } from "./version.js";
 // ─── Public type surface ─────────────────────────────────────────────────────
 export type {
   BuildForgetOperationsOptions,
-  ConflictPair,
-  ConflictReason,
-  ConflictResolution,
   ForgetSelector,
   ForgetSelectorKind,
   GovernanceContext,
   SelectMemoriesForForgetOptions,
-  StatusTransition,
 } from "./types.js";
 export { FORGET_SELECTOR_KINDS } from "./types.js";
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
 export { GovernanceError, type GovernanceErrorCode } from "./errors.js";
 
-// ─── Correction ──────────────────────────────────────────────────────────────
-export {
-  buildCorrection,
-  type BuildCorrectionInput,
-  type CorrectionEnvelopes,
-} from "./correction.js";
-
-// ─── Conflict ────────────────────────────────────────────────────────────────
-export {
-  buildConflictTransitions,
-  type ConflictTransitionResult,
-  detectConflictPair,
-  jaccardSimilarity,
-  scopeCoordinateKey,
-} from "./conflict.js";
+// The canonical scope key is shared with consolidation and retrieval.
+export { scopeCoordinateKey } from "@oscharko-dev/keiko-contracts/memory";
 
 // ─── Forget ──────────────────────────────────────────────────────────────────
 export { buildForgetOperations, selectMemoriesForForget } from "./forget.js";
@@ -51,8 +34,8 @@ export { buildForgetOperations, selectMemoriesForForget } from "./forget.js";
 // ─── Retention ───────────────────────────────────────────────────────────────
 export { buildExpirationUpdate, supersededValidity } from "./retention.js";
 
-// ─── Pin / unpin / archive ───────────────────────────────────────────────────
-export { buildArchiveOperation, buildPinOperation, buildUnpinOperation } from "./status-ops.js";
+// ─── Pin / unpin ───────────────────────────────────────────────────
+export { buildPinOperation, buildUnpinOperation } from "./status-ops.js";
 
 // ─── Retrieval suppression ───────────────────────────────────────────────────
 export {
@@ -75,21 +58,3 @@ export {
   type PlanAcknowledgedArchivedForgetsOptions,
   type PlanMaintenanceOptions,
 } from "./maintenance.js";
-
-// ─── Health scan (#2129) ──────────────────────────────────────────────────────
-export {
-  boundedReason,
-  findDanglingReviewItems,
-  findMissingCrossReferences,
-  findOrphanMemories,
-  findStaleNotArchived,
-  scanMemoryHealth,
-  MEMORY_HEALTH_SCAN_DEFAULTS,
-  type HealthScanCategoryResult,
-  type HealthScanFinding,
-  type HealthScanFindingKind,
-  type HealthScanMemoryRef,
-  type HealthScanOptions,
-  type MemoryHealthScanPolicy,
-  type MemoryHealthScanResult,
-} from "./health-scan.js";

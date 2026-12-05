@@ -95,6 +95,7 @@ export const CAPTURE_DECISION_REASONS: readonly MemoryCaptureDecisionReason[] = 
 ];
 
 export interface MemoryCaptureDecisionProvenance {
+  readonly sourceSurface?: MemoryRecord["provenance"]["sourceSurface"];
   readonly initiatorSurface: MemoryAuditInitiatorSurface;
   readonly sourceKind: MemorySourceKind;
 }
@@ -113,11 +114,8 @@ export interface MemoryCaptureDecision {
   readonly occurredAt: number;
   readonly reason: MemoryCaptureDecisionReason;
   readonly memoryId?: string;
-  // The record's CURRENT status, not the capture-time one. `outcome` is audit history and is never
-  // rewritten; a record proposed at capture can afterwards be accepted (review queue, detail view,
-  // maintenance sweep), archived, or superseded. Present exactly when `memoryId` is — a decision
-  // without a live record is either a record-free rejection or already dropped. Body-free: a
-  // contract enum, no record content.
+  // Live status is read separately from the immutable capture-time audit outcome. Older
+  // installations can already contain accepted records whose original capture was proposed.
   readonly currentStatus?: MemoryStatus;
 }
 
@@ -280,18 +278,24 @@ function buildProjectedDecision(
   event: CaptureAuditEvent,
   parsed: ParsedCaptureDecisionSummary,
   memoryId: string | undefined,
-  currentStatus: MemoryStatus | undefined,
+  live: MemoryRecord | undefined,
 ): MemoryCaptureDecision {
   return {
     eventId: event.eventId,
     outcome: parsed.outcome,
     scope: sanitizeMemoryScope(event.scope, (value) => value),
     mode: parsed.mode,
-    provenance: { initiatorSurface: event.initiatorSurface, sourceKind: parsed.sourceKind },
+    provenance: {
+      initiatorSurface: event.initiatorSurface,
+      sourceKind: parsed.sourceKind,
+      ...(live?.provenance.sourceSurface === undefined
+        ? {}
+        : { sourceSurface: live.provenance.sourceSurface }),
+    },
     occurredAt: event.occurredAt,
     reason: parsed.reason,
     ...(memoryId === undefined ? {} : { memoryId }),
-    ...(currentStatus === undefined ? {} : { currentStatus }),
+    ...(live === undefined ? {} : { currentStatus: live.status }),
   };
 }
 
@@ -355,7 +359,7 @@ function projectCaptureEvent(
   if (memoryId === null) return null;
   const live = memoryId === undefined ? undefined : liveById.get(event.memoryId);
   return {
-    decision: buildProjectedDecision(event, parsed, memoryId, live?.status),
+    decision: buildProjectedDecision(event, parsed, memoryId, live),
     ledgerOrder,
   };
 }

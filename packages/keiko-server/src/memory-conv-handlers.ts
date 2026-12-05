@@ -12,10 +12,7 @@
 //   POST /api/memory/capture-from-conversation
 //     Body: { text, context: { projectPath, chatId } }
 //     Returns { outcomes: CaptureOutcome[] }. Calls keiko-memory-capture's
-//     `extractCandidatesFromUserText` and persists each `candidate` outcome as a `proposed`
-//     memory record via the shared `buildMemoryRecordFromProposal` builder so the existing
-//     /api/memory/proposals/:id/accept route from #211 can transition the proposal to accepted
-//     (issue #642).
+//     `extractCandidatesFromUserText` and persists admitted candidates under their final capture disposition.
 //
 // CSRF: enforced for POST methods by the server dispatch layer in server.ts. Handlers do
 // NOT re-check.
@@ -417,6 +414,7 @@ function buildCaptureContext(input: ConversationMemoryRuntimeContext): CaptureCo
   // exactOptionalPropertyTypes — only set fields when present.
   return {
     userId: input.userId,
+    sourceSurface: input.sourceSurface,
     nowMs: Date.now(),
     newMemoryId: () => randomUUID() as MemoryId,
     newProposalId: () => randomUUID() as MemoryProposalId,
@@ -449,9 +447,6 @@ export async function handleMemoryCaptureFromConversation(
     captureContext,
     memoryCapturePolicyForDeps(deps, { resolver: createMemoryTargetResolver(vault) }),
   );
-  // Issue #642: persist every candidate outcome as a `proposed` memory record so the
-  // /api/memory/proposals/:id/accept route can find it by the returned proposalId. Uses the
-  // shared `buildMemoryRecordFromProposal` builder for parity with chat-handlers.ts.
   const persistableOutcomes = outcomes.map(enforcePersistableMemoryOutcome);
   const persisted = persistCandidateOutcomes(
     deps,
@@ -525,7 +520,7 @@ function persistCandidateOutcome(
   const persisted = persistCapturedMemory(vault, candidate, true);
   decision.inserted.push(...insertedMemory(persisted));
   const accepted = persisted.memory.status === "accepted";
-  if ((persisted.inserted || persisted.promoted) && accepted) {
+  if (persisted.inserted && accepted) {
     recordAutoAcceptedMemoryCaptureDecision(deps, mode, "desktop", persisted.memory, correlationId);
   }
   return {

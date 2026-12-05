@@ -2,15 +2,10 @@
 // consolidation engine (#208) + maintenance planner (governance #209) against the vault (#206).
 //
 // POST /api/memory/maintenance runs a bounded, synchronous pass:
-//   1. Promote eligible public proposals using their access stats.
-//   2. Run consolidation on reviewable live records; persist auto-applicable relationship edges and
-//      return unresolved review items for MemoriaViva or CLI operators. Conflict and merge review
-//      items are NEVER auto-applied here.
-//   3. Compute the maintenance plan and apply it: promote (-> accepted), archive (-> archived),
-//      forget (vault delete + tombstone + reason). Confidence is immutable provenance and is never
-//      patched here (O-V2): reuse strengthens memories live in retrieval ranking, and disuse-decay
-//      is computed on the fly via the strength curve that gates archive/forget.
-//   4. Emit one audit event per applied effect and return the counts.
+//   1. Consolidate eligible records, persist applicable edges and report unresolved items.
+//   2. Archive or forget eligible records according to the maintenance and retention policies.
+//   3. Emit one audit event per applied effect and return the counts.
+// Stored proposals are excluded from all three passes.
 //
 // CSRF: the server dispatch layer enforces x-keiko-csrf for POST, so this route is guarded without
 // any per-handler check. External faults (a vault write that throws) are wrapped into a typed 500
@@ -23,7 +18,6 @@ import {
   planMemoryMaintenance,
   type MemoryAccessStatLike,
   type MemoryMaintenancePlan,
-  type MemoryMaintenancePolicy,
 } from "@oscharko-dev/keiko-memory-governance";
 import { MEMORY_TYPE_DECAY_HALF_LIFE_MULTIPLIERS } from "@oscharko-dev/keiko-contracts/runtime/memory";
 import {
@@ -38,7 +32,6 @@ import type {
   MemoryEdgeId,
   MemoryId,
   MemoryRecord,
-  MemoryScope,
   MemoryStatus,
   MemoryType,
 } from "@oscharko-dev/keiko-contracts";
@@ -46,7 +39,6 @@ import { MEMORY_STATUSES } from "@oscharko-dev/keiko-contracts/memory";
 import {
   MEMORY_MAINTENANCE_FORGETTER_SURFACE,
   MemoryStorageError,
-  MemoryStoragePreconditionError,
   type MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
@@ -58,7 +50,6 @@ import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-l
 import { getServerLogger } from "./observability/index.js";
 import {
   DEFAULT_MEMORY_AUTONOMY_MODE,
-  memoryUnattendedAcceptanceAllowed,
   resolveMemoryMaintenanceAutonomyMode,
 } from "./memory-capture-policy.js";
 import {
@@ -264,68 +255,7 @@ function applyFadeEffects(
   counts: MaintenanceAccumulator,
 ): void {
   applyArchives(vault, auditSink, nowMs, plan.archive, byId, counts);
-  applyExpirations(vault, auditSink, nowMs, plan.expire, byId, counts);
   applyForgets(vault, auditSink, nowMs, plan.forget, byId, counts);
-}
-
-function promoteSelectedVersion(
-  vault: MemoryVaultStore,
-  record: MemoryRecord,
-  nowMs: number,
-): MemoryRecord | undefined {
-  try {
-    const [updated] = vault.updateMemories([
-      {
-        id: record.id,
-        patch: { status: "accepted" },
-        nowMs,
-        expectedStatus: "proposed",
-        expectedUpdatedAt: record.updatedAt,
-      },
-    ]);
-    if (updated === undefined) throw new TypeError("Memory promotion produced no record.");
-    return updated;
-  } catch (error) {
-    if (
-      error instanceof MemoryStoragePreconditionError ||
-      (error instanceof MemoryStorageError && error.code === "not-found")
-    ) {
-      return undefined;
-    }
-    throw error;
-  }
-}
-
-function applyPromotions(
-  vault: MemoryVaultStore,
-  auditSink: MemoryAuditSink | undefined,
-  nowMs: number,
-  ids: readonly MemoryId[],
-  byId: Map<MemoryId, MemoryRecord>,
-  counts: MaintenanceAccumulator,
-): number {
-  let skipped = 0;
-  for (const id of ids) {
-    const record = byId.get(id);
-    const updated = record === undefined ? undefined : promoteSelectedVersion(vault, record, nowMs);
-    if (updated === undefined) {
-      skipped += 1;
-      continue;
-    }
-    counts.promoted += 1;
-    // `retention`, not `memory-center`: this promotion is the unattended maintenance sweep, not an
-    // operator acting in the Memory Center. The audit envelope must not attribute an autonomous
-    // acceptance to a human surface — it is the only record of WHO accepted the memory.
-    emitAudit(
-      auditSink,
-      nowMs,
-      "memory:accepted",
-      "retention",
-      "Promoted a strong proposed memory.",
-      { memoryId: updated.id, scope: updated.scope },
-    );
-  }
-  return skipped;
 }
 
 function applyArchives(
@@ -348,34 +278,6 @@ function applyArchives(
   }
 }
 
-// Non-destructive fade-out of an un-reviewed proposal (governance `shouldExpire`). The row, its
-// body, and its review-queue membership survive; only the status changes to `expired`, which
-// retrieval suppresses and which the operator can still accept, archive, or forget. The audit event
-// is body-free: id, scope, and the retention reason only.
-function applyExpirations(
-  vault: MemoryVaultStore,
-  auditSink: MemoryAuditSink | undefined,
-  nowMs: number,
-  expirations: readonly { id: MemoryId; reason: string }[],
-  byId: Map<MemoryId, MemoryRecord>,
-  counts: MaintenanceAccumulator,
-): void {
-  for (const expiry of expirations) {
-    const record = byId.get(expiry.id);
-    if (record?.status !== "proposed") continue;
-    vault.updateMemory(expiry.id, { status: "expired", staleReason: expiry.reason }, nowMs);
-    counts.expired += 1;
-    emitAudit(
-      auditSink,
-      nowMs,
-      "memory:updated",
-      "retention",
-      `Expired an un-reviewed memory proposal (${expiry.reason}).`,
-      { memoryId: expiry.id, scope: record.scope },
-    );
-  }
-}
-
 // Exported for the test that proves the destructive path's last refusal (#4223).
 export function applyForgets(
   vault: MemoryVaultStore,
@@ -393,6 +295,7 @@ export function applyForgets(
     // destructive delete, so a plan that names such a record is skipped like the others.
     if (
       record.status === "accepted" ||
+      record.status === "proposed" ||
       record.status === "archived" ||
       record.status === "superseded"
     ) {
@@ -452,12 +355,7 @@ function auditRetentionForgets(
 export interface RunMaintenanceOptions {
   /** Injected clock. Defaults to Date.now(). Pass a fixed value to make the pass replay-stable. */
   readonly nowMs?: number;
-  // The effective product-wide autonomy posture this pass runs under (ADR-0129 D1, ADR-0146 D2).
-  // Promotion (`proposed` -> `accepted`) is unattended acceptance of a memory the local human has
-  // not reviewed, so it runs ONLY when `memoryUnattendedAcceptanceAllowed` admits the mode. An
-  // ABSENT or unrecognised value fails closed to `governed-assist` (ADR-0124 D2 / ADR-0138 D2):
-  // no promotion. Every other effect (consolidate, archive, expire, forget) is mode-independent.
-  // Resolve it from server deps with `resolveMaintenanceAutonomyMode`.
+  // Legacy input retained for callers. Maintenance never changes a proposal.
   readonly autonomyMode?: CodingWorkbenchMode;
   // Type-aware decay multipliers (semanticization). When supplied, episodic memories fade — and so
   // archive/forget — faster than semantic facts / skills / preferences. When ABSENT the pass uses a
@@ -475,7 +373,7 @@ export interface RunMaintenanceOptions {
 }
 
 const PLANNABLE_STATUSES: readonly MemoryStatus[] = MEMORY_STATUSES.filter(
-  (status) => status !== "superseded",
+  (status) => status !== "superseded" && status !== "proposed",
 );
 
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -521,41 +419,6 @@ export function memorySemanticizationMultipliers(
     : undefined;
 }
 
-// Phase 1 — promote strong `proposed` memories FIRST. This keeps high-confidence captures visible
-// to consolidation in the same maintenance pass instead of waiting for a second run.
-//
-// GOVERNED: promotion is unattended acceptance, so the caller's autonomy posture decides whether it
-// runs at all (ADR-0146 D2). In `governed-assist` — and whenever the mode is absent or unresolvable
-// — this phase is skipped entirely and every proposal stays in the review queue for the human.
-function runPromotionPhase(
-  vault: MemoryVaultStore,
-  auditSink: MemoryAuditSink | undefined,
-  nowMs: number,
-  planPolicy: Partial<MemoryMaintenancePolicy>,
-  counts: MaintenanceAccumulator,
-  scopes: readonly MemoryScope[],
-): { readonly candidateCount: number; readonly skippedCount: number } {
-  const beforePromote = vault.listMemoriesAcrossScopes(scopes, {
-    includeExpired: true,
-    status: ["proposed"],
-    sensitivity: ["public"],
-  });
-  const promoteStats = vault.getAccessStats(beforePromote.map(({ id }) => id));
-  const promotePlan = planMemoryMaintenance(beforePromote, promoteStats, {
-    nowMs,
-    policy: planPolicy,
-  });
-  const skippedCount = applyPromotions(
-    vault,
-    auditSink,
-    nowMs,
-    promotePlan.promote,
-    recordsById(beforePromote),
-    counts,
-  );
-  return { candidateCount: beforePromote.length, skippedCount };
-}
-
 // Split out of `runMemoryMaintenance` solely to keep that function's cyclomatic complexity at the
 // AGENTS.md ceiling: the `??` fallback here is one branch this pass's own control flow does not
 // need to carry.
@@ -579,27 +442,11 @@ export function runMemoryMaintenance(
       : {};
   const counts = emptyCounts();
   const scopes = vault.listMemoryScopes();
-  // Phase 1 — promote strong `proposed` memories FIRST, so high-confidence captures are visible to
-  // consolidation in the same pass instead of waiting for a second run. ADR-0146 D2 / ADR-0124 D2:
-  // promotion is unattended ACCEPTANCE, so it runs only where the resolved autonomy mode admits it.
-  // In "Ask for approval" the pass still archives, expires and forgets — none of those accept
-  // anything on the human's behalf — but nothing is promoted (0.3.0 audit P0, #2802).
-  const promotion = memoryUnattendedAcceptanceAllowed(options?.autonomyMode)
-    ? runPromotionPhase(vault, auditSink, nowMs, planPolicy, counts, scopes)
-    : { candidateCount: 0, skippedCount: 0 };
-  // Phase 2 — consolidate live reviewable records: link safe near-duplicate metadata and surface
-  // proposed/conflicted conflicts or merges as explicit review items. Status mutations require a
-  // later governed review.
   const reviewable = vault.listMemoriesAcrossScopes(scopes, {
     includeExpired: true,
-    status: ["accepted", "proposed", "conflicted"],
+    status: ["accepted", "conflicted"],
   });
-  logMaintenanceCandidateSelection(
-    correlationId,
-    promotion.candidateCount,
-    reviewable.length,
-    promotion.skippedCount,
-  );
+  logMaintenanceCandidateSelection(correlationId, 0, reviewable.length, 0);
   runConsolidationPass(vault, nowMs, reviewable, counts, correlationId);
   // Phase 3 — archive / forget on the post-consolidation snapshot. The access stats feed the
   // strength model; confidence itself is never mutated (O-V2).
@@ -660,8 +507,7 @@ export interface MaybeRunAutoMaintenanceOptions {
   readonly nowMs: number;
   readonly enabled: boolean;
   readonly minIntervalMs?: number;
-  // Forwarded verbatim to the pass. Absent = no unattended acceptance (fail closed), so an
-  // opportunistic sweep can never promote a proposal the caller did not authorise.
+  // Retained for compatibility with callers supplying their current Memory posture.
   readonly autonomyMode?: CodingWorkbenchMode;
   // Optional type-aware decay multipliers (semanticization). Forwarded verbatim to the pass; absent
   // keeps the flat single half-life. Resolve from the env via `memorySemanticizationMultipliers`.

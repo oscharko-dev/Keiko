@@ -2,9 +2,7 @@
 // fact. Every scripted model reply goes through the real extractor, the real admission and relation
 // checks and the real store.
 
-import { Readable } from "node:stream";
 import { Socket } from "node:net";
-import type { IncomingMessage } from "node:http";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,7 +51,6 @@ import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
-import { handleAcceptMemoryProposal } from "./memory-handlers.js";
 import { handleRunMaintenance } from "./memory-maintenance-handlers.js";
 import { applyMemoryRetention } from "./memory-retention.js";
 import {
@@ -341,16 +338,6 @@ describe("durable source replay identity", () => {
   );
 });
 
-function acceptRoute(id: string): RouteContext {
-  return {
-    correlationId: undefined,
-    req: Readable.from([Buffer.from("{}")]) as unknown as IncomingMessage,
-    res: { socket: new Socket() } as unknown as RouteContext["res"],
-    params: { id },
-    url: new URL(`http://127.0.0.1/api/memory/proposals/${id}/accept`),
-  };
-}
-
 describe("a changed fact replaces the older one", () => {
   it.each([
     ["a reversed preference", "I prefer tabs over spaces", "I prefer spaces over tabs"],
@@ -424,9 +411,7 @@ describe("a changed fact replaces the older one", () => {
     expect(liveBodies(vault, ctx)).toHaveLength(2);
   });
 
-  // #4206: the governed-assist ceiling given to `say` is an operator restriction, the only thing that
-  // still holds a private fact for review.
-  it("waits for the person's approval under an operator restriction and then replaces through the correction path", async () => {
+  it("keeps a proposal under an operator restriction and stores a later clear statement separately", async () => {
     const vault = makeVault();
     const ctx = context();
     await say(
@@ -437,29 +422,10 @@ describe("a changed fact replaces the older one", () => {
       "governed-assist",
     );
     const [older] = recordsWith(vault, ctx, "proposed");
-    if (older === undefined) throw new Error("expected the first proposal");
-    const accept = makeDeps(vault, [], "governed-assist");
-    expect((await handleAcceptMemoryProposal(acceptRoute(older.id), accept)).status).toBe(200);
-
-    await say(
-      vault,
-      ctx,
-      "I use PostgreSQL 16",
-      [stated("I use PostgreSQL 16")],
-      "governed-assist",
-    );
-
-    const [correction] = recordsWith(vault, ctx, "proposed");
-    if (correction === undefined) throw new Error("expected a correction proposal");
-    expect(correction.type).toBe("correction");
-    expect(liveBodies(vault, ctx)).toEqual(["I use PostgreSQL 14"]);
-    expect(vault.listOutgoingEdges(older.id).map((edge) => edge.kind)).toEqual(["corrects"]);
-
-    expect((await handleAcceptMemoryProposal(acceptRoute(correction.id), accept)).status).toBe(200);
+    if (older === undefined) throw new Error("Missing proposal");
+    await say(vault, ctx, "I use PostgreSQL 16", [stated("I use PostgreSQL 16")]);
+    expect(vault.getMemory(older.id)).toEqual(older);
     expect(liveBodies(vault, ctx)).toEqual(["I use PostgreSQL 16"]);
-    expect(recordsWith(vault, ctx, "superseded").map((record) => record.body)).toEqual([
-      "I use PostgreSQL 14",
-    ]);
   });
 
   it("lets a newer clear statement win over an older learned fact", async () => {

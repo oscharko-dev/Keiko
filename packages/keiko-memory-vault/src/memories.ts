@@ -27,11 +27,11 @@ const INSERT_SQL = `
 INSERT INTO memories (
   id, schema_version, type, scope_kind, scope_coordinate, body, payload_json,
   status, sensitivity, pinned, confidence, valid_from, valid_until, stale_reason,
-  tags_json, source_kind, source_conversation_id, source_workflow_run_id,
+  tags_json, source_kind, source_surface, source_conversation_id, source_workflow_run_id,
   source_evidence_manifest_id, captured_at, capture_rationale, model_provider,
   model_id, model_revision, retention_policy_key, retention_retain_until,
   retention_notes, evidence_span, source_message_ids_json, created_at, updated_at, body_hash
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 `;
 
 const SELECT_BY_ID_SQL = "SELECT * FROM memories WHERE id = ?";
@@ -78,6 +78,7 @@ UPDATE memories SET
   stale_reason = ?,
   tags_json = ?,
   source_kind = ?,
+  source_surface = ?,
   source_conversation_id = ?,
   source_workflow_run_id = ?,
   source_evidence_manifest_id = ?,
@@ -126,6 +127,7 @@ function bindValues(
     r.stale_reason,
     r.tags_json,
     r.source_kind,
+    r.source_surface,
     r.source_conversation_id,
     r.source_workflow_run_id,
     r.source_evidence_manifest_id,
@@ -205,6 +207,7 @@ export function updateMemoryRow(
     r.stale_reason,
     r.tags_json,
     r.source_kind,
+    r.source_surface,
     r.source_conversation_id,
     r.source_workflow_run_id,
     r.source_evidence_manifest_id,
@@ -237,27 +240,12 @@ interface ListClauseBuild {
   readonly params: readonly (string | number)[];
 }
 
-function enumPredicate(column: string, values: readonly string[]): string {
-  return `${column} IN (${values.map(() => "?").join(",")})`;
-}
-
 function buildEnumClause(
   column: string,
   values: readonly string[] | undefined,
 ): ListClauseBuild | undefined {
   if (values === undefined || values.length === 0) return undefined;
-  return { clauses: [enumPredicate(column, values)], params: values };
-}
-
-function buildStatusClause(options: ListMemoriesOptions): ListClauseBuild | undefined {
-  const { status, includeStaleStatuses } = options;
-  if (!includeStaleStatuses?.length) return buildEnumClause("status", status);
-  const stale = `(stale_reason IS NOT NULL AND ${enumPredicate("status", includeStaleStatuses)})`;
-  if (!status?.length) return { clauses: [stale], params: includeStaleStatuses };
-  return {
-    clauses: [`(${enumPredicate("status", status)} OR ${stale})`],
-    params: [...status, ...includeStaleStatuses],
-  };
+  return { clauses: [`${column} IN (${values.map(() => "?").join(",")})`], params: values };
 }
 
 function buildExpiryClause(
@@ -296,7 +284,7 @@ function appendListFilters(
 ): void {
   for (const built of [
     buildEnumClause("type", options.type),
-    buildStatusClause(options),
+    buildEnumClause("status", options.status),
     buildEnumClause("sensitivity", options.sensitivity),
     buildPinnedClause(options.pinned),
     buildRetentionPolicyClause(options.retentionPolicyKey),

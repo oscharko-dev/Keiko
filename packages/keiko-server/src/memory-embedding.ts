@@ -41,7 +41,7 @@ import type {
   MemoryEdgeId,
   MemoryId,
   MemoryRecord,
-  MemoryScope,
+  MemoryStatus,
 } from "@oscharko-dev/keiko-contracts/memory";
 import type {
   MemoryEmbeddingInput,
@@ -847,25 +847,20 @@ function autoLinkRelatedMemories(
 // dedup corpus bound). Scope-local list preserves cross-scope isolation.
 const MAX_DEDUP_NEIGHBORS = 200;
 
-// The dedup corpus covers every LIVE record — accepted AND proposed. A proposal is a real record
-// occupying the review queue, so a second capture of the same fact must reinforce it rather than
-// queue the operator a duplicate question. Excluding `proposed` here (and in gatherExistingBodies)
-// meant that in the default "Ask for approval" posture, where nothing is accepted at capture, the
-// corpus stayed empty for every newly learned fact and the extractor re-proposed it every turn.
-// Terminal and suppressed states (rejected / superseded / archived / forgotten / expired /
-// conflicted) stay OUT: merging into one of them would reinforce a record the human already
-// retired. Refused bodies are handled by the suppression gate, not by merging.
-const DEDUP_CORPUS_STATUSES = ["accepted", "proposed"] as const;
+// A fresh accepted fact stands on its own even if the same wording was held in an earlier turn.
+function duplicateStatusesFor(record: MemoryRecord): readonly MemoryStatus[] {
+  return record.status === "accepted" ? ["accepted"] : ["accepted", "proposed"];
+}
 
 function gatherScopeEmbeddings(
   vault: MemoryVaultStore,
-  scope: MemoryScope,
+  record: MemoryRecord,
   candidate: MemoryEmbeddingInput | null,
 ): ReadonlyMap<MemoryId, MemoryEmbeddingRow> {
   if (candidate === null) return new Map();
   const ids = vault
-    .listMemoryMetadataByScope(scope, {
-      status: DEDUP_CORPUS_STATUSES,
+    .listMemoryMetadataByScope(record.scope, {
+      status: duplicateStatusesFor(record),
       limit: MAX_DEDUP_NEIGHBORS,
     })
     .map(({ id }) => id);
@@ -885,7 +880,7 @@ function exactLiveDuplicate(
   const wording = sameWordingKey(record.body);
   for (let offset = 0; ; offset += EXACT_BODY_PAGE_ROWS) {
     const page = vault.listMemoryMetadataByBody(record.scope, record.body, {
-      status: DEDUP_CORPUS_STATUSES,
+      status: duplicateStatusesFor(record),
       limit: EXACT_BODY_PAGE_ROWS,
       offset,
     });
@@ -1181,7 +1176,7 @@ export async function insertSalienceMemoryWithNoveltyGate(
     });
     return { kind: "suppressed", reason: suppression };
   }
-  const neighbors = gatherScopeEmbeddings(vault, record.scope, embedding);
+  const neighbors = gatherScopeEmbeddings(vault, record, embedding);
   const neighborCount = neighbors.size;
   const duplicateOf = confirmedDuplicate(
     vault,

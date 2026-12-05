@@ -269,6 +269,7 @@ function serverVoiceProfile(deps: UiHandlerDeps): VoiceProfile {
 function buildCaptureContext(runtime: ConversationMemoryRuntimeContext): CaptureContext {
   return {
     userId: runtime.userId,
+    sourceSurface: "voice",
     nowMs: Date.now(),
     newMemoryId: () => randomUUID() as MemoryId,
     newProposalId: () => randomUUID() as MemoryProposalId,
@@ -336,9 +337,9 @@ async function persistRecapOutcome(
       ? promoteEligibleMemoryRecord(record)
       : record;
   const result = persistCapturedMemory(vault, candidate, true);
-  if (!result.inserted && !result.promoted) return null;
+  if (!result.inserted) return null;
   const inserted = result.memory;
-  if (result.inserted) await embedAndStoreMemory(deps, vault, inserted.id, inserted.body);
+  await embedAndStoreMemory(deps, vault, inserted.id, inserted.body);
   if (inserted.status === "accepted")
     recordAutoAcceptedMemoryCaptureDecision(deps, mode, "voice", inserted, correlationId);
   return { id: inserted.id, scope: inserted.scope, accepted: inserted.status === "accepted" };

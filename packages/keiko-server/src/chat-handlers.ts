@@ -1,3 +1,4 @@
+import { contextWithMessageSurface, requestMemorySurface } from "./memory-source-surface.js";
 import { githubChatReviewRequest } from "./github/reviewIntent.js";
 import { chatAuthenticationInterruption } from "./chat-authentication-interruption.js";
 import { browserChatMessages } from "./chat-message-projection.js";
@@ -246,7 +247,7 @@ import {
   recordAutoAcceptedMemoryCaptureDecision,
   recordRefusedStatementCaptureDecision,
 } from "./memory-capture-audit.js";
-import { memoryLearningRuntime } from "./memory-learning.js";
+import { markCommittedTurnForLearning } from "./memory-learning.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
   logChatCreationOpenedEvent,
@@ -1727,12 +1728,14 @@ function canonicalCaptureId(seed: string, kind: "memory" | "proposal", ordinal: 
 
 function buildCaptureContext(
   input: ConversationMemoryRuntimeContext,
+  sourceSurface: NonNullable<CaptureContext["sourceSurface"]>,
   clientTurnId?: string,
   lane = 0,
 ): CaptureContext {
   if (clientTurnId === undefined) {
     return {
       userId: input.userId,
+      sourceSurface,
       nowMs: Date.now(),
       newMemoryId: () => randomUUID() as MemoryId,
       newProposalId: () => randomUUID() as MemoryProposalId,
@@ -1746,6 +1749,7 @@ function buildCaptureContext(
   let proposalOrdinal = 0;
   return {
     userId: input.userId,
+    sourceSurface,
     nowMs: Date.now(),
     newMemoryId: () => canonicalCaptureId(seed, "memory", memoryOrdinal++) as MemoryId,
     newProposalId: () =>
@@ -1858,7 +1862,7 @@ async function candidateActionFromOutcome(
   }
   const { persisted } = result;
   const inserted = persisted.memory;
-  if ((persisted.inserted || persisted.promoted) && inserted.status === "accepted") {
+  if (persisted.inserted && inserted.status === "accepted") {
     recordAutoAcceptedMemoryCaptureDecision(deps, mode, surface, inserted, correlationId);
   }
   return {
@@ -1961,7 +1965,11 @@ function turnCaptureOutcomes(
 ): readonly CaptureOutcome[] {
   return extractCandidatesFromUserText(
     request.content,
-    buildCaptureContext(context, request.clientTurnId),
+    buildCaptureContext(
+      context,
+      requestMemorySurface(request, context.sourceSurface),
+      request.clientTurnId,
+    ),
     {
       ...memoryCapturePolicyForDeps(deps, {
         resolver: createMemoryTargetResolver(vault),
@@ -2061,12 +2069,14 @@ export function rememberRequestRefusedIn(
 function captureMemoryActions(
   request: SendDesktopChatRequest,
   deps: UiHandlerDeps,
-  context: ConversationMemoryRuntimeContext,
+  memoryContext: ConversationMemoryRuntimeContext,
   correlationId: string,
+  userMessageId?: string,
 ): Promise<readonly ConversationMemoryActionWire[]> {
   if (request.memory === undefined || !request.memory.enabled || deps.memoryVault === undefined) {
     return Promise.resolve([]);
   }
+  const context = contextWithMessageSurface(memoryContext, deps.store, userMessageId);
   const previousMessage = previousUserMessageReader(deps, request.content, context.conversationId);
   const outcomes = turnCaptureOutcomes(request, deps.memoryVault, deps, context, previousMessage);
   recordForgetNotStored(request.content, outcomes, correlationId);
@@ -2091,6 +2101,7 @@ export async function collectMemoryActions(
   request: SendDesktopChatRequest,
   memoryContext: ConversationMemoryRuntimeContext | undefined,
   correlationId: string = UNKNOWN_CORRELATION_ID,
+  userMessageId?: string,
 ): Promise<readonly ConversationMemoryActionWire[]> {
   if (rememberMeetsMemoryOff(deps, request)) {
     logExplicitMemoryRemember("memory-off", correlationId);
@@ -2099,7 +2110,7 @@ export async function collectMemoryActions(
   if (memoryContext === undefined) {
     return [];
   }
-  return captureMemoryActions(request, deps, memoryContext, correlationId);
+  return captureMemoryActions(request, deps, memoryContext, correlationId, userMessageId);
 }
 
 function recordPostCommitMemoryFailure(
@@ -2144,28 +2155,8 @@ export function runPostCommitConversationMemorySideEffects(
   });
   if (context === undefined) return;
   runPostCommitMemoryEffect(deps, correlationId, "chat.memory.salience", () => {
-    markTurnForLearning(deps, request, request.sourceMessageId, correlationId);
+    markCommittedTurnForLearning(deps, request, context, correlationId);
   });
-}
-
-// #4213: the turn is learned later, by a pass, from the Chat's own stored messages. What is
-// recorded now is that memory was on, from the request's own memory setting.
-function markTurnForLearning(
-  deps: UiHandlerDeps,
-  request: { readonly memory?: SendDesktopChatRequest["memory"] },
-  sourceMessageId: string | undefined,
-  correlationId: string,
-): void {
-  if (request.memory?.enabled !== true || deps.memoryVault === undefined) return;
-  if (sourceMessageId === undefined) return;
-  memoryLearningRuntime(deps).noteTurn(
-    {
-      messageId: sourceMessageId,
-      surface: request.memory.surface ?? "desktop",
-      ...(request.memory.mode === undefined ? {} : { mode: request.memory.mode }),
-    },
-    correlationId,
-  );
 }
 
 // On the first turn of a freshly-created chat (still bearing the default title), adopt the user's
@@ -3262,6 +3253,7 @@ async function finalizeBufferedTurn(
     request,
     memoryContext,
     correlationId ?? UNKNOWN_CORRELATION_ID,
+    result.userMessage.id,
   );
   if (requestSignalAborted(abortSignal)) {
     failDesktopChatTurn(deps, request, "cancelled");
@@ -4519,7 +4511,12 @@ function canonicalMessageMemoryActions(
     previousContent(request.messages, message.ordinal) ?? previousMessage()?.content;
   const outcomes = extractCandidatesFromUserText(
     message.content,
-    buildCaptureContext(context, request.clientTurnId, message.ordinal),
+    buildCaptureContext(
+      context,
+      requestMemorySurface(request, context.sourceSurface),
+      request.clientTurnId,
+      message.ordinal,
+    ),
     memoryCapturePolicyForDeps(deps, {
       resolver: createMemoryTargetResolver(vault),
       rememberScopeKind: "user",
@@ -4553,6 +4550,7 @@ function collectCanonicalTurnLocalMemoryActions(
   if (context === undefined || request.memory?.enabled !== true || vault === undefined) {
     return Promise.resolve([]);
   }
+  const source = contextWithMessageSurface(context, deps.store, request.sourceMessageId);
   return request.messages.reduce<Promise<ConversationMemoryActionWire[]>>(
     async (previous, message, ordinal) => {
       const actions = await previous;
@@ -4563,7 +4561,7 @@ function collectCanonicalTurnLocalMemoryActions(
           deps,
           vault,
           request,
-          context,
+          source,
           current,
           correlationId,
         )),
@@ -4727,7 +4725,7 @@ function markCanonicalTurnForLearning(
       pair.userText,
       context.conversationId,
     );
-    markTurnForLearning(deps, request, sourceMessageId, correlationId);
+    markCommittedTurnForLearning(deps, { ...request, sourceMessageId }, context, correlationId);
   }
 }
 

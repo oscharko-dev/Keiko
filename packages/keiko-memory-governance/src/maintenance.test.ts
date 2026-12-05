@@ -246,17 +246,6 @@ describe("planMemoryMaintenance — outcome-driven forgetting (O-V1)", () => {
 });
 
 describe("planMemoryMaintenance — promote", () => {
-  it("promotes a strong public proposed memory", () => {
-    const r = makeRecord({
-      id: "m",
-      status: "proposed",
-      sensitivity: "public",
-      confidence: 0.6,
-      createdAt: NOW,
-    });
-    expect(planFor([r], emptyStats()).promote).toEqual(["m"]);
-  });
-
   it("does not promote a confidential proposed memory", () => {
     const r = makeRecord({
       id: "m",
@@ -277,17 +266,6 @@ describe("planMemoryMaintenance — promote", () => {
       createdAt: NOW,
     });
     expect(planFor([r], emptyStats()).promote).toEqual([]);
-  });
-
-  it("promotes exactly at the 0.45 boundary", () => {
-    const r = makeRecord({
-      id: "m",
-      status: "proposed",
-      sensitivity: "public",
-      confidence: 0.45,
-      createdAt: NOW,
-    });
-    expect(planFor([r], emptyStats()).promote).toEqual(["m"]);
   });
 });
 
@@ -413,20 +391,17 @@ describe("planMemoryMaintenance — forget", () => {
     );
   });
 
-  it("EXPIRES rather than forgets a very faint, old, unaccessed proposed memory", () => {
+  it("keeps a very faint, old, unaccessed proposal unchanged", () => {
     const r = makeRecord({
       id: "m",
       status: "proposed",
       confidence: 0.1,
       createdAt: NOW - 20 * DAY,
     });
-    // strength = 0.1 * 0.5^(20/45) ≈ 0.0735 < 0.1, age > 14d, no access. A proposal is an item
-    // awaiting a HUMAN decision, so the unattended pass fades it out of the live set
-    // (proposed -> expired, a legal MEMORY_STATUS_TRANSITIONS edge) instead of destroying it.
     const plan = planFor([r], emptyStats());
     expect(plan.forget).toEqual([]);
-    expect(plan.expire.map((e) => e.id)).toEqual(["m"]);
-    expect(plan.expire[0]?.reason).toBe("proposed-faint-aged-out");
+    expect(plan.expire).toEqual([]);
+    expect(plan.promote).toEqual([]);
   });
 
   it("never expires a record that is not awaiting review", () => {
@@ -474,24 +449,6 @@ describe("planMemoryMaintenance — forget", () => {
     expect(planFor([r], emptyStats()).expire).toEqual([]);
   });
 
-  it("bounds expire to 25 per run in strength-ascending order", () => {
-    const records: MemoryRecord[] = [];
-    for (let i = 0; i < 40; i += 1) {
-      records.push(
-        makeRecord({
-          id: `a${String(i).padStart(2, "0")}`,
-          status: "proposed",
-          confidence: 0.01,
-          createdAt: NOW - 20 * DAY,
-        }),
-      );
-    }
-    const plan = planFor(records, emptyStats());
-    expect(plan.expire).toHaveLength(25);
-    expect(plan.expire[0]?.id).toBe("a00");
-    expect(plan.expire[24]?.id).toBe("a24");
-  });
-
   it("does not hard-delete an accepted validity-expired memory", () => {
     const r = makeRecord({
       id: "m",
@@ -506,7 +463,7 @@ describe("planMemoryMaintenance — forget", () => {
   it("forgets a non-accepted validity-expired memory", () => {
     const r = makeRecord({
       id: "m",
-      status: "proposed",
+      status: "expired",
       confidence: 0.9,
       createdAt: NOW - DAY,
       validUntil: NOW - 1,
@@ -533,7 +490,7 @@ describe("planMemoryMaintenance — forget", () => {
       records.push(
         makeRecord({
           id: `a${String(i).padStart(2, "0")}`,
-          status: "proposed",
+          status: "expired",
           confidence: 0.01,
           createdAt: NOW - 20 * DAY,
           validUntil: NOW - 1,
@@ -565,7 +522,7 @@ describe("planMemoryMaintenance — pinned protection & determinism", () => {
   it("assigns at most one decision per record", () => {
     const r = makeRecord({
       id: "m",
-      status: "proposed",
+      status: "accepted",
       confidence: 0.01,
       createdAt: NOW - 20 * DAY,
     });

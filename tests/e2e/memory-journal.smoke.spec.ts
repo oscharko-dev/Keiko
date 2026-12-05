@@ -1,8 +1,10 @@
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
 import { repetitionTag } from "./support/repetition.js";
+import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,6 +21,7 @@ interface ChatResponse {
 interface RecentCapture {
   readonly outcome: "captured" | "proposed" | "auto-accepted" | "rejected" | "forgotten";
   readonly occurredAt: number;
+  readonly reason?: string;
   readonly memoryId?: string;
 }
 
@@ -238,8 +241,13 @@ async function captureAndOpenJournal(
   );
   await expect(row).toHaveAttribute("data-memory-id", memoryId ?? "");
   // #4206: a routine fact is used at once in every mode. Nothing waits for review, and the row
-  // names no mode, because no approval was asked for.
-  await expect(row.getByText("Auto-captured")).toBeVisible();
+  // names no mode, because no approval was asked for. #4214: it is not marked as unused either.
+  // The positive facts: the row is a kept entry (not unused) and offers Delete as its one action.
+  await expect(row).toHaveAttribute("data-unused", "false");
+  await expect(row.getByRole("button")).toHaveCount(1);
+  await expect(row.getByRole("button", { name: "Delete" })).toBeVisible();
+  await expect(row.getByText(/Keiko does not use this/)).toHaveCount(0);
+  await expect(row.getByRole("button", { name: "Keep" })).toHaveCount(0);
   await expect(row.getByText("Awaiting review")).toHaveCount(0);
   await expect(row.getByText("Ask for approval")).toHaveCount(0);
   await expect(row.getByText(/^Why: /)).toBeVisible();
@@ -257,20 +265,6 @@ async function captureAndOpenJournal(
   return { memoryId: memoryId ?? "", memoryWindow, row };
 }
 
-async function keepCapture(
-  context: JournalJourneyContext,
-  memoryId: string,
-  row: Locator,
-): Promise<void> {
-  const keep = row.getByRole("button", { name: "Keep" });
-  await keep.click();
-  await expect(keep).toHaveAttribute("aria-pressed", "true");
-  await expect(row.getByText("Kept")).toBeVisible();
-  await expect
-    .poll(async () => retrieveMemoryIds(context.request, context.chat, context.projectPath))
-    .toContain(memoryId);
-}
-
 async function exerciseFailedForget(
   context: JournalJourneyContext,
   memoryWindow: Locator,
@@ -286,13 +280,13 @@ async function exerciseFailedForget(
       body: JSON.stringify({ error: { code: "INTERNAL", message: "redacted" } }),
     });
   });
-  const forget = row.getByRole("button", { name: "Forget" });
+  const forget = row.getByRole("button", { name: "Delete" });
   // Safari/WebKit intentionally does not focus a button merely because a pointer clicked it.
   // Exercise the keyboard path so the focus-retention assertion is portable and still proves
   // that the failed operation leaves the initiating control active and reusable.
   await forget.focus();
   await forget.press("Enter");
-  await expect(memoryWindow.getByRole("alert")).toContainText("could not be forgotten");
+  await expect(memoryWindow.getByRole("alert")).toContainText("could not be deleted");
   await expect(row).toBeVisible();
   await expect(forget).toBeFocused();
   const failedForgetRows = memoryWindow.locator(
@@ -315,17 +309,15 @@ async function completeForget(
   const rows = memoryWindow.getByTestId("memory-journal-row");
   const forgotten = rows.and(memoryWindow.locator('[data-outcome="forgotten"]')).first();
   const refusal = rows.and(memoryWindow.locator('[data-outcome="rejected"]')).first();
-  await expect(forgotten.getByText("Forgotten", { exact: true })).toBeVisible();
-  await expect(
-    forgotten.getByText("You asked Keiko to forget a memory. It was deleted."),
-  ).toBeVisible();
+  await expect(forgotten.getByText("Deleted", { exact: true })).toBeVisible();
+  await expect(forgotten.getByText("You deleted an entry.")).toBeVisible();
   await expect(forgotten.getByRole("button")).toHaveCount(0);
   await expect(refusal.getByText("Refused", { exact: true })).toBeVisible();
   await expect(refusal).toBeFocused();
   await expect.poll(async () => rowCountSince(rows, context.since)).toBe(2);
   await expect(memoryWindow.locator(`[data-memory-id="${memoryId}"]`)).toHaveCount(0);
   await expect(memoryWindow.getByText(/deterministic release window/i)).toHaveCount(0);
-  await expect(memoryWindow.getByRole("status")).toHaveText("Memory forgotten");
+  await expect(memoryWindow.getByRole("status")).toHaveText("Entry deleted");
   const { captures } = await fetchRecent(context.request, context.since);
   expect(captures.map(({ outcome }) => outcome)).toEqual(["forgotten", "rejected"]);
   for (const decision of captures) {
@@ -345,7 +337,7 @@ test.afterEach(() => {
 
 test.use({ viewport: { width: 1440, height: 1000 } });
 
-test("disabled capture stays empty; secret input stays absent; a captured fact is newest, legible and in use at once; Keep acknowledges it; failed Forget is closed; successful Forget removes it from Journal and retrieval @smoke", async ({
+test("disabled capture stays empty; secret input stays absent; a captured fact is newest, legible and in use at once; failed Delete is closed; successful Delete removes it from Journal and retrieval @smoke", async ({
   page,
   request,
 }, testInfo) => {
@@ -360,7 +352,151 @@ test("disabled capture stays empty; secret input stays absent; a captured fact i
   const context = { page, request, chatWindow, chat, projectPath, since, round };
   await exerciseDeniedCaptures(context);
   const { memoryId, memoryWindow, row } = await captureAndOpenJournal(context);
-  await keepCapture(context, memoryId, row);
   const forget = await exerciseFailedForget(context, memoryWindow, row, memoryId);
   await completeForget(context, memoryWindow, forget, memoryId);
 });
+
+async function openChatWithMemory(page: Page, request: APIRequestContext): Promise<Locator> {
+  const { chat } = await createChat(request);
+  await activateChatModel(request);
+  await seedChatWindow(page, chat);
+  await page.addInitScript({ path: createRequire(import.meta.url).resolve("axe-core/axe.min.js") });
+  await page.goto("/");
+  const chatWindow = page.getByRole("region", { name: "Chat — Memory Journal E2E" });
+  await chatWindow.getByRole("button", { name: "Enable MemoriaViva for this chat" }).click();
+  return chatWindow;
+}
+
+test("find, correct and delete a fact from the memory window and suppress relearning @smoke", async ({
+  page,
+  request,
+}, testInfo) => {
+  const chat = await openChatWithMemory(page, request);
+  const tag = repetitionTag(testInfo);
+  const original = `I catalogue amber looms for workshop ${tag} ${CAPTURE_MARKER}.`;
+  const corrected = `I catalogue violet looms for workshop ${tag} ${CAPTURE_MARKER}.`;
+  await sendTurn(chat, original);
+  const window = await openMemoryWindow(page);
+  await findAndCorrect(page, window, original, corrected);
+  await window.getByRole("button", { name: "Back", exact: true }).click();
+  await window.getByRole("searchbox", { name: "Search" }).fill("violet looms");
+  await window
+    .getByRole("listitem")
+    .filter({ hasText: corrected })
+    .getByRole("button", { name: /^Delete/ })
+    .click();
+  await expect(window.getByText(corrected, { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Close MemoriaViva window" }).click();
+  const since = Date.now();
+  await sendTurn(chat, corrected);
+  await expect
+    .poll(async () => (await fetchRecent(request, since)).captures.map((capture) => capture.reason))
+    .toContain("suppressed-by-forget");
+  await openMemoryWindow(page);
+  await window.getByRole("searchbox", { name: "Search" }).fill("violet looms");
+  await expect(window.getByText("Nothing matches your search.").first()).toBeVisible();
+  await expect(window.getByText(corrected, { exact: true })).toHaveCount(0);
+});
+
+test("pinning and unpinning in the memory window change the next answer's profile @smoke", async ({
+  page,
+  request,
+}, testInfo) => {
+  const chat = await openChatWithMemory(page, request);
+  const fact = `I prefer copper shawls for workshop ${repetitionTag(testInfo)}`;
+  await sendTurn(chat, fact);
+  const window = await openMemoryWindow(page);
+  const profile = window.getByRole("region", { name: "What Keiko knows about you" });
+  const row = profile.getByRole("listitem").filter({ hasText: fact });
+  await expect(row.getByText(fact, { exact: true })).toBeVisible();
+  await row.getByRole("button", { name: "Pin", exact: true }).click();
+  await expect(row.getByRole("button", { name: "Unpin", exact: true })).toBeVisible();
+  const afterPin = await profile.locator(".mc-row").allTextContents();
+  await verifyWindowThemes(page);
+  await page.getByRole("button", { name: "Close MemoriaViva window" }).click();
+  await verifyProfileAnswer(chat, afterPin);
+  await openMemoryWindow(page);
+  await row.getByRole("button", { name: "Unpin", exact: true }).click();
+  await expect(
+    window
+      .getByRole("listitem")
+      .filter({ hasText: fact })
+      .getByRole("button", { name: /^Delete/ }),
+  ).toBeVisible();
+  await expect(row).toHaveCount(0);
+  const afterUnpin = await profile.locator(".mc-row").allTextContents();
+  expect(afterUnpin).not.toContain(fact);
+  await page.getByRole("button", { name: "Close MemoriaViva window" }).click();
+  await verifyProfileAnswer(chat, afterUnpin);
+  await openMemoryWindow(page);
+  await window.getByText(fact, { exact: true }).click();
+  await window.getByRole("button", { name: /^Pin this memory/ }).click();
+  await expect(window.getByRole("button", { name: "Unpin this memory" })).toBeVisible();
+  await window.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(row).toBeVisible();
+  const repinned = await profile.locator(".mc-row").allTextContents();
+  await page.getByRole("button", { name: "Close MemoriaViva window" }).click();
+  await verifyProfileAnswer(chat, repinned);
+  await openMemoryWindow(page);
+  await row.getByText(fact, { exact: true }).click();
+  await window.getByRole("button", { name: "Delete this memory" }).click();
+  await expect(window.getByText("Memory removed", { exact: true })).toBeVisible();
+});
+
+async function findAndCorrect(
+  page: Page,
+  window: Locator,
+  original: string,
+  corrected: string,
+): Promise<void> {
+  const search = window.getByRole("searchbox", { name: "Search" });
+  await search.fill("a workshop without a match");
+  await expect(window.getByText("Nothing matches your search.").first()).toBeVisible();
+  await search.fill("amber looms");
+  await window.getByText(original, { exact: true }).click();
+  await expect(
+    window
+      .getByRole("region", { name: "Where this comes from" })
+      .getByText("Chat · Memory Journal E2E ·", { exact: false }),
+  ).toBeVisible();
+  await window.getByRole("button", { name: "Show what you said" }).click();
+  await expect(window.getByRole("blockquote")).toHaveText(original);
+  await window.getByRole("button", { name: "Correct this memory" }).click();
+  const dialog = page.getByRole("dialog", { name: "Correct memory" });
+  const input = dialog.getByRole("textbox", { name: "What Keiko knows" });
+  await expect(input).toBeFocused();
+  await input.fill(corrected);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(window.getByText(corrected, { exact: true })).toBeVisible();
+}
+
+async function verifyProfileAnswer(chat: Locator, expected: readonly string[]): Promise<void> {
+  await sendTurn(chat, "Profile dispatch probe: calculate twelve squared.");
+  const answer = chat.getByText(/^KEIKO_E2E_STREAM_OK profile:/).last();
+  await expect(answer).toHaveText(`${REPLY_MARKER} profile: ${expected.join(" | ") || "empty"}`);
+}
+
+async function verifyWindowThemes(page: Page): Promise<void> {
+  const modes = [
+    { colorScheme: "light" },
+    { colorScheme: "dark" },
+    { colorScheme: "light", contrast: "more" },
+    { colorScheme: "dark", contrast: "more" },
+    { colorScheme: "dark", forcedColors: "active" },
+    { colorScheme: "dark", reducedMotion: "reduce" },
+  ] as const;
+  for (const mode of modes) {
+    await page.emulateMedia({
+      contrast: "no-preference",
+      forcedColors: "none",
+      reducedMotion: "no-preference",
+      ...mode,
+    });
+    await page.evaluate((value) => {
+      window.dispatchEvent(new CustomEvent("keiko:theme-change", { detail: value }));
+    }, mode.colorScheme);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", mode.colorScheme);
+    const violations = seriousOrCritical(await runAxe(page, ".memoria-window"));
+    expect(violations, formatViolations(violations)).toEqual([]);
+  }
+}

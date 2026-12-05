@@ -158,6 +158,7 @@ export interface MemoryGraphMutationResult {
 
 export interface MemoryBatchDelete {
   readonly id: MemoryId;
+  readonly expected?: Pick<MemoryRecord, "scope" | "status" | "updatedAt">;
   readonly options: DeleteMemoryOptions;
 }
 
@@ -173,8 +174,6 @@ export interface ListMemoriesOptions {
   readonly sensitivity?: readonly MemorySensitivity[];
   readonly type?: readonly MemoryType[];
   readonly status?: readonly MemoryStatus[];
-  /** Match these additional statuses only when the record has a stale reason. */
-  readonly includeStaleStatuses?: readonly MemoryStatus[];
   readonly pinned?: boolean;
   // Only records whose retention hint carries this policy key (the column is not sealed).
   readonly retentionPolicyKey?: string;
@@ -197,6 +196,8 @@ export interface MemoryCenterPageOptions extends Pick<
   "type" | "status" | "sensitivity"
 > {
   readonly scopeKinds?: readonly MemoryScopeKind[];
+  readonly scopes?: readonly MemoryScope[];
+  readonly includeRecord?: (record: MemoryMetadata) => boolean;
   readonly limit: number;
   readonly offset: number;
 }
@@ -236,8 +237,6 @@ export interface MemoryVaultStore {
   readonly deleteMemory: (id: MemoryId, options: DeleteMemoryOptions) => void;
   readonly deleteMemories: (deletes: readonly MemoryBatchDelete[]) => readonly MemoryDeleteResult[];
   readonly listMemoryScopes: () => readonly MemoryScope[];
-  // The local operator's review queue, with scope discovery and record selection sharing one snapshot.
-  readonly listMemoryReviewQueue: () => readonly MemoryRecord[];
   // Local operator list without a content query. Sorting and page bodies share one snapshot.
   readonly listMemoryCenterPage: (options: MemoryCenterPageOptions) => MemoryCenterPage;
   readonly listMemoriesAcrossScopes: (

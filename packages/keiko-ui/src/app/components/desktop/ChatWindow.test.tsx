@@ -268,8 +268,6 @@ function makeSession(overrides: Partial<ChatSessionApi> = {}): ChatSessionApi {
     setMemoryBudgetTokens: vi.fn(),
     latestMemory: undefined,
     clearLatestMemory: vi.fn(),
-    acceptMemoryCandidate: vi.fn(),
-    rejectMemoryCandidate: vi.fn(),
     forgetMemoryAction: vi.fn(),
     lastSentDocuments: [],
     ...overrides,
@@ -3897,8 +3895,7 @@ describe("ChatWindow memory controls", () => {
     expect(screen.getByText(/MemoriaViva was disabled for the last request/i)).toBeInTheDocument();
   });
 
-  it("renders memory disclosure and candidate actions from the latest response", async () => {
-    const acceptMemoryCandidate = vi.fn().mockResolvedValue(undefined);
+  it("shows legacy proposed memory in Chat as unused with no approval controls", async () => {
     const user = userEvent.setup();
     renderWindow(
       makeSession({
@@ -3933,7 +3930,6 @@ describe("ChatWindow memory controls", () => {
             },
           ],
         },
-        acceptMemoryCandidate,
       }),
     );
 
@@ -3942,16 +3938,12 @@ describe("ChatWindow memory controls", () => {
     expect(screen.getByText("top signal: lexical match")).toBeInTheDocument();
     expect(screen.getByText("Learned from your chat")).toBeInTheDocument();
     expect(screen.getByText("82%")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Accept" }));
-    await waitFor(() => expect(acceptMemoryCandidate).toHaveBeenCalledWith("prop-1"));
-    await waitFor(() => {
-      expect(screen.getByText("MemoriaViva proposal accepted.")).toBeInTheDocument();
-    });
+    expect(screen.queryByRole("button", { name: /accept|reject/iu })).toBeNull();
+    expect(screen.getByText("Keiko does not use this.")).toBeVisible();
     expect(screen.getByRole("button", { name: /1 memories included/i })).toHaveFocus();
   });
 
-  it("routes proposed memory rejection from the conversation flow", async () => {
-    const rejectMemoryCandidate = vi.fn().mockResolvedValue(undefined);
+  it("keeps an unused proposal read-only when no memory reached the answer", async () => {
     const user = userEvent.setup();
     renderWindow(
       makeSession({
@@ -3974,19 +3966,16 @@ describe("ChatWindow memory controls", () => {
             },
           ],
         },
-        rejectMemoryCandidate,
       }),
     );
 
     await user.click(screen.getByRole("button", { name: /no memories included/i }));
     expect(screen.getByText("Remember the rejected deployment note.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Reject" }));
-    await waitFor(() => expect(rejectMemoryCandidate).toHaveBeenCalledWith("prop-reject-1"));
+    expect(screen.queryByRole("button", { name: /accept|reject/iu })).toBeNull();
+    expect(screen.getByText("Keiko does not use this.")).toBeVisible();
   });
 
   it("does not offer accept or reject when the server reports an auto-accepted candidate", async () => {
-    const acceptMemoryCandidate = vi.fn().mockResolvedValue(undefined);
-    const rejectMemoryCandidate = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();
     renderWindow(
       makeSession({
@@ -4009,8 +3998,6 @@ describe("ChatWindow memory controls", () => {
             },
           ],
         },
-        acceptMemoryCandidate,
-        rejectMemoryCandidate,
       }),
     );
 
@@ -4018,8 +4005,6 @@ describe("ChatWindow memory controls", () => {
     expect(screen.getByText("Remember the verified release preference.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
-    expect(acceptMemoryCandidate).not.toHaveBeenCalled();
-    expect(rejectMemoryCandidate).not.toHaveBeenCalled();
   });
 
   it("surfaces explicit update intents returned by governed memory operations", async () => {

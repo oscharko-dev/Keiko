@@ -11,11 +11,9 @@ import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
-import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { validateActivityLogOperationRecord } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type {
   CodingWorkbenchMode,
-  MemoryAuditEvent,
   MemoryId,
   MemoryRecord,
   MemoryScope,
@@ -112,20 +110,6 @@ function makeVault(): MemoryVaultStore {
   return vault;
 }
 
-function makeConcurrentVaults(): readonly [MemoryVaultStore, MemoryVaultStore] {
-  const dir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-maintenance-concurrent-"));
-  tmpDirs.push(dir);
-  const options = {
-    memoryDir: dir,
-    vaultKey: Buffer.alloc(32, 67),
-    redactString: (s: string): string => s,
-  };
-  const reader = createMemoryVault(options);
-  const writer = createMemoryVault(options);
-  activeVaults.push(reader, writer);
-  return [reader, writer];
-}
-
 function mid(value: string): MemoryId {
   return value as unknown as MemoryId;
 }
@@ -191,96 +175,28 @@ describe("handleRunMaintenance", () => {
     expect(result.status).toBe(503);
   });
 
-  it("promotes a strong public proposed memory to accepted when the mode permits it", () => {
-    const vault = makeVault();
-    insert(vault, { id: "m", status: "proposed", sensitivity: "public", confidence: 0.6 });
-    const result = handleRunMaintenance(makeCtx(), makeUnattendedDeps(vault));
-    expect(result.status).toBe(200);
-    expect(counts(result).promoted).toBe(1);
-    expect(vault.getMemory(mid("m"))?.status).toBe("accepted");
-  });
-
-  it.each(["unchanged", "unrelated", "confidential", "accepted", "body", "deleted"] as const)(
-    "checks promotion eligibility at commit after a same-millisecond %s update",
-    (change) => {
-      const [reader, writer] = makeConcurrentVaults();
-      const clock = vi.spyOn(Date, "now").mockReturnValue(RETENTION_NOW);
-      const record = insert(reader, {
-        id: "promotion-race",
+  it.each(["supervised-coding", "autonomous-delivery"] as const)(
+    "leaves an unused private proposal out of maintenance in %s",
+    (mode) => {
+      const vault = makeVault();
+      const record = insert(vault, {
+        id: "old-proposal",
         status: "proposed",
         sensitivity: "public",
-        confidence: 0.9,
       });
-      const other = insert(reader, { id: "unrelated", status: "archived" });
-      const select = reader.listMemoriesAcrossScopes;
-      vi.spyOn(reader, "listMemoriesAcrossScopes").mockImplementationOnce((...args) => {
-        const snapshot = select(...args);
-        if (change === "confidential") {
-          writer.updateMemory(
-            record.id,
-            {
-              provenance: { ...record.provenance, sensitivity: "confidential" },
-            },
-            RETENTION_NOW,
-          );
-        } else if (change === "accepted") {
-          writer.updateMemory(record.id, { status: "accepted" }, RETENTION_NOW);
-        } else if (change === "body") {
-          writer.updateMemory(record.id, { body: "Changed synthetic preference" }, RETENTION_NOW);
-        } else if (change === "deleted") {
-          writer.deleteMemory(record.id, {
-            tombstone: true,
-            forgetterSurface: "memoria",
-            nowMs: RETENTION_NOW,
-          });
-        } else if (change === "unrelated") {
-          writer.updateMemory(other.id, { tags: ["changed"] }, RETENTION_NOW);
-        }
-        return snapshot;
-      });
-      const evidenceStore = createInMemoryEvidenceStore();
-      let result: RouteResult;
-      try {
-        result = handleRunMaintenance(makeCtx(), { ...makeUnattendedDeps(reader), evidenceStore });
-      } finally {
-        clock.mockRestore();
-      }
-      const promoted = change === "unchanged" || change === "unrelated" ? 1 : 0;
+      const result = handleRunMaintenance(makeCtx(), makeUnattendedDeps(vault, mode));
       expect(result.status).toBe(200);
-      expect(counts(result).promoted).toBe(promoted);
-      const acceptanceEvents = evidenceStore.list().flatMap((id) => {
-        const events = JSON.parse(evidenceStore.get(id) ?? "[]") as readonly MemoryAuditEvent[];
-        return events.filter((event) => event.kind === "memory:accepted");
-      });
-      expect(acceptanceEvents).toHaveLength(promoted);
-      const stored = writer.getMemory(record.id);
-      if (change === "deleted") {
-        expect(stored).toBeUndefined();
-      } else {
-        expect(stored?.updatedAt).toBe(record.updatedAt + 1);
-        expect(stored).toMatchObject({
-          status: promoted === 1 || change === "accepted" ? "accepted" : "proposed",
-          provenance: { sensitivity: change === "confidential" ? "confidential" : "public" },
-        });
-        if (change === "body") expect(stored?.body).toBe("Changed synthetic preference");
-      }
+      expect(counts(result).promoted).toBe(0);
+      expect(vault.getMemory(record.id)).toEqual(record);
     },
   );
 
-  it.each([false, true])("logs only promotion outcome counts with stale selection %s", (stale) => {
-    const [reader, writer] = makeConcurrentVaults();
+  it("logs zero proposal selections and keeps historical selection lines readable", () => {
+    const reader = makeVault();
     const record = insert(reader, {
-      id: "counted-promotion",
+      id: "old-proposal",
       status: "proposed",
       sensitivity: "public",
-    });
-    const select = reader.listMemoriesAcrossScopes;
-    vi.spyOn(reader, "listMemoriesAcrossScopes").mockImplementationOnce((...args) => {
-      const snapshot = select(...args);
-      if (stale) {
-        writer.updateMemory(record.id, { status: "accepted" }, record.updatedAt);
-      }
-      return snapshot;
     });
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "debug" }));
@@ -293,8 +209,8 @@ describe("handleRunMaintenance", () => {
       (event) => event.op === "memory.maintenance.candidates.selected",
     );
     expect(selection?.extra).toMatchObject({
-      promotionCandidateCount: 1,
-      promotionSkippedCount: stale ? 1 : 0,
+      promotionCandidateCount: 0,
+      promotionSkippedCount: 0,
     });
     if (selection === undefined) throw new TypeError("Missing maintenance selection");
     const line = formatActivityLogProofLine(selection);
@@ -313,7 +229,7 @@ describe("handleRunMaintenance", () => {
     ).not.toThrow();
   });
 
-  it("reads only applicable promotion and review records while fading across all scopes", () => {
+  it("excludes stored proposals from both consolidation and fading across all scopes", () => {
     const vault = makeVault();
     const nowMs = RETENTION_NOW;
     const sharedProject: MemoryScope = {
@@ -329,7 +245,7 @@ describe("handleRunMaintenance", () => {
       confidence: 0.4,
     });
     vault.recordAccess([proposal.id, proposal.id], nowMs);
-    const expired = insert(vault, {
+    insert(vault, {
       id: "expired-candidate",
       body: "Deliver the temporary calendar report",
       status: "proposed",
@@ -368,36 +284,27 @@ describe("handleRunMaintenance", () => {
         undefined,
         { nowMs, correlationId, autonomyMode: "autonomous-delivery" },
       );
-      expect(result).toMatchObject({ promoted: 1, archived: 1, forgotten: 1 });
+      expect(result).toMatchObject({ promoted: 0, archived: 1, forgotten: 0 });
     } finally {
       resetServerLogger();
     }
-    expect(vault.getMemory(proposal.id)?.status).toBe("accepted");
+    expect(vault.getMemory(proposal.id)).toEqual(proposal);
     expect(vault.getMemory(confidential.id)?.status).toBe("proposed");
     expect(vault.getMemory(faded.id)?.status).toBe("archived");
     expect(list.mock.calls.map(([, options]) => options)).toEqual([
-      { includeExpired: true, status: ["proposed"], sensitivity: ["public"] },
-      { includeExpired: true, status: ["accepted", "proposed", "conflicted"] },
+      { includeExpired: true, status: ["accepted", "conflicted"] },
       {
         includeExpired: true,
-        status: [
-          "proposed",
-          "accepted",
-          "rejected",
-          "archived",
-          "forgotten",
-          "conflicted",
-          "expired",
-        ],
+        status: ["accepted", "rejected", "archived", "forgotten", "conflicted", "expired"],
       },
     ]);
     // The planning snapshot excludes superseded history (#4223); its counters are read for exactly
     // that snapshot, no longer for the whole vault.
-    const planned = list.mock.results[2];
+    const planned = list.mock.results[1];
     const plannedIds = planned?.type === "return" ? planned.value.map(({ id }) => id) : [];
     expect(plannedIds.length).toBeGreaterThan(0);
-    expect(stats.mock.calls).toEqual([[[proposal.id, expired.id]], [plannedIds]]);
-    expect(list.mock.calls[2]?.[0]).toContainEqual(sharedProject);
+    expect(stats.mock.calls).toEqual([[plannedIds]]);
+    expect(list.mock.calls[1]?.[0]).toContainEqual(sharedProject);
 
     const op = "memory.maintenance.candidates.selected";
     const event = sink.events.find((entry) => entry.op === op);
@@ -407,8 +314,8 @@ describe("handleRunMaintenance", () => {
       op,
       correlationId,
       level: "debug",
-      promotionCandidateCount: 2,
-      consolidationCandidateCount: 4,
+      promotionCandidateCount: 0,
+      consolidationCandidateCount: 1,
     });
     expect(line).not.toContain(confidential.body);
     expect(line).not.toContain(confidential.id);
@@ -417,8 +324,8 @@ describe("handleRunMaintenance", () => {
     );
     const candidateSelection = timeline?.lines.find((entry) => entry.op === op);
     expect(candidateSelection?.extra).toMatchObject({
-      promotionCandidateCount: 2,
-      consolidationCandidateCount: 4,
+      promotionCandidateCount: 0,
+      consolidationCandidateCount: 1,
     });
   });
 
@@ -477,7 +384,7 @@ describe("handleRunMaintenance", () => {
     const vault = makeVault();
     insert(vault, {
       id: "m",
-      status: "proposed",
+      status: "expired",
       confidence: 0.9,
       createdAt: Date.now() - DAY,
       validUntil: Date.now() - 1,
@@ -678,66 +585,19 @@ describe("handleRunMaintenance", () => {
     expect(vault.getMemory(mid("new"))?.status).toBe("accepted");
   });
 
-  it("promotes proposed conflicts and surfaces review evidence in a single pass", () => {
-    // Regression guard for the promote-before-consolidate ordering: strong public proposals become
-    // accepted and are reviewed for conflicts in the same maintenance pass.
+  it("excludes proposals from conflict review even in full access", () => {
     const vault = makeVault();
-    const now = Date.now();
-    insert(vault, {
-      id: "old",
-      status: "proposed",
-      sensitivity: "public",
-      confidence: 0.6,
-      body: "our primary production database is postgresql for all storage",
-      createdAt: now - 2 * DAY,
-    });
-    insert(vault, {
-      id: "new",
-      status: "proposed",
-      sensitivity: "public",
-      confidence: 0.6,
-      body: "our primary production database is not postgresql for all storage",
-      createdAt: now - DAY,
-    });
+    for (const id of ["old", "new"])
+      insert(vault, {
+        id,
+        status: "proposed",
+        sensitivity: "public",
+        body: "Same proposed preference",
+      });
     const result = handleRunMaintenance(makeCtx(), makeUnattendedDeps(vault));
-    expect(counts(result).promoted).toBe(2);
-    const body = result.body as {
-      reviewItems: readonly { reason: string }[];
-      superseded: number;
-      reviewItemsCreated: number;
-    };
-    expect(body.superseded).toBe(0);
-    expect(body.reviewItemsCreated).toBe(1);
-    expect(body.reviewItems[0]?.reason).toBe("potential-conflict");
-    expect(vault.getMemory(mid("old"))?.status).toBe("accepted");
-    expect(vault.getMemory(mid("new"))?.status).toBe("accepted");
-  });
-
-  it("surfaces review for non-promoted proposed and conflicted records", () => {
-    const vault = makeVault();
-    const now = Date.now();
-    insert(vault, {
-      id: "conflicted",
-      status: "conflicted",
-      body: "deployment window is friday morning",
-      createdAt: now - DAY,
-    });
-    insert(vault, {
-      id: "proposed",
-      status: "proposed",
-      sensitivity: "confidential",
-      body: "deployment window is friday morning",
-      createdAt: now,
-    });
-    const result = handleRunMaintenance(makeCtx(), makeDeps({ memoryVault: vault }));
-    const body = result.body as {
-      reviewItems: readonly { reason: string }[];
-      reviewItemsCreated: number;
-      promoted: number;
-    };
-    expect(body.promoted).toBe(0);
-    expect(body.reviewItemsCreated).toBe(1);
-    expect(body.reviewItems[0]?.reason).toBe("duplicate-review");
+    expect(result.body).toMatchObject({ promoted: 0, reviewItemsCreated: 0, reviewItems: [] });
+    expect(vault.getMemory(mid("old"))?.status).toBe("proposed");
+    expect(vault.getMemory(mid("new"))?.status).toBe("proposed");
   });
 
   it("never touches a pinned memory", () => {
@@ -917,90 +777,15 @@ describe("handleRunMaintenance — autonomy-mode gate on promotion (ADR-0146 D2)
     expect(counts(result).promoted).toBe(0);
     expect(vault.getMemory(mid("m"))?.status).toBe("proposed");
   });
-
-  it("promotes under supervised-coding, so raising the posture never tightens the outcome", () => {
-    const vault = makeVault();
-    seedStrongPublicProposal(vault);
-    const result = handleRunMaintenance(makeCtx(), makeUnattendedDeps(vault, "supervised-coding"));
-    expect(counts(result).promoted).toBe(1);
-    expect(vault.getMemory(mid("m"))?.status).toBe("accepted");
-  });
-
-  it("attributes an unattended promotion to retention, never to the operator's Memory Center", () => {
-    // The audit envelope is the only record of WHO accepted a memory. Claiming `memory-center` for
-    // an autonomous sweep would attribute an unattended acceptance to a human surface.
-    const vault = makeVault();
-    seedStrongPublicProposal(vault);
-    const ledger = new Map<string, string>();
-    const evidenceStore: UiHandlerDeps["evidenceStore"] = {
-      put: (runId: string, json: string): string => {
-        ledger.set(runId, json);
-        return runId;
-      },
-      get: (runId: string): string | undefined => ledger.get(runId),
-      list: (): readonly string[] => [...ledger.keys()],
-      delete: (runId: string): void => {
-        ledger.delete(runId);
-      },
-    };
-    const base = makeUnattendedDeps(vault);
-    const result = handleRunMaintenance(makeCtx(), { ...base, evidenceStore });
-    expect(counts(result).promoted).toBe(1);
-    const serialized = [...ledger.values()].join("\n");
-    expect(serialized).toContain('"initiatorSurface":"retention"');
-    expect(serialized).not.toContain("memory-center");
-    // Still body-free.
-    expect(serialized).not.toContain("prefers dark mode");
-  });
 });
 
-// A `proposed` record exists solely to be decided by a human. An unattended pass may fade it out of
-// retrieval, but it may NOT destroy it: `proposed -> expired` is the contract's documented terminus
-// for "capture window elapsed before review" (MEMORY_STATUS_TRANSITIONS), and it keeps the record
-// visible in the review queue and recoverable (expired -> accepted / archived / forgotten).
-describe("handleRunMaintenance — un-reviewed proposals are expired, never hard-deleted", () => {
-  const SCOPE = { kind: "user", userId: "u-1" as unknown as MemoryUserId } as const;
-
-  it("expires a faint aged-out proposal instead of deleting it", () => {
-    const vault = makeVault();
-    insert(vault, {
-      id: "m",
-      status: "proposed",
-      sensitivity: "public",
-      confidence: 0.2,
-      createdAt: Date.now() - 400 * DAY,
-    });
-    const result = handleRunMaintenance(makeCtx(), makeDeps({ memoryVault: vault }));
-    expect(counts(result).forgotten).toBe(0);
-    expect(counts(result).expired).toBe(1);
-    expect(vault.getMemory(mid("m"))?.status).toBe("expired");
-    expect(vault.getMemory(mid("m"))?.staleReason).toBe("proposed-faint-aged-out");
-    expect(vault.listTombstonesByScope(SCOPE)).toHaveLength(0);
-  });
-
-  it("is idempotent: a second pass neither re-expires nor deletes the record", () => {
-    const vault = makeVault();
-    insert(vault, {
-      id: "m",
-      status: "proposed",
-      sensitivity: "public",
-      confidence: 0.2,
-      createdAt: Date.now() - 400 * DAY,
-    });
-    handleRunMaintenance(makeCtx(), makeDeps({ memoryVault: vault }));
-    const second = handleRunMaintenance(makeCtx(), makeDeps({ memoryVault: vault }));
-    expect(counts(second).expired).toBe(0);
-    expect(counts(second).forgotten).toBe(0);
-    expect(vault.getMemory(mid("m"))?.status).toBe("expired");
-    expect(vault.listTombstonesByScope(SCOPE)).toHaveLength(0);
-  });
-
+describe("handleRunMaintenance — validity-based deletion", () => {
   it("still hard-deletes a record whose explicit validity window elapsed", () => {
     // The validity-expired branch is an author-declared end date, not an un-answered review item.
     const vault = makeVault();
     insert(vault, {
       id: "m",
-      status: "proposed",
+      status: "expired",
       confidence: 0.9,
       createdAt: Date.now() - DAY,
       validUntil: Date.now() - 1,
@@ -1100,7 +885,7 @@ describe("the maintenance pass does not read superseded records (#4223)", () => 
     });
     insert(vault, {
       id: "ended",
-      status: "proposed",
+      status: "expired",
       confidence: 0.9,
       createdAt: Date.now() - DAY,
       validUntil: Date.now() - 1,
@@ -1279,29 +1064,6 @@ describe("maybeRunAutoMaintenance (O-V4)", () => {
     const result = maybeRunAutoMaintenance(vault, undefined, {}, { nowMs: NOW, enabled: true });
     expect(result?.promoted).toBe(0);
     expect(vault.getMemory(mid("m"))?.status).toBe("proposed");
-  });
-
-  it("promotes only when the caller hands it a posture that permits unattended acceptance", () => {
-    const vault = makeVault();
-    insert(vault, {
-      id: "m",
-      status: "proposed",
-      sensitivity: "public",
-      confidence: 0.6,
-      createdAt: NOW,
-    });
-    const result = maybeRunAutoMaintenance(
-      vault,
-      undefined,
-      {},
-      {
-        nowMs: NOW,
-        enabled: true,
-        autonomyMode: "autonomous-delivery",
-      },
-    );
-    expect(result?.promoted).toBe(1);
-    expect(vault.getMemory(mid("m"))?.status).toBe("accepted");
   });
 });
 

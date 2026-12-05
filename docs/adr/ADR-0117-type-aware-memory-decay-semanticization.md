@@ -77,7 +77,6 @@ positive safe-integer environment values:
 
 - `KEIKO_MEMORY_RETENTION_MAX_AGE_DAYS`
 - `KEIKO_MEMORY_RETENTION_MAX_RECORDS_PER_SCOPE`
-- `KEIKO_MEMORY_RETENTION_EXPIRE_PROPOSALS_AFTER_DAYS`
 - `KEIKO_MEMORY_RETENTION_PURGE_FORGOTTEN_AFTER_DAYS`
 
 The retention phase is the exception to the planning phases' view of history: it lists every
@@ -85,6 +84,10 @@ record of every scope, superseded ones included, because `KEIKO_MEMORY_RETENTION
 bounds storage and so counts them. Overflow eviction removes superseded records first, oldest
 first, and live ones only once no history remains, so the cap never deletes a fact the person
 relies on while replaced values survive.
+
+Stored proposals retain their status until the person deletes them (#4214). The legacy
+`KEIKO_MEMORY_RETENTION_EXPIRE_PROPOSALS_AFTER_DAYS` setting has no effect, and proposals
+do not count toward the overflow cap.
 
 Absent values leave that dimension disabled; an invalid value disables the retention phase and
 emits a content-free operator diagnostic. Pinned records remain ineligible. Scope enumeration

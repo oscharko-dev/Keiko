@@ -51,8 +51,6 @@ function session(overrides: Partial<ChatSessionApi> = {}): ChatSessionApi {
     setMemoryBudgetTokens: vi.fn(),
     latestMemory: undefined,
     clearLatestMemory: vi.fn(),
-    acceptMemoryCandidate: vi.fn().mockResolvedValue(undefined),
-    rejectMemoryCandidate: vi.fn().mockResolvedValue(undefined),
     forgetMemoryAction: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };

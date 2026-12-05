@@ -105,7 +105,7 @@ const CONSOLIDATION_SUMMARY_FALLBACK_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-const DEFAULT_ELIGIBLE_STATUSES: readonly MemoryStatus[] = ["accepted", "proposed", "conflicted"];
+const DEFAULT_ELIGIBLE_STATUSES: readonly MemoryStatus[] = ["accepted", "conflicted"];
 const DEFAULT_REVIEWER_ID = "memory-consolidation" as MemoryReviewerId;
 
 function isFiniteInRange(n: number, lo: number, hi: number): boolean {
@@ -175,7 +175,11 @@ function resolveOptions(options: ConsolidationOptions): ResolvedOptions | null {
     reviewerId: options.reviewerId ?? DEFAULT_REVIEWER_ID,
     ...knobs,
     cancellationSignal: options.cancellationSignal ?? neverCancel,
-    includeStatuses: new Set(options.includeStatuses ?? DEFAULT_ELIGIBLE_STATUSES),
+    includeStatuses: new Set(
+      (options.includeStatuses ?? DEFAULT_ELIGIBLE_STATUSES).filter(
+        (status) => status !== "proposed",
+      ),
+    ),
     ...optionalResolvedPorts(options),
   };
 }

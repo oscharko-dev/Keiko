@@ -5037,83 +5037,25 @@ type MemoryActionRunner = (
   errorMessage: string,
 ) => void;
 
-function memoryCandidateStatusLabel(
-  action: Extract<ConversationMemoryActionWire, { readonly kind: "candidate" }>,
-  t: I18nTranslate,
-): string {
-  if (action.status === "accepted") return t("chat.memory.accepted");
-  return action.requiresApproval
-    ? t("chat.memory.approvalRequired")
-    : t("chat.memory.proposedMemory");
-}
-
-// Extracted from MemoryActionCard (SonarCloud S3776) — the "candidate" kind's card.
 function MemoryActionCandidateCard({
   action,
-  busy,
-  error,
-  runAction,
-  acceptCandidate,
-  rejectCandidate,
-  onDismissError,
 }: {
   readonly action: Extract<ConversationMemoryActionWire, { readonly kind: "candidate" }>;
-  readonly busy: boolean;
-  readonly error: string | undefined;
-  readonly runAction: MemoryActionRunner;
-  readonly acceptCandidate: (proposalId: string) => Promise<void>;
-  readonly rejectCandidate: (proposalId: string) => Promise<void>;
-  readonly onDismissError: () => void;
 }): ReactNode {
   const t = useTranslate();
   return (
     <article className="chat-memory-action">
       <div className="chat-memory-action-head">
         <strong>{action.scopeLabel}</strong>
-        <span>{memoryCandidateStatusLabel(action, t)}</span>
+        <span>
+          {t(
+            action.status === "accepted"
+              ? "chat.memory.rememberedStatement"
+              : "chat.memory.notUsed",
+          )}
+        </span>
       </div>
       <p>{action.body}</p>
-      {action.status === "proposed" ? (
-        <>
-          <div className="chat-memory-action-buttons">
-            <button
-              type="button"
-              aria-disabled={busy}
-              aria-busy={busy}
-              onClick={() => {
-                runAction(
-                  () => acceptCandidate(action.proposalId),
-                  t("chat.memory.accepted"),
-                  t("chat.memory.acceptError"),
-                );
-              }}
-            >
-              {t("chat.memory.accept")}
-            </button>
-            <button
-              type="button"
-              aria-disabled={busy}
-              aria-busy={busy}
-              onClick={() => {
-                runAction(
-                  () => rejectCandidate(action.proposalId),
-                  t("chat.memory.rejected"),
-                  t("chat.memory.rejectError"),
-                );
-              }}
-            >
-              {t("chat.memory.reject")}
-            </button>
-          </div>
-          {error !== undefined ? (
-            <ErrorNoticeFromError
-              error={error}
-              fallback={t("chat.error.memoryUpdate")}
-              onDismiss={onDismissError}
-            />
-          ) : null}
-        </>
-      ) : null}
     </article>
   );
 }
@@ -5381,14 +5323,10 @@ function MemoryStatementResults({
 
 function MemoryActionCard({
   action,
-  acceptCandidate,
-  rejectCandidate,
   forgetMemoryAction,
   onActionSettled,
 }: {
   readonly action: ConversationMemoryActionWire;
-  readonly acceptCandidate: (proposalId: string) => Promise<void>;
-  readonly rejectCandidate: (proposalId: string) => Promise<void>;
   readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
   readonly onActionSettled: (message: string) => void;
 }): ReactNode {
@@ -5413,17 +5351,7 @@ function MemoryActionCard({
     [busy, onActionSettled],
   );
   if (action.kind === "candidate") {
-    return (
-      <MemoryActionCandidateCard
-        action={action}
-        busy={busy}
-        error={error}
-        runAction={runAction}
-        acceptCandidate={acceptCandidate}
-        rejectCandidate={rejectCandidate}
-        onDismissError={clearError}
-      />
-    );
+    return <MemoryActionCandidateCard action={action} />;
   }
   if (action.kind === "update") {
     return <MemoryActionUpdateCard action={action} />;
@@ -5795,16 +5723,12 @@ function MemoryPanelImpl({
   latestMemory,
   memoryBudgetTokens,
   setMemoryBudgetTokens,
-  acceptCandidate,
-  rejectCandidate,
   forgetMemoryAction,
   disclosure,
 }: {
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly memoryBudgetTokens: number;
   readonly setMemoryBudgetTokens: (next: number) => void;
-  readonly acceptCandidate: (proposalId: string) => Promise<void>;
-  readonly rejectCandidate: (proposalId: string) => Promise<void>;
   readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
   readonly disclosure: MemoryDisclosureState;
 }): ReactNode {
@@ -5826,8 +5750,6 @@ function MemoryPanelImpl({
           <MemoryActionCard
             key={memoryActionKey(action)}
             action={action}
-            acceptCandidate={acceptCandidate}
-            rejectCandidate={rejectCandidate}
             forgetMemoryAction={forgetMemoryAction}
             onActionSettled={disclosure.handleActionSettled}
           />
@@ -5927,8 +5849,6 @@ function ChatWindowStatusHeader({
   latestMemory,
   memoryBudgetTokens,
   setMemoryBudgetTokens,
-  acceptMemoryCandidate,
-  rejectMemoryCandidate,
   forgetMemoryAction,
   memoryDisclosure,
   noEligibleModels,
@@ -5941,8 +5861,6 @@ function ChatWindowStatusHeader({
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly memoryBudgetTokens: number;
   readonly setMemoryBudgetTokens: (next: number) => void;
-  readonly acceptMemoryCandidate: (proposalId: string) => Promise<void>;
-  readonly rejectMemoryCandidate: (proposalId: string) => Promise<void>;
   readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
   readonly memoryDisclosure: MemoryDisclosureState;
   readonly noEligibleModels: boolean;
@@ -5963,8 +5881,6 @@ function ChatWindowStatusHeader({
           latestMemory={latestMemory}
           memoryBudgetTokens={memoryBudgetTokens}
           setMemoryBudgetTokens={setMemoryBudgetTokens}
-          acceptCandidate={acceptMemoryCandidate}
-          rejectCandidate={rejectMemoryCandidate}
           forgetMemoryAction={forgetMemoryAction}
           disclosure={memoryDisclosure}
         />
@@ -6354,8 +6270,6 @@ export function ChatWindow({
     latestMemory,
     lastSentDocuments,
     lastSentImages = [],
-    acceptMemoryCandidate,
-    rejectMemoryCandidate,
     forgetMemoryAction,
   } = session;
   const submitComposer = (): void => {
@@ -6508,8 +6422,6 @@ export function ChatWindow({
           latestMemory={latestMemory}
           memoryBudgetTokens={memoryBudgetTokens}
           setMemoryBudgetTokens={setMemoryBudgetTokens}
-          acceptMemoryCandidate={acceptMemoryCandidate}
-          rejectMemoryCandidate={rejectMemoryCandidate}
           forgetMemoryAction={forgetMemoryAction}
           memoryDisclosure={memoryDisclosure}
           noEligibleModels={noEligibleModels}

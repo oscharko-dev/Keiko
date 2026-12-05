@@ -17,7 +17,6 @@ import type { PreviousUserStatement } from "./store/chatMemoryLearning.js";
 import {
   confirmRestatedMemory,
   persistCapturedMemory,
-  reuseCapturedMemory,
   type PersistedCapturedMemory,
 } from "./memory-capture-persistence.js";
 import type { MemoryCaptureSuppressionReason } from "./memory-capture-policy.js";
@@ -186,7 +185,7 @@ function replacementOptions(
   candidate: MemoryRecord,
 ): NoveltyInsertOptions {
   const learned = vault
-    .listMemoriesByScope(candidate.scope, { status: ["accepted", "proposed"] })
+    .listMemoriesByScope(candidate.scope, { status: ["accepted"] })
     .filter((record) => record.provenance.evidenceSpan !== undefined);
   const replaced = factReplacedByStatement(
     candidate.body,
@@ -220,7 +219,7 @@ async function storeUnlessKnownParaphrase(
   if (outcome.kind === "inserted") {
     return {
       kind: "persisted",
-      persisted: { memory: outcome.record, inserted: true, promoted: false },
+      persisted: { memory: outcome.record, inserted: true },
       confirmed: false,
     };
   }
@@ -231,7 +230,7 @@ async function storeUnlessKnownParaphrase(
   return {
     kind: "persisted",
     // The novelty gate has already recorded this confirmation on the merge.
-    persisted: reuseCapturedMemory(vault, existing, candidate),
+    persisted: { memory: existing, inserted: false },
     confirmed: true,
   };
 }

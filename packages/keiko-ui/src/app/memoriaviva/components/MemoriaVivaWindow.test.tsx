@@ -1,17 +1,21 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MemoryListResponse, MemoryRecentCapturesResponse } from "@/lib/memory-api";
-import { resetConversationMemorySettingsForTests } from "@/app/components/desktop/hooks/memorySettings";
-import { resetAutonomyPersistenceQueueForTests } from "@/app/components/desktop/hooks/useAutonomyModePolicy";
+import { describe, expect, it, vi } from "vitest";
+import type {
+  MemoryListResponse,
+  MemoryRecentCapturesResponse,
+  MemoryDetailResponse,
+} from "@/lib/memory-api";
+import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts";
+import {
+  setClientDiagnosticWriter,
+  resetClientDiagnosticWriter,
+  type ClientDiagnosticWriter,
+} from "@/lib/client-diagnostics";
 import { MemoriaVivaWindow } from "./MemoriaVivaWindow";
 
-function makeListResponse(): MemoryListResponse {
-  return { memories: [], total: 0, limit: 50, offset: 0 };
-}
-
-function fetchEmptyMemories() {
-  return vi.fn().mockResolvedValue(makeListResponse());
+function makeListResponse(memories: readonly MemoryRecord[] = []): MemoryListResponse {
+  return { memories, total: memories.length, limit: 50, offset: 0 };
 }
 
 function fetchEmptyCaptures() {
@@ -25,46 +29,48 @@ function fetchEmptyCaptures() {
   return vi.fn().mockResolvedValue(result);
 }
 
-function loadDefaultMode() {
-  return vi.fn().mockResolvedValue({
-    requestedMode: "governed-assist",
-    effectiveMode: "governed-assist",
-    deploymentCeiling: "autonomous-delivery",
-    revision: 0,
-  });
+function makeRecord(): MemoryRecord {
+  return {
+    id: "mem-1" as MemoryId,
+    schemaVersion: "1",
+    scope: { kind: "global" },
+    type: "preference",
+    body: "Prefers short answers.",
+    provenance: {
+      sourceKind: "explicit-user-instruction",
+      capturedAt: 1_700_000_000_000,
+      confidence: 0.9,
+      sensitivity: "public",
+    },
+    validity: { validFrom: 1_700_000_000_000 },
+    status: "accepted",
+    pinned: false,
+    tags: [],
+    createdAt: 1_700_000_000_000,
+    updatedAt: 1_700_000_000_000,
+  };
 }
 
-beforeEach(() => {
-  resetConversationMemorySettingsForTests();
-});
+describe("MemoriaVivaWindow", () => {
+  it("is one plain place: no autonomy mode, budget, review queue, consolidation or health scan", async () => {
+    render(<MemoriaVivaWindow fetchMemoriesImpl={vi.fn().mockResolvedValue(makeListResponse())} />);
 
-afterEach(() => {
-  resetAutonomyPersistenceQueueForTests();
-});
-
-describe("MemoriaVivaWindow request settings", () => {
-  it("leaves per-chat memory activation to each chat's branded control", async () => {
-    render(
-      <MemoriaVivaWindow
-        fetchMemoriesImpl={fetchEmptyMemories()}
-        loadMemoryAutonomyModeImpl={loadDefaultMode()}
-      />,
-    );
-
-    expect(screen.queryByRole("switch", { name: "Use MemoriaViva in chat requests" })).toBeNull();
+    expect(await screen.findByTestId("memory-empty-state")).toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup")).toBeNull();
     expect(screen.queryByLabelText("Memory context budget")).toBeNull();
-    expect(
-      await screen.findByRole("radiogroup", { name: "Memory autonomy mode" }),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/autonomy/i)).toBeNull();
+    expect(screen.queryByText(/review queue/i)).toBeNull();
+    expect(screen.queryByText(/consolidation/i)).toBeNull();
+    expect(screen.queryByText(/health scan/i)).toBeNull();
+    expect(screen.getByRole("button", { name: "Journal" })).toBeInTheDocument();
   });
 
   it("opens the Memory Journal inside the existing window and returns to the list", async () => {
     const user = userEvent.setup();
     render(
       <MemoriaVivaWindow
-        fetchMemoriesImpl={fetchEmptyMemories()}
+        fetchMemoriesImpl={vi.fn().mockResolvedValue(makeListResponse())}
         fetchRecentCapturesImpl={fetchEmptyCaptures()}
-        loadMemoryAutonomyModeImpl={loadDefaultMode()}
       />,
     );
 
@@ -75,4 +81,83 @@ describe("MemoriaVivaWindow request settings", () => {
     await user.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("heading", { name: "MemoriaViva" })).toBeInTheDocument();
   });
+
+  it("opens an entry from the list and comes back to it", async () => {
+    const user = userEvent.setup();
+    const record = makeRecord();
+    const detail: MemoryDetailResponse = { memory: record };
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      return Promise.resolve(Response.json(url.includes("/api/memory/mem-1") ? detail : {}));
+    });
+    render(
+      <MemoriaVivaWindow
+        fetchMemoriesImpl={vi.fn().mockResolvedValue(makeListResponse([record]))}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: /^Prefers short answers/ }));
+    expect(await screen.findByRole("heading", { name: "Memory" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("heading", { name: "MemoriaViva" })).toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+});
+
+it("shows the server profile and records requesting, cancelling and confirming a bulk deletion without text or IDs", async () => {
+  const writer = vi.fn<ClientDiagnosticWriter>();
+  setClientDiagnosticWriter(writer);
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(Response.json({ forgotten: true, memoryIds: ["one"], count: 1 }));
+  const user = userEvent.setup();
+  try {
+    render(
+      <MemoriaVivaWindow
+        fetchMemoriesImpl={vi.fn().mockResolvedValue({
+          ...makeListResponse(),
+          profile: [{ memoryId: "one", text: "A clipped profile fact", pinned: true }],
+        })}
+      />,
+    );
+    const profile = await screen.findByRole("region", { name: "What Keiko knows about you" });
+    expect(await within(profile).findByText("A clipped profile fact")).toBeVisible();
+    expect(screen.queryByTestId("memory-empty-state")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("1 memory found");
+    await user.click(screen.getByRole("button", { name: "Delete everything" }));
+    const dialog = screen.getByRole("alertdialog");
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus(),
+    );
+    expect(request).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Delete everything" }));
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete everything" }),
+    );
+    expect(request).toHaveBeenCalledWith(
+      "/api/memory/forget",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ acknowledged: true, selector: { kind: "all-in-window" } }),
+      }),
+    );
+    const actions = writer.mock.calls
+      .map(([, meta]) => meta?.stageReport)
+      .filter((report) => report?.phase === "settled")
+      .map((report) => report?.stage);
+    expect(actions).toEqual(
+      expect.arrayContaining([
+        "memory window opened",
+        "memory clear requested",
+        "memory clear cancelled",
+        "memory entries cleared",
+      ]),
+    );
+    expect(JSON.stringify(writer.mock.calls)).not.toContain("A clipped profile fact");
+    expect(JSON.stringify(writer.mock.calls)).not.toContain('"one"');
+  } finally {
+    request.mockRestore();
+    resetClientDiagnosticWriter();
+  }
 });

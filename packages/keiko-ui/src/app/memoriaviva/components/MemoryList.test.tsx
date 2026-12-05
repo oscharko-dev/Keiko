@@ -1,24 +1,24 @@
-// Issue #211 — tests for MemoryListContent: filtering, empty/error states, entry points, a11y.
+// Issues #211 and #4214 — tests for MemoryListContent: the one plain list of what Keiko knows.
+// Search, direct delete with focus hand-off, old proposed records shown as not used, plain-word
+// provenance (no source codes), empty/error states, entry points, a11y.
 //
-// KEIKO-0650: the earlier MemoryList URL-state-sync wrapper (a thin useSearchParams/useRouter
-// shim around MemoryListContent) was removed as dead code once every production caller
-// (MemoriaVivaWindow.tsx, MemoryJournal.tsx) moved to rendering MemoryListContent directly with
-// filters/onFilterChange as explicit props. The tests below render MemoryListContent the same
-// way MemoryList used to configure it (showWorkspaceBackLink) so no coverage of rows, metadata,
-// empty/error states, header entry points, or a11y was lost in the migration. The "passes q from
-// URL params" test was dropped outright — there is no URL parsing left in this file to test.
+// KEIKO-0650: the earlier MemoryList URL-state-sync wrapper was removed as dead code once every
+// production caller moved to MemoryListContent with explicit props; the tests render it directly.
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { MemoryListContent } from "./MemoryList";
+import { ApiError } from "@/lib/api";
+import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
 import { deferred } from "./__tests__/test-support";
-import type { MemoryFilterState } from "./MemoryFilters";
 import {
-  acceptMemoryProposal,
+  deleteMemory,
   editMemory,
+  fetchMemories,
   forgetMemory,
+  type MemoryDeleteResponse,
   type MemoryListResponse,
 } from "@/lib/memory-api";
 import type { MemoryRecord, MemoryId } from "@oscharko-dev/keiko-contracts";
@@ -32,7 +32,7 @@ vi.mock("next/link", () => ({
     href: string;
     children: React.ReactNode;
     [key: string]: unknown;
-  }) => (
+  }): React.ReactNode => (
     <a href={href} {...rest}>
       {children}
     </a>
@@ -79,36 +79,114 @@ function fetchWith(records: readonly MemoryRecord[]): () => Promise<MemoryListRe
 }
 
 const emptyFetch = vi.fn().mockResolvedValue(makeListResponse([]));
-const emptyFilters: MemoryFilterState = {
-  query: "",
-  scope: [],
-  type: [],
-  status: [],
-  sensitivity: [],
-};
 
-// The default (non-workspace-window) mode MemoryList used to configure: rows render as real
-// <a href> links, and the "back to workspace" link is shown.
+// A delete the real client would settle: it tells every open view the record is gone.
+function settledDelete(id: MemoryId): Promise<MemoryDeleteResponse> {
+  return deleteMemory(id, () =>
+    Promise.resolve({ deleted: true, memoryId: id, memoryIds: [id], count: 1 }),
+  );
+}
+
+// A vault that forgets what is deleted, so the reload a delete triggers returns the shorter list.
+function vaultWith(records: readonly MemoryRecord[]): {
+  readonly fetchImpl: () => Promise<MemoryListResponse>;
+  readonly deleteImpl: Mock<typeof deleteMemory>;
+} {
+  let stored = [...records];
+  return {
+    fetchImpl: (): Promise<MemoryListResponse> => Promise.resolve(makeListResponse(stored)),
+    deleteImpl: vi.fn<typeof deleteMemory>((id) => {
+      stored = stored.filter((record) => record.id !== id);
+      return settledDelete(id);
+    }),
+  };
+}
+
+// A server that honours status, limit and offset like the list route, and forgets what is deleted.
+function serverWith(records: readonly MemoryRecord[]): {
+  readonly fetchImpl: Mock<typeof fetchMemories>;
+  readonly deleteImpl: Mock<typeof deleteMemory>;
+} {
+  let stored = [...records];
+  return {
+    fetchImpl: vi.fn<typeof fetchMemories>((filters = {}) => {
+      const matching = stored.filter(
+        (record) => filters.status === undefined || filters.status.includes(record.status),
+      );
+      const offset = filters.offset ?? 0;
+      const limit = filters.limit ?? 50;
+      return Promise.resolve({
+        memories: matching.slice(offset, offset + limit),
+        total: matching.length,
+        limit,
+        offset,
+      });
+    }),
+    deleteImpl: vi.fn<typeof deleteMemory>((id) => {
+      stored = stored.filter((record) => record.id !== id);
+      return settledDelete(id);
+    }),
+  };
+}
+
+// The default (non-workspace-window) mode: rows render as real <a href> links, and the "back to
+// workspace" link is shown.
 function renderDefaultList(
-  fetchMemoriesImpl: () => Promise<MemoryListResponse>,
-  filters: MemoryFilterState = emptyFilters,
+  fetchMemoriesImpl: NonNullable<
+    React.ComponentProps<typeof MemoryListContent>["fetchMemoriesImpl"]
+  >,
+  extra: Partial<React.ComponentProps<typeof MemoryListContent>> = {},
 ): ReturnType<typeof render> {
   return render(
     <MemoryListContent
-      filters={filters}
-      onFilterChange={vi.fn()}
+      query=""
+      onQueryChange={vi.fn()}
       fetchMemoriesImpl={fetchMemoriesImpl}
       showWorkspaceBackLink
+      {...extra}
     />,
   );
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 beforeEach(() => {
   emptyFetch.mockReset().mockResolvedValue(makeListResponse([]));
+});
+
+// ---------------------------------------------------------------------------
+// What is asked of the server
+// ---------------------------------------------------------------------------
+
+describe("MemoryListContent — what is listed", () => {
+  it("asks for the query and only the entries Keiko knows or holds back unused", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(makeListResponse([]));
+    renderDefaultList(fetchImpl, { query: "excel" });
+    await waitFor(() => {
+      expect(fetchImpl).toHaveBeenCalledWith({
+        query: "excel",
+        status: ["accepted", "proposed"],
+        limit: 50,
+        offset: 0,
+      });
+    });
+  });
+
+  it("offers no type, status, scope or sensitivity filter and no retired view", async () => {
+    renderDefaultList(fetchWith([makeRecord()]));
+    await screen.findByText("Always use TypeScript strict mode.");
+    expect(screen.getByRole("searchbox", { name: "Search" })).toBeInTheDocument();
+    for (const name of [
+      /consolidation/i,
+      /review queue/i,
+      /health scan/i,
+      /autonomy/i,
+      /budget/i,
+      /scope/i,
+      /sensitivity/i,
+    ]) {
+      expect(screen.queryByText(name)).not.toBeInTheDocument();
+    }
+    expect(screen.queryAllByRole("group")).toHaveLength(0);
+  });
 });
 
 // UI walk (#4206): a minimized MemoriaViva window stays mounted and hidden. A fact Keiko forgot or
@@ -161,32 +239,27 @@ describe("MemoryListContent — shown again", () => {
 });
 
 describe("MemoryListContent — loading state", () => {
-  it("keeps focus on a retained record through acceptance and the canonical response", async () => {
-    const record = makeRecord({ status: "proposed" });
-    const accepted = { ...record, status: "accepted" as const };
-    const reload = deferred<MemoryListResponse>();
-    const load = vi
-      .fn()
-      .mockResolvedValueOnce(makeListResponse([record]))
-      .mockReturnValueOnce(reload.promise);
-    renderDefaultList(load);
-    const row = await screen.findByRole("link", { name: new RegExp(record.body) });
-    row.focus();
+  it("removes a forgotten profile fact before a pending refresh settles", async () => {
+    const record = makeRecord();
+    const refresh = deferred<MemoryListResponse>();
+    renderDefaultList(
+      vi
+        .fn()
+        .mockResolvedValueOnce({
+          ...makeListResponse([]),
+          profile: [{ memoryId: record.id, text: record.body, pinned: true }],
+        })
+        .mockReturnValue(refresh.promise),
+    );
+    expect(await screen.findByText(record.body)).toBeVisible();
     await act(async () => {
-      await acceptMemoryProposal(record.id, async () => ({ memory: accepted }));
+      await settledDelete(record.id);
     });
-
-    expect(load).toHaveBeenCalledTimes(2);
-    expect(row).toHaveFocus();
-    expect(row).toHaveTextContent(record.body);
-    await act(async () => reload.resolve(makeListResponse([accepted])));
-    expect(row).toHaveTextContent("Accepted");
-    expect(document.activeElement).toBe(row);
+    expect(screen.queryByText(record.body)).toBeNull();
+    await act(async () => refresh.resolve(makeListResponse([])));
   });
-
-  it.each(["edit", "edit-and-approve"] as const)(
-    "hides obsolete edited text without detaching a focused record after %s",
-    async (operation) => {
+  it("hides obsolete edited text without detaching a focused record after an edit", async () => {
+    {
       const record = makeRecord({ body: "Obsolete private preference" });
       const edited = { ...record, body: "Corrected preference" };
       const reload = deferred<MemoryListResponse>();
@@ -198,12 +271,7 @@ describe("MemoryListContent — loading state", () => {
       const row = await screen.findByRole("link", { name: /Obsolete private preference/u });
       row.focus();
       await act(async () => {
-        if (operation === "edit")
-          await editMemory(record.id, { body: edited.body }, async () => ({ memory: edited }));
-        else
-          await acceptMemoryProposal(record.id, { bodyOverride: edited.body }, async () => ({
-            memory: edited,
-          }));
+        await editMemory(record.id, { body: edited.body }, async () => ({ memory: edited }));
       });
 
       expect(screen.queryByText(record.body)).not.toBeInTheDocument();
@@ -211,8 +279,8 @@ describe("MemoryListContent — loading state", () => {
       await act(async () => reload.resolve(makeListResponse([edited])));
       expect(row).toHaveTextContent(edited.body);
       expect(document.activeElement).toBe(row);
-    },
-  );
+    }
+  });
 
   it("reloads the open list after forgetting in another surface and discards its older response", async () => {
     const forgotten = makeRecord({ body: "Forgotten from a different surface" });
@@ -228,8 +296,8 @@ describe("MemoryListContent — loading state", () => {
     expect(await screen.findByText(forgotten.body)).toBeInTheDocument();
     rerender(
       <MemoryListContent
-        filters={{ ...emptyFilters, query: "vault" }}
-        onFilterChange={vi.fn()}
+        query="vault"
+        onQueryChange={vi.fn()}
         fetchMemoriesImpl={load}
         showWorkspaceBackLink
       />,
@@ -254,8 +322,8 @@ describe("MemoryListContent — loading state", () => {
 
   it("shows loading indicator initially", () => {
     renderDefaultList(fetchWith([]));
-    // Two status regions exist now (loading indicator + result summary live
-    // region, uiux-fix F035) — assert the visible loading message directly.
+    // Two status regions exist (loading indicator + result summary live region, uiux-fix F035) —
+    // assert the visible loading message directly.
     expect(screen.getByText("Loading memories…")).toBeInTheDocument();
   });
 
@@ -277,19 +345,17 @@ describe("MemoryListContent — loading state", () => {
       expect(screen.getByText("Stable memory")).toBeInTheDocument();
     });
 
-    // A new `filters` object identity triggers a reload (MemoryListContent's own
-    // useEffect([filters, load]) dependency), same as MemoryList's URL-identity change used to.
+    // A new query triggers a reload.
     rerender(
       <MemoryListContent
-        filters={{ ...emptyFilters }}
-        onFilterChange={vi.fn()}
+        query="stable"
+        onQueryChange={vi.fn()}
         fetchMemoriesImpl={fetchImpl}
         showWorkspaceBackLink
       />,
     );
 
-    // The old list stays rendered while the refetch is in flight — no
-    // full-list replacement by the loading paragraph (uiux-fix F035).
+    // The old list stays rendered while the refetch is in flight (uiux-fix F035).
     expect(screen.getByText("Stable memory")).toBeInTheDocument();
     expect(screen.queryByText("Loading memories…")).toBeNull();
 
@@ -306,6 +372,12 @@ describe("MemoryListContent — empty state", () => {
     await waitFor(() => {
       expect(screen.getByTestId("memory-empty-state")).toBeInTheDocument();
     });
+    expect(screen.getByText(/has not learned anything about you yet/i)).toBeInTheDocument();
+  });
+
+  it("says nothing matches when a search finds nothing", async () => {
+    renderDefaultList(emptyFetch, { query: "zzz" });
+    expect(await screen.findByText("Nothing matches your search.")).toBeInTheDocument();
   });
 });
 
@@ -322,23 +394,40 @@ describe("MemoryListContent — populated state", () => {
     });
   });
 
-  it("renders provenance, confidence, and sensitivity metadata in each row", async () => {
+  it("tells when and where each entry was learned in words, never as a code or id", async () => {
     const record = makeRecord({
       id: makeMemoryId(9),
       body: "Metadata memory",
       provenance: {
         sourceKind: "explicit-user-instruction",
-        capturedAt: 1_700_000_000_000,
+        capturedAt: Date.UTC(2026, 2, 3, 12),
         confidence: 0.87,
         sensitivity: "confidential",
+        sourceConversationId: "conv-secret-id" as never,
       },
     });
-    renderDefaultList(fetchWith([record]));
-    await waitFor(() => {
-      expect(screen.getByText("Source You asked Keiko to remember it")).toBeInTheDocument();
-      expect(screen.getByText("87% confidence")).toBeInTheDocument();
-      expect(screen.getByText("Sensitivity Confidential")).toBeInTheDocument();
+    const { container } = renderDefaultList(fetchWith([record]));
+    expect(await screen.findByText(/^Learned in a chat on /)).toBeInTheDocument();
+    expect(screen.getByText("You asked Keiko to remember it")).toBeInTheDocument();
+    const text = container.textContent;
+    expect(text).not.toContain("explicit-user-instruction");
+    expect(text).not.toContain("conv-secret-id");
+    expect(text).not.toMatch(/confidence|sensitivity/i);
+  });
+
+  it("reads an unknown source as Keiko's own, not as its raw code", async () => {
+    const record = makeRecord({
+      body: "From a newer server",
+      provenance: {
+        sourceKind: "some-future-kind" as never,
+        capturedAt: 1_700_000_000_000,
+        confidence: 0.5,
+        sensitivity: "public",
+      },
     });
+    const { container } = renderDefaultList(fetchWith([record]));
+    await screen.findByText("From a newer server");
+    expect(container.textContent).not.toContain("some-future-kind");
   });
 
   it("links each row to /memoriaviva/detail?id=:id", async () => {
@@ -354,57 +443,19 @@ describe("MemoryListContent — populated state", () => {
     const onOpenDetail = vi.fn();
     const user = userEvent.setup();
     const record = makeRecord({ id: makeMemoryId(42), body: "Window memory" });
-    render(
-      <MemoryListContent
-        filters={emptyFilters}
-        onFilterChange={vi.fn()}
-        fetchMemoriesImpl={fetchWith([record])}
-        onOpenDetail={onOpenDetail}
-        showWorkspaceBackLink={false}
-      />,
-    );
-    await user.click(await screen.findByRole("button", { name: /window memory/i }));
+    renderDefaultList(fetchWith([record]), { onOpenDetail, showWorkspaceBackLink: false });
+    await user.click(await screen.findByRole("button", { name: /^window memory/i }));
     expect(onOpenDetail).toHaveBeenCalledWith("mem-42");
-    expect(screen.queryByRole("link", { name: /window memory/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^window memory/i })).not.toBeInTheDocument();
   });
 
-  it("uses internal navigation buttons for secondary views in workspace-window mode", async () => {
+  it("uses an internal button for the Journal in workspace-window mode", async () => {
     const onOpenJournal = vi.fn();
-    const onOpenConsolidation = vi.fn();
-    const onOpenReviewQueue = vi.fn();
-    const onOpenHealthScan = vi.fn();
     const user = userEvent.setup();
-    render(
-      <MemoryListContent
-        filters={emptyFilters}
-        onFilterChange={vi.fn()}
-        fetchMemoriesImpl={fetchWith([makeRecord()])}
-        onOpenJournal={onOpenJournal}
-        onOpenConsolidation={onOpenConsolidation}
-        onOpenReviewQueue={onOpenReviewQueue}
-        onOpenHealthScan={onOpenHealthScan}
-        showWorkspaceBackLink={false}
-      />,
-    );
+    renderDefaultList(fetchWith([makeRecord()]), { onOpenJournal, showWorkspaceBackLink: false });
     await user.click(await screen.findByRole("button", { name: /^journal$/i }));
-    await user.click(await screen.findByRole("button", { name: /consolidation/i }));
-    await user.click(screen.getByRole("button", { name: /review queue/i }));
-    await user.click(screen.getByRole("button", { name: /health scan/i }));
     expect(onOpenJournal).toHaveBeenCalledTimes(1);
-    expect(onOpenConsolidation).toHaveBeenCalledTimes(1);
-    expect(onOpenReviewQueue).toHaveBeenCalledTimes(1);
-    expect(onOpenHealthScan).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("link", { name: /back to workspace/i })).not.toBeInTheDocument();
-  });
-
-  it("shows the consolidation entry point in the header", async () => {
-    renderDefaultList(fetchWith([makeRecord()]));
-    await waitFor(() => {
-      expect(screen.getByRole("link", { name: /consolidation/i })).toHaveAttribute(
-        "href",
-        "/memoriaviva/consolidation",
-      );
-    });
   });
 
   it("shows the Journal entry point in the header", async () => {
@@ -416,15 +467,189 @@ describe("MemoryListContent — populated state", () => {
       );
     });
   });
+});
 
-  it("shows the health scan entry point in the header", async () => {
-    renderDefaultList(fetchWith([makeRecord()]));
-    await waitFor(() => {
-      expect(screen.getByRole("link", { name: /health scan/i })).toHaveAttribute(
-        "href",
-        "/memoriaviva/health-scan",
-      );
+// #4214: no approval queue returns. An old proposed record is never used and never accepted.
+describe("MemoryListContent — old proposed records", () => {
+  it("shows a project proposal's scope, source and evidence and deletes it without acceptance", async () => {
+    const user = userEvent.setup();
+    const base = makeRecord({
+      status: "proposed",
+      scope: { kind: "project", projectId: "fixture-project" as never },
     });
+    const record = {
+      ...base,
+      sourceChatTitle: "Planning",
+      provenance: {
+        ...base.provenance,
+        sourceSurface: "voice" as const,
+        evidenceSpan: "A spoken fixture.",
+      },
+    };
+    const { fetchImpl, deleteImpl } = serverWith([record]);
+    renderDefaultList(fetchImpl, { deleteMemoryImpl: deleteImpl });
+    const rowElement = (await screen.findByText(record.body)).closest("li");
+    if (rowElement === null) throw new Error("Missing unused row");
+    const row = within(rowElement);
+    expect(row.getByText("Project")).toBeInTheDocument();
+    expect(row.getByText(/Voice.*Planning/)).toBeInTheDocument();
+    await user.click(row.getByRole("button", { name: /show what you said/i }));
+    expect(row.getByText("A spoken fixture.")).toBeVisible();
+    expect(
+      row.queryByRole("button", { name: /approve|accept|keep|reject|correct|pin/i }),
+    ).toBeNull();
+    await user.click(row.getByRole("button", { name: /^Delete:/ }));
+    expect(deleteImpl).toHaveBeenCalledWith(record.id);
+  });
+
+  it("shows them as not used, with delete only and no way to accept or open them", async () => {
+    const proposed = makeRecord({
+      id: makeMemoryId(7),
+      body: "An old proposed fact",
+      status: "proposed",
+    });
+    renderDefaultList(fetchWith([proposed, makeRecord({ body: "A kept fact" })]));
+    const row = (await screen.findByText("An old proposed fact")).closest("li");
+    expect(row).not.toBeNull();
+    const scope = within(row as HTMLElement);
+    expect(scope.getByText(/Keiko does not use this/)).toBeInTheDocument();
+    expect(row).toHaveAttribute("data-status", "proposed");
+    expect(
+      scope.getByRole("button", { name: /^Delete: An old proposed fact/ }),
+    ).toBeInTheDocument();
+    expect(scope.queryByRole("link")).not.toBeInTheDocument();
+    expect(scope.getAllByRole("button")).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: /approve|accept|keep|reject|correct|pin/i }),
+    ).toBeNull();
+  });
+});
+
+describe("MemoryListContent — direct delete", () => {
+  it("deletes at once with no confirmation and drops the row", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl, deleteImpl } = vaultWith([
+      makeRecord({ id: makeMemoryId(1), body: "First entry" }),
+      makeRecord({ id: makeMemoryId(2), body: "Second entry" }),
+    ]);
+    renderDefaultList(fetchImpl, { deleteMemoryImpl: deleteImpl });
+    await user.click(await screen.findByRole("button", { name: "Delete: First entry" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(deleteImpl).toHaveBeenCalledExactlyOnceWith("mem-1");
+    await waitFor(() => {
+      expect(screen.queryByText("First entry")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Second entry")).toBeInTheDocument();
+  });
+
+  it("hands focus to the next entry, then to the previous one at the end", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl, deleteImpl } = vaultWith([
+      makeRecord({ id: makeMemoryId(1), body: "First entry" }),
+      makeRecord({ id: makeMemoryId(2), body: "Second entry" }),
+      makeRecord({ id: makeMemoryId(3), body: "Third entry" }),
+    ]);
+    renderDefaultList(fetchImpl, { deleteMemoryImpl: deleteImpl });
+    await user.click(await screen.findByRole("button", { name: "Delete: Second entry" }));
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: /Third entry/ })).toHaveFocus();
+    });
+    await user.click(screen.getByRole("button", { name: "Delete: Third entry" }));
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: /First entry/ })).toHaveFocus();
+    });
+  });
+
+  it("hands focus to the heading when the last entry is deleted", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl, deleteImpl } = vaultWith([makeRecord({ body: "Only entry" })]);
+    renderDefaultList(fetchImpl, { deleteMemoryImpl: deleteImpl });
+    await user.click(await screen.findByRole("button", { name: "Delete: Only entry" }));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "MemoriaViva" })).toHaveFocus();
+    });
+    expect(screen.getByTestId("memory-empty-state")).toBeInTheDocument();
+  });
+
+  it("can delete an old proposed record and hands focus on", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl, deleteImpl } = vaultWith([
+      makeRecord({ id: makeMemoryId(1), body: "Old proposed", status: "proposed" }),
+      makeRecord({ id: makeMemoryId(2), body: "Kept entry" }),
+    ]);
+    renderDefaultList(fetchImpl, { deleteMemoryImpl: deleteImpl });
+    await user.click(await screen.findByRole("button", { name: "Delete: Old proposed" }));
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: /Kept entry/ })).toHaveFocus();
+    });
+  });
+
+  it("keeps the row and says so when the delete fails", async () => {
+    const user = userEvent.setup();
+    const deleteImpl = vi
+      .fn()
+      .mockRejectedValue(new ApiError("GOVERNANCE_ERROR", "Selected memory is pinned", 403));
+    renderDefaultList(fetchWith([makeRecord({ body: "Stays put" })]), {
+      deleteMemoryImpl: deleteImpl,
+    });
+    await user.click(await screen.findByRole("button", { name: "Delete: Stays put" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("This entry could not be deleted. Try again.");
+    expect(alert).not.toHaveTextContent(/GOVERNANCE_ERROR|pinned|\(/);
+    expect(screen.getByText("Stays put")).toBeInTheDocument();
+  });
+
+  it("says an entry was changed elsewhere and reloads the list on a conflict", async () => {
+    const user = userEvent.setup();
+    const fetchImpl = fetchWith([makeRecord({ body: "Contested" })]);
+    const deleteImpl = vi.fn().mockRejectedValue(new ApiError("CONFLICT", "stale", 409));
+    renderDefaultList(fetchImpl, { deleteMemoryImpl: deleteImpl });
+    await user.click(await screen.findByRole("button", { name: "Delete: Contested" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This entry was changed elsewhere. It has been reloaded.",
+    );
+    await waitFor(() => {
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("explains a failed delete in German without a code", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const user = userEvent.setup();
+    const deleteImpl = vi.fn().mockRejectedValue(new ApiError("GOVERNANCE_ERROR", "x", 403));
+    try {
+      render(
+        <I18nProvider>
+          <MemoryListContent
+            query=""
+            onQueryChange={vi.fn()}
+            fetchMemoriesImpl={fetchWith([makeRecord({ body: "Bleibt" })])}
+            deleteMemoryImpl={deleteImpl}
+          />
+        </I18nProvider>,
+      );
+      await user.click(await screen.findByRole("button", { name: "Löschen: Bleibt" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(
+        "Dieser Eintrag konnte nicht gelöscht werden. Versuche es noch einmal.",
+      );
+      expect(alert).not.toHaveTextContent(/GOVERNANCE_ERROR/);
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
+  it("deletes with the keyboard", async () => {
+    const user = userEvent.setup();
+    const deleteImpl = vi.fn(settledDelete);
+    renderDefaultList(fetchWith([makeRecord({ body: "Keyboard entry" })]), {
+      deleteMemoryImpl: deleteImpl,
+    });
+    const button = await screen.findByRole("button", { name: "Delete: Keyboard entry" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    expect(deleteImpl).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -434,7 +659,8 @@ describe("MemoryListContent — error state", () => {
     renderDefaultList(failFetch);
     await waitFor(() => {
       expect(screen.getByRole("alert")).toBeInTheDocument();
-      expect(screen.getByText(/network failure/i)).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong. Try again.");
+      expect(screen.queryByText(/network failure/i)).toBeNull();
       expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
     });
   });
@@ -467,9 +693,9 @@ describe("MemoryListContent — a11y", () => {
     expect(results).toHaveNoViolations();
   });
 
-  it("jest-axe: populated list has no violations", async () => {
+  it("jest-axe: populated list with a proposed record has no violations", async () => {
     const records = [
-      makeRecord({ id: makeMemoryId(1), body: "First memory" }),
+      makeRecord({ id: makeMemoryId(1), body: "First memory", pinned: true }),
       makeRecord({ id: makeMemoryId(2), body: "Second memory", status: "proposed" }),
     ];
     const { container } = renderDefaultList(fetchWith(records));
@@ -479,4 +705,182 @@ describe("MemoryListContent — a11y", () => {
     const results = await axe(container);
     expect(results).toHaveNoViolations();
   });
+});
+
+// A person can see and delete everything Keiko stores about them, also what it no longer uses.
+describe("MemoryListContent — earlier entries", () => {
+  const OPEN = { name: "Earlier entries" } as const;
+
+  it("keeps a superseded record out of the list, loads it only when opened, and deletes it there", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl, deleteImpl } = serverWith([
+      makeRecord({ id: makeMemoryId(1), body: "Current plan" }),
+      makeRecord({ id: makeMemoryId(2), body: "Replaced plan", status: "superseded" }),
+    ]);
+    renderDefaultList(fetchImpl, { deleteMemoryImpl: deleteImpl });
+    expect(await screen.findByText("Current plan")).toBeInTheDocument();
+    expect(screen.queryByText("Replaced plan")).not.toBeInTheDocument();
+    for (const [filters] of fetchImpl.mock.calls) {
+      expect(filters?.status).toEqual(["accepted", "proposed"]);
+    }
+
+    const toggle = screen.getByRole("button", OPEN);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+    const row = (await screen.findByText("Replaced plan")).closest("li");
+    expect(row).not.toBeNull();
+    const scope = within(row as HTMLElement);
+    expect(scope.getByText("This value was replaced.")).toBeInTheDocument();
+    expect(scope.getAllByRole("button")).toHaveLength(1);
+    expect(scope.queryByRole("link")).not.toBeInTheDocument();
+    expect(fetchImpl).toHaveBeenCalledWith({
+      query: "",
+      status: ["superseded", "archived", "conflicted", "expired", "rejected"],
+      limit: 50,
+      offset: 0,
+    });
+
+    await user.click(scope.getByRole("button", { name: "Delete: Replaced plan" }));
+    expect(deleteImpl).toHaveBeenCalledExactlyOnceWith("mem-2");
+    await waitFor(() => {
+      expect(screen.queryByText("Replaced plan")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Current plan")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(toggle).toHaveFocus();
+    });
+  });
+
+  it("does not fetch earlier entries while the disclosure stays closed", async () => {
+    const { fetchImpl } = serverWith([makeRecord()]);
+    renderDefaultList(fetchImpl);
+    await screen.findByText("Always use TypeScript strict mode.");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("is named in German with the informal tone", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      render(
+        <I18nProvider>
+          <MemoryListContent
+            query=""
+            onQueryChange={vi.fn()}
+            fetchMemoriesImpl={fetchWith([])}
+            showWorkspaceBackLink
+          />
+        </I18nProvider>,
+      );
+      expect(await screen.findByRole("button", { name: "Frühere Einträge" })).toBeInTheDocument();
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+});
+
+describe("MemoryListContent — more than one page", () => {
+  const many = (count: number): MemoryRecord[] =>
+    Array.from({ length: count }, (_, index) =>
+      makeRecord({ id: makeMemoryId(index + 1), body: `Entry ${(index + 1).toString()}` }),
+    );
+
+  it("shows 50, says how many of how many, and loads the next page with focus on its first row", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl } = serverWith(many(51));
+    renderDefaultList(fetchImpl);
+    expect(await screen.findByText("Entry 50")).toBeInTheDocument();
+    expect(screen.queryByText("Entry 51")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Showing 50 of 51")).not.toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+
+    expect(await screen.findByText("Entry 51")).toBeInTheDocument();
+    expect(fetchImpl).toHaveBeenLastCalledWith({
+      query: "",
+      status: ["accepted", "proposed"],
+      limit: 50,
+      offset: 50,
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: /^Entry 51/ })).toHaveFocus();
+    });
+    expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("51 memories found");
+  });
+
+  it("offers no Show more for a single page", async () => {
+    renderDefaultList(serverWith(many(3)).fetchImpl);
+    await screen.findByText("Entry 3");
+    expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+  });
+
+  it("keeps every loaded page when a refresh exceeds the server's per-request limit", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl, deleteImpl } = serverWith(many(101));
+    const capped: typeof fetchMemories = (filters = {}) =>
+      fetchImpl({ ...filters, limit: Math.min(50, filters.limit ?? 50) });
+    renderDefaultList(capped, { deleteMemoryImpl: deleteImpl });
+    await screen.findByText("Entry 50");
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByText("Entry 100");
+    await user.click(screen.getByRole("button", { name: "Delete: Entry 1" }));
+    await waitFor(() => expect(screen.queryByText("Entry 1")).toBeNull());
+    expect(await screen.findByText("Entry 101")).toBeVisible();
+    expect(screen.getByText("Entry 100")).toBeVisible();
+  });
+  it("keeps the loaded pages when a delete reloads the list", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl, deleteImpl } = serverWith(many(60));
+    renderDefaultList(fetchImpl, { deleteMemoryImpl: deleteImpl });
+    await screen.findByText("Entry 50");
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByText("Entry 60");
+    await user.click(screen.getByRole("button", { name: "Delete: Entry 1" }));
+    await waitFor(() => {
+      expect(screen.queryByText("Entry 1")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Entry 60")).toBeInTheDocument();
+  });
+});
+
+describe("MemoryListContent — pinned entries", () => {
+  it("offers Delete on a pinned row and removes it when the delete succeeds", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl, deleteImpl } = serverWith([
+      makeRecord({ id: makeMemoryId(1), body: "Pinned entry", pinned: true }),
+      makeRecord({ id: makeMemoryId(2), body: "Other entry" }),
+    ]);
+    renderDefaultList(fetchImpl, { deleteMemoryImpl: deleteImpl });
+    const row = (await screen.findByText("Pinned entry")).closest("li") as HTMLElement;
+    expect(within(row).getByText("Pinned")).toBeInTheDocument();
+
+    await user.click(within(row).getByRole("button", { name: "Delete: Pinned entry" }));
+
+    expect(deleteImpl).toHaveBeenCalledExactlyOnceWith("mem-1");
+    await waitFor(() => {
+      expect(screen.queryByText("Pinned entry")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Other entry")).toBeInTheDocument();
+  });
+});
+
+it("groups proposed entries under Not used and shows a matching profile entry only once during search", async () => {
+  const match = makeRecord({ body: "Matching profile statement" });
+  const proposal = makeRecord({
+    id: makeMemoryId(2),
+    body: "Matching proposal",
+    status: "proposed",
+  });
+  renderDefaultList(
+    vi.fn().mockResolvedValue({
+      ...makeListResponse([match, proposal]),
+      profile: [{ memoryId: match.id, text: match.body, pinned: true }],
+    }),
+    { query: "Matching" },
+  );
+  const list = await screen.findByRole("list", { name: "Not used" });
+  expect(within(list).getByText("Matching proposal")).toBeVisible();
+  expect(screen.getAllByText(match.body)).toHaveLength(1);
 });

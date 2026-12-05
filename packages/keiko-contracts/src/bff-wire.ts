@@ -1309,6 +1309,16 @@ export interface ConversationStandingProfileEntryWire {
   readonly text: string;
 }
 
+/** An entry as shown by the personal memory window before question-specific recall. */
+export interface PersonalMemoryProfileEntryWire extends ConversationStandingProfileEntryWire {
+  readonly pinned: boolean;
+}
+
+/** A memory in the personal window, enriched with its source chat's current display title. */
+export type MemoryWindowRecord = import("./memory-records.js").MemoryRecord & {
+  readonly sourceChatTitle?: string;
+};
+
 export interface ConversationStandingProfileWire {
   readonly entries: readonly ConversationStandingProfileEntryWire[];
   readonly tokens: number;

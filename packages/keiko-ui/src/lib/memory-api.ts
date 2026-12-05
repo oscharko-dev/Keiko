@@ -3,42 +3,19 @@
 // Browser-safe: imports only from @oscharko-dev/keiko-contracts (ADR-0019 rule 8).
 // CSRF header added automatically for all mutating methods.
 
+import { reportMemoryWindowAction } from "./memory-window-diagnostics";
 import { bffFetchJson } from "./http";
 import { notifyMemoryVaultViewChange } from "./memory-vault-view-changes";
 import type {
+  MemoryWindowRecord,
+  PersonalMemoryProfileEntryWire,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
+import type {
   CodingWorkbenchMode,
   MemoryId,
-  MemoryRecord,
   MemoryScope,
-  MemoryScopeKind,
   MemorySourceKind,
-  MemorySensitivity,
   MemoryStatus,
-  MemoryType,
-  MemoryConsolidationJobStateWire,
-  MemoryConsolidationStaleReasonWire,
-  MemoryConsolidationStaleFlagWire,
-  MemoryConsolidationReviewReasonWire,
-  MemoryConsolidationProposedActionWire,
-  MemoryConsolidationEvidenceKindWire,
-  MemoryConsolidationEvidenceWire,
-  MemoryConsolidationReviewItemWire,
-  MemoryConsolidationSummaryStatusWire,
-  MemoryConsolidationResultWire,
-  MemoryConsolidationJobWire,
-  MemoryConsolidationJobSelectionWire,
-  MemoryConsolidationJobSettingsWire,
-  MemoryConsolidationJobEnvelopeWire,
-  MemoryConsolidationJobResponseWire,
-  MemoryConsolidationApplyPreconditionWire,
-  MemoryConsolidationApplyResponseWire,
-  MemoryHealthScanResultWire,
-  MemoryCorrectionPredecessorsResponse,
-} from "@oscharko-dev/keiko-contracts";
-
-export type {
-  AcceptMemoryProposalOptions,
-  MemoryCorrectionPredecessorsResponse,
 } from "@oscharko-dev/keiko-contracts";
 
 // ---------------------------------------------------------------------------
@@ -46,52 +23,20 @@ export type {
 // ---------------------------------------------------------------------------
 
 export interface MemoryListResponse {
-  readonly memories: readonly MemoryRecord[];
+  readonly profile?: readonly PersonalMemoryProfileEntryWire[];
+  readonly memories: readonly MemoryWindowRecord[];
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
 }
 
 export interface MemoryDetailResponse {
-  readonly memory: MemoryRecord;
+  readonly memory: MemoryWindowRecord;
 }
 
-export interface MemoryReviewQueueResponse {
-  readonly memories: readonly MemoryRecord[];
-  readonly total: number;
-}
-
-// The five calls the first-load desktop shell makes (chat proposals, forget, autonomy policy) and
-// the two response shapes they share live in memory-session-api.ts so this module — everything the
-// lazily loaded MemoriaViva window needs — stays out of the initial chunk (PR #3602); they are
-// re-exported here so every MemoriaViva consumer keeps one import surface.
-export {
-  acceptMemoryProposal,
-  forgetMemory,
-  loadMemoryAutonomyMode,
-  persistMemoryAutonomyMode,
-  rejectMemoryProposal,
-} from "./memory-session-api";
-export type { MemoryActionResponse, MemoryForgetResponse } from "./memory-session-api";
-import type { MemoryActionResponse, MemoryForgetResponse } from "./memory-session-api";
-
-export type MemoryConsolidationJobState = MemoryConsolidationJobStateWire;
-export type MemoryConsolidationStaleReason = MemoryConsolidationStaleReasonWire;
-export type MemoryConsolidationStaleFlag = MemoryConsolidationStaleFlagWire;
-export type MemoryConsolidationReviewReason = MemoryConsolidationReviewReasonWire;
-export type MemoryConsolidationProposedAction = MemoryConsolidationProposedActionWire;
-export type MemoryConsolidationEvidenceKind = MemoryConsolidationEvidenceKindWire;
-export type MemoryConsolidationEvidence = MemoryConsolidationEvidenceWire;
-export type MemoryConsolidationReviewItem = MemoryConsolidationReviewItemWire;
-export type MemoryConsolidationSummaryStatus = MemoryConsolidationSummaryStatusWire;
-export type MemoryConsolidationResult = MemoryConsolidationResultWire;
-export type MemoryConsolidationJob = MemoryConsolidationJobWire;
-export type MemoryConsolidationJobSelection = MemoryConsolidationJobSelectionWire;
-export type MemoryConsolidationJobSettings = MemoryConsolidationJobSettingsWire;
-export type MemoryConsolidationJobEnvelope = MemoryConsolidationJobEnvelopeWire;
-export type MemoryConsolidationJobResponse = MemoryConsolidationJobResponseWire;
-export type MemoryConsolidationApplyPrecondition = MemoryConsolidationApplyPreconditionWire;
-export type MemoryConsolidationApplyResponse = MemoryConsolidationApplyResponseWire;
+// Chat uses the same governed forget operation without loading this window's bundle.
+export { forgetMemory } from "./memory-session-api";
+import type { MemoryForgetResponse } from "./memory-session-api";
 
 export interface MemoryDeleteResponse {
   readonly deleted: true;
@@ -100,17 +45,9 @@ export interface MemoryDeleteResponse {
   readonly count: number;
 }
 
-export interface MemoryCorrectionResponse {
-  readonly correction: MemoryRecord;
-  readonly originalMemoryId: string;
-}
-
 export interface MemoryListFilters {
   readonly query?: string;
-  readonly scope?: readonly MemoryScopeKind[];
-  readonly type?: readonly MemoryType[];
   readonly status?: readonly MemoryStatus[];
-  readonly sensitivity?: readonly MemorySensitivity[];
   readonly limit?: number;
   readonly offset?: number;
 }
@@ -125,6 +62,7 @@ export interface MemoryRecentCapture {
   readonly scope: MemoryScope;
   readonly mode?: CodingWorkbenchMode;
   readonly provenance: {
+    readonly sourceSurface?: MemoryWindowRecord["provenance"]["sourceSurface"];
     readonly initiatorSurface: string;
     readonly sourceKind: MemorySourceKind;
   };
@@ -133,7 +71,7 @@ export interface MemoryRecentCapture {
   readonly memoryId?: MemoryId;
   readonly bodyExcerpt?: string;
   // The record's status RIGHT NOW, reconciled server-side against the live vault. `outcome` stays
-  // the capture-time audit decision; a capture proposed then is routinely accepted afterwards.
+  // the capture-time audit decision, including for records subsequently changed on older installations.
   // Absent for a record-free rejection and for pre-reconciliation server builds.
   readonly currentStatus?: MemoryStatus;
 }
@@ -148,53 +86,7 @@ export interface MemoryRecentCapturesResponse {
 
 export interface MemoryRecentCaptureFilters {
   readonly since?: number;
-  readonly scope?: readonly MemoryScopeKind[];
   readonly limit?: number;
-}
-
-export interface StartMemoryConsolidationInput {
-  readonly jaccardThreshold: number;
-  readonly staleConfidenceThreshold: number;
-  readonly maxAgeMs: number;
-  readonly maxClustersPerRun: number;
-  readonly maxRecordsPerRun: number;
-}
-
-export type ForgetSelector =
-  | { readonly kind: "by-id"; readonly memoryId: MemoryId }
-  | { readonly kind: "by-scope"; readonly scope: MemoryScope }
-  | { readonly kind: "by-type"; readonly scope: MemoryScope; readonly type: MemoryType }
-  | {
-      readonly kind: "by-source-conversation";
-      readonly scope: MemoryScope;
-      readonly sourceConversationId: string;
-    }
-  | { readonly kind: "by-time-window"; readonly scope: MemoryScope; readonly olderThanMs: number };
-
-export interface SelectiveForgetInput {
-  readonly selector: ForgetSelector;
-  readonly reason?: string;
-}
-
-export interface ResolveMemoryConflictInput {
-  readonly winner: MemoryId;
-  readonly losers: readonly MemoryId[];
-  readonly reason?: string;
-}
-
-export interface MemoryConflictTransition {
-  readonly memoryId: MemoryId;
-  readonly from: MemoryStatus;
-  readonly to: MemoryStatus;
-  readonly transitionedAt: number;
-}
-
-export interface ResolveMemoryConflictResponse {
-  readonly resolved: true;
-  readonly winner: MemoryId;
-  readonly losers: readonly MemoryId[];
-  readonly supersessionEdgeIds: readonly string[];
-  readonly transitions: readonly MemoryConflictTransition[];
 }
 
 // ---------------------------------------------------------------------------
@@ -211,28 +103,19 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 // ---------------------------------------------------------------------------
-// List + review queue
+// Memory window list and journal
 // ---------------------------------------------------------------------------
 
 export async function fetchMemories(
   filters: MemoryListFilters = {},
   fetchImpl = fetchJson<MemoryListResponse>,
 ): Promise<MemoryListResponse> {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ view: "personal" });
   if (filters.query !== undefined && filters.query.trim().length > 0) {
     params.set("q", filters.query.trim());
   }
-  if (filters.scope !== undefined && filters.scope.length > 0) {
-    params.set("scope", filters.scope.join(","));
-  }
-  if (filters.type !== undefined && filters.type.length > 0) {
-    params.set("type", filters.type.join(","));
-  }
   if (filters.status !== undefined && filters.status.length > 0) {
     params.set("status", filters.status.join(","));
-  }
-  if (filters.sensitivity !== undefined && filters.sensitivity.length > 0) {
-    params.set("sensitivity", filters.sensitivity.join(","));
   }
   if (filters.limit !== undefined) params.set("limit", filters.limit.toString());
   if (filters.offset !== undefined) params.set("offset", filters.offset.toString());
@@ -246,76 +129,12 @@ export async function fetchRecentCaptures(
   fetchImpl = fetchJson<MemoryRecentCapturesResponse>,
 ): Promise<MemoryRecentCapturesResponse> {
   const params = new URLSearchParams({
+    view: "personal",
     since: String(filters.since ?? 0),
     order: "desc",
   });
-  if (filters.scope !== undefined && filters.scope.length > 0) {
-    params.set("scope", filters.scope.join(","));
-  }
   if (filters.limit !== undefined) params.set("limit", String(filters.limit));
   return fetchImpl(`/api/memory?${params.toString()}`);
-}
-
-export async function fetchMemoryReviewQueue(
-  fetchImpl = fetchJson<MemoryReviewQueueResponse>,
-): Promise<MemoryReviewQueueResponse> {
-  return fetchImpl("/api/memory/review-queue");
-}
-
-// ---------------------------------------------------------------------------
-// Health scan (Issue #2129)
-// ---------------------------------------------------------------------------
-
-export async function fetchMemoryHealthScan(
-  fetchImpl = fetchJson<MemoryHealthScanResultWire>,
-): Promise<MemoryHealthScanResultWire> {
-  return fetchImpl("/api/memory/health-scan");
-}
-
-// ---------------------------------------------------------------------------
-// Consolidation jobs
-// ---------------------------------------------------------------------------
-
-export async function startMemoryConsolidation(
-  input: StartMemoryConsolidationInput,
-  fetchImpl = fetchJson<MemoryConsolidationJobResponse>,
-): Promise<MemoryConsolidationJobResponse> {
-  return fetchImpl("/api/memory/consolidation/jobs", {
-    method: "POST",
-    body: JSON.stringify({ settings: input }),
-  });
-}
-
-export async function fetchMemoryConsolidationJob(
-  jobId: string,
-  fetchImpl = fetchJson<MemoryConsolidationJobResponse>,
-): Promise<MemoryConsolidationJobResponse> {
-  return fetchImpl(`/api/memory/consolidation/jobs/${encodeURIComponent(jobId)}`);
-}
-
-export async function cancelMemoryConsolidationJob(
-  jobId: string,
-  fetchImpl = fetchJson<MemoryConsolidationJobResponse>,
-): Promise<MemoryConsolidationJobResponse> {
-  return fetchImpl(`/api/memory/consolidation/jobs/${encodeURIComponent(jobId)}/cancel`, {
-    method: "POST",
-    body: "{}",
-  });
-}
-
-export async function applyMemoryConsolidationReviewItem(
-  jobId: string,
-  itemId: string,
-  preconditions: readonly MemoryConsolidationApplyPrecondition[],
-  fetchImpl = fetchJson<MemoryConsolidationApplyResponse>,
-): Promise<MemoryConsolidationApplyResponse> {
-  return fetchImpl(
-    `/api/memory/consolidation/jobs/${encodeURIComponent(jobId)}/review-items/${encodeURIComponent(itemId)}/apply`,
-    {
-      method: "POST",
-      body: JSON.stringify({ preconditions }),
-    },
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -336,70 +155,53 @@ export async function fetchMemory(
 export interface EditMemoryInput {
   readonly expectedUpdatedAt?: number;
   readonly body?: string;
-  readonly tags?: readonly string[];
-  readonly sensitivity?: MemorySensitivity;
 }
 
 export async function editMemory(
   id: MemoryId,
   input: EditMemoryInput,
-  fetchImpl = fetchJson<MemoryActionResponse>,
-): Promise<MemoryActionResponse> {
+  fetchImpl = fetchJson<MemoryDetailResponse>,
+): Promise<MemoryDetailResponse> {
   const result = await fetchImpl(`/api/memory/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(input),
   });
   if (result?.memory !== undefined) {
-    const kind = input.body !== undefined || input.sensitivity !== undefined ? "edited" : "updated";
+    if (input.body !== undefined) reportMemoryWindowAction("entry corrected");
+    const kind = input.body !== undefined ? "edited" : "updated";
     notifyMemoryVaultViewChange({ kind, ids: [id] });
   }
   return result;
 }
 
 // ---------------------------------------------------------------------------
-// Pin / unpin / archive
+// Pin / unpin
 // ---------------------------------------------------------------------------
 
 export async function pinMemory(
   id: MemoryId,
-  fetchImpl = fetchJson<MemoryActionResponse>,
-): Promise<MemoryActionResponse> {
-  return fetchImpl(`/api/memory/${encodeURIComponent(id)}/pin`, { method: "POST", body: "{}" });
+  fetchImpl = fetchJson<MemoryDetailResponse>,
+): Promise<MemoryDetailResponse> {
+  const response = await fetchImpl(`/api/memory/${encodeURIComponent(id)}/pin`, {
+    method: "POST",
+    body: "{}",
+  });
+  reportMemoryWindowAction("entry pinned");
+  notifyMemoryVaultViewChange({ kind: "updated", ids: [id] });
+  return response;
 }
 
 export async function unpinMemory(
   id: MemoryId,
-  fetchImpl = fetchJson<MemoryActionResponse>,
-): Promise<MemoryActionResponse> {
-  return fetchImpl(`/api/memory/${encodeURIComponent(id)}/unpin`, { method: "POST", body: "{}" });
-}
-
-export async function archiveMemory(
-  id: MemoryId,
-  reason?: string,
-  fetchImpl = fetchJson<MemoryActionResponse>,
-): Promise<MemoryActionResponse> {
-  return fetchImpl(`/api/memory/${encodeURIComponent(id)}/archive`, {
+  fetchImpl = fetchJson<MemoryDetailResponse>,
+): Promise<MemoryDetailResponse> {
+  const response = await fetchImpl(`/api/memory/${encodeURIComponent(id)}/unpin`, {
     method: "POST",
-    body: JSON.stringify({ ...(reason !== undefined ? { reason } : {}) }),
+    body: "{}",
   });
-}
-
-// ---------------------------------------------------------------------------
-// Forget (destructive — requires acknowledged: true)
-// ---------------------------------------------------------------------------
-
-export async function forgetMemories(
-  input: SelectiveForgetInput,
-  fetchImpl = fetchJson<MemoryForgetResponse>,
-): Promise<MemoryForgetResponse> {
-  return fetchImpl("/api/memory/forget", {
-    method: "POST",
-    body: JSON.stringify({
-      acknowledged: true,
-      selector: input.selector,
-    }),
-  });
+  reportMemoryWindowAction("entry unpinned");
+  notifyMemoryVaultViewChange({ kind: "updated", ids: [id] });
+  return response;
 }
 
 // ---------------------------------------------------------------------------
@@ -417,43 +219,20 @@ export async function deleteMemory(
     }),
   });
   if (result === undefined || result?.deleted === true) {
+    reportMemoryWindowAction("entry deleted");
     notifyMemoryVaultViewChange({ kind: "removed", ids: result?.memoryIds ?? [id] });
   }
   return result;
 }
 
-// ---------------------------------------------------------------------------
-// Correct
-// ---------------------------------------------------------------------------
-
-export async function correctMemory(
-  id: MemoryId,
-  correctedBody: string,
-  fetchImpl = fetchJson<MemoryCorrectionResponse>,
-): Promise<MemoryCorrectionResponse> {
-  return fetchImpl(`/api/memory/${encodeURIComponent(id)}/correct`, {
+export async function deleteAllWindowMemories(
+  fetchImpl = fetchJson<MemoryForgetResponse>,
+): Promise<MemoryForgetResponse> {
+  const result = await fetchImpl("/api/memory/forget", {
     method: "POST",
-    body: JSON.stringify({ body: correctedBody }),
+    body: JSON.stringify({ acknowledged: true, selector: { kind: "all-in-window" } }),
   });
-}
-
-export async function resolveMemoryConflict(
-  input: ResolveMemoryConflictInput,
-  fetchImpl = fetchJson<ResolveMemoryConflictResponse>,
-): Promise<ResolveMemoryConflictResponse> {
-  return fetchImpl("/api/memory/conflicts/resolve", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Accept / reject proposal
-// ---------------------------------------------------------------------------
-
-export async function fetchCorrectionPredecessors(
-  id: string,
-  fetchImpl = fetchJson<MemoryCorrectionPredecessorsResponse>,
-): Promise<MemoryCorrectionPredecessorsResponse> {
-  return fetchImpl(`/api/memory/proposals/${encodeURIComponent(id)}/correction-predecessors`);
+  reportMemoryWindowAction("entries cleared");
+  notifyMemoryVaultViewChange({ kind: "removed", ids: result.memoryIds });
+  return result;
 }

@@ -24,7 +24,7 @@ function Counter({ t }: { readonly t: OptionalWidgetTranslate }): ReactNode {
   return (
     <>
       <button type="button" onClick={() => setCount(count + 1)}>
-        {t("memoria.approve")}
+        {t("memoria.actions.correct")}
       </button>
       <output aria-label="Clicks">{count}</output>
       <button type="button" onClick={() => setLocale("de")}>
@@ -74,7 +74,7 @@ describe("optional widget locale recovery", () => {
     now.mockReturnValue(11_000);
     expect(widget.loadOptionalWidgetMessages("de")).not.toBe(first);
     await widget.loadOptionalWidgetMessages("de");
-    expect(widget.translateOptionalWidget("de", "memoria.approve")).toBe("Akzeptieren");
+    expect(widget.translateOptionalWidget("de", "memoria.actions.correct")).toBe("Korrigieren");
     expect(writer).toHaveBeenCalledTimes(2);
   });
 
@@ -95,18 +95,18 @@ describe("optional widget locale recovery", () => {
         <Probe />
       </i18n.I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    fireEvent.click(screen.getByRole("button", { name: "Correct" }));
     fireEvent.click(screen.getByRole("button", { name: "German" }));
     await waitFor(() => expect(writer).toHaveBeenCalledTimes(1));
     expect(screen.getByLabelText("Clicks")).toHaveTextContent("1");
-    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    fireEvent.click(screen.getByRole("button", { name: "Correct" }));
     expect(screen.getByLabelText("Clicks")).toHaveTextContent("2");
     vi.doUnmock("./i18n-messages.optional.de");
     now.mockReturnValue(6_000);
     fireEvent.click(screen.getByRole("button", { name: "English" }));
     await waitFor(() => expect(document.documentElement.lang).toBe("en"));
     fireEvent.click(screen.getByRole("button", { name: "German" }));
-    const recovered = await screen.findByRole("button", { name: "Akzeptieren" });
+    const recovered = await screen.findByRole("button", { name: "Korrigieren" });
     expect(screen.getByLabelText("Clicks")).toHaveTextContent("2");
     fireEvent.click(recovered);
     expect(screen.getByLabelText("Clicks")).toHaveTextContent("3");
@@ -128,7 +128,7 @@ describe("optional translator identity", () => {
     function Probe(): ReactNode {
       const t = widget.useOptionalWidgetTranslate();
       translators.push(t);
-      return <button type="button">{t("memoria.approve")}</button>;
+      return <button type="button">{t("memoria.actions.correct")}</button>;
     }
     window.localStorage.setItem("keiko.locale", "de");
     render(
@@ -137,13 +137,13 @@ describe("optional translator identity", () => {
       </i18n.I18nProvider>,
     );
     await waitFor(() => expect(document.documentElement.lang).toBe("de"));
-    expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Correct" })).toBeVisible();
     const renderedTranslator = translators.at(-1);
     await widget.loadOptionalWidgetMessages("de");
     await act(async () => {
       passiveEffects.forEach((effect) => effect());
     });
-    expect(screen.getByRole("button", { name: "Akzeptieren" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Korrigieren" })).toBeVisible();
     expect(translators.at(-1)).toBe(renderedTranslator);
   });
 
@@ -177,7 +177,7 @@ describe("optional translator identity", () => {
       release();
       await gate;
     });
-    await screen.findByRole("button", { name: "Akzeptieren" });
+    await screen.findByRole("button", { name: "Korrigieren" });
     expect(effect).toHaveBeenCalledTimes(2);
   });
 });

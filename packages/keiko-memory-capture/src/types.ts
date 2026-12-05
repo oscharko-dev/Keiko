@@ -9,6 +9,7 @@ import type {
   MemoryForget,
   MemoryId,
   MemoryProposal,
+  MemoryProvenance,
   MemoryProposalId,
   MemoryScope,
   MemoryScopeKind,
@@ -38,6 +39,7 @@ export interface CaptureContext {
   readonly workflowDefinitionId?: WorkflowDefinitionId;
   readonly sourceWorkflowRunId?: WorkflowRunId;
   readonly conversationId?: ConversationId;
+  readonly sourceSurface?: MemoryProvenance["sourceSurface"];
   // Epoch milliseconds. Caller-supplied so the layer stays pure; the audit ledger pins this as
   // the capture timestamp on the resulting envelope's provenance.
   readonly nowMs: number;
