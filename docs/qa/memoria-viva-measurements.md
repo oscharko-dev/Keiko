@@ -133,8 +133,10 @@ node scripts/testing/memory-lab/run.mjs --mode live --out <run directory> \
 ```
 
 The run of 2026-12-05 took 2 h 50 min for 186 units on an Apple M4 Max with 128 GB, one loaded chat
-model, nothing else heavy on the machine. Building the subject checkout (`npm ci`,
-`npm run build:packages`) comes on top. Afterwards:
+model, nothing else heavy on the machine. Building comes on top, and both checkouts need it
+(`npm ci`, `npm run build:packages`): the subject checkout, and the checkout the command is run
+from when that is a different one, because the driver loads built `keiko-contracts` from its own
+checkout (`importBuilt` in `scripts/testing/coding-workbench-lab/lab-common.mjs`). Afterwards:
 
 ```bash
 node scripts/testing/memory-lab/rhythm.mjs ledger --run <run directory> --model gemma-4-31b-it --date YYYY-MM-DD

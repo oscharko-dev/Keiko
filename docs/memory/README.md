@@ -44,8 +44,12 @@ If memory is on for the chat, the server reads every message for explicit statem
 correction, remember and a narrow identity statement ("my name is …").
 
 A clear "Merke dir" / "remember" or "Vergiss das" / "forget" acts at once, in every mode
-(`intent-explicit.ts`, `memory-explicit-statements.ts`). A "remember" lands in the `user` scope
-unless it names one, as in "for this project:". A forget goes through the one forget
+(`intent-explicit.ts`, `memory-explicit-statements.ts`). In Chat, a "remember" lands in the `user`
+scope unless it names one, as in "for this project:"; then it lands in the named scope, or is
+refused when the chat has no such project or workspace. Chat sets that default itself
+(`rememberScopeKind: "user"` in `chat-handlers.ts` and `memory-learning-forget.ts`). Without it the
+capture library picks the most specific scope of the context, project first
+(`scope-inference.ts`). A forget goes through the one forget
 implementation in `memory-handlers.ts`.
 
 A "remember" while memory is off stores nothing, and the answer is told so
@@ -132,8 +136,10 @@ rejected is not learned again either.
 
 ### 5. The vault
 
-The vault is one SQLite file, `keiko-memory.db`, in `KEIKO_MEMORY_DIR`, or in the `memory` folder
-of the state directory. It seals the columns that hold remembered text: body, payload, tags,
+The vault is one SQLite file, `keiko-memory.db`. Its folder is the first of these that is set: an
+explicit directory option (`--memory-dir` of the `keiko memory` commands, the `memoryDir` option of
+the vault factory), `KEIKO_MEMORY_DIR`, the `memory` folder of `KEIKO_STATE_DIR`, and otherwise
+`~/.keiko/memory` (`paths.ts`). It seals the columns that hold remembered text: body, payload, tags,
 capture rationale, stale reason and evidence span, and every embedding vector
 (`serialize.ts`, `embeddings.ts`). The key comes from `KEIKO_MEMORY_KEY`, the macOS Keychain or a
 key file (`cipher.ts`). See [ADR-0035](../adr/ADR-0035-memory-vault-encryption-at-rest.md).
@@ -183,8 +189,10 @@ promotes. A pass does four things in order
 (`runMemoryMaintenance` in `memory-maintenance-handlers.ts`):
 
 1. Promotes `proposed` records to `accepted` when their sensitivity is `public` and their strength
-   reaches 0.45. A `proposed` private record is never promoted by maintenance. This runs only in
-   Supervised workspace or Full access.
+   reaches 0.45. The scope plays no part: a `user`-scope proposal that meets both conditions is
+   promoted like any other, and a proposal of any other sensitivity never is
+   (`shouldPromote` in `keiko-memory-governance/src/maintenance.ts`). This runs only when the
+   effective mode is Supervised workspace or Full access.
 2. Consolidates: links near-duplicates and raises merge or conflict items for review. It changes no
    status itself.
 3. Archives faded `accepted` records, expires faint unreviewed proposals and forgets records whose stated validity has ended, unless they are `accepted`, `archived` or `superseded` (`keiko-memory-governance/src/maintenance.ts`). Strength

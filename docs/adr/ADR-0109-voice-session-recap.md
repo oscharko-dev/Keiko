@@ -39,7 +39,8 @@ This amendment is authoritative wherever the historical text below conflicts wit
    grounding, context, approval, and `collectMemoryActions` pipeline. MemoriaViva capture therefore happens
    per committed user turn under the same memory settings and governance as typed chat. Since #4213
    (ADR-0146 D4d) that means what it means for a typed turn: a clear "Merke dir" or "Vergiss das" acts
-   at message time, and everything else the person said is learned in a later pass.
+   at message time, and anything else the person said is eligible for a later learning pass under
+   the same capture rules. Content those rules refuse is not learned.
 2. The Realtime session has automatic response creation disabled and advertises no Keiko retrieval or memory
    tools. It cannot persist or speak a competing provider-native assistant answer.
 3. The sole assistant answer is the canonical chat answer. Speech output synthesizes that exact visible text;

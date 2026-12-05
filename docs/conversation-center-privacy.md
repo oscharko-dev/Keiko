@@ -120,8 +120,18 @@ expires faint proposals nobody reviewed, and forgets memories whose stated
 validity has ended, unless they are accepted, archived or kept as history. A
 pinned memory is left alone: the pass never archives, expires or forgets it.
 The maintenance route can also promote strong proposed memories
-when the selected mode allows it. It can also purge tombstones that are older
-than the configured tombstone-retention threshold. Maintenance reports counts
+when the effective mode allows it. It can also purge tombstones that are older
+than the configured tombstone-retention threshold.
+
+An operator's retention policy deletes more than the paragraph above. It is off
+unless one of its variables is set, and both the route and the command apply
+it. With `KEIKO_MEMORY_RETENTION_MAX_AGE_DAYS`, a memory that was not changed
+for that long is forgotten in every status, an accepted one and one kept as
+history included, also when its stated validity has not ended. With
+`KEIKO_MEMORY_RETENTION_MAX_RECORDS_PER_SCOPE`, the oldest memories of a scope
+above that number are forgotten, history first. With
+`KEIKO_MEMORY_RETENTION_EXPIRE_PROPOSALS_AFTER_DAYS`, a proposal nobody
+reviewed for that long is forgotten. A pinned memory is exempt from all three. Maintenance reports counts
 and review items; it does not print memory bodies.
 
 Memory diagnostics are designed for local support and audit review. The
@@ -176,18 +186,26 @@ model gateway for memory-specific processing:
   further inputs go with it. When the message leans on the one before it (a
   pronoun or a bare correction, `mayResolvePreviousTurn`), the person's
   preceding message of the same chat is added, if that turn also ran with
-  memory on and the message passes the same safety check. And up to eight facts Keiko already holds are added so the model
+  memory on and the message passes the check described below. And up to eight facts Keiko already holds are added so the model
   can tell a correction from a new fact: the bodies of `accepted` and of still
   `proposed` memories classified `public`, never a non-public one
   (`gatherKnownFacts`). All of this goes to the model that learns, which is the
   routed one when `KEIKO_MEMORY_SALIENCE_MODEL_ID` is set. The
   answer is sent as context only and is never a source of facts: only the
   person's own words can become a memory, and each fact must carry evidence
-  copied verbatim from the person's text. The same memory capture safety check
-  suppresses this call for unsafe turn text. A routine private fact is accepted
+  copied verbatim from the person's text. This call has a narrower check than
+  the embedding call above: text that looks like a credential, a provider
+  endpoint, a raw log, a configured customer identifier or a denied category
+  suppresses the call, and a preceding message of that kind is left out
+  (`memoryTextSecretEgressRejectionReason`). Text that is merely non-public,
+  such as a private email address, does not: it reaches the model that learns,
+  the routed one included, because private facts are what this pass learns. A routine private fact is accepted
   without review in every mode, unless an operator configured the Memory ceiling
   to `governed-assist`; then it waits for review before it can be recalled. A
-  team or project fact follows the selected mode. Confidential and restricted
+  team or project fact follows the effective mode, which is the selected mode
+  bounded by the Memory ceiling. That ceiling is `governed-assist` unless an
+  operator configured another one, so on a default installation such a fact
+  waits for review also when the person selected Full access. Confidential and restricted
   content is refused, not parked for review.
 
 ## What is never transmitted to a model
