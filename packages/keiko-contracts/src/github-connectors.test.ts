@@ -4,6 +4,7 @@ import {
   GITHUB_REVIEW_BODY_MAX,
   GITHUB_REVIEW_EVENTS,
   GITHUB_REVIEW_INLINE_MAX,
+  isGitHubMutationConfirmation,
   isGitHubReviewBody,
   isGitHubReviewConfirmation,
   isGitHubReviewPublicationChoice,
@@ -207,5 +208,70 @@ describe("GitHub write approval receipts in Chat", () => {
     expect(validateChatToolWriteApprovalView({ ...revoked, operation: "configured_tool" }).ok).toBe(
       false,
     );
+  });
+});
+
+describe("GitHub connector approval targets", () => {
+  const change = { repositoryId: 7, operation: "github.update-issue" };
+  it.each([
+    "a/.",
+    "a/..",
+    "a/repo.git",
+    "a/name.GIT",
+    "a/b/c",
+    "bad owner/repo",
+    "a/space here",
+    "a/über",
+    "a/" + "x".repeat(101),
+    "x".repeat(64) + "/repo",
+  ])("rejects %s on both review and mutation confirmations", (repository) => {
+    expect(isGitHubReviewConfirmation({ ...REVIEW, repository })).toBe(false);
+    expect(isGitHubMutationConfirmation({ ...change, repository })).toBe(false);
+  });
+
+  it.each(["enterprise_user/repo", "org/.github", "org/repo.ext"])(
+    "preserves the valid connector target %s",
+    (repository) => {
+      expect(isGitHubReviewConfirmation({ ...REVIEW, repository })).toBe(true);
+      expect(isGitHubMutationConfirmation({ ...change, repository })).toBe(true);
+    },
+  );
+
+  const merge = {
+    number: 7,
+    baseRef: "dev",
+    baseSha: DIGEST.slice(0, 40),
+    headSha: "a".repeat(40),
+    strategy: "merge-commit",
+  };
+  it.each([
+    ["short head", { headSha: "a".repeat(39) }],
+    ["long head", { headSha: "a".repeat(41) }],
+    ["uppercase head", { headSha: "A".repeat(40) }],
+    ["uppercase base", { baseSha: "B".repeat(40) }],
+    ["strategy", { strategy: "fast-forward" }],
+    ["extra field", { extra: true }],
+    ["empty ref", { baseRef: "" }],
+    ["oversize ref", { baseRef: "x".repeat(1025) }],
+    ["control", { baseRef: "de\nv" }],
+    ["traversal", { baseRef: "../dev" }],
+    ["option", { baseRef: "-dev" }],
+    ["symbolic HEAD", { baseRef: "HEAD" }],
+    ["full ref", { baseRef: "refs/heads/dev" }],
+  ])("rejects an invalid merge %s", (_label, patch) => {
+    expect(
+      isGitHubMutationConfirmation({
+        ...change,
+        operation: "github.merge-pull-request",
+        repository: "fixture/project",
+        merge: { ...merge, ...patch },
+      }),
+    ).toBe(false);
+  });
+
+  it.each([1.5, Number.MAX_SAFE_INTEGER + 1, "7"])("rejects repository ID %s", (repositoryId) => {
+    expect(
+      isGitHubMutationConfirmation({ ...change, repository: "fixture/project", repositoryId }),
+    ).toBe(false);
   });
 });

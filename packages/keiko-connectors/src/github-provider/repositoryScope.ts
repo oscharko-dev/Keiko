@@ -1,4 +1,7 @@
-import { MAX_GITHUB_POD_REPOSITORIES } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  isGitHubConnectorRepositorySlug,
+  MAX_GITHUB_POD_REPOSITORIES,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
 import type { GitHubConnectionEndpoints } from "../github-connection-url.js";
 
@@ -19,23 +22,10 @@ interface GitHubPullReference {
   readonly number: number;
 }
 
-const OWNER = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/u;
-const NAME = /^[A-Za-z0-9._-]{1,100}$/u;
 const PULL_TABS = new Set(["files", "commits", "checks"]);
 
-function validRepositoryName(owner: string, name: string): boolean {
-  return OWNER.test(owner) && NAME.test(name) && name !== "." && name !== "..";
-}
-
 export function githubRepositorySlug(value: unknown): string | undefined {
-  if (typeof value !== "string" || value.length > 164) return undefined;
-  const [owner, name, extra] = value.split("/");
-  return owner !== undefined &&
-    name !== undefined &&
-    extra === undefined &&
-    validRepositoryName(owner, name)
-    ? `${owner.toLowerCase()}/${name.toLowerCase()}`
-    : undefined;
+  return isGitHubConnectorRepositorySlug(value) ? value.toLowerCase() : undefined;
 }
 
 function positiveIdentity(value: number): boolean {
@@ -50,7 +40,7 @@ export function parseGitHubRepositoryIdentity(
   if (typeof id !== "number" || !positiveIdentity(id)) return undefined;
   if (typeof owner !== "string" || typeof name !== "string") return undefined;
   const slug = `${owner}/${name}`;
-  return validRepositoryName(owner, name) && redactCredentialShapes(slug) === slug
+  return isGitHubConnectorRepositorySlug(slug) && redactCredentialShapes(slug) === slug
     ? { id, owner, name }
     : undefined;
 }

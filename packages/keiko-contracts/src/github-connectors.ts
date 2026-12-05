@@ -1,3 +1,4 @@
+import { isSafeGitRefName } from "./git-repository.js";
 import { isRecord } from "./contract-validation-primitives.js";
 export { MARKDOWN_TEMPLATE_PARSE_ERROR_CODES } from "./markdown-template-format.js";
 
@@ -102,6 +103,8 @@ export const GITHUB_EVERYDAY_WRITE_OPERATIONS = [
 ] as const;
 export type GitHubEverydayWriteOperation = (typeof GITHUB_EVERYDAY_WRITE_OPERATIONS)[number];
 
+/** GitHub atomically checks headSha during dispatch. The host re-reads baseRef, baseSha and
+ * readiness immediately before merging, and verifies the native merged PR and commit afterward. */
 export interface GitHubMergeConfirmation {
   readonly number: number;
   readonly headSha: string;
@@ -120,6 +123,25 @@ export interface GitHubMutationConfirmation {
 const WRITE_OPERATIONS: ReadonlySet<unknown> = new Set(GITHUB_EVERYDAY_WRITE_OPERATIONS);
 const MERGE_STRATEGIES: ReadonlySet<unknown> = new Set(["merge-commit", "squash", "rebase"]);
 
+/** Connector deployments include enterprise-managed owners containing an underscore. */
+export function isGitHubConnectorRepositorySlug(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > 164) return false;
+  const match = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\/([A-Za-z0-9._-]{1,100})$/u.exec(value);
+  const name = match?.[1];
+  return (
+    name !== undefined && name !== "." && name !== ".." && !name.toLowerCase().endsWith(".git")
+  );
+}
+
+export function isGitHubBranchName(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value !== "HEAD" &&
+    !value.startsWith("refs/") &&
+    isSafeGitRefName(value)
+  );
+}
+
 function isMergeConfirmation(value: unknown): boolean {
   if (!isRecord(value) || Object.keys(value).length !== 5) return false;
   return (
@@ -128,7 +150,7 @@ function isMergeConfirmation(value: unknown): boolean {
     /^[a-f0-9]{40}$/u.test(value.headSha) &&
     typeof value.baseSha === "string" &&
     /^[a-f0-9]{40}$/u.test(value.baseSha) &&
-    reviewTextFits(value.baseRef, 1024) &&
+    isGitHubBranchName(value.baseRef) &&
     MERGE_STRATEGIES.has(value.strategy)
   );
 }
@@ -138,8 +160,7 @@ export function isGitHubMutationConfirmation(value: unknown): value is GitHubMut
   const merge = value.operation === "github.merge-pull-request";
   return (
     Object.keys(value).length === (merge ? 4 : 3) &&
-    typeof value.repository === "string" &&
-    /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\/[A-Za-z0-9._-]{1,100}$/u.test(value.repository) &&
+    isGitHubConnectorRepositorySlug(value.repository) &&
     positiveReviewCount(value.repositoryId) &&
     (!merge || isMergeConfirmation(value.merge))
   );
@@ -200,8 +221,7 @@ function reviewTargetValid(value: Record<string, unknown>): boolean {
   return (
     (value.replyTo === undefined ||
       (value.event === "COMMENT" && validReviewReplyTarget(value.replyTo))) &&
-    typeof value.repository === "string" &&
-    /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\/[A-Za-z0-9._-]{1,100}$/u.test(value.repository) &&
+    isGitHubConnectorRepositorySlug(value.repository) &&
     positiveReviewCount(value.repositoryId) &&
     positiveReviewCount(value.number) &&
     typeof value.head === "string" &&
