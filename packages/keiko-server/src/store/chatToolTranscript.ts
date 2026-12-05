@@ -26,6 +26,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   isChatToolReadGrantView,
+  matchesGitHubMutationApprovalCall,
   isChatToolWriteApprovalView,
 } from "@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire";
 import type {
@@ -364,14 +365,9 @@ function matchesApprovalOperation(
   call: ChatToolExchange["call"],
   approval: ChatToolWriteApprovalView,
 ): boolean {
-  const toolName = approval.operation.replace(/[.-]/gu, "_");
-  if (approval.kind !== "mcp-chat-write" || approval.githubMutation === undefined)
-    return call.name === toolName;
-  return (
-    call.name === "github_write" &&
-    approval.githubMutation.operation === approval.operation &&
-    (call.arguments.operation === approval.operation || call.arguments.operation === toolName)
-  );
+  if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
+    return matchesGitHubMutationApprovalCall(call, approval);
+  return call.name === approval.operation.replace(/[.-]/gu, "_");
 }
 
 function matchesApprovalCall(

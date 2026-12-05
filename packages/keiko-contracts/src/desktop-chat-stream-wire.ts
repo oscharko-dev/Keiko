@@ -66,6 +66,34 @@ function isChatToolCallView(value: unknown): value is ChatToolExchange["call"] {
   return parsed.ok && parsed.value;
 }
 
+/** An everyday GitHub approval identifies the concrete operation inside the compact write call. */
+export function matchesGitHubMutationApprovalCall(
+  call: ChatToolExchange["call"],
+  approval: Extract<ChatToolWriteApprovalView, { kind: "mcp-chat-write" }>,
+): boolean {
+  const operation = approval.githubMutation?.operation;
+  if (operation === undefined || operation !== approval.operation || call.name !== "github_write")
+    return false;
+  return (
+    call.arguments.operation === operation ||
+    call.arguments.operation === foldToolOperationName(operation)
+  );
+}
+
+function matchesStreamApprovalCall(
+  call: ChatToolExchange["call"],
+  approval: ChatToolWriteApprovalView,
+): boolean {
+  if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
+    return matchesGitHubMutationApprovalCall(call, approval);
+  return (
+    call.name ===
+    (approval.kind === "mcp-chat-write" && approval.githubReview === undefined
+      ? approval.operation.replaceAll(".", "_")
+      : foldToolOperationName(approval.operation))
+  );
+}
+
 function isDesktopChatWriteApprovalData(data: unknown): boolean {
   return (
     isWireRecord(data) &&
@@ -74,10 +102,7 @@ function isDesktopChatWriteApprovalData(data: unknown): boolean {
     /^[\w-]{1,128}$/u.test(data.messageId) &&
     isChatToolCallView(data.call) &&
     isChatToolWriteApprovalView(data.approval) &&
-    data.call.name ===
-      (data.approval.kind === "mcp-chat-write" && data.approval.githubReview === undefined
-        ? data.approval.operation.replaceAll(".", "_")
-        : foldToolOperationName(data.approval.operation))
+    matchesStreamApprovalCall(data.call, data.approval)
   );
 }
 
