@@ -162,7 +162,7 @@ const GIT_UNSAFE_FLAGS: ReadonlySet<string> = new Set([
   "--contents",
 ]);
 
-// Finding 8: every subcommand parses its options with git's parse_options(), which accepts any
+// Every git subcommand parses its options with git's parse_options(), which accepts any
 // unambiguous PREFIX of a long option (`git blame --cont=<file>` is `--contents=<file>`; `git
 // cat-file --textc` is `--textconv`). Exact-spelling membership alone therefore leaves each
 // forbidden long option reachable. The policy is deny-closure: a long flag that equals, or is a
