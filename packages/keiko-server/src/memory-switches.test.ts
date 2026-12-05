@@ -13,6 +13,8 @@ import type {
 } from "@oscharko-dev/keiko-contracts/memory";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
+import type { OpenAIEmbeddingOutcome } from "@oscharko-dev/keiko-model-gateway";
+import { deferred } from "./_support.js";
 import {
   buildCanonicalTurnMemoryResult,
   buildMemoryResult,
@@ -198,6 +200,44 @@ describe("chat memory switches", () => {
         kind: "rejected",
         reason: source === "person" ? "memory-off-person" : "memory-off-operator",
       },
+    ]);
+    expect(vault.listMemoriesByScope({ kind: "user", userId: context.userId })).toEqual([]);
+  });
+
+  it("refuses an explicit remember after the person switches memory off during embedding", async () => {
+    const { deps, vault, context } = fixture();
+    const started = deferred<undefined>();
+    const embedding = deferred<OpenAIEmbeddingOutcome>();
+    const configured: UiHandlerDeps = {
+      ...deps,
+      configPresent: true,
+      config: {
+        providers: [
+          {
+            modelId: "text-embedding-3-small",
+            baseUrl: "https://gateway.example.test/v1",
+            apiKey: "synthetic-key",
+            timeoutMs: 1000,
+            maxRetries: 0,
+            retryBaseDelayMs: 100,
+          },
+        ],
+        circuitBreaker: { failureThreshold: 3, cooldownMs: 1000, halfOpenProbes: 1 },
+      },
+      localKnowledgeEmbeddingRequest: () => {
+        started.resolve(undefined);
+        return embedding.promise;
+      },
+    };
+    const captured = collectMemoryActions(configured, chatRequest(REMEMBER), context);
+    await expect(Promise.race([started.promise, captured])).resolves.toBeUndefined();
+    deps.store.writeMemoryPersonSetting(false);
+    embedding.resolve({
+      ok: true,
+      value: { vector: new Float32Array([1, 0]), modelId: "text-embedding-3-small" },
+    });
+    expect(await captured).toMatchObject([
+      { kind: "rejected", reason: "memory-off-person", explicitStatement: true },
     ]);
     expect(vault.listMemoriesByScope({ kind: "user", userId: context.userId })).toEqual([]);
   });

@@ -81,7 +81,16 @@ export function memoryEnablement(deps: MemoryEnablementDeps, chat?: boolean): Me
 }
 
 export function memoryEffectivelyEnabled(deps: MemoryEnablementDeps): boolean {
-  return (deps.memoryOperatorSwitch ?? "on") === "on" && readPersonState(deps) === "on";
+  return memoryCaptureDisabledReason(deps) === undefined;
+}
+
+export type MemoryCaptureDisabledReason = "memory-off-operator" | "memory-off-person";
+
+export function memoryCaptureDisabledReason(
+  deps: MemoryEnablementDeps,
+): MemoryCaptureDisabledReason | undefined {
+  if ((deps.memoryOperatorSwitch ?? "on") !== "on") return "memory-off-operator";
+  return readPersonState(deps) === "on" ? undefined : "memory-off-person";
 }
 
 export function memoryTurnEnabled(

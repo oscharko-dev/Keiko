@@ -74,6 +74,8 @@ import {
   parseGatewayConfig,
 } from "@oscharko-dev/keiko-model-gateway";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import { PROMPT_COMPACTION_SYSTEM } from "./chat-prompt-compaction.js";
+import { deferred } from "./_support.js";
 import type {
   Chat,
   ConversationMemoryRequestWire,
@@ -339,17 +341,6 @@ function chatAndEmbeddingConfig(): GatewayConfig {
   };
 }
 
-function deferred<T>(): {
-  readonly promise: Promise<T>;
-  readonly resolve: (value: T) => void;
-} {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-}
-
 function pausedMemoryQuery(): {
   readonly started: Promise<undefined>;
   readonly cancel: () => void;
@@ -387,6 +378,41 @@ interface StreamingModel {
   readonly model: ModelPort;
   readonly recorded: { request: GatewayCallRequest | undefined };
   readonly calls: { count: number };
+}
+
+function pausedPromptCompaction(): {
+  readonly model: ModelPort;
+  readonly started: Promise<undefined>;
+  readonly release: () => void;
+  readonly prompts: readonly GatewayCallRequest[];
+} {
+  const started = deferred<undefined>();
+  const summary = deferred<NormalizedResponse>();
+  const prompts: GatewayCallRequest[] = [];
+  return {
+    started: started.promise,
+    prompts,
+    release: (): void => {
+      summary.resolve(normalizedResponse("Preserve the current task."));
+    },
+    model: {
+      call(request): Promise<NormalizedResponse> {
+        if (request.messages[0]?.content === PROMPT_COMPACTION_SYSTEM) {
+          started.resolve(undefined);
+          return summary.promise;
+        }
+        prompts.push(request);
+        return Promise.resolve(normalizedResponse("Answer after compaction."));
+      },
+      async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+        prompts.push(request);
+        yield await Promise.resolve({
+          type: "done",
+          response: normalizedResponse("Streamed answer."),
+        });
+      },
+    },
+  };
 }
 
 // A streaming ModelPort that records the prompt it is asked to stream, then yields one delta and one
@@ -1345,6 +1371,62 @@ describe("desktop chat SSE streaming handler", () => {
   });
 
   it.each(["buffered", "streamed"] as const)(
+    "withdraws prepared memory when it is switched off during %s prompt compaction",
+    async (mode) => {
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      const memoryDir = join(tmp, "prepared-memory-switch");
+      mkdirSync(memoryDir);
+      const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+      const fact = "I prefer fuchsia trestle tables.";
+      const original = insertAcceptedMemory(memoryVault, fact);
+      memoryVault.updateMemory(original.id, { pinned: true }, Date.now());
+      const { model, started, release, prompts } = pausedPromptCompaction();
+      try {
+        const handler = mode === "buffered" ? handleSendDesktopChat : handleSendDesktopChatStream;
+        const request = makeReq({
+          chatId: seedChat(),
+          projectPath: projectDir,
+          modelId: CHAT_MODEL,
+          content: "Original task documentation. ".repeat(1200),
+          memory: { enabled: true, context: {} },
+        });
+        const captured = captureResWithEvents();
+        const response = handler(
+          routeContext(request, captured.res),
+          deps(model, {
+            memoryVault,
+            contextProfile: deriveContextProfile({
+              maxInputTokens: 4096,
+              reservedOutputTokens: 1024,
+              safetyMarginTokens: 128,
+            }),
+          }),
+        );
+        await expect(Promise.race([started, response])).resolves.toBeUndefined();
+        store.writeMemoryPersonSetting(false);
+        release();
+        const settled = await response;
+        expect(prompts).toHaveLength(1);
+        expect(JSON.stringify(prompts[0]?.messages)).not.toContain(fact);
+        expect(
+          JSON.stringify(mode === "buffered" ? settled : captured.writes.join("")),
+        ).not.toContain(fact);
+        const event = sink.events.find(({ op }) => op === "memory.recall.withdrawn");
+        expect(
+          expectActivityLogProof(
+            "memory.recall.withdrawn.line",
+            formatActivityLogProofLine(event ?? {}),
+          ),
+        ).toMatchObject({ stage: "assembly", reason: "memory-off-person" });
+      } finally {
+        release();
+        memoryVault.close();
+      }
+    },
+  );
+
+  it.each(["buffered", "streamed"] as const)(
     "settles a legacy %s turn rejected during prompt preparation",
     async (mode) => {
       const chatId = seedChat();
@@ -1392,6 +1474,43 @@ describe("desktop chat SSE streaming handler", () => {
       expect(store.findChatById(chatId)?.updatedAt).toBe(original?.updatedAt);
     },
   );
+
+  it("withdraws the provider attempt grant when memory is switched off before a retry", async () => {
+    const memoryDir = join(tmp, "retry-memory-switch");
+    mkdirSync(memoryDir);
+    const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+    const fact = "I prefer ceramic blue cups.";
+    const original = insertAcceptedMemory(memoryVault, fact);
+    memoryVault.updateMemory(original.id, { pinned: true }, Date.now());
+    const { model, recorded } = streamingModel("An answer.");
+    try {
+      await handleSendDesktopChatStream(
+        routeContext(
+          makeReq({
+            chatId: seedChat(),
+            projectPath: projectDir,
+            modelId: CHAT_MODEL,
+            content: "What should I use?",
+            memory: { enabled: true, context: {} },
+          }),
+          captureRes().res,
+        ),
+        deps(model, { memoryVault }),
+      );
+      expect(JSON.stringify(recorded.request?.messages)).toContain(fact);
+      const admit = recorded.request?.attemptAdmission;
+      if (admit === undefined)
+        throw new Error("expected an admission check on the provider request");
+      const attempt = { promptTokens: 25, maxOutputTokens: 10 };
+      const first = admit(attempt);
+      expect(first).toBeDefined();
+      store.writeMemoryPersonSetting(false);
+      expect(() => admit(attempt)).toThrow("Memory was switched off.");
+    } finally {
+      memoryVault.close();
+    }
+  });
+
   it.each(["buffered", "streamed"] as const)(
     "settles a legacy %s turn when final assembly cannot fit",
     async (mode) => {

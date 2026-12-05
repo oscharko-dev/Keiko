@@ -27,7 +27,6 @@ import {
   admitFreshMemoryCapture,
   FORGOTTEN_MEMORY_SUPPRESSION_REASON,
   resolveMemoryCaptureAutonomyMode,
-  type MemoryCaptureSuppressionReason,
 } from "./memory-capture-policy.js";
 import {
   recordAutoAcceptedMemoryCaptureDecision,
@@ -38,6 +37,7 @@ import { isSuppressedByForgetTombstone } from "./memory-suppression.js";
 import {
   embedAndStoreMemory,
   insertSalienceMemoryWithNoveltyGate,
+  type NoveltyInsertOutcome,
   type NoveltyInsertOptions,
 } from "./memory-embedding.js";
 import {
@@ -62,7 +62,7 @@ type ExplicitStatementPersistence =
       readonly persisted: PersistedCapturedMemory;
       readonly confirmed: boolean;
     }
-  | { readonly kind: "suppressed"; readonly reason: MemoryCaptureSuppressionReason };
+  | Extract<NoveltyInsertOutcome, { readonly kind: "disabled" | "suppressed" }>;
 
 // The person's message before this one. The list holds this turn's own message already when the
 // caller admitted it first, so a same-text newest row is skipped.
@@ -231,7 +231,7 @@ async function storeUnlessKnownParaphrase(
     ...replacementOptions(vault, candidate),
     explicitStatement: true,
   });
-  if (outcome.kind === "suppressed") return outcome;
+  if (outcome.kind === "disabled" || outcome.kind === "suppressed") return outcome;
   if (outcome.kind === "inserted") {
     return {
       kind: "persisted",
@@ -253,7 +253,8 @@ async function storeUnlessKnownParaphrase(
 
 function rememberOutcome(
   result: ExplicitStatementPersistence,
-): "stored" | "confirmed" | "suppressed" {
+): "stored" | "confirmed" | "suppressed" | "memory-off" {
+  if (result.kind === "disabled") return "memory-off";
   if (result.kind === "suppressed") return "suppressed";
   return result.confirmed ? "confirmed" : "stored";
 }
@@ -343,7 +344,7 @@ export async function candidateActionFromOutcome(
     canonicalCapture,
     correlationId,
   );
-  if (result.kind === "suppressed") {
+  if (result.kind !== "persisted") {
     return {
       kind: "rejected",
       reason: result.reason,

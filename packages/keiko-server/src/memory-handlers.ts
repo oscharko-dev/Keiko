@@ -415,6 +415,11 @@ function memoryWithChatTitle(
   return title === undefined ? record : { ...record, sourceChatTitle: title };
 }
 
+function memoryWithinResponseGrant(deps: UiHandlerDeps, record: MemoryRecord): boolean {
+  const scopes = deps.memoryAuthorization?.authorizedScopes();
+  return scopes === undefined || scopeAuthorized(record.scope, scopes);
+}
+
 function redactMemories(deps: UiHandlerDeps, records: readonly MemoryRecord[]): unknown {
   return deps.redactor(records.map((record) => memoryWithChatTitle(deps, record)));
 }
@@ -1177,13 +1182,14 @@ function updateEditedMemory(
 
 function editCurrentMemoryVersion(
   ctx: RouteContext,
+  deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   id: MemoryId,
   input: EditInput,
 ): MemoryRecord | undefined {
   const attempts = input.expectedUpdatedAt === undefined ? MAX_MEMORY_EDIT_ATTEMPTS : 1;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const existing = vault.getMemory(id);
+    const existing = vault.getMemory(id, deps.memoryAuthorization?.authorizedScopes());
     if (existing === undefined) {
       logMemoryEditSettlement(ctx, attempt, "not-found");
       return undefined;
@@ -1212,12 +1218,18 @@ async function applyMemoryEdit(
   id: MemoryId,
   input: EditInput,
 ): Promise<RouteResult> {
-  const updated = editCurrentMemoryVersion(ctx, vault, id, input);
+  const updated = editCurrentMemoryVersion(ctx, deps, vault, id, input);
   if (updated === undefined) {
     return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
   }
-  if (typeof input.newBody === "string" && input.newBody.trim().length > 0) {
+  if (
+    typeof input.newBody === "string" ||
+    (input.sensitivity !== undefined && updated.provenance.sensitivity !== "public")
+  ) {
     await refreshMemoryEmbeddingAfterBodyEdit(deps, vault, updated.id, updated.body);
+  }
+  if (!memoryWithinResponseGrant(deps, updated)) {
+    return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
   }
   return { status: 200, body: { memory: redactMemory(deps, updated) } };
 }
@@ -1254,15 +1266,14 @@ export async function handleEditMemory(
   }
 }
 
-function correctedRecord(existing: MemoryRecord, input: EditInput): MemoryRecord {
-  const nowMs = Math.max(Date.now(), existing.updatedAt + 1);
+function correctedRecord(existing: MemoryRecord, input: EditInput, nowMs: number): MemoryRecord {
   const successor = {
     ...existing,
     ...buildEditPatch(input, existing),
     id: randomUUID() as MemoryId,
     createdAt: nowMs,
     updatedAt: nowMs,
-    validity: { validFrom: nowMs },
+    validity: { ...existing.validity, validFrom: Math.max(nowMs, existing.validity.validFrom) },
   };
   delete successor.payload;
   delete successor.staleReason;
@@ -1277,7 +1288,12 @@ async function commitMemoryCorrection(
   input: EditInput,
 ): Promise<RouteResult> {
   const reason = "The person corrected this memory.";
-  const candidate = correctedRecord(existing, input);
+  const nowMs = Math.max(Date.now(), existing.updatedAt + 1);
+  if (existing.validity.validUntil !== undefined && nowMs >= existing.validity.validUntil) {
+    logMemoryEditSettlement(ctx, 1, "conflict");
+    return changedMemoryResult();
+  }
+  const candidate = correctedRecord(existing, input, nowMs);
   const { record } = supersedeMemoryFact(
     vault,
     candidate,
@@ -1304,6 +1320,9 @@ async function commitMemoryCorrection(
     },
   );
   await embedAndStoreMemory(deps, vault, record.id, record.body);
+  if (!memoryWithinResponseGrant(deps, record)) {
+    return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
+  }
   return {
     status: 201,
     body: { correction: redactMemory(deps, record), originalMemoryId: existing.id },
@@ -1351,7 +1370,7 @@ function updateMemoryPin(
   id: MemoryId,
   pinned: boolean,
 ): RouteResult {
-  const record = vault.getMemory(id);
+  const record = vault.getMemory(id, deps.memoryAuthorization?.authorizedScopes());
   if (record === undefined) {
     return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
   }
@@ -1374,7 +1393,9 @@ function setMemoryPinned(ctx: RouteContext, deps: UiHandlerDeps, pinned: boolean
   } catch (err) {
     if (err instanceof MemoryStoragePreconditionError) return changedMemoryResult();
     if (err instanceof GovernanceError) {
-      return { status: err.code === "idempotent-noop" ? 409 : 400, body: governanceErrorBody(err) };
+      return err.code === "idempotent-noop"
+        ? changedMemoryResult()
+        : { status: 400, body: governanceErrorBody(err) };
     }
     if (!(err instanceof MemoryStorageError)) throw err;
     const operation = pinned ? "pin" : "unpin";

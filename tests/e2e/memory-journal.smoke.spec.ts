@@ -448,6 +448,30 @@ test("reclassifies an existing private memory and keeps its tags and wording @sm
   await expect(profile.getByRole("button", { name: fact, exact: true })).toHaveCount(0);
 });
 
+async function reconcileUnpinFromAnotherSession(
+  page: Page,
+  request: APIRequestContext,
+  row: Locator,
+  unpinPath: string,
+): Promise<void> {
+  const alreadyUnpinned = await request.post(unpinPath, { headers: MUTATION_HEADERS, data: {} });
+  expect(alreadyUnpinned.ok()).toBe(true);
+  const staleButton = row.getByRole("button", { name: /^Unpin / });
+  await expect(staleButton).toBeVisible();
+  const conflict = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === unpinPath && response.status() === 409,
+  );
+  await staleButton.click();
+  expect(await (await conflict).json()).toMatchObject({ error: { code: "CONFLICT" } });
+  await expect(row).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("heading", { name: "MemoriaViva" })
+      .or(page.getByRole("button", { name: /^(Pin|Unpin) / }))
+      .and(page.locator(":focus")),
+  ).toHaveCount(1);
+}
+
 test("pinning and unpinning in the memory window change the next answer's profile @smoke", async ({
   page,
   request,
@@ -459,7 +483,11 @@ test("pinning and unpinning in the memory window change the next answer's profil
   const profile = window.getByRole("region", { name: "What Keiko knows about you" });
   const row = profile.getByRole("listitem").filter({ hasText: fact });
   await expect(row.getByText(fact, { exact: true })).toBeVisible();
+  const pin = page.waitForResponse((response) =>
+    /\/api\/memory\/[^/]+\/pin$/u.test(new URL(response.url()).pathname),
+  );
   await row.getByRole("button", { name: `Pin ${fact.slice(0, 60)}`, exact: true }).click();
+  const unpinPath = new URL((await pin).url()).pathname.replace(/\/pin$/u, "/unpin");
   await expect(
     row.getByRole("button", { name: `Unpin ${fact.slice(0, 60)}`, exact: true }),
   ).toBeVisible();
@@ -500,7 +528,8 @@ test("pinning and unpinning in the memory window change the next answer's profil
   await page.getByRole("button", { name: "Close MemoriaViva window" }).click();
   await verifyProfileAnswer(chat, repinned);
   await openMemoryWindow(page);
-  await row.getByText(fact, { exact: true }).click();
+  await reconcileUnpinFromAnotherSession(page, request, row, unpinPath);
+  await window.getByText(fact, { exact: true }).click();
   await window.getByRole("button", { name: "Delete this memory" }).click();
   await expect(window.getByText("Memory removed", { exact: true })).toBeVisible();
 });

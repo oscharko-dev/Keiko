@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b6a4632e2986637ccd531b7a88215511d0019412a822bd2423d54d7af342f527",
+    "catalogDigest": "2e0b143566720c77cf2a6b656258502370fdf83c1f7c19cda28629a4af82f44c",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -25131,8 +25131,8 @@
         "analyzerProjection": "failure-cluster",
         "failureClasses": ["memory-embedding-request"],
         "proofIds": ["embedding.memory.failed.line"],
-        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:96",
-        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:371"]
+        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:100",
+        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:375"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -25182,8 +25182,8 @@
         "analyzerProjection": "timeline",
         "failureClasses": ["memory-embedding-request"],
         "proofIds": ["embedding.memory.succeeded.line"],
-        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:140",
-        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:413"]
+        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:144",
+        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:417"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -25221,8 +25221,8 @@
         "analyzerProjection": "capability",
         "failureClasses": ["memory-embedding-unavailable"],
         "proofIds": ["embedding.memory.unavailable.line"],
-        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:76",
-        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:347"]
+        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:80",
+        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:351"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43150,8 +43150,8 @@
         "analyzerProjection": "timeline",
         "failureClasses": ["memory-capture-novelty"],
         "proofIds": ["memory.capture.novelty-gate.line"],
-        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:200",
-        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:1095"]
+        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:204",
+        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:1126"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43223,8 +43223,8 @@
         "analyzerProjection": "timeline",
         "failureClasses": ["memory-embedding-invalidation"],
         "proofIds": ["memory.embedding.invalidated.line"],
-        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:162",
-        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:582"]
+        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:166",
+        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:612"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43257,8 +43257,8 @@
         "analyzerProjection": "failure-cluster",
         "failureClasses": ["memory-embedding-invalidation"],
         "proofIds": ["memory.embedding.invalidation-failed.line"],
-        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:126",
-        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:402"]
+        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:130",
+        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:406"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43291,8 +43291,8 @@
         "analyzerProjection": "timeline",
         "failureClasses": ["memory-embedding-invalidation"],
         "proofIds": ["memory.embedding.refresh.skipped.line"],
-        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:181",
-        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:600"]
+        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:185",
+        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:630"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43325,8 +43325,8 @@
         "analyzerProjection": "failure-cluster",
         "failureClasses": ["memory-embedding-storage"],
         "proofIds": ["memory.embedding.store-rejected.line"],
-        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:112",
-        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:397"]
+        "registrationSite": "packages/keiko-server/src/memory-embedding.ts:116",
+        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:401"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43814,6 +43814,46 @@
         "lifecycle": "state",
         "analyzerProjection": "timeline",
         "failureClasses": ["memory-switch"],
+        "op": "memory.recall.withdrawn",
+        "emitter": "memory-enablement-log.logWithdrawnRecall",
+        "proofIds": ["memory.recall.withdrawn.line"],
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "stage": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["assembly", "provider"]
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["memory-off-operator", "memory-off-person"]
+          }
+        },
+        "registrationSite": "packages/keiko-server/src/memory-enablement-log.ts:71",
+        "emitterSites": ["packages/keiko-server/src/memory-enablement-log.ts:98"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "owner": "keiko-server",
+        "causal": "none",
+        "releaseImpact": "patch",
+        "category": "memory",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["memory-switch"],
         "op": "memory.switch.operator.resolved",
         "emitter": "memory-enablement-log.logMemoryOperatorSwitchResolved",
         "fields": {
@@ -43835,8 +43875,8 @@
           }
         },
         "proofIds": ["memory.switch.operator.resolved.line"],
-        "registrationSite": "packages/keiko-server/src/memory-enablement-log.ts:20",
-        "emitterSites": ["packages/keiko-server/src/memory-enablement-log.ts:41"]
+        "registrationSite": "packages/keiko-server/src/memory-enablement-log.ts:21",
+        "emitterSites": ["packages/keiko-server/src/memory-enablement-log.ts:42"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43873,8 +43913,8 @@
           }
         },
         "proofIds": ["memory.switch.person.changed.line"],
-        "registrationSite": "packages/keiko-server/src/memory-enablement-log.ts:49",
-        "emitterSites": ["packages/keiko-server/src/memory-enablement-log.ts:66"]
+        "registrationSite": "packages/keiko-server/src/memory-enablement-log.ts:50",
+        "emitterSites": ["packages/keiko-server/src/memory-enablement-log.ts:67"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -65696,7 +65736,11 @@
         "requiredProductSurfaces": ["keiko-server"],
         "requiredLifecycleOperations": {
           "start": [],
-          "state": ["memory.switch.operator.resolved", "memory.switch.person.changed"],
+          "state": [
+            "memory.recall.withdrawn",
+            "memory.switch.operator.resolved",
+            "memory.switch.person.changed"
+          ],
           "end": [],
           "failure": [],
           "loss": []
@@ -65704,11 +65748,13 @@
         "requiredCausalOperations": [],
         "requiredLossOperations": [],
         "requiredProofOperations": [
+          "memory.recall.withdrawn",
           "memory.switch.operator.resolved",
           "memory.switch.person.changed"
         ],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": [
+          "memory.recall.withdrawn",
           "memory.switch.operator.resolved",
           "memory.switch.person.changed"
         ],
@@ -115015,12 +115061,20 @@
           "lifecycleTransitions": ["state"],
           "lifecycleOperations": {
             "start": [],
-            "state": ["memory.switch.operator.resolved", "memory.switch.person.changed"],
+            "state": [
+              "memory.recall.withdrawn",
+              "memory.switch.operator.resolved",
+              "memory.switch.person.changed"
+            ],
             "end": [],
             "failure": [],
             "loss": []
           },
           "causalEdges": [
+            {
+              "op": "memory.recall.withdrawn",
+              "mode": "none"
+            },
             {
               "op": "memory.switch.operator.resolved",
               "mode": "none"
@@ -115031,9 +115085,43 @@
             }
           ],
           "lossSignals": [],
-          "resourceSignals": ["memory.switch.operator.resolved", "memory.switch.person.changed"],
+          "resourceSignals": [
+            "memory.recall.withdrawn",
+            "memory.switch.operator.resolved",
+            "memory.switch.person.changed"
+          ],
           "replayReferences": [],
           "operations": [
+            {
+              "op": "memory.recall.withdrawn",
+              "owner": "keiko-server",
+              "category": "memory",
+              "lifecycle": "state",
+              "causal": "none",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "stage",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["memory.recall.withdrawn.line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
             {
               "op": "memory.switch.operator.resolved",
               "owner": "keiko-server",
@@ -130577,7 +130665,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1931",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1924",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -130889,7 +130977,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:324",
+      "site": "packages/keiko-server/src/memory-salience.ts:329",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131357,7 +131445,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2312",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2309",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131455,7 +131543,7 @@
     {
       "op": "chat.memory.auto-maintenance",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1483",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1476",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -133486,19 +133574,19 @@
     {
       "op": "embedding.memory.failed",
       "category": "embedding",
-      "site": "packages/keiko-server/src/memory-embedding.ts:98",
+      "site": "packages/keiko-server/src/memory-embedding.ts:102",
       "package": "keiko-server"
     },
     {
       "op": "embedding.memory.succeeded",
       "category": "embedding",
-      "site": "packages/keiko-server/src/memory-embedding.ts:142",
+      "site": "packages/keiko-server/src/memory-embedding.ts:146",
       "package": "keiko-server"
     },
     {
       "op": "embedding.memory.unavailable",
       "category": "embedding",
-      "site": "packages/keiko-server/src/memory-embedding.ts:78",
+      "site": "packages/keiko-server/src/memory-embedding.ts:82",
       "package": "keiko-server"
     },
     {
@@ -134487,7 +134575,7 @@
     {
       "op": "grounded.memory",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:3960",
+      "site": "packages/keiko-server/src/grounded-qa.ts:3961",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -134566,13 +134654,19 @@
     {
       "op": "invalidation-failed",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:566",
+      "site": "packages/keiko-server/src/memory-embedding.ts:543",
       "package": "keiko-server"
     },
     {
       "op": "invalidation-failed",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:594",
+      "site": "packages/keiko-server/src/memory-embedding.ts:581",
+      "package": "keiko-server"
+    },
+    {
+      "op": "invalidation-failed",
+      "category": "memory",
+      "site": "packages/keiko-server/src/memory-embedding.ts:624",
       "package": "keiko-server"
     },
     {
@@ -134987,7 +135081,7 @@
     {
       "op": "memory.capture.novelty-gate",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:202",
+      "site": "packages/keiko-server/src/memory-embedding.ts:206",
       "package": "keiko-server"
     },
     {
@@ -134999,25 +135093,25 @@
     {
       "op": "memory.embedding.invalidated",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:164",
+      "site": "packages/keiko-server/src/memory-embedding.ts:168",
       "package": "keiko-server"
     },
     {
       "op": "memory.embedding.invalidation-failed",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:128",
+      "site": "packages/keiko-server/src/memory-embedding.ts:132",
       "package": "keiko-server"
     },
     {
       "op": "memory.embedding.refresh.skipped",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:183",
+      "site": "packages/keiko-server/src/memory-embedding.ts:187",
       "package": "keiko-server"
     },
     {
       "op": "memory.embedding.store-rejected",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:114",
+      "site": "packages/keiko-server/src/memory-embedding.ts:118",
       "package": "keiko-server"
     },
     {
@@ -135054,7 +135148,7 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:1027",
+      "site": "packages/keiko-server/src/memory-salience.ts:1032",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -135104,6 +135198,12 @@
       "package": "keiko-server"
     },
     {
+      "op": "memory.recall.withdrawn",
+      "category": "memory",
+      "site": "packages/keiko-server/src/memory-enablement-log.ts:73",
+      "package": "keiko-server"
+    },
+    {
       "op": "memory.retrieval.semantic-disabled",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/memory-retrieval-signals.ts:504",
@@ -135120,20 +135220,20 @@
     {
       "op": "memory.salience",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:261",
+      "site": "packages/keiko-server/src/memory-salience.ts:266",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "memory.switch.operator.resolved",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-enablement-log.ts:22",
+      "site": "packages/keiko-server/src/memory-enablement-log.ts:23",
       "package": "keiko-server"
     },
     {
       "op": "memory.switch.person.changed",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-enablement-log.ts:51",
+      "site": "packages/keiko-server/src/memory-enablement-log.ts:52",
       "package": "keiko-server"
     },
     {
@@ -135563,19 +135663,19 @@
     {
       "op": "store-rejected",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:1221",
+      "site": "packages/keiko-server/src/memory-embedding.ts:1254",
       "package": "keiko-server"
     },
     {
       "op": "store-rejected",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:546",
+      "site": "packages/keiko-server/src/memory-embedding.ts:561",
       "package": "keiko-server"
     },
     {
       "op": "store-rejected",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:576",
+      "site": "packages/keiko-server/src/memory-embedding.ts:592",
       "package": "keiko-server"
     },
     {
@@ -136898,6 +136998,7 @@
     "memory.maintenance.candidates.selected",
     "memory.maintenance.retention-policy",
     "memory.person-setting.read",
+    "memory.recall.withdrawn",
     "memory.retrieval.semantic-disabled",
     "memory.retrieval.semantic-skipped",
     "memory.salience",

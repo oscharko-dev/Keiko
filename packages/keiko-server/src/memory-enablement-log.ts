@@ -3,7 +3,8 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { MemoryOperatorSwitchState } from "@oscharko-dev/keiko-contracts/bff-wire";
-import type { ServerLogSink } from "./observability/index.js";
+import { getServerLogger, type ServerLogSink } from "./observability/index.js";
+import type { MemoryCaptureDisabledReason } from "./memory-enablement.js";
 
 const MEMORY_SWITCH_OPERATION_BASE = {
   contractKind: "activity-log-operation",
@@ -64,5 +65,36 @@ export function logMemoryPersonSwitchChanged(
 ): void {
   sink.write(
     activityLogEvent(MEMORY_SWITCH_PERSON_OPERATION, { level: "info", correlationId }, change),
+  );
+}
+
+const MEMORY_RECALL_WITHDRAWN = defineActivityLogOperation({
+  ...MEMORY_SWITCH_OPERATION_BASE,
+  op: "memory.recall.withdrawn",
+  emitter: "memory-enablement-log.logWithdrawnRecall",
+  proofIds: ["memory.recall.withdrawn.line"],
+  fields: {
+    stage: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["assembly", "provider"],
+    },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["memory-off-operator", "memory-off-person"],
+    },
+  },
+});
+
+export function logWithdrawnRecall(
+  stage: "assembly" | "provider",
+  reason: MemoryCaptureDisabledReason,
+  correlationId: string | undefined,
+): void {
+  getServerLogger().info(() =>
+    activityLogEvent(MEMORY_RECALL_WITHDRAWN, { correlationId }, { stage, reason }),
   );
 }

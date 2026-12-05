@@ -231,8 +231,11 @@ import { markCommittedTurnForLearning } from "./memory-learning.js";
 import { memoryTurnEnabled } from "./memory-enablement.js";
 import {
   allowMemoryCaptureOutcome,
+  emptyMemoryResult,
+  memoryForPromptAssembly,
   memoryOffRememberNoticeFor,
   memoryRequestForRecall,
+  protectMemoryPromptRequest,
   refusedMemoryStatement,
 } from "./memory-turn-enablement.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
@@ -1337,17 +1340,7 @@ export function createAssistantMessage(
   });
 }
 
-export function emptyMemoryResult(enabled: boolean): ConversationMemoryResultWire {
-  return {
-    context: {
-      enabled,
-      text: "",
-      memories: [],
-      budget: { tokens: 0, used: 0 },
-    },
-    actions: [],
-  };
-}
+export { emptyMemoryResult };
 
 function recordConversationMemoryRetrieval(
   deps: UiHandlerDeps,
@@ -2064,7 +2057,7 @@ function finalizeGatewayAssembly(
   modelId: string | undefined,
   historyDocumentCandidates: number,
   memory: ConversationMemoryResultWire,
-): GatewayPromptAssembly {
+): MemoryPromptAssembly {
   if (selected === undefined) {
     throw new ContextOverflowError(
       "conversation prompt exceeds the effective input budget and cannot be assembled without overflow.",
@@ -2084,7 +2077,7 @@ function finalizeGatewayAssembly(
       compaction: selected.compaction,
       correlationId,
     });
-  return selected;
+  return { ...selected, memory };
 }
 
 // The standing profile rides with the system prompt, ahead of a rehydrated continuity context, so
@@ -2108,20 +2101,24 @@ function systemContextForTurn(
   );
 }
 
+type MemoryPromptAssembly = GatewayPromptAssembly & {
+  readonly memory: ConversationMemoryResultWire;
+};
+
 export function buildGatewayAssembly(
   deps: UiHandlerDeps,
   request: SendDesktopChatRequest,
-  memory: ConversationMemoryResultWire,
+  preparedMemory: ConversationMemoryResultWire,
   modelId: string | undefined,
   snapshot: GatewayTurnSnapshot,
   correlationId?: string,
-): GatewayPromptAssembly {
+): MemoryPromptAssembly {
+  const memory = memoryForPromptAssembly(deps, preparedMemory, correlationId);
   const currentUser = snapshot.history.find(
     (message) => message.id === snapshot.currentUserMessageId,
   );
-  if (currentUser === undefined) {
+  if (currentUser === undefined)
     throw new UiStoreError("INTERNAL", "Admitted chat turn is missing from its history.", 500);
-  }
   const historyPrefix = gatewayHistoryPrefix(snapshot);
   const selected = selectGatewayPromptAssembly({
     protectedSkill: deps.store.markdownSkills.forTurn(snapshot.currentUserMessageId),
@@ -2651,7 +2648,7 @@ function buildBufferedGatewayAssembly(
   modelId: string,
   gatewayTurn: GatewayTurnSnapshot,
   correlationId: string | undefined,
-): GatewayPromptAssembly {
+): MemoryPromptAssembly {
   const baseAssembly = buildGatewayAssembly(
     deps,
     request,
@@ -2675,7 +2672,7 @@ interface BufferedAssemblyAttempt {
   readonly signal: AbortSignal;
   readonly correlationId: string | undefined;
   readonly attempt: ContextWindowAttempt;
-  readonly observeAssembly?: ((assembly: GatewayPromptAssembly) => void) | undefined;
+  readonly observeAssembly?: ((assembly: MemoryPromptAssembly) => void) | undefined;
 }
 
 async function prepareBufferedGatewayAssembly(
@@ -2688,7 +2685,7 @@ async function prepareBufferedGatewayAssembly(
   },
   gatewayTurn: GatewayTurnSnapshot,
   run: BufferedAssemblyAttempt,
-): Promise<GatewayPromptAssembly> {
+): Promise<MemoryPromptAssembly> {
   const { request, modelId } = prepared;
   const { admitted, executionAdmission } = admission;
   const { signal, correlationId, attempt } = run;
@@ -2721,9 +2718,10 @@ async function prepareBufferedGatewayAssembly(
 }
 
 function callPreparedAssembly(
+  deps: UiHandlerDeps,
   model: BufferedModelPort,
   modelId: string,
-  assembly: GatewayPromptAssembly,
+  assembly: MemoryPromptAssembly,
   signal: AbortSignal,
   correlationId: string | undefined,
   toolTurn: ChatToolTurnPort | undefined,
@@ -2732,14 +2730,14 @@ function callPreparedAssembly(
     readonly retryFollows: ContextWindowAttempt["retryFollows"];
   },
 ): Promise<NormalizedResponse> {
-  const request = {
+  const request = protectMemoryPromptRequest(deps, assembly.memory, {
     modelId,
     messages: assembly.messages,
     ...gatewayAssemblyOutputAllocation(assembly),
     stream: false,
     logContext: { correlationId },
     reasoningScope: `chat:${continuation.chatId}`,
-  };
+  });
   return toolTurn === undefined
     ? model.call(request, signal)
     : toolTurn.call(model, request, signal, undefined, continuation.retryFollows);
@@ -2757,7 +2755,7 @@ async function assembleAndCallBuffered(
   },
   snapshot: GatewayTurnSnapshot,
   run: BufferedAssemblyAttempt,
-): Promise<{ assembly: GatewayPromptAssembly; response: NormalizedResponse } | RouteResult> {
+): Promise<{ assembly: MemoryPromptAssembly; response: NormalizedResponse } | RouteResult> {
   const { modelId } = prepared;
   const { signal: abortSignal, correlationId } = run;
   const assembly = await prepareBufferedGatewayAssembly(
@@ -2786,6 +2784,7 @@ async function assembleAndCallBuffered(
     deps.markdownSkillAuthority,
   );
   const response = await callPreparedAssembly(
+    deps,
     guarded,
     modelId,
     assembly,
@@ -2892,7 +2891,7 @@ async function executePreparedBufferedModelTurn(
   return finalizeAndRecordBufferedTurn(
     deps,
     prepared,
-    run.memory,
+    assembly.memory,
     { userMessage: outcome.admitted.userMessage, response },
     run.abortSignal,
     {
@@ -2913,8 +2912,8 @@ function callBufferedWithinWindow(
     readonly executionAdmission: DesktopChatExecutionAdmission;
   },
   run: PreparedBufferedRun,
-): Promise<{ assembly: GatewayPromptAssembly; response: NormalizedResponse } | RouteResult> {
-  let retainedAssembly: GatewayPromptAssembly | undefined;
+): Promise<{ assembly: MemoryPromptAssembly; response: NormalizedResponse } | RouteResult> {
+  let retainedAssembly: MemoryPromptAssembly | undefined;
   return withAdoptedContextWindowRetry(
     deps,
     {
@@ -4464,12 +4463,12 @@ function conversationImageDeliveryAllowed(
   );
 }
 
-export function assemblyWithConversationImages(
+export function assemblyWithConversationImages<Assembly extends GatewayPromptAssembly>(
   deps: UiHandlerDeps,
   request: SendDesktopChatRequest,
   modelId: string,
-  assembly: GatewayPromptAssembly,
-): GatewayPromptAssembly {
+  assembly: Assembly,
+): Assembly {
   const imageParts = conversationImageParts(deps, request, modelId);
   if (imageParts.length === 0) return assembly;
   const messages = withGatewayConversationImages(assembly.messages, imageParts);
@@ -4710,6 +4709,7 @@ async function buildRegenerateContext(
 ): Promise<{
   readonly messages: readonly GatewayConversationMessage[];
   readonly maxOutputTokens?: number;
+  readonly memory: ConversationMemoryResultWire;
 }> {
   const { modelId, turn, memoryRequest } = prepared;
   const executionRequest = await prepareDesktopChatPrompt(
@@ -4721,15 +4721,20 @@ async function buildRegenerateContext(
     correlationId,
     { operation: "chat.regeneration.rejected", userMessageId: turn.user.id },
   );
+  const admittedMemory = memoryForPromptAssembly(deps, memory, correlationId);
   const assembly = buildRegenerateGatewayAssembly(
     deps,
     executionRequest,
-    memory,
+    admittedMemory,
     modelId,
     turn.beforeAssistant,
     correlationId,
   );
-  return { messages: assembly.messages, ...gatewayAssemblyOutputAllocation(assembly) };
+  return {
+    messages: assembly.messages,
+    ...gatewayAssemblyOutputAllocation(assembly),
+    memory: admittedMemory,
+  };
 }
 
 function validateRegenerateCommit(
@@ -4792,15 +4797,16 @@ async function assembleAndCallRegeneration(
   memory: ConversationMemoryResultWire,
   signal: AbortSignal,
   correlationId: string | undefined,
-): Promise<NormalizedResponse | RouteResult> {
+): Promise<
+  | { readonly response: NormalizedResponse; readonly memory: ConversationMemoryResultWire }
+  | RouteResult
+> {
   const { modelId, executionAdmission } = prepared;
-  const { messages, maxOutputTokens } = await buildRegenerateContext(
-    deps,
-    prepared,
-    memory,
-    correlationId,
-    signal,
-  );
+  const {
+    messages,
+    maxOutputTokens,
+    memory: admittedMemory,
+  } = await buildRegenerateContext(deps, prepared, memory, correlationId, signal);
   if (requestSignalAborted(signal)) return requestCancelledResult();
   const model = bufferedModelAtProviderBoundary(
     deps,
@@ -4810,22 +4816,23 @@ async function assembleAndCallRegeneration(
     "chat.regeneration.rejected",
   );
   if (isRouteResult(model)) return model;
-  return withMarkdownSkillAdmission(
+  const response = await withMarkdownSkillAdmission(
     model,
     deps.store.markdownSkills,
     prepared.turn.user.id,
     deps.markdownSkillAuthority,
   ).call(
-    {
+    protectMemoryPromptRequest(deps, admittedMemory, {
       modelId,
       messages,
       ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
       stream: false,
       logContext: { correlationId },
       reasoningScope: `chat:${prepared.chat.id}`,
-    },
+    }),
     signal,
   );
+  return { response, memory: admittedMemory };
 }
 
 async function persistRegeneratedChatTurn(
@@ -4849,7 +4856,7 @@ async function persistRegeneratedChatTurn(
     );
     if (isRouteResult(response)) return response;
     if (requestSignalAborted(signal)) return requestCancelledResult();
-    return commitRegeneratedChatTurn(deps, prepared, memory, response);
+    return commitRegeneratedChatTurn(deps, prepared, response.memory, response.response);
   } catch (error) {
     return signal.aborted
       ? requestCancelledResult()

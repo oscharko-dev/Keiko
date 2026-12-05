@@ -1,26 +1,11 @@
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import type { MarkdownSkillReference } from "@oscharko-dev/keiko-contracts/bff-wire";
-import type { GatewayCallRequest, GatewayStreamChunk } from "@oscharko-dev/keiko-model-gateway";
+import type { GatewayCallRequest } from "@oscharko-dev/keiko-model-gateway";
+import { guardedModelPort, withAttemptCheck } from "./gateway-attempt-check.js";
 import type { MarkdownSkillStore } from "./store/markdownSkills.js";
 import { assertMarkdownSkillAuthority } from "./markdown-skill-authority.js";
 import { logMarkdownSkillWorkflowAttachment } from "./markdown-skill-log.js";
 import { withLeadingMarkdownSkillInstructions } from "./markdown-skill-prompt.js";
-
-type AttemptAdmission = NonNullable<GatewayCallRequest["attemptAdmission"]>;
-
-// Every physical attempt, a gateway retry included, passes `check` first; the request's own
-// admission, when it has one, then decides as before. Composes with it, never replaces it.
-function withAttemptCheck(request: GatewayCallRequest, check: () => void): GatewayCallRequest {
-  return {
-    ...request,
-    attemptAdmission: (input): ReturnType<AttemptAdmission> => {
-      check();
-      return request.attemptAdmission === undefined
-        ? { settle: (): void => undefined }
-        : request.attemptAdmission(input);
-    },
-  };
-}
 
 /** Narrow every physical attempt, including Gateway transport retries, to the pinned revision. */
 export function protectMarkdownSkillRequest(
@@ -47,24 +32,6 @@ export function withMarkdownSkillAdmission(
   const protect = (request: GatewayCallRequest): GatewayCallRequest =>
     protectMarkdownSkillRequest(request, library, messageId, authority);
   return guardedModelPort(model, protect);
-}
-
-function guardedModelPort(
-  model: ModelPort,
-  protect: (request: GatewayCallRequest) => GatewayCallRequest,
-): ModelPort {
-  const call: ModelPort["call"] = async (request, signal) => {
-    const response = await model.call(protect(request), signal);
-    return response;
-  };
-  if (model.callStream === undefined) return { call };
-  const stream = model.callStream.bind(model);
-  return {
-    call,
-    callStream: async function* (request, signal): AsyncIterable<GatewayStreamChunk> {
-      for await (const chunk of stream(protect(request), signal)) yield chunk;
-    },
-  };
 }
 
 /** The skill a workflow run was launched with, bound on the server when the run began. */

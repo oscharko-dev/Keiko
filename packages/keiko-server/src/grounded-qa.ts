@@ -15,7 +15,7 @@ import {
   type CanonicalTurnMemoryRequest,
   type ParsedConversationMemoryRequest,
 } from "./chat-handlers.js";
-import { memoryOffRememberNoticeFor } from "./memory-turn-enablement.js";
+import { memoryOffRememberNoticeFor, withMemoryPromptAdmission } from "./memory-turn-enablement.js";
 import {
   chatToolTurnCancellationSignal,
   createChatToolTurn,
@@ -3618,9 +3618,10 @@ async function runAdmittedGroundedAsk(
     if (staleReadiness !== undefined) {
       return settleGroundedChatTurn(memoryPrepared, deps, staleReadiness);
     }
+    const guarded = withMemoryPromptAdmission(deps, memoryPrepared.memory?.result);
     const result = await dispatchPreparedGroundedAsk(
       memoryPrepared,
-      { ...deps, groundedMemoryContextAvailable: hasAnswerOnlyContext(memoryPrepared) },
+      { ...guarded, groundedMemoryContextAvailable: hasAnswerOnlyContext(memoryPrepared) },
       runner,
       multiSource,
       hybrid,

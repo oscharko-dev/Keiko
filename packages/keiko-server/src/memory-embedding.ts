@@ -49,7 +49,11 @@ import type {
   MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
 import { currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
-import { memoryEffectivelyEnabled } from "./memory-enablement.js";
+import {
+  memoryCaptureDisabledReason,
+  memoryEffectivelyEnabled,
+  type MemoryCaptureDisabledReason,
+} from "./memory-enablement.js";
 import {
   FORGOTTEN_MEMORY_SUPPRESSION_REASON,
   REJECTED_MEMORY_SUPPRESSION_REASON,
@@ -531,16 +535,27 @@ export async function embedMemoryText(
 // Best-effort embed-on-capture. Stores the vector only while its captured body is still current.
 // A null embedding (no model / failure) is a no-op; a vault rejection (e.g. dimension/contract
 // guard) is swallowed so a malformed vector can never break the capture that already succeeded.
+function mayEmbedMemoryBody(vault: MemoryVaultStore, memoryId: MemoryId, text: string): boolean {
+  try {
+    const record = vault.getMemory(memoryId);
+    return record?.body === text && record.provenance.sensitivity === "public";
+  } catch (error) {
+    logEmbeddingStoreRejected("invalidation-failed", error);
+    return false;
+  }
+}
+
 export async function embedAndStoreMemory(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   memoryId: MemoryId,
   text: string,
 ): Promise<void> {
+  if (!mayEmbedMemoryBody(vault, memoryId, text)) return;
   const input = await embedMemoryText(deps, text, "document");
   if (input === null) return;
   try {
-    if (!vault.replaceEmbeddingForMemoryBody(memoryId, text, input)) logEmbeddingRefreshSkipped();
+    replaceCurrentEmbedding(vault, memoryId, text, input);
   } catch (error) {
     // gateEmbeddingInput / storage rejection — capture already succeeded; drop the embedding.
     logEmbeddingStoreRejected("store-rejected", error);
@@ -565,16 +580,31 @@ export async function refreshMemoryEmbeddingAfterBodyEdit(
     // A successful replacement can still recover from a failed initial invalidation.
     logEmbeddingStoreRejected("invalidation-failed", error);
   }
+  if (!mayEmbedMemoryBody(vault, memoryId, text)) return;
   const input = await embedMemoryText(deps, text, "document");
   if (input === null) {
     logUnavailableEditedEmbedding(vault, memoryId, text);
     return;
   }
   try {
-    if (!vault.replaceEmbeddingForMemoryBody(memoryId, text, input)) logEmbeddingRefreshSkipped();
+    replaceCurrentEmbedding(vault, memoryId, text, input);
   } catch (error) {
     logEmbeddingStoreRejected("store-rejected", error);
     logEmbeddingInvalidated("store-rejected");
+  }
+}
+
+function replaceCurrentEmbedding(
+  vault: MemoryVaultStore,
+  memoryId: MemoryId,
+  text: string,
+  input: MemoryEmbeddingInput,
+): void {
+  if (
+    !mayEmbedMemoryBody(vault, memoryId, text) ||
+    !vault.replaceEmbeddingForMemoryBody(memoryId, text, input)
+  ) {
+    logEmbeddingRefreshSkipped();
   }
 }
 
@@ -941,6 +971,7 @@ export type NoveltyInsertOutcome =
   // The local human already refused this fact (forgot or rejected it) and the candidate is a
   // PARAPHRASE of it: nothing was stored and nothing was reinforced.
   | { readonly kind: "suppressed"; readonly reason: MemoryCaptureSuppressionReason }
+  | { readonly kind: "disabled"; readonly reason: MemoryCaptureDisabledReason }
   // The model called it the same fact and no duplicate confirms that: nothing was stored.
   | { readonly kind: "unconfirmed" };
 
@@ -1166,6 +1197,9 @@ export async function insertSalienceMemoryWithNoveltyGate(
   const embedding = await embedMemoryText(deps, record.body, "document", options.signal);
   // A late provider response cannot write after the person's next Chat turn has started.
   assertCaptureNotCancelled(options.signal);
+  // The embedding can settle after Memory is switched off. Every Vault write below is synchronous.
+  const disabled = memoryCaptureDisabledReason(deps);
+  if (disabled !== undefined) return { kind: "disabled", reason: disabled };
   const embedded = embedding !== null;
   const scopeKind = record.scope.kind;
   const calibration = embedding === null ? {} : memoryEmbeddingCalibrationFor(deps.env, embedding);
@@ -1200,9 +1234,7 @@ export async function insertSalienceMemoryWithNoveltyGate(
     dedupThreshold,
     neighborCount,
   });
-  if (embedding !== null) {
-    storeEmbeddingAndLinks(deps, vault, inserted.id, embedding, neighbors, calibration);
-  }
+  storeEmbeddingAndLinks(deps, vault, inserted.id, embedding, neighbors, calibration);
   return { kind: "inserted", record: inserted };
 }
 
@@ -1210,10 +1242,11 @@ function storeEmbeddingAndLinks(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   id: MemoryRecord["id"],
-  embedding: MemoryEmbeddingInput,
+  embedding: MemoryEmbeddingInput | null,
   neighbors: ReturnType<typeof gatherScopeEmbeddings>,
   calibration: MemoryEmbeddingCalibration,
 ): void {
+  if (embedding === null) return;
   try {
     vault.upsertEmbedding(id, embedding);
   } catch (error) {

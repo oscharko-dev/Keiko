@@ -785,6 +785,15 @@ describe("what stays out of the way of a learned fact", () => {
     expect(accepted.find((record) => record.body === change)?.provenance.confidence).toBe(0.4);
     expect(liveBodies(vault, ctx)).toContain("Ich bevorzuge Tabellen");
     expect(recordsWith(vault, ctx, "proposed")).toEqual([]);
+    const request = {
+      content: "Bevorzuge ich Tabellen oder Listen in langen Berichten?",
+      memory: { enabled: true, budgetTokens: 900, context: {} },
+    } as unknown as SendDesktopChatRequest;
+    const retrieved = suppliedMemoryText(
+      await buildMemoryResult(request, makeDeps(vault, []), ctx),
+    );
+    expect(retrieved).toContain("Ich bevorzuge Tabellen");
+    expect(retrieved).not.toContain(change);
     const relation = sink.events.find((event) => event.op === "memory.learn.relation");
     if (relation === undefined) throw new Error("expected evidence for the independent record");
     expect(

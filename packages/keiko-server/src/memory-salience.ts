@@ -14,11 +14,12 @@ import type {
   ConversationMemoryActionWire,
   ConversationMemoryCaptureSurfaceWire,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
-import type {
-  MemoryId,
-  MemoryProposalId,
-  MemoryRecord,
-  MemoryScope,
+import {
+  isUnconfirmedMemoryUpdate,
+  type MemoryId,
+  type MemoryProposalId,
+  type MemoryRecord,
+  type MemoryScope,
 } from "@oscharko-dev/keiko-contracts/memory";
 import { findConfiguredCapability, type ResponseFormat } from "@oscharko-dev/keiko-model-gateway";
 import {
@@ -40,7 +41,11 @@ import {
   type MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
 import type { UiHandlerDeps } from "./deps.js";
-import { memoryEffectivelyEnabled, memoryTurnEnabled } from "./memory-enablement.js";
+import {
+  memoryEffectivelyEnabled,
+  memoryTurnEnabled,
+  type MemoryCaptureDisabledReason,
+} from "./memory-enablement.js";
 import { currentGatewayConfig } from "./deps.js";
 import { deploymentContentPolicy, strictRedactor } from "./content-redactor.js";
 import {
@@ -139,7 +144,7 @@ function gatherKnownFacts(
       limit: MAX_KNOWN_FACTS - known.length,
     });
     for (const record of records) {
-      if (record.provenance.sensitivity !== "public") continue;
+      if (record.provenance.sensitivity !== "public" || isUnconfirmedMemoryUpdate(record)) continue;
       seen.set(record.id, { status: record.status, updatedAt: record.updatedAt });
       known.push({
         id: record.id,
@@ -581,8 +586,11 @@ async function persistCandidate(
   trace.signal.throwIfAborted();
   if (outcome.kind === "confirmation") return confirmKnownFact(vault, outcome, trace);
   const { mode } = trace;
-  const refuse = (reason: RejectionReason): PersistedCandidate => {
+  const refuse = (reason: RejectionReason | MemoryCaptureDisabledReason): PersistedCandidate => {
     recordRelation(outcome, "refused", trace);
+    if (reason === "memory-off-person" || reason === "memory-off-operator") {
+      return { action: { kind: "rejected", reason }, disposition: "rejected" };
+    }
     return rejectedCandidate(deps, trace, outcome, reason);
   };
   if (!isPersistableMemoryCandidate(outcome)) return refuse(SENSITIVE_MEMORY_REJECTION_REASON);
@@ -601,10 +609,7 @@ async function persistCandidate(
       decision = settled;
     }),
   );
-  if (outcomeOfInsert.kind === "suppressed") {
-    // A PARAPHRASE of a fact the human already forgot or rejected. Nothing was stored and nothing
-    // was reinforced — this is a refusal, so it is audited and tallied as one, exactly like the
-    // exact-body suppression above.
+  if (outcomeOfInsert.kind === "suppressed" || outcomeOfInsert.kind === "disabled") {
     return refuse(outcomeOfInsert.reason);
   }
   if (outcomeOfInsert.kind === "unconfirmed") {

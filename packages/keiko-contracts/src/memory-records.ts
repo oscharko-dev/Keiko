@@ -203,6 +203,13 @@ export interface MemoryEdge {
 // profile until pinned again. It is not the person's label; surfaces hide it and edits keep it.
 export const PROFILE_EXCLUDED_MEMORY_TAG = "profile:excluded";
 
+export const UNCONFIRMED_MEMORY_UPDATE_REASON =
+  "A learned update was too weak to replace the earlier value.";
+
+export function isUnconfirmedMemoryUpdate(record: MemoryRecord): boolean {
+  return !record.pinned && record.staleReason === UNCONFIRMED_MEMORY_UPDATE_REASON;
+}
+
 /** The tags a person sees and edits: Keiko's own tags are left out. */
 export function personMemoryTags(tags: readonly string[]): readonly string[] {
   return tags.filter((tag) => tag !== PROFILE_EXCLUDED_MEMORY_TAG);
@@ -257,6 +264,9 @@ export function evaluateMemorySuppression(
   if (!isUnitInterval(staleConfidenceThreshold)) return undefined;
   const byStatus = suppressionByStatus(record.status);
   if (byStatus !== undefined) return byStatus;
+  if (record.status === "accepted" && isUnconfirmedMemoryUpdate(record)) {
+    return { suppressed: true, reason: "stale-low-confidence" };
+  }
   if (nowMs < record.validity.validFrom) return { suppressed: true, reason: "not-yet-valid" };
   if (record.validity.validUntil === undefined || record.validity.validUntil > nowMs) {
     return record.provenance.confidence > staleConfidenceThreshold

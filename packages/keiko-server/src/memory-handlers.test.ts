@@ -46,6 +46,7 @@ import type {
 } from "@oscharko-dev/keiko-model-gateway";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import {
+  handleCorrectMemory,
   handleDeleteMemory,
   handleEditMemory,
   handleForgetMemories,
@@ -1408,6 +1409,125 @@ describe("memory handlers", () => {
     expect(vault.getMemory(memoryId("memory-edit-2"))?.body).toBe("Body whose embed fails");
     expect(vault.getEmbedding(memoryId("memory-edit-2"))).toBeUndefined();
   });
+
+  it("returns the stale-window conflict code when a second session has already unpinned", () => {
+    const vault = makeVault();
+    const id = "pin-window-conflict";
+    vault.insertMemory(makeMemory(id, "Keep a short checklist", { pinned: true }));
+    const deps = makeDeps({ memoryVault: vault });
+    const unpin = (): RouteResult =>
+      handleUnpinMemory(makeCtx(`/api/memory/${id}/unpin`, {}, { id }), deps);
+    expect(unpin().status).toBe(200);
+    expect(unpin()).toMatchObject({ status: 409, body: { error: { code: "CONFLICT" } } });
+  });
+
+  it("keeps the original deadline when correcting a current memory", async () => {
+    const vault = makeVault();
+    const id = "timed-correction";
+    const now = Date.now();
+    const validUntil = now + 60_000;
+    const original = vault.insertMemory(
+      makeMemory(id, "Use tables for today's reports", {
+        validity: { validFrom: now - 1000, validUntil },
+      }),
+    );
+    const result = await handleCorrectMemory(
+      makeCtx(
+        `/api/memory/${id}/correct`,
+        { body: "Use a short table for today's reports" },
+        { id },
+      ),
+      makeDeps({ memoryVault: vault }),
+    );
+    expect(result).toMatchObject({
+      status: 201,
+      body: { correction: { validity: { validUntil } } },
+    });
+    expect(vault.getMemory(original.id)?.status).toBe("superseded");
+  });
+
+  it("refuses to revive an elapsed memory through a wording correction", async () => {
+    const vault = makeVault();
+    const id = "elapsed-correction";
+    const now = Date.now();
+    const original = vault.insertMemory(
+      makeMemory(id, "Use temporary report labels", {
+        validity: { validFrom: now - 2000, validUntil: now - 1000 },
+      }),
+    );
+    const result = await handleCorrectMemory(
+      makeCtx(`/api/memory/${id}/correct`, { body: "Use today's temporary report labels" }, { id }),
+      makeDeps({ memoryVault: vault }),
+    );
+    expect(result.status).toBe(409);
+    expect(vault.getMemory(original.id)).toEqual(original);
+    expect(vault.listMemoriesByScope(original.scope, { includeExpired: true })).toHaveLength(1);
+  });
+
+  it.each([
+    ["edit", handleEditMemory],
+    ["pin", handlePinMemory],
+    ["unpin", handleUnpinMemory],
+  ] as const)(
+    "refuses %s outside a restricted memory grant before mutation",
+    async (action, handle) => {
+      const vault = makeVault();
+      const id = "outside-mutation-grant";
+      const original = vault.insertMemory(
+        makeMemory(id, "Project report format", { pinned: action === "unpin" }),
+      );
+      const deps = makeDeps({
+        memoryVault: vault,
+        memoryAuthorization: {
+          reviewerId: reviewerId("limited-principal"),
+          authorizedScopes: () => [],
+        },
+      });
+      const result = await handle(
+        makeCtx(`/api/memory/${id}/${action}`, { body: "Unauthorized update" }, { id }),
+        deps,
+      );
+      expect(result.status).toBe(404);
+      expect(vault.getMemory(original.id)).toEqual(original);
+      expect(JSON.stringify(result.body)).not.toContain(original.body);
+    },
+  );
+
+  it.each([
+    ["edit", handleEditMemory, 200],
+    ["correct", handleCorrectMemory, 201],
+  ] as const)(
+    "keeps non-public wording out of the embedding request during %s",
+    async (action, handle, status) => {
+      const vault = makeVault();
+      const id = "sensitivity-mutation";
+      vault.insertMemory(makeMemory(id, "Use wide tables for reports"));
+      const embed = vi.fn((): Promise<OpenAIEmbeddingOutcome> =>
+        Promise.resolve({
+          ok: true,
+          value: { modelId: EMBEDDING_MODEL, vector: new Float32Array([1, 0]) },
+        }),
+      );
+      const result = await handle(
+        makeCtx(
+          `/api/memory/${id}/${action}`,
+          {
+            body: "The report uses a narrow table with six fields",
+            sensitivity: "confidential",
+          },
+          { id },
+        ),
+        makeDeps({
+          memoryVault: vault,
+          config: embeddingConfig(),
+          configPresent: true,
+          localKnowledgeEmbeddingRequest: embed,
+        }),
+      );
+      expect(result.status).toBe(status);
+      expect(embed).not.toHaveBeenCalled();
+    },
+  );
 
   it("forgets a memory only after acknowledgement and persists a body-free tombstone", async () => {
     const vault = makeVault();

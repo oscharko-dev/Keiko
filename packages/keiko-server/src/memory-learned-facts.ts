@@ -3,7 +3,12 @@
 
 import { randomUUID } from "node:crypto";
 
-import type { MemoryEdgeId, MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
+import {
+  UNCONFIRMED_MEMORY_UPDATE_REASON,
+  type MemoryEdgeId,
+  type MemoryId,
+  type MemoryRecord,
+} from "@oscharko-dev/keiko-contracts/memory";
 import {
   effectiveStrength,
   MEMORY_MAINTENANCE_DEFAULTS,
@@ -92,13 +97,14 @@ export function applyLearnedSupersession(
   seen: SeenFact | undefined,
 ): LearnedSupersession {
   const predecessor = vault.getMemory(predecessorId);
-  const strength = effectiveStrength(record, undefined, record.createdAt);
-  if (
-    seen === undefined ||
-    !isReplaceable(predecessor) ||
-    strength < MEMORY_MAINTENANCE_DEFAULTS.promoteStrength
-  ) {
+  if (seen === undefined || !isReplaceable(predecessor)) {
     return { record: vault.insertMemory(record) };
+  }
+  const strength = effectiveStrength(record, undefined, record.createdAt);
+  if (strength < MEMORY_MAINTENANCE_DEFAULTS.promoteStrength) {
+    return {
+      record: vault.insertMemory({ ...record, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON }),
+    };
   }
   return supersedeMemoryFact(vault, record, predecessor, seen);
 }

@@ -272,6 +272,35 @@ it.each([
   },
 );
 
+it("stops a prepared grounded memory prompt before a provider attempt after Memory is disabled", async () => {
+  const calls: GatewayCallRequest[] = [];
+  const { deps, root, chatId } = fixture(calls);
+  const switched = vi.fn(() => {
+    deps.store.writeMemoryPersonSetting(false);
+  });
+  await handleGroundedAsk(groundedRoute(root, chatId, CONTENT), {
+    ...deps,
+    modelPortFactory: (modelId) => {
+      const model = deps.modelPortFactory(modelId);
+      if (model === undefined) return undefined;
+      return {
+        call: (request, signal): Promise<NormalizedResponse> => {
+          if (JSON.stringify(request.messages).includes(MEMORY)) switched();
+          request.attemptAdmission?.({ promptTokens: 200, maxOutputTokens: 100 });
+          return model.call(request, signal);
+        },
+      };
+    },
+  }).catch((error: unknown) => {
+    expect(error).toMatchObject({
+      status: 409,
+      message: "Memory was switched off. Send your message again.",
+    });
+  });
+  expect(switched).toHaveBeenCalled();
+  expect(`${texts(calls, "system")}\n${texts(calls, "user")}`).not.toContain(MEMORY);
+});
+
 // PR #4568 review: compaction replaces the prompt with the model's summary, which no longer starts
 // with the person's "Merke dir". The memory-off notice reads the person's own words, so a clear
 // remember request with Chat memory off is still answered as not stored.

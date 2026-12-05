@@ -47,6 +47,7 @@ import type { UiHandlerDeps } from "./deps.js";
 import type { ChatMessage } from "./store/index.js";
 import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
+import { protectMemoryPromptRequest } from "./memory-turn-enablement.js";
 import type {
   ConversationMemoryResultWire,
   DesktopChatSendResponse,
@@ -458,7 +459,7 @@ async function streamAndPersist(
   const payload = await persistStreamedTurn(
     deps,
     prepared,
-    memory,
+    assembly.memory,
     turn,
     userMessage,
     controller.signal,
@@ -536,13 +537,13 @@ async function streamWindowAttempt(
   });
   run.observeAssembly(assembly);
   const request = protectMarkdownSkillRequest(
-    {
+    protectMemoryPromptRequest(deps, assembly.memory, {
       modelId: admitted.prepared.modelId,
       messages: assembly.messages,
       ...gatewayAssemblyOutputAllocation(assembly),
       logContext: { correlationId: ctx.correlationId },
       reasoningScope: `chat:${admitted.prepared.chat.id}`,
-    },
+    }),
     deps.store.markdownSkills,
     admitted.gatewayTurn.currentUserMessageId,
     deps.markdownSkillAuthority,
