@@ -130,6 +130,9 @@ before you change that area.
   the left rail (New chat, Files, then the histories).
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
+- **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the
+  `keiko-memory-*` packages or the server's `memory-*.ts` modules behind ports; `chat-handlers.ts`
+  and `grounded-qa.ts` call them and decide nothing about memory themselves (#4637).
 - **Second `dev` integrator (2026-12-04):** `HendrikD2005` may merge into `dev` and arm native
   auto-merge under the same preconditions as `oscharko`; releases and review dismissal stay with
   `oscharko`, and no other account integrates (ADR-0135).

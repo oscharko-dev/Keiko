@@ -29,6 +29,10 @@ to the pages that hold the detail.
 The domain packages are pure or take injected ports. Model calls and Activity Log lines come from
 the server.
 
+New memory logic goes into these packages or into the server's `memory-*.ts` modules, not into the
+chat path (`chat-handlers.ts`, `grounded-qa.ts`), which only calls them
+([owner decision of 2026-12-05](../owner-decisions.md#memory-logic-stays-out-of-the-chat-path-2026-12-05)).
+
 ## The path of a fact
 
 ### 1. The person writes a message
