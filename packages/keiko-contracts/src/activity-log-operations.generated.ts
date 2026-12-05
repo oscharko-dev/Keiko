@@ -49763,6 +49763,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         values: ["complete", "busy", "failed", "not-needed"],
       },
+      phase: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["migration", "resumed"],
+      },
       storeSchemaVersion: {
         type: "integer",
         dataClass: "safe-version",

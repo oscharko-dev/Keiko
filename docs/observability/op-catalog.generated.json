@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "71f302b322edcf468abcdf72703e58d170940c52f32fecddcf9e627a2bb5eef3",
+    "catalogDigest": "dddc3b839f0b4fca422d9f38ded6e0a3dc290bb5c31b3190ade9a42022ff58c0",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -51691,6 +51691,12 @@
             "required": true,
             "values": ["complete", "busy", "failed", "not-needed"]
           },
+          "phase": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["migration", "resumed"]
+          },
           "storeSchemaVersion": {
             "type": "integer",
             "dataClass": "safe-version",
@@ -51709,8 +51715,8 @@
         "failureClasses": ["ui-store-migration"],
         "proofIds": ["store.grounded-memory.purged.count"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/groundedMemoryPurge.ts:16",
-        "emitterSites": ["packages/keiko-server/src/store/groundedMemoryPurge.ts:152"]
+        "registrationSite": "packages/keiko-server/src/store/groundedMemoryPurge.ts:22",
+        "emitterSites": ["packages/keiko-server/src/store/groundedMemoryPurge.ts:223"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -124402,6 +124408,12 @@
                   "required": true
                 },
                 {
+                  "name": "phase",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
                   "name": "purgedCount",
                   "type": "integer",
                   "dataClass": "count",
@@ -135014,8 +135026,15 @@
     },
     {
       "op": "store.grounded-memory.purged",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/store/groundedMemoryPurge.ts:206",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "store.grounded-memory.purged",
       "category": "setup",
-      "site": "packages/keiko-server/src/store/groundedMemoryPurge.ts:19",
+      "site": "packages/keiko-server/src/store/groundedMemoryPurge.ts:25",
       "package": "keiko-server"
     },
     {

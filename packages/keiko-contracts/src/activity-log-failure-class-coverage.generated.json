@@ -55326,6 +55326,12 @@
               "required": true
             },
             {
+              "name": "phase",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
               "name": "purgedCount",
               "type": "integer",
               "dataClass": "count",
