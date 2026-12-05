@@ -5,6 +5,8 @@ import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/go
 const POLITE = /^(?:(?:please|bitte|can you|could you|kannst du) ){0,3}/iu;
 const EXACT_FIELDS = /^apply github operation (github\.[a-z-]+) with (\{.*\})$/isu;
 const CREATE_ISSUE = /^(?:create (?:an? )?issue titled |erstelle (?:ein )?issue mit titel )/iu;
+const COMMENT_COMMAND =
+  /^(comment on (?:issue|pr|pull request) #([1-9]\d{0,14})(?: in ([\w.-]{1,39}\/[\w.-]{1,100}))?): /iu;
 const QUOTES = [
   ["'", "'"],
   ["‘", "’"],
@@ -129,18 +131,26 @@ function numberTargets(number: number): readonly [string, string, string] {
   return [`issue #${String(number)}`, `PR #${String(number)}`, `pull request #${String(number)}`];
 }
 
-function commentEffect(text: string, fields: CatalogJsonObject): boolean {
+export function githubWriteTargetText(text: string): string {
+  return COMMENT_COMMAND.exec(text.trim().replace(POLITE, ""))?.[1] ?? text;
+}
+
+function commentEffect(text: string, input: GitHubEverydayWriteInput): boolean {
+  const { repository, binding, arguments: args } = input;
+  const { repository: _selector, ...fields } = args;
   const { number, body } = fields;
   if (typeof number !== "number" || typeof body !== "string") return false;
-  return (
-    isDeepStrictEqual(fields, { number, body }) &&
-    numberTargets(number).some((target) => {
-      const prefix = `comment on ${target}: `;
-      const start = text.charAt(prefix.length);
-      const delimited = start === '"' || QUOTES.some(([open]) => start === open);
-      return follows(text, prefix, delimited ? quoted(body) : [body]);
-    })
-  );
+  if (!isDeepStrictEqual(fields, { number, body })) return false;
+  const command = COMMENT_COMMAND.exec(text);
+  if (command === null || Number(command[2]) !== number) return false;
+  const selected = command[3]?.toLowerCase();
+  if (selected === undefined) {
+    if (repository.id !== binding.scope.defaultRepositoryId) return false;
+  } else if (selected !== `${repository.owner}/${repository.name}`.toLowerCase()) return false;
+  const payload = text.slice(command[0].length);
+  const first = payload.charAt(0);
+  const delimited = first === '"' || QUOTES.some(([open]) => first === open);
+  return delimited ? quoted(body).includes(payload) : payload === body;
 }
 
 function reviewerEffect(
@@ -271,9 +281,9 @@ export function exactGitHubWriteEffect(text: string, input: GitHubEverydayWriteI
   const command = raw.replace(/[.!?]$/u, "");
   if (exactFields(command, input)) return true;
   const { operation, repository } = input;
+  if (operation === "github.comment-issue") return commentEffect(raw, input);
   const { repository: _selector, ...fields } = input.arguments;
   const isDefault = repository.id === input.binding.scope.defaultRepositoryId;
-  if (operation === "github.comment-issue") return isDefault && commentEffect(raw, fields);
   const location = ` in ${repository.owner}/${repository.name}`;
   const namesRepository = command.toLowerCase().endsWith(location.toLowerCase());
   if (!namesRepository && !isDefault) return false;

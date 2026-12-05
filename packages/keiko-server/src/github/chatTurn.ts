@@ -32,6 +32,7 @@ import {
 } from "./chatAuthority.js";
 import type { ResolvedGitHubPod } from "./podRuntime.js";
 import { createGitHubChatReviews } from "./chatReviews.js";
+import { githubWriteTargetText } from "./chatWriteEffect.js";
 import type { GitHubWaitForConsent } from "./reviewApproval.js";
 
 import type { GitHubChatReviewRequest } from "./reviewIntent.js";
@@ -318,11 +319,12 @@ export function writeTargetFor(
   content: string,
   pod: ResolvedGitHubPod,
 ): (input: GitHubEverydayWriteInput) => boolean {
-  const links = linkedPulls(content.replace(/\/issues\/(?=[1-9]\d*\b)/gu, "/pull/"), pod);
-  const prose = content.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ");
+  const targetText = githubWriteTargetText(content);
+  const links = linkedPulls(targetText.replace(/\/issues\/(?=[1-9]\d*\b)/gu, "/pull/"), pod);
+  const prose = targetText.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ");
   const candidates = repositoryCandidates(prose, pod);
   const named = new Set([...links.map(({ number }) => number), ...namedNumbers(prose, new Set())]);
-  const mentioned = writeRepositories(prose, candidates, writeRepositoryLinks(content, pod));
+  const mentioned = writeRepositories(prose, candidates, writeRepositoryLinks(targetText, pod));
   return (input) => {
     const slug = `${input.repository.owner}/${input.repository.name}`.toLowerCase();
     if (mentioned === undefined) return false;

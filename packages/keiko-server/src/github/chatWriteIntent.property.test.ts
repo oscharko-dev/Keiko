@@ -357,3 +357,19 @@ it("refuses unpaired references to two Pod repositories for numbered and unnumbe
     );
   }
 });
+
+it("keeps repository names, pull links and issue numbers in the comment body out of write targeting", () => {
+  const body = "See #8 and https://github.com/team/first/pull/7. The tests pass in team/first.";
+  const input = {
+    ...merge(7, "squash", repositories[1]),
+    operation: "github.comment-issue" as const,
+    arguments: { number: 7, body },
+  };
+  const selected = writeTargetFor(`Comment on issue #7 in other/second: ${body}`, pod);
+  expect(selected(input)).toBe(true);
+  expect(selected({ ...input, repository: repositories[0] })).toBe(false);
+  expect(selected({ ...input, arguments: { number: 8, body } })).toBe(false);
+  const defaultTarget = writeTargetFor(`Comment on issue #7: Review it in other/second.`, pod);
+  expect(defaultTarget(input)).toBe(false);
+  expect(defaultTarget({ ...input, repository: repositories[0] })).toBe(true);
+});

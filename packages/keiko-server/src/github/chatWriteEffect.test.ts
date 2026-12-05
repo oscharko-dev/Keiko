@@ -151,6 +151,28 @@ it("keeps descriptive and underspecified effects subject to a decision", () => {
   expect(exactGitHubWriteEffect('Rename issue #7 to "Example" in team/second', update)).toBe(true);
 });
 
+it("binds a comment's repository before its exact body", () => {
+  const body = "The tests pass in team/first. See #8.";
+  const fields = { number: 7, body };
+  const defaultWrite = write("github.comment-issue", fields);
+  const selectedWrite = {
+    ...defaultWrite,
+    repository: second,
+    arguments: { ...fields, repository: "team/second" },
+  };
+  const command = `Comment on issue #7 in TEAM/second: ${body}`;
+  expect(exactGitHubWriteEffect(command, selectedWrite)).toBe(true);
+  expect(exactGitHubWriteEffect(command, defaultWrite)).toBe(false);
+  expect(exactGitHubWriteEffect(`Comment on issue #7: ${body}`, defaultWrite)).toBe(true);
+  expect(exactGitHubWriteEffect(`Comment on issue #7: ${body}`, selectedWrite)).toBe(false);
+  expect(
+    exactGitHubWriteEffect(command, {
+      ...selectedWrite,
+      arguments: { ...fields, body: "Changed." },
+    }),
+  ).toBe(false);
+});
+
 it("matches explicit fields after capture by the production catalog", () => {
   const operation = "github.update-issue";
   const definition = githubWriteOperations.find(({ tool }) => tool === operation);
