@@ -1084,3 +1084,10 @@ The final label pass renamed the GitHub review details summary in English and Ge
 nine-case producer passed on Linux arm64 with Node 26.13.1, including real BFF outage recovery.
 The three producer records bind the revised catalogs and pass the freshness gate; the published
 captures are kept from the earlier run.
+
+The Release 2 gate repair (#4613) changed the German optional catalog and the GitHub result view.
+The complete nine-case producer passed in 2.3 minutes on Linux arm64 with Node 26.13.1, including
+real BFF outage recovery. The three producer records bind the revised sources and pass the
+freshness gate; the published captures are kept from the earlier run. The same Linux build recorded
+the editor bundle evidence (423 static export files), which passes
+`npm run check:editor-release-evidence`.
