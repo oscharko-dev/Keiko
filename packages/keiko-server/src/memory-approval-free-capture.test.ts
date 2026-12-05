@@ -1,6 +1,6 @@
 // #4206: a routine private fact is in use at once, in every mode, with nobody asked to approve it.
 // Hard denials stay first, confidential content and personal identifiers are refused, an explicit
-// operator restriction still holds facts for review, and every decision reaches the Journal and
+// operator restriction refuses routine facts, and every decision reaches the Journal and
 // the Activity Log body-free. Real vault, real evidence ledger, scripted model.
 
 import { afterEach, describe, expect, it } from "vitest";
