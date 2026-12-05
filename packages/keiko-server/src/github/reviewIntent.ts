@@ -33,7 +33,7 @@ export function gitHubReplyRequiresConfirmation(mode: ReviewMode): boolean {
 // instructions. Only the current person's own request can add it to the model's catalog.
 const CHANGE_VERBS = new Set(
   [
-    "create file open reopen close update edit rename replace change set add remove delete apply assign unassign tag untag label unlabel mark request post comment publish merge resolve link connect cross-link",
+    "create file open reopen close update edit rename replace change set clear add remove delete apply assign unassign tag untag label unlabel mark request post comment publish merge resolve link connect cross-link",
     "erstelle erstellen eröffne eröffnen öffne öffnen schließe schließen schliess schliesse schliessen aktualisiere aktualisieren bearbeite bearbeiten ersetze ersetzen ändere ändern benenne umbenennen setze setzen füge hinzufügen entferne entfernen lösche löschen weise zuweisen markiere markieren fordere anfordern kommentiere kommentieren veröffentliche veröffentlichen mergen führe zusammenführen löse lösen verknüpfe verknüpfen verlinke verlinken verbinde verbinden",
   ]
     .join(" ")
@@ -72,13 +72,16 @@ const TARGET_NOUNS = new Set(
 );
 const QUOTE_END: ReadonlyMap<string, string> = new Map([
   ['"', '"'],
+  ["‘", "’"],
   ["“", "”"],
   ["„", "“"],
   ["`", "`"],
 ]);
-const NEGATED = /(?:^|\s)(?:don['’]t|not|never|without|nicht|nie|ohne|kein(?:e[rmns]?)?)(?:\s|$)/u;
+const PROHIBITION =
+  /(?:^|[\s,:])(?:don['’]t|not|never|nicht|nie|keinesfalls|keineswegs)(?=[\s,:]|$)/u;
+const NEGATIVE_PREFIX = /^(?:without|ohne|kein(?:e[rmns]?)?)(?:\s|$)/u;
 const HYPOTHETICAL =
-  /^(?:how|wie|if|wenn|falls|should|soll(?:te)?|what if|can i|could i|könnte ich)\b/u;
+  /^(?:how|wie|if|wenn|falls|after|once|sobald|nachdem|should|soll(?:te)?|what if|can i|could i|könnte ich)\b/u;
 const FINAL_CHANGE_VERBS = new Set(
   "schließt schliesst geschlossen löschst gelöscht öffnest eröffnet geöffnet erstellst erstellt änderst geändert aktualisierst aktualisiert bearbeitest bearbeitet entfernst entfernt hinzufügst hinzugefügt zusammenführst verbindest verlinkst kommentierst markierst zuweist closed reopened merged updated removed deleted created assigned added".split(
     " ",
@@ -114,12 +117,29 @@ function namesGitHubTarget(request: string): boolean {
   return false;
 }
 
+export function hasGitHubProhibition(command: string): boolean {
+  return PROHIBITION.test(command) || NEGATIVE_PREFIX.test(command);
+}
+
+function affirmativeGitHubClause(request: string): boolean {
+  return (
+    !hasGitHubProhibition(request) &&
+    !HYPOTHETICAL.test(request) &&
+    !NOUN_PHRASE.test(request) &&
+    !READ_REQUEST.test(request) &&
+    namesGitHubTarget(request)
+  );
+}
+
 function changeClause(clause: string): boolean {
-  const request = removeRequestPrefixes(clause);
-  if (NOUN_PHRASE.test(request) || READ_REQUEST.test(request) || !namesGitHubTarget(request))
-    return false;
+  const request =
+    removeRequestPrefixes(clause)
+      .split(/:(?= |$)/u, 1)[0]
+      ?.trim() ?? "";
+  if (!affirmativeGitHubClause(request)) return false;
   const [first] = request.split(" ", 1);
   if (CHANGE_VERBS.has(first ?? "") || /^(?:squash|rebase)[ -]merge\b/u.test(request)) return true;
+  if (/^mach(?:e)? (?:das )?issue\b/u.test(request) && request.endsWith(" zu")) return true;
   return finalChangeRequested(request, request !== clause);
 }
 
@@ -135,7 +155,14 @@ function finalChangeRequested(request: string, addressed: boolean): boolean {
 
 function changeSentence(text: string): boolean {
   const sentence = text.trim();
-  if (HYPOTHETICAL.test(sentence) || NEGATED.test(sentence)) return false;
+  const command = removeRequestPrefixes(sentence);
+  if (
+    HYPOTHETICAL.test(command) ||
+    NEGATIVE_PREFIX.test(command) ||
+    PROHIBITION.exec(command)?.index === 0 ||
+    command.startsWith("do not ")
+  )
+    return false;
   return sentence.split(/ (?:and then|then|and|und dann|dann|und) /u).some(changeClause);
 }
 
@@ -144,7 +171,9 @@ function unquotedText(text: string): string {
   let start = 0;
   let index = 0;
   while (index < text.length) {
-    const endQuote = QUOTE_END.get(text.charAt(index));
+    const character = text.charAt(index);
+    const startOfWord = index === 0 || /[\s:(]/u.test(text.charAt(index - 1));
+    const endQuote = character === "'" && startOfWord ? "'" : QUOTE_END.get(character);
     if (endQuote === undefined) {
       index++;
       continue;

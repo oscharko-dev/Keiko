@@ -18,6 +18,7 @@ import {
   type GitHubReviewSubmitPorts,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ChatToolMutationStore } from "../store/chatToolMutationTypes.js";
+import { hasGitHubProhibition } from "./reviewIntent.js";
 
 type Guard = Pick<GitHubReviewSubmitPorts, "current" | "consume">;
 type Transport = Pick<GitHubReviewSubmitPorts, "read" | "write" | "current" | "failureLog"> & {
@@ -104,6 +105,7 @@ export function requestedMerge(text: string, input: GitHubEverydayWriteInput): b
     .trim()
     .replace(POLITE, "")
     .replace(/[.!?]$/u, "");
+  if (hasGitHubProhibition(command.toLowerCase())) return false;
   const verb = /^(?:(squash|rebase)[ -])?(?:merge(?: bitte)?|führe|merg bitte)\s+/iu.exec(command);
   if (
     verb === null ||

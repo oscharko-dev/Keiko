@@ -167,6 +167,10 @@ it("rejects negated, hypothetical, conflicting and compound merge requests for t
           strategy + " " + bare + " using " + alternate,
           full + " and delete the branch",
           german + " nicht zusammen",
+          "Bitte nicht: " + german + " zusammen",
+          "Führe keinesfalls " + reference + " zusammen",
+          "Führe ohne Freigabe " + reference + " zusammen",
+          "Nicht ausführen: " + german + " zusammen",
           "Soll ich " + reference + " zusammenführen?",
           "Wenn ich " + reference + " zusammenführe",
           `${german} mit ${strategy} und mit ${alternate} zusammen`,
@@ -179,7 +183,7 @@ it("rejects negated, hypothetical, conflicting and compound merge requests for t
   });
   const runs = propertySettings({ name }).runs;
   expect(accepted).toBe(15 * runs);
-  expect(rejected).toBe(78 * runs);
+  expect(rejected).toBe(90 * runs);
 });
 it("refuses an ambiguous same-number mutation whichever allowed repository the model selects", async () => {
   const name = "ambiguous repository-number pairs never authorize one write";
@@ -254,10 +258,19 @@ it("recognizes inflected requests and withholds writes for coordinated reads and
         "Let's merge #" + n,
         "Merge https://github.com/team/first/pull/" + n,
         "Issue #" + n + " schließen",
+        "Create an issue without labels",
+        "Erstelle ein Issue ohne Label",
+        "Schließe Issue #" + n + " und lösche nicht den Branch",
+        "Close #" + n + " and don't touch the PR",
+        "Comment on #" + n + ": not reproducible on main",
+        "Mach Issue #" + n + " zu",
       ])
         expect(requestsGitHubChange(prompt), prompt).toBe(true);
       for (const prompt of [
         "Don't close #" + n,
+        "Don't close #" + n + " and delete the branch",
+        "Do not close #" + n + " and delete the branch",
+        "Bitte nicht Issue #" + n + " schließen und lösche den Branch",
         "Wie schließe ich ein Issue?",
         "Should I close #" + n + "?",
         "Kannst du Issue #" + n + " bitte nicht schließen?",
@@ -268,6 +281,10 @@ it("recognizes inflected requests and withholds writes for coordinated reads and
         "Show the unclosed quote: `close #" + n + " and delete main",
         "Should I close #" + n + " and delete the branch?",
         "Please explain how to get issue #" + n + " closed.",
+        "Wenn die Prüfungen grün sind, führe PR #" + n + " zusammen",
+        "If the checks pass, merge PR #" + n,
+        "Bitte keinesfalls Issue #" + n + " schließen",
+        "Mach Issue #" + n + " bitte nicht zu",
       ])
         expect(requestsGitHubChange(prompt), prompt).toBe(false);
     },

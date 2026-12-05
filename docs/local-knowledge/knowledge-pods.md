@@ -460,9 +460,10 @@ A named repository must belong to this Pod. A search without a repository can co
 the set; each result page identifies the repository it came from.
 
 In **Ask for approval** and **Supervised workspace**, Chat shows the repository and proposed
-arguments before changing an issue, pull request, branch or review thread. In **Full access**, a
-standard change uses the current authority and repository scope directly. The provider reads
-each write back from GitHub. An explicit merge request such as
+arguments before changing an issue, pull request, branch or review thread. In **Full access**, Chat
+can execute the exact change requested within the current repository scope. If it needs a decision
+about proposed fields, it shows the same approval card. The provider reads each write back from
+GitHub. An explicit merge request such as
 `Squash merge pull request #42 in example/project` always shows a separate approval with the head,
 base and strategy. A blocked or uncertain operation is shown in its result card.
 

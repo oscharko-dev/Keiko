@@ -3,7 +3,34 @@ import {
   requestedChatReplyComment,
   requestedReplyComment,
   requestedReviewEvent,
+  requestsGitHubChange,
 } from "./reviewIntent.js";
+
+it.each([
+  "Create an issue without labels",
+  "Erstelle ein Issue ohne Label",
+  "Schließe Issue #5 und lösche nicht den Branch",
+  "Close #5 and don't touch the PR",
+  "Comment on #7: not reproducible on main",
+  "Mach Issue #5 zu",
+  "Rename issue #7 to ‘Do not reopen’.",
+  "Rename issue #7 to 'Do not reopen'.",
+])("admits an affirmative GitHub clause in %j", (command) => {
+  expect(requestsGitHubChange(command)).toBe(true);
+});
+
+it.each([
+  "If the checks pass, merge PR #7",
+  "Wenn die Prüfungen grün sind, führe PR #7 zusammen",
+  "Bitte keinesfalls Issue #5 schließen",
+  "Schließe bitte Issue #5 nicht",
+  "Nicht ausführen: Schließe Issue #5",
+  "Mach Issue #5 bitte nicht zu",
+  "Explain the example ‘Close issue #7’.",
+  "Explain the example 'Close issue #7'.",
+])("keeps conditional or negated GitHub commands out of the write catalog in %j", (command) => {
+  expect(requestsGitHubChange(command)).toBe(false);
+});
 
 it.each([
   "Publish it as a comment, do not approve",
