@@ -269,8 +269,9 @@ function linkedPulls(content: string, pod: ResolvedGitHubPod): readonly PullLink
   return [...found.values()];
 }
 
-const WRITE_REPOSITORY_LOCATION =
-  /\b(?:in|im|on|of|from|aus|von|repository|repo)\s{1,8}(?:(?:the|dem|der)\s{1,8})?(?:(?:repository|repo)\s{1,8})?([a-z0-9][a-z0-9._/-]{0,163}\b)/giu;
+const WRITE_REPOSITORY_LOCATION = /\b(?:in|im|on|of|from|aus|von|repository|repo)\s{1,8}/giu;
+const WRITE_REPOSITORY_TARGET =
+  /^(?:(?:the|dem|der)\s{1,8})?(?:(?:repository|repo)\s{1,8})?([a-z0-9][a-z0-9._/-]{0,163}\b)/iu;
 
 function writeRepositoryLinks(content: string, pod: ResolvedGitHubPod): ReadonlySet<string> {
   const targets = new Set<string>();
@@ -293,7 +294,8 @@ function writeRepositories(
 ): ReadonlySet<string> | undefined {
   const targets = new Set(links);
   for (const match of prose.matchAll(WRITE_REPOSITORY_LOCATION)) {
-    const slugs = candidates.get(match[1]?.toLowerCase() ?? "");
+    const target = WRITE_REPOSITORY_TARGET.exec(prose.slice(match.index + match[0].length));
+    const slugs = candidates.get(target?.[1]?.toLowerCase() ?? "");
     if (slugs === undefined) continue;
     if (slugs.size !== 1) return undefined;
     for (const slug of slugs) targets.add(slug);

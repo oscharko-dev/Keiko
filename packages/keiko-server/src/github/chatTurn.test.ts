@@ -1748,6 +1748,7 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     const cursor = (page?.data as Record<string, unknown> | undefined)?.nextCursor;
     if (typeof cursor !== "string" || !page?.invocationId) throw new Error("Missing scope cursor");
     options.actions = [{ name: COMPACT_READ, arguments: { operation, cursor } }];
+    f.calls.length = 0;
     f.github.mockClear();
     const followup = await send(
       f,

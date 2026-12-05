@@ -86,9 +86,7 @@ function requestedMerge(text: string, input: GitHubEverydayWriteInput): boolean 
     .trim()
     .replace(POLITE, "")
     .replace(/[.!?]$/u, "");
-  const verb = /^(?:(squash|rebase)[ -])?(?:merge(?: bitte)?|führe|merg[e]? bitte)\s+/iu.exec(
-    command,
-  );
+  const verb = /^(?:(squash|rebase)[ -])?(?:merge(?: bitte)?|führe|merg bitte)\s+/iu.exec(command);
   if (
     verb === null ||
     (verb[1] !== undefined && verb[1].toLowerCase() !== input.arguments.strategy)

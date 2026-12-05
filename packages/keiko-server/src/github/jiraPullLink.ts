@@ -30,7 +30,7 @@ interface Intent {
 }
 
 const LINK_INTENT =
-  /\b(?:link(?:ing)?|connect|cross-link|verknüpf[\p{L}]*|verlink[\p{L}]*|verbinde[\p{L}]*)\b/iu;
+  /\b(?:link(?:ing)?|connect|cross-link|verknüpf\p{L}*|verlink\p{L}*|verbinde\p{L}*)\b/iu;
 const ISSUE_KEY = /\b[A-Z][A-Z0-9_]{0,63}-[1-9]\d{0,14}\b/gu;
 
 function remoteValue(
