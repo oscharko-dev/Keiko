@@ -8,7 +8,11 @@ import { withResourceGuard } from "./resources.mjs";
 import { preflight } from "./preflight.mjs";
 import { expectGitHub } from "./lab-api.mjs";
 import { runLabCommand, browserFailure } from "./lab-cli.mjs";
-import { mergeFixtureSuffix, mergeLinkFixture } from "./merge-link-fixtures.mjs";
+import {
+  advanceMergeFixtureBase,
+  mergeFixtureSuffix,
+  mergeLinkFixture,
+} from "./merge-link-fixtures.mjs";
 import { walkGitHubTurn, withGitHubLabBrowser } from "./everyday-browser-context.mjs";
 import { persistedTerminals } from "./everyday-browser-evidence.mjs";
 
@@ -56,6 +60,26 @@ async function verifyMerge(run, scenario, read, signal) {
   );
 }
 
+async function verifyStaleBase(run, scenario, read, advance, signal) {
+  const stale = {
+    ...scenario,
+    refusal: true,
+    beforeDecision: async () => {
+      await scenario.beforeDecision();
+      await advance("pending-confirmation");
+    },
+  };
+  const refusedBefore = persistedTerminals(run.state, stale);
+  const { data } = await walkGitHubTurn(run, stale, signal);
+  requireLab(data.reason === "pull-request-changed", "merge-moved-base-not-refused");
+  const after = await read();
+  requireLab(after.state === "open" && after.merged === false, "stale-merge-changed-github");
+  requireLab(
+    persistedTerminals(run.state, stale) === refusedBefore + 1,
+    "stale-merge-refusal-terminal-missing",
+  );
+}
+
 async function mergeWalk(options, access, mode, signal) {
   const api = access.reviewerApi;
   const target = await mergeLinkFixture(
@@ -68,6 +92,8 @@ async function mergeWalk(options, access, mode, signal) {
   const read = () => nativePull(api, target);
   const live = await read();
   requireLab(live.state === "open" && live.merged === false, "merge-fixture-already-closed");
+  const advance = (phase) => advanceMergeFixtureBase(api, target, phase);
+  await advance("after-pull-opened");
   return withGitHubLabBrowser({ ...options, mode }, async (run) => {
     const fields = { number: target.number, head: target.head, strategy: "squash" };
     const scenario = {
@@ -86,6 +112,8 @@ async function mergeWalk(options, access, mode, signal) {
         { name: "github_write", args: { operation: "github_merge_pull_request", ...fields } },
       ],
     });
+    const checkStaleBase = mode === "autonomous-delivery";
+    if (checkStaleBase) await verifyStaleBase(run, scenario, read, advance, signal);
     await verifyMerge(run, scenario, read, signal);
     return {
       tool: "github.merge-pull-request",
@@ -93,6 +121,8 @@ async function mergeWalk(options, access, mode, signal) {
       passed: true,
       nativeStatus: 200,
       persisted: true,
+      baseAdvancedBeforeApproval: true,
+      ...(checkStaleBase ? { staleBaseRefused: true } : {}),
     };
   });
 }
@@ -106,8 +136,7 @@ async function main(args) {
   const values = generation === undefined ? args : args.slice(0, -1);
   const [githubDirectory, configPath, model, mode, jiraDirectory] = values;
   requireLab(
-    (values.length === 4 && MODES.includes(mode)) ||
-      (values.length === 5 && mode === "dual-link" && generation === undefined),
+    (values.length === 4 && MODES.includes(mode)) || (values.length === 5 && mode === "dual-link"),
     "usage-merge-browser-session-config-model-mode",
   );
   const modelFields = labModelEvidence(model, BROWSER_MODEL_ID);

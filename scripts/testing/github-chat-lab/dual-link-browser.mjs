@@ -283,7 +283,13 @@ async function declineFirstLink(options, jiraSession, prompt, facts, initial, si
 export async function dualLinkWalk(options, access, jiraDirectory, signal) {
   const jira = await qualifiedJira(jiraDirectory);
   const api = access.reviewerApi;
-  const target = await mergeLinkFixture(options.session, access.repository, api, "dual-link");
+  const target = await mergeLinkFixture(
+    options.session,
+    access.repository,
+    api,
+    "dual-link",
+    options.generation,
+  );
   const issueKey = await issueFixture(jira, target);
   const repo = {
     id: access.repository.id,

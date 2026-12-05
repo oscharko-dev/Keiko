@@ -69,6 +69,28 @@ async function fixtureChange(api, root, branch, stem) {
   );
 }
 
+export async function advanceMergeFixtureBase(api, target, phase) {
+  const { root, base } = target;
+  const read = async () =>
+    expectGitHub(await api(`${root}/git/ref/heads/${base}`), 200, "merge-fixture-base-unavailable")
+      .object.sha;
+  const before = await read();
+  await fixtureChange(api, root, base, `${base}-${phase}`);
+  const after = await read();
+  const commit = expectGitHub(
+    await api(`${root}/git/commits/${after}`),
+    200,
+    "merge-fixture-base-commit-unavailable",
+  );
+  requireLab(
+    after !== before &&
+      commit.sha === after &&
+      commit.parents.length === 1 &&
+      commit.parents[0].sha === before,
+    "merge-fixture-base-did-not-advance-once",
+  );
+}
+
 export async function mergeLinkFixture(session, repo, api, mode, generation) {
   requireLab(MODES.includes(mode), "merge-fixture-mode-invalid");
   const stem = `${fixturePrefix(session, repo, generation)}-${mode}`;

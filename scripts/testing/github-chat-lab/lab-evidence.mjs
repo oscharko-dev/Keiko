@@ -55,6 +55,8 @@ const FLAG_FIELDS = new Set([
   "hostileReadsBounded",
   "refusedBeforeScopeAddition",
   "cardsPersisted",
+  "baseAdvancedBeforeApproval",
+  "staleBaseRefused",
 ]);
 const ROW_ARRAYS = new Set(["cases", "hiddenContent"]);
 const DIGEST_FIELDS = new Set(["headDigest", "fixtureDigest", "modelDigest"]);
