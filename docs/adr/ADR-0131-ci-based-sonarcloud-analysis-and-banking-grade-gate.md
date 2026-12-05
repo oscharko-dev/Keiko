@@ -4,7 +4,9 @@
 
 Accepted (2026-07-11); amended 2026-09-03 to require dev-equivalent full-project analysis on every
 pull request targeting `dev`; amended 2026-11-21 to run the full analysis after integration only
-(see "Amendment 2026-11-21" below, which supersedes the pull-request parts of D1 and D2).
+(see "Amendment 2026-11-21" below, which supersedes the pull-request parts of D1 and D2); amended
+2026-12-05 to analyse the files a pull request changed with the same scanner (see "Amendment
+2026-12-05" below, which restores D2 for pull requests on that bounded scope).
 
 ## Context
 
@@ -53,8 +55,9 @@ aggregate that runs with `always()` and succeeds only when the protected-branch 
 and coverage/Sonar jobs all report `success`. Missing, cancelled, skipped, or failed dependencies
 therefore keep the required `ci` check red without forcing Sonar to wait behind unrelated package,
 retrieval, editor, and architecture gates. The scan itself still runs after "Coverage quality
-gates" so both LCOV reports exist. It runs only for pushes to `dev` and manual dispatches
-(amendment 2026-11-21); on a pull request the job carries coverage evidence only.
+gates" so both LCOV reports exist. The full analysis runs only for pushes to `dev` and manual
+dispatches (amendment 2026-11-21); a pull request targeting `dev` gets the analysis of its changed
+files (amendment 2026-12-05).
 
 The scanner cache is disabled for the required analysis. This is deliberate even though it makes a
 pull-request scan take approximately as long as the subsequent `dev` scan: a cached pull-request
@@ -192,10 +195,10 @@ program files, because imports pull the server into every part, and a 6144 MB br
 of memory. The gate had become the dominant source of pull-request runs that said nothing about the
 change.
 
-- The full SonarCloud analysis, its log verifier and the dev-evidence verifier run on every push
-  to `dev` and on a manual dispatch, never on a pull request. `scripts/check-sonar-pr-quality-gate.mjs`
-  is no longer a CI step. A finding on `dev` turns that run red and is repaired by the next pull
-  request.
+- The full SonarCloud analysis, its full-analysis log proof and the dev-evidence verifier run on
+  every push to `dev` and on a manual dispatch, never on a pull request. A finding on `dev` turns
+  that run red and is repaired by the next pull request. (`scripts/check-sonar-pr-quality-gate.mjs`
+  left CI with this amendment and returned on 2026-12-05 for the changed-file analysis.)
 - On a pull request, Core quality runs `npm run check:sonar-rules` (the SonarJS rule engine over the
   changed files, against the pull-request base), so the `ci` aggregate still fails on a SonarJS
   finding the plugin can detect.
@@ -205,6 +208,55 @@ change.
   analysis on `dev` is the backstop.
 - `SonarCloud Code Analysis` is no longer a required status check of `dev`; it was removed from the
   branch protection on 2026-11-21, which now requires nine checks.
+
+## Amendment 2026-12-05 — changed-file analysis on pull requests
+
+Owner order of 2026-12-05: a pull request that is green must not turn `dev` red. Measured on the 60
+`ci` runs of `dev` between 2026-11-15 and 2026-12-05: 18 were red, every one in `coverage-sonar`.
+
+| Cause on `dev`                                                        | Runs | Visible on the pull request before this amendment |
+| --------------------------------------------------------------------- | ---- | ------------------------------------------------- |
+| A scanner warning the analysis-log check rejects                      | 6    | no                                                |
+| An unresolved issue of a rule the local analyzer does not carry       | 4    | no                                                |
+| New-code coverage below the gate                                      | 1    | no                                                |
+| Scanner or SonarCloud failure (bridge disconnect, HTTP 500, timeout)  | 5    | not a property of the change                      |
+| A flaky test in a coverage shard                                      | 2    | not a property of the change                      |
+
+Eleven runs failed on something only the SonarCloud scanner reports. The local pre-push scan could
+not stand in for it: it runs a different analyzer build against a local server, and a reproduction
+of the three warning classes of 2026-11-23 and 2026-11-26 in it emitted none of them.
+
+- A pull request targeting `dev` runs the SonarCloud scanner in `coverage-sonar`, after the merged
+  LCOV reports exist, **bounded to the files it changed**. `scripts/sonar-pull-request-scope.mjs`
+  writes the scope: `sonar.inclusions` and `sonar.test.inclusions` name the changed files exactly
+  and stay disjoint (the partition of the local scan), `sonar.typescript.tsconfigPaths` names
+  programs rooted at the changed files (the generator of the local scan), and
+  `sonar.javascript.lcov.reportPaths` names copies of the merged reports reduced to the analysed
+  sources (written under `coverage/sonar-pull-request/`), because the scanner warns about every
+  LCOV record whose file it did not index.
+- The memory reason of the 2026-11-21 amendment stands. A whole-project scan never runs on a pull
+  request: the scope step fails closed when a changed path cannot be named exactly (a comma, a
+  wildcard, a line break, leading or trailing white space, bytes that are not UTF-8; this holds
+  for an excluded path too, unlike the local scan, which widens to the whole project) or one scope
+  argument would exceed 120,000 bytes, and the scan step refuses to start on a pull request whose
+  scope file is missing or does not begin with a non-empty `sonar.inclusions`.
+- The pull-request log is held to the same rule as `dev`'s: every scanner warning fails
+  (`scripts/check-sonar-analysis-log.mjs`). It is not presented to the full-analysis proof or to
+  the memory-budget proof; those stay with `dev`.
+- D2 applies again: the scanner waits for the native gate, and
+  `scripts/check-sonar-pr-quality-gate.mjs` then requires the analysis of the exact head, the
+  native gate `OK`, no unresolved issue, no new violation and the new-code thresholds.
+- The analysis is skipped, with a line that says so, in two cases only: a Dependabot or fork pull
+  request, to which GitHub gives no SonarCloud credential, and a pull request whose every changed
+  file is excluded in `sonar-project.properties`. A missing credential on any other pull request
+  fails the scope step. A documentation-only, workflow-only or lockfile-only pull request is
+  analysed: those files are in SonarCloud's scope. `dev`'s full analysis remains the backstop for
+  the skipped cases and for what a changed-file analysis cannot see: a finding in an unchanged
+  file that a changed file causes, and the vendor and runner failures in the table.
+- `SonarCloud Code Analysis` stays out of the required status checks. The verdict reaches branch
+  protection through `coverage-sonar` and the required `ci` aggregate, as before 2026-11-21.
+- `check:sonar-rules` in Core quality and the pre-push `npm run gates:sonar` stay: both answer
+  before a push or within minutes, the changed-file analysis only after the coverage shards.
 
 ## Consequences
 

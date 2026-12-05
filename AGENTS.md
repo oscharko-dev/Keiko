@@ -227,9 +227,10 @@ npm run gates:sonar
 It runs a real SonarJS analyzer against your diff in a digest-pinned local container and never
 contacts sonarcloud.io; the installed pre-push hook runs it on every push. It is mandatory because
 `npm run check:sonar-rules` (the `ci` step on changed files) uses `eslint-plugin-sonarjs`, which
-lacks hundreds of analyzer rules (for example `S7786`, `S7755`, `S7778`, `S7776`). The full
-SonarCloud analysis runs only on `dev` after integration and demands zero issues, so one such
-finding turns `dev` red (ADR-0131). See [`docs/qa/local-sonar.md`](docs/qa/local-sonar.md).
+lacks hundreds of analyzer rules (for example `S7786`, `S7755`, `S7778`, `S7776`). A pull request
+targeting `dev` is analysed by SonarCloud on its changed files only after the coverage shards, and
+the full analysis runs on `dev` after integration; both demand zero issues and zero scanner
+warnings (ADR-0131). See [`docs/qa/local-sonar.md`](docs/qa/local-sonar.md).
 
 There is deliberately **no aggregate pre-PR wrapper** (ADR-0145): run the minimum-loop commands that
 can see your change, `npm run gates:sonar`, and any touched-area gate below.

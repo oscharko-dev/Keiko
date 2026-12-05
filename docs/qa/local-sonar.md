@@ -12,9 +12,13 @@ whose tree holds an uncommitted or untracked change: the tree it analyzes is the
 that leaves the machine.
 
 Since the ADR-0131 amendment of 2026-11-21 the full SonarCloud analysis runs only after
-integration, on every push to `dev`. A pull request is held by this scan and by the
-`SonarJS rules on the changed files` step inside `ci`; a finding SonarCloud reports on `dev` turns
-`dev` red and costs a repair pull request, while a finding this command reports costs a minute.
+integration, on every push to `dev`. Since the amendment of 2026-12-05 a pull request targeting
+`dev` is also analysed by SonarCloud itself on its changed files, in `coverage-sonar` after the
+coverage shards, and fails on a finding, on a scanner warning and on the Banking Grade gate. That
+answer arrives only when the coverage shards have finished; a finding this command reports costs a
+minute. This scan is
+not the same analyzer build as SonarCloud's and does not report scanner warnings, so a `PASS` here
+does not predict the pull-request analysis for every rule.
 
 ## Why this exists — the gap it closes
 
