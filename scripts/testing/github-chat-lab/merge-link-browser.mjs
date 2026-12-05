@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { privateJson } from "../jira-chat-lab/private-json.mjs";
 import { withLabLock } from "./lab-lock.mjs";
-import { checkedLabEvidence } from "./lab-evidence.mjs";
+import { BROWSER_MODEL_ID } from "./browser-model-fixture.mjs";
+import { checkedLabEvidence, labModelEvidence } from "./lab-evidence.mjs";
 import { LabError, loadLabSession, requireLab } from "./lab-session.mjs";
 import { withResourceGuard } from "./resources.mjs";
 import { preflight } from "./preflight.mjs";
@@ -72,6 +73,7 @@ async function main(args) {
     (args.length === 4 && MODES.includes(mode)) || (args.length === 5 && mode === "dual-link"),
     "usage-merge-browser-session-config-model-mode",
   );
+  const modelFields = labModelEvidence(model, BROWSER_MODEL_ID);
   const session = loadLabSession(githubDirectory);
   return withLabLock(session.directory, () =>
     withResourceGuard(async (signal) => {
@@ -85,7 +87,7 @@ async function main(args) {
         operation: OPERATION,
         passed: true,
         preflightComplete: true,
-        model: model === "github-browser-scripted" ? "scripted" : model,
+        ...modelFields,
         cases: [row],
       });
       privateJson(join(session.directory, `release-2-4613-merge-${mode}-evidence.json`), evidence);
