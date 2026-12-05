@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CodingRuntimeDeliveryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
 import { isDraftDeliveryBranchBinding } from "@oscharko-dev/keiko-contracts/runtime/draft-delivery";
+import { assertDraftLocalCandidate } from "./draftDeliveryFacts.js";
 import { DraftDeliveryFixture } from "./draftDeliveryServiceTestSupport.js";
 import { DraftDeliveryController } from "./draftDeliveryService.js";
 import type { DraftDeliveryRunContext } from "./draftDeliveryTypes.js";
@@ -39,12 +40,13 @@ function recordedId(subject: DraftDeliveryFixture, value: CodingRuntimeDeliveryR
 async function approveAndExecute(
   subject: DraftDeliveryFixture,
   value: CodingRuntimeDeliveryResult,
+  service = subject.service,
 ): Promise<CodingRuntimeDeliveryResult> {
   const proposalId = recordedId(subject, value);
-  expect(subject.service.issueApproval(proposalId)).toBeDefined();
-  const lease = subject.service.consumeApproval(proposalId);
+  expect(service.issueApproval(proposalId)).toBeDefined();
+  const lease = service.consumeApproval(proposalId);
   if (lease === undefined) throw new Error("missing lease");
-  return subject.service.executeApproved(proposalId, lease, { check: () => true });
+  return service.executeApproved(proposalId, lease, { check: () => true });
 }
 function refusalLines(subject: DraftDeliveryFixture): readonly Record<string, unknown>[] {
   return subject.events
@@ -104,6 +106,43 @@ describe("issue-free branch push to a local bare origin", () => {
       const delivery = subject.events.filter((event) => event.op === "git.draft-delivery");
       expect(delivery.length).toBeGreaterThan(0);
       for (const event of delivery) expect(event.extra).not.toHaveProperty("issueNumber");
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
+
+  it(
+    "pushes the verified fix to an existing review branch after approval",
+    async () => {
+      const subject = await branchFixture();
+      const context = { ...subject.context, baseRef: subject.branch };
+      const service = new DraftDeliveryController({
+        ...subject.options,
+        context: (): DraftDeliveryRunContext => context,
+      });
+      const initial = subject.git(["rev-parse", "HEAD^"]);
+      subject.git(["push", "origin", `${initial}:refs/heads/${subject.branch}`]);
+      const proposal = await service.proposePush();
+      expect(proposal).toMatchObject({ status: "recorded", record: { phase: "push-proposed" } });
+      if (proposal.status !== "recorded") throw new Error("Missing push proposal");
+      const binding = proposal.record.binding;
+      expect(binding.baseSha).toBe(initial);
+      expect(subject.remoteHead(subject.branch)).toBe(initial);
+      const unrelated = subject.git(["rev-parse", "HEAD^{tree}"]);
+      await expect(
+        assertDraftLocalCandidate(subject.options, context, { ...binding, baseSha: unrelated }),
+      ).rejects.toMatchObject({ reason: "remote-drift" });
+      await expect(approveAndExecute(subject, proposal, service)).resolves.toMatchObject({
+        record: { phase: "pushed" },
+      });
+      expect(subject.remoteHead(subject.branch)).toBe(subject.git(["rev-parse", "HEAD"]));
+      const pushed = subject.events.find(
+        (event) => event.op === "git.draft-delivery" && event.extra?.phase === "pushed",
+      );
+      expect(pushed?.extra).toMatchObject({
+        sameBranch: true,
+        baseSha: initial,
+        headSha: binding.headSha,
+      });
     },
     GIT_FIXTURE_TIMEOUT_MS,
   );

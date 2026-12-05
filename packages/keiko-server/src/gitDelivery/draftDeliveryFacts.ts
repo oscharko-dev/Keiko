@@ -15,7 +15,10 @@ import {
   type GitPullRequestIdentity,
 } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import { sameGitHubOwnerAndRepo } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
-import { readGitTreeDigest } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import {
+  readGitCommitIdentity,
+  readGitTreeDigest,
+} from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { GitPrInspectionResult } from "@oscharko-dev/keiko-tools";
 import {
   activityLogEvent,
@@ -23,6 +26,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
 import {
+  hasVerifiedCommitParent,
   readVerifiedCommitFacts,
   untrackedOutsideCandidate,
   verifiedBaseObjectId,
@@ -306,6 +310,31 @@ function admitsUntrackedBesidePush(
   );
 }
 
+async function boundCandidateTree(
+  options: DraftDeliveryDependencies,
+  context: DraftDeliveryRunContext,
+  binding: DraftDeliveryBinding,
+  facts: VerifiedCommitFacts,
+): Promise<string | undefined> {
+  const deps = runtimeGitReadDeps(context, options.execution ?? {});
+  const base = verifiedBaseObjectId(facts);
+  if (base === binding.baseSha) return readGitTreeDigest(deps, binding.headSha);
+  // In an existing branch checkout, the verified commit advances the branch that provided its base.
+  // Only the recorded parent and that exact verified head explain the change.
+  if (
+    isIssueBoundContext(context) ||
+    context.headRef !== context.baseRef ||
+    binding.baseRef !== context.baseRef ||
+    binding.headRef !== context.headRef ||
+    base !== binding.headSha
+  )
+    return undefined;
+  const commit = await readGitCommitIdentity(deps, binding.headSha);
+  return hasVerifiedCommitParent(commit.parentShas, binding.baseSha)
+    ? commit.treeDigest
+    : undefined;
+}
+
 export async function assertDraftLocalCandidate(
   options: DraftDeliveryDependencies,
   context: DraftDeliveryRunContext,
@@ -313,12 +342,11 @@ export async function assertDraftLocalCandidate(
 ): Promise<void> {
   const execution = options.execution ?? {};
   const facts = await readVerifiedCommitFacts(context, execution);
-  const tree = await readGitTreeDigest(runtimeGitReadDeps(context, execution), binding.headSha);
+  const tree = await boundCandidateTree(options, context, binding, facts);
   assertDraftAuthority(context);
   if (
     !(facts.clean || admitsUntrackedBesidePush(options, context, facts)) ||
     verifiedHeadObjectId(facts) !== binding.headSha ||
-    verifiedBaseObjectId(facts) !== binding.baseSha ||
     facts.stagedTreeDigest !== tree
   )
     throw new DraftDeliveryFailure("remote-drift");
