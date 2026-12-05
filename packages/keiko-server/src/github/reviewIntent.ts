@@ -44,7 +44,8 @@ const POLITE_REQUEST =
 export function requestsGitHubChange(text: string): boolean {
   const commands = text
     .trim()
-    .split(/(?:[.!?;]\s+|\n+|\s+(?:and then|then|and|und dann|dann|und)\s+)/iu);
+    .replace(/[^\S\n]+/gu, " ")
+    .split(/(?:[.!?;] |\n+| (?:and then|then|and|und dann|dann|und) )/iu);
   return commands.some((clause) => {
     const command = clause.trim().replace(POLITE_REQUEST, "").toLowerCase();
     const [verb] = command.split(/\s+/u, 1);
