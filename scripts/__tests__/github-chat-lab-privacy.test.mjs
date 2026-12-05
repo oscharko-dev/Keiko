@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   activityLogNamesGitHubHost,
   checkedLabEvidence,
+  labModelEvidence,
   checkedLabGuide,
 } from "../testing/github-chat-lab/lab-evidence.mjs";
 
@@ -64,6 +65,17 @@ const RECEIPTS = [
     cardsPersisted: true,
     passed: true,
   },
+  {
+    operation: "github-everyday-browser",
+    fixture: "searches",
+    model: "scripted",
+    modelDigest: "a".repeat(64),
+    passed: true,
+    preflightComplete: true,
+    cases: [
+      { tool: "github.pull-request", fixture: "outside-pod", outsideRequests: 0, passed: true },
+    ],
+  },
   { revision: "2025-11-25", toolCount: 1, passed: true },
   { passed: false, code: "invalid-probe" },
   {
@@ -89,6 +101,27 @@ describe("private GitHub lab receipts", () => {
       );
     },
   );
+
+  it.each([
+    ["lab-double", "scripted"],
+    ["keiko-gemma4-31b-8bit", "keiko-gemma4-31b-8bit"],
+    ["private-model-name", "verified-local"],
+    ["scripted", "verified-local"],
+  ])("closes the configured model %s before running the browser", (name, label) => {
+    expect(labModelEvidence(name, "lab-double")).toEqual({
+      model: label,
+      modelDigest: expect.stringMatching(/^[0-9a-f]{64}$/u),
+    });
+  });
+
+  it("rejects configured model names outside the closed evidence vocabulary", () => {
+    expect(() => checkedLabEvidence({ model: "private-model", passed: true })).toThrow(
+      "unsafe-lab-evidence",
+    );
+    expect(() => checkedLabEvidence({ model: "verified-local", modelDigest: TOKEN })).toThrow(
+      "unsafe-lab-evidence",
+    );
+  });
 
   it("refuses an unsafe nested fact even when the receipt describes a passed result", () => {
     expect(() =>

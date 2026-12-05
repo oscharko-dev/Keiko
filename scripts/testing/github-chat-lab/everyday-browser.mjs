@@ -1,11 +1,11 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { BROWSER_MODEL_ID } from "./browser-model-fixture.mjs";
 import { channel } from "node:diagnostics_channel";
 import { privateJson } from "../jira-chat-lab/private-json.mjs";
 import { withGitHubLabBrowser, walkGitHubTurn } from "./everyday-browser-context.mjs";
 import { runLabCommand } from "./lab-cli.mjs";
-import { checkedLabEvidence } from "./lab-evidence.mjs";
+import { checkedLabEvidence, labModelEvidence } from "./lab-evidence.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { loadLabSession, labSessionSecrets, requireLab } from "./lab-session.mjs";
 import { preflight } from "./preflight.mjs";
@@ -86,6 +86,7 @@ async function main([directory, configPath, model, group = "all", ...rest]) {
       (group === "all" || Object.hasOwn(WALKS, group)),
     "everyday-browser-arguments-required",
   );
+  const modelFields = labModelEvidence(model, BROWSER_MODEL_ID);
   const session = loadLabSession(directory);
   return withLabLock(session.directory, () =>
     withResourceGuard(async (signal) => {
@@ -97,13 +98,7 @@ async function main([directory, configPath, model, group = "all", ...rest]) {
             {
               operation: OPERATION,
               fixture: group,
-              model:
-                model === BROWSER_MODEL_ID
-                  ? "scripted"
-                  : ["keiko-gemma4-31b-8bit", "keiko-qwen36-35b-8bit"].includes(model)
-                    ? model
-                    : "verified-local",
-              modelDigest: createHash("sha256").update(model).digest("hex"),
+              ...modelFields,
               preflightComplete: true,
               cases,
               passed,

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { URL } from "node:url";
 import { requireLab } from "./lab-session.mjs";
 
@@ -56,6 +57,21 @@ const FLAG_FIELDS = new Set([
 const ROW_ARRAYS = new Set(["cases", "hiddenContent"]);
 const DIGEST_FIELDS = new Set(["headDigest", "fixtureDigest", "modelDigest"]);
 
+const VERIFIED_LAB_MODELS = new Set(["keiko-gemma4-31b-8bit", "keiko-qwen36-35b-8bit"]);
+
+export function labModelEvidence(model, scriptedModelId) {
+  requireLab(typeof model === "string" && model.length > 0, "missing-lab-model");
+  return checkedLabEvidence({
+    model:
+      model === scriptedModelId
+        ? "scripted"
+        : VERIFIED_LAB_MODELS.has(model)
+          ? model
+          : "verified-local",
+    modelDigest: createHash("sha256").update(model).digest("hex"),
+  });
+}
+
 function isCount(value) {
   return Number.isSafeInteger(value) && value >= 0;
 }
@@ -66,12 +82,7 @@ function safeScalar(field, value) {
   if (typeof value !== "string") return false;
   if (field === "operation") return OPERATIONS.has(value);
   if (field === "model")
-    return [
-      "scripted",
-      "verified-local",
-      "keiko-gemma4-31b-8bit",
-      "keiko-qwen36-35b-8bit",
-    ].includes(value);
+    return value === "scripted" || value === "verified-local" || VERIFIED_LAB_MODELS.has(value);
   if (DIGEST_FIELDS.has(field)) return /^[a-f0-9]{64}$/u.test(value);
   return LABEL_FIELDS.has(field) && value.length <= 100 && LABEL.test(value);
 }
