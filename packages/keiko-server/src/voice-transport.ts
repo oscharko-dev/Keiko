@@ -159,12 +159,24 @@ export function voiceSocketExceedsCap(openSocketCount: number, maxOpenSockets: n
 // terminates the Node process. Attach a NOOP listener before close(), then fall back to
 // terminate() after a bounded grace so a stuck rejected socket cannot pin the server for ws's
 // default 30 s close-timeout.
+const rejectedSockets = new WeakSet<WebSocket>();
+
+// True once a socket was refused. A peer that ignores the close handshake can keep sending frames
+// until the terminate grace ends; its message handler drops them instead of working on them.
+export function isRejectedVoiceSocket(ws: WebSocket): boolean {
+  return rejectedSockets.has(ws);
+}
+
 export function closeRejectedSocket(
   ws: WebSocket,
   code: number,
   reason: string,
   correlationId: string = UNKNOWN_CORRELATION_ID,
 ): void {
+  // One refusal per socket: a second call would add listeners and a timer for every frame a peer
+  // sends after it was refused.
+  if (rejectedSockets.has(ws)) return;
+  rejectedSockets.add(ws);
   ws.on("error", () => {
     // NOOP — swallow protocol errors on a socket we are already rejecting.
   });
@@ -187,6 +199,7 @@ export function closeRejectedSocket(
       );
     }
   }, VOICE_REJECT_TERMINATE_TIMEOUT_MS);
+  terminateTimer.unref();
   ws.on("close", () => {
     clearTimeout(terminateTimer);
   });

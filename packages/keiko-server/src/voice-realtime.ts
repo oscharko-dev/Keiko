@@ -3,6 +3,7 @@ import {
   rawDataByteLength,
   closeVoiceSockets,
   closeRejectedSocket,
+  isRejectedVoiceSocket,
   createVoiceUpgradeHandler,
   rejectVoiceSocketForCapacity,
   startVoiceInitialFrameDeadline,
@@ -1040,6 +1041,7 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
     let activeSession: SessionState | undefined;
 
     ws.on("message", (data: RawData, isBinary: boolean) => {
+      if (isRejectedVoiceSocket(ws)) return;
       if (rawDataByteLength(data) > MAX_VOICE_CONTROL_FRAME_BYTES) {
         if (activeSession !== undefined) activeSession.terminal = true;
         closeRejectedSocket(ws, 1009, "control frame too large");
