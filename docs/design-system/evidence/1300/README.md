@@ -768,3 +768,12 @@ Component and editor fidelity passed 427 and 160 probes with zero gated differen
 replay captured all 108 scenarios, the editor all 14 reference pages, and the seven accessibility
 modes reported zero serious or critical violations and zero unresolved incomplete findings. The
 checked-in PNGs retain their original capture provenance. The generated JSON records the new run.
+
+## MemoriaViva after the GitHub Chat merge — 2026-12-05
+
+The four original producers ran against signed source `5f94133d1436f45add73772aa30d8c2b8bbc0c08` on
+Linux arm64 with Node 26.13.1 and Playwright 1.64.1. The source produced all 108 workspace
+captures and 14 editor reference captures. The 427 component and 160 editor probes recorded zero
+gated differences. The seven Axe modes recorded zero serious or critical findings and zero
+unresolved incomplete findings. The browser manifest binds the CSS and capture inputs of the same
+source tree.

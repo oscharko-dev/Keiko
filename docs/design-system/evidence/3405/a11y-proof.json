@@ -3,7 +3,7 @@
   "epic": 3403,
   "verdict": "PASS",
   "tool": "axe-core 4.12.1",
-  "cssSha256": "3f6c50d10f141b14c19d3f4959e60146367c28d10e278c9d99c794a47b5fceb6",
+  "cssSha256": "aae32d93edad312fe43171e099409dc630776fdaa887362673ca1d73b02e66b5",
   "sourceProvenanceVersion": 2,
   "sourceFiles": [
     {
@@ -84,7 +84,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "3f6c50d10f141b14c19d3f4959e60146367c28d10e278c9d99c794a47b5fceb6"
+      "sha256": "aae32d93edad312fe43171e099409dc630776fdaa887362673ca1d73b02e66b5"
     },
     {
       "path": "packages/keiko-ui/src/lib/api.ts",
@@ -92,19 +92,19 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.de.ts",
-      "sha256": "39f09a1448f74a15e0acc17af32e4b28eea76bcc90638b236ff7f8a910219c3f"
+      "sha256": "935f5e8129dba8634e1a93da1729ebb2448ebf427b00d8b0135bbb30aece7839"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.en.ts",
-      "sha256": "b2b3254fcb9a35b24df54a5befce80b877c303255b7a87cc2ddae3d062d771e0"
+      "sha256": "6f44d4bb0b940deec7f50fa1bad7886d8f2a159a512527993c3433f7911c3878"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "ae2b23faed260357db8f94f43e26950155fdd0f5aa6ec6bf8177b509f110ef54"
+      "sha256": "152c93db70589721ce4ab06d964e37158463651dc25a493cb96d58fdb9fdec92"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "1e790d1e69e35c2b75145796e6e34d94f7738278ec084bf28986432904d7590b"
+      "sha256": "04fbae4c3a0463b6e3ba99867a577b22b0a5c0739ec2ada1024fcebb94c7df37"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",

@@ -44,7 +44,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/browser/capture.mjs",
-      "sha256": "4fcac79835d6b51e9ac0bcded4ffac741538a09ba69f422281274151a5e46ace"
+      "sha256": "904770800285cb6059af4a276e885e04ebba3f480bb9e5f9c6fac6390d2edce4"
     },
     {
       "path": "docs/design-system/evidence/1300/component-fixture-data.json",
@@ -60,7 +60,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/source-inputs.json",
-      "sha256": "ed8dcf79387c4e049e04f67e508a63382fd82b4c860d458e6e63afd06dc48911"
+      "sha256": "a7af5732f29dcad779051741cb4874a5f07c0f914db8cdb87c7ff1c910a8aee1"
     },
     {
       "path": "package-lock.json",
@@ -68,7 +68,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "3190eca4a6a2ef6a09d51d44cfab02f02aa116a9fb815e8e02c110a716a9d6b9"
+      "sha256": "88bb49ef59c085eab5fcd24b0094fb04f1cb560fc4f2a357db592e53917bce06"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -96,7 +96,15 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "3f6c50d10f141b14c19d3f4959e60146367c28d10e278c9d99c794a47b5fceb6"
+      "sha256": "aae32d93edad312fe43171e099409dc630776fdaa887362673ca1d73b02e66b5"
+    },
+    {
+      "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.module.css",
+      "sha256": "6b6647be754c7a5829aa2b4607d2f803c6da5aebcae3a303debad8e3674314fe"
+    },
+    {
+      "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryList.module.css",
+      "sha256": "d9643c818fa08def20c3c56fbd19856526516943fc657ab04ae109bdaa5948b5"
     },
     {
       "path": "scripts/lib/css-rendered-evidence.mjs",
@@ -119,7 +127,7 @@
       "sha256": "def885e0621a21a7d998dbedce5c5994c5391a3c8a0c1d1fb4070502d1ff0d7f"
     }
   ],
-  "postCssSha256": "e31a8d37d6c8d6c7cc163d348bbed5056b8952e23cbf3adb8f32e584e8b697d6",
+  "postCssSha256": "194386096835bd3e9e790bfb38d043fb81f535316ba54cc98c298b6bfd8b96d5",
   "referenceFiles": [
     "keiko-tokens.css",
     "keiko-semantic-tokens.css",
@@ -139,9 +147,9 @@
     "keiko-nav.css": "a84751a5e33b29484e57914c3d13bb9c165e9ea8bf2c2a5192bbb2e6db8be71b"
   },
   "run": {
-    "startedAt": "2026-12-05T20:46:58.516Z",
-    "generatedAt": "2026-12-05T20:47:01.809Z",
-    "repoHeadSha": "6a77482a416ae60a7db6ad5ba08c575cfcadbebd"
+    "startedAt": "2026-12-05T22:56:04.520Z",
+    "generatedAt": "2026-12-05T22:56:07.594Z",
+    "repoHeadSha": "5f94133d1436f45add73772aa30d8c2b8bbc0c08"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "groupR": {
@@ -395,7 +403,7 @@
   "boundedRowSmoke": {
     "ok": true,
     "rowCount": 250,
-    "durationMs": 0.10000000149011612,
+    "durationMs": 0.09999999776482582,
     "afterScrollTop": 8113,
     "scrollHeight": 8533,
     "clientHeight": 420,
