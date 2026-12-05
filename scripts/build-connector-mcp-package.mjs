@@ -26,6 +26,17 @@ const output = join(root, ".keiko", "standalone-mcp");
 const workspace = join(root, "packages");
 const entryDirectory = join(workspace, "keiko-connector-mcp", "dist");
 const entries = { "keiko-jira-mcp": "jira.js", "keiko-github-mcp": "github.js" };
+const logMutationHelper = "safe-artifact-directory-mutation";
+const logMutationFile = `${logMutationHelper}.js`;
+const packageFiles = [
+  "*.mjs",
+  logMutationFile,
+  "README.md",
+  "LICENSE",
+  "NOTICE",
+  "TRADEMARKS.md",
+  "npm-shrinkwrap.json",
+];
 const internal = "@oscharko-dev/keiko-";
 const forbiddenModule = /(?:^|\/)keiko-(?:server|ui|cli|editor)(?:\/|$)/u;
 const allowedDependencies = new Set([
@@ -127,9 +138,13 @@ async function writeShrinkwrap(staging, published) {
 
 async function bundle(directory) {
   const build = await rolldown({
-    input: Object.fromEntries(
-      Object.entries(entries).map(([name, file]) => [name, join(entryDirectory, file)]),
-    ),
+    input: {
+      ...Object.fromEntries(
+        Object.entries(entries).map(([name, file]) => [name, join(entryDirectory, file)]),
+      ),
+      // The Activity Log launches this helper by its fixed filename beside the bundle.
+      [logMutationHelper]: join(workspace, "keiko-security", "dist", logMutationFile),
+    },
     platform: "node",
     external: (id) => !id.startsWith(internal) && !/^(?:[./]|[A-Za-z]:)/u.test(id),
     onwarn: (warning) => {
@@ -140,7 +155,7 @@ async function bundle(directory) {
     const result = await build.write({
       dir: directory,
       format: "esm",
-      entryFileNames: "[name].mjs",
+      entryFileNames: ({ name }) => (name === logMutationHelper ? "[name].js" : "[name].mjs"),
       chunkFileNames: "shared-[hash].mjs",
     });
     await Promise.all(
@@ -167,7 +182,7 @@ export async function buildConnectorPackage(destination = output) {
       repository: rootManifest.repository,
       engines: rootManifest.engines,
       bin: Object.fromEntries(Object.keys(entries).map((name) => [name, `./${name}.mjs`])),
-      files: ["*.mjs", "README.md", "LICENSE", "NOTICE", "TRADEMARKS.md", "npm-shrinkwrap.json"],
+      files: packageFiles,
       dependencies,
       publishConfig: { access: "public", provenance: true },
     };

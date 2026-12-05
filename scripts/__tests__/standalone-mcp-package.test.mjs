@@ -1,9 +1,10 @@
 import { Buffer } from "node:buffer";
-import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { URL } from "node:url";
+import process from "node:process";
+import { fileURLToPath, URL } from "node:url";
+import { secureWindowsVaultDirectory } from "@oscharko-dev/keiko-security";
 import { expect, it } from "vitest";
 import { buildConnectorPackage, connectorShrinkwrap } from "../build-connector-mcp-package.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
@@ -88,11 +89,54 @@ async function assertPinnedClosure(file, manifest) {
   expect(visited.size).toBeGreaterThan(Object.keys(manifest.dependencies).length + 1);
 }
 
+async function assertSealedActivityLog(directory, file) {
+  execFileSync(resolveHostExecutable("tar"), ["-xf", file, "-C", directory]);
+  const stateDirectory = join(directory, "state");
+  const config = join(directory, "jira.json");
+  await writeFile(
+    config,
+    JSON.stringify({
+      url: "https://127.0.0.1",
+      stateDirectory,
+      credential: { kind: "environment", name: "KEIKO_PACK_TEST_CREDENTIAL" },
+    }),
+    { mode: 0o600 },
+  );
+  const child = spawnSync(
+    process.execPath,
+    [join(directory, "package", "keiko-jira-mcp.mjs"), "--config", config],
+    {
+      env: {
+        ...process.env,
+        KEIKO_LOG_LEVEL: "info",
+        KEIKO_PACK_TEST_CREDENTIAL: "synthetic-standalone-pack-credential",
+      },
+      encoding: "utf8",
+      input: "",
+      timeout: 10_000,
+    },
+  );
+  expect(child.status).toBe(0);
+  expect(child.stderr).not.toContain("server-log.write-failed");
+  const logs = join(stateDirectory, "logs");
+  const segments = (await readdir(logs)).filter((name) => name.endsWith(".jsonl"));
+  expect(segments).toHaveLength(1);
+  expect(segments[0]).not.toContain(".active.");
+  const log = await readFile(join(logs, segments[0]), "utf8");
+  expect(log).toContain('"phase":"startup"');
+  expect(log).toContain('"op":"activity-log.segment.sealed"');
+}
+
 it("packs the two installable connectors and only approved runtime dependencies", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "keiko-standalone-mcp-pack-"));
+  // The extracted package resolves the workspace's pinned npm dependencies without a network install.
+  const fixtures = fileURLToPath(new URL("../../.keiko", import.meta.url));
+  await mkdir(fixtures, { recursive: true });
+  const directory = await mkdtemp(join(fixtures, "keiko-standalone-mcp-pack-"));
   try {
+    if (process.platform === "win32") secureWindowsVaultDirectory({ directory });
     const result = await buildConnectorPackage(directory);
     const file = join(directory, result.filename);
+    await assertSealedActivityLog(directory, file);
     const manifest = packedJson(file, "package.json");
     expect(manifest.name).toBe("@oscharko-dev/keiko-mcp-connectors");
     expect(manifest.bin).toEqual({
@@ -115,11 +159,12 @@ it("packs the two installable connectors and only approved runtime dependencies"
         "NOTICE",
         "keiko-github-mcp.mjs",
         "keiko-jira-mcp.mjs",
+        "safe-artifact-directory-mutation.js",
       ]),
     );
     expect(
       result.files.every(({ path }) =>
-        /^(?:README\.md|LICENSE|NOTICE|TRADEMARKS\.md|package\.json|npm-shrinkwrap\.json|[\w-]+\.mjs)$/u.test(
+        /^(?:README\.md|LICENSE|NOTICE|TRADEMARKS\.md|package\.json|npm-shrinkwrap\.json|safe-artifact-directory-mutation\.js|[\w-]+\.mjs)$/u.test(
           path,
         ),
       ),
