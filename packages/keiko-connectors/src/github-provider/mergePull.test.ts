@@ -32,7 +32,7 @@ interface Fixture {
     mergeStateStatus: string;
     isDraft: boolean;
     reviewDecision: string | null;
-    baseRef: { branchProtectionRule: unknown };
+    baseRef: { target: { oid: string }; branchProtectionRule: unknown };
   };
   readonly page: { nodes: unknown[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
   readonly state: { rules: unknown[]; graph: unknown; readback: { merge_commit_sha: string } };
@@ -52,7 +52,7 @@ function fixture(): Fixture {
     reviewDecision: null,
     isInMergeQueue: false,
     isMergeQueueEnabled: false,
-    baseRef: { branchProtectionRule: null as unknown },
+    baseRef: { target: { oid: BASE }, branchProtectionRule: null as unknown },
     commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { contexts: page } } }] },
   };
   const repo = {
@@ -87,7 +87,7 @@ function fixture(): Fixture {
       return response({
         name: "main",
         protected: state.rules.length > 0 || pull.baseRef.branchProtectionRule !== null,
-        commit: { sha: pull.baseRefOid },
+        commit: { sha: pull.baseRef.target.oid },
       });
     if (request.path === "/repositories/8/rules/branches/main") return response(state.rules);
     if (request.path === "/repositories/8/pulls/2")
@@ -153,11 +153,11 @@ it("refuses movement, expired authority and changed readiness without dispatch",
   expect(
     await executeGitHubMerge(BINDING, ARGS, preview.pin, { ...ports, current: () => false }),
   ).toMatchObject({ outcome: "refused" });
-  pull.baseRefOid = COMMIT;
+  pull.baseRef.target.oid = COMMIT;
   expect(await executeGitHubMerge(BINDING, ARGS, preview.pin, ports)).toMatchObject({
     outcome: "refused",
   });
-  pull.baseRefOid = BASE;
+  pull.baseRef.target.oid = BASE;
   state.rules.push({
     type: "required_status_checks",
     parameters: { required_status_checks: [{ context: "ci", integration_id: 12 }] },
@@ -318,7 +318,38 @@ it("uses the journal's native proof for cancellation and rejects only a complete
     reason: "outcome-unknown",
   });
 });
-it("checks the open PR's exact base and head again at the last pre-dispatch read", async () => {
+it("merges from the current base ref even when both PR records retain the opening base", async () => {
+  const { ports, pull } = fixture();
+  pull.baseRef.target.oid = COMMIT;
+  const preview = await previewGitHubMerge(BINDING, ARGS, ports.read);
+  expect(preview).toMatchObject({ pin: { base: COMMIT }, readiness: { mergeable: true } });
+  if ("reason" in preview) throw new Error(preview.reason);
+  expect(await executeGitHubMerge(BINDING, ARGS, preview.pin, ports)).toMatchObject({
+    outcome: "merged",
+  });
+  expect(ports.write).toHaveBeenCalledOnce();
+});
+
+it("refuses a live base advance after readiness with the REST PR base still unchanged", async () => {
+  const { ports } = fixture();
+  const preview = await previewGitHubMerge(BINDING, ARGS, ports.read);
+  if ("reason" in preview) throw new Error(preview.reason);
+  let observations = 0;
+  const read: GitHubReviewSubmitPorts["read"] = (request) => {
+    if (request.kind === "rest" && request.path === "/repositories/8/branches/main") {
+      observations++;
+      if (observations === 2) return response({ name: "main", commit: { sha: COMMIT } });
+    }
+    return ports.read(request);
+  };
+  expect(await executeGitHubMerge(BINDING, ARGS, preview.pin, { ...ports, read })).toMatchObject({
+    outcome: "refused",
+    reason: "pull-request-changed",
+  });
+  expect(ports.write).not.toHaveBeenCalled();
+});
+
+it.each(["base-ref", "head"] as const)("rechecks the open PR %s before dispatch", async (drift) => {
   const { ports } = fixture();
   const preview = await previewGitHubMerge(BINDING, ARGS, ports.read);
   if ("reason" in preview) throw new Error(preview.reason);
@@ -328,8 +359,8 @@ it("checks the open PR's exact base and head again at the last pre-dispatch read
           number: 2,
           state: "open",
           merged: false,
-          head: { sha: HEAD },
-          base: { ref: "main", sha: COMMIT, repo: { id: 8 } },
+          head: { sha: drift === "head" ? COMMIT : HEAD },
+          base: { ref: drift === "base-ref" ? "other" : "main", sha: BASE, repo: { id: 8 } },
         })
       : ports.read(request);
   expect(await executeGitHubMerge(BINDING, ARGS, preview.pin, { ...ports, read })).toMatchObject({

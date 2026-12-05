@@ -1,5 +1,6 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { GitMergeReadinessSummary } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
+import { repositoryRead } from "./everydayReadback.js";
 import { readMergePreview } from "./mergeReadiness.js";
 import type { MergeStrategy } from "./mergePolicy.js";
 import type { GitHubReadBinding } from "./provider.js";
@@ -93,6 +94,16 @@ function targetHeadMatches(pin: GitHubMergePin, pull: ReturnType<typeof object>)
   return pull?.number === pin.number && object(pull.head)?.sha === pin.head;
 }
 
+function matchesOpenPull(pin: GitHubMergePin, body: unknown): boolean {
+  const pull = object(body);
+  return (
+    targetHeadMatches(pin, pull) &&
+    targetBaseMatches(pin, object(pull?.base)) &&
+    pull?.state === "open" &&
+    pull.merged === false
+  );
+}
+
 async function checkApprovedTarget(
   read: GitHubReviewRead,
   repository: GitHubRepository,
@@ -102,17 +113,15 @@ async function checkApprovedTarget(
     await read(githubPullVerificationRequest(repository, pin.number)),
   );
   if ("reason" in result) return result.reason;
-  const pull = object(result.body);
-  const base = object(pull?.base);
-  if (
-    !targetHeadMatches(pin, pull) ||
-    !targetBaseMatches(pin, base) ||
-    pull?.state !== "open" ||
-    pull.merged !== false ||
-    base?.sha !== pin.base
-  )
-    return "pull-request-changed";
-  return undefined;
+  if (!matchesOpenPull(pin, result.body)) return "pull-request-changed";
+  const detail = gitHubReviewReadReply(
+    await read(repositoryRead(repository.id, "branches/" + encodeURIComponent(pin.baseRef))),
+  );
+  if ("reason" in detail) return detail.reason;
+  const branch = object(detail.body);
+  return branch?.name === pin.baseRef && object(branch.commit)?.sha === pin.base
+    ? undefined
+    : "pull-request-changed";
 }
 
 function readbackMatches(pin: GitHubMergePin, commit: string, body: unknown): boolean {

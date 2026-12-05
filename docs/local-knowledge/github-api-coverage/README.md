@@ -74,7 +74,7 @@ GitHub provider as `GITHUB_MERGE_READINESS_QUERY`.
 
 | Production document   | SHA-256                                                            |
 | --------------------- | ------------------------------------------------------------------ |
-| Merge readiness       | `08281f9afdbd7b84ab00fb15ddf2d59dabf73313aa8cd597bdbeebb2c77f2a5c` |
+| Merge readiness       | `fddb9309cc4e1577a61330522895d77e0da86c313a6774b8b933613f7a61034a` |
 | Mark a PR ready       | `22b40b5c9cc4a40a09a9b8c5ff76231cd95a42bbef8b23551895ac67bb6ab0a6` |
 | Resolve review thread | `1da2dd13915217df67aed3be5fbb5a77a52220b1ffe1ea6668ed3c4963594d33` |
 | Reopen review thread  | `36798b70ab8cbadbd3a1f0dd4b45b8925a74ca1c7c22d7ed607f70a35a3778d8` |

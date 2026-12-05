@@ -32,9 +32,9 @@ export const GITHUB_MERGE_READINESS_QUERY = `query KeikoMergeReadiness($reposito
   node(id: $repository) { ... on Repository {
     databaseId mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
     pullRequest(number: $number) {
-      number state isDraft headRefName headRefOid baseRefName baseRefOid
+      number state isDraft headRefName headRefOid baseRefName
       mergeStateStatus reviewDecision isInMergeQueue isMergeQueueEnabled
-      baseRef { branchProtectionRule {
+      baseRef { target { oid } branchProtectionRule {
         requiresLinearHistory requiresApprovingReviews requiredApprovingReviewCount
         requiresConversationResolution requiresStatusChecks requiredStatusChecks { context app { databaseId } }
       } }
@@ -105,17 +105,15 @@ function pinFor(
   raw: Row,
   exposed?: (value: string) => boolean,
 ): GitHubMergePin | undefined {
-  if (
-    !branch(raw.baseRefName, exposed) ||
-    !isGitObjectId(raw.baseRefOid) ||
-    !isGitObjectId(raw.headRefOid)
-  )
+  // The PR creation snapshot can retain an earlier base even when GitHub reports CLEAN.
+  const base = object(object(raw.baseRef)?.target)?.oid;
+  if (!branch(raw.baseRefName, exposed) || !isGitObjectId(base) || !isGitObjectId(raw.headRefOid))
     return undefined;
   return {
     repositoryId: target.repository.id,
     number: target.number,
     head: raw.headRefOid,
-    base: raw.baseRefOid,
+    base,
     baseRef: raw.baseRefName,
     strategy: target.strategy,
   };

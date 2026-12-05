@@ -631,7 +631,7 @@ function mergeFixtureRead(f: ApprovalFixture): void {
     reviewDecision: null,
     isInMergeQueue: false,
     isMergeQueueEnabled: false,
-    baseRef: { branchProtectionRule: null },
+    baseRef: { target: { oid: BASE }, branchProtectionRule: null },
     commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { contexts: page } } }] },
   };
   const repository = {

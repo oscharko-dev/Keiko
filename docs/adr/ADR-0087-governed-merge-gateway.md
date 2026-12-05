@@ -56,8 +56,12 @@ repository location phrases and reciprocal Jira–pull request links also recogn
 German. The confirmation shows
 the target PR, head and base revisions, base branch and strategy. After approval, the provider
 rechecks the approved head, applicable reviews, app-bound checks, branch rules and required
-conversation resolution. Immediately before dispatch it reads the open PR again and requires the
-approved head SHA, base ref and base SHA. It sends the approved head as the native merge
+conversation resolution. The preview pins the current GitHub branch tip from
+`baseRef.target.oid` and confirms it with the REST branch-detail endpoint. The PR's
+`baseRefOid` and REST `base.sha` can retain an earlier commit after that branch advances.
+Immediately before dispatch, Keiko reads the open PR again to match its head and destination
+repository and ref, then reads that live branch again to match the approved base SHA. It sends
+the approved head as the native merge
 request’s `sha`. GitHub checks the head atomically. Its merge endpoint has no base-SHA
 precondition, so the base may change between the last read and the write. Success also requires
 an independent PR read with `merged: true`, the approved head and base branch, the same base

@@ -186,7 +186,7 @@ describe("GitHub registry against upstream API descriptions", () => {
 
   it("pins the merge-readiness document validated on all six deployment schemas", () => {
     expect(sha256Hex(GITHUB_MERGE_READINESS_QUERY)).toBe(
-      "08281f9afdbd7b84ab00fb15ddf2d59dabf73313aa8cd597bdbeebb2c77f2a5c",
+      "fddb9309cc4e1577a61330522895d77e0da86c313a6774b8b933613f7a61034a",
     );
   });
 
