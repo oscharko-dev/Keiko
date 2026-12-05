@@ -212,18 +212,19 @@ suffix changed neither the number of memories supplied nor which probes passed, 
 generated conversation in the `mixed` language carries the blueprint's language on each probe
 (`probe.language`). That an English speaker has to ask at all is a product finding, recorded on #4206.
 
-**The oracle arm** seeds each truth fact through the explicit route (`Merke dir <seed>`) and
-identifies the stored memory by the id the capture response returns (`outcomes[].proposal.proposalId`);
-it never searches the newest-first list for it and never falls back to another memory. A seeding that
-did not yield exactly one stored memory is reported as not seeded. A held capture is restated through
-Chat. Current subjects return the separately stored fact. For a historical subject that accepts the
-original project proposal, the lab requires an exact read of the accepted record in that project
-before it credits the same id. Its
-precondition holds when every truth seed reads back accepted and exact exactly once and no other
-memory is accepted (`extras`). The scope of each seed is reported (`oracle.scopes`, a count per scope
-kind): the explicit route stores in project scope today, which is why the oracle arm shows
-`private-in-project` and why `summary.md` says "Oracle precondition: met" only when an oracle arm ran
-("Oracle arm: not run." otherwise).
+**The oracle arm** seeds each truth fact through the explicit route (`Merke dir <seed>`). The lab
+reads the record named by the creating request (`outcomes[].proposal.proposalId` for capture).
+When a historical subject returns a held proposal, or a current subject refuses the persisted capture
+mode, the lab restates the fact through Chat with the run's requested mode. In Ask for approval the
+oracle restates that refusal as an
+explicit private fact. Project poison seeds keep their project scope. Other refusals leave the seed
+unplaced. For a historical subject that returns the original proposal after restatement, the lab
+requires an exact read of the accepted record in the same project before it credits the id.
+
+The oracle precondition holds when every truth seed reads back accepted and exact exactly once and
+the count of other accepted memories (`extras`) is zero. `oracle.scopes` counts the scope of each
+seed. The oracle can report `private-in-project` when an oracle fixture places a private fact in
+project scope. `summary.md` reports whether the precondition held in the measured oracle runs.
 
 ### Isolation
 

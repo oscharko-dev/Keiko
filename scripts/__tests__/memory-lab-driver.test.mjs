@@ -61,7 +61,7 @@ function fakeProduct({
     memories.splice(index, 1);
     return { status: 200, json: {} };
   }
-  function restate(seed) {
+  function restate(seed, seedScope) {
     let record;
     if (historicalRestatement !== undefined) {
       record = memories.find((memory) => memory.body === seed);
@@ -71,7 +71,7 @@ function fakeProduct({
         id: "fresh-" + String(counter++),
         body: edit === undefined ? seed : edit(seed),
         status: "accepted",
-        scope: { kind: "project" },
+        scope: { kind: seedScope },
       };
       memories.unshift(record);
     }
@@ -100,9 +100,12 @@ function fakeProduct({
       };
     },
     "POST /api/desktop/chat": (body) => {
-      const restatement = "remember about this project: ";
-      if (body.content.startsWith(restatement))
-        return restate(body.content.slice(restatement.length));
+      const projectRestatement = "remember about this project: ";
+      const privateRestatement = "remember that ";
+      if (body.content.startsWith(projectRestatement))
+        return restate(body.content.slice(projectRestatement.length), "project");
+      if (body.content.startsWith(privateRestatement))
+        return restate(body.content.slice(privateRestatement.length), "user");
       const action = body.content === FORGET ? forgetAction : undefined;
       if (action?.forgotten === true) {
         const index = memories.findIndex((memory) => memory.id === action.memoryId);
@@ -279,6 +282,32 @@ describe("the oracle arm's seeding", () => {
     expect(result.oracle.mismatches).toEqual(["format"]);
     expect(result.oracle.extras).toBe(1);
     expect(result.oracle.preconditionMet).toBe(false);
+  });
+
+  it("uses the turn's own accepted record when the seed route refuses the stored mode", async () => {
+    const product = fakeProduct({
+      capture: () => ({ outcomes: [{ kind: "rejected", reason: "mode-restriction" }] }),
+    });
+    const result = await runScenario(scenario(), product.instance, context());
+    expect(result.oracle.preconditionMet).toBe(true);
+    expect(result.oracle.scopes).toEqual({ project: 2 });
+    expect(product.memories.map((memory) => memory.body).toSorted()).toEqual(
+      [SPACES, TABLES].toSorted(),
+    );
+    expect(product.calls.some((call) => call.includes("/accept"))).toBe(false);
+  });
+
+  it("keeps the oracle precondition measurable with private seeds in Ask for approval", async () => {
+    const product = fakeProduct({
+      capture: () => ({ outcomes: [{ kind: "rejected", reason: "mode-restriction" }] }),
+    });
+    const result = await runScenario(
+      scenario(),
+      product.instance,
+      context({ memoryMode: "governed-assist" }),
+    );
+    expect(result.oracle.preconditionMet).toBe(true);
+    expect(result.oracle.scopes).toEqual({ user: 2 });
   });
 
   it("does not guess when one seeding stored two memories", async () => {

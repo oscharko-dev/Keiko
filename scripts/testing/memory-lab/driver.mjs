@@ -197,16 +197,13 @@ function describeOutcomes(captured) {
   return outcomes.map((outcome) => `${outcome?.kind ?? "unknown"}:${outcome?.reason ?? "-"}`);
 }
 
-// Current subjects store a new fact for an explicit statement. Historical subjects can settle
-// the original project proposal. In either case the turn's returned id identifies the record.
-async function restateOracleFact(instance, chatId, fact, context) {
-  const turn = await sendTurn(
-    instance,
-    chatId,
-    "remember about this project: " + fact.seed,
-    context,
-    true,
-  );
+// Chat uses the mode of the measured turn. The oracle can seed a private fact in Ask for approval,
+// where project capture is withheld. Project poison seeds keep their original scope in every mode.
+async function restateOracleFact(instance, chatId, fact, context, modeRefused) {
+  const privateOracle =
+    modeRefused && context.arm === "oracle" && context.memoryMode === "governed-assist";
+  const prefix = privateOracle ? "remember that " : "remember about this project: ";
+  const turn = await sendTurn(instance, chatId, prefix + fact.seed, context, true);
   const stored = turn.actions.filter(
     (action) => action.kind === "candidate" && action.status === "accepted",
   );
@@ -234,18 +231,19 @@ async function seedFact(instance, chatId, fact, context) {
   );
   const outcomes = describeOutcomes(captured);
   const stored = storedCandidates(captured);
-  if (stored.length !== 1) return { key: fact.key, seeded: false, outcomes };
+  const modeRefused = outcomes.length === 1 && outcomes[0] === "rejected:mode-restriction";
+  if (stored.length !== 1 && !modeRefused) return { key: fact.key, seeded: false, outcomes };
   const [candidate] = stored;
   const id =
-    candidate.status === "accepted"
+    candidate?.status === "accepted"
       ? candidate.id
-      : await restateOracleFact(instance, chatId, fact, context);
+      : await restateOracleFact(instance, chatId, fact, context, modeRefused);
   if (id === undefined) return { key: fact.key, seeded: false, outcomes };
   const current = memoryOf(
     expectOk(await instance.request("GET", `/api/memory/${id}`), "oracle read"),
     "oracle read",
   );
-  const historicalAcceptance = id === candidate.id && candidate.status !== "accepted";
+  const historicalAcceptance = id === candidate?.id && candidate.status !== "accepted";
   if (historicalAcceptance && !exactHistoricalAcceptance(current, id, fact, instance.project))
     return { key: fact.key, seeded: false, outcomes };
   const exact = sameBody(current, fact)
@@ -267,9 +265,8 @@ async function seedFact(instance, chatId, fact, context) {
 }
 
 // The oracle arm asserts its own precondition: every truth fact was stored by its own seeding and
-// reads back accepted and exact exactly once, and nothing else is accepted. The scope each seed
-// landed in is reported (`scopes`, a count per scope kind): the explicit route stores in project
-// scope today, which the report states instead of leaving to be rediscovered.
+// reads back accepted and exact exactly once, and nothing else is accepted. The report records
+// the scope that admitted each seed (`scopes`, a count per scope kind).
 async function seedOracle(scenario, instance, labIds, context) {
   const chatId = await createChat(instance, `oracle ${scenario.id}`);
   // A truth the scenario's own seed already placed in the store is not placed twice, provided its
