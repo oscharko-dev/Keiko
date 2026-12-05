@@ -6,6 +6,13 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ServerLogSink } from "../observability/index.js";
 import { migrateJourneyOutcomeProjection } from "./journeyOutcomeMigration.js";
 import {
+  GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
+  PENDING_SCRUBS_TABLE_SQL,
+  beginGroundedMemoryPurge,
+  finishGroundedMemoryPurge,
+  resumeGroundedMemoryScrub,
+} from "./groundedMemoryPurge.js";
+import {
   CHAT_DOCUMENT_HISTORY_SEARCH_SCHEMA,
   CHAT_HISTORY_SEARCH_SCHEMA,
 } from "./chatHistorySearchSchema.js";
@@ -14,12 +21,18 @@ import {
   migrateWorkspaceRootObjectIdentities,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 90;
+export const SCHEMA_VERSION = 91;
 
 interface Migration {
   readonly version: number;
   readonly sql: string;
   readonly apply?: (db: DatabaseSync, activityLog?: ServerLogSink) => void;
+  /**
+   * Runs inside the transaction like `apply` and returns what must happen only once the transaction
+   * has committed (a log line that states a finished fact, a WAL checkpoint). A failed migration
+   * runs none of it.
+   */
+  readonly applyDeferred?: (db: DatabaseSync, activityLog?: ServerLogSink) => () => void;
   /**
    * The migration rebuilds a table that other tables reference by foreign key. Under enforced
    * foreign keys its `DROP TABLE` would cascade-delete every child row, so the runner follows
@@ -3713,6 +3726,19 @@ export const MIGRATIONS: readonly Migration[] = [
         AND server_name = 'keiko-github' AND protocol_outcome = 'success';
     ALTER TABLE chat_tool_mutations DROP COLUMN github_native_effect_id;`,
   },
+  {
+    version: GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
+    // #4215: a grounded answer is no longer stored with the memory result of its turn. Remove what
+    // rows written before this version already hold. The one new table records a scrub of the
+    // store files that is still owed, so a later open can finish it.
+    sql: PENDING_SCRUBS_TABLE_SQL,
+    applyDeferred: (db, activityLog): (() => void) => {
+      const result = beginGroundedMemoryPurge(db);
+      return (): void => {
+        finishGroundedMemoryPurge(db, result, activityLog);
+      };
+    },
+  },
 ];
 
 function currentUserVersion(db: DatabaseSync): number {
@@ -3732,7 +3758,6 @@ export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): vo
     throw new UiStoreSchemaVersionError(start, SCHEMA_VERSION);
   }
   const pending = MIGRATIONS.filter((m) => m.version > start);
-  if (pending.length === 0) return;
   // Wrap the caller's sink so any migration write that throws is best-effort — a failing sink
   // must not roll back a schema migration that already ran. The `store.opened` event has this
   // same "fail-closed on database, best-effort on sink" contract in `emitUiStoreOpenedEvent`;
@@ -3752,6 +3777,17 @@ export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): vo
             }
           },
         };
+  if (pending.length > 0) applyPending(db, pending, safeLog);
+  // The open that migrates to the purge version scrubs the store files itself. Every later open
+  // finishes a scrub that one still owes.
+  if (start >= GROUNDED_MEMORY_PURGE_SCHEMA_VERSION) resumeGroundedMemoryScrub(db, safeLog);
+}
+
+function applyPending(
+  db: DatabaseSync,
+  pending: readonly Migration[],
+  safeLog: ServerLogSink | undefined,
+): void {
   const rebuilds = pending.some((m) => m.rebuildsReferencedTable === true);
   // What the store already violates before anything changes: a rebuild must not add to it.
   const violationsBefore = rebuilds ? foreignKeyViolationCounts(db) : undefined;
@@ -3775,10 +3811,13 @@ function applyInTransaction(
   violationsBefore: ForeignKeyViolationCounts | undefined,
 ): void {
   db.exec("BEGIN");
+  const afterCommit: (() => void)[] = [];
   try {
     for (const m of pending) {
       db.exec(m.sql);
       m.apply?.(db, safeLog);
+      const deferred = m.applyDeferred?.(db, safeLog);
+      if (deferred !== undefined) afterCommit.push(deferred);
       setUserVersion(db, m.version);
     }
     if (violationsBefore !== undefined) assertNoNewForeignKeyViolations(db, violationsBefore);
@@ -3787,6 +3826,7 @@ function applyInTransaction(
     db.exec("ROLLBACK");
     throw error;
   }
+  for (const run of afterCommit) run();
 }
 
 function foreignKeysEnabled(db: DatabaseSync): boolean {

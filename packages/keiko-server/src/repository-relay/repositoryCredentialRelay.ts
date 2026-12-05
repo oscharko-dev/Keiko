@@ -870,13 +870,12 @@ async function relayText(
   context.touch();
 }
 
-function emptyAnswer(response: ServerResponse, status: number, upstream: Response): void {
-  const headers: Record<string, string> = { "cache-control": "no-store", "content-length": "0" };
-  for (const name of ["etag", "last-modified"]) {
-    const value = upstream.headers.get(name);
-    if (value !== null) headers[name] = value;
-  }
-  response.writeHead(status, headers);
+function emptyAnswer(
+  response: ServerResponse,
+  status: number,
+  headers: Record<string, string>,
+): void {
+  response.writeHead(status, { ...headers, "content-length": "0" });
 }
 
 function noteUpstreamStatus(status: number, stats: RelayStats): "denied" | "ok" | "unusable" {
@@ -959,7 +958,12 @@ async function answer(
   } else {
     // Only a success carries a file: an error page is the upstream's, not something the run needs.
     await upstream.body?.cancel();
-    emptyAnswer(response, upstream.status, upstream);
+    // The same credential check as a success: an error page's validators are no exception.
+    emptyAnswer(
+      response,
+      upstream.status,
+      forwardedHeaders(upstream, target, ["content-type", "content-length"]),
+    );
   }
   response.end();
   return verdict === "denied" ? "denied" : "ok";

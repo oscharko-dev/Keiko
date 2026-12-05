@@ -128,29 +128,93 @@ describe("dev quality workflows", () => {
 
   // ADR-0131 amendment (2026-11-21): the whole-project SonarCloud scan needs most of a hosted
   // runner's memory and was the one gate whose verdict depended on the runner. It runs after
-  // integration only; a pull request is held by the SonarJS rules on its changed files in Core
-  // quality and by the pre-push hook.
-  it("runs the full SonarCloud analysis after integration only and the SonarJS rules on every PR", () => {
+  // integration only. Amendment 2026-12-05: a pull request targeting dev runs the same scanner
+  // bounded to the files it changed, because 11 of 18 red dev runs failed on something only that
+  // scanner reports. Every condition is pinned exactly: a pull request reaches the scanner only
+  // through the scope step's verdict, and the full-analysis proof stays with dev.
+  it("runs the full SonarCloud analysis after integration only and a changed-file analysis on every PR to dev", () => {
     const steps = ciWorkflow.jobs["coverage-sonar"].steps;
     const sonarSteps = steps.filter(
       (step) =>
         /Sonar/u.test(step.name ?? "") && !/Verify governed Sonar analysis scope/u.test(step.name),
     );
-    expect(sonarSteps.map((step) => step.name)).toEqual([
-      "Resolve project version for SonarCloud",
-      "Restore the pinned Sonar Scanner CLI archive",
-      "Download Sonar Scanner CLI",
-      "SonarCloud CI-based analysis (ADR-0131 / ADR-0134)",
-      "Verify Sonar full-analysis evidence",
-      "Verify SonarCloud Banking Grade dev evidence",
+    const afterIntegration =
+      "github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')";
+    const scopedPullRequest =
+      "(github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true')";
+    const scans = `\${{ ${afterIntegration} || ${scopedPullRequest} }}`;
+    expect(sonarSteps.map((step) => [step.name, step.if])).toEqual([
+      [
+        "Scope the SonarCloud pull-request analysis to the changed files",
+        "${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}",
+      ],
+      ["Resolve project version for SonarCloud", scans],
+      ["Restore the pinned Sonar Scanner CLI archive", scans],
+      ["Download Sonar Scanner CLI", scans],
+      ["SonarCloud CI-based analysis (ADR-0131 / ADR-0134)", scans],
+      [
+        "Verify Sonar full-analysis evidence",
+        "${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name != 'pull_request' }}",
+      ],
+      [
+        "Verify Sonar changed-file analysis log",
+        "${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name == 'pull_request' }}",
+      ],
+      [
+        "Verify SonarCloud Banking Grade pull-request evidence",
+        "${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name == 'pull_request' }}",
+      ],
+      ["Verify SonarCloud Banking Grade dev evidence", `\${{ always() && (${afterIntegration}) }}`],
     ]);
-    for (const step of sonarSteps) {
-      expect(step.if ?? "").not.toContain("pull_request");
-    }
-    expect(steps.find((step) => step.id === "sonar-scan").if).toBe(
-      "${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}",
+    expect(steps.find((step) => step.id === "sonar-scan").name).toBe(
+      "SonarCloud CI-based analysis (ADR-0131 / ADR-0134)",
     );
-    expect(ci).not.toContain("check-sonar-pr-quality-gate.mjs");
+
+    const stepNamed = (name) => steps.find((step) => step.name === name);
+    expect(stepNamed("Scope the SonarCloud pull-request analysis to the changed files")).toEqual({
+      name: "Scope the SonarCloud pull-request analysis to the changed files",
+      if: "${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}",
+      id: "sonar-pull-request-scope",
+      env: {
+        BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+        HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
+        SONAR_TOKEN_AVAILABLE: "${{ secrets.SONAR_TOKEN != '' }}",
+        // Only Dependabot and fork pull requests may lack the credential and skip.
+        SONAR_TOKEN_EXPECTED:
+          "${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}",
+      },
+      run:
+        'node scripts/sonar-pull-request-scope.mjs --base "$BASE_SHA" --head "$HEAD_SHA" ' +
+        '--directory "$RUNNER_TEMP/sonar-pull-request-scope"',
+    });
+    // The scope reduces the merged LCOV reports, so it runs after the merges and after the check
+    // that every changed production source is mapped into them, and before the scanner.
+    const order = (predicate) => steps.findIndex(predicate);
+    const scopeAt = order((step) => step.id === "sonar-pull-request-scope");
+    expect(scopeAt).toBeGreaterThan(
+      order((step) => step.run === "npm run test:coverage:packages:merge"),
+    );
+    expect(scopeAt).toBeGreaterThan(
+      order((step) => step.run === "npm run test:coverage:scripts:merge"),
+    );
+    expect(scopeAt).toBeGreaterThan(
+      order((step) => step.name === "Verify changed production sources are mapped into LCOV"),
+    );
+    expect(scopeAt).toBeLessThan(order((step) => step.id === "sonar-scan"));
+    // The pull-request log is held to the warning rule only: it is deliberately not a full
+    // analysis, so it must never be presented to the full-analysis proof.
+    expect(stepNamed("Verify Sonar changed-file analysis log").run).toBe(
+      'node scripts/check-sonar-analysis-log.mjs --log "$RUNNER_TEMP/sonar-scanner.log"',
+    );
+    expect(stepNamed("Verify SonarCloud Banking Grade pull-request evidence")).toMatchObject({
+      env: {
+        SONAR_BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+        SONAR_HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
+        SONAR_PULL_REQUEST: "${{ github.event.pull_request.number }}",
+        SONAR_TOKEN: "${{ secrets.SONAR_TOKEN }}",
+      },
+      run: "node scripts/check-sonar-pr-quality-gate.mjs",
+    });
 
     // The Banking Grade dev evidence is the compensating gate once PRs no longer run the full
     // analysis: it verifies every dev push at the pushed SHA and a dispatch at the verified
@@ -340,7 +404,10 @@ describe("dev quality workflows", () => {
     const mainVerifier = ci.indexOf("Verify SonarCloud Banking Grade dev evidence");
     expect(scanner).toBeGreaterThan(-1);
     expect(mainVerifier).toBeGreaterThan(scanner);
-    expect(ci).not.toContain("Verify SonarCloud Banking Grade PR evidence");
+    // Amendment 2026-12-05: the pull-request evidence is read after the scan that produced it.
+    expect(ci.indexOf("Verify SonarCloud Banking Grade pull-request evidence")).toBeGreaterThan(
+      scanner,
+    );
     expect(ci).toContain("github.base_ref == 'dev'");
     expect(ci).toContain("Verify changed production sources are mapped into LCOV");
     expect(ci).toContain(
@@ -408,7 +475,7 @@ describe("dev quality workflows", () => {
       (step) => step.name === "Verify Sonar full-analysis evidence",
     );
     expect(sonarEvidence).toMatchObject({
-      if: "${{ always() && steps.sonar-scan.outcome != 'skipped' }}",
+      if: "${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name != 'pull_request' }}",
       run:
         'node scripts/check-sonar-analysis-log.mjs --log "$RUNNER_TEMP/sonar-scanner.log" ' +
         "--require-full-analysis --require-runner-memory-budget " +
@@ -514,6 +581,74 @@ describe("dev quality workflows", () => {
     expect(localSonarCompose).toContain(
       'SONAR_SCANNER_JAVA_OPTS: "${KEIKO_LOCAL_SONAR_ENGINE_JAVA_OPTS:--Xmx2048m}"',
     );
+  });
+
+  // ADR-0131 amendment 2026-12-05: the changed-file scope is the only thing that keeps a
+  // pull-request analysis from being the whole-project scan the 2026-11-21 amendment removed. The
+  // guard is executed, not read: a missing, empty or foreign scope file must stop the step.
+  describe("the pull-request scan refuses to run without its changed-file scope", () => {
+    const scanRun = ciWorkflow.jobs["coverage-sonar"].steps.find(
+      (step) => step.id === "sonar-scan",
+    ).run;
+    const guard = scanRun.slice(scanRun.indexOf("scope_args=()"), scanRun.indexOf("# ADR-0139 D6"));
+    const runGuard = (eventName, scopeLines) => {
+      const temp = mkdtempSync(join(tmpdir(), "keiko-sonar-scope-guard-"));
+      try {
+        if (scopeLines !== undefined) {
+          mkdirSync(join(temp, "sonar-pull-request-scope"));
+          writeFileSync(
+            join(temp, "sonar-pull-request-scope", "scanner.args"),
+            scopeLines.map((line) => `${line}\n`).join(""),
+          );
+        }
+        return spawnSync(
+          "bash",
+          ["-eo", "pipefail", "-c", `${guard}\nprintf '<%s>' "\${scope_args[@]:-none}"`],
+          {
+            encoding: "utf8",
+            env: { ...process.env, GITHUB_EVENT_NAME: eventName, RUNNER_TEMP: temp },
+          },
+        );
+      } finally {
+        rmSync(temp, { force: true, recursive: true });
+      }
+    };
+
+    it("cuts the guard out of the scan step before the scanner starts", () => {
+      expect(guard).toContain('if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then');
+      expect(scanRun.indexOf("scope_args=()")).toBeLessThan(scanRun.indexOf('sonar-scanner"'));
+      expect(scanRun).toContain('${scope_args[@]+"${scope_args[@]}"} \\\n');
+    });
+
+    it.each([
+      ["no scope file", undefined],
+      ["an empty scope file", []],
+      ["a scope without changed-file inclusions", ["-Dsonar.typescript.tsconfigPaths=a.json"]],
+      ["an empty inclusion list", ["-Dsonar.inclusions="]],
+    ])("stops a pull-request scan with %s", (_label, scopeLines) => {
+      const result = runGuard("pull_request", scopeLines);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain("refusing a whole-project scan");
+      expect(result.stdout).not.toContain("<");
+    });
+
+    it("hands the scanner every scope argument unsplit on a pull request", () => {
+      const result = runGuard("pull_request", [
+        "-Dsonar.inclusions=src/a file.ts,src/b.ts",
+        "-Dsonar.test.inclusions=.keiko/sonar-pull-request-empty-test-0123456789ab",
+      ]);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toBe(
+        "<-Dsonar.inclusions=src/a file.ts,src/b.ts>" +
+          "<-Dsonar.test.inclusions=.keiko/sonar-pull-request-empty-test-0123456789ab>",
+      );
+    });
+
+    it("adds no scope to the full analysis of dev, even when a scope file is present", () => {
+      const result = runGuard("push", ["-Dsonar.inclusions=src/a.ts"]);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toBe("<none>");
+    });
   });
 
   it("keeps scanner files, logs, and working data outside the repository", () => {

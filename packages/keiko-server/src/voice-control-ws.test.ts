@@ -492,6 +492,7 @@ describe("WebSocket live dictation upgrade — transcription-only control plane"
             loss: "none",
             observedCount: 64,
             reason: "active-session-cap",
+            transport: "live-dictation",
           },
         }),
       );

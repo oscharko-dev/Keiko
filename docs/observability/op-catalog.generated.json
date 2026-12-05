@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "2660d009b454a0cdceca9ff222aa9907720cbf83df0c12a10ff5acded0b45342",
+    "catalogDigest": "a41ac421e75da96b6b62b0df75530ab2434560c0adee18cd1b1707eaebf87f3a",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -14296,8 +14296,8 @@
         "failureClasses": ["coding-runtime-native-policy"],
         "proofIds": ["coding-runtime.native-policy.decided.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2060",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2306"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2852",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3098"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54254,6 +54254,67 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "store.grounded-memory.purged",
+        "category": "setup",
+        "owner": "keiko-server",
+        "emitter": "store.groundedMemoryPurge.purgeStoredGroundedMemory",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "purgedCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "clearedInvalidCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "walCheckpoint": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["complete", "busy", "failed", "not-needed"]
+          },
+          "phase": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["migration", "resumed"]
+          },
+          "storeSchemaVersion": {
+            "type": "integer",
+            "dataClass": "safe-version",
+            "required": true
+          }
+        },
+        "causal": "none",
+        "lifecycle": "end",
+        "diagnosticWhen": [
+          {
+            "field": "walCheckpoint",
+            "values": ["busy", "failed"]
+          }
+        ],
+        "analyzerProjection": "capability",
+        "failureClasses": ["ui-store-migration"],
+        "proofIds": ["store.grounded-memory.purged.count"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/store/groundedMemoryPurge.ts:22",
+        "emitterSites": ["packages/keiko-server/src/store/groundedMemoryPurge.ts:256"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "store.journey-outcomes.migration",
         "category": "setup",
         "owner": "keiko-server",
@@ -58185,7 +58246,7 @@
         "op": "voice.live-dictation.capacity-rejected",
         "category": "http",
         "owner": "keiko-server",
-        "emitter": "voice-live-dictation.rejectForCapacity",
+        "emitter": "voice-transport.recordVoiceCapacityRejection",
         "fields": {
           "completeness": {
             "type": "string",
@@ -58207,6 +58268,12 @@
             "dataClass": "closed-enum",
             "required": true,
             "values": ["active-session-cap", "socket-cap"]
+          },
+          "transport": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["control", "live-dictation"]
           }
         },
         "causal": "correlation",
@@ -58215,8 +58282,8 @@
         "failureClasses": ["voice-live-dictation-admission"],
         "proofIds": ["voice.live-dictation.capacity-rejected.count"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/voice-live-dictation.ts:59",
-        "emitterSites": ["packages/keiko-server/src/voice-live-dictation.ts:658"]
+        "registrationSite": "packages/keiko-server/src/voice-transport.ts:176",
+        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:385"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58224,7 +58291,7 @@
         "op": "voice.live-dictation.initial-frame-timeout",
         "category": "http",
         "owner": "keiko-server",
-        "emitter": "voice-live-dictation.startInitialFrameDeadline",
+        "emitter": "voice-transport.startVoiceInitialFrameDeadline",
         "fields": {
           "completeness": {
             "type": "string",
@@ -58235,6 +58302,12 @@
             "type": "string",
             "dataClass": "loss-state",
             "required": true
+          },
+          "transport": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["control", "live-dictation"]
           }
         },
         "causal": "correlation",
@@ -58243,8 +58316,8 @@
         "failureClasses": ["voice-live-dictation-admission"],
         "proofIds": ["voice.live-dictation.initial-frame-timeout.deadline"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/voice-live-dictation.ts:83",
-        "emitterSites": ["packages/keiko-server/src/voice-live-dictation.ts:673"]
+        "registrationSite": "packages/keiko-server/src/voice-transport.ts:201",
+        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:466"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58283,8 +58356,8 @@
         "failureClasses": ["voice-realtime-policy"],
         "proofIds": ["voice.realtime.policy-decision.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/voice-realtime.ts:117",
-        "emitterSites": ["packages/keiko-server/src/voice-realtime.ts:570"]
+        "registrationSite": "packages/keiko-server/src/voice-realtime.ts:125",
+        "emitterSites": ["packages/keiko-server/src/voice-realtime.ts:582"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58311,8 +58384,8 @@
         "failureClasses": ["voice-realtime-session"],
         "proofIds": ["voice.realtime.session-ended.closed"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/voice-realtime.ts:101",
-        "emitterSites": ["packages/keiko-server/src/voice-realtime.ts:524"]
+        "registrationSite": "packages/keiko-server/src/voice-realtime.ts:109",
+        "emitterSites": ["packages/keiko-server/src/voice-realtime.ts:536"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58350,8 +58423,59 @@
         "failureClasses": ["voice-realtime-session"],
         "proofIds": ["voice.realtime.session-started.profile"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/voice-realtime.ts:77",
-        "emitterSites": ["packages/keiko-server/src/voice-realtime.ts:441"]
+        "registrationSite": "packages/keiko-server/src/voice-realtime.ts:85",
+        "emitterSites": ["packages/keiko-server/src/voice-realtime.ts:453"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "voice.transport.opening-refused",
+        "category": "http",
+        "owner": "keiko-server",
+        "emitter": "voice-transport.rejectVoiceOpening",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "invalid-opening-frame",
+              "expected-session-create",
+              "dialogue-fields-not-accepted",
+              "invalid-session-identifiers",
+              "profile-mismatch",
+              "invalid-transcription-language",
+              "missing-chat-context",
+              "unknown-chat-context",
+              "idempotency-mismatch",
+              "session-already-attached"
+            ]
+          },
+          "transport": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["control", "live-dictation"]
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "failure",
+        "analyzerProjection": "failure-cluster",
+        "failureClasses": ["voice-live-dictation-admission"],
+        "proofIds": ["voice.transport.opening-refused.reason"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/voice-transport.ts:292",
+        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:444"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -70273,15 +70397,21 @@
         "requiredLifecycleOperations": {
           "start": [],
           "state": [],
-          "end": ["store.journey-outcomes.migration"],
+          "end": ["store.grounded-memory.purged", "store.journey-outcomes.migration"],
           "failure": [],
           "loss": []
         },
         "requiredCausalOperations": [],
         "requiredLossOperations": [],
-        "requiredProofOperations": ["store.journey-outcomes.migration"],
+        "requiredProofOperations": [
+          "store.grounded-memory.purged",
+          "store.journey-outcomes.migration"
+        ],
         "requiredReplayProofIds": [],
-        "requiredResourceOperations": ["store.journey-outcomes.migration"],
+        "requiredResourceOperations": [
+          "store.grounded-memory.purged",
+          "store.journey-outcomes.migration"
+        ],
         "requiredEvidenceClasses": [
           "closed-enum",
           "completeness-state",
@@ -70654,18 +70784,21 @@
           "end": [],
           "failure": [
             "voice.live-dictation.capacity-rejected",
-            "voice.live-dictation.initial-frame-timeout"
+            "voice.live-dictation.initial-frame-timeout",
+            "voice.transport.opening-refused"
           ],
           "loss": []
         },
         "requiredCausalOperations": [
           "voice.live-dictation.capacity-rejected",
-          "voice.live-dictation.initial-frame-timeout"
+          "voice.live-dictation.initial-frame-timeout",
+          "voice.transport.opening-refused"
         ],
         "requiredLossOperations": [],
         "requiredProofOperations": [
           "voice.live-dictation.capacity-rejected",
-          "voice.live-dictation.initial-frame-timeout"
+          "voice.live-dictation.initial-frame-timeout",
+          "voice.transport.opening-refused"
         ],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": [],
@@ -127903,20 +128036,78 @@
           "lifecycleOperations": {
             "start": [],
             "state": [],
-            "end": ["store.journey-outcomes.migration"],
+            "end": ["store.grounded-memory.purged", "store.journey-outcomes.migration"],
             "failure": [],
             "loss": []
           },
           "causalEdges": [
+            {
+              "op": "store.grounded-memory.purged",
+              "mode": "none"
+            },
             {
               "op": "store.journey-outcomes.migration",
               "mode": "none"
             }
           ],
           "lossSignals": [],
-          "resourceSignals": ["store.journey-outcomes.migration"],
+          "resourceSignals": ["store.grounded-memory.purged", "store.journey-outcomes.migration"],
           "replayReferences": [],
           "operations": [
+            {
+              "op": "store.grounded-memory.purged",
+              "owner": "keiko-server",
+              "category": "setup",
+              "lifecycle": "end",
+              "causal": "none",
+              "analyzerProjection": "capability",
+              "safeContextFields": [
+                {
+                  "name": "clearedInvalidCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "phase",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "purgedCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "storeSchemaVersion",
+                  "type": "integer",
+                  "dataClass": "safe-version",
+                  "required": true
+                },
+                {
+                  "name": "walCheckpoint",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": [
+                "closed-enum",
+                "completeness-state",
+                "count",
+                "loss-state",
+                "safe-version"
+              ],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["store.grounded-memory.purged.count"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
             {
               "op": "store.journey-outcomes.migration",
               "owner": "keiko-server",
@@ -129901,7 +130092,8 @@
             "end": [],
             "failure": [
               "voice.live-dictation.capacity-rejected",
-              "voice.live-dictation.initial-frame-timeout"
+              "voice.live-dictation.initial-frame-timeout",
+              "voice.transport.opening-refused"
             ],
             "loss": []
           },
@@ -129912,6 +130104,10 @@
             },
             {
               "op": "voice.live-dictation.initial-frame-timeout",
+              "mode": "correlation"
+            },
+            {
+              "op": "voice.transport.opening-refused",
               "mode": "correlation"
             }
           ],
@@ -129938,6 +130134,12 @@
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "transport",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
                 }
               ],
               "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
@@ -129956,13 +130158,50 @@
               "lifecycle": "failure",
               "causal": "correlation",
               "analyzerProjection": "failure-cluster",
-              "safeContextFields": [],
-              "evidenceClasses": ["completeness-state", "loss-state"],
+              "safeContextFields": [
+                {
+                  "name": "transport",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
               },
               "proofIds": ["voice.live-dictation.initial-frame-timeout.deadline"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "voice.transport.opening-refused",
+              "owner": "keiko-server",
+              "category": "http",
+              "lifecycle": "failure",
+              "causal": "correlation",
+              "analyzerProjection": "failure-cluster",
+              "safeContextFields": [
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "transport",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["voice.transport.opening-refused.reason"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -133904,14 +134143,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/voice-live-dictation.ts:501",
+      "site": "packages/keiko-server/src/voice-live-dictation.ts:437",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/voice-realtime.ts:614",
+      "site": "packages/keiko-server/src/voice-realtime.ts:626",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -135348,7 +135587,7 @@
     {
       "op": "coding-runtime.native-policy.decided",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2063",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2855",
       "package": "keiko-server"
     },
     {
@@ -138561,6 +138800,19 @@
       "package": "keiko-server"
     },
     {
+      "op": "store.grounded-memory.purged",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/store/groundedMemoryPurge.ts:162",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "store.grounded-memory.purged",
+      "category": "setup",
+      "site": "packages/keiko-server/src/store/groundedMemoryPurge.ts:25",
+      "package": "keiko-server"
+    },
+    {
       "op": "store.journey-outcomes.migration",
       "category": "setup",
       "site": "packages/keiko-server/src/store/journeyOutcomeMigration.ts:13",
@@ -139027,51 +139279,64 @@
     {
       "op": "voice.live-dictation.capacity-rejected",
       "category": "http",
-      "site": "packages/keiko-server/src/voice-live-dictation.ts:62",
+      "site": "packages/keiko-server/src/voice-transport.ts:179",
       "package": "keiko-server"
     },
     {
       "op": "voice.live-dictation.initial-frame-timeout",
       "category": "http",
-      "site": "packages/keiko-server/src/voice-live-dictation.ts:86",
+      "site": "packages/keiko-server/src/voice-transport.ts:204",
       "package": "keiko-server"
     },
     {
       "op": "voice.live-dictation.negotiate",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/voice-live-dictation.ts:496",
+      "site": "packages/keiko-server/src/voice-live-dictation.ts:432",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "voice.realtime.negotiate",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/voice-realtime.ts:609",
+      "site": "packages/keiko-server/src/voice-realtime.ts:621",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "voice.realtime.policy-decision",
       "category": "http",
-      "site": "packages/keiko-server/src/voice-realtime.ts:120",
+      "site": "packages/keiko-server/src/voice-realtime.ts:128",
       "package": "keiko-server"
     },
     {
       "op": "voice.realtime.session-ended",
       "category": "http",
-      "site": "packages/keiko-server/src/voice-realtime.ts:104",
+      "site": "packages/keiko-server/src/voice-realtime.ts:112",
       "package": "keiko-server"
     },
     {
       "op": "voice.realtime.session-started",
       "category": "http",
-      "site": "packages/keiko-server/src/voice-realtime.ts:80",
+      "site": "packages/keiko-server/src/voice-realtime.ts:88",
       "package": "keiko-server"
     },
     {
       "op": "voice.speech.stream",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/voice-handlers.ts:958",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "voice.transport.opening-refused",
+      "category": "http",
+      "site": "packages/keiko-server/src/voice-transport.ts:295",
+      "package": "keiko-server"
+    },
+    {
+      "op": "voice.transport.terminate-rejected-socket",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/voice-transport.ts:363",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140001,6 +140266,7 @@
     "store-rejected",
     "store.encryption-checkpoint-degraded",
     "store.encryption-migrated",
+    "store.grounded-memory.purged",
     "store.journey-outcomes.migration",
     "store.messages.grounded-preview-citations.read",
     "store.opened",
@@ -140078,6 +140344,8 @@
     "voice.realtime.session-ended",
     "voice.realtime.session-started",
     "voice.speech.stream",
+    "voice.transport.opening-refused",
+    "voice.transport.terminate-rejected-socket",
     "workflow.network-isolation-probe",
     "workspace-script-trust.granted",
     "workspace-script-trust.revoked",

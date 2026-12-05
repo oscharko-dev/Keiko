@@ -56259,20 +56259,78 @@
       "lifecycleOperations": {
         "start": [],
         "state": [],
-        "end": ["store.journey-outcomes.migration"],
+        "end": ["store.grounded-memory.purged", "store.journey-outcomes.migration"],
         "failure": [],
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "store.grounded-memory.purged",
+          "mode": "none"
+        },
         {
           "op": "store.journey-outcomes.migration",
           "mode": "none"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["store.journey-outcomes.migration"],
+      "resourceSignals": ["store.grounded-memory.purged", "store.journey-outcomes.migration"],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "store.grounded-memory.purged",
+          "owner": "keiko-server",
+          "category": "setup",
+          "lifecycle": "end",
+          "causal": "none",
+          "analyzerProjection": "capability",
+          "safeContextFields": [
+            {
+              "name": "clearedInvalidCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "phase",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "purgedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "storeSchemaVersion",
+              "type": "integer",
+              "dataClass": "safe-version",
+              "required": true
+            },
+            {
+              "name": "walCheckpoint",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "loss-state",
+            "safe-version"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["store.grounded-memory.purged.count"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "store.journey-outcomes.migration",
           "owner": "keiko-server",
@@ -58257,7 +58315,8 @@
         "end": [],
         "failure": [
           "voice.live-dictation.capacity-rejected",
-          "voice.live-dictation.initial-frame-timeout"
+          "voice.live-dictation.initial-frame-timeout",
+          "voice.transport.opening-refused"
         ],
         "loss": []
       },
@@ -58268,6 +58327,10 @@
         },
         {
           "op": "voice.live-dictation.initial-frame-timeout",
+          "mode": "correlation"
+        },
+        {
+          "op": "voice.transport.opening-refused",
           "mode": "correlation"
         }
       ],
@@ -58294,6 +58357,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "transport",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
@@ -58312,13 +58381,50 @@
           "lifecycle": "failure",
           "causal": "correlation",
           "analyzerProjection": "failure-cluster",
-          "safeContextFields": [],
-          "evidenceClasses": ["completeness-state", "loss-state"],
+          "safeContextFields": [
+            {
+              "name": "transport",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
           },
           "proofIds": ["voice.live-dictation.initial-frame-timeout.deadline"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "voice.transport.opening-refused",
+          "owner": "keiko-server",
+          "category": "http",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "transport",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["voice.transport.opening-refused.reason"],
           "replayReferences": [],
           "missingObligations": []
         }
