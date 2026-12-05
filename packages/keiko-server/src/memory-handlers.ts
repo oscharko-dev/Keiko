@@ -1398,8 +1398,9 @@ function setMemoryPinned(ctx: RouteContext, deps: UiHandlerDeps, pinned: boolean
         : { status: 400, body: governanceErrorBody(err) };
     }
     if (!(err instanceof MemoryStorageError)) throw err;
-    const operation = pinned ? "pin" : "unpin";
-    const handler = pinned ? "handlePinMemory" : "handleUnpinMemory";
+    const { operation, handler } = pinned
+      ? { operation: "pin", handler: "handlePinMemory" }
+      : { operation: "unpin", handler: "handleUnpinMemory" };
     reportMemoryHandlerFailure(
       deps,
       handlerCorrelationId(ctx),

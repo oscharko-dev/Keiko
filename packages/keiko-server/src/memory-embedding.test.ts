@@ -1356,15 +1356,14 @@ describe("memory embedding activity log", () => {
   it("surfaces a vault rejection that the capture path deliberately swallows", async () => {
     const deps = makeDeps();
     const vault = makeVault();
+    const stored = insertAccepted(vault, "a durable preference");
     const rejection = Object.assign(new Error("dimension mismatch"), { code: "EDIMENSION" });
     vi.spyOn(vault, "replaceEmbeddingForMemoryBody").mockImplementation(() => {
       throw rejection;
     });
     const sink = capture("info");
 
-    await expect(
-      embedAndStoreMemory(deps, vault, memoryId("mem-store-reject"), "a durable preference"),
-    ).resolves.toBeUndefined();
+    await expect(embedAndStoreMemory(deps, vault, stored.id, stored.body)).resolves.toBeUndefined();
 
     expect(sink.events).toEqual([
       {

@@ -2722,25 +2722,21 @@ function callPreparedAssembly(
   model: BufferedModelPort,
   modelId: string,
   assembly: MemoryPromptAssembly,
-  signal: AbortSignal,
-  correlationId: string | undefined,
-  toolTurn: ChatToolTurnPort | undefined,
-  continuation: {
-    readonly chatId: string;
-    readonly retryFollows: ContextWindowAttempt["retryFollows"];
-  },
+  run: BufferedAssemblyAttempt,
+  chatId: string,
 ): Promise<NormalizedResponse> {
+  const { signal, correlationId, toolTurn, attempt } = run;
   const request = protectMemoryPromptRequest(deps, assembly.memory, {
     modelId,
     messages: assembly.messages,
     ...gatewayAssemblyOutputAllocation(assembly),
     stream: false,
     logContext: { correlationId },
-    reasoningScope: `chat:${continuation.chatId}`,
+    reasoningScope: `chat:${chatId}`,
   });
   return toolTurn === undefined
     ? model.call(request, signal)
-    : toolTurn.call(model, request, signal, undefined, continuation.retryFollows);
+    : toolTurn.call(model, request, signal, undefined, attempt.retryFollows);
 }
 
 // One assembled attempt: plans the prompt from the CURRENT context profile, re-checks the provider
@@ -2757,7 +2753,7 @@ async function assembleAndCallBuffered(
   run: BufferedAssemblyAttempt,
 ): Promise<{ assembly: MemoryPromptAssembly; response: NormalizedResponse } | RouteResult> {
   const { modelId } = prepared;
-  const { signal: abortSignal, correlationId } = run;
+  const { correlationId } = run;
   const assembly = await prepareBufferedGatewayAssembly(
     deps,
     prepared,
@@ -2788,10 +2784,8 @@ async function assembleAndCallBuffered(
     guarded,
     modelId,
     assembly,
-    abortSignal,
-    correlationId,
-    run.toolTurn,
-    { chatId: prepared.chat.id, retryFollows: run.attempt.retryFollows },
+    run,
+    prepared.chat.id,
   );
   return { assembly, response };
 }

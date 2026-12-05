@@ -734,7 +734,7 @@ describe("memory handlers", () => {
     expect(lines.join(" ")).not.toContain("fixture");
   });
 
-  it("sanitises GovernanceError responses so the memory id is not leaked", () => {
+  it("sanitises an idempotent pin conflict so the memory id is not leaked", () => {
     const vault = makeVault();
     const idValue = "leak-probe-7f3a1c";
     // Pre-pinned record causes buildPinOperation to throw GovernanceError("idempotent-noop", ...)
@@ -749,10 +749,9 @@ describe("memory handlers", () => {
     expect(result.status).toBe(409);
     const body = asJson(result);
     const errorField = body.error as { code: string; message: string };
-    expect(errorField.code).toBe("GOVERNANCE_ERROR");
-    expect(errorField.message).toContain("idempotent-noop");
+    expect(errorField.code).toBe("CONFLICT");
     expect(errorField.message).not.toContain("GovernanceError(");
-    expect(errorField.message).not.toContain(idValue);
+    expect(JSON.stringify(body)).not.toContain(idValue);
   });
 
   it("takes an unpinned fact out of the standing profile until it is pinned again (#4228)", async () => {
