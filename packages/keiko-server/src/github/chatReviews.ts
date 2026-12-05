@@ -43,6 +43,7 @@ import {
   type GitHubWaitForConsent,
 } from "./reviewApproval.js";
 import { executeChatGitHubWrite } from "./chatEverydayWrites.js";
+import { exactGitHubWriteEffect } from "./chatWriteEffect.js";
 import {
   gitHubMutationApprovalDigest,
   gitHubReviewApprovalDigest,
@@ -191,11 +192,8 @@ function allowedWriteGuard(
   action: GitHubReviewWriteIdentity,
 ): ConfirmationDecision {
   const text = options.message.content;
-  if (action.githubMutation !== undefined) {
-    return requestsGitHubChange(text)
-      ? { current: options.current, consume: options.current }
-      : { reason: "confirmation-required" };
-  }
+  if (action.githubMutation !== undefined)
+    return { current: options.current, consume: options.current };
   const target = action.githubReview.replyTo;
   return target !== undefined && requestedReplyComment(text, true) === target.id
     ? { current: options.current, consume: options.current }
@@ -496,6 +494,12 @@ function allowsReviewOperation(
 
 function everydayWrite(options: ChatReviewOptions): NonNullable<GitHubChatReviews["write"]> {
   return async (input, invocationId, signal, beforeEffect) => {
+    const text = options.message.content;
+    if (!requestsGitHubChange(text))
+      return {
+        isError: true,
+        data: { outcome: "refused", operation: input.operation, reason: "confirmation-required" },
+      };
     const current = (): boolean => options.current() && beforeEffect() && !signal.aborted;
     const invocation = { ...options, current };
     const ports = chatWritePorts(invocation, input.operation, signal);
@@ -511,7 +515,7 @@ function everydayWrite(options: ChatReviewOptions): NonNullable<GitHubChatReview
       };
     return executeChatGitHubWrite(input, {
       failureLog: ports.failureLog,
-      text: options.message.content,
+      text,
       store,
       journal: ports.journal,
       read: ports.read,
@@ -523,6 +527,7 @@ function everydayWrite(options: ChatReviewOptions): NonNullable<GitHubChatReview
             invocationId,
             operation: input.operation,
             githubMutation,
+            ...(exactGitHubWriteEffect(text, input) ? {} : { githubEffectAmbiguous: true }),
             actionDigest: gitHubMutationApprovalDigest(input.argumentsDigest, githubMutation),
           },
           signal,

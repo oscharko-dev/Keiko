@@ -604,6 +604,34 @@ it("keeps Full access writes behind the live GitHub write scope", async () => {
   expect(f.request).not.toHaveBeenCalled();
 });
 
+it.each<GitHubEverydayWriteInput["arguments"]>([
+  { number: 7, title: "Different title" },
+  { number: 7, state: "closed", labels: [] },
+])(
+  "shows the exact approval when the proposed fields differ from the Full access request",
+  async (args) => {
+    const consent = vi.fn<GitHubWaitForConsent>((view) => {
+      expect(view).toMatchObject({ githubMutation: { operation: "github.update-issue" } });
+      expect(f.write).not.toHaveBeenCalled();
+      f.registry.rejectChatWriteApproval(view.approvalId, f.subject, f.authority, view);
+      return Promise.resolve();
+    });
+    const f = fixture("autonomous-delivery", "Close issue #7", consent);
+    f.write.mockResolvedValue(native({ id: 8, number: 7 }));
+    f.request.mockResolvedValue(native({ id: 8, number: 7, state: "closed", ...args }));
+    await expect(
+      f.reviews.write?.(
+        { ...ordinaryInput(), arguments: args },
+        "different-effect",
+        f.signal,
+        () => true,
+      ),
+    ).resolves.toMatchObject({ isError: true, data: { reason: "confirmation-declined" } });
+    expect(consent).toHaveBeenCalledOnce();
+    expect(f.write).not.toHaveBeenCalled();
+  },
+);
+
 it("refuses a Full access GitHub write on the transport path during a read-only turn", async () => {
   const consent = vi.fn<GitHubWaitForConsent>();
   const f = fixture("autonomous-delivery", "Summarize issue #7", consent);
@@ -1046,7 +1074,7 @@ it("shows every replacement removal and refuses a newly added label after approv
 
 it("retains an uncertain native effect across a fresh turn and Pod reconfiguration", async () => {
   const consent = vi.fn<GitHubWaitForConsent>();
-  const f = fixture("autonomous-delivery", "Create an issue", consent);
+  const f = fixture("autonomous-delivery", 'Create an issue titled "Synthetic issue"', consent);
   let subject = f.subject;
   const input: GitHubEverydayWriteInput = {
     ...ordinaryInput(),
@@ -1090,7 +1118,7 @@ it("retains an uncertain native effect across a fresh turn and Pod reconfigurati
 
 it("recovers an acknowledged issue creation by reading the native receipt after restart", async () => {
   const consent = vi.fn<GitHubWaitForConsent>();
-  const f = fixture("autonomous-delivery", "Create an issue", consent);
+  const f = fixture("autonomous-delivery", 'Create an issue titled "Synthetic title"', consent);
   const input: GitHubEverydayWriteInput = {
     ...ordinaryInput(),
     operation: "github.create-issue",

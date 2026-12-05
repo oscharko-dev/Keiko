@@ -12,6 +12,7 @@ import {
   scalingRatio,
 } from "../../../../tests/support/property-testing.js";
 import { requestedMerge } from "./chatEverydayWrites.js";
+import { exactGitHubWriteEffect } from "./chatWriteEffect.js";
 import { requestsGitHubChange } from "./reviewIntent.js";
 import { writeTargetFor } from "./chatTurn.js";
 import type { ResolvedGitHubPod } from "./podRuntime.js";
@@ -43,6 +44,41 @@ function merge(
 function permitted(text: string, input: GitHubEverydayWriteInput): boolean {
   return requestedMerge(text, input) && writeTargetFor(text, pod)(input);
 }
+
+it("admits all and only the fields in an exact ordinary write request", async () => {
+  const name = "exact ordinary write effect";
+  let matches = 0;
+  let refusals = 0;
+  await checkProperty({
+    name,
+    generate: (r) => ({ number: r.integer(1, 100000), variant: r.integer(1, 100000) }),
+    property: ({ number, variant }) => {
+      const input: GitHubEverydayWriteInput = {
+        ...merge(number, "squash", repositories[0]),
+        operation: "github.create-issue",
+        arguments: { title: `Issue ${String(number)}`, body: `Body ${String(variant)} 💬` },
+      };
+      const { arguments: args } = input;
+      const title = JSON.stringify(args.title);
+      const body = JSON.stringify(args.body);
+      const text = `Create an issue titled ${title} with body ${body}.`;
+      expect(exactGitHubWriteEffect(text, input)).toBe(true);
+      matches++;
+      for (const changed of [
+        { title: args.title, body: "Different body" },
+        { ...args, labels: [] },
+        { ...args, assignees: ["fixture"] },
+        { title: args.title },
+      ]) {
+        expect(exactGitHubWriteEffect(text, { ...input, arguments: changed })).toBe(false);
+        refusals++;
+      }
+    },
+  });
+  const runs = propertySettings({ name }).runs;
+  expect(matches).toBe(runs);
+  expect(refusals).toBe(4 * runs);
+});
 it("binds every explicit English and German merge request to its repository, number and strategy", async () => {
   const name = "affirmative bilingual merge commands bind one exact operation";
   let positives = 0,

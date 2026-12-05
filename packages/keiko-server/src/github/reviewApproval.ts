@@ -24,8 +24,16 @@ type Envelope = Extract<Current, { ok: true }>["envelope"];
 
 export type GitHubReviewWriteIdentity = ChatToolWriteActionIdentity &
   (
-    | { readonly githubReview: GitHubReviewConfirmation; readonly githubMutation?: never }
-    | { readonly githubMutation: GitHubMutationConfirmation; readonly githubReview?: never }
+    | {
+        readonly githubReview: GitHubReviewConfirmation;
+        readonly githubMutation?: never;
+        readonly githubEffectAmbiguous?: never;
+      }
+    | {
+        readonly githubMutation: GitHubMutationConfirmation;
+        readonly githubReview?: never;
+        readonly githubEffectAmbiguous?: true;
+      }
   );
 
 function pending(
@@ -35,15 +43,17 @@ function pending(
   now: number,
 ): ChatWriteApprovalEntry {
   const { subject } = facts.envelope;
+  const { githubEffectAmbiguous, ...preview } = action;
   return {
     subject,
     authority,
     approvalProofDigest: null,
+    ...(githubEffectAmbiguous === true ? { githubEffectAmbiguous } : {}),
     approval: {
       kind: "mcp-chat-write",
       chatId: subject.chatId,
       configurationDigest: subject.configurationDigest,
-      ...action,
+      ...preview,
       ...chatWriteApprovalTiming(facts, now),
     },
   };
@@ -70,7 +80,11 @@ const owner = createChatWriteApprovalOwner<UiHandlerDeps, Envelope, GitHubReview
     )
       return "denied";
     const operation = entry.approval.operation;
-    if (operation === "github.submit-review" || operation === "github.merge-pull-request")
+    if (
+      operation === "github.submit-review" ||
+      operation === "github.merge-pull-request" ||
+      entry.githubEffectAmbiguous === true
+    )
       return "review-required";
     const risk = operation === "github.delete-branch" ? "high" : "medium";
     const effect = codingWorkbenchPolicyEffectFor(envelope.effectiveMode, "internet", risk);

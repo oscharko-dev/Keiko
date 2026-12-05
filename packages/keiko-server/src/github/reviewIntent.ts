@@ -103,6 +103,7 @@ function removeRequestPrefixes(clause: string): string {
 }
 
 function namesGitHubTarget(request: string): boolean {
+  if (request.startsWith("apply github operation github.")) return true;
   if (/#[1-9]\d*|\bpull[ -]requests?\b/u.test(request) || /\/pull\/[1-9]\d*/u.test(request))
     return true;
   if (/\b[a-z][a-z0-9]*-[1-9]\d*/u.test(request)) return true;

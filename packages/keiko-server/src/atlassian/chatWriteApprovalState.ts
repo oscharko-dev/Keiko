@@ -39,6 +39,8 @@ export interface ChatWriteApprovalEntry {
   readonly approvalProofDigest: string | null;
   /** Private marker binding the Jira leg of a cross-Pod link to mandatory confirmation. */
   readonly reciprocalLink?: true;
+  /** Private marker for a GitHub proposal whose effect the request did not fully specify. */
+  readonly githubEffectAmbiguous?: true;
   /**
    * Item refs of the reviewed backlog draft. Server-side only: it is never projected to the
    * client and lets the registry validate a human deselection before any state changes (#4178).
@@ -131,6 +133,7 @@ export function snapshotWriteApproval(
       }),
       approvalProofDigest: entry.approvalProofDigest,
       ...(entry.reciprocalLink === true ? { reciprocalLink: true as const } : {}),
+      ...(entry.githubEffectAmbiguous === true ? { githubEffectAmbiguous: true as const } : {}),
       ...(entry.draftItemRefs === undefined
         ? {}
         : { draftItemRefs: Object.freeze([...entry.draftItemRefs]) }),
