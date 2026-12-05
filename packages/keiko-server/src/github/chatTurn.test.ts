@@ -2214,3 +2214,58 @@ it.each([
     .find((exchange) => exchange.call.name === "github_write");
   expect(row?.result?.data).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
 });
+
+it("routes creation of a draft pull request from slash-qualified branches through the person's confirmation", async () => {
+  const operation = "github.create-pull-request";
+  const fields = {
+    head: "keiko-lab/synthetic/change",
+    base: "main",
+    title: "Synthetic draft",
+    body: "Synthetic description.",
+    draft: true,
+  };
+  const native = {
+    ...fields,
+    id: 8,
+    number: 7,
+    base: { ref: fields.base, repo: { id: REPOSITORY.id } },
+    head: { ref: fields.head, repo: { id: REPOSITORY.id } },
+  };
+  const f = await fixture({
+    actions: [{ name: "github_write", arguments: { operation, ...fields } }],
+    githubReply: (request) => {
+      if (request.pathname === "/repositories/101/pulls")
+        return Response.json(native, { status: 201 });
+      return request.pathname === "/repositories/101/pulls/7" ? Response.json(native) : undefined;
+    },
+  });
+  const registry = f.deps.atlassianActionApprovalRegistry;
+  if (!registry) throw new Error("Missing Chat approval owner");
+  const decision = vi.spyOn(registry, "waitForChatWriteApproval").mockImplementation(async (id) => {
+    const entry = registry.getChatWriteApproval(id);
+    if (!entry) throw new Error("Missing pending draft pull request approval");
+    expect(entry.approval.githubMutation?.operation).toBe(operation);
+    expect(f.github).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(
+      registry.acceptChatWriteApproval(
+        id,
+        entry.subject,
+        entry.authority,
+        entry.approval,
+        "a".repeat(64),
+      ).ok,
+    ).toBe(true);
+  });
+  await send(f, "Create the draft pull request with these fields: " + JSON.stringify(fields));
+  const result = f.deps.store
+    .listMessages(f.chatId)
+    .flatMap((message) => message.toolTranscript?.exchanges ?? [])
+    .find((exchange) => exchange.call.name === "github_write")?.result;
+  expect(result).toMatchObject({ data: { operation, outcome: "completed", number: 7 } });
+  expect(decision).toHaveBeenCalledOnce();
+  expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
+    "/repositories/101/pulls",
+    "/repositories/101/pulls/7",
+  ]);
+});

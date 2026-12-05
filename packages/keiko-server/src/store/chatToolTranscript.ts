@@ -360,6 +360,20 @@ function approvalActionDigest(
       )
     : sha256Hex(canonicalise({ operation: approval.operation, argumentsDigest }));
 }
+function matchesApprovalOperation(
+  call: ChatToolExchange["call"],
+  approval: ChatToolWriteApprovalView,
+): boolean {
+  const toolName = approval.operation.replace(/[.-]/gu, "_");
+  if (approval.kind !== "mcp-chat-write" || approval.githubMutation === undefined)
+    return call.name === toolName;
+  return (
+    call.name === "github_write" &&
+    approval.githubMutation.operation === approval.operation &&
+    (call.arguments.operation === approval.operation || call.arguments.operation === toolName)
+  );
+}
+
 function matchesApprovalCall(
   approval: ChatToolWriteApprovalView,
   call: ChatToolExchange["call"],
@@ -374,7 +388,7 @@ function matchesApprovalCall(
     approval.chatId === identity.chatId &&
     approval.invocationId ===
       sha256Hex(canonicalise({ messageId: identity.messageId, callId: call.id })) &&
-    call.name === approval.operation.replace(/[.-]/gu, "_") &&
+    matchesApprovalOperation(call, approval) &&
     approval.actionDigest ===
       approvalActionDigest(
         approval,
