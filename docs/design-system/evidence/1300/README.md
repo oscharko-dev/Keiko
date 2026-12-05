@@ -93,6 +93,11 @@ reported zero serious or critical violations and zero unresolved incomplete find
 modes. The MemoriaViva Chromium journey separately kept both Search and Delete everything visible
 throughout a 610 × 430 window with eight standing-profile entries.
 
+After the shared memory row focus and dependency refresh, the four producers ran again on Linux
+arm64 from signed source `e93b09963`. The 427 component and 160 editor probes retained zero gated
+differences. The browser and editor producers completed 108 and 14 captures respectively. All seven
+accessibility modes retained zero serious or critical findings and zero unresolved incomplete findings.
+
 ## Artifact index
 
 | File                                                                                         | What                                                                                              |
