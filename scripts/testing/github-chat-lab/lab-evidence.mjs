@@ -34,6 +34,7 @@ const NUMERIC_FIELDS = new Set([
   "filePageCounts",
   "hiddenCount",
   "outsideRequests",
+  "decisionCount",
   "successfulReads",
   "drilldowns",
   "reviewQueueCount",

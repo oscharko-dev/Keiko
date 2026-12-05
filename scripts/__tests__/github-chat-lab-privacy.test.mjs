@@ -156,6 +156,17 @@ describe("private GitHub lab receipts", () => {
       }),
     ).toThrow("unsafe-lab-evidence");
   });
+
+  it("retains the selected mode and observed decision counts as body-free evidence", () => {
+    const receipt = {
+      operation: "github-everyday-browser",
+      state: "supervised-coding",
+      cases: [{ tool: "github.create-issue", decisionCount: 1, passed: true }],
+    };
+    expect(checkedLabEvidence(receipt)).toBe(receipt);
+    expect(() => checkedLabEvidence({ decisionCount: -1 })).toThrow("unsafe-lab-evidence");
+    expect(() => checkedLabEvidence({ decisionCount: TOKEN })).toThrow("unsafe-lab-evidence");
+  });
 });
 
 describe("destination disclosure in a persisted Activity Log", () => {

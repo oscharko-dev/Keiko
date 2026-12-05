@@ -40,7 +40,7 @@ async function verifyMerge(run, scenario, read, signal) {
     persistedTerminals(run.state, decline) === refusedBefore + 1,
     "merge-refusal-terminal-missing",
   );
-  const result = await walkGitHubTurn(run, scenario, signal);
+  const { data: result } = await walkGitHubTurn(run, scenario, signal);
   const after = await read();
   requireLab(
     after.state === "closed" &&

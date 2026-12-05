@@ -42,8 +42,8 @@ async function observedRequests(turn) {
   pinned.subscribe(observePinned);
   requests.subscribe(observe);
   try {
-    const data = await turn();
-    return { data, count };
+    const observed = await turn();
+    return { ...observed, count };
   } finally {
     requests.unsubscribe(observe);
     pinned.unsubscribe(observePinned);
@@ -69,7 +69,7 @@ function walkContext(lab, browser, session, signal, cases, record) {
       signal.throwIfAborted();
       const before = persistedTerminals(browser.state, scenario);
       process.stderr.write(JSON.stringify({ fixture: id, state: "started" }) + "\n");
-      const { data, count } = await observedRequests(() =>
+      const { data, decisionCount, count } = await observedRequests(() =>
         walkGitHubTurn(browser, scenario, signal),
       );
       if (scenario.observeNative)
@@ -86,6 +86,7 @@ function walkContext(lab, browser, session, signal, cases, record) {
       cases.push({
         fixture: id,
         tool: scenario.operation,
+        decisionCount,
         passed: true,
         persisted: true,
         ...(TEXT_READBACK.has(nativeReadback) ? { state: nativeReadback } : {}),
@@ -98,6 +99,29 @@ function walkContext(lab, browser, session, signal, cases, record) {
   };
 }
 
+function validWalk(group, mode) {
+  return (
+    MODES.has(mode) &&
+    (mode === "governed-assist" || group === "smoke") &&
+    (group === "all" || group === "smoke" || Object.hasOwn(WALKS, group))
+  );
+}
+
+function labReceipt(session, modelFields, fixture, state, cases, passed) {
+  return checkedLabEvidence(
+    {
+      operation: OPERATION,
+      ...modelFields,
+      fixture,
+      state,
+      preflightComplete: true,
+      cases,
+      passed,
+    },
+    labSessionSecrets(session),
+  );
+}
+
 async function main([
   directory,
   configPath,
@@ -107,13 +131,7 @@ async function main([
   ...rest
 ]) {
   requireLab(
-    directory &&
-      configPath &&
-      model &&
-      !rest.length &&
-      MODES.has(mode) &&
-      (mode === "governed-assist" || group === "smoke") &&
-      (group === "all" || group === "smoke" || Object.hasOwn(WALKS, group)),
+    directory && configPath && model && !rest.length && validWalk(group, mode),
     "everyday-browser-arguments-required",
   );
   const modelFields = labModelEvidence(model, BROWSER_MODEL_ID);
@@ -123,18 +141,7 @@ async function main([
       const verified = await preflight(session, { signal });
       const cases = [];
       return withGitHubLabBrowser({ session, configPath, model, mode }, async (browser) => {
-        const receipt = (passed) =>
-          checkedLabEvidence(
-            {
-              operation: OPERATION,
-              fixture: group,
-              ...modelFields,
-              preflightComplete: true,
-              cases,
-              passed,
-            },
-            labSessionSecrets(session),
-          );
+        const receipt = (passed) => labReceipt(session, modelFields, group, mode, cases, passed);
         const record = () =>
           privateJson(join(browser.state, "everyday-evidence.json"), receipt(false));
         const ctx = walkContext(verified, browser, session, signal, cases, record);

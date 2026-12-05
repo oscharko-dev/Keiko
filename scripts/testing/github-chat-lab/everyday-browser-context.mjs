@@ -172,7 +172,7 @@ async function observe(run, scenario, prior, timeoutMs, signal) {
     const exchanges = user?.toolTranscript?.exchanges ?? [];
     await decidePending(run, scenario, exchanges, decided);
     if (user && ["completed", "failed", "cancelled"].includes(user.turnState)) {
-      const result = completedResult(exchanges, scenario, decided);
+      const data = completedResult(exchanges, scenario, decided.size);
       const card = run.region
         .getByRole("region", { name: CARD_HEADINGS[scenario.operation], exact: true })
         .last();
@@ -182,7 +182,7 @@ async function observe(run, scenario, prior, timeoutMs, signal) {
           scenario.refusalText.test(await card.innerText()),
           "branch-refusal-reason-hidden",
         );
-      return result;
+      return { data, decisionCount: decided.size };
     }
     await delay(250);
   }
@@ -230,10 +230,10 @@ async function decidePending(run, scenario, exchanges, decided) {
   }
 }
 
-function completedResult(exchanges, scenario, decided) {
+function completedResult(exchanges, scenario, decisionCount) {
   const found = exchanges.filter((entry) => entry.result?.data?.operation === scenario.operation);
   requireLab(
-    found.length === 1 && decided.size === (scenario.write && !scenario.expectNoApproval ? 1 : 0),
+    found.length === 1 && decisionCount === (scenario.write && !scenario.expectNoApproval ? 1 : 0),
     "expected-operation-missing",
   );
   const [exchange] = found;

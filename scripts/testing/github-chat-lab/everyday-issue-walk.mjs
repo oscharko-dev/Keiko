@@ -29,10 +29,20 @@ async function ownIssue(ctx, title) {
   );
 }
 
+function issueCreation(title, body, options) {
+  return {
+    ...options,
+    write: true,
+    operation: "github.create-issue",
+    fields: { title, body },
+    prompt: `Create an issue titled ${JSON.stringify(title)} with body ${JSON.stringify(body)}.`,
+  };
+}
+
 async function declineIssue(ctx, title, body) {
   await ctx.step(
     "decline-create",
-    change("github.create-issue", { title, body }, "Create the synthetic issue.", {
+    issueCreation(title, body, {
       decline: true,
       beforeDecision: async () =>
         requireLab((await ownIssue(ctx, title)).length === 0, "effect-before-decision"),
@@ -51,7 +61,7 @@ export async function issueWalk(ctx, { createOnly = false, expectNoApproval = fa
   try {
     await step(
       "issue-create",
-      change("github.create-issue", { title, body }, "Create the synthetic issue.", {
+      issueCreation(title, body, {
         expectNoApproval,
       }),
       async (result) => {
