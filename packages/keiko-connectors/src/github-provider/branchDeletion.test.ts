@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { previewGitHubBranchDeletion } from "./branchDeletion.js";
+import { executeGitHubMutation } from "./everydayMutation.js";
 import type { GitHubReadBinding, GitHubHttpReadResult } from "./provider.js";
 import type { GitHubReviewSubmitPorts } from "./reviewPublication.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
@@ -82,6 +83,43 @@ it("denies an out-of-Pod deletion without a request", async () => {
   ).toEqual({ reason: "repository-outside-scope" });
   expect(f.read).not.toHaveBeenCalled();
 });
+it.each(["head", "pull-membership", "base", "protection", "default"] as const)(
+  "checks %s again after approval",
+  async (change) => {
+    const f = fixture();
+    const pin = await previewGitHubBranchDeletion(binding, args, f.read);
+    if ("reason" in pin) throw new Error(pin.reason);
+    expect(pin).toMatchObject({ headSha: head, openPullCount: 1 });
+    if (change === "head") {
+      f.branch.commit.sha = "c".repeat(40);
+      f.repo.ref.target.oid = f.branch.commit.sha;
+    }
+    if (change === "pull-membership") f.connection.nodes[0] = { id: "different-pull" };
+    if (change === "base") f.repo.pullRequests.totalCount = 1;
+    if (change === "default") f.repo.defaultBranchRef.name = args.branch;
+    if (change === "protection") f.branch.protected = true;
+    expect(
+      await executeGitHubMutation("github.delete-branch", args, binding, {
+        ...f,
+        approvedBranch: pin,
+      }),
+    ).toMatchObject({ outcome: "refused" });
+    expect(f.write).not.toHaveBeenCalled();
+  },
+);
+it("requires complete native observations and an approved deletion before dispatch", async () => {
+  const f = fixture();
+  f.connection.totalCount = 2;
+  expect(await previewGitHubBranchDeletion(binding, args, f.read)).toMatchObject({
+    reason: "github-response-unavailable",
+  });
+  f.connection.totalCount = 1;
+  expect(await executeGitHubMutation("github.delete-branch", args, binding, f)).toMatchObject({
+    reason: "confirmation-required",
+  });
+  expect(f.write).not.toHaveBeenCalled();
+});
+
 it.each(["complete", "duplicate", "cursor-loop", "count-drift", "oversize"] as const)(
   "checks complete source-PR pagination and handles %s",
   async (kind) => {

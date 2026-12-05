@@ -4,6 +4,8 @@ import type { GitHubMutationConfirmation } from "@oscharko-dev/keiko-contracts/r
 import {
   parseGitHubPullLink,
   nativeRefusalStatus,
+  previewGitHubBranchDeletion,
+  type GitHubBranchDeletionPin,
   executeGitHubMutation,
   executeGitHubMerge,
   previewGitHubMerge,
@@ -19,6 +21,7 @@ type Guard = Pick<GitHubReviewSubmitPorts, "current" | "consume">;
 type Transport = Pick<GitHubReviewSubmitPorts, "read" | "write" | "current">;
 interface Prepared {
   readonly confirmation: GitHubMutationConfirmation;
+  readonly branch?: GitHubBranchDeletionPin;
   readonly pin?: GitHubMergePin;
 }
 interface ChatWriteSession {
@@ -63,12 +66,16 @@ function normalizedMergeMethod(method: string | undefined): string | undefined {
   return method?.startsWith("merge") === true ? "merge-commit" : method;
 }
 
+function mergeQualifiers(text: string): string {
+  const words = text.trim().toLowerCase().split(/\s+/u);
+  const last = words.at(-1);
+  if (last === "zusammen" || last === "bitte" || last === "please") words.pop();
+  return words.join(" ");
+}
+
 /** A command can name its repository and strategy in either order. Consume each qualifier once. */
 function mergeSuffix(text: string, input: GitHubEverydayWriteInput): boolean {
-  const words = text.trim().toLowerCase().split(/\s+/u);
-  const lastWord = words.at(-1);
-  if (lastWord === "zusammen" || lastWord === "bitte" || lastWord === "please") words.pop();
-  let suffix = words.join(" ");
+  let suffix = mergeQualifiers(text);
   const slug = `${input.repository.owner}/${input.repository.name}`.toLowerCase();
   const location = MERGE_LOCATION.exec(suffix);
   if (location !== null) {
@@ -119,6 +126,22 @@ function matchesMergeTarget(reference: string, input: GitHubEverydayWriteInput):
   );
 }
 
+async function prepareBranchDeletion(
+  input: GitHubEverydayWriteInput,
+  session: ChatWriteSession,
+  confirmation: GitHubMutationConfirmation,
+): Promise<Prepared | ManagedMcpToolResult> {
+  const branch = await previewGitHubBranchDeletion(input.binding, input.arguments, session.read);
+  if ("reason" in branch) return refusal(input, branch.reason);
+  return {
+    branch,
+    confirmation: {
+      ...confirmation,
+      branchDeletion: { headSha: branch.headSha, openPullCount: branch.openPullCount },
+    },
+  };
+}
+
 async function prepare(
   input: GitHubEverydayWriteInput,
   session: ChatWriteSession,
@@ -135,6 +158,8 @@ async function prepare(
       ? refusal(input, changes.reason)
       : { confirmation: { ...confirmation, ...changes } };
   }
+  if (operation === "github.delete-branch")
+    return prepareBranchDeletion(input, session, confirmation);
   if (operation !== "github.merge-pull-request") return { confirmation };
   if (!requestedMerge(session.text, input)) return refusal(input, "confirmation-required");
   const ready = await previewGitHubMerge(input.binding, input.arguments, session.read);
@@ -228,12 +253,10 @@ async function execute(
     if (canonicalise(changes.issueRemovals) !== canonicalise(prepared.confirmation.issueRemovals))
       return refusal(input, "approval-stale");
   }
-  const result = await executeGitHubMutation(
-    input.operation,
-    input.arguments,
-    input.binding,
-    ports,
-  );
+  const result = await executeGitHubMutation(input.operation, input.arguments, input.binding, {
+    ...ports,
+    approvedBranch: prepared.branch,
+  });
   return result.outcome === "refused"
     ? refusal(input, result.reason)
     : {

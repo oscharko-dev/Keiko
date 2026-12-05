@@ -180,7 +180,14 @@ describe("GitHub write approval receipts in Chat", () => {
   };
   it.each(GITHUB_EVERYDAY_WRITE_OPERATIONS)("binds approval and preview to %s", (operation) => {
     const merging = operation === "github.merge-pull-request";
-    const githubMutation = { ...target, operation, ...(merging ? { merge } : {}) };
+    const githubMutation = {
+      ...target,
+      operation,
+      ...(merging ? { merge } : {}),
+      ...(operation === "github.delete-branch"
+        ? { branchDeletion: { headSha: "a".repeat(40), openPullCount: 0 } }
+        : {}),
+    };
     const view = { ...approval, operation, githubMutation };
     expect(validateChatToolWriteApprovalView(view).ok).toBe(true);
     expect(
@@ -203,6 +210,25 @@ describe("GitHub write approval receipts in Chat", () => {
         ...view,
         githubMutation: { ...target, operation, ...(merging ? {} : { merge }) },
       }).ok,
+    ).toBe(false);
+  });
+
+  it.each([
+    null,
+    {},
+    { headSha: merge.headSha, openPullCount: -1 },
+    { headSha: merge.headSha, openPullCount: 0.1 },
+    { headSha: merge.headSha, openPullCount: "1" },
+    { headSha: merge.headSha, openPullCount: Number.MAX_SAFE_INTEGER + 1 },
+    { headSha: "X".repeat(40), openPullCount: 0 },
+    { headSha: merge.headSha, openPullCount: 0, privateIds: [] },
+  ])("rejects a malformed public branch-deletion preview", (branchDeletion) => {
+    expect(
+      isGitHubMutationConfirmation({
+        ...target,
+        operation: "github.delete-branch",
+        branchDeletion,
+      }),
     ).toBe(false);
   });
 

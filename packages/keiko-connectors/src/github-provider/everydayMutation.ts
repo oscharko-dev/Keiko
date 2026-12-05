@@ -18,20 +18,27 @@ import {
   type GitHubEverydayWrite,
   type GitHubMutationTool,
 } from "./everydayWire.js";
+import {
+  previewGitHubBranchDeletion,
+  type GitHubBranchDeletionPin,
+  type GitHubBranchDeletionRefusal,
+} from "./branchDeletion.js";
 import { readScopedThread } from "./everydayThread.js";
 import { verifiedMutation, repositoryRead } from "./everydayReadback.js";
 
 export type { GitHubMutationTool } from "./everydayWire.js";
 
-type Ports = Pick<GitHubReviewSubmitPorts, "current" | "write" | "read">;
+type Ports = Pick<GitHubReviewSubmitPorts, "current" | "write" | "read"> & {
+  readonly approvedBranch?: GitHubBranchDeletionPin | undefined;
+};
 interface Refusal {
   readonly outcome: "refused";
-  readonly reason: GitHubReviewSubmitFailure;
+  readonly reason: GitHubReviewSubmitFailure | GitHubBranchDeletionRefusal;
 }
 type Result =
   Refusal | { readonly outcome: "completed"; readonly number?: number; readonly id?: number };
 
-function refused(reason: GitHubReviewSubmitFailure): Refusal {
+function refused(reason: Refusal["reason"]): Refusal {
   return { outcome: "refused", reason };
 }
 
@@ -109,6 +116,12 @@ export async function executeGitHubMutation(
   const request = await mutationRequest(tool, args, repository, read);
   if ("outcome" in request) return request;
   if (everydayWriteWire(request) === undefined) return refused("invalid-arguments");
+  if (tool === "github.delete-branch") {
+    if (!ports.approvedBranch) return refused("confirmation-required");
+    const fresh = await previewGitHubBranchDeletion(binding, args, read);
+    if ("reason" in fresh) return refused(fresh.reason);
+    if (fresh.impactDigest !== ports.approvedBranch.impactDigest) return refused("branch-changed");
+  }
   if (!ports.current()) return refused("approval-stale");
   return dispatch(request, binding, repository, ports.write, read);
 }

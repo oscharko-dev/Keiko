@@ -141,6 +141,7 @@ export interface GitHubMutationConfirmation {
   readonly repository: string;
   readonly repositoryId: number;
   readonly merge?: GitHubMergeConfirmation;
+  readonly branchDeletion?: { readonly headSha: string; readonly openPullCount: number };
   readonly issueRemovals?: GitHubIssueRemovals;
 }
 
@@ -185,17 +186,38 @@ function isMergeConfirmation(value: unknown): boolean {
   );
 }
 
+function isBranchDeletionConfirmation(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 2 &&
+    typeof value.headSha === "string" &&
+    /^[a-f0-9]{40}$/u.test(value.headSha) &&
+    typeof value.openPullCount === "number" &&
+    Number.isSafeInteger(value.openPullCount) &&
+    value.openPullCount >= 0
+  );
+}
+function validIssueRemovalPreview(value: Record<string, unknown>): boolean {
+  return (
+    value.issueRemovals === undefined ||
+    (value.operation === "github.update-issue" && isGitHubIssueRemovals(value.issueRemovals))
+  );
+}
+
 export function isGitHubMutationConfirmation(value: unknown): value is GitHubMutationConfirmation {
   if (!isRecord(value) || !isGitHubEverydayWriteOperation(value.operation)) return false;
-  const merge = value.operation === "github.merge-pull-request";
-  return (
-    Object.keys(value).length === 3 + Number(merge) + Number(value.issueRemovals !== undefined) &&
-    (value.issueRemovals === undefined ||
-      (value.operation === "github.update-issue" && isGitHubIssueRemovals(value.issueRemovals))) &&
-    isGitHubConnectorRepositorySlug(value.repository) &&
-    positiveReviewCount(value.repositoryId) &&
-    (!merge || isMergeConfirmation(value.merge))
-  );
+  if (
+    !isGitHubConnectorRepositorySlug(value.repository) ||
+    !positiveReviewCount(value.repositoryId)
+  )
+    return false;
+  if (!validIssueRemovalPreview(value)) return false;
+  const count = Object.keys(value).length;
+  if (value.operation === "github.merge-pull-request")
+    return count === 4 && isMergeConfirmation(value.merge);
+  if (value.operation === "github.delete-branch")
+    return count === 4 && isBranchDeletionConfirmation(value.branchDeletion);
+  return count === 3 + Number(value.issueRemovals !== undefined);
 }
 
 const REVIEW_EVENTS: ReadonlySet<unknown> = new Set(GITHUB_REVIEW_EVENTS);

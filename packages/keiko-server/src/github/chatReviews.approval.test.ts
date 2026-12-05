@@ -536,6 +536,25 @@ it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const
   },
 );
 
+it("refuses a protected branch in ordinary Chat without creating a confirmation or a native write", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", "Delete the team/work branch.", consent);
+  f.request
+    .mockResolvedValueOnce(native({ id: 8, full_name: "fixture/review", node_id: "R_8" }))
+    .mockResolvedValueOnce(native({ name: "team/work", protected: true, commit: { sha: HEAD } }));
+  const input = {
+    ...ordinaryInput(),
+    operation: "github.delete-branch" as const,
+    arguments: { branch: "team/work" },
+  };
+  await expect(f.reviews.write?.(input, "delete", f.signal, () => true)).resolves.toMatchObject({
+    isError: true,
+    data: { outcome: "refused", reason: "branch-protected" },
+  });
+  expect(consent).not.toHaveBeenCalled();
+  expect(f.write).not.toHaveBeenCalled();
+});
+
 it("refuses a model's unrequested merge before preflight or a confirmation", async () => {
   const consent = vi.fn<GitHubWaitForConsent>();
   const f = fixture("autonomous-delivery", "Summarize PR #7", consent);

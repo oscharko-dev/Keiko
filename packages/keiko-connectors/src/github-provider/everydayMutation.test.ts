@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, type Mock } from "vitest";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
 import { gitHubReviewWriteWire } from "./requests.js";
+import { previewGitHubBranchDeletion, type GitHubBranchDeletionPin } from "./branchDeletion.js";
 import { executeGitHubMutation } from "./everydayMutation.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
 import type { GitHubReviewSubmitPorts } from "./reviewPublication.js";
@@ -113,6 +114,37 @@ interface NativeCase {
   readonly method: string;
   readonly path: string;
   readonly body?: unknown;
+}
+
+async function branchGuard(
+  c: NativeCase,
+  ports: ReturnType<typeof fixture>,
+): Promise<{ approvedBranch?: GitHubBranchDeletionPin }> {
+  if (c.tool !== "github.delete-branch") return {};
+  const name = c.args.branch;
+  const rows = [
+    { id: repository.id, full_name: "fixture/sample", node_id: "R_17" },
+    { name, protected: false, commit: { sha: SHA } },
+    {
+      data: {
+        node: {
+          databaseId: repository.id,
+          defaultBranchRef: { name: "main" },
+          pullRequests: { totalCount: 0 },
+          ref: {
+            name,
+            prefix: "refs/heads/",
+            target: { oid: SHA },
+            associatedPullRequests: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } },
+          },
+        },
+      },
+    },
+  ];
+  for (const body of [...rows, ...rows]) ports.read.mockResolvedValueOnce(response(body));
+  const pin = await previewGitHubBranchDeletion(binding, c.args, ports.read);
+  if ("reason" in pin) throw new Error(pin.reason);
+  return { approvedBranch: pin };
 }
 
 const CASES: readonly NativeCase[] = [
@@ -307,10 +339,13 @@ describe("GitHub native effect and independent readback", () => {
   });
   it.each(CASES)("verifies $tool by reading its scoped target", async (c) => {
     const ports = fixture();
+    const branch = await branchGuard(c, ports);
     for (const body of [...(c.before ?? []), ...c.after])
       ports.read.mockResolvedValueOnce(response(body));
     ports.write.mockResolvedValue(response(c.receipt, c.success));
-    expect(await executeGitHubMutation(c.tool, c.args, binding, ports)).toMatchObject({
+    expect(
+      await executeGitHubMutation(c.tool, c.args, binding, { ...ports, ...branch }),
+    ).toMatchObject({
       outcome: "completed",
     });
     const call = ports.write.mock.calls[0]?.[0];
@@ -319,19 +354,26 @@ describe("GitHub native effect and independent readback", () => {
     expect(wire).toMatchObject({ method: c.method, path: c.path });
     if (c.body !== undefined) expect(JSON.parse(wire?.body ?? "null")).toEqual(c.body);
     expect(ports.write).toHaveBeenCalledTimes(1);
-    expect(ports.read).toHaveBeenCalledTimes(c.after.length + (c.before?.length ?? 0));
+    expect(ports.read).toHaveBeenCalledTimes(
+      c.after.length +
+        (c.before?.length ?? 0) +
+        6 * Number(Object.hasOwn(branch, "approvedBranch")),
+    );
   });
   it.each(CASES)(
     "treats a failed readback of $tool as uncertain without repeating it",
     async (c) => {
       const ports = fixture();
+      const branch = await branchGuard(c, ports);
       for (const body of c.before ?? []) ports.read.mockResolvedValueOnce(response(body));
       ports.read.mockResolvedValue(response({}, 503));
       ports.write.mockResolvedValue(response(c.receipt, c.success));
-      expect(await executeGitHubMutation(c.tool, c.args, binding, ports)).toEqual({
-        outcome: "refused",
-        reason: "outcome-unknown",
-      });
+      expect(await executeGitHubMutation(c.tool, c.args, binding, { ...ports, ...branch })).toEqual(
+        {
+          outcome: "refused",
+          reason: "outcome-unknown",
+        },
+      );
       expect(ports.write).toHaveBeenCalledTimes(1);
     },
   );
