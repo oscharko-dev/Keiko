@@ -48,6 +48,7 @@ function skillUri(template: ConnectorTemplate): string {
 function view(
   source: ConnectorTemplates,
   protect: (text: string) => void,
+  onProtocolError: () => void,
 ): (ctx: ServerContext) => Promise<readonly ConnectorTemplate[]> {
   return async (ctx) => {
     try {
@@ -55,6 +56,7 @@ function view(
       for (const template of templates) protect(JSON.stringify(template));
       return templates;
     } catch {
+      onProtocolError();
       throw new ProtocolError(
         ProtocolErrorCode.InvalidParams,
         "Template sources are unavailable. Check the connector configuration and Activity Log.",
@@ -85,7 +87,7 @@ export function registerConnectorTemplates(
   protect: (text: string) => void,
   onProtocolError: () => void,
 ): void {
-  const load = view(source, protect);
+  const load = view(source, protect, onProtocolError);
   server.server.registerCapabilities({ prompts: {} });
   server.server.setRequestHandler("prompts/list", async (_params, ctx) => ({
     prompts: (await load(ctx)).map((template) => ({

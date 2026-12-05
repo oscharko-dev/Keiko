@@ -22,6 +22,17 @@ const PHASES = [
   "template",
 ] as const;
 type Phase = (typeof PHASES)[number];
+const TARGET_FAILURES = [
+  "timeout",
+  "network",
+  "tls",
+  "http-response",
+  "response-too-large",
+  "invalid-identity",
+] as const;
+export type TargetFailure = (typeof TARGET_FAILURES)[number];
+const LIFECYCLE_OUTCOMES = ["ready", "not-dispatched", "refused", "failed"] as const;
+type Outcome = (typeof LIFECYCLE_OUTCOMES)[number];
 const JOURNAL_EVENTS = ["prepared", "replayed", "dispatched", "response", "settled"] as const;
 const JOURNAL_OUTCOMES = [
   "none",
@@ -31,6 +42,20 @@ const JOURNAL_OUTCOMES = [
   "succeeded-unconfirmed",
   "unknown",
 ] as const;
+const JOURNAL_LIFECYCLE = {
+  none: "ready",
+  "not-dispatched": "not-dispatched",
+  rejected: "refused",
+  succeeded: "ready",
+  "succeeded-unconfirmed": "failed",
+  unknown: "failed",
+} as const satisfies Record<(typeof JOURNAL_OUTCOMES)[number], Outcome>;
+const LIFECYCLE_LOGGING = {
+  ready: { level: "info" },
+  "not-dispatched": { level: "warn", errorKind: "cancelled" },
+  refused: { level: "warn", errorKind: "permission-denied" },
+  failed: { level: "error", errorKind: "unavailable" },
+} as const;
 interface JournalEvidence {
   readonly journalEvent: (typeof JOURNAL_EVENTS)[number];
   readonly journalOutcome: (typeof JOURNAL_OUTCOMES)[number];
@@ -55,7 +80,7 @@ const STANDALONE = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["ready", "refused", "failed"],
+      values: LIFECYCLE_OUTCOMES,
     },
     journalEvent: {
       type: "string",
@@ -70,6 +95,12 @@ const STANDALONE = defineActivityLogOperation({
       values: JOURNAL_OUTCOMES,
     },
     actionDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    targetFailure: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: TARGET_FAILURES,
+    },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -86,41 +117,38 @@ export function recordStandalone(
   connector: Connector,
   correlationId: string,
   phase: Phase,
-  outcome: "ready" | "refused" | "failed",
-  journal?: JournalEvidence,
+  outcome: Outcome,
+  evidence?: JournalEvidence | { readonly targetFailure: TargetFailure },
 ): void {
   try {
     log.write(
       activityLogEvent(
         STANDALONE,
-        outcome === "ready"
-          ? { correlationId, level: "info" }
-          : {
-              correlationId,
-              level: outcome === "refused" ? "warn" : "error",
-              errorKind: outcome === "refused" ? "permission-denied" : "unavailable",
-            },
-        { connector, phase, outcome, ...journal, completeness: "complete", loss: "none" },
+        { correlationId, ...LIFECYCLE_LOGGING[outcome] },
+        { connector, phase, outcome, ...evidence, completeness: "complete", loss: "none" },
       ),
     );
   } catch {
     recordActivityLogLoss("port-sink-failed");
-    if (journal?.journalEvent === "prepared" || journal?.journalEvent === "dispatched")
+    if (
+      evidence !== undefined &&
+      "journalEvent" in evidence &&
+      (evidence.journalEvent === "prepared" || evidence.journalEvent === "dispatched")
+    )
       throw new Error("The standalone journal evidence could not be recorded.");
   }
 }
 
 export function journalEvidence(log: ServerLogSink): RecordConnectorMutation {
   return (record, journalEvent) => {
+    const journalOutcome = record.outcome ?? "none";
     recordStandalone(
       log,
       record.sourceKind === "configured-mcp" ? "github" : "jira",
       record.correlationId,
       "mutation",
-      record.outcome === "unknown" || record.outcome === "succeeded-unconfirmed"
-        ? "failed"
-        : "ready",
-      { journalEvent, journalOutcome: record.outcome ?? "none", actionDigest: record.actionDigest },
+      JOURNAL_LIFECYCLE[journalOutcome],
+      { journalEvent, journalOutcome, actionDigest: record.actionDigest },
     );
   };
 }

@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   checkJiraManagedMutation,
+  parseJsonRecord,
+  type AtlassianHttpBodyResult,
   type JiraManagedConnection,
   type JiraManagedMutationExecutor,
 } from "@oscharko-dev/keiko-connectors";
@@ -26,7 +28,7 @@ import type { ConnectorConfirmation } from "@oscharko-dev/keiko-mcp";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { InputError, type JiraConfig } from "./config.js";
 import type { ApplicationPorts, ConnectorApplication } from "./application.js";
-import { recordStandalone } from "./activity.js";
+import { recordStandalone, type TargetFailure } from "./activity.js";
 import { standaloneCatalog, type StandaloneInvocation } from "./catalog.js";
 import { persistedDrafts } from "./drafts.js";
 import { jiraHttp } from "./jira-http.js";
@@ -34,6 +36,9 @@ import { jiraTemplates } from "./jira-templates.js";
 
 type Executor = JiraManagedMutationExecutor<StandaloneInvocation>;
 type ExecuteArguments = Parameters<Executor>;
+type JiraIdentity = (context: StandaloneInvocation) => Promise<string>;
+const JIRA_IDENTITY_FAILURE =
+  "Jira identity verification failed. Check the URL, credential and TLS trust, then retry.";
 
 function activity(log: ApplicationPorts["state"]["log"]): JiraProviderActivity {
   return {
@@ -108,47 +113,88 @@ function journaledJira(
   config: JiraConfig,
   ports: ApplicationPorts,
   connection: Context,
-  identity: string,
+  identity: JiraIdentity,
 ): Executor {
-  const { log } = ports.state;
-  const journal = jiraJournal(config, ports.state, identity);
   return async (...call) => {
-    const [operation, args, context, execute] = call;
+    const [, , context] = call;
     if (!config.writesEnabled || !context.beforeEffect())
       return jiraMutationToolResult("not-dispatched", "permission-denied");
     if (context.writeKey === undefined)
       return jiraMutationToolResult("not-dispatched", "malformed-payload");
-    const intent = mutationIntent(identity, context.writeKey, call);
-    const base: Omit<JiraMutationExecution, "beforeMutation"> = {
-      journal,
-      intent,
-      beforeEffect: context.beforeEffect,
-      httpPortFactory: (lifecycle) => connection.http(context, lifecycle),
-      execute: (http) => execute(http),
-      recordFailure: (id) => {
-        recordStandalone(log, "jira", id, "mutation", "failed");
-      },
-      recordAttempt: (id, _operation, attempt) => {
-        if (!attempt.ok) recordStandalone(log, "jira", id, "mutation", "refused");
-      },
-    };
-    const previous = priorJiraIntent(journal, intent, base.recordFailure);
-    if (previous !== "fresh")
-      return previous === "replay"
-        ? executeJournaledJiraMutation({ ...base, beforeMutation: () => false })
-        : jiraMutationToolResult("not-dispatched", previous);
-    const checked = await checkJiraManagedMutation(
-      operation,
-      args,
-      context,
-      connection.resolve(context),
-    );
-    if (!checked.ok) return jiraAttemptToolResult("rejected", checked);
-    const decision = await context.confirm(jiraConfirmation(config, connection, call, intent));
-    const beforeMutation = approval(decision);
-    if (beforeMutation === undefined) return jiraMutationToolResult("not-dispatched", "cancelled");
-    return executeJournaledJiraMutation({ ...base, beforeMutation });
+    const actor = await identity(context).catch(() => undefined);
+    if (actor === undefined) return jiraMutationToolResult("not-dispatched", "unavailable");
+    const guard = ports.state.guardJiraWrite();
+    if (guard === undefined) {
+      recordStandalone(
+        ports.state.log,
+        "jira",
+        context.correlationId,
+        "mutation",
+        "not-dispatched",
+      );
+      return jiraMutationToolResult("pending", "unavailable");
+    }
+    try {
+      const journal = jiraJournal(config, ports.state, actor);
+      return await executeJiraWrite(
+        { ports, journal, connection },
+        mutationIntent(actor, context.writeKey, call),
+        config,
+        call,
+      );
+    } finally {
+      guard.close();
+    }
   };
+}
+
+interface JiraWrite {
+  readonly ports: ApplicationPorts;
+  readonly journal: ReturnType<ApplicationPorts["state"]["journal"]>;
+  readonly connection: Context;
+}
+
+async function executeJiraWrite(
+  { ports, journal, connection }: JiraWrite,
+  intent: JiraChatToolMutationIntent,
+  config: JiraConfig,
+  [operation, args, context, execute]: ExecuteArguments,
+): ReturnType<Executor> {
+  const {
+    state: { log },
+  } = ports;
+  const base: Omit<JiraMutationExecution, "beforeMutation"> = {
+    journal,
+    intent,
+    reportUnsettledOutcome: true,
+    beforeEffect: context.beforeEffect,
+    httpPortFactory: (lifecycle) => connection.http(context, lifecycle),
+    execute: (http) => execute(http),
+    recordFailure: (id) => {
+      recordStandalone(log, "jira", id, "mutation", "failed");
+    },
+    recordAttempt: (id, _operation, attempt) => {
+      if (!attempt.ok) recordStandalone(log, "jira", id, "mutation", "refused");
+    },
+  };
+  const previous = priorJiraIntent(ports.state, journal, intent, base.recordFailure);
+  if (previous !== "fresh")
+    return previous === "replay"
+      ? executeJournaledJiraMutation({ ...base, beforeMutation: () => false })
+      : jiraMutationToolResult("not-dispatched", previous);
+  const checked = await checkJiraManagedMutation(
+    operation,
+    args,
+    context,
+    connection.resolve(context),
+  );
+  if (!checked.ok) return jiraAttemptToolResult("rejected", checked);
+  const decision = await context.confirm(
+    jiraConfirmation(config, connection, [operation, args, context, execute], intent),
+  );
+  const beforeMutation = approval(decision);
+  if (beforeMutation === undefined) return jiraMutationToolResult("not-dispatched", "cancelled");
+  return executeJournaledJiraMutation({ ...base, beforeMutation });
 }
 
 function jiraConfirmation(
@@ -165,14 +211,24 @@ function jiraConfirmation(
 }
 
 function priorJiraIntent(
+  state: ApplicationPorts["state"],
   journal: NonNullable<JiraMutationExecution["journal"]>,
   intent: JiraChatToolMutationIntent,
   recordFailure: JiraMutationExecution["recordFailure"],
 ): "fresh" | "replay" | "conflict" | "unavailable" {
   try {
     const existing = journal.find(intent.invocationId);
-    if (existing === undefined) return "fresh";
-    return existing.actionDigest === intent.actionDigest ? "replay" : "conflict";
+    if (existing !== undefined && existing.actionDigest !== intent.actionDigest) return "conflict";
+    // The interprocess write guard proves no live executor owns an earlier reservation.
+    const abandoned = state.db
+      .prepare(
+        `SELECT invocation_id AS id FROM chat_tool_mutations
+       WHERE chat_id=? AND action_digest=? AND source_kind='jira' AND phase='prepared'`,
+      )
+      .get(intent.chatId, intent.actionDigest);
+    if (typeof abandoned?.id === "string")
+      journal.settle(abandoned.id, "not-dispatched", undefined, undefined, { reason: "cancelled" });
+    return existing === undefined ? "fresh" : "replay";
   } catch (error) {
     recordFailure(intent.correlationId, error);
     return "unavailable";
@@ -211,21 +267,34 @@ function jiraConnections(
   };
 }
 
-async function jiraActor(
+function jiraActor(config: JiraConfig, ports: ApplicationPorts, connection: Context): JiraIdentity {
+  let actor: string | undefined;
+  return async (context) => {
+    if (actor !== undefined) return actor;
+    const identity = await readJiraActor(config, ports, connection, context);
+    const { correlationId } = context;
+    const log = ports.state.log;
+    if ("targetFailure" in identity) {
+      recordStandalone(log, "jira", correlationId, "target-admission", "failed", identity);
+      throw new InputError(JIRA_IDENTITY_FAILURE);
+    }
+    recordStandalone(log, "jira", correlationId, "target-admission", "ready");
+    actor = sha256Hex(canonicalise(["jira-data-center", config.url, identity.key]));
+    return actor;
+  };
+}
+
+type ActorResult = { readonly key: string } | { readonly targetFailure: TargetFailure };
+
+async function readJiraActor(
   config: JiraConfig,
   ports: ApplicationPorts,
   connection: Context,
-): Promise<string> {
-  const id = randomUUID();
-  const signal = AbortSignal.timeout(30_000);
+  context: StandaloneInvocation,
+): Promise<ActorResult> {
+  const signal = AbortSignal.any([context.signal, AbortSignal.timeout(30_000)]);
   try {
-    const http = connection.http({
-      signal,
-      invocationId: id,
-      correlationId: id,
-      beforeEffect: () => !signal.aborted,
-      confirm: () => Promise.resolve({ decision: "invalid" }),
-    });
+    const http = connection.http(context);
     const result = await http({
       method: "GET",
       url: `${config.url}/rest/api/2/myself`,
@@ -233,38 +302,41 @@ async function jiraActor(
       maxBodyBytes: 16_384,
       signal,
     });
-    if (result.kind === "response" && result.status === 200 && !result.truncated) {
-      const actor = JSON.parse(result.bodyText) as { key?: unknown; active?: unknown } | null;
-      if (
-        actor?.active === true &&
-        typeof actor.key === "string" &&
-        /^[^\p{Cc}]{1,255}$/u.test(actor.key)
-      ) {
-        recordStandalone(ports.state.log, "jira", id, "target-admission", "ready");
-        return sha256Hex(canonicalise(["jira-data-center", config.url, actor.key]));
-      }
-    }
+    return parseJiraActor(result);
   } catch {
-    recordStandalone(ports.state.log, "jira", id, "target-admission", "failed");
-    throw new InputError(
-      "Jira identity verification failed. Check the URL, credential and TLS trust.",
-    );
+    recordStandalone(ports.state.log, "jira", context.correlationId, "target-admission", "failed", {
+      targetFailure: signal.aborted ? "timeout" : "network",
+    });
+    throw new InputError(JIRA_IDENTITY_FAILURE);
   }
-  recordStandalone(ports.state.log, "jira", id, "target-admission", "refused");
-  throw new InputError(
-    "Jira identity verification failed. Check the URL, credential and TLS trust.",
-  );
 }
 
-export async function composeJira(
+function parseJiraActor(result: AtlassianHttpBodyResult): ActorResult {
+  if (result.kind === "timeout") return { targetFailure: "timeout" };
+  if (result.kind === "network-error") return { targetFailure: result.reason ?? "network" };
+  if (result.status !== 200) return { targetFailure: "http-response" };
+  if (result.truncated) return { targetFailure: "response-too-large" };
+  return parseActorDocument(result.bodyText);
+}
+
+function parseActorDocument(body: string): ActorResult {
+  const actor = parseJsonRecord(body);
+  return actor?.active === true &&
+    typeof actor.key === "string" &&
+    /^[^\p{Cc}]{1,255}$/u.test(actor.key)
+    ? { key: actor.key }
+    : { targetFailure: "invalid-identity" };
+}
+
+export function composeJira(
   config: JiraConfig,
   ports: ApplicationPorts,
   fetchImpl?: typeof fetch,
 ): Promise<ConnectorApplication> {
   const connection = jiraConnections(config, ports, fetchImpl);
-  const identity = await jiraActor(config, ports, connection);
+  const identity = jiraActor(config, ports, connection);
   const operations = JIRA_MANAGED_READ_TOOLS.filter((name) => name !== "jira.draft-batch");
-  return {
+  return Promise.resolve({
     instructions: jiraStandaloneGuidance,
     templates: (signal): ReturnType<ConnectorApplication["templates"]> => {
       signal.throwIfAborted();
@@ -283,12 +355,12 @@ export async function composeJira(
         undefined,
         {
           store: persistedDrafts(ports.state.db),
-          owner: () => identity,
+          owner: identity,
         },
       ),
       ["jira.issue"],
       config.writesEnabled,
       true,
     ),
-  };
+  });
 }

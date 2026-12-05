@@ -406,8 +406,17 @@ and staged a draft with three headings. The heading structure SHA-256 was
 `2e9327c9a1a96e8ecbcc4baa59a5428b112efbbfa20031c0877a7a136b5430d0`. The run made zero
 publications. The hermetic provider test compares the exact confirmation request to the
 staged target and body, declines when confirmation is unavailable, and confirms a single
-native effect and receipt under retry. A person-confirmed live submission and the direct
-comparison to a Keiko review of the same target remain open.
+native effect and receipt under retry.
+
+On 2026-12-05, the Mac rerun based on `4ac429a15` read both live lab fixtures on all
+six revisions. MCP Inspector and MCP Tools each listed and read both providers. The Jira
+and GitHub catalogs used 6,926 and 7,573 bytes. The local `keiko-gemma4-31b` model staged the
+same synthetic target through ordinary Keiko Chat. The two drafts matched on the pull
+request head, all three ordered headings, deterministic fact block and template revision.
+The heading array SHA-256 was
+`02b3ae1bbb049a23f1cea92393a0411053d8bc0dcc9b6a6c82c9a7f2e6713fa5`.
+The advisory check status differed between the two drafts. The independent GitHub review
+count stayed unchanged. Person-confirmed live submission remains open.
 
 ### Person-confirmed review
 

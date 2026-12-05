@@ -86,6 +86,10 @@ same headings, facts and provenance as Keiko. Prompts and the MCP skills extensi
 templates for clients that support them. The discovery tools and explicit template name also
 work in clients without those features.
 
+Jira lists its tools when the instance is temporarily unreachable. Staging and writing require
+verification of the Jira account. If verification fails, check the connection, credential and TLS
+trust before retrying.
+
 Enable writes by setting both `"profile": "write"` and `"writesEnabled": true`. The write
 executor appears only when both settings are present. On GitHub, select a review kind and
 submit by draft ID and digest. A compatible client displays a confirmation with the target,
@@ -99,7 +103,9 @@ confirmation when the client supports it and enforces the configured write profi
 template rules on every client. Give each new Jira write a unique `writeKey` in the
 write executor call and keep it for retries. Reusing the key with changed arguments is refused.
 When a write result is uncertain, check the native record in Jira or GitHub. The journal
-survives restarts and blocks another attempt at the same uncertain effect.
+survives restarts and blocks another attempt at the same uncertain effect. A Jira attempt
+reported as `not-dispatched` was never sent. Use a fresh key for a new attempt once the
+reported problem is resolved.
 
 The server uses stdout for MCP frames and stderr for short diagnostics. Its standalone
 state holds the drafts, the mutation journal and the body-free Activity Log. Protect the

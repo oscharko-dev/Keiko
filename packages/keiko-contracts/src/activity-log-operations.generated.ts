@@ -20802,7 +20802,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["ready", "refused", "failed"],
+        values: ["ready", "not-dispatched", "refused", "failed"],
       },
       journalEvent: {
         type: "string",
@@ -20828,6 +20828,19 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "digest",
         required: false,
         maxLength: 64,
+      },
+      targetFailure: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "timeout",
+          "network",
+          "tls",
+          "http-response",
+          "response-too-large",
+          "invalid-identity",
+        ],
       },
     },
     causal: "correlation",

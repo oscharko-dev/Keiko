@@ -72,21 +72,29 @@ interface MutationChange {
   readonly record: ChatToolMutationRecord;
   readonly event: "response" | "settled" | "replayed";
 }
-function rollback(db: DatabaseSync): void {
-  if (db.isTransaction) db.exec("ROLLBACK");
-}
-
-function durableWrite<T>(db: DatabaseSync, operation: () => T): T {
+export function connectorTransaction<T>(db: DatabaseSync, operation: () => T): T {
   if (db.isTransaction) throw journalConflict();
-  const setting = db.prepare("PRAGMA synchronous").get();
-  if (typeof setting?.synchronous !== "number" || setting.synchronous < 2) throw journalConflict();
+  db.exec("BEGIN IMMEDIATE");
   try {
-    db.exec("BEGIN IMMEDIATE");
     const result = operation();
     db.exec("COMMIT");
     return result;
   } catch (error) {
     rollback(db);
+    throw error;
+  }
+}
+
+function rollback(db: DatabaseSync): void {
+  if (db.isTransaction) db.exec("ROLLBACK");
+}
+
+function durableWrite<T>(db: DatabaseSync, operation: () => T): T {
+  const setting = db.prepare("PRAGMA synchronous").get();
+  if (typeof setting?.synchronous !== "number" || setting.synchronous < 2) throw journalConflict();
+  try {
+    return connectorTransaction(db, operation);
+  } catch (error) {
     if (error instanceof MutationJournalError || error instanceof GuardDenied) throw error;
     throw new MutationJournalError("INTERNAL", "The mutation journal could not be persisted.", 500);
   }

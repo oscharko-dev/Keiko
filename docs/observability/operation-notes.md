@@ -1563,8 +1563,11 @@ startup, target admission, credential-floor failures, provider operations and te
 Mutation records carry the action digest, journal transition and settled outcome. The
 standalone journal requires a durable Activity Log receipt for preparation and dispatch.
 An unavailable or filtered receipt rolls back the admission transaction before transport.
-The
-correlation identifier joins these lines to the shared transport and MCP host diagnostics.
+Journal rejection is recorded as `refused`, and an unsent attempt as `not-dispatched`.
+Jira identity admission adds a closed `targetFailure` when the account could not be verified.
+The correlation identifier joins these lines to the shared transport and MCP host diagnostics.
+Standalone `mcp.managed.lifecycle` calls include the digest of the registered operation. The
+executor records the selected operation's digest at completion or refusal.
 Standalone state contains its own Activity Log segments. Result bodies, draft text, native
 addresses and credentials are excluded from these events.
 

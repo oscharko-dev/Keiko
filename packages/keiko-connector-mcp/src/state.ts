@@ -1,5 +1,5 @@
 import { chmodSync, lstatSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, toNamespacedPath } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   createFileServerLogSink,
@@ -7,11 +7,17 @@ import {
   type ServerLogSink,
 } from "@oscharko-dev/keiko-activity-log";
 import {
+  connectorTransaction,
   createConnectorMutationStore,
   type ChatToolMutationStore,
   type CurrentMutationConsumer,
 } from "@oscharko-dev/keiko-connector-runtime/journal";
-import { assertSqliteStatePath } from "@oscharko-dev/keiko-security/fs-hardening";
+import {
+  assertSqliteStatePath,
+  chmodIfPresent,
+  FILE_MODE,
+} from "@oscharko-dev/keiko-security/fs-hardening";
+import { acquireSqliteFileGuard } from "@oscharko-dev/keiko-security/sqlite-file-guard";
 import { secureWindowsVaultDirectory } from "@oscharko-dev/keiko-security";
 import { InputError } from "./config.js";
 import { durableJournalEvidence, journalEvidence } from "./activity.js";
@@ -59,22 +65,20 @@ CREATE TABLE connector_drafts (
 ) STRICT;
 PRAGMA user_version=2;
 `;
-const INITIAL_DRAFT_MIGRATION = `
-ALTER TABLE connector_drafts RENAME TO connector_drafts_v1;
-${DRAFT_SCHEMA}
-INSERT INTO connector_drafts(id, owner, bytes, last_used_at, digest, draft)
-SELECT id, json_extract(draft, '$.owner'), json_extract(draft, '$.bytes'),
-       json_extract(draft, '$.lastUsedAt'), json_extract(draft, '$.digest'), draft
-FROM connector_drafts_v1;
-DROP TABLE connector_drafts_v1;
-CREATE INDEX chat_tool_mutations_standalone_action ON chat_tool_mutations(chat_id, action_digest);
-`;
-
 export interface ConnectorState {
   readonly db: DatabaseSync;
   readonly log: ServerLogSink;
   readonly journal: (current: CurrentMutationConsumer) => ChatToolMutationStore;
+  readonly guardJiraWrite: () => DatabaseSync | undefined;
   readonly close: () => void;
+}
+
+function guardJiraWrite(directory: string): DatabaseSync | undefined {
+  const path = join(directory, "jira-write.sqlite");
+  assertSqliteStatePath(path);
+  return acquireSqliteFileGuard(toNamespacedPath(path), () => {
+    chmodIfPresent(path, FILE_MODE);
+  });
 }
 
 function assertPrivateDirectory(directory: string, log: ServerLogSink): void {
@@ -88,20 +92,13 @@ function assertPrivateDirectory(directory: string, log: ServerLogSink): void {
 }
 
 function initialize(db: DatabaseSync): void {
-  db.exec(
-    "PRAGMA busy_timeout=2500; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; BEGIN IMMEDIATE",
-  );
-  try {
+  db.exec("PRAGMA busy_timeout=2500; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON");
+  connectorTransaction(db, () => {
     const version = db.prepare("PRAGMA user_version").get()?.user_version;
     if (version === 0) db.exec(SCHEMA + DRAFT_SCHEMA);
-    else if (version === 1) db.exec(INITIAL_DRAFT_MIGRATION);
     else if (version !== 2)
       throw new InputError("The standalone state database uses an unsupported version.");
-    db.exec("COMMIT");
-  } catch (error) {
-    if (db.isTransaction) db.exec("ROLLBACK");
-    throw error;
-  }
+  });
 }
 
 export function openConnectorState(directory: string): ConnectorState {
@@ -128,6 +125,7 @@ export function openConnectorState(directory: string): ConnectorState {
   return {
     db,
     log,
+    guardJiraWrite: () => guardJiraWrite(directory),
     journal: (current): ChatToolMutationStore =>
       createConnectorMutationStore(
         db,

@@ -37,6 +37,8 @@ export interface JiraMutationExecution {
   readonly beforeEffect: () => boolean;
   /** Claim this exact mutation's approval inside the journal transaction, only before POST/PUT/DELETE. */
   readonly beforeMutation: (itemRef?: string) => boolean;
+  /** Standalone retry receipts can distinguish interrupted dispatch and acknowledgement. */
+  readonly reportUnsettledOutcome?: boolean;
   readonly recordFailure: (correlationId: string, error: unknown) => void;
   readonly recordAttempt: (
     correlationId: string,
@@ -66,6 +68,13 @@ function observedOutcome(record: ChatToolMutationRecord | undefined): JiraMutati
   if (record.outcome !== null) return record.outcome;
   if (record.phase === "prepared") return "not-dispatched";
   return record.phase === "acknowledged" ? "succeeded-unconfirmed" : "unknown";
+}
+function replayOutcome(
+  record: ChatToolMutationRecord,
+  reportUnsettled: boolean,
+): JiraMutationOutcome | "pending" {
+  if (reportUnsettled && record.phase !== "prepared") return observedOutcome(record);
+  return record.outcome ?? "pending";
 }
 /**
  * Jira takes one `issuelinks` operation per create/edit, so a request with several links is that
@@ -296,7 +305,7 @@ export async function executeJournaledJiraMutation(
       );
     if (preparation.kind === "replayed")
       return result(
-        preparation.record.phase === "prepared" ? "pending" : observedOutcome(preparation.record),
+        replayOutcome(preparation.record, input.reportUnsettledOutcome === true),
         undefined,
         {},
         true,

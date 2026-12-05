@@ -32,13 +32,13 @@
     "keiko-connector-mcp": {
       "files": 17,
       "uncoveredFiles": 3,
-      "uncoveredLines": 125,
-      "totalLines": 497,
+      "uncoveredLines": 118,
+      "totalLines": 595,
       "coverage": {
-        "lines": 74.85,
-        "statements": 73.25,
-        "branches": 64.69,
-        "functions": 80.5
+        "lines": 80.17,
+        "statements": 78.24,
+        "branches": 70.42,
+        "functions": 82.95
       }
     },
     "keiko-connector-runtime": {
@@ -152,13 +152,13 @@
     "keiko-mcp": {
       "files": 19,
       "uncoveredFiles": 0,
-      "uncoveredLines": 33,
-      "totalLines": 904,
+      "uncoveredLines": 56,
+      "totalLines": 1120,
       "coverage": {
-        "lines": 96.35,
-        "statements": 92.48,
-        "branches": 88.15,
-        "functions": 95.93
+        "lines": 95,
+        "statements": 90.89,
+        "branches": 86.04,
+        "functions": 94.57
       }
     },
     "keiko-memory-capture": {

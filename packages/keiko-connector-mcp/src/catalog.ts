@@ -4,6 +4,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
   type ConnectorMcpInvocation,
+  type ConnectorStdioTool,
   type ManagedMcpProvider,
   type ManagedMcpTool,
   type ManagedMcpToolResult,
@@ -41,13 +42,15 @@ function tool(
   description: string,
   inputSchema: CatalogJsonObject,
   execute: Tool["execute"],
-  maxDurationMs = 120_000,
-): Tool {
+  dispatchesOperation = false,
+): ConnectorStdioTool<StandaloneInvocation> {
   const toolRef = createToolRef(`keiko.${name.replaceAll("_", ".")}`, 1);
-  const effects = risk === "read" ? ["workspace-read"] : ["connector-access"];
+  const connectorAccess = dispatchesOperation || risk === "write";
+  const effects = [connectorAccess ? "connector-access" : "workspace-read"];
   return {
     name,
     risk,
+    ...(dispatchesOperation ? { argumentPayload: "arguments" } : {}),
     descriptor: createToolDescriptor({
       toolRef,
       description,
@@ -61,9 +64,10 @@ function tool(
         maxArgumentBytes: MAX_DISPATCH_BYTES,
         maxResultBytes: TOOL_CATALOG_LIMITS.maxResultBytes,
         maxResultCount: PAGE_SIZE,
-        maxDurationMs,
+        // The dispatcher enforces the validated operation's own deadline.
+        maxDurationMs: dispatchesOperation ? TOOL_CATALOG_LIMITS.maxDurationMs : 120_000,
       },
-      idempotency: risk === "read" ? "read-only" : "server-key-required",
+      idempotency: connectorAccess ? "server-key-required" : "read-only",
       cancellation: "before-effect",
     }),
     execute,
@@ -151,8 +155,7 @@ function execTool(name: string, effect: Effect, operations: Operations, keyed = 
       ["operation", "contractDigest", "arguments", ...(keyed ? ["writeKey"] : [])],
     ),
     (args, context) => dispatch(operations, effect, args, context),
-    // The dispatcher enforces the validated operation's own deadline.
-    TOOL_CATALOG_LIMITS.maxDurationMs,
+    true,
   );
   // The read executor can stage drafts. Its remote write admission still uses the operation risk.
   return effect === "read"

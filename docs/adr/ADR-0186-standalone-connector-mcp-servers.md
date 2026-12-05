@@ -21,7 +21,8 @@ boundary. Its durable journal uses the same SQL state machine with a standalone 
 admission function. Draft storage uses the same in-process rules and a SQLite-backed record port.
 
 Both entry points ship as `@oscharko-dev/keiko-mcp-connectors`. The distributable bundles the
-reachable shared code and declares its exact external dependencies. It has no install hooks.
+reachable shared code and pins the exact external dependency closure and integrity digests in
+its npm shrinkwrap. It has no install hooks and requests npm publication provenance.
 Keiko contains both connectors internally and has no dependency on the standalone package.
 The release owner authorizes and performs the npm first-publication bootstrap separately.
 
@@ -33,11 +34,15 @@ discovery. Legacy versions use SDK initialization and its prescribed version neg
 Each small default tool list offers a direct read and fixed discovery, description, and read
 execution tools. An enabled write profile adds the fixed write executor. Executors bind each
 request to the registered operation's identity, digest, typed arguments and limits.
-Connections carry no discovery selection state.
+The fixed envelope has separate schema bounds for its routing fields. Connections carry no
+discovery selection state.
 
 The provider instructions tell the client how to find the full workflow. Structured results use
 the operation contracts. Legacy clients also receive a bounded text copy. Prompts and the MCP
 skills extension expose templates using the same source admission as the providers.
+GitHub prompt catalogs cache results per repository for one minute. Template identities include
+the exact source revision. One bounded refresh queries repositories sequentially and retains
+available catalogs when another repository fails. Draft staging resolves the current template.
 
 ### D3 — Authority, confirmation and durable evidence
 
@@ -59,6 +64,12 @@ Each process opens an owner-private state directory and uses the existing Activi
 The connector logs closed outcomes, correlation identifiers and action digests. Credentials come
 from references and stay in the governed transport boundary. Tool results, diagnostics, receipts
 and process arguments carry no credential material.
+
+Jira verifies the native account when staging a draft or admitting a write. Read-only tools
+start and respond independently of that identity check. A per-state SQLite guard serializes
+Jira writes across local processes. After a process stops, a later call can settle a matching
+reservation that never dispatched. A dispatched or acknowledged effect still requires native
+reconciliation when its outcome is uncertain.
 
 ## Verification
 

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   listGitHubReviewTemplateCatalog,
+  type GitHubRepository,
   type GitHubReviewTemplateCandidate,
   type GitHubTemplateSourceOptions,
 } from "@oscharko-dev/keiko-connectors/github-provider";
@@ -59,40 +60,90 @@ function project({ template, source }: GitHubReviewTemplateCandidate): Connector
   };
 }
 
+const CATALOG_TTL_MS = 60_000;
+type RepositoryCatalog = Awaited<ReturnType<typeof listGitHubReviewTemplateCatalog>>;
+type CatalogPorts = Parameters<typeof listGitHubReviewTemplateCatalog>[0];
+type CatalogCache = Map<
+  number,
+  { readonly expiresAt: number; readonly templates: readonly ConnectorTemplate[] }
+>;
+
+async function loadRepository(
+  options: CatalogPorts,
+  repository: GitHubRepository,
+  recordRefusal: () => void,
+): Promise<readonly ConnectorTemplate[]> {
+  try {
+    const selected: RepositoryCatalog = await listGitHubReviewTemplateCatalog(options, repository);
+    return selected.templates.map(project);
+  } catch {
+    recordRefusal();
+    return [];
+  }
+}
+
+async function refreshScopedCatalog(
+  repositories: readonly GitHubRepository[],
+  cache: CatalogCache,
+  ports: CatalogPorts,
+  signal: AbortSignal,
+  refuse: () => void,
+): Promise<readonly ConnectorTemplate[]> {
+  const unique = new Map<string, ConnectorTemplate>();
+  for (const repository of repositories) {
+    if (signal.aborted) break;
+    const cached = cache.get(repository.id);
+    const templates =
+      cached !== undefined && cached.expiresAt > Date.now()
+        ? cached.templates
+        : await loadRepository(ports, repository, refuse);
+    if (templates !== cached?.templates)
+      cache.set(repository.id, { templates, expiresAt: Date.now() + CATALOG_TTL_MS });
+    for (const template of templates) unique.set(template.identity, template);
+  }
+  return [...unique.values()];
+}
+
 export function gitHubTemplateCatalog(
   config: GitHubConfig,
   app: ApplicationPorts,
   http: GitHubHttp,
 ): ConnectorTemplates {
-  return async (signal): Promise<readonly ConnectorTemplate[]> => {
+  const cache: CatalogCache = new Map();
+  const { repositories } = config.scope;
+  const organization = repositories.find(
+    (repo) => repo.id === config.organizationTemplateRepositoryId,
+  );
+  let pending: Promise<readonly ConnectorTemplate[]> | undefined;
+
+  const refresh = (): Promise<readonly ConnectorTemplate[]> => {
     const id = randomUUID();
-    const timeout = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
+    const timeout = AbortSignal.timeout(120_000);
     const read = http.read({
       signal: timeout,
       correlationId: id,
       invocationId: id,
       beforeEffect: () => !timeout.aborted,
     });
-    const options = gitHubTemplateOptions(config, app, id);
-    const { repositories } = config.scope;
-    const organization = repositories.find((repo) => repo.id === options.organizationRepositoryId);
-    // Keep template lookup sequential across repositories to bound concurrent provider requests.
-    const templates = await repositories.reduce(async (prior, repository) => {
-      const found = await prior;
-      timeout.throwIfAborted();
-      const selected = await listGitHubReviewTemplateCatalog(
-        {
-          request: read,
-          ...(organization === undefined ? {} : { organization }),
-          ...(options.personal === undefined ? {} : { personal: options.personal }),
-          ...(options.observe === undefined ? {} : { observe: options.observe }),
-        },
-        repository,
-      );
-      for (const candidate of selected.templates.map(project))
-        found.set(candidate.identity, candidate);
-      return found;
-    }, Promise.resolve(new Map<string, ConnectorTemplate>()));
-    return [...templates.values()];
+    const { personal, observe } = gitHubTemplateOptions(config, app, id);
+    const ports = {
+      request: read,
+      ...(organization === undefined ? {} : { organization }),
+      ...(personal === undefined ? {} : { personal }),
+      ...(observe === undefined ? {} : { observe }),
+    };
+    // At most one sequential refresh over the configured repository scope is active.
+    return refreshScopedCatalog(repositories, cache, ports, timeout, () => {
+      recordStandalone(app.state.log, "github", id, "template", "refused");
+    });
+  };
+  return async (signal) => {
+    signal.throwIfAborted();
+    pending ??= refresh().finally(() => {
+      pending = undefined;
+    });
+    const result = await pending;
+    signal.throwIfAborted();
+    return result;
   };
 }

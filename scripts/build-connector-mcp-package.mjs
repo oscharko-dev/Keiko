@@ -15,6 +15,11 @@ import {
 import { rolldown } from "rolldown";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
+import {
+  descriptorIsSatisfied,
+  manifestRuntimeEdges,
+  resolveLockfileEdge,
+} from "./lib/runtime-requirements.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = join(root, ".keiko", "standalone-mcp");
@@ -82,6 +87,40 @@ async function exactDependencies(names, rootManifest) {
   );
 }
 
+function pinnedDependency(packages, origin, requirement) {
+  const path = resolveLockfileEdge(packages, origin, requirement.name);
+  const entry = packages.get(path);
+  if (
+    entry === undefined ||
+    !descriptorIsSatisfied(requirement, entry.version) ||
+    entry.dev === true ||
+    entry.hasInstallScript === true ||
+    !/^sha512-[A-Za-z0-9+/]+={0,2}$/u.test(entry.integrity ?? "") ||
+    !entry.resolved?.startsWith("https://registry.npmjs.org/")
+  )
+    throw new Error(
+      `The connector runtime dependency is not pinned and install-safe: ${requirement.name}`,
+    );
+  return { path, entry };
+}
+
+async function writeShrinkwrap(staging, { name, version, engines, dependencies }) {
+  const lock = JSON.parse(await readFile(join(root, "package-lock.json"), "utf8"));
+  const all = new Map(Object.entries(lock.packages));
+  const scoped = new Map([["", { name, version, engines, dependencies }]]);
+  for (const [origin, manifest] of scoped) {
+    for (const requirement of manifestRuntimeEdges(manifest)) {
+      const { path, entry } = pinnedDependency(all, origin, requirement);
+      if (!scoped.has(path)) scoped.set(path, entry);
+    }
+  }
+  const packages = Object.fromEntries(
+    [...scoped].sort(([left], [right]) => left.localeCompare(right, "en")),
+  );
+  const shrinkwrap = { name, version, lockfileVersion: 3, requires: true, packages };
+  await writeFile(join(staging, "npm-shrinkwrap.json"), `${JSON.stringify(shrinkwrap, null, 2)}\n`);
+}
+
 async function bundle(directory) {
   const build = await rolldown({
     input: Object.fromEntries(
@@ -124,11 +163,12 @@ export async function buildConnectorPackage(destination = output) {
       repository: rootManifest.repository,
       engines: rootManifest.engines,
       bin: Object.fromEntries(Object.keys(entries).map((name) => [name, `./${name}.mjs`])),
-      files: ["*.mjs", "README.md", "LICENSE", "NOTICE", "TRADEMARKS.md"],
+      files: ["*.mjs", "README.md", "LICENSE", "NOTICE", "TRADEMARKS.md", "npm-shrinkwrap.json"],
       dependencies,
-      publishConfig: { access: "public" },
+      publishConfig: { access: "public", provenance: true },
     };
     await writeFile(join(staging, "package.json"), `${JSON.stringify(published, null, 2)}\n`);
+    await writeShrinkwrap(staging, published);
     await copyFile(join(root, "docs", "standalone-connector-mcp.md"), join(staging, "README.md"));
     await Promise.all(
       ["LICENSE", "NOTICE", "TRADEMARKS.md"].map((name) =>

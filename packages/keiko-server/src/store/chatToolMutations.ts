@@ -106,7 +106,9 @@ export function createChatToolMutationStore(
   const store = createConnectorMutationStore(
     db,
     now,
-    (...event) => recordChatToolMutation(log, ...event),
+    (...event) => {
+      recordChatToolMutation(log, ...event);
+    },
     (intent) => isCurrentTurn(db, intent),
   );
   return {

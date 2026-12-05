@@ -12,7 +12,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { composeJira } from "./jira-provider.js";
 import type { ConnectorApplication } from "./application.js";
-import { openConnectorState } from "./state.js";
+import { openConnectorState, type ConnectorState } from "./state.js";
 import { jiraConfig } from "./config.js";
 
 const SYNTHETIC_ISSUE = { key: "SYN-1", id: "10001", fields: { summary: "Synthetic issue" } };
@@ -28,13 +28,24 @@ const RULE = [
   "# Task",
 ].join("\n");
 
-function fakeJira(): { fetchImpl: typeof fetch; posts: () => number } {
+function fakeJira(
+  actor = (): Response =>
+    Response.json({
+      key: "SYN-USER",
+      active: true,
+      groups: {
+        items: Array.from({ length: 220 }, (_, index) => ({
+          name: `synthetic-team-${String(index)}`,
+          self: "https://jira.example.test/group",
+        })),
+      },
+    }),
+): { fetchImpl: typeof fetch; posts: () => number } {
   let posts = 0;
   const fetchImpl = vi.fn<typeof fetch>((input, init) => {
     const request = new Request(input, init);
     const path = new URL(request.url).pathname;
-    if (path.endsWith("/myself"))
-      return Promise.resolve(Response.json({ key: "SYN-USER", active: true }));
+    if (path.endsWith("/myself")) return Promise.resolve(actor());
     if (request.method === "POST") {
       expect(path).toBe("/rest/api/2/issue");
       posts += 1;
@@ -178,3 +189,160 @@ it("reuses Jira reads and template admission, and preserves a lost create across
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+it.each([false, true])(
+  "recovers a stopped Jira reservation before dispatch (fresh key first: %s)",
+  async (freshFirst) => {
+    const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-jira-reservation-"));
+    const template = join(directory, "task.md");
+    writeFileSync(template, RULE);
+    const stateDir = join(directory, "state");
+    const config = jiraConfig(
+      {
+        url: "https://127.0.0.1",
+        templateDirectory: directory,
+        stateDirectory: stateDir,
+        credential: { kind: "environment", name: "SYN_JIRA_TOKEN" },
+        profile: "write",
+        writesEnabled: true,
+      },
+      directory,
+    );
+    const remote = fakeJira();
+    const credential = {
+      resolve: (): string => "synthetic-standalone-pat",
+      assertNoCredential: vi.fn(),
+    };
+    let state = openConnectorState(stateDir);
+    const interrupted: ConnectorState = {
+      ...state,
+      journal: (current) => {
+        const journal = state.journal(current);
+        const prepare = journal.prepare.bind(journal);
+        vi.spyOn(journal, "prepare").mockImplementationOnce((intent) => {
+          expect(prepare(intent)).toMatchObject({ kind: "prepared" });
+          throw new Error("Synthetic stop after durable preparation");
+        });
+        return journal;
+      },
+    };
+    try {
+      const first = await composeJira(config, { state: interrupted, credential }, remote.fetchImpl);
+      expect(await createWithKey(first, "standalone-reservation-first")).toMatchObject({
+        outcome: "pending",
+      });
+      expect(remote.posts()).toBe(0);
+      state.close();
+      state = openConnectorState(stateDir);
+      const restarted = await composeJira(config, { state, credential }, remote.fetchImpl);
+      const activeGuard = state.guardJiraWrite();
+      if (activeGuard === undefined) throw new Error("Missing synthetic write guard");
+      try {
+        expect(await createWithKey(restarted, "standalone-reservation-first")).toMatchObject({
+          outcome: "pending",
+        });
+        expect(state.db.prepare("SELECT phase FROM chat_tool_mutations").get()).toEqual({
+          phase: "prepared",
+        });
+        expect(remote.posts()).toBe(0);
+      } finally {
+        activeGuard.close();
+      }
+      if (!freshFirst)
+        expect(await createWithKey(restarted, "standalone-reservation-first")).toMatchObject({
+          outcome: "not-dispatched",
+          replayed: true,
+        });
+      expect(await createWithKey(restarted, "standalone-reservation-second")).toMatchObject({
+        outcome: "unknown",
+      });
+      expect(remote.posts()).toBe(1);
+      expect(await createWithKey(restarted, "standalone-reservation-second")).toMatchObject({
+        outcome: "unknown",
+        replayed: true,
+      });
+      expect(remote.posts()).toBe(1);
+      expect(
+        state.db.prepare("SELECT phase, outcome FROM chat_tool_mutations ORDER BY rowid").all(),
+      ).toEqual([
+        { phase: "settled", outcome: "not-dispatched" },
+        { phase: "settled", outcome: "unknown" },
+      ]);
+    } finally {
+      state.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it("starts Jira tools offline and reports retryable, body-free identity failures only for drafts and writes", async () => {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-jira-identity-"));
+  const stateDir = join(directory, "state");
+  const state = openConnectorState(stateDir);
+  const actor = vi.fn(() => Response.json({ ignored: "x".repeat(17_000) }));
+  const remote = fakeJira(actor);
+  const credential = {
+    resolve: (): string => "synthetic-standalone-pat",
+    assertNoCredential: vi.fn(),
+  };
+  const config = jiraConfig(
+    {
+      url: "https://127.0.0.1",
+      stateDirectory: stateDir,
+      credential: { kind: "environment", name: "SYN_JIRA_TOKEN" },
+      profile: "write",
+      writesEnabled: true,
+    },
+    directory,
+  );
+  try {
+    const app = await composeJira(config, { state, credential }, remote.fetchImpl);
+    expect(actor).not.toHaveBeenCalled();
+    const reader = app.provider.tools().find(({ name }) => name === "jira_issue");
+    expect(await reader?.execute({ issueKey: "SYN-1" }, context())).toMatchObject({
+      data: { items: [{ key: "SYN-1" }] },
+    });
+    expect(actor).not.toHaveBeenCalled();
+    expect(await createWithKey(app, "standalone-identity-refusal")).toMatchObject({
+      outcome: "not-dispatched",
+      reason: "unavailable",
+    });
+    expect(actor).toHaveBeenCalledOnce();
+    expect(remote.posts()).toBe(0);
+    state.log.flush?.();
+    const raw = readPersistedActivityLog(stateDir);
+    expect(raw).toContain('"targetFailure":"response-too-large"');
+    expect(raw).not.toContain("x".repeat(100));
+  } finally {
+    state.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+async function createWithKey(
+  app: ConnectorApplication,
+  writeKey: string,
+): Promise<CatalogJsonObject> {
+  const tools = app.provider.tools();
+  const describe = tools.find(({ name }) => name === "connector_describe");
+  const write = tools.find(({ name }) => name === "connector_execute_write");
+  const descriptor = await describe?.execute({ operation: "keiko.jira.create" }, context());
+  const contractDigest = descriptor?.data.contractDigest;
+  if (typeof contractDigest !== "string" || write === undefined)
+    throw new Error("Missing Jira create");
+  return (
+    await write.execute(
+      {
+        operation: "keiko.jira.create",
+        contractDigest,
+        writeKey,
+        arguments: {
+          projectId: "10000",
+          issueTypeId: "3",
+          fields: { summary: "Valid synthetic issue title" },
+        },
+      },
+      context(),
+    )
+  ).data;
+}

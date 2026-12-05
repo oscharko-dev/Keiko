@@ -11,7 +11,6 @@ import { deepFreeze } from "@oscharko-dev/keiko-contracts/runtime/deep-freeze";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
   ManagedMcpFailure,
-  ManagedMcpInvocationContext,
   ManagedMcpLogPort,
   ManagedMcpProvider,
   ManagedMcpTool,
@@ -49,6 +48,17 @@ export const CONNECTOR_MCP_PROTOCOL_VERSIONS: readonly string[] = Object.freeze(
   "2024-10-07",
 ]);
 
+export interface ConnectorStdioTool<
+  Context extends ConnectorMcpInvocation = ConnectorMcpInvocation,
+> extends ManagedMcpTool<Context> {
+  /** The fixed executor's strictly declared metadata is separate from the operation's byte budget. */
+  readonly argumentPayload?: "arguments";
+}
+
+interface StdioInvocation extends ConnectorMcpInvocation {
+  readonly toolDigest: () => string;
+}
+
 interface ConnectorStdioOptions {
   readonly server: { readonly name: string; readonly version: string };
   readonly instructions: string;
@@ -71,12 +81,13 @@ interface ConnectorRuntime {
   readonly confirmations: ReturnType<typeof createConnectorConfirmations>;
   readonly activity: Activity;
   readonly writesEnabled: boolean;
+  readonly sessionId: string;
   readonly protect: (content: string) => void;
 }
 
 function record(
   activity: Activity,
-  context: ManagedMcpInvocationContext,
+  context: StdioInvocation,
   phase: "started" | "completed" | "failed",
   reason?: ManagedMcpFailure,
 ): void {
@@ -87,7 +98,11 @@ function record(
     activity.toolCount,
     activity.registrySha256,
     reason,
-    { invocationId: context.invocationId },
+    {
+      invocationId: context.invocationId,
+      toolDigest: context.toolDigest(),
+      ...(reason === "invalid-arguments" ? { effect: "none", dispatched: false } : {}),
+    },
   );
 }
 
@@ -95,22 +110,16 @@ function toolFailure(text: string): CallToolResult {
   return { isError: true, content: [{ type: "text", text }] };
 }
 
-function assertArguments(
-  tool: Pick<ManagedMcpTool<ConnectorMcpInvocation>, "descriptor">,
-  args: CatalogJsonObject,
-): void {
-  if (
-    hasReservedArgument(args) ||
-    Buffer.byteLength(JSON.stringify(args)) > tool.descriptor.bounds.maxArgumentBytes
-  )
-    throw new ManagedMcpError("invalid-arguments");
-}
-
 async function validateConnectorMcpArguments(
-  tool: Pick<ManagedMcpTool<ConnectorMcpInvocation>, "descriptor">,
+  tool: Pick<ConnectorStdioTool, "descriptor" | "argumentPayload">,
   args: CatalogJsonObject,
 ): Promise<CatalogJsonObject> {
-  assertArguments(tool, args);
+  const payload = tool.argumentPayload === "arguments" ? (args.arguments ?? null) : args;
+  if (
+    hasReservedArgument(args) ||
+    Buffer.byteLength(JSON.stringify(payload)) > tool.descriptor.bounds.maxArgumentBytes
+  )
+    throw new ManagedMcpError("invalid-arguments");
   const checked = await validatorFor(tool.descriptor.inputSchema)["~standard"].validate(args);
   if (checked.issues !== undefined) throw new ManagedMcpError("invalid-arguments");
   return checked.value;
@@ -163,6 +172,7 @@ export async function executeConnectorMcpOperation(
   args: CatalogJsonObject,
   context: ConnectorMcpInvocation,
 ): Promise<ManagedMcpToolResult> {
+  context.selectOperation?.(tool.descriptor.toolRef.canonicalId);
   const deadline = AbortSignal.timeout(tool.descriptor.bounds.maxDurationMs);
   const signal = AbortSignal.any([context.signal, deadline]);
   const scoped = {
@@ -182,32 +192,15 @@ export async function executeConnectorMcpOperation(
   }
 }
 
-type Validation = Awaited<ReturnType<ReturnType<typeof validatorFor>["~standard"]["validate"]>>;
-
-function trackedInput(
-  tool: ManagedMcpTool<ConnectorMcpInvocation>,
-  activity: Activity,
-): ReturnType<typeof validatorFor> {
+function describedInput(tool: ConnectorStdioTool): ReturnType<typeof validatorFor> {
   const validator = validatorFor(tool.descriptor.inputSchema);
-  const standard = validator["~standard"];
+  const envelope = validatorFor({ type: "object" });
   return {
     ...validator,
     "~standard": {
-      ...standard,
-      validate: async (value): Promise<Validation> => {
-        const checked = await standard.validate(value);
-        if (checked.issues !== undefined)
-          recordManagedMcp(
-            activity.log,
-            randomUUID(),
-            "failed",
-            activity.toolCount,
-            activity.registrySha256,
-            "invalid-arguments",
-            { effect: "none", dispatched: false },
-          );
-        return checked;
-      },
+      ...validator["~standard"],
+      // The exact advertised schema is enforced where the SDK's request identity is available.
+      validate: envelope["~standard"].validate,
     },
   };
 }
@@ -219,22 +212,29 @@ interface StdioCall {
 }
 
 function invocationFor(
-  tool: ManagedMcpTool<ConnectorMcpInvocation>,
+  tool: ConnectorStdioTool,
   args: CatalogJsonObject,
   call: StdioCall,
   runtime: ConnectorRuntime,
   deadline: AbortSignal,
-): ConnectorMcpInvocation {
+): StdioInvocation {
   const id = randomUUID();
+  let digest = sha256Hex(tool.descriptor.toolRef.canonicalId);
   const signal = AbortSignal.any([call.sdk.mcpReq.signal, deadline]);
   const scope = {
     signal,
     invocationId: id,
-    correlationId: confirmationCorrelation(call.sdk) ?? id,
+    correlationId:
+      confirmationCorrelation(call.sdk) ??
+      sha256Hex(JSON.stringify([runtime.sessionId, call.sdk.mcpReq.id])),
     beforeEffect: (): boolean => !signal.aborted && (runtime.writesEnabled || tool.risk === "read"),
   };
   return {
     ...scope,
+    toolDigest: () => digest,
+    selectOperation: (canonicalId): void => {
+      digest = sha256Hex(canonicalId);
+    },
     confirm: (request): Promise<ConnectorConfirmation> => {
       runtime.protect(request.message);
       return runtime.confirmations.confirm(
@@ -247,7 +247,7 @@ function invocationFor(
 
 function recordInvocationExit(
   error: unknown,
-  context: ConnectorMcpInvocation,
+  context: StdioInvocation,
   activity: Activity,
   deadline: AbortSignal,
 ): CallToolResult | InputRequiredResult {
@@ -266,7 +266,7 @@ function recordInvocationExit(
 }
 
 async function execute(
-  tool: ManagedMcpTool<ConnectorMcpInvocation>,
+  tool: ConnectorStdioTool,
   args: CatalogJsonObject,
   call: StdioCall,
   runtime: ConnectorRuntime,
@@ -276,17 +276,18 @@ async function execute(
   const context = invocationFor(tool, args, call, runtime, deadline);
   const { signal } = context;
   try {
-    record(activity, context, "started");
     if (tool.risk === "write" && !writesEnabled) {
+      record(activity, context, "started");
       record(activity, context, "failed", "not-admitted");
       return toolFailure(
         "Writes are disabled. Enable the connector write profile to allow this operation.",
       );
     }
     signal.throwIfAborted();
-    assertArguments(tool, args);
-    protect(JSON.stringify(args));
-    const result = await waitForResult(tool.execute(args, context), signal);
+    const checked = await waitForResult(validateConnectorMcpArguments(tool, args), signal);
+    protect(JSON.stringify(checked));
+    record(activity, context, "started");
+    const result = await waitForResult(tool.execute(checked, context), signal);
     const structuredContent = await waitForResult(capturedResult(tool, result), signal);
     signal.throwIfAborted();
     protect(JSON.stringify(structuredContent));
@@ -299,9 +300,7 @@ async function execute(
   }
 }
 
-function snapshot(
-  provider: ConnectorStdioOptions["provider"],
-): readonly ManagedMcpTool<ConnectorMcpInvocation>[] {
+function snapshot(provider: ConnectorStdioOptions["provider"]): readonly ConnectorStdioTool[] {
   return deepFreeze(
     toolsOf([provider]).map(({ execute, ...tool }) => {
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(tool.name)) throw new ManagedMcpError("invalid-arguments");
@@ -312,7 +311,7 @@ function snapshot(
 
 function registerTools(
   server: McpServer,
-  tools: readonly ManagedMcpTool<ConnectorMcpInvocation>[],
+  tools: readonly ConnectorStdioTool[],
   runtime: ConnectorRuntime,
   legacy: boolean,
   transport: ConnectorStdioTransport,
@@ -324,7 +323,7 @@ function registerTools(
       {
         title: definition.title ?? tool.name,
         description: tool.descriptor.description,
-        inputSchema: trackedInput(tool, runtime.activity),
+        inputSchema: describedInput(tool),
         outputSchema: validatorFor(tool.descriptor.resultSchema),
         annotations: { ...definition.annotations },
       },
@@ -357,6 +356,7 @@ export function serveConnectorStdio(options: ConnectorStdioOptions): {
   const runtime = {
     activity,
     confirmations,
+    sessionId: randomUUID(),
     writesEnabled: options.writesEnabled,
     protect: options.assertNoCredential ?? ((): undefined => undefined),
   };

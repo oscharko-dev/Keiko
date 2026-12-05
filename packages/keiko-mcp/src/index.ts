@@ -3,6 +3,7 @@ export {
   CONNECTOR_MCP_PROTOCOL_VERSIONS,
   serveConnectorStdio,
   executeConnectorMcpOperation,
+  type ConnectorStdioTool,
 } from "./connector-stdio.js";
 export type { ConnectorConfirmation, ConnectorMcpInvocation } from "./connector-confirmation.js";
 export type { ConnectorTemplate, ConnectorTemplates } from "./connector-templates.js";

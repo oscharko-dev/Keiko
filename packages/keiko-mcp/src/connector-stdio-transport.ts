@@ -43,8 +43,9 @@ export class ConnectorStdioTransport extends StdioServerTransport {
     this.#offered = { id: message.id, form };
   }
 
-  public override send(message: JSONRPCMessage): Promise<void> {
+  public override async send(message: JSONRPCMessage): Promise<void> {
     const frame = this.#checkedFrame(message);
+    if (frame === undefined) return;
     const offer = this.#offered;
     if (offer !== undefined && isJSONRPCResultResponse(frame) && frame.id === offer.id) {
       const { protocolVersion } = frame.result;
@@ -55,7 +56,7 @@ export class ConnectorStdioTransport extends StdioServerTransport {
     return super.send(frame);
   }
 
-  #checkedFrame(message: JSONRPCMessage): JSONRPCMessage {
+  #checkedFrame(message: JSONRPCMessage): JSONRPCMessage | undefined {
     let id: RequestId | undefined;
     try {
       if ("id" in message && message.id !== undefined) {
@@ -65,15 +66,14 @@ export class ConnectorStdioTransport extends StdioServerTransport {
       this.protect(JSON.stringify(message));
       return message;
     } catch {
-      const reportProtocolError = this.onerror;
-      reportProtocolError?.(new Error("The connector refused a credential-bearing MCP frame"));
+      const refusal = new Error("The connector refused private protocol content.");
+      this.onerror?.(refusal);
+      if (isJSONRPCRequest(message)) throw refusal;
+      if ("method" in message || id === undefined) return undefined;
       return {
         jsonrpc: "2.0",
-        ...(id === undefined ? {} : { id }),
-        error: {
-          code: ProtocolErrorCode.InternalError,
-          message: "The connector refused private protocol content.",
-        },
+        id,
+        error: { code: ProtocolErrorCode.InternalError, message: refusal.message },
       };
     }
   }

@@ -1,5 +1,10 @@
 export type * from "./chatToolMutationTypes.js";
-export { COLUMNS, createConnectorMutationStore, rowRecord } from "./chatToolMutations.js";
+export {
+  COLUMNS,
+  connectorTransaction,
+  createConnectorMutationStore,
+  rowRecord,
+} from "./chatToolMutations.js";
 export type { CurrentMutationConsumer, RecordConnectorMutation } from "./chatToolMutations.js";
 export {
   definitiveRejectionStatus,

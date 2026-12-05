@@ -10,6 +10,7 @@ import { gitHubConfig } from "./config.js";
 import { openConnectorState } from "./state.js";
 
 const REPO = { id: 8, owner: "team", name: "project" };
+const UNAVAILABLE_REPO = { id: 9, owner: "team", name: "unavailable" };
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
 const PULL = {
@@ -56,6 +57,7 @@ function fixtureBody(path: string): unknown {
     ["/files", []],
     ["/comments", []],
     ["/8", { id: 8, full_name: "team/project", node_id: "SYN_NODE", default_branch: "main" }],
+    ["/9", { id: 9, full_name: "team/unavailable", node_id: "SYN_DOWN", default_branch: "main" }],
   ]);
   for (const [suffix, body] of responses) if (path.endsWith(suffix)) return body;
   if (path.endsWith("/review.md")) {
@@ -105,6 +107,7 @@ function fixtureRemote(): {
       return Response.json(review);
     }
     remoteReads.push(path);
+    if (path === "/repositories/9/commits") return Response.json({}, { status: 403 });
     if (path.endsWith("/reviews/42")) return Response.json(review);
     if (path.endsWith("/reviews")) return Response.json(review === undefined ? [] : [review]);
     return Response.json(fixtureBody(path));
@@ -141,7 +144,10 @@ async function operation(
   ).data;
 }
 
-function fixture(writesEnabled: boolean): {
+function fixture(
+  writesEnabled: boolean,
+  repositories = [REPO],
+): {
   readonly compose: () => Promise<ConnectorApplication>;
   readonly fixtureRemote: ReturnType<typeof fixtureRemote>;
   readonly close: () => void;
@@ -152,7 +158,7 @@ function fixture(writesEnabled: boolean): {
   const config = gitHubConfig(
     {
       url: "https://github.com",
-      repositories: [REPO],
+      repositories,
       defaultRepositoryId: REPO.id,
       stateDirectory: join(path, "state"),
       credential: { kind: "environment", name: "SYN_GITHUB_PAT" },
@@ -174,6 +180,33 @@ function fixture(writesEnabled: boolean): {
 
 const noConfirmation: ConnectorMcpInvocation["confirm"] = () =>
   Promise.resolve({ decision: "unsupported" });
+
+it("coalesces and caches prompt refreshes, preserving templates from reachable repositories", async () => {
+  const f = fixture(false, [UNAVAILABLE_REPO, REPO]);
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    const app = await f.compose();
+    const load = (): ReturnType<ConnectorApplication["templates"]> =>
+      app.templates(new AbortController().signal);
+    const count = (): number =>
+      f.fixtureRemote.remoteReads.filter((path) => path.endsWith("/commits")).length;
+    const [first, same] = await Promise.all([load(), load()]);
+    expect(first.map(({ title }) => title)).toEqual(["Team Review"]);
+    expect(same).toEqual(first);
+    expect(f.fixtureRemote.remoteReads).toContain("/repositories/9/commits");
+    const afterRefresh = count();
+    expect(await load()).toEqual(first);
+    expect(count()).toBe(afterRefresh);
+    now += 60_001;
+    expect(await load()).toEqual(first);
+    expect(count()).toBe(afterRefresh * 2);
+    expect(f.fixtureRemote.deliveries).toEqual([]);
+  } finally {
+    clock.mockRestore();
+    f.close();
+  }
+});
 
 it("keeps the review profile scoped and ignores embedded requests to publish", async () => {
   const f = fixture(false);

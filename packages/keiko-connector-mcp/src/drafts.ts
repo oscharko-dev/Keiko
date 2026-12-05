@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { connectorTransaction } from "@oscharko-dev/keiko-connector-runtime/journal";
 import {
   createConnectorDraftStore,
   jiraDraftDigest,
@@ -55,17 +56,7 @@ function atomic<Args extends unknown[], Result>(
   db: DatabaseSync,
   operation: (...args: Args) => Result,
 ): (...args: Args) => Result {
-  return (...args): Result => {
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      const result = operation(...args);
-      db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      if (db.isTransaction) db.exec("ROLLBACK");
-      throw error;
-    }
-  };
+  return (...args): Result => connectorTransaction(db, () => operation(...args));
 }
 
 export function persistedDrafts(db: DatabaseSync): ConnectorDraftStore {
