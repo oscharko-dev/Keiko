@@ -114,14 +114,13 @@ person's own "remember" (`memoryCaptureAutoAcceptEligible`, `memoryExplicitState
 The record must also reach the governance promotion strength (confidence 0.45,
 `promoteEligibleMemoryRecord`). A fact in any other scope, such as a `project` fact, is accepted at
 once only when the effective mode is Supervised workspace or Full access. Otherwise it is stored as
-`proposed` and waits in the review queue. An operator who sets the Memory ceiling to Ask for
+`proposed` and appears under “Not used.” An operator who sets the Memory ceiling to Ask for
 approval explicitly (`memoryOperatorRestrictsAcceptance`) keeps every learned fact as `proposed`;
 the person's own "remember" is still accepted.
 
 The effective mode is the mode the person chose, limited by the Memory ceiling. In the standard composition the ceiling is the configured one (the `codingRuntimeDeploymentCeiling`
 option and `KEIKO_CODING_DEPLOYMENT_CEILING`; the narrower wins, an invalid value means Ask for
-approval) and Ask for approval when nothing is configured (`deps.ts`, `memoryDeploymentCeilingFields`). The person's mode is set in the MemoriaViva
-window and defaults to Ask for approval. [ADR-0146](../adr/ADR-0146-mode-aware-memory-capture.md)
+approval) and Ask for approval when nothing is configured (`deps.ts`, `memoryDeploymentCeilingFields`). The person's mode is set in Settings → Security and defaults to Ask for approval. [ADR-0146](../adr/ADR-0146-mode-aware-memory-capture.md)
 describes the rule.
 
 The person's earlier "forget" can also refuse a fact (`memory-suppression.ts`). In the same words a
@@ -184,23 +183,17 @@ skipped.
 ### 6. Maintenance
 
 A maintenance pass runs from the chat path at most once every 6 hours per server process, before
-the memory for an answer is chosen (`maybeRunChatAutoMaintenance`). It also runs from `POST /api/memory/maintenance` and `keiko memory maintain`; the command never
-promotes. A pass does four things in order
-(`runMemoryMaintenance` in `memory-maintenance-handlers.ts`):
+the memory for an answer is chosen (`maybeRunChatAutoMaintenance`). It can also run via
+`POST /api/memory/maintenance` or `keiko memory maintain`.
 
-1. Promotes `proposed` records to `accepted` when their sensitivity is `public` and their strength
-   reaches 0.45. The scope plays no part: a `user`-scope proposal that meets both conditions is
-   promoted like any other, and a proposal of any other sensitivity never is
-   (`shouldPromote` in `keiko-memory-governance/src/maintenance.ts`). This runs only when the
-   effective mode is Supervised workspace or Full access.
-2. Consolidates: links near-duplicates and raises merge or conflict items for review. It changes no
-   status itself.
-3. Archives faded `accepted` records, expires faint unreviewed proposals and forgets records whose stated validity has ended, unless they are `accepted`, `archived` or `superseded` (`keiko-memory-governance/src/maintenance.ts`). Strength
-   decays with a 45-day half-life. Pinned records are never decayed, archived or forgotten.
-   This step does not touch `superseded` records.
-4. Applies the operator's retention policy, if one is set. Retention reaches every status: the age
-   limit applies to all records, and on overflow `superseded` records are evicted first
-   (`memory-retention.ts`).
+1. Consolidation examines accepted and conflicted records for near-duplicates and relationships.
+2. The maintenance plan archives faded facts and forgets records with expired validity according
+   to their status. Pins protect facts from expiration and archival. Superseded records stay
+   available as earlier values.
+3. Operator retention can remove older records and trim an overfull scope.
+
+Held proposals are excluded from consolidation, maintenance and retention. They remain stored
+in their original scopes until a person deletes them.
 
 ### 7. Recall for an answer
 
@@ -269,12 +262,15 @@ including the minimum semantic score of the embedding model.
 - The per-chat switch and the memory budget, in the chat window.
 - A disclosure on the chat that lists the profile entries and recalled memories supplied to the
   model for the latest answer. It shows what was sent, not what the model applied.
-- The MemoriaViva window (`packages/keiko-ui/src/app/memoriaviva`): a filtered list of records, a
-  detail view, the Journal, the review queue, consolidation items and the health scan.
-- On a record: accept, reject, correct, edit, pin, unpin, archive, forget and delete
-  (`MemoryActions.tsx`). Unpin removes a fact from the standing profile without forgetting it.
-- The mode (Ask for approval, Supervised workspace, Full access) for memory
-  (`MemoryAutonomyControl.tsx`).
+- The MemoriaViva window shows the standing profile, searchable private memories, a collapsed
+  group of earlier private entries, the Journal, and a “Not used” group of held proposals.
+- Active private entries can be corrected, pinned, unpinned and deleted. Every proposal keeps
+  its original scope and offers Delete. “Delete everything” confirms once and clears private
+  memories and held proposals across the window.
+- New learning records a closed source surface on the pending Chat mark and the resulting vault
+  provenance. The window shows that surface in plain words, a capture date, the source Chat title
+  when available, and the person's evidence on request. Older records with missing provenance
+  show that the source was unrecorded.
 
 ## Configuration
 

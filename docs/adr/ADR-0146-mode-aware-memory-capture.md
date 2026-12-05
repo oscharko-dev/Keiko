@@ -116,12 +116,10 @@ at once. A `proposed` record is excluded from retrieval, which reads only `accep
 A correction of a known learned fact is a candidate too: it replaces the older fact through the
 governed supersession in one transaction (`applyLearnedSupersession`), in every mode.
 
-Memory stays off by default in this step, and the review queue and mode control remain visible in
-the UI as a stated interim: they have no effect on routine facts, and existing `proposed` records are
-never promoted silently by this change. Their removal and the settlement of those records, and
-switching Memory on by default, are later steps of epic #4205 (2.1 and 2.3).
-
-`accepted` is not a bare status flip; D4 routes it through the existing governance promotion lever.
+Memory stays off by default. From #4214, proposals already stored in any scope keep their
+original status and scope until the person deletes them. MemoriaViva groups them as “Not used”
+and displays the scope. New acceptance is a decision made before insertion from a fresh statement.
+The existing Settings security control still chooses the shared mode.
 
 ### D3 — Mode-independent hard denials are evaluated first and stay invariant across modes
 
@@ -141,62 +139,19 @@ identical in every mode:
 Mode changes what happens to a candidate that has already cleared these gates. It never widens
 what clears them.
 
-### D4 — `accepted` is routed through the existing governance promotion lever
+### D4 — A fresh capture can be accepted before insertion
 
-When D1–D3 make a candidate eligible for `accepted` (since #4206 in every mode unless an operator
-restricts it), the record is **not** inserted as
-`accepted` by a new, capture-local decision. It is passed to the existing promotion planner,
-`planMemoryMaintenance` (`@oscharko-dev/keiko-memory-governance`, the same function the standing
-maintenance sweep calls via `memory-maintenance-handlers.ts`), which applies its own unchanged
-`shouldPromote` gate — `status: "proposed"`, `sensitivity: "public"`, and
-`strength >= promoteStrength`, where a fresh record's strength is approximated by its provenance
-confidence. Only if the plan promotes the record is it inserted with `status: "accepted"`; otherwise
-it is inserted `proposed`, exactly as it would be under an operator restriction. Eligibility is
-therefore a gate on top of governance, not a bypass of it: an eligible but low-confidence
-candidate still lands as `proposed`.
+Every live capture entry point uses `promoteEligibleMemoryRecord` after the mode and hard denials
+have settled. The helper applies the existing public-sensitivity, validity and strength rules
+at the candidate's creation time. If the candidate clears those rules it is inserted as
+`accepted`. A held candidate is inserted as `proposed`.
 
-This is a deliberate reuse decision, not an optimization. Every live capture entry point — salience,
-the explicit chat-intent extractor, voice recap, and capture-from-conversation — resolves the same
-mode and delegates eligible records to `promoteEligibleMemoryRecord` in
-`memory-capture-policy.ts`. That helper owns the single
-`planMemoryMaintenance`/`shouldPromote` lever. No entry point may persist an eligible record through
-a private acceptance rule or remain permanently `proposed` merely because it entered through a
-different transport, per §5 of `AGENTS.md`.
+### D4a — Persisted proposals stay outside the active memory lifecycle (#4214)
 
-**Latent capture-time vs. maintenance divergence (KEIKO-0555).** D4's "one promotion lever" framing
-is behaviourally true today because `shouldPromote` is access-history-blind. The two invocations of
-`planMemoryMaintenance`, however, ask the same question against different-shaped state:
-
-- Capture-time promotion (`memory-capture-policy.ts::promoteEligibleMemoryRecord`, called by
-  `memory-salience.ts::persistCandidate`) invokes `planMemoryMaintenance([record],
-  EMPTY_CAPTURE_ACCESS_STATS, { nowMs: record.createdAt })` — a synthetic single-record context with
-  an always-empty access-stats map and `nowMs` pinned to the record's own `createdAt` (age always
-  zero).
-- The standing maintenance sweep (`memory-maintenance-handlers.ts::runPromotionPhase`, Phase 1 of
-  `runMemoryMaintenance`) invokes `planMemoryMaintenance(beforePromote, promoteStats,
-  { nowMs, policy: planPolicy })` over the full vault snapshot with real access-stats and the
-  actual current `nowMs`.
-
-The two calls therefore evaluate the same predicate against different inputs. A future change that
-adds an access-history- or age-sensitive term to `shouldPromote` must be checked against BOTH call
-sites for behavioural parity — sharing the planner function alone does not currently guarantee that
-capture-time and maintenance-time promotion make the same decision. Do not describe the two call
-sites as "unified"; the divergence is latent, not resolved.
-
-### D4a — Maintenance promotion uses the same unattended-acceptance gate
-
-Both the explicit maintenance route and the bounded opportunistic maintenance pass resolve the
-effective memory autonomy posture from the same persisted requested mode and server deployment
-ceiling used by capture. Promotion from `proposed` to `accepted` is unattended acceptance, so the
-promotion phase runs only when `memoryUnattendedAcceptanceAllowed` admits that effective posture.
-In `governed-assist`, or when the posture is absent or cannot be resolved, promotion is skipped and
-proposals remain available for human review. Consolidation, archive, expiry, and forgetting remain
-mode-independent because none accepts a proposal on the human's behalf.
-
-This is the maintenance application of D2 and D4, not a maintenance-local authority model. The
-standing and opportunistic entry points both delegate to `runMemoryMaintenance`; neither may call
-the promotion planner through an alternate path or infer authority from the auto-maintenance
-enabled flag.
+Retrieval reads accepted memories. Maintenance, retention and consolidation skip proposals.
+The window and the governed forget path can delete a proposal and write a tombstone. A restatement
+runs through ordinary private capture with a fresh identity. It leaves any older proposal in
+place, even when both records contain identical words.
 
 ### D4b — A person's clear statement in a chat acts at once, in every mode
 

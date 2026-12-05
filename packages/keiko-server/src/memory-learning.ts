@@ -5,16 +5,20 @@
 // has been learned: the text stays in the Chat's own messages, and a turn written while memory was
 // off carries no mark and is never learned.
 
-import { storedMemorySurface } from "./memory-source-surface.js";
+import {
+  contextWithMessageSurface,
+  requestMemorySurface,
+  storedMemorySurface,
+} from "./memory-source-surface.js";
 import { randomUUID } from "node:crypto";
 import type { ConversationId, ProjectId, WorkspaceId } from "@oscharko-dev/keiko-contracts/memory";
-import type { ConversationMemoryCaptureSurfaceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
-import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
+import type { ConversationMemoryRequestWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 
 import type { UiHandlerDeps } from "./deps.js";
 import type { UiStore } from "./store/index.js";
 import type {
   ChatMemoryLearningStore,
+  MemoryLearningMark,
   MemoryLearningPosition,
   PendingLearningChat,
   PendingLearningMessage,
@@ -160,10 +164,38 @@ interface RunningPass {
 }
 
 /** Records that a turn was written with memory on, so a later pass learns it. */
-export interface MemoryLearningMarkRequest {
+export interface MemoryLearningMarkRequest extends MemoryLearningMark {
   readonly messageId: string;
-  readonly surface: ConversationMemoryCaptureSurfaceWire;
-  readonly mode?: CodingWorkbenchMode | undefined;
+}
+
+interface CommittedMemoryTurn {
+  readonly memory: Pick<ConversationMemoryRequestWire, "enabled" | "surface" | "mode"> | undefined;
+  readonly sourceMessageId?: string | undefined;
+  readonly attachments?: readonly unknown[];
+  readonly documentContext?: readonly unknown[];
+}
+
+/** Uses the admitted binding and committed user message to mark a turn for a later pass. */
+export function markCommittedTurnForLearning(
+  deps: UiHandlerDeps,
+  request: CommittedMemoryTurn,
+  context: ConversationMemoryRuntimeContext,
+  correlationId: string,
+): void {
+  const { memory, sourceMessageId } = request;
+  if (memory?.enabled !== true || deps.memoryVault === undefined || sourceMessageId === undefined) {
+    return;
+  }
+  const source = contextWithMessageSurface(context, deps.store, sourceMessageId);
+  memoryLearningRuntime(deps).noteTurn(
+    {
+      messageId: sourceMessageId,
+      surface: memory.surface ?? "desktop",
+      mode: memory.mode,
+      sourceSurface: requestMemorySurface(request, source.sourceSurface),
+    },
+    correlationId,
+  );
 }
 
 export class MemoryLearningRuntime {
@@ -207,10 +239,8 @@ export class MemoryLearningRuntime {
   noteTurn(mark: MemoryLearningMarkRequest, correlationId: string): void {
     const store = this.deps.store.memoryLearning;
     if (store === undefined || this.disposed) return;
-    store.markMessage(mark.messageId, {
-      surface: mark.surface,
-      ...(mark.mode === undefined ? {} : { mode: mark.mode }),
-    });
+    const { messageId, ...source } = mark;
+    store.markMessage(messageId, source);
     this.notedTurnCorrelation = correlationId;
     this.arm("inactivity", correlationId);
   }
@@ -554,7 +584,8 @@ export class MemoryLearningRuntime {
         modelId,
         assistantText: turn.assistantText,
         surface: mark.surface,
-        sourceSurface: storedMemorySurface(this.deps.store, mark.surface, turn),
+        sourceSurface:
+          mark.sourceSurface ?? storedMemorySurface(this.deps.store, mark.surface, turn),
         correlationId: turn.correlationId,
         parentCorrelationId: passId,
         sourcePosition: turn.user.position,

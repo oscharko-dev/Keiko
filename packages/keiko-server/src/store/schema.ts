@@ -21,7 +21,7 @@ import {
   migrateWorkspaceRootObjectIdentities,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 91;
+export const SCHEMA_VERSION = 92;
 
 interface Migration {
   readonly version: number;
@@ -3738,6 +3738,16 @@ export const MIGRATIONS: readonly Migration[] = [
         finishGroundedMemoryPurge(db, result, activityLog);
       };
     },
+  },
+  {
+    version: 92,
+    // #4214: keep a closed origin on new learning marks. Earlier chat rows and vault records
+    // are preserved. A missing origin on a historical mark is allowed.
+    sql: `ALTER TABLE chat_messages ADD COLUMN memory_learning_source TEXT
+      CHECK (memory_learning_source IS NULL OR memory_learning_source IN (
+        'plain', 'knowledge-pod', 'connected-folder', 'hybrid', 'tool', 'attachment',
+        'voice', 'coding', 'editor-context', 'git-description', 'workflow'
+      ));`,
   },
 ];
 

@@ -7,7 +7,8 @@
 Accepted (Issue #504, Epic #491, 2026-06-25); amended 2026-07-21 and by
 [ADR-0154](ADR-0154-canonical-twin-voice-pipeline.md) on 2026-07-22. Canonical per-turn capture is
 normative. The recap contract and server route remain, but the current UI contains no recap caller;
-the route is not the productive Twin memory path.
+the Twin memory path uses the canonical turn. The original interface design in D7 and D10
+records historical controls that #4214 retired.
 
 ## Version
 
@@ -279,29 +280,15 @@ project/workspace/user scope resolution the chat handler uses (`buildCaptureCont
 policy (`memoryCapturePolicyForDeps(deps)`). It does **not** introduce a new provenance surface
 identifier: `CaptureContext` has no `initiatorSurface` field and `MemoryAuditInitiatorSurface` is a
 closed union that does not include `"voice-recap"`. Recap candidates are therefore governed and
-provenance-classified identically to per-turn candidates; differentiation relies on the existing vault
-dedup and review-queue visibility (D6), not on a new provenance tag.
+provenance-classified identically to per-turn candidates; differentiation relies on the provenance
+surface and the shared vault deduplication (D6).
 
-### D4 — Proposed candidates use the existing review queue; no new mutation surface (AC3)
+### D4 — The memory window shows held recap proposals (#4214)
 
-Recap candidates are inserted through the existing `vault.insertMemory` path. A record that remains
-`proposed` appears in `GET /api/memory/review-queue` automatically because that endpoint queries
-`status: ["proposed", "conflicted", "expired"]`. A mode-eligible record persisted as `accepted` is
-immediately retrievable and does not masquerade as a review-queue proposal.
-
-The user reviews, approves, edits, or rejects candidates using existing review UI:
-- Accept: `POST /api/memory/proposals/:id/accept` (`handleAcceptMemoryProposal`)
-- Reject: `POST /api/memory/proposals/:id/reject` (`handleRejectMemoryProposal`)
-- Edit body: `PATCH /api/memory/:id` (`handleEditMemory`)
-- Forget: `POST /api/memory/:id/forget` (`handleForgetMemory`)
-
-**No new governance endpoints, no new mutation surface.** The `VoiceRecap.tsx` component's review
-actions call these existing `memory-api.ts` functions: `acceptMemoryProposal`, `rejectMemoryProposal`,
-`editMemory`, `forgetMemory`. The UI client has no direct vault access.
-
-The recap endpoint is an additive route (see D5) that produces governed capture outcomes. It does
-not accept, reject, or modify existing memories — its only memory write is `vault.insertMemory` for
-new candidates, with status selected by the shared capture policy.
+The recap route inserts each governed candidate with its selected capture status. The memory
+window displays the source as Voice. A held proposal appears under “Not used” with its original
+scope and a Delete action. A mode-eligible record inserted as accepted is available for recall.
+The stored proposal and its scope remain intact until the person deletes it.
 
 ### D5 — Additive server route; shared capture policy governs every capture surface (AC5)
 

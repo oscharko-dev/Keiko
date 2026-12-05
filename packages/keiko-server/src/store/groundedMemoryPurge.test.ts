@@ -15,7 +15,7 @@ import {
   purgeStoredGroundedMemory,
 } from "./groundedMemoryPurge.js";
 import { rewindSchemaFixture } from "./legacySchemaTestFixture.js";
-import { runMigrations } from "./schema.js";
+import { SCHEMA_VERSION, runMigrations } from "./schema.js";
 
 const MARKER = "grounded-memory-physical-canary";
 const PURGE_OP = "store.grounded-memory.purged";
@@ -205,9 +205,7 @@ describe("stored memory text leaves the files at the live store boundary (#4215)
     const db = seedStoreAtV90([["a1", memoryPayload()]], false);
     const { sink, events } = recordingSink();
     migrateWithFailingCheckpoint(db, sink);
-    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(
-      GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
-    );
+    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(SCHEMA_VERSION);
     expect(purgeLine(events)).toMatchObject({ purgedCount: 1, walCheckpoint: "failed" });
   });
 

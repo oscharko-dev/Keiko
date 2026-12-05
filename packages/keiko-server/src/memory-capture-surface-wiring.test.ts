@@ -457,7 +457,7 @@ describe("post-commit capture-surface attribution", () => {
     });
   });
 
-  it.each(["attachment", "git-description"] as const)(
+  it.each(["plain", "attachment", "git-description"] as const)(
     "retains the admitted %s surface when a later learning pass resumes after a rebind",
     async (surface) => {
       const evidenceStore = createInMemoryEvidenceStore();
@@ -488,7 +488,9 @@ describe("post-commit capture-surface attribution", () => {
         "source-surface-pass",
       );
       disposeMemoryLearningRuntime(deps);
-      deps.store.updateChat(turn.chatId, { gitChangeScopes: [] });
+      deps.store.updateChat(turn.chatId, {
+        gitChangeScopes: surface === "plain" ? [GIT_SCOPE] : [],
+      });
       await surfaceOfSingleCapture(deps);
       expect(handleListMemories(makeRouteContext("/api/memory"), deps).body).toMatchObject({
         memories: [{ provenance: { sourceSurface: surface } }],

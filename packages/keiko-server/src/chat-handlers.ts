@@ -247,7 +247,7 @@ import {
   recordAutoAcceptedMemoryCaptureDecision,
   recordRefusedStatementCaptureDecision,
 } from "./memory-capture-audit.js";
-import { memoryLearningRuntime } from "./memory-learning.js";
+import { markCommittedTurnForLearning } from "./memory-learning.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
   logChatCreationOpenedEvent,
@@ -2155,28 +2155,8 @@ export function runPostCommitConversationMemorySideEffects(
   });
   if (context === undefined) return;
   runPostCommitMemoryEffect(deps, correlationId, "chat.memory.salience", () => {
-    markTurnForLearning(deps, request, request.sourceMessageId, correlationId);
+    markCommittedTurnForLearning(deps, request, context, correlationId);
   });
-}
-
-// #4213: the turn is learned later, by a pass, from the Chat's own stored messages. What is
-// recorded now is that memory was on, from the request's own memory setting.
-function markTurnForLearning(
-  deps: UiHandlerDeps,
-  request: { readonly memory?: SendDesktopChatRequest["memory"] },
-  sourceMessageId: string | undefined,
-  correlationId: string,
-): void {
-  if (request.memory?.enabled !== true || deps.memoryVault === undefined) return;
-  if (sourceMessageId === undefined) return;
-  memoryLearningRuntime(deps).noteTurn(
-    {
-      messageId: sourceMessageId,
-      surface: request.memory.surface ?? "desktop",
-      ...(request.memory.mode === undefined ? {} : { mode: request.memory.mode }),
-    },
-    correlationId,
-  );
 }
 
 // On the first turn of a freshly-created chat (still bearing the default title), adopt the user's
@@ -4745,7 +4725,7 @@ function markCanonicalTurnForLearning(
       pair.userText,
       context.conversationId,
     );
-    markTurnForLearning(deps, request, sourceMessageId, correlationId);
+    markCommittedTurnForLearning(deps, { ...request, sourceMessageId }, context, correlationId);
   }
 }
 
