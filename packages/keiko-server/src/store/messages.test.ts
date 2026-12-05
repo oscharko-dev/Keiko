@@ -1680,6 +1680,7 @@ describe("stored grounded answers carry no memory text (#4215)", () => {
         null,
       ]);
       const version = db.prepare("PRAGMA user_version").get() as { user_version: number };
+      // The purge commits at its own version and every later migration still runs.
       expect(version.user_version).toBe(SCHEMA_VERSION);
     } finally {
       write.mockRestore();

@@ -251,7 +251,7 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
     });
     expect(relay.generation(codingGitHubServerDefinition(binding), RUN).aborted).toBe(false);
     const list = await invoke(relay, RUN, "tools/list", {});
-    expect(list.tools).toHaveLength(15);
+    expect(list.tools).toHaveLength(21);
     expect(list.tools?.map(({ name }) => name)).toContain("github.pull-request");
     const result = await invoke(relay, RUN, "tools/call", {
       name: "github.pull-request",

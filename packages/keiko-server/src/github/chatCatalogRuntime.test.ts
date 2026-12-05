@@ -1,3 +1,4 @@
+import { createGitHubSearchWindow } from "@oscharko-dev/keiko-connectors/github-provider";
 import { describe, expect, it, vi } from "vitest";
 import { createGitHubRepositoryScope } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { GitHubConnectionRuntime } from "./wiring.js";
@@ -123,6 +124,7 @@ function reviewRuntime(
           events.push(event);
         },
       },
+      reserveSearch: createGitHubSearchWindow(),
       withPodWriteLease: (operation) => operation(),
       retireWithinPodWriteLease: () => false,
       promoteWithinPodWriteLease: () => false,
@@ -453,6 +455,7 @@ describe("GitHub Chat catalog composition", () => {
             events.push(event);
           },
         },
+        reserveSearch: createGitHubSearchWindow(),
         withPodWriteLease: (operation) => operation(),
         retireWithinPodWriteLease: () => false,
         promoteWithinPodWriteLease: () => false,
@@ -522,6 +525,7 @@ describe("GitHub Chat catalog composition", () => {
             remove: vi.fn(),
           },
           activityLog: { write: (): void => undefined },
+          reserveSearch: createGitHubSearchWindow(),
           withPodWriteLease: (operation) => operation(),
           retireWithinPodWriteLease: () => false,
           promoteWithinPodWriteLease: () => false,

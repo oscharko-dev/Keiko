@@ -1,9 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
-import { listActivityLogFiles } from "@oscharko-dev/keiko-activity-log";
+import {
+  createServerLogger,
+  getServerLogger,
+  listActivityLogFiles,
+  setServerLogger,
+} from "@oscharko-dev/keiko-activity-log";
 import { createDefaultChatCapability } from "@oscharko-dev/keiko-model-gateway";
 import {
   buildUiHandlerDeps,
@@ -40,13 +45,42 @@ export async function selectPort() {
   return port;
 }
 
-export async function startProduct(directory, port, secret) {
+function systemProgramPaths() {
+  if (process.platform !== "win32") return ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+  return [join(process.env.SystemRoot ?? "C:\\Windows", "System32")];
+}
+
+function labActivityLog(directory, nativeCoding) {
   const activityLog = createFileServerLogSink(directory, { level: "debug" });
+  const previous = nativeCoding ? getServerLogger() : undefined;
+  if (previous !== undefined)
+    setServerLogger(createServerLogger({ sink: activityLog, level: "debug" }));
+  return {
+    activityLog,
+    closeLog: () => {
+      if (previous !== undefined) setServerLogger(previous);
+      activityLog.close?.();
+    },
+  };
+}
+
+export async function startProduct(directory, port, secret, { nativeCoding = false } = {}) {
+  const { activityLog, closeLog } = labActivityLog(directory, nativeCoding);
   const deps = buildUiHandlerDeps({
     configPath: join(directory, "keiko.config.json"),
     evidenceDir: join(directory, "evidence"),
     uiDbPath: join(directory, "ui.db"),
     env: {
+      ...(nativeCoding
+        ? {
+            PATH: [dirname(process.execPath), ...systemProgramPaths()].join(delimiter),
+            KEIKO_CODING_RUNTIME_DEV_LANE: "1",
+            KEIKO_CLI_BIN_PATH: fileURLToPath(
+              new URL("../../../dist/cli/index.js", import.meta.url),
+            ),
+            KEIKO_UI_PORT: String(port),
+          }
+        : {}),
       KEIKO_STATE_DIR: directory,
       KEIKO_MEMORY_DIR: join(directory, "memory"),
       KEIKO_OS_KEYCHAIN: "off",
@@ -64,7 +98,7 @@ export async function startProduct(directory, port, secret) {
     await new Promise((ready, fail) => server.once("error", fail).listen(port, "127.0.0.1", ready));
   } catch (error) {
     await deps.dispose?.();
-    activityLog.close?.();
+    closeLog();
     throw error;
   }
   return async () => {
@@ -73,7 +107,7 @@ export async function startProduct(directory, port, secret) {
       await new Promise((done, fail) => server.close((error) => (error ? fail(error) : done())));
     } finally {
       await deps.dispose?.();
-      activityLog.close?.();
+      closeLog();
     }
   };
 }

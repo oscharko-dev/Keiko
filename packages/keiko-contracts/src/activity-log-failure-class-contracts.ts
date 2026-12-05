@@ -17,9 +17,52 @@ const JIRA_OPERATION_FACTS = [
   "jira.operation.schemes",
 ] as const;
 
+const GITHUB_EVERYDAY_OPERATIONS = [
+  "github.branches",
+  "github.comment-issue",
+  "github.commits",
+  "github.create-branch",
+  "github.create-issue",
+  "github.create-pull-request",
+  "github.delete-branch",
+  "github.issue",
+  "github.mark-ready",
+  "github.merge-pull-request",
+  "github.remove-reviewers",
+  "github.reopen-thread",
+  "github.request-reviewers",
+  "github.resolve-thread",
+  "github.search-code",
+  "github.search-issues",
+  "github.search-pulls",
+  "github.update-issue",
+  "github.update-pull-request",
+] as const;
+
 // Kept as a literal rather than derived at runtime: changing a typed operation must deliberately
 // update its independent failure-class obligations before the authoritative registry can rebuild.
 export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
+    failureClass: "github-everyday-operation",
+    requiredProductSurfaces: ["keiko-connector-runtime"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: [],
+      end: GITHUB_EVERYDAY_OPERATIONS,
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: GITHUB_EVERYDAY_OPERATIONS,
+    requiredLossOperations: [],
+    requiredProofOperations: GITHUB_EVERYDAY_OPERATIONS,
+    requiredReplayProofIds: [],
+    requiredResourceOperations: GITHUB_EVERYDAY_OPERATIONS,
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,

@@ -127,9 +127,11 @@ function acceptedPermissions(header: string): readonly GitHubRepositoryPermissio
 function primaryRateLimit(headers: Pick<Headers, "get">): GitHubConnectionFailure | undefined {
   if (headers.get("x-ratelimit-remaining") !== "0") return undefined;
   const resetAt = integerHeader(headers.get("x-ratelimit-reset"));
+  const retryAfterSeconds = integerHeader(headers.get("retry-after"));
   return {
     status: "failed",
     reason: "primary-rate-limit",
+    ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
     ...(resetAt === undefined ? {} : { resetAt }),
   };
 }

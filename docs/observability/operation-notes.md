@@ -666,6 +666,10 @@ and `causeChain`; the other reasons emit INFO. Inspection evidence remains body-
 
 `git.verified-commit` (its `result` line) and `git.delivery.mutation.completed` carry the optional closed field `signing` for a commit execution, so a "why was this commit unsigned" or "why did signing fail" question is answered from the log without any configuration text. `configured` means Git's effective `commit.gpgsign` (a Git boolean, read through the commit's own identity lane across system, global, repository and included scopes) was true and the commit was signed with `--gpg-sign` or `-S`. `required-by-branch-protection` means `commit.gpgsign` was not true but the trusted branch-protection read for the target branch said signatures are required, so the commit was signed all the same. A signer that then fails is `failed` / `signing-failed`, never an unsigned fallback. `not-configured` means the value was unset or false and signing was not required: the commit was made exactly as Git would make it, unsigned, with neither `--gpg-sign` nor `--no-gpg-sign`. `not-configured-protection-unavailable` is the same unsigned commit when the branch-protection read could not answer (unreachable, unauthenticated or no remote): unknown is never treated as required, and a protected branch that requires signatures still rejects the commit at push. `unknown-fail-closed` means the value could not be read, so the commit attempted to sign and any failure stays visible; the same lines then carry `signingReadFailure` (`timeout`, `cancelled`, `denied`, `spawn`, `truncated`, `exit`, `malformed`), and a `git.delivery.mutation.failed` line with `phaseReached: signing-read` carries the same class with `frames` and `causeChain`. Both fields are absent on lines that are not a finished commit execution, and on a verified commit refused for contradictory operands before any Git process started, where no signing decision was made (ADR-0006, #4491).
 
+## Delivery from an existing branch
+
+`git.draft-delivery` records `sameBranch` with the verified head and base digests on each durable phase. An issue-free Coding run that starts on an existing review branch observes its own verified commit advance both local refs. Before proposing the push and again before dispatch, Keiko reads the commit object and checks that its sole parent matches the recorded base. An initial commit has no parent and its receipt records the zero object ID. Independent base changes and unexpected parent histories refuse the push with `remote-drift`.
+
 ## Governed index transaction cleanup
 
 `git.index-transaction.cleanup-incomplete` is written once when a governed Git index transaction (`caller` `stage`, `unstage` or `turn-index-restore`), the branch ref locks or the HEAD lock of an unborn branch creation (`branch-ref-lock`), or the merge-state removal after a bound commit (`commit-state`) finished but its cleanup could not remove everything. It is never written for a clean cleanup. The transaction's own result is already settled and is never replaced by the cleanup: every step (each quarantine directory, the private index copy, Git's lock, the lock's descriptor, each ref lock, each created ref directory) is its own guarded step, so one transient sharing violation (Windows `EBUSY` or `EPERM`) never skips another and never leaves `index.lock` behind because a quarantine could not be removed. The line carries counts and flags only: `quarantineFailures`, `temporaryIndexLeft` (also set when the gitdir was no longer the locked one, so the private copy could not be removed), `lockLeft` (the lock file stayed, or could not be proved to be this transaction's own and was therefore left alone; the next index write is blocked until it is removed), `descriptorFailures` (a lock descriptor that could not be closed, distinct from the lock file), `refLockFailures`, `directoryFailures` and `stateFileFailures` (`MERGE_MSG`, `MERGE_MODE` or `SQUASH_MSG` that a successful bound commit could not remove, as `git commit` removes them; the commit's success stands). It carries the mutation's `correlationId` when the caller has one (stage, unstage and ref locks); the turn-index undo has none and uses `UNKNOWN_CORRELATION_ID`. A report port that throws or is absent surfaces as the Node process warning `KEIKO_GIT_CLEANUP_UNREPORTED` instead of replacing the result (#4491).
@@ -1674,6 +1678,21 @@ under the same correlation before the page, reported another head or base, or th
 continuation belongs to could not be named. The correlation joins the request, provider and
 transport records without retaining the repository name, pull request number, author text or
 credential.
+
+Each Release 2 issue, pull request, reviewer, branch, thread and search operation records its own
+typed `github.*` event when it finishes. Reads include the hidden-content count and trimming flag.
+A rejected search page records `scopeMismatchCount` when result identities fail verification.
+For code search this counts every unverified repository ID on the bounded page. Issue, pull and
+review-queue searches record the first detected unverified hit and stop scheduling validation reads.
+Writes record the result of the authorized action and independent readback. A refused operation
+records its closed reason. Declines, expired approvals, scope exclusions and unmet merge or branch
+conditions stay informational. A technical fault carries the error class for its closed reason.
+An uncertain write records `outcome-unknown` and unknown completeness. For issue, pull request or
+comment creation, the mutation journal saves the native ID and number privately before readback.
+A retry in the owning Chat can use that receipt to verify the effect by reading GitHub. Both
+identifiers stay out of the Activity Log.
+The correlation joins the operation to the approval and transport. Arguments, identities, titles,
+comments, search terms and branch names are excluded from these events.
 
 `github.review.template` records the phase of a template operation, its source tier, a closed
 outcome, the read refusal or parse error code, and the count of paths, parse findings or matches.

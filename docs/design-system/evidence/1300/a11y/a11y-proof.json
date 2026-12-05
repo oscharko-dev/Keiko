@@ -45,7 +45,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/browser/capture.mjs",
-      "sha256": "904770800285cb6059af4a276e885e04ebba3f480bb9e5f9c6fac6390d2edce4"
+      "sha256": "4fcac79835d6b51e9ac0bcded4ffac741538a09ba69f422281274151a5e46ace"
     },
     {
       "path": "docs/design-system/evidence/1300/component-fixture-data.json",
@@ -61,7 +61,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/source-inputs.json",
-      "sha256": "a7af5732f29dcad779051741cb4874a5f07c0f914db8cdb87c7ff1c910a8aee1"
+      "sha256": "ed8dcf79387c4e049e04f67e508a63382fd82b4c860d458e6e63afd06dc48911"
     },
     {
       "path": "package-lock.json",
@@ -69,7 +69,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "c21cc991214d34a99f273149f4145ba9c975128da95a4bf7b7b3bcc76db175e4"
+      "sha256": "3190eca4a6a2ef6a09d51d44cfab02f02aa116a9fb815e8e02c110a716a9d6b9"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -97,15 +97,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "aae32d93edad312fe43171e099409dc630776fdaa887362673ca1d73b02e66b5"
-    },
-    {
-      "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.module.css",
-      "sha256": "6b6647be754c7a5829aa2b4607d2f803c6da5aebcae3a303debad8e3674314fe"
-    },
-    {
-      "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryList.module.css",
-      "sha256": "d9643c818fa08def20c3c56fbd19856526516943fc657ab04ae109bdaa5948b5"
+      "sha256": "3f6c50d10f141b14c19d3f4959e60146367c28d10e278c9d99c794a47b5fceb6"
     },
     {
       "path": "scripts/lib/css-rendered-evidence.mjs",
@@ -128,10 +120,10 @@
       "sha256": "def885e0621a21a7d998dbedce5c5994c5391a3c8a0c1d1fb4070502d1ff0d7f"
     }
   ],
-  "postCssSha256": "194386096835bd3e9e790bfb38d043fb81f535316ba54cc98c298b6bfd8b96d5",
+  "postCssSha256": "e31a8d37d6c8d6c7cc163d348bbed5056b8952e23cbf3adb8f32e584e8b697d6",
   "run": {
-    "generatedAt": "2026-12-05T20:58:22.724Z",
-    "repoHeadSha": "e93b09963d7d5f281305066a9f93f8d05525215a"
+    "generatedAt": "2026-12-05T20:51:15.253Z",
+    "repoHeadSha": "6a77482a416ae60a7db6ad5ba08c575cfcadbebd"
   },
   "gate": "zero serious/critical violations, zero undispositioned axe incomplete rules, and deterministic focus/name/keyboard/motion/forced-colors checks passing in every theme/contrast/motion mode",
   "coverage": "contrast (color-contrast), name/role/value (aria-*, label, button-name, link-name), keyboard semantics (tablist/grid/listbox roles), reduced-motion, forced-colors, prefers-contrast",

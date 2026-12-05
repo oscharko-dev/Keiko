@@ -118,6 +118,7 @@ export function createChatToolMutationStore(
     prepareRetryableEffect: mapError(store.prepareRetryableEffect.bind(store)),
     settleManagedNonEffect: mapError(store.settleManagedNonEffect.bind(store)),
     acknowledgeManagedReadback: mapError(store.acknowledgeManagedReadback.bind(store)),
+    gitHubCreationReceipt: mapError(store.gitHubCreationReceipt.bind(store)),
     gitHubNativeEffectId: mapError(store.gitHubNativeEffectId.bind(store)),
     beginDispatch: mapError(store.beginDispatch.bind(store)),
     acknowledge: mapError(store.acknowledge.bind(store)),

@@ -6,11 +6,6 @@ window is backgrounded or minimized and remains available while the foreground u
 or contains only a load error. Keyboard modality is established with a real Tab press before moving
 focus; programmatic focus after a pointer click must not steal the foreground.
 
-PR #4641 regenerated the evidence after changing the English and German memory catalogs. All nine
-Chromium tests passed on Linux arm64 with Node 26.13.1 from signed source `1b8b598ed`, including
-the real BFF outage journey. Two screenshots and the three JSON records changed. The updater
-evidence freshness gate passed.
-
 This set was regenerated on 2026-10-12 (UTC) from PR #3913 signed source head
 `2eb5752bc9f5192b19a79117df4a5964d9707c57` in the main macOS arm64 checkout using Node 24.18.0,
 npm 11.16.0, Next.js 16.3.8, and Playwright 1.63.0. The unchanged eight-test Chromium suite passed
@@ -1090,11 +1085,9 @@ nine-case producer passed on Linux arm64 with Node 26.13.1, including real BFF o
 The three producer records bind the revised catalogs and pass the freshness gate; the published
 captures are kept from the earlier run.
 
-
-## MemoriaViva window — 2026-12-05
-
-The English and German catalogs include the simplified memory window and the proposal and source
-labels. The nine original Chromium updater cases passed in 2.0 minutes on Linux arm64 with Node
-26.13.1 and the OS keychain off. The three producer records bind the updated sources. The original
-fourteen captures retain their renderer. The same Linux build passed the editor bundle budgets
-(B1, B2 and B3) across its 424 static files.
+The Release 2 gate repair (#4613) changed the German optional catalog and the GitHub result view.
+The complete nine-case producer passed in 2.3 minutes on Linux arm64 with Node 26.13.1, including
+real BFF outage recovery. The three producer records bind the revised sources and pass the
+freshness gate; the published captures are kept from the earlier run. The same Linux build recorded
+the editor bundle evidence (423 static export files), which passes
+`npm run check:editor-release-evidence`.

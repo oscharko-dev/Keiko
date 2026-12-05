@@ -103,9 +103,9 @@ const ALLOWED_CHAT_MESSAGES_COLUMNS = new Set([
   // capture surface and autonomy mode. No text, provider or credential metadata.
   "memory_learning",
   "memory_learning_mode",
-  // V92 adds only a closed source category for a pending learning mark.
+  // V93 adds only a closed source category for a pending learning mark.
   "memory_learning_source",
-  // V93 keeps a single bit for whether the pending mark may still be learned.
+  // V94 keeps a single bit for whether the pending mark may still be learned.
   "memory_learning_suppressed",
 ]);
 
@@ -853,6 +853,7 @@ describe("forbidden-fields — durable chat mutation metadata", () => {
       expect(columnNames(inspector, "chat_tool_github_receipts")).toEqual([
         "invocation_id",
         "native_effect_id",
+        "native_resource_number",
       ]);
       expect(inspector.prepare("PRAGMA foreign_key_list(chat_tool_github_receipts)").all()).toEqual(
         [
@@ -861,6 +862,7 @@ describe("forbidden-fields — durable chat mutation metadata", () => {
             from: "invocation_id",
             to: "invocation_id",
             on_delete: "CASCADE",
+            on_update: "CASCADE",
           }),
         ],
       );

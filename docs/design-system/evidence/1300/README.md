@@ -84,20 +84,6 @@ dependency. Component and editor fidelity passed with zero gated differences. Al
 and 14 editor reference captures completed. The seven accessibility modes reported zero violations
 and zero unresolved incomplete findings.
 
-## MemoriaViva window refresh
-
-PR #4641 regenerated the original four producers on Linux arm64 with Node 26.13.1 and headless
-Chromium from signed source `1b8b598ed`. Component and editor reference fidelity passed. The
-browser producer captured all 108 views and the editor producer captured all 14 references. Axe
-reported zero serious or critical violations and zero unresolved incomplete findings in seven
-modes. The MemoriaViva Chromium journey separately kept both Search and Delete everything visible
-throughout a 610 × 430 window with eight standing-profile entries.
-
-After the shared memory row focus and dependency refresh, the four producers ran again on Linux
-arm64 from signed source `e93b09963`. The 427 component and 160 editor probes retained zero gated
-differences. The browser and editor producers completed 108 and 14 captures respectively. All seven
-accessibility modes retained zero serious or critical findings and zero unresolved incomplete findings.
-
 ## Artifact index
 
 | File                                                                                         | What                                                                                              |
@@ -752,20 +738,6 @@ passed: equivalence harness (427 probes, 0 gated differences), browser capture (
 zero page errors and unexpected API requests), editor capture (14 of 14 reference captures) and
 the accessibility proof (0 serious or critical violations, 0 unresolved incomplete findings).
 
-## MemoriaViva window — 2026-12-05
-
-The four original producers ran on signed source `f487c5339807ec68b07a12a8a29c6bbe4d33b17b`
-in Linux arm64 with Node 26.13.1 and Playwright 1.64.1. The workspace fixture now contains a
-pinned profile fact, a Voice entry and an unused project proposal. In each of the 18 memory-window
-captures the fixture found the profile, search field and both row delete controls. All 108
-workspace captures completed with zero page errors, unexpected API requests, missing selectors,
-error notices, crashed windows or unavailable workspace trust.
-
-The component replay measured 427 probes with zero gated differences. The editor replay measured
-160 probes with zero gated differences and captured all 14 reference pages. The seven-mode axe
-proof recorded zero serious or critical violations and zero unresolved incomplete findings.
-All 16 Issue #1300 freshness checks passed.
-
 ## DOMPurify 3.5.1 lockfile rerun — 2026-12-04
 
 The `dev` repair after PR #4622 raises the root DOMPurify override to 3.5.1 (GHSA-hrxw-jjj6-2g2j), a
@@ -787,16 +759,12 @@ The editor captured all 14 reference pages, and the seven accessibility modes re
 serious or critical violations and zero unresolved incomplete findings. The checked-in PNGs
 retain their original capture provenance. The generated JSON records the new run.
 
-## MemoriaViva merge with the standalone connector package
+## minimatch 11.0.10 lockfile rerun — 2026-12-05
 
-All four producers were rerun on Linux arm64 with Node 26.13.1 on the combined tree of
-`711b2a30f` and `252b951f3`. The component and editor fidelity gates passed with zero gated
-differences. The browser captured all 108 views and the editor captured all 14 references. Axe
-reported zero serious or critical violations and zero unresolved incomplete findings across seven
-modes. The four regenerated JSON records and their PNGs bind the combined source.
-
-The four producers ran again on signed source `dd3f8988d` after the MemoriaViva CSS modules
-adopted the component naming convention. The currently committed artifacts bind that source.
-All 427 component and 160 editor probes passed with zero gated differences. All 108 browser
-views and 14 editor references were captured. The seven Axe modes reported zero serious or
-critical violations and zero unresolved incomplete findings.
+PR #4638 raises the root minimatch override to 11.0.10 (GHSA-3924-r96c-gp9w), a non-version change
+of `package.json` and `package-lock.json`. All four original producers passed in the Linux gates
+container (Node 26.13.1, npm 11.20.0) on a copy that carries the real commit `6a77482a4`.
+Component and editor fidelity passed 427 and 160 probes with zero gated differences. The browser
+replay captured all 108 scenarios, the editor all 14 reference pages, and the seven accessibility
+modes reported zero serious or critical violations and zero unresolved incomplete findings. The
+checked-in PNGs retain their original capture provenance. The generated JSON records the new run.

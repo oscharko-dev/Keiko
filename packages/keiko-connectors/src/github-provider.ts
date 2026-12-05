@@ -1,3 +1,4 @@
+export { createGitHubSearchWindow } from "./github-provider/searchWindow.js";
 export { GITHUB_READ_REFUSAL_REASONS } from "./github-provider/refusals.js";
 export {
   createGitHubReadProvider,
@@ -9,6 +10,7 @@ export {
 export { createGitHubRepositoryListTool } from "./github-provider/repositoryListing.js";
 export {
   githubReadOperations,
+  githubWriteOperations,
   githubPodReadOperations,
   MAX_GITHUB_REPOSITORY_PAGE,
   GITHUB_REVIEW_THREADS_QUERY,
@@ -18,6 +20,7 @@ export {
 } from "./github-provider/registry.js";
 export {
   gitHubReviewWriteWire,
+  githubPullVerificationRequest,
   type GitHubOperationRequest,
   type GitHubReviewWriteRequest,
 } from "./github-provider/requests.js";
@@ -54,6 +57,7 @@ export {
 } from "./github-provider/reviewReply.js";
 export {
   checkGitHubReviewJournal,
+  nativeRefusalStatus,
   gitHubReviewConfirmation,
   type GitHubReviewDraft,
   type GitHubReviewSubmitFailure,
@@ -72,6 +76,7 @@ export {
 } from "./github-provider/reviewTemplates.js";
 export {
   createGitHubRepositoryScope,
+  resolveGitHubRepository,
   githubRepositorySlug,
   parseGitHubRepositoryIdentity,
   parseGitHubPullLink,
@@ -87,8 +92,33 @@ export type {
   GitHubListSnapshot,
 } from "./github-provider/fileListSnapshot.js";
 
+export {
+  GITHUB_WRITE,
+  GITHUB_RESOLVE_THREAD,
+  type GitHubEverydayWriteInput,
+} from "./github-provider/writeDispatcher.js";
+export { previewGitHubIssueRemovals } from "./github-provider/issueRemovals.js";
+export {
+  executeGitHubMutation,
+  gitHubCreationReceipt,
+  verifyGitHubCreationReceipt,
+} from "./github-provider/everydayMutation.js";
+export {
+  executeGitHubMerge,
+  previewGitHubMerge,
+  type GitHubMergePin,
+} from "./github-provider/mergePull.js";
+export { GITHUB_MERGE_READINESS_QUERY } from "./github-provider/mergeReadiness.js";
+
+export {
+  previewGitHubBranchDeletion,
+  GITHUB_BRANCH_DELETION_QUERY,
+  type GitHubBranchDeletionPin,
+} from "./github-provider/branchDeletion.js";
+
 export { createGitHubReviewDrafts } from "./github-provider/reviewDraftStore.js";
 export {
   gitHubNativeReviewDigest,
+  gitHubMutationApprovalDigest,
   gitHubReviewApprovalDigest,
 } from "./github-provider/reviewApprovalDigest.js";

@@ -1,5 +1,4 @@
 import {
-  JIRA_MANAGED_ACTION_TYPES,
   JIRA_MUTATION_OPERATIONS,
   isJiraAvatarUploadOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
@@ -16,7 +15,6 @@ import type {
   JiraChatWriteActionIdentity,
 } from "./chatWriteApprovalState.js";
 import { sameWriteAction } from "./chatWriteApprovalState.js";
-import { decideAtlassianEnvelopeAction } from "./actionPolicy.js";
 import { isCurrentJiraOperationBinding } from "./jiraProviderComposition.js";
 import { jiraOperationActionDigest } from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import { resolveCurrentJiraChatAuthority } from "./jiraChatAuthority.js";
@@ -24,6 +22,7 @@ import { chatApprovalContinuationIsLive } from "../chat-approval-continuation-st
 import {
   isCurrentJiraChatWriteApproval,
   requestJiraChatWriteApproval,
+  jiraChatWriteDisposition,
 } from "./jiraChatWriteApproval.js";
 
 const DENIED = { ok: false, reason: "authority-invalid" } as const;
@@ -57,7 +56,7 @@ interface CurrentWrite {
   readonly registry: NonNullable<
     JiraChatAdmissionOptions["deps"]["atlassianActionApprovalRegistry"]
   >;
-  readonly policy: ReturnType<typeof decideAtlassianEnvelopeAction>;
+  readonly policy: ReturnType<typeof jiraChatWriteDisposition>;
   readonly entry: ChatWriteApprovalEntry | undefined;
   readonly nowIso: string;
 }
@@ -88,9 +87,10 @@ function currentWrite(
   const registry = options.deps.atlassianActionApprovalRegistry;
   if (!current.ok || identity === undefined || registry === undefined || context.signal.aborted)
     return undefined;
-  const policy = decideAtlassianEnvelopeAction(
-    JIRA_MANAGED_ACTION_TYPES[identity.operation],
+  const policy = jiraChatWriteDisposition(
+    identity.operation,
     current.envelope,
+    options.reciprocalLink === true,
   );
   const entry = registry.findChatWriteApproval(
     current.envelope.subject,
@@ -127,8 +127,8 @@ export function jiraChatWritePermission(
 ): ToolAuthorityAvailability {
   const facts = currentWrite(options, action);
   if (facts === undefined) return DENIED;
-  if (facts.policy.kind === "allowed") return ALLOWED;
-  if (facts.policy.kind !== "review-required") return DENIED;
+  if (facts.policy === "allowed") return ALLOWED;
+  if (facts.policy !== "review-required") return DENIED;
   if (facts.entry === undefined) return REVIEW;
   const entry = currentEntry(options, facts);
   if (entry === undefined) return DENIED;
@@ -225,7 +225,12 @@ async function requestedApproval(
     options.deps,
     context.chatId,
     context.authorityReference,
-    await withApprovalNames(options, action, reviewed),
+    {
+      ...(await withApprovalNames(options, action, reviewed)),
+      ...(options.reciprocalLink && identity.operation === "jira.upsert-remote-link"
+        ? { reciprocalLink: true }
+        : {}),
+    },
     new Date(options.now()).toISOString(),
     context.correlationId,
     identity.operation === "jira.draft" ? options.draftItemRefs?.(action) : undefined,
@@ -239,9 +244,9 @@ export function claimJiraChatWrite(
 ): { readonly ok: true; readonly claim?: ChatWriteApprovalClaim } | { readonly ok: false } {
   const facts = currentWrite(options, action);
   if (facts === undefined) return { ok: false };
-  if (facts.policy.kind === "allowed") return { ok: true };
+  if (facts.policy === "allowed") return { ok: true };
   const entry = currentEntry(options, facts);
-  if (facts.policy.kind !== "review-required" || entry === undefined) return { ok: false };
+  if (facts.policy !== "review-required" || entry === undefined) return { ok: false };
   return facts.registry.claimChatWriteApproval(
     entry.approval.approvalId,
     facts.current.envelope.subject,

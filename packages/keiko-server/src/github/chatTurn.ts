@@ -1,7 +1,14 @@
 import type { EditorAgentGovernedAuthorityReference } from "@oscharko-dev/keiko-contracts";
-import type { GitHubReviewLanguage } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  isGitHubPausedSearchPage,
+  type GitHubReviewLanguage,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import { parseGitHubPullLink } from "@oscharko-dev/keiko-connectors/github-provider";
+import {
+  parseGitHubPullLink,
+  githubRepositorySlug,
+  type GitHubEverydayWriteInput,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ChatMessage } from "../store/index.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { localConnectorPodOwnerDigest } from "../connector-pod-lifecycle.js";
@@ -25,6 +32,7 @@ import {
 } from "./chatAuthority.js";
 import type { ResolvedGitHubPod } from "./podRuntime.js";
 import { createGitHubChatReviews } from "./chatReviews.js";
+import { githubWriteTargetText } from "./chatWriteEffect.js";
 import type { GitHubWaitForConsent } from "./reviewApproval.js";
 
 import type { GitHubChatReviewRequest } from "./reviewIntent.js";
@@ -265,6 +273,78 @@ function linkedPulls(content: string, pod: ResolvedGitHubPod): readonly PullLink
   return [...found.values()];
 }
 
+const WRITE_REPOSITORY_LOCATION = /\b(?:in|im|on|of|from|aus|von|repository|repo)\s{1,8}/giu;
+const WRITE_REPOSITORY_TARGET =
+  /^(?:(?:the|dem|der)\s{1,8})?(?:(?:repository|repo)\s{1,8})?([a-z0-9][a-z0-9._/-]{0,163}\b)/iu;
+
+function writeRepositoryLinks(content: string, pod: ResolvedGitHubPod): ReadonlySet<string> {
+  const targets = new Set<string>();
+  const root = new URL(pod.binding.endpoints.webUrl);
+  const prefix = `${root.pathname.replace(/\/$/u, "")}/`;
+  for (const [raw] of content.matchAll(URL_TEXT)) {
+    const link = URL.parse(withoutTrailingMarks(raw));
+    if (link?.origin !== root.origin || !link.pathname.startsWith(prefix)) continue;
+    const slug = githubRepositorySlug(link.pathname.slice(prefix.length).replace(/\/$/u, ""));
+    if (slug !== undefined) targets.add(slug);
+  }
+  return targets;
+}
+
+/** A branch name or label can contain a slash. Only a repository link or a location phrase names a write target. */
+function writeRepositories(
+  prose: string,
+  candidates: ReadonlyMap<string, ReadonlySet<string>>,
+  links: ReadonlySet<string>,
+): ReadonlySet<string> | undefined {
+  const targets = new Set(links);
+  for (const match of prose.matchAll(WRITE_REPOSITORY_LOCATION)) {
+    const target = WRITE_REPOSITORY_TARGET.exec(prose.slice(match.index + match[0].length));
+    const slugs = candidates.get(target?.[1]?.toLowerCase() ?? "");
+    if (slugs === undefined) continue;
+    if (slugs.size !== 1) return undefined;
+    for (const slug of slugs) targets.add(slug);
+  }
+  return targets;
+}
+
+function singleWriteTarget(targets: ReadonlySet<string>, slug: string): boolean {
+  return targets.size === 1 && targets.has(slug);
+}
+
+/**
+ * A numbered write can only address a repository the person paired with that number. This covers
+ * both GitHub issue/PR links and ordinary text such as "PR 7 in team/service".
+ */
+export function writeTargetFor(
+  content: string,
+  pod: ResolvedGitHubPod,
+): (input: GitHubEverydayWriteInput) => boolean {
+  const targetText = githubWriteTargetText(content);
+  const links = linkedPulls(targetText.replace(/\/issues\/(?=[1-9]\d*\b)/gu, "/pull/"), pod);
+  const prose = targetText.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ");
+  const candidates = repositoryCandidates(prose, pod);
+  const named = new Set([...links.map(({ number }) => number), ...namedNumbers(prose, new Set())]);
+  const mentioned = writeRepositories(prose, candidates, writeRepositoryLinks(targetText, pod));
+  return (input) => {
+    const slug = `${input.repository.owner}/${input.repository.name}`.toLowerCase();
+    if (mentioned === undefined) return false;
+    const number = input.arguments.number;
+    if (typeof number !== "number")
+      return mentioned.size === 0 || singleWriteTarget(mentioned, slug);
+    if (named.size > 0 && !named.has(number)) return false;
+    const paired = repositoriesPairedWith(prose, candidates, number);
+    if (paired.ambiguous) return false;
+    const targets = new Set([
+      ...paired.repositories,
+      ...links.filter((link) => link.number === number).map(({ repository }) => repository),
+    ]);
+    if (targets.size > 0) return singleWriteTarget(targets, slug);
+    // One repository named in prose selects it explicitly when no number is paired.
+    if (mentioned.size > 0) return singleWriteTarget(mentioned, slug);
+    return named.size === 0 || input.repository.id === pod.pod.defaultRepositoryId;
+  };
+}
+
 // "PR #9 in owner/other": the repository a person wrote beside a further number is that number's
 // target, not the Pod's default. A number written beside a name two repositories share is
 // recorded with no repository: it has a target the message does not settle, so it must not fall
@@ -360,9 +440,12 @@ function storedArguments(call: StoredExchange["call"]): CatalogJsonObject {
 
 function resultRecord(exchange: StoredExchange): Readonly<Record<string, unknown>> | undefined {
   const result = exchange.result;
-  const github = result?.toolRef?.canonicalId.startsWith("keiko.github.") === true;
-  const data = result?.data;
-  if (result?.status !== "completed" || !github) return undefined;
+  if (result?.toolRef?.canonicalId.startsWith("keiko.github.") !== true) return undefined;
+  if (result.status !== "completed" && !isGitHubPausedSearchPage(result)) return undefined;
+  return plainRecord(result.data);
+}
+
+function plainRecord(data: unknown): Readonly<Record<string, unknown>> | undefined {
   if (typeof data !== "object" || data === null || Array.isArray(data)) return undefined;
   return data as Readonly<Record<string, unknown>>;
 }
@@ -461,7 +544,9 @@ function resolveContinuation(
     operation: target.operation,
     arguments: {
       ...storedArguments(root.exchange.call),
-      repository: target.repository,
+      ...(target.operation.startsWith("github.search-") && typeof target.pointer.cursor === "string"
+        ? {}
+        : { repository: target.repository }),
       ...target.pointer,
     },
     // The page the card shows belongs to this list; the provider refuses any other.
@@ -637,6 +722,7 @@ function reviewContext(
     observeRead,
     personalReviewTemplates: deps.store.markdownSkills.githubReviewTemplates,
     explicitPull: targets.explicit,
+    writeTarget: writeTargetFor(targets.message.content, pod),
     continuation: targets.continuation,
     listSnapshots: new Map(),
     reviews: createGitHubChatReviews({

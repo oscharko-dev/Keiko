@@ -13,7 +13,6 @@ import {
   gitHubPullRequestHref,
   gitHubResultCount,
   gitHubResultText,
-  gitHubReadRefusalHint,
   type GitHubResultRecord,
   type GitHubResultView,
   type GitHubReadContinuation,
@@ -74,16 +73,18 @@ function resultItemKey(item: GitHubResultRecord): string {
 function ItemHeading({
   item,
   repository,
+  issue,
 }: {
   readonly item: GitHubResultRecord;
   readonly repository: string | undefined;
+  readonly issue: boolean;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const number = gitHubResultCount(item.number);
-  const name = gitHubResultText(item.title ?? item.name ?? item.path);
+  const name = gitHubResultText(item.title ?? item.path ?? item.name ?? item.commit);
   const label = number === undefined ? name : `#${String(number)} ${name ?? ""}`.trimEnd();
   if (label === undefined) return null;
-  const href = gitHubPullRequestHref(item, repository);
+  const href = gitHubPullRequestHref(item, repository, issue);
   return (
     <strong className={styles.cmpResultTitle}>
       {href === undefined ? (
@@ -110,6 +111,26 @@ function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
     (part) => part !== undefined,
   );
   return facts.length === 0 ? null : <p>{facts.join(" · ")}</p>;
+}
+
+function IssueFields({ item }: { readonly item: GitHubResultRecord }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const labels = Array.isArray(item.labels)
+    ? item.labels.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  const assignees = Array.isArray(item.assignees)
+    ? item.assignees.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  const milestone = gitHubResultText(item.milestone);
+  return (
+    <>
+      {labels.length > 0 ? <p>{t("githubChange.labels", { value: labels.join(", ") })}</p> : null}
+      {assignees.length > 0 ? (
+        <p>{t("githubChange.assignees", { value: assignees.join(", ") })}</p>
+      ) : null}
+      {milestone === undefined ? null : <p>{t("githubChange.milestone", { value: milestone })}</p>}
+    </>
+  );
 }
 
 function AuthoredBody({ body }: { readonly body: string }): ReactNode {
@@ -174,12 +195,14 @@ function PatchNotice({
 
 function ResultItem({
   item,
+  issue,
   repository,
   paginated,
   trimmed,
 }: {
   readonly item: GitHubResultRecord;
   readonly repository: string | undefined;
+  readonly issue: boolean;
   readonly paginated: boolean;
   /** The whole result was cut; for a combined diff that is this one text. */
   readonly trimmed: boolean;
@@ -189,8 +212,9 @@ function ResultItem({
   const patch = gitHubResultText(item.patch);
   return (
     <li className={githubStyles.cmpEntry}>
-      <ItemHeading item={item} repository={repository} />
+      <ItemHeading item={item} repository={repository} issue={issue} />
       <ItemFacts item={item} />
+      <IssueFields item={item} />
       {body === undefined ? null : <AuthoredBody body={body} />}
       {patch === undefined ? null : (
         <DiffAction
@@ -231,10 +255,24 @@ function EmptyResult({ trimmed }: { readonly trimmed: boolean }): ReactNode {
 
 function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode {
   const t = useOptionalWidgetTranslate();
-  const reason = gitHubReadRefusalHint(view.reason);
   return (
     <>
-      {view.reason === undefined ? null : <p>{t(reason ?? "githubResults.refused")}</p>}
+      {view.searchCoverage === undefined ? null : (
+        <p>{t("githubResults.searchCoverage", view.searchCoverage)}</p>
+      )}
+      {view.searchRetrySeconds === undefined ? null : (
+        <p>{t("githubResults.searchWait", { seconds: view.searchRetrySeconds })}</p>
+      )}
+      {view.refusalHint === undefined || view.searchRetrySeconds !== undefined ? null : (
+        <p>{t(view.refusalHint)}</p>
+      )}
+      {view.blockers === undefined ? null : (
+        <ul>
+          {view.blockers.map((code) => (
+            <li key={code}>{t(`githubChange.blocker.${code}`)}</li>
+          ))}
+        </ul>
+      )}
       {view.trimmed ? <p>{t(trimmedNotice(view))}</p> : null}
       {view.nativeRefused && view.reason !== "github-diff-unavailable" ? (
         <p>{t("githubResults.nativeRefused")}</p>
@@ -378,6 +416,23 @@ export function GitHubNextPage({
   );
 }
 
+function WriteOrEmptyResult({ view }: { readonly view: GitHubResultView }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const receipt = view.writeReceipt;
+  if (receipt === undefined)
+    return view.items.length === 0 && view.reason === undefined ? (
+      <EmptyResult trimmed={view.trimmed} />
+    ) : null;
+  return (
+    <p>
+      {receipt.number === undefined
+        ? t("githubChange.verified")
+        : t("githubChange.verifiedNumber", { number: receipt.number })}{" "}
+      {receipt.mergeCommit === undefined ? null : <code>{receipt.mergeCommit}</code>}
+    </p>
+  );
+}
+
 export function GitHubResultCard({
   view,
   currentGitHubPodId,
@@ -394,15 +449,14 @@ export function GitHubResultCard({
       </h4>
       {view.repository === undefined ? null : <p>{view.repository}</p>}
       <ResultNotices view={view} />
-      {view.items.length === 0 && view.reason === undefined ? (
-        <EmptyResult trimmed={view.trimmed} />
-      ) : null}
+      <WriteOrEmptyResult view={view} />
       {view.items.length === 0 ? null : (
         <ul className={styles.cmpResultItems} aria-label={t("githubResults.items")}>
           {view.items.map((row) => (
             <ResultItem
               key={resultItemKey(row)}
               item={row}
+              issue={view.issue === true}
               repository={view.repository}
               paginated={view.more}
               trimmed={view.trimmed}

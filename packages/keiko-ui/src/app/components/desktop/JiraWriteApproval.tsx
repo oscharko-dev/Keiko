@@ -23,6 +23,7 @@ import {
 import { jiraApprovalDispatch, type JiraApprovalDispatch } from "./jira-approval-dispatch";
 import { jiraCallLabel } from "./jira-tool-presentation";
 import { JiraAttachmentReview } from "./JiraAttachmentReview";
+import { GITHUB_WRITE_LABELS } from "./github-result-view";
 import { GitHubReviewConfirmation } from "./GitHubReviewConfirmation";
 import { JiraDecisionActions } from "./JiraDecisionActions";
 import { DraftFields, JiraDraftPreview } from "./JiraDraftPreview";
@@ -188,6 +189,8 @@ function useDeselection(): readonly [readonly string[], (ref: string) => void] {
 }
 
 function approvalTitleKey(approval: ChatToolWriteApprovalView): WidgetMessageKey {
+  if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
+    return "githubChange.confirm";
   if (approval.kind === "mcp-chat-write" && approval.githubReview !== undefined)
     return approval.githubReview.replyTo === undefined
       ? "githubReview.confirm"
@@ -224,6 +227,8 @@ function approvalOperationLabel(
   call: ChatToolExchange["call"],
   t: ReturnType<typeof useTranslate>,
 ): string {
+  if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
+    return t(GITHUB_WRITE_LABELS[approval.githubMutation.operation]);
   return approval.kind === "mcp-chat-write"
     ? approval.operation
     : t(jiraCallLabel(approval.operation, call.arguments));
@@ -261,6 +266,81 @@ function shownArgs(approval: ChatToolWriteApprovalView, args: unknown): unknown 
   return Object.fromEntries(Object.entries(args).filter(([key]) => !ATTACHMENT_FILE_ARGS.has(key)));
 }
 
+const GITHUB_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
+  repository: "githubChange.field.repository",
+  number: "githubChange.field.number",
+  title: "githubChange.field.title",
+  body: "githubChange.field.body",
+  state: "githubChange.field.state",
+  labels: "githubChange.field.labels",
+  assignees: "githubChange.field.assignees",
+  reviewers: "githubChange.field.reviewers",
+  removedLabels: "githubChange.field.removedLabels",
+  removedAssignees: "githubChange.field.removedAssignees",
+  removedMilestone: "githubChange.field.removedMilestone",
+  removedMilestoneTitle: "githubChange.field.removedMilestoneTitle",
+  teamReviewers: "githubChange.field.teamReviewers",
+  milestone: "githubChange.field.milestone",
+  branch: "githubChange.field.branch",
+  head: "githubChange.field.head",
+  base: "githubChange.field.base",
+  draft: "githubChange.field.draft",
+  commit: "githubChange.field.commit",
+  threadId: "githubChange.field.threadId",
+  strategy: "githubChange.field.strategy",
+  baseRef: "githubChange.field.baseRef",
+  baseSha: "githubChange.field.baseSha",
+  openPullCount: "githubChange.field.openPullCount",
+  headSha: "githubChange.field.headSha",
+};
+
+function GitHubChangeDetails({
+  approval,
+  args,
+}: {
+  readonly approval: NonNullable<
+    Extract<ChatToolWriteApprovalView, { kind: "mcp-chat-write" }>["githubMutation"]
+  >;
+  readonly args: unknown;
+}): ReactNode {
+  const t = useTranslate();
+  const values = args !== null && typeof args === "object" ? Object.entries(args) : [];
+  const fields = Object.fromEntries(
+    values.filter(([key]) => key !== "repository" && key !== "operation"),
+  );
+  const proposed = {
+    repository: approval.repository,
+    ...fields,
+    ...approval.branchDeletion,
+    ...approval.issueRemovals,
+    ...approval.merge,
+  };
+  const named = Object.fromEntries(
+    Object.entries(proposed).map(([field, value]) => {
+      const label = Object.hasOwn(GITHUB_ARGUMENT_LABELS, field)
+        ? GITHUB_ARGUMENT_LABELS[field]
+        : undefined;
+      return [label === undefined ? field : t(label), value];
+    }),
+  );
+  return <ActionDetails args={named} managed={false} />;
+}
+
+function githubApprovalContent(
+  approval: ChatToolWriteApprovalView,
+  staged: StagedJiraDraft,
+): ReactNode {
+  if (approval.kind === "mcp-chat-write" && approval.githubReview !== undefined)
+    return <GitHubReviewConfirmation review={approval.githubReview} />;
+  if (
+    approval.kind === "mcp-chat-write" &&
+    approval.githubMutation !== undefined &&
+    staged.status === "inline"
+  )
+    return <GitHubChangeDetails approval={approval.githubMutation} args={staged.args} />;
+  return undefined;
+}
+
 function ApprovalContent({
   approval,
   staged,
@@ -276,8 +356,8 @@ function ApprovalContent({
   readonly editable: boolean;
   readonly toggle: (ref: string) => void;
 }): ReactNode {
-  if (approval.kind === "mcp-chat-write" && approval.githubReview !== undefined)
-    return <GitHubReviewConfirmation review={approval.githubReview} />;
+  const github = githubApprovalContent(approval, staged);
+  if (github !== undefined) return github;
   // A settled draft is deleted; saying it cannot be approved any more would only confuse its outcome.
   if (staged.status === "unavailable" && !decidable) return null;
   if (staged.status === "loading" || staged.status === "unavailable")
@@ -359,6 +439,8 @@ function approvalHint(
   approval: ChatToolWriteApprovalView,
 ): WidgetMessageKey | undefined {
   if (view !== "expired" && view !== "revoked") return undefined;
+  if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
+    return dispatch === "not-dispatched" ? "githubChange.noChange" : "githubChange.unknown";
   const keys =
     approval.kind === "mcp-chat-write" && approval.githubReview !== undefined
       ? GITHUB_APPROVAL_HINT_KEYS

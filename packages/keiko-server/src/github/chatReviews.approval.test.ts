@@ -1,18 +1,24 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import type {
   ManagedMcpInvocationContext,
   ManagedMcpTool,
+  ManagedMcpToolResult,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { ChatToolAuthorityEnvelope } from "@oscharko-dev/keiko-contracts";
 import {
   createGitHubReadProvider,
   createGitHubRepositoryScope,
+  type GitHubEverydayWriteInput,
   type GitHubReviewDraft,
   type GitHubTemplateSourceOptions,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import { AtlassianActionApprovalRegistry } from "../atlassian/actionApprovals.js";
 import type { UiHandlerDeps } from "../deps.js";
+import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import { buildUiStoreOverDatabase, runMigrations } from "../store/index.js";
 import { rewindSchemaFixture } from "../store/legacySchemaTestFixture.js";
 import * as githubAuthority from "./chatAuthority.js";
@@ -81,6 +87,7 @@ type ReadPort = GitHubConnectionRuntime["request"];
 type Reviews = ReturnType<typeof createGitHubChatReviews>;
 
 interface ApprovalFixture {
+  readonly options: ChatReviewOptions;
   readonly db: DatabaseSync;
   readonly reviews: Reviews;
   readonly session: ReturnType<Reviews["forInvocation"]>;
@@ -114,6 +121,7 @@ function admitTestAuthority(
   mode: Mode,
   subject: ChatReviewOptions["subject"],
   authority: ChatReviewOptions["authority"],
+  readOnly = false,
 ): void {
   const owner = githubAuthority.createGitHubChatAuthority(undefined, "fixture-review");
   vi.spyOn(githubAuthority, "createGitHubChatAuthority").mockReturnValue({
@@ -129,7 +137,9 @@ function admitTestAuthority(
         effectiveMode: mode,
         deploymentCeiling: "autonomous-delivery",
         actionClasses: ["connector-access"],
-        connectorScopes: ["source-control.read", "source-control.write"],
+        connectorScopes: readOnly
+          ? ["source-control.read"]
+          : ["source-control.read", "source-control.write"],
         budget: { maxRuntimeMs: 120_000, maxToolCalls: 64, maxPatchBytes: 0 },
         expiresAt: new Date(Date.now() + 120_000).toISOString(),
         approvalProofDigest: DIGEST,
@@ -164,7 +174,7 @@ function fixture(mode: Mode, content: string, consent?: GitHubWaitForConsent): A
   const request = vi.fn<ReadPort>((_connection, query) =>
     Promise.resolve(native(query.kind === "rest" && query.path.endsWith("/reviews") ? [] : PULL)),
   );
-  const reviews = createGitHubChatReviews({
+  const options: ChatReviewOptions = {
     deps: {
       store,
       atlassianActionApprovalRegistry: registry,
@@ -178,10 +188,12 @@ function fixture(mode: Mode, content: string, consent?: GitHubWaitForConsent): A
     correlationId: "fixture-review",
     current: () => true,
     consent: () => consent,
-  });
+  };
+  const reviews = createGitHubChatReviews(options);
   const signal = new AbortController().signal;
   return {
     db,
+    options,
     reviews,
     session: reviews.forInvocation("fixture-invocation", signal, () => true),
     write,
@@ -471,4 +483,702 @@ it("publishes the confirmed draft even when the template checker finds an empty 
   expect(f.db.prepare("SELECT native_effect_id FROM chat_tool_github_receipts").all()).toEqual([
     { native_effect_id: 21 },
   ]);
+});
+
+it("asks a person before resolving a scoped Chat thread with one comment", async () => {
+  const operation = "github.resolve-thread";
+  const threadId = "PRRT_fixture";
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("governed-assist", "Resolve this thread on PR #7", consent);
+  consent.mockImplementation((view) => {
+    expect(view).toMatchObject({ kind: "mcp-chat-write", githubMutation: { operation } });
+    expect(f.write).not.toHaveBeenCalled();
+    expect(
+      f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST).ok,
+    ).toBe(true);
+    return Promise.resolve();
+  });
+  const resultPage = (isResolved: boolean): unknown => ({
+    data: {
+      node: {
+        databaseId: 8,
+        pullRequest: {
+          reviewThreads: {
+            nodes: [{ id: threadId, isResolved, comments: { totalCount: 1 } }],
+            pageInfo: { hasNextPage: false },
+          },
+        },
+      },
+    },
+  });
+  const repo = { id: 8, full_name: "fixture/review", node_id: "R_8" };
+  for (const body of [repo, resultPage(false), repo, resultPage(true)])
+    f.request.mockResolvedValueOnce(native(body));
+  f.write.mockResolvedValue(
+    native({ data: { resolveReviewThread: { thread: { id: threadId, isResolved: true } } } }),
+  );
+  await expect(
+    f.reviews.write?.(
+      { ...ordinaryInput(), operation, arguments: { number: 7, threadId } },
+      "resolve",
+      f.signal,
+      () => true,
+    ),
+  ).resolves.toMatchObject({ data: { operation, outcome: "completed" } });
+  expect(consent).toHaveBeenCalledOnce();
+  expect(f.write).toHaveBeenCalledOnce();
+});
+
+function ordinaryInput(): GitHubEverydayWriteInput {
+  return {
+    binding: POD.binding,
+    repository: REPO,
+    operation: "github.update-issue",
+    arguments: { number: 7, state: "closed" },
+    argumentsDigest: DIGEST,
+  };
+}
+
+it.each([
+  ["governed-assist", true],
+  ["supervised-coding", true],
+  ["autonomous-delivery", false],
+] as const)(
+  "grounds one exact issue change in %s (confirmation %s) and refuses its repeat",
+  async (mode, requiresConfirmation) => {
+    const shown = deferred<Parameters<GitHubWaitForConsent>[0]>();
+    const decision = deferred<undefined>();
+    const consent = vi.fn<GitHubWaitForConsent>(async (view) => {
+      expect(requiresConfirmation).toBe(true);
+      shown.resolve(view);
+      await decision.promise;
+    });
+    const f = fixture(mode, "Close issue #7", consent);
+    const write = f.reviews.write;
+    if (write === undefined) throw new Error("Missing GitHub change session");
+    f.write.mockResolvedValue(native({ id: 8, number: 7 }));
+    f.request.mockResolvedValue(native({ id: 8, number: 7, state: "closed" }));
+    const execute = (): Promise<Awaited<ReturnType<typeof write>>> =>
+      write(ordinaryInput(), "exact-intent", f.signal, () => true);
+    const change = execute();
+    try {
+      if (requiresConfirmation) {
+        const view = await Promise.race([
+          shown.promise,
+          change.then(() => {
+            throw new Error("No confirmation requested");
+          }),
+        ]);
+        expect(view).toMatchObject({
+          operation: "github.update-issue",
+          githubMutation: { repository: "fixture/review", repositoryId: REPO.id },
+        });
+        expect(f.write).not.toHaveBeenCalled();
+        expect(
+          f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST)
+            .ok,
+        ).toBe(true);
+        expect(f.write).not.toHaveBeenCalled();
+      }
+      decision.resolve(undefined);
+      await expect(change).resolves.toMatchObject({ data: { outcome: "completed", number: 7 } });
+      await expect(execute()).resolves.toMatchObject({ isError: true });
+      expect(f.write).toHaveBeenCalledOnce();
+      expect(f.request).toHaveBeenCalledOnce();
+      expect(consent).toHaveBeenCalledTimes(requiresConfirmation ? 1 : 0);
+    } finally {
+      decision.resolve(undefined);
+    }
+  },
+);
+
+it("keeps Full access writes behind the live GitHub write scope", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", "Close issue #7", consent);
+  admitTestAuthority("autonomous-delivery", f.subject, f.authority, true);
+  await expect(
+    f.reviews.write?.(ordinaryInput(), "no-write-scope", f.signal, () => true),
+  ).resolves.toMatchObject({ isError: true, data: { reason: "approval-stale" } });
+  expect(consent).not.toHaveBeenCalled();
+  expect(f.write).not.toHaveBeenCalled();
+  expect(f.request).not.toHaveBeenCalled();
+});
+
+it("renames the requested issue in Full access without opening an approval", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const title = "Synthetic title";
+  const f = fixture("autonomous-delivery", `Rename issue #7 to ‘${title}’.`, consent);
+  f.write.mockResolvedValue(native({ id: 8, number: 7 }));
+  f.request.mockResolvedValue(native({ id: 8, number: 7, title }));
+  const input = { ...ordinaryInput(), arguments: { number: 7, title } };
+  await expect(
+    f.reviews.write?.(input, "exact-title", f.signal, () => true),
+  ).resolves.toMatchObject({
+    data: { outcome: "completed", number: 7 },
+  });
+  expect(f.write).toHaveBeenCalledOnce();
+  expect(f.request).toHaveBeenCalledOnce();
+  expect(consent).not.toHaveBeenCalled();
+});
+
+it.each<[string, GitHubEverydayWriteInput["arguments"]]>([
+  ["Close issue #7", { number: 7, title: "Different title" }],
+  ["Close issue #7", { number: 7, state: "closed", labels: [] }],
+  [
+    'Apply GitHub operation github.update-issue with {"number":7,"state":"closed",}',
+    { number: 7, state: "closed" },
+  ],
+])(
+  "shows the exact approval when the proposed fields differ from the Full access request",
+  async (command, args) => {
+    const consent = vi.fn<GitHubWaitForConsent>((view) => {
+      expect(view).toMatchObject({ githubMutation: { operation: "github.update-issue" } });
+      expect(f.write).not.toHaveBeenCalled();
+      f.registry.rejectChatWriteApproval(view.approvalId, f.subject, f.authority, view);
+      return Promise.resolve();
+    });
+    const f = fixture("autonomous-delivery", command, consent);
+    f.write.mockResolvedValue(native({ id: 8, number: 7 }));
+    f.request.mockResolvedValue(native({ id: 8, number: 7, state: "closed", ...args }));
+    await expect(
+      f.reviews.write?.(
+        { ...ordinaryInput(), arguments: args },
+        "different-effect",
+        f.signal,
+        () => true,
+      ),
+    ).resolves.toMatchObject({ isError: true, data: { reason: "confirmation-declined" } });
+    expect(consent).toHaveBeenCalledOnce();
+    expect(f.write).not.toHaveBeenCalled();
+  },
+);
+
+it("refuses a Full access GitHub write on the transport path during a read-only turn", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", "Summarize issue #7", consent);
+  await expect(
+    f.reviews.write?.(ordinaryInput(), "read-only-turn", f.signal, () => true),
+  ).resolves.toMatchObject({ isError: true, data: { reason: "confirmation-required" } });
+  expect(consent).not.toHaveBeenCalled();
+  expect(f.write).not.toHaveBeenCalled();
+  expect(f.request).not.toHaveBeenCalled();
+});
+
+const BRANCH_TARGET = "team/work";
+const DELETE_BRANCH_INPUT = {
+  ...ordinaryInput(),
+  operation: "github.delete-branch",
+  arguments: { branch: BRANCH_TARGET },
+} as const;
+
+function branchGraph({
+  defaultBranch = "main",
+  openBases = 0,
+  head = HEAD,
+  sources = [],
+}: {
+  readonly defaultBranch?: string;
+  readonly openBases?: number;
+  readonly head?: string;
+  readonly sources?: readonly string[];
+}): unknown {
+  return {
+    data: {
+      node: {
+        databaseId: REPO.id,
+        defaultBranchRef: { name: defaultBranch },
+        pullRequests: { totalCount: openBases },
+        ref: {
+          name: BRANCH_TARGET,
+          prefix: "refs/heads/",
+          target: { oid: head },
+          associatedPullRequests: {
+            totalCount: sources.length,
+            pageInfo: { hasNextPage: false },
+            nodes: sources.map((id) => ({ id })),
+          },
+        },
+      },
+    },
+  };
+}
+
+function mockBranchCheck(f: ApprovalFixture, graph: unknown, protectedBranch = false): void {
+  f.request
+    .mockResolvedValueOnce(native({ id: 8, full_name: "fixture/review", node_id: "R_8" }))
+    .mockResolvedValueOnce(
+      native({
+        name: BRANCH_TARGET,
+        protected: protectedBranch,
+        commit: { sha: HEAD },
+      }),
+    );
+  if (!protectedBranch) f.request.mockResolvedValueOnce(native(graph));
+}
+
+it.each([
+  ["branch-default", branchGraph({ defaultBranch: BRANCH_TARGET }), false],
+  ["branch-protected", branchGraph({}), true],
+  ["branch-open-base", branchGraph({ openBases: 1 }), false],
+  ["branch-changed", branchGraph({ head: "f".repeat(40) }), false],
+] as const)(
+  "refuses %s before confirming or dispatching a Chat branch deletion",
+  async (reason, graph, protectedBranch) => {
+    const consent = vi.fn<GitHubWaitForConsent>();
+    const f = fixture("governed-assist", "Delete the team/work branch.", consent);
+    mockBranchCheck(f, graph, protectedBranch);
+    await expect(
+      f.reviews.write?.(DELETE_BRANCH_INPUT, "delete", f.signal, () => true),
+    ).resolves.toMatchObject({ isError: true, data: { outcome: "refused", reason } });
+    expect(consent).not.toHaveBeenCalled();
+    expect(f.write).not.toHaveBeenCalled();
+  },
+);
+
+it("refuses an approved Chat branch deletion after a different open PR takes its place", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("governed-assist", "Delete the team/work branch.", consent);
+  mockBranchCheck(f, branchGraph({ sources: ["first-pr"] }));
+  mockBranchCheck(f, branchGraph({ sources: ["next-pr"] }));
+  consent.mockImplementation((view) => {
+    expect(view).toMatchObject({ githubMutation: { branchDeletion: { openPullCount: 1 } } });
+    expect(f.write).not.toHaveBeenCalled();
+    expect(
+      f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST).ok,
+    ).toBe(true);
+    return Promise.resolve();
+  });
+  await expect(
+    f.reviews.write?.(DELETE_BRANCH_INPUT, "delete", f.signal, () => true),
+  ).resolves.toMatchObject({
+    isError: true,
+    data: { outcome: "refused", reason: "branch-changed" },
+  });
+  expect(consent).toHaveBeenCalledOnce();
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+it("refuses a model's unrequested merge before preflight or a confirmation", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", "Summarize PR #7", consent);
+  const input = {
+    ...ordinaryInput(),
+    operation: "github.merge-pull-request" as const,
+    arguments: { number: 7, strategy: "squash", head: HEAD },
+  };
+  await expect(f.reviews.write?.(input, "merge", f.signal, () => true)).resolves.toMatchObject({
+    isError: true,
+    data: { reason: "confirmation-required" },
+  });
+  expect(consent).not.toHaveBeenCalled();
+  expect(f.request).not.toHaveBeenCalled();
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+function mergeFixtureRead(f: ApprovalFixture): void {
+  const page = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
+  const pull = {
+    number: 7,
+    state: "OPEN",
+    headRefOid: HEAD,
+    baseRefOid: BASE,
+    headRefName: "feature",
+    baseRefName: "dev",
+    isDraft: false,
+    mergeStateStatus: "CLEAN",
+    reviewDecision: null,
+    isInMergeQueue: false,
+    isMergeQueueEnabled: false,
+    baseRef: { target: { oid: BASE }, branchProtectionRule: null },
+    commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { contexts: page } } }] },
+  };
+  const repository = {
+    databaseId: REPO.id,
+    squashMergeAllowed: true,
+    rebaseMergeAllowed: true,
+    mergeCommitAllowed: true,
+    pullRequest: pull,
+  };
+  f.request.mockImplementation((_identity, query) => {
+    if (query.kind === "merge-readiness")
+      return Promise.resolve(native({ data: { node: repository } }));
+    if (query.kind !== "rest") throw new Error("Unexpected merge transport");
+    if (query.path === "/repositories/8")
+      return Promise.resolve(native({ id: REPO.id, full_name: "fixture/review", node_id: "R_8" }));
+    if (query.path.includes("/rules/")) return Promise.resolve(native([]));
+    if (query.path.includes("/branches/"))
+      return Promise.resolve(native({ name: "dev", protected: false, commit: { sha: BASE } }));
+    if (query.path.endsWith("/pulls/7"))
+      return Promise.resolve(
+        native({
+          number: 7,
+          state: f.write.mock.calls.length > 0 ? "closed" : "open",
+          merged: f.write.mock.calls.length > 0,
+          merge_commit_sha: "c".repeat(40),
+          head: { sha: HEAD },
+          base: { ref: "dev", sha: BASE, repo: { id: REPO.id } },
+        }),
+      );
+    throw new Error("Unexpected merge read");
+  });
+  f.write.mockResolvedValue(native({ merged: true, sha: "c".repeat(40) }));
+}
+
+it.each([
+  ["governed-assist", "Merge PR #7 in fixture/review with squash"],
+  ["supervised-coding", "Bitte merge den Pull Request fixture/review#7 mit Squash"],
+  [
+    "autonomous-delivery",
+    "Could you please squash-merge https://github.com/fixture/review/pull/7?",
+  ],
+] as const)(
+  "waits for the person's merge decision in %s, then verifies the pinned PR",
+  async (mode, command) => {
+    const consent = vi.fn<GitHubWaitForConsent>();
+    const f = fixture(mode, command, consent);
+    mergeFixtureRead(f);
+    consent.mockImplementation((view) => {
+      expect(view).toMatchObject({
+        githubMutation: {
+          operation: "github.merge-pull-request",
+          repository: "fixture/review",
+          merge: { number: 7, headSha: HEAD, baseSha: BASE, baseRef: "dev", strategy: "squash" },
+        },
+      });
+      expect(f.write).not.toHaveBeenCalled();
+      expect(
+        f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST)
+          .ok,
+      ).toBe(true);
+      return Promise.resolve();
+    });
+    const input: GitHubEverydayWriteInput = {
+      ...ordinaryInput(),
+      operation: "github.merge-pull-request",
+      arguments: { number: 7, head: HEAD, strategy: "squash" },
+    };
+    await expect(f.reviews.write?.(input, "merge", f.signal, () => true)).resolves.toMatchObject({
+      data: { outcome: "completed", number: 7, sha: "c".repeat(40) },
+    });
+    expect(consent).toHaveBeenCalledOnce();
+    expect(f.write).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([
+  "Merge PR owner/other#7 with squash",
+  "Please merge #7 with rebase",
+  "Do not merge #7",
+  "Merge #7 when the checks pass",
+])("refuses a mismatched or deferred merge instruction: %s", async (text) => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", text, consent);
+  const input: GitHubEverydayWriteInput = {
+    ...ordinaryInput(),
+    operation: "github.merge-pull-request",
+    arguments: { number: 7, strategy: "squash", head: HEAD },
+  };
+  await expect(f.reviews.write?.(input, "merge", f.signal, () => true)).resolves.toMatchObject({
+    isError: true,
+  });
+  expect(f.request).not.toHaveBeenCalled();
+  expect(consent).not.toHaveBeenCalled();
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+it.each(["transport", "settlement"] as const)(
+  "reports a thrown %s failure at the current turn without exposing provider content",
+  async (stage) => {
+    const consent = vi.fn<GitHubWaitForConsent>();
+    const f = fixture("governed-assist", "Close issue #7", consent);
+    const record = vi.fn<(entry: ServerDiagnosticRecord) => void>();
+    Object.assign(f.options.deps, { diagnostics: { record } });
+    consent.mockImplementation((view) => {
+      f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST);
+      return Promise.resolve();
+    });
+    const error = new Error("private provider response marker");
+    if (stage === "transport") f.write.mockRejectedValue(error);
+    else {
+      const store = f.options.deps.store.chatToolMutations;
+      if (!store) throw new Error("Missing mutation store");
+      vi.spyOn(store, "settleManagedNonEffect").mockImplementation(() => {
+        throw error;
+      });
+    }
+    await expect(
+      f.reviews.write?.(ordinaryInput(), "write-failure", f.signal, () => true),
+    ).resolves.toMatchObject({ isError: true, data: { reason: "outcome-unknown" } });
+    expect(f.write).toHaveBeenCalledOnce();
+    expect(record).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        correlationId: f.options.correlationId,
+        operation: "github.chat.write",
+        source: "github-chat-turn",
+        errorClass: "Error",
+      }),
+    );
+    expect(JSON.stringify(record.mock.calls)).not.toContain(error.message);
+  },
+);
+
+it.each(["throw-write", "throw-readback", "native-rejection"] as const)(
+  "settles an everyday %s in the durable journal and refuses an automatic repeat",
+  async (failure) => {
+    const consent = vi.fn<GitHubWaitForConsent>();
+    const f = fixture("autonomous-delivery", "Close issue #7", consent);
+    if (failure === "throw-write")
+      f.write.mockRejectedValue(new Error("synthetic transport failure"));
+    if (failure === "throw-readback") {
+      f.write.mockResolvedValue(native({ id: 8, number: 7 }));
+      f.request.mockRejectedValue(new Error("synthetic readback failure"));
+    }
+    const onDispatch = vi.fn<(possible: boolean) => void>();
+    const invoke = (): Promise<ManagedMcpToolResult> | undefined =>
+      f.reviews.write?.({ ...ordinaryInput(), onDispatch }, "exact-intent", f.signal, () => true);
+    const unknown = failure !== "native-rejection";
+    await expect(invoke()).resolves.toMatchObject({
+      isError: true,
+      data: { reason: unknown ? "outcome-unknown" : "access-forbidden" },
+    });
+    expect(onDispatch.mock.calls).toEqual(unknown ? [[true]] : [[true], [false]]);
+    expect(f.db.prepare("SELECT phase, outcome FROM chat_tool_mutations").all()).toEqual([
+      { phase: "settled", outcome: unknown ? "unknown" : "rejected" },
+    ]);
+    await expect(invoke()).resolves.toMatchObject({ isError: true });
+    expect(consent).not.toHaveBeenCalled();
+    expect(f.write).toHaveBeenCalledOnce();
+  },
+);
+
+it("withholds a removal preview when the transport detects decoded credential material", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("governed-assist", "Replace the labels of issue #7", consent);
+  const marker = "synthetic-custodian-protected-label";
+  f.request.mockResolvedValue({
+    kind: "response",
+    status: 200,
+    headers: new Headers(),
+    exposesCredential: (value) => value.includes(marker),
+    body: { id: 8, number: 7, labels: [{ name: marker }] },
+  });
+  const write = f.reviews.write;
+  if (!write) throw new Error("Missing GitHub change session");
+  const receipt = await write(
+    { ...ordinaryInput(), arguments: { number: 7, labels: [] } },
+    "metadata-disclosure",
+    f.signal,
+    () => true,
+  );
+  expect(receipt.data).toMatchObject({ reason: "removal-preview-sensitive" });
+  expect(JSON.stringify(receipt)).not.toContain(marker);
+  expect(consent).not.toHaveBeenCalled();
+  expect(f.write).not.toHaveBeenCalled();
+  expect(f.db.prepare("SELECT COUNT(*) AS count FROM chat_tool_mutations").get()).toMatchObject({
+    count: 0,
+  });
+});
+it.each([false, true])(
+  "rechecks a removal-free replacement and preserves its journal identity (drift %s)",
+  async (drift) => {
+    const shown = deferred<Parameters<GitHubWaitForConsent>[0]>(),
+      decision = deferred<undefined>();
+    const f = fixture("governed-assist", "Add the triage label to issue #7", async (view) => {
+      shown.resolve(view);
+      await decision.promise;
+    });
+    const first = { id: 8, number: 7, labels: [{ name: "bug" }] };
+    const final = { ...first, labels: [...first.labels, { name: "triage" }] };
+    f.request
+      .mockResolvedValueOnce(native(first))
+      .mockResolvedValueOnce(
+        native(drift ? { ...first, labels: [...first.labels, { name: "later" }] } : first),
+      )
+      .mockResolvedValue(native(final));
+    f.write.mockResolvedValue(native(final));
+    const write = f.reviews.write;
+    if (!write) throw new Error("Missing GitHub change session");
+    const input = { ...ordinaryInput(), arguments: { number: 7, labels: ["bug", "triage"] } };
+    const pending = write(input, "add-triage", f.signal, () => true);
+    try {
+      const view = await Promise.race([
+        shown.promise,
+        pending.then(() => {
+          throw new Error("Missing metadata approval");
+        }),
+      ]);
+      if (view.kind !== "mcp-chat-write") throw new Error("Missing GitHub change approval");
+      expect(view.githubMutation).not.toHaveProperty("issueRemovals");
+      expect(
+        f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST)
+          .ok,
+      ).toBe(true);
+      decision.resolve(undefined);
+      if (drift) {
+        await expect(pending).resolves.toMatchObject({ data: { reason: "approval-stale" } });
+        expect(f.write).not.toHaveBeenCalled();
+        return;
+      }
+      await expect(pending).resolves.toMatchObject({ data: { outcome: "completed" } });
+      await expect(write(input, "next-turn", f.signal, () => true)).resolves.toMatchObject({
+        isError: true,
+      });
+      expect(f.db.prepare("SELECT COUNT(*) AS count FROM chat_tool_mutations").get()).toMatchObject(
+        { count: 1 },
+      );
+      expect(f.write).toHaveBeenCalledOnce();
+    } finally {
+      decision.resolve(undefined);
+    }
+  },
+);
+it("shows every replacement removal and refuses a newly added label after approval", async () => {
+  const wait = deferred<Parameters<GitHubWaitForConsent>[0]>();
+  const decide = deferred<undefined>();
+  const f = fixture(
+    "governed-assist",
+    "Replace labels and assignees and clear the milestone on #7",
+    async (view) => {
+      wait.resolve(view);
+      await decide.promise;
+    },
+  );
+  const first = {
+    id: 8,
+    number: 7,
+    labels: [{ name: "Bug" }, { name: "P1" }],
+    assignees: [{ login: "old-owner" }],
+    milestone: { number: 4, title: "Winter" },
+  };
+  f.request
+    .mockResolvedValueOnce(native(first))
+    .mockResolvedValueOnce(
+      native({ ...first, labels: [...first.labels, { name: "needs-triage" }] }),
+    );
+  const write = f.reviews.write;
+  if (!write) throw new Error("Missing GitHub change session");
+  const input = {
+    ...ordinaryInput(),
+    arguments: { number: 7, labels: ["bug"], assignees: [], milestone: null },
+  };
+  const pending = write(input, "replace-metadata", f.signal, () => true);
+  try {
+    const view = await Promise.race([
+      wait.promise,
+      pending.then(() => {
+        throw new Error("Missing replacement confirmation");
+      }),
+    ]);
+    expect(view).toMatchObject({
+      githubMutation: {
+        issueRemovals: {
+          removedLabels: ["P1"],
+          removedAssignees: ["old-owner"],
+          removedMilestone: 4,
+          removedMilestoneTitle: "Winter",
+        },
+      },
+    });
+    expect(
+      f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST).ok,
+    ).toBe(true);
+    decide.resolve(undefined);
+    await expect(pending).resolves.toMatchObject({
+      isError: true,
+      data: { reason: "approval-stale" },
+    });
+    expect(f.write).not.toHaveBeenCalled();
+  } finally {
+    decide.resolve(undefined);
+  }
+});
+
+it("retains an uncertain native effect across a fresh turn and Pod reconfiguration", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", 'Create an issue titled "Synthetic issue"', consent);
+  let subject = f.subject;
+  const input: GitHubEverydayWriteInput = {
+    ...ordinaryInput(),
+    operation: "github.create-issue",
+    arguments: { title: "Synthetic issue" },
+  };
+  f.write.mockRejectedValue(new Error("synthetic disconnect after dispatch"));
+  await expect(f.reviews.write?.(input, "first", f.signal, () => true)).resolves.toMatchObject({
+    data: { reason: "outcome-unknown" },
+  });
+  const { store } = f.options.deps;
+  const pod = { ...POD.pod, generation: POD.pod.generation + 1 };
+  const chat = store.findChatById(subject.chatId);
+  if (!chat) throw new Error("Missing test chat");
+  const liveChat = {
+    ...chat,
+    githubPodBinding: { podId: pod.id, bindingGeneration: 1, connectedAtMs: 1 },
+  };
+  const configurationDigest = githubAuthority.githubChatSubjectDigest(liveChat, pod);
+  if (!configurationDigest) throw new Error("Missing changed Pod digest");
+  expect(configurationDigest).not.toBe(f.subject.configurationDigest);
+  subject = { ...subject, configurationDigest };
+  const turn = store.admitChatTurn("fixture-retry", {
+    ...f.options.message,
+    timestamp: Date.now(),
+  });
+  if (turn.kind !== "admitted") throw new Error("Second turn was not admitted");
+  admitTestAuthority("autonomous-delivery", subject, f.authority);
+  const retry = createGitHubChatReviews({
+    ...f.options,
+    subject,
+    message: turn.userMessage,
+    pod: { ...POD, pod },
+  });
+  await expect(retry.write?.(input, "second", f.signal, () => true)).resolves.toMatchObject({
+    data: { reason: "outcome-unknown" },
+  });
+  expect(f.write).toHaveBeenCalledOnce();
+  expect(consent).not.toHaveBeenCalled();
+});
+
+it("recovers an acknowledged issue creation by reading the native receipt after restart", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", 'Create an issue titled "Synthetic title"', consent);
+  const input: GitHubEverydayWriteInput = {
+    ...ordinaryInput(),
+    operation: "github.create-issue",
+    arguments: { title: "Synthetic title" },
+  };
+  f.write.mockResolvedValue(native({ id: 473, number: 31 }, 201));
+  f.request.mockRejectedValueOnce(new Error("synthetic readback interruption"));
+  await expect(f.reviews.write?.(input, "first", f.signal, () => true)).resolves.toMatchObject({
+    data: { reason: "outcome-unknown" },
+  });
+  const dir = mkdtempSync(join(tmpdir(), "keiko-github-receipt-"));
+  const file = join(dir, "restart.sqlite");
+  try {
+    f.db.prepare("VACUUM INTO ?").run(file);
+    const store = buildUiStoreOverDatabase(new DatabaseSync(file));
+    try {
+      const reviews = createGitHubChatReviews({ ...f.options, deps: { ...f.options.deps, store } });
+      f.request.mockResolvedValueOnce(native({ id: 999, number: 31, title: "Synthetic title" }));
+      await expect(
+        reviews.write?.(input, "wrong-resource", f.signal, () => true),
+      ).resolves.toMatchObject({
+        data: { reason: "outcome-unknown" },
+      });
+      f.request.mockResolvedValueOnce(native({ id: 473, number: 31, title: "Synthetic title" }));
+      await expect(
+        reviews.write?.(input, "after-restart", f.signal, () => true),
+      ).resolves.toMatchObject({
+        data: { outcome: "completed", number: 31, id: 473 },
+      });
+      expect(f.request.mock.calls.at(-1)?.[1]).toMatchObject({
+        kind: "rest",
+        path: "/repositories/8/issues/31",
+      });
+      expect(f.write).toHaveBeenCalledOnce();
+      expect(consent).not.toHaveBeenCalled();
+    } finally {
+      store.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

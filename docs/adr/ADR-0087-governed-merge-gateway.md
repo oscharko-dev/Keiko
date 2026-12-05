@@ -46,6 +46,28 @@ does not amend this product-feature boundary. The Governed Merge Gateway continu
 an explicit, approval-gated merge request after visible readiness evaluation; it does not arm,
 schedule, or background-monitor provider auto-merge.
 
+**GitHub Pod in Chat (#4613).** The connector registers an explicit merge request that reuses the
+neutral readiness and strategy contracts. Chat identifies the repository through its bound Pod and
+uses the existing connector publication confirmation in every autonomy mode. Chat recognizes
+affirmative merge commands in English and German. A person using another language can request
+the merge in either supported language. Each request identifies one numbered pull request, and
+any explicitly named repository or strategy must match the proposed change. The Chat rules for
+repository location phrases and reciprocal Jira–pull request links also recognize English and
+German. The confirmation shows
+the target PR, head and base revisions, base branch and strategy. After approval, the provider
+rechecks the approved head, applicable reviews, app-bound checks, branch rules and required
+conversation resolution. The preview pins the current GitHub branch tip from
+`baseRef.target.oid` and confirms it with the REST branch-detail endpoint. The PR's
+`baseRefOid` and REST `base.sha` can retain an earlier commit after that branch advances.
+Immediately before dispatch, Keiko reads the open PR again to match its head and destination
+repository and ref, then reads that live branch again to match the approved base SHA. It sends
+the approved head as the native merge
+request’s `sha`. GitHub checks the head atomically. Its merge endpoint has no base-SHA
+precondition, so the base may change between the last read and the write. Success also requires
+an independent PR read with `merged: true`, the approved head and base branch, the same base
+repository and the exact merge commit reported by the write. An uncertain outcome stays in the
+existing durable publication journal to prevent a replay.
+
 ### Cross-branch ADR numbering
 
 The governed-git feat branch uses ADR numbers 0058–0065. An independent voice-digital-twin / editor feat branch independently reused some of these numbers. These are non-conflicting while the branches are un-merged to `dev`; numbers are per-branch-local until a feat-to-dev PR is opened. The merge coordinator must verify global ADR sequencing on `dev` before merging.

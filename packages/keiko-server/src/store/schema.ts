@@ -21,7 +21,7 @@ import {
   migrateWorkspaceRootObjectIdentities,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 93;
+export const SCHEMA_VERSION = 94;
 
 interface Migration {
   readonly version: number;
@@ -3741,6 +3741,19 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 92,
+    // Archive a completed attempt and its private receipt together when a later turn repeats it.
+    sql: `ALTER TABLE chat_tool_github_receipts RENAME TO chat_tool_github_receipts_v90;
+      CREATE TABLE chat_tool_github_receipts (
+        invocation_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_tool_mutations(invocation_id) ON DELETE CASCADE ON UPDATE CASCADE,
+        native_effect_id INTEGER NOT NULL CHECK (native_effect_id BETWEEN 1 AND 9007199254740991),
+        native_resource_number INTEGER CHECK (native_resource_number IS NULL OR native_resource_number BETWEEN 1 AND 9007199254740991)
+      ) STRICT;
+      INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id)
+        SELECT invocation_id, native_effect_id FROM chat_tool_github_receipts_v90;
+      DROP TABLE chat_tool_github_receipts_v90;`,
+  },
+  {
+    version: 93,
     // #4214: keep a closed origin on new learning marks. Earlier chat rows and vault records
     // are preserved. A missing origin on a historical mark is allowed.
     sql: `ALTER TABLE chat_messages ADD COLUMN memory_learning_source TEXT
@@ -3750,7 +3763,7 @@ export const MIGRATIONS: readonly Migration[] = [
       ));`,
   },
   {
-    version: 93,
+    version: 94,
     // #4214: the person's switch and a durable block on pending learning. Keep the mark so a
     // pending forget can still be replayed. Existing rows and preferences keep their values.
     sql: `CREATE TABLE memory_person_setting (

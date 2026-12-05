@@ -3411,8 +3411,12 @@ describe("installable package smoke optional-dependency coverage", () => {
     // separately prove the published runtime. This test retains the installed-closure oracle.
     const plan = prepareRuntimeStagingPlan(ROOT);
     const tufModels = plan.packages.find((record) => record.manifest.name === "@tufjs/models");
-    expect(tufModels?.stagedManifest.peerDependencies.minimatch).toBe("11.0.10");
-    expect(plan.rootManifest.dependencies.minimatch).toBe("11.0.10");
+    // The reviewed pin is the lockfile's own selection; the plan must carry exactly that version.
+    const lockedMinimatch = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8"))
+      .packages["node_modules/minimatch"].version;
+    expect(ROOT_MANIFEST.overrides["minimatch@^10"]).toBe(lockedMinimatch);
+    expect(tufModels?.stagedManifest.peerDependencies.minimatch).toBe(lockedMinimatch);
+    expect(plan.rootManifest.dependencies.minimatch).toBe(lockedMinimatch);
     const { packages, stubs, missing } = resolveVendorClosure(
       join(ROOT, "node_modules"),
       plan.rootManifest,

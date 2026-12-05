@@ -64,6 +64,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-cli", emitterPrefix: "ui", surface: "ui" },
   { owner: "keiko-cli", emitterPrefix: "ui-process-stop", surface: "ui" },
   { owner: "keiko-cli", emitterPrefix: "uninstall", surface: "runtime-packages" },
+  { owner: "keiko-connector-runtime", emitterPrefix: "githubEverydayActivity", surface: "bff" },
   { owner: "keiko-connector-runtime", emitterPrefix: "githubHttpProbe", surface: "bff" },
   { owner: "keiko-connector-mcp", emitterPrefix: "activity", surface: "tools-workflows" },
   { owner: "keiko-local-knowledge", emitterPrefix: "", surface: "memory-knowledge" },
