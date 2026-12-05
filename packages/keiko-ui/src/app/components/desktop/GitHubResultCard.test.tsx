@@ -283,7 +283,10 @@ it("shows a verified change only for the write dispatcher's completed readback",
 const WRITE_REFUSAL_COPY = [
   [
     ["removal-preview-sensitive"],
-    ["name resembles a credential", "Name sieht wie ein Zugangsschlüssel aus"],
+    [
+      "milestone title may contain a credential",
+      "Meilensteintitel könnte einen Zugangsschlüssel enthalten",
+    ],
   ],
   [
     ["approval-expired", "approval-stale"],

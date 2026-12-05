@@ -2821,7 +2821,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubChange.field.removedAssignees": "Zu entfernende Zuständige",
   "githubChange.field.removedMilestoneTitle": "Titel des Meilensteins",
   "githubChange.removalSensitive":
-    "Ein Label oder ein zu entfernender Name sieht wie ein Zugangsschlüssel aus. Prüfe die Änderung auf GitHub.",
+    "Ein Label, ein Benutzername oder ein Meilensteintitel könnte einen Zugangsschlüssel enthalten. Prüfe die Änderung auf GitHub.",
   "githubChange.field.removedMilestone": "Zu entfernender Meilenstein",
   "githubChange.field.labels": "Labels",
   "githubChange.field.assignees": "Zuständige Personen",
