@@ -114,7 +114,9 @@ A fresh private fact that passes the content and validity checks can be accepted
 An operator who explicitly sets the Memory ceiling to Ask for approval withholds routine capture.
 A person's explicit private request can still be accepted. A refusal is counted without its body
 and leaves no record. New capture retains the original confidence. Replacing an earlier learned
-fact still requires the governance strength floor (`applyLearnedSupersession`).
+fact still requires the governance strength floor (`applyLearnedSupersession`). A competing update
+below the floor remains visible for inspection. Ordinary recall includes the earlier value. A person
+can explicitly pin the newer record.
 
 The effective mode is the mode the person chose, limited by the Memory ceiling. In the standard composition the ceiling is the configured one (the `codingRuntimeDeploymentCeiling`
 option and `KEIKO_CODING_DEPLOYMENT_CEILING`; the narrower wins, an invalid value means Ask for

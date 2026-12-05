@@ -138,8 +138,10 @@ Every capture entry point settles a candidate before insertion. After content, s
 checks, governance admits a fresh source-checked fact with current validity as `accepted`.
 Confidence stays on the record and still governs ranking and retention through effective strength.
 Replacing a learned value also requires the governance strength floor used for promotion before
-the review queue was retired. A source-checked statement below that floor can stand on its own
-at its original confidence while the earlier value stays in force.
+the review queue was retired. An independent source-checked fact can stand on its own at its
+original confidence. A competing update below the floor remains available for inspection and
+the earlier value stays in force for ordinary recall. Explicitly pinning the newer record makes
+it eligible for the standing profile.
 A refusal writes no record and can be counted without the body. The decision never applies to a
 proposal already in the vault.
 
@@ -458,7 +460,10 @@ Coding Workbench also honors its existing per-run project-memory control. Git ch
 and the native Workflow route have no active memory input.
 
 Disabling memory suppresses pending learning, cancels an active learning pass and prevents new
-marks. Pending forgets retain the information required for a retry. Viewing, correcting and
+marks. A capture must recheck enablement after embedding before it can write to the vault.
+Chat rechecks enablement after preparing its prompt. Each provider attempt, including a retry,
+must still be allowed to send any prepared memory, including in grounded synthesis.
+Pending forgets retain the information required for a retry. Viewing, correcting and
 forgetting still work while memory is disabled. SQLite UI schema v93 adds the personal preference
 and a suppression bit on pending learning marks. Existing vault records, including held proposals
 in all scopes, keep their original status and ownership until a person deletes them.

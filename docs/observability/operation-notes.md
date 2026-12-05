@@ -685,7 +685,8 @@ events. Refused prompts retain measured bounds, and generated/reused drafts shar
 `memory.switch.operator.resolved` records the server's startup memory setting as `on`, `off` or
 `invalid`. The latter disables memory and carries warn level. `memory.switch.person.changed`
 records the previous and current personal settings after a successful write. Both operations carry
-only closed values.
+only closed values. `memory.recall.withdrawn` records the deciding switch and whether the server
+removed memory during prompt assembly or refused a provider attempt carrying prepared memory.
 
 `memory.capture.decision` records the resulting capture or policy refusal without the wording. The
 closed refusal reasons include `operator-restriction`, `mode-restriction` and `unattested-recap`.
