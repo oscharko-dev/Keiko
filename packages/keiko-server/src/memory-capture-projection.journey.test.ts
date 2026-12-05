@@ -25,10 +25,7 @@ import {
   createMemoryAuditDeleteCommitHandler,
   createMemoryAuditHandler,
 } from "./memory-audit-handler.js";
-import {
-  handleForgetMemory,
-  handleListMemories,
-} from "./memory-handlers.js";
+import { handleForgetMemory, handleListMemories } from "./memory-handlers.js";
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
 import { captureSalientFromTurn } from "./memory-salience.js";
 import type { RouteContext } from "./routes.js";
@@ -263,26 +260,31 @@ describe("recent memory capture journey", () => {
     expect(recentCaptures(autonomous, since)).toEqual(afterForget);
   });
 
-  it.each(["desktop", "voice"] as const)("keeps the original proposal when the same fact is learned in a new %s turn", async (surface) => {
-    const evidence = createInMemoryEvidenceStore();
-    const vault = makeVault(evidence);
-    const ctx = context();
-    const body = "I review release notes every Friday.";
-    const governed = depsFor(vault, evidence, "governed-assist", modelFact(body));
-    const autonomous = depsFor(vault, evidence, "autonomous-delivery", modelFact(body));
-    const capture = (deps: UiHandlerDeps) =>
-      captureSalientFromTurn(deps, makeRequest(body), ctx, "gpt-test", "ok", surface);
-    await capture(governed);
-    const before = recentCaptures(governed, 0);
-    expect(before).toMatchObject([{ outcome: "proposed", currentStatus: "proposed" }]);
-    await capture(autonomous);
-    const after = recentCaptures(autonomous, 0);
-    expect(after).toEqual(expect.arrayContaining([
-      expect.objectContaining({ memoryId: before[0]?.memoryId, currentStatus: "proposed" }),
-      expect.objectContaining({ outcome: "auto-accepted", currentStatus: "accepted" }),
-    ]));
-    expect(new Set(after.map((entry) => entry.memoryId)).size).toBe(2);
-  });
+  it.each(["desktop", "voice"] as const)(
+    "keeps the original proposal when the same fact is learned in a new %s turn",
+    async (surface) => {
+      const evidence = createInMemoryEvidenceStore();
+      const vault = makeVault(evidence);
+      const ctx = context();
+      const body = "I review release notes every Friday.";
+      const governed = depsFor(vault, evidence, "governed-assist", modelFact(body));
+      const autonomous = depsFor(vault, evidence, "autonomous-delivery", modelFact(body));
+      const capture = (deps: UiHandlerDeps): ReturnType<typeof captureSalientFromTurn> =>
+        captureSalientFromTurn(deps, makeRequest(body), ctx, "gpt-test", "ok", surface);
+      await capture(governed);
+      const before = recentCaptures(governed, 0);
+      expect(before).toMatchObject([{ outcome: "proposed", currentStatus: "proposed" }]);
+      await capture(autonomous);
+      const after = recentCaptures(autonomous, 0);
+      expect(after).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ memoryId: before[0]?.memoryId, currentStatus: "proposed" }),
+          expect.objectContaining({ outcome: "auto-accepted", currentStatus: "accepted" }),
+        ]),
+      );
+      expect(new Set(after.map((entry) => entry.memoryId)).size).toBe(2);
+    },
+  );
 });
 
 // #2550: the realtime-voice turn learns exactly as the desktop text turn does — same mode

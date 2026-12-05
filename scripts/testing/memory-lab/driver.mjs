@@ -197,13 +197,19 @@ function describeOutcomes(captured) {
   return outcomes.map((outcome) => `${outcome?.kind ?? "unknown"}:${outcome?.reason ?? "-"}`);
 }
 
-// Stores one truth fact through the explicit route, accepts it when it was parked, makes its body
-// exact, and returns what was stored and in which scope. A seeding the route did not turn into
-// exactly one memory is reported as not seeded and touches nothing: the lab never guesses which
-// stored memory it meant.
+// A held capture stays unchanged. A new explicit Chat statement may supply a distinct accepted
+// record. Only the id returned by that turn can identify it.
 async function restateOracleFact(instance, chatId, fact, context) {
-  const turn = await sendTurn(instance, chatId, "remember about this project: " + fact.seed, context, true);
-  const stored = turn.actions.filter((action) => action.kind === "candidate" && action.status === "accepted");
+  const turn = await sendTurn(
+    instance,
+    chatId,
+    "remember about this project: " + fact.seed,
+    context,
+    true,
+  );
+  const stored = turn.actions.filter(
+    (action) => action.kind === "candidate" && action.status === "accepted",
+  );
   const id = stored.length === 1 ? stored[0].proposalId : undefined;
   return typeof id === "string" ? id : undefined;
 }
@@ -220,8 +226,12 @@ async function seedFact(instance, chatId, fact, context) {
   const stored = storedCandidates(captured);
   if (stored.length !== 1) return { key: fact.key, seeded: false, outcomes };
   const [candidate] = stored;
-  const id = candidate.status === "accepted" ? candidate.id : await restateOracleFact(instance, chatId, fact, context);
-  if (id === undefined || (id === candidate.id && candidate.status !== "accepted")) return { key: fact.key, seeded: false, outcomes };
+  const id =
+    candidate.status === "accepted"
+      ? candidate.id
+      : await restateOracleFact(instance, chatId, fact, context);
+  if (id === undefined || (id === candidate.id && candidate.status !== "accepted"))
+    return { key: fact.key, seeded: false, outcomes };
   const current = memoryOf(
     expectOk(await instance.request("GET", `/api/memory/${id}`), "oracle read"),
     "oracle read",

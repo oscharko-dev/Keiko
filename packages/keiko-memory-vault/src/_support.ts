@@ -81,5 +81,5 @@ export function insertPreV17MemoryRow(db: DatabaseSync, record: MemoryRecord): v
   const columns = Object.keys(row);
   db.prepare(
     `INSERT INTO memories (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
-  ).run(...(Object.values(row) as (string | number | null)[]));
+  ).run(...Object.values(row));
 }

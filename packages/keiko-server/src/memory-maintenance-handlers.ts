@@ -2,15 +2,10 @@
 // consolidation engine (#208) + maintenance planner (governance #209) against the vault (#206).
 //
 // POST /api/memory/maintenance runs a bounded, synchronous pass:
-//   1. Promote eligible public proposals using their access stats.
-//   2. Run consolidation on reviewable live records; persist auto-applicable relationship edges and
-//      return unresolved review items for MemoriaViva or CLI operators. Conflict and merge review
-//      items are NEVER auto-applied here.
-//   3. Compute the maintenance plan and apply it: promote (-> accepted), archive (-> archived),
-//      forget (vault delete + tombstone + reason). Confidence is immutable provenance and is never
-//      patched here (O-V2): reuse strengthens memories live in retrieval ranking, and disuse-decay
-//      is computed on the fly via the strength curve that gates archive/forget.
-//   4. Emit one audit event per applied effect and return the counts.
+//   1. Consolidate eligible records, persist applicable edges and report unresolved items.
+//   2. Archive or forget eligible records according to the maintenance and retention policies.
+//   3. Emit one audit event per applied effect and return the counts.
+// Stored proposals are excluded from all three passes.
 //
 // CSRF: the server dispatch layer enforces x-keiko-csrf for POST, so this route is guarded without
 // any per-handler check. External faults (a vault write that throws) are wrapped into a typed 500
@@ -23,7 +18,6 @@ import {
   planMemoryMaintenance,
   type MemoryAccessStatLike,
   type MemoryMaintenancePlan,
-  type MemoryMaintenancePolicy,
 } from "@oscharko-dev/keiko-memory-governance";
 import { MEMORY_TYPE_DECAY_HALF_LIFE_MULTIPLIERS } from "@oscharko-dev/keiko-contracts/runtime/memory";
 import {
@@ -452,12 +446,7 @@ export function runMemoryMaintenance(
     includeExpired: true,
     status: ["accepted", "conflicted"],
   });
-  logMaintenanceCandidateSelection(
-    correlationId,
-    0,
-    reviewable.length,
-    0,
-  );
+  logMaintenanceCandidateSelection(correlationId, 0, reviewable.length, 0);
   runConsolidationPass(vault, nowMs, reviewable, counts, correlationId);
   // Phase 3 — archive / forget on the post-consolidation snapshot. The access stats feed the
   // strength model; confidence itself is never mutated (O-V2).
@@ -518,8 +507,7 @@ export interface MaybeRunAutoMaintenanceOptions {
   readonly nowMs: number;
   readonly enabled: boolean;
   readonly minIntervalMs?: number;
-  // Forwarded verbatim to the pass. Absent = no unattended acceptance (fail closed), so an
-  // opportunistic sweep can never promote a proposal the caller did not authorise.
+  // Retained for compatibility with callers supplying their current Memory posture.
   readonly autonomyMode?: CodingWorkbenchMode;
   // Optional type-aware decay multipliers (semanticization). Forwarded verbatim to the pass; absent
   // keeps the flat single half-life. Resolve from the env via `memorySemanticizationMultipliers`.

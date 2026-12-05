@@ -86,7 +86,6 @@ import { getServerLogger } from "./observability/index.js";
 import { PRIVATE_MEMORY_SCOPE } from "./memory-conversation-context.js";
 import { standingProfileForUser } from "./memory-profile.js";
 import { earlierValues, hasStoredSuccessor } from "./memory-lineage.js";
-import { resolveMemoryTargetRecords } from "./memory-target-resolver.js";
 import { logExplicitMemoryForget } from "./memory-explicit-statement-log.js";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -1206,6 +1205,7 @@ export function handlePinMemory(ctx: RouteContext, deps: UiHandlerDeps): RouteRe
     );
     return { status: 200, body: { memory: redactMemory(deps, updated) } };
   } catch (err) {
+    if (err instanceof MemoryStoragePreconditionError) return changedMemoryResult();
     if (err instanceof GovernanceError) {
       return {
         status: err.code === "idempotent-noop" ? 409 : 400,
@@ -1254,6 +1254,7 @@ export function handleUnpinMemory(ctx: RouteContext, deps: UiHandlerDeps): Route
     );
     return { status: 200, body: { memory: redactMemory(deps, updated) } };
   } catch (err) {
+    if (err instanceof MemoryStoragePreconditionError) return changedMemoryResult();
     if (err instanceof GovernanceError) {
       return {
         status: err.code === "idempotent-noop" ? 409 : 400,
@@ -1616,6 +1617,35 @@ function acknowledgedArchivedIds(
   return targets.filter((record) => record.status === "archived").map((record) => record.id);
 }
 
+function deleteSelectedMemories(
+  vault: MemoryVaultStore,
+  targets: readonly MemoryRecord[],
+  operations: ReturnType<typeof buildForgetOperations>,
+  forgetterSurface: string,
+): void {
+  // The vault keeps the chain whole: a forgotten history row's earlier values stay linked to the
+  // newer ones, whichever selector removed it.
+  const versions = new Map(
+    targets.map(({ id, scope, status, updatedAt }) => [
+      id,
+      { expected: { scope, status, updatedAt } },
+    ]),
+  );
+  vault.deleteMemories(
+    operations.map((operation) => ({
+      id: operation.memoryId,
+      ...versions.get(operation.memoryId),
+      options: {
+        tombstone: true,
+        reviewerId: operation.reviewerId,
+        reason: operation.reason,
+        forgetterSurface: forgetterSurface,
+        nowMs: operation.forgottenAt,
+      },
+    })),
+  );
+}
+
 function executeForgetSelection(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
@@ -1646,20 +1676,7 @@ function executeForgetSelection(
     if (!(error instanceof GovernanceError)) throw error;
     return { route: { status: 400, body: governanceErrorBody(error) }, scopeKind };
   }
-  // The vault keeps the chain whole: a forgotten history row's earlier values stay linked to the
-  // newer ones, whichever selector removed it.
-  vault.deleteMemories(
-    operations.map((operation) => ({
-      id: operation.memoryId,
-      options: {
-        tombstone: true,
-        reviewerId: operation.reviewerId,
-        reason: operation.reason,
-        forgetterSurface: caller.forgetterSurface,
-        nowMs: operation.forgottenAt,
-      },
-    })),
-  );
+  deleteSelectedMemories(vault, targets, operations, caller.forgetterSurface);
   return {
     memoryIds: operations.map((operation) => operation.memoryId),
     scopeKind,
@@ -1671,7 +1688,8 @@ function executeForgetSelection(
 // with 400 or 404 by the route, so it is `refused` or `not-found`; only a technical fault is
 // `failed` (#4223).
 function forgetFailureOutcome(error: unknown): "refused" | "not-found" | "failed" {
-  if (error instanceof GovernanceError) return "refused";
+  if (error instanceof GovernanceError || error instanceof MemoryStoragePreconditionError)
+    return "refused";
   if (error instanceof MemoryStorageError && error.code === "not-found") return "not-found";
   return "failed";
 }
@@ -1750,6 +1768,13 @@ function formatForgetBody(memoryIds: readonly MemoryId[]): Record<string, unknow
   };
 }
 
+function changedMemoryResult(): RouteResult {
+  return {
+    status: 409,
+    body: errorBody("CONFLICT", "The selected memory changed. Refresh and try again."),
+  };
+}
+
 function memoryMutationErrorBody(
   deps: UiHandlerDeps,
   correlationId: string,
@@ -1757,6 +1782,7 @@ function memoryMutationErrorBody(
   err: unknown,
   fallbackMessage: string,
 ): RouteResult {
+  if (err instanceof MemoryStoragePreconditionError) return changedMemoryResult();
   if (err instanceof GovernanceError) {
     return { status: 400, body: governanceErrorBody(err) };
   }

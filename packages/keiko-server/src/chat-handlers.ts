@@ -2069,12 +2069,14 @@ export function rememberRequestRefusedIn(
 function captureMemoryActions(
   request: SendDesktopChatRequest,
   deps: UiHandlerDeps,
-  context: ConversationMemoryRuntimeContext,
+  memoryContext: ConversationMemoryRuntimeContext,
   correlationId: string,
+  userMessageId?: string,
 ): Promise<readonly ConversationMemoryActionWire[]> {
   if (request.memory === undefined || !request.memory.enabled || deps.memoryVault === undefined) {
     return Promise.resolve([]);
   }
+  const context = contextWithMessageSurface(memoryContext, deps.store, userMessageId);
   const previousMessage = previousUserMessageReader(deps, request.content, context.conversationId);
   const outcomes = turnCaptureOutcomes(request, deps.memoryVault, deps, context, previousMessage);
   recordForgetNotStored(request.content, outcomes, correlationId);
@@ -2108,12 +2110,7 @@ export async function collectMemoryActions(
   if (memoryContext === undefined) {
     return [];
   }
-  return captureMemoryActions(
-    request,
-    deps,
-    contextWithMessageSurface(memoryContext, deps.store, userMessageId),
-    correlationId,
-  );
+  return captureMemoryActions(request, deps, memoryContext, correlationId, userMessageId);
 }
 
 function recordPostCommitMemoryFailure(
@@ -4573,6 +4570,7 @@ function collectCanonicalTurnLocalMemoryActions(
   if (context === undefined || request.memory?.enabled !== true || vault === undefined) {
     return Promise.resolve([]);
   }
+  const source = contextWithMessageSurface(context, deps.store, request.sourceMessageId);
   return request.messages.reduce<Promise<ConversationMemoryActionWire[]>>(
     async (previous, message, ordinal) => {
       const actions = await previous;
@@ -4583,7 +4581,7 @@ function collectCanonicalTurnLocalMemoryActions(
           deps,
           vault,
           request,
-          contextWithMessageSurface(context, deps.store, request.sourceMessageId),
+          source,
           current,
           correlationId,
         )),

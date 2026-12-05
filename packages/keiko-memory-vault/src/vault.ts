@@ -716,14 +716,30 @@ interface PreparedDelete {
   readonly bodyEmbedding: MemoryEmbeddingRow | undefined;
 }
 
+function assertDeleteTarget(record: MemoryRecord, expected: MemoryBatchDelete["expected"]): void {
+  if (expected === undefined) return;
+  if (
+    record.scope.kind !== expected.scope.kind ||
+    scopeCoordinateOf(record.scope) !== scopeCoordinateOf(expected.scope)
+  ) {
+    throw new MemoryStoragePreconditionError("scope", record.id);
+  }
+  if (record.status !== expected.status)
+    throw new MemoryStoragePreconditionError("status", record.id);
+  if (record.updatedAt !== expected.updatedAt)
+    throw new MemoryStoragePreconditionError("updatedAt", record.id);
+}
+
 function prepareDelete(
   db: DatabaseSync,
   id: MemoryId,
   options: DeleteMemoryOptions,
   opts: ResolvedOptions,
+  expected?: MemoryBatchDelete["expected"],
 ): PreparedDelete {
   gateDeleteOptions(options);
   const existing = existingMemoryOrThrow(db, id, opts.cipher);
+  assertDeleteTarget(existing, expected);
   const tombstone = options.tombstone
     ? redactTombstone(buildTombstone(existing, options, opts), opts.redactString)
     : undefined;
@@ -796,9 +812,11 @@ function runBatchDeleteMemories(
   opts: ResolvedOptions,
 ): readonly MemoryDeleteResult[] {
   const deduped = [...new Map(deletes.map((entry) => [entry.id, entry])).values()];
-  const ready = deduped.map((entry) => prepareDelete(db, entry.id, entry.options, opts));
-  db.exec("BEGIN");
+  db.exec("BEGIN IMMEDIATE");
   try {
+    const ready = deduped.map((entry) =>
+      prepareDelete(db, entry.id, entry.options, opts, entry.expected),
+    );
     const deleting = new Set(deduped.map((entry) => entry.id));
     bridgeSupersessionAcrossDeletes(db, deleting, opts.now(), opts.cipher);
     for (const prepared of ready) {
@@ -806,11 +824,11 @@ function runBatchDeleteMemories(
     }
     opts.beforeDeleteCommit(eventsForDeletedRecords(ready.map((prepared) => prepared.result)));
     db.exec("COMMIT");
+    return ready.map((prepared) => prepared.result);
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
-  return ready.map((prepared) => prepared.result);
 }
 
 interface UpdatedMemory {

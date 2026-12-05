@@ -138,12 +138,8 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
   },
 };
 
-// What the learner compares a new fact with: every LIVE record — accepted AND proposed — because a
-// proposal is a real record already occupying the review queue, so re-deriving the same fact next
-// turn must not queue a second copy. A sensitive body is not shown to the model again. Refused bodies
-// (forgotten / rejected) are deliberately NOT here: they stay with the suppression gate in
-// persistCandidate, which records the refusal as a capture-decision audit event.
-// What it reads is also how each fact stood then, which a later replacement is checked against.
+// Only accepted, non-sensitive facts can be supplied to the model for comparison. Their
+// snapshot revisions also guard replacements. Refusals stay with the capture suppression gate.
 interface KnownFactSnapshot {
   readonly facts: readonly KnownFact[];
   readonly seen: ReadonlyMap<MemoryId, SeenFact>;
@@ -987,7 +983,7 @@ async function runSalienceCapture(
   const decisionTrace: DecisionTrace = { mode, surface, correlationId };
   const captureContext = buildSalienceContext(
     context,
-    inputs.sourceSurface ?? (surface === "voice" ? "voice" : "plain"),
+    inputs.sourceSurface ?? (surface === "voice" ? "voice" : undefined),
   );
   const extraction = await extractTurnSalienceOutcomes(
     deps,

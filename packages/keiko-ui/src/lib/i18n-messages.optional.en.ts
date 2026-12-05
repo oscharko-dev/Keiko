@@ -5048,6 +5048,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Keiko has not learned anything about you yet. What it learns from your chats appears here.",
   "memoria.memoryRecords": "Memory records",
   "memoria.memoryList": "Memory list",
+  "memoria.memoryFound": "1 memory found",
   "memoria.memoriesFound": "{count} memories found",
   "memoria.loadingMemories": "Loading memories…",
   "memoria.backToWorkspace": "Back to Workspace",

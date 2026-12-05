@@ -85,7 +85,12 @@ function fakeProduct({
       if (body.content.startsWith(restatement)) {
         const seed = body.content.slice(restatement.length);
         const id = "fresh-" + String(counter++);
-        memories.unshift({ id, body: edit === undefined ? seed : edit(seed), status: "accepted", scope: { kind: "project" } });
+        memories.unshift({
+          id,
+          body: edit === undefined ? seed : edit(seed),
+          status: "accepted",
+          scope: { kind: "project" },
+        });
         return { memory: { actions: [{ kind: "candidate", status: "accepted", proposalId: id }] } };
       }
       const action = body.content === FORGET ? forgetAction : undefined;
@@ -334,9 +339,12 @@ describe("the oracle arm's seeding", () => {
     expect(product.calls.some((call) => call.includes("/accept"))).toBe(false);
     expect(product.memories.filter((memory) => memory.status === "proposed")).toHaveLength(2);
     expect(product.calls.filter((call) => call.startsWith("PATCH"))).toHaveLength(2);
-    expect(product.memories.filter((memory) => memory.status === "accepted").map((memory) => memory.body).toSorted()).toEqual(
-      [SPACES, TABLES].toSorted(),
-    );
+    expect(
+      product.memories
+        .filter((memory) => memory.status === "accepted")
+        .map((memory) => memory.body)
+        .toSorted(),
+    ).toEqual([SPACES, TABLES].toSorted());
     expect(result.oracle.preconditionMet).toBe(true);
   });
 

@@ -5308,6 +5308,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Keiko hat noch nichts über dich gelernt. Was es aus deinen Chats lernt, erscheint hier.",
   "memoria.memoryRecords": "Erinnerungsdatensätze",
   "memoria.memoryList": "Erinnerungsliste",
+  "memoria.memoryFound": "1 Erinnerung gefunden",
   "memoria.memoriesFound": "{count} Erinnerungen gefunden",
   "memoria.loadingMemories": "Erinnerungen werden geladen…",
   "memoria.backToWorkspace": "Zurück zum Workspace",

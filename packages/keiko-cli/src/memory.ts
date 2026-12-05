@@ -42,11 +42,9 @@ const USAGE = `Usage:
                                               use --force to re-embed every accepted memory instead.
 
 Opens the local memory vault (default $KEIKO_MEMORY_DIR or the platform state dir; override with
---memory-dir). \`maintain\` archives faded memories, expires un-reviewed faint proposals, forgets
-memories whose validity window elapsed, and reports unresolved consolidation review items (memory
-strength itself is derived live at retrieval; this pass never rewrites confidence). It never
-promotes a proposal to accepted: the CLI cannot read the MemoriaViva autonomy posture, so it fails
-closed to "Ask for approval" and leaves acceptance to the review queue. \`diagnostics\`
+--memory-dir). \`maintain\` archives faded memories, forgets eligible records whose validity window
+elapsed, and reports unresolved consolidation items. Stored proposals retain their status until
+explicit deletion. \`diagnostics\`
 prints schema version, generated time, scope/status counts, redacted storage path, and a bounded
 audit tail without memory body or payload content. \`reembed\` computes the embedding for each
 accepted memory that has none (bounded by --limit, default 200), so pre-existing memories become
@@ -258,9 +256,6 @@ async function runMaintain(
     // The pass writes audit evidence, so it needs the security layer's redactor by name — the API no
     // longer accepts a bare store and silently falls back to identity redaction.
     //
-    // No autonomyMode: the CLI opens the memory vault only and cannot read the operator's persisted
-    // MemoriaViva posture, so the pass fails closed to "Ask for approval" (ADR-0124 D2 / ADR-0146
-    // D2) and promotes nothing. Acceptance stays a decision made in the review queue.
     const counts = runMemoryMaintenance(
       vault,
       { evidenceStore, redactString: (input: string): string => redact(input) },

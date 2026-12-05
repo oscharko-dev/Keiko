@@ -1,7 +1,7 @@
 // Memory retention policy enforcer (Epic #204, Issue #214).
 //
 // Pure-ish function over the public MemoryVaultStore port. For each caller-supplied scope
-// it lists every memory, classifies each as `keep` / `expire-age` / `expire-proposal` /
+// it lists every memory, classifies each as `keep` / `expire-age` /
 // `evict-overflow`, and issues `vault.deleteMemory(id, { tombstone: true, ... })` for
 // every non-keep classification. The audit handler (#214 bridge) observes the resulting
 // `memory:tombstoned` events and appends `memory:forgotten` records to the audit ledger
@@ -44,9 +44,7 @@ export interface MemoryRetentionPolicy {
   // (by updatedAt) are evicted until the cap is met. Pinned records do not count toward
   // the cap (and are never evicted by the cap).
   readonly maxRecordsPerScope?: number;
-  // Proposed records older than `nowMs - expireProposalsAfterMs` are eligible. Targets
-  // only records in status="proposed" so a stale review-queue entry does not block the
-  // reviewer indefinitely.
+  // Legacy configuration input. Stored proposals remain unchanged until the person deletes them.
   readonly expireProposalsAfterMs?: number;
   // Forgotten/tombstoned records older than this are purged from the tombstone ledger
   // through the public vault port.
@@ -98,7 +96,9 @@ function selectOverflowEvictions(
   if (policy.maxRecordsPerScope === undefined) {
     return [];
   }
-  const nonPinned = records.filter((r) => !r.pinned && r.status !== "proposed" && !alreadyDeleted.has(r.id));
+  const nonPinned = records.filter(
+    (r) => !r.pinned && r.status !== "proposed" && !alreadyDeleted.has(r.id),
+  );
   if (nonPinned.length <= policy.maxRecordsPerScope) {
     return [];
   }
@@ -117,9 +117,8 @@ function selectOverflowEvictions(
 }
 
 // Returns either the reason a single record should be forgotten, or undefined to keep it.
-// Pinned records always return undefined. The age check takes precedence over the
-// proposal-expiry check so the reported reason is the most descriptive applicable kind.
-function classifyAgeOrProposal(
+// Pinned records and stored proposals remain outside automated retention.
+function classifyAge(
   record: MemoryRecord,
   nowMs: number,
   policy: MemoryRetentionPolicy,
@@ -144,7 +143,7 @@ function classifyScope(
 ): readonly MemoryRetentionDecision[] {
   const decisions = new Map<MemoryId, MemoryRetentionDecision>();
   for (const record of records) {
-    const reason = classifyAgeOrProposal(record, nowMs, policy);
+    const reason = classifyAge(record, nowMs, policy);
     if (reason === undefined) {
       continue;
     }

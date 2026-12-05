@@ -68,7 +68,6 @@ export {
 
 // ─── Operation envelopes ──────────────────────────────────────────────────────
 export type {
-  MemoryAcceptance,
   MemoryAuditAction,
   MemoryAuditInitiatorSurface,
   MemoryAuditRecord,
@@ -76,7 +75,6 @@ export type {
   MemoryForgetReason,
   MemoryPin,
   MemoryProposal,
-  MemoryRejection,
   MemoryRetrievalRequest,
   MemorySupersession,
   MemoryUnpin,
@@ -128,11 +126,9 @@ export {
 
 // ─── Operation validators ─────────────────────────────────────────────────────
 export {
-  validateMemoryAcceptance,
   validateMemoryForget,
   validateMemoryPin,
   validateMemoryProposal,
-  validateMemoryRejection,
   validateMemorySupersession,
   validateMemoryUnpin,
   validateMemoryUpdate,

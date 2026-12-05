@@ -25,13 +25,6 @@ export { FORGET_SELECTOR_KINDS } from "./types.js";
 // ─── Errors ──────────────────────────────────────────────────────────────────
 export { GovernanceError, type GovernanceErrorCode } from "./errors.js";
 
-// ─── Correction ──────────────────────────────────────────────────────────────
-export {
-  buildCorrection,
-  type BuildCorrectionInput,
-  type CorrectionEnvelopes,
-} from "./correction.js";
-
 // The canonical scope key is shared with consolidation and retrieval.
 export { scopeCoordinateKey } from "@oscharko-dev/keiko-contracts/memory";
 

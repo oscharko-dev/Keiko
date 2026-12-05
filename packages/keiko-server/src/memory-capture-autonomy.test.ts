@@ -625,15 +625,13 @@ describe("mode-aware memory capture journey", () => {
       evidenceStore: evidence.store,
     });
     const ctx = context();
-    await captureSalientFromTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
-    const proposal = readMemories(vault, ctx)[0];
-    if (proposal === undefined) throw new Error("expected one captured proposal");
-    // The operator rejects it in the review queue.
-    vault.updateMemory(
-      proposal.id,
-      { status: "rejected", staleReason: "rejected from review queue" },
-      Date.now(),
-    );
+    // Existing installations can contain a record rejected by the former review queue.
+    vault.insertMemory(makeMemoryRecord({
+      id: "historically-rejected" as MemoryRecord["id"],
+      scope: { kind: "user", userId: ctx.userId },
+      body: "I ship releases on a fortnightly cadence.",
+      status: "rejected",
+    }));
     expect(proposedProjection(deps).total).toBe(0);
 
     // The extractor re-derives the identical fact from ordinary conversation on a later turn.

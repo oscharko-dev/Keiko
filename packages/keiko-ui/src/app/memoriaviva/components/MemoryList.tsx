@@ -634,7 +634,16 @@ function usePagedMemories(
 
   useEffect(reload, [reload]);
   useVaultViewSync(setMemories, setProfile, reload, t);
-  return { profile, memories, total, loading, loadingMore, error, reload, loadMore };
+  return {
+    profile: error === null ? profile : [],
+    memories,
+    total,
+    loading,
+    loadingMore,
+    error,
+    reload,
+    loadMore,
+  };
 }
 
 // Deleting is direct: no confirmation. The neighbour that takes focus is chosen before the row is
@@ -743,10 +752,16 @@ function ShowMore({
   );
 }
 
-function memoryCountLabel(shown: number, total: number, t: I18nTranslate): string {
-  return shown >= total
-    ? t("memoria.memoriesFound", { count: shown })
-    : t("memoria.memoriesShown", { shown, total });
+function memoryCountLabel(
+  shown: number,
+  total: number,
+  profileCount: number,
+  t: I18nTranslate,
+): string {
+  const count = profileCount + shown;
+  if (shown < total)
+    return t("memoria.memoriesShown", { shown: count, total: total + profileCount });
+  return count === 1 ? t("memoria.memoryFound") : t("memoria.memoriesFound", { count });
 }
 
 // One paged list of entries with its count line, delete and "Show more".
@@ -767,19 +782,19 @@ function MemoryEntries({
   const listRef = useRef<HTMLElement | null>(null);
   useReloadWhenShownAgain(listRef, data.reload);
   const shown = data.memories.length;
-  const countText = memoryCountLabel(shown, data.total, t);
   const showingProfile = onQueryChange !== undefined && query.trim() === "";
+  const countText = memoryCountLabel(
+    shown,
+    data.total,
+    showingProfile ? data.profile.length : 0,
+    t,
+  );
 
   return (
     <>
       {onQueryChange !== undefined && (
         <>
-          {showingProfile && (
-            <MemoryProfile
-              entries={data.error !== null ? [] : data.profile}
-              onOpenDetail={onOpenDetail}
-            />
-          )}
+          {showingProfile && <MemoryProfile entries={data.profile} onOpenDetail={onOpenDetail} />}
           <MemorySearch query={query} onChange={onQueryChange} />
         </>
       )}

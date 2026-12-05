@@ -242,7 +242,7 @@ describe("handleBuildVoiceRecap", () => {
     expect(proposedCount()).toBe(0);
   });
 
-  it("proposes governed candidates from committed spoken spans and reviews them via the queue", async () => {
+  it("stores proposed candidates from committed spoken spans with their voice source", async () => {
     const chat = createChat();
     const result = await handleBuildVoiceRecap(
       ctx(
@@ -257,7 +257,6 @@ describe("handleBuildVoiceRecap", () => {
     const body = result.body as RecapResponseBody;
     expect(body.candidatesProposed).toBe(2);
     expect(body.proposalIds).toHaveLength(2);
-    // Candidates land as `proposed` in the vault — reachable by the existing review-queue endpoint.
     const scopes = vault.listMemoryScopes();
     const proposed = vault.listMemoriesAcrossScopes(scopes, {
       status: ["proposed"],
@@ -265,6 +264,7 @@ describe("handleBuildVoiceRecap", () => {
     });
     expect(proposed).toHaveLength(2);
     expect(proposed.every((memory) => memory.status === "proposed")).toBe(true);
+    expect(proposed.every((memory) => memory.provenance.sourceSurface === "voice")).toBe(true);
 
     // Governance audit (ADR-0109 D1): a content-free recap roll-up is persisted, and a
     // memory:proposed event is recorded per proposed candidate — both content-free (no transcript
@@ -290,7 +290,7 @@ describe("handleBuildVoiceRecap", () => {
     expect(proposedEvents).toHaveLength(2);
   });
 
-  it("keeps unattested recap memories review-gated even in an auto-accept posture", async () => {
+  it("keeps unattested recap memories proposed even in an auto-accept posture", async () => {
     const chat = createChat();
     store.updateMemoryAutonomyPolicy("supervised-coding", 0);
     const result = await handleBuildVoiceRecap(

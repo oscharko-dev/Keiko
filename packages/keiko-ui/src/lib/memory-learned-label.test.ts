@@ -12,8 +12,39 @@ const tDe: OptionalWidgetTranslate = (key, values) => translateOptionalWidget("d
 type ConversationId = NonNullable<MemoryProvenance["sourceConversationId"]>;
 type WorkflowRunId = NonNullable<MemoryProvenance["sourceWorkflowRunId"]>;
 const CAPTURED_AT = Date.UTC(2026, 2, 3, 12);
+const SOURCE_LABELS = {
+  plain: ["Chat", "Chat"],
+  "knowledge-pod": ["Knowledge Pod", "Knowledge Pod"],
+  "connected-folder": ["Connected folder", "Verbundener Ordner"],
+  hybrid: ["Combined sources", "Kombinierte Quellen"],
+  tool: ["Chat with tools", "Chat mit Werkzeugen"],
+  attachment: ["Chat with an attachment", "Chat mit Anhang"],
+  voice: ["Voice", "Spracheingabe"],
+  coding: ["Coding Workbench", "Coding Workbench"],
+  "editor-context": ["Editor", "Editor"],
+  "git-description": ["Git change description", "Git-Änderungsbeschreibung"],
+  workflow: ["Workflow", "Workflow"],
+} satisfies Record<NonNullable<MemoryProvenance["sourceSurface"]>, readonly [string, string]>;
 
 describe("learnedLabel", () => {
+  it("names every recorded work surface in English and German", async () => {
+    await loadOptionalWidgetMessages("de");
+    for (const sourceSurface of Object.keys(SOURCE_LABELS) as (keyof typeof SOURCE_LABELS)[]) {
+      const source = { capturedAt: CAPTURED_AT, sourceSurface };
+      const [english, german] = SOURCE_LABELS[sourceSurface];
+      expect(learnedLabel(source, t, "Planning").split(" · ")).toMatchObject([
+        english,
+        "Planning",
+        expect.any(String),
+      ]);
+      expect(learnedLabel(source, tDe, "Planning").split(" · ")).toMatchObject([
+        german,
+        "Planning",
+        expect.any(String),
+      ]);
+    }
+  });
+
   it("names a chat when the memory came from a conversation", () => {
     const label = learnedLabel(
       { capturedAt: CAPTURED_AT, sourceConversationId: "c-1" as ConversationId },

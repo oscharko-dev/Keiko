@@ -45,7 +45,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/browser/capture.mjs",
-      "sha256": "4fcac79835d6b51e9ac0bcded4ffac741538a09ba69f422281274151a5e46ace"
+      "sha256": "d90b7ae7de03b9d51178fb17577ecc31f48bcdf210f5b113b7964ee699e8578f"
     },
     {
       "path": "docs/design-system/evidence/1300/component-fixture-data.json",
@@ -69,7 +69,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "f02e728b6f0f9502413c9cbc1a595c79ad9f6690a25a0f93ada5dae00d2e8f1a"
+      "sha256": "38d2d958b1f8427c3362a911254fefee2fbb4e9c6db06fb64ec08bc481829947"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -97,7 +97,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "3f6c50d10f141b14c19d3f4959e60146367c28d10e278c9d99c794a47b5fceb6"
+      "sha256": "7afe1a81a3896caf0f3f64c282efb07253e854ddb1c981215e35797a3cfb9f42"
     },
     {
       "path": "scripts/lib/css-rendered-evidence.mjs",
@@ -120,10 +120,10 @@
       "sha256": "def885e0621a21a7d998dbedce5c5994c5391a3c8a0c1d1fb4070502d1ff0d7f"
     }
   ],
-  "postCssSha256": "e31a8d37d6c8d6c7cc163d348bbed5056b8952e23cbf3adb8f32e584e8b697d6",
+  "postCssSha256": "b4d4b3c08be04bdafd5f7d8f5da3fa9f47dc150710e59423ba48dd17f1ad29c2",
   "run": {
-    "generatedAt": "2026-12-04T22:01:51.733Z",
-    "repoHeadSha": "e29a893b9fa7f4acd236d74d8c97274d0f1012d2"
+    "generatedAt": "2026-12-05T16:06:17.401Z",
+    "repoHeadSha": "f487c5339807ec68b07a12a8a29c6bbe4d33b17b"
   },
   "gate": "zero serious/critical violations, zero undispositioned axe incomplete rules, and deterministic focus/name/keyboard/motion/forced-colors checks passing in every theme/contrast/motion mode",
   "coverage": "contrast (color-contrast), name/role/value (aria-*, label, button-name, link-name), keyboard semantics (tablist/grid/listbox roles), reduced-motion, forced-colors, prefers-contrast",

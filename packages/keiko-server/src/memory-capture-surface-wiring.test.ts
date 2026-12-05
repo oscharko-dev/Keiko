@@ -45,6 +45,7 @@ import {
   runPostCommitConversationMemorySideEffects,
   type SendDesktopChatRequest,
 } from "./chat-handlers.js";
+import { handleMemoryCaptureFromConversation } from "./memory-conv-handlers.js";
 import { handleListMemories } from "./memory-handlers.js";
 import {
   resolveConversationMemoryContext,
@@ -317,6 +318,44 @@ const SOURCE_BINDINGS = [
 ] as const;
 
 describe("post-commit capture-surface attribution", () => {
+  it("avoids reading a stored turn for provenance when memory is off", async () => {
+    const evidence = createInMemoryEvidenceStore();
+    const deps = depsFor(makeVault(evidence), evidence, modelFact("I prefer diagrams."));
+    const request = sendRequest("I prefer diagrams.");
+    const turn = storeTurn(deps, request.content);
+    const readMessage = vi.spyOn(deps.store, "findMessageById");
+    const actions = await collectMemoryActions(
+      deps,
+      { ...request, memory: { enabled: false } },
+      turn.context,
+      "disabled-source",
+      turn.userMessageId,
+    );
+    expect(actions).toEqual([]);
+    expect(readMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(SOURCE_BINDINGS)(
+    "preserves the server-bound %s origin at the conversation capture endpoint",
+    async (surface, scopes) => {
+      const evidence = createInMemoryEvidenceStore();
+      const vault = makeVault(evidence);
+      const content = "Remember that I prefer diagrams.";
+      const deps = depsFor(vault, evidence, modelFact("I prefer diagrams."));
+      const { chatId, projectPath } = storeTurn(deps, content);
+      deps.store.updateChat(chatId, scopes);
+      const ctx = makeRouteContext("/api/memory/capture-from-conversation");
+      ctx.req.push(
+        Buffer.from(JSON.stringify({ text: content, context: { chatId, projectPath } })),
+      );
+      ctx.req.push(null);
+      expect((await handleMemoryCaptureFromConversation(ctx, deps)).status).toBe(200);
+      expect(vault.listMemoriesAcrossScopes(vault.listMemoryScopes())).toMatchObject([
+        { provenance: { sourceSurface: surface } },
+      ]);
+    },
+  );
+
   it.each(SOURCE_BINDINGS)(
     "preserves the admitted %s surface with a person's explicit words",
     async (surface, scopes) => {
@@ -384,6 +423,7 @@ describe("post-commit capture-surface attribution", () => {
     );
     disposeMemoryLearningRuntime(deps);
     await surfaceOfSingleCapture(deps);
+    expect(recentCaptures(deps)).toMatchObject([{ provenance: { sourceSurface: "attachment" } }]);
     expect(handleListMemories(makeRouteContext("/api/memory"), deps).body).toMatchObject({
       memories: [
         { body: content, provenance: { sourceSurface: "attachment", evidenceSpan: content } },
@@ -478,6 +518,21 @@ describe("post-commit capture-surface attribution", () => {
     expect(handleListMemories(makeRouteContext("/api/memory"), deps).body).toMatchObject({
       memories: [{ sourceChatTitle: "Surface", provenance: { sourceSurface: "voice" } }],
     });
+  });
+
+  it("keeps an older desktop learning mark's unavailable work surface unknown", async () => {
+    const evidence = createInMemoryEvidenceStore();
+    const vault = makeVault(evidence);
+    const fact = "I prefer diagrams.";
+    const deps = depsFor(vault, evidence, modelFact(fact));
+    const turn = storeTurn(deps, fact);
+    expect(deps.store.memoryLearning?.markMessage(turn.userMessageId, { surface: "desktop" })).toBe(
+      true,
+    );
+    await surfaceOfSingleCapture(deps);
+    const [record] = vault.listMemoriesAcrossScopes(vault.listMemoryScopes());
+    expect(record?.provenance.sourceConversationId).toBe(turn.chatId);
+    expect(record?.provenance.sourceSurface).toBeUndefined();
   });
 
   it("keeps an undeclared turn on the desktop audit surface", async () => {

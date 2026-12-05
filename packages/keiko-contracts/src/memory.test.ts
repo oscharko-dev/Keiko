@@ -41,11 +41,9 @@ import {
   validateMemoryValidityInterval,
 } from "./memory-validation.js";
 import {
-  validateMemoryAcceptance,
   validateMemoryForget,
   validateMemoryPin,
   validateMemoryProposal,
-  validateMemoryRejection,
   validateMemorySupersession,
   validateMemoryUnpin,
   validateMemoryUpdate,
@@ -944,31 +942,6 @@ describe("operation validators", () => {
         retentionHint: { policyKey: "", retainUntil: -1 },
       }).ok,
     ).toBe(false);
-  });
-
-  it("validateMemoryAcceptance accepts a happy acceptance and rejects empty IDs", () => {
-    const happy = {
-      schemaVersion: MEMORY_SCHEMA_VERSION,
-      proposalId: "prop-1",
-      mintedMemoryId: "mem-1",
-      reviewerId: "rev-1",
-      acceptedAt: 0,
-    };
-    expect(validateMemoryAcceptance(happy).ok).toBe(true);
-    expect(validateMemoryAcceptance({ ...happy, mintedMemoryId: "" }).ok).toBe(false);
-    expect(validateMemoryAcceptance({ ...happy, sensitivityOverride: "secret" }).ok).toBe(false);
-  });
-
-  it("validateMemoryRejection requires a non-empty reason", () => {
-    const happy = {
-      schemaVersion: MEMORY_SCHEMA_VERSION,
-      proposalId: "prop-1",
-      reviewerId: "rev-1",
-      rejectedAt: 0,
-      reason: "out of scope",
-    };
-    expect(validateMemoryRejection(happy).ok).toBe(true);
-    expect(validateMemoryRejection({ ...happy, reason: "" }).ok).toBe(false);
   });
 
   it("validateMemoryUpdate rejects a no-op update (no patches set)", () => {

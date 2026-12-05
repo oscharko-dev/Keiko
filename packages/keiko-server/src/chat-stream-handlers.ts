@@ -301,15 +301,9 @@ async function persistStreamedTurn(
   signal: AbortSignal,
   correlationId: string,
 ): Promise<DesktopChatSendResponse | undefined> {
-  const { request, chat, modelId, memoryContext } = prepared;
+  const { request, chat, modelId, memoryContext: context } = prepared;
   const redactedContent = currentContentRedactor(deps)(turn.response.content) as string;
-  const actions = await collectMemoryActions(
-    deps,
-    request,
-    memoryContext,
-    correlationId,
-    userMessage.id,
-  );
+  const actions = await collectMemoryActions(deps, request, context, correlationId, userMessage.id);
   if (signal.aborted) return undefined;
   const createdAssistant = createAssistantMessage(
     deps,
@@ -328,7 +322,7 @@ async function persistStreamedTurn(
   runPostCommitConversationMemorySideEffects(
     deps,
     { ...request, sourceMessageId: userMessage.id },
-    memoryContext,
+    context,
     memory,
     redactedContent,
     assistantMessage.id,

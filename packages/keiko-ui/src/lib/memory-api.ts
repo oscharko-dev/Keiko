@@ -60,6 +60,7 @@ export interface MemoryRecentCapture {
   readonly scope: MemoryScope;
   readonly mode?: CodingWorkbenchMode;
   readonly provenance: {
+    readonly sourceSurface?: MemoryWindowRecord["provenance"]["sourceSurface"];
     readonly initiatorSurface: string;
     readonly sourceKind: MemorySourceKind;
   };

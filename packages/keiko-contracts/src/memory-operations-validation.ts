@@ -4,11 +4,9 @@
 // under the 400-LOC budget. No IO, no clock, no randomness.
 
 import type {
-  MemoryAcceptance,
   MemoryForget,
   MemoryPin,
   MemoryProposal,
-  MemoryRejection,
   MemorySupersession,
   MemoryUnpin,
   MemoryUpdate,
@@ -82,70 +80,6 @@ export function validateMemoryProposal(input: unknown): MemoryValidation<MemoryP
     return { ok: false, errors };
   }
   return { ok: true, value: input as unknown as MemoryProposal };
-}
-
-// ─── Acceptance ───────────────────────────────────────────────────────────────
-function validateAcceptanceOverrides(input: Record<string, unknown>, errors: string[]): void {
-  if (input.bodyOverride !== undefined && !isSafeText(input.bodyOverride, MEMORY_BODY_MAX_CHARS)) {
-    errors.push("acceptance.bodyOverride must be a bounded control-free string when set");
-  }
-  if (
-    input.sensitivityOverride !== undefined &&
-    !isMember(input.sensitivityOverride, MEMORY_SENSITIVITIES)
-  ) {
-    errors.push(
-      `acceptance.sensitivityOverride must be one of ${MEMORY_SENSITIVITIES.join("|")} when set`,
-    );
-  }
-  if (input.validityOverride !== undefined) {
-    pushNestedErrors("acceptance", validateMemoryValidityInterval(input.validityOverride), errors);
-  }
-  if (
-    input.reviewerNote !== undefined &&
-    !isSafeText(input.reviewerNote, MEMORY_RATIONALE_MAX_CHARS)
-  ) {
-    errors.push("acceptance.reviewerNote must be a bounded control-free string when set");
-  }
-}
-
-export function validateMemoryAcceptance(input: unknown): MemoryValidation<MemoryAcceptance> {
-  if (!isRecord(input)) {
-    return { ok: false, errors: ["acceptance must be an object"] };
-  }
-  const errors: string[] = [];
-  validateSchemaVersionLiteral(input, errors);
-  validateMemoryIdString("acceptance.proposalId", input.proposalId, errors);
-  validateMemoryIdString("acceptance.mintedMemoryId", input.mintedMemoryId, errors);
-  validateMemoryIdString("acceptance.reviewerId", input.reviewerId, errors);
-  if (!isFiniteNonNegativeNumber(input.acceptedAt)) {
-    errors.push("acceptance.acceptedAt must be a finite non-negative number");
-  }
-  validateAcceptanceOverrides(input, errors);
-  if (errors.length > 0) {
-    return { ok: false, errors };
-  }
-  return { ok: true, value: input as unknown as MemoryAcceptance };
-}
-
-// ─── Rejection ────────────────────────────────────────────────────────────────
-export function validateMemoryRejection(input: unknown): MemoryValidation<MemoryRejection> {
-  if (!isRecord(input)) {
-    return { ok: false, errors: ["rejection must be an object"] };
-  }
-  const errors: string[] = [];
-  validateSchemaVersionLiteral(input, errors);
-  validateMemoryIdString("rejection.proposalId", input.proposalId, errors);
-  validateMemoryIdString("rejection.reviewerId", input.reviewerId, errors);
-  if (!isFiniteNonNegativeNumber(input.rejectedAt)) {
-    errors.push("rejection.rejectedAt must be a finite non-negative number");
-  }
-  if (!isSafeText(input.reason, MEMORY_REASON_MAX_CHARS)) {
-    errors.push("rejection.reason must be a bounded control-free non-empty string");
-  }
-  if (errors.length > 0) {
-    return { ok: false, errors };
-  }
-  return { ok: true, value: input as unknown as MemoryRejection };
 }
 
 // ─── Update ───────────────────────────────────────────────────────────────────

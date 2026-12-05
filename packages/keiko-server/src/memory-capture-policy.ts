@@ -213,13 +213,7 @@ export function resolveMemoryMaintenanceAutonomyMode(
   return resolvePersistedMemoryAutonomyMode(deps);
 }
 
-// The lever for the STANDING maintenance sweep: may it promote a record that is still `proposed`?
-//
-// Records proposed before #4206 stay as they are in `governed-assist`, so this change never accepts
-// them silently; step 2.1 settles them. The set of modes it admits is upward-closed over
-// CODING_WORKBENCH_MODE_ORDER (governed-assist < supervised-coding < autonomous-delivery), so raising
-// the mode never removes eligibility (ADR-0138 D2 monotonicity). An absent, unknown, or malformed
-// mode fails closed to `governed-assist` (ADR-0124 D2 / ADR-0138 D2).
+// A fresh non-private routine capture is eligible in supervised and full-access modes.
 export function memoryUnattendedAcceptanceAllowed(mode: CodingWorkbenchMode | undefined): boolean {
   return isCodingWorkbenchMode(mode) && mode !== "governed-assist";
 }
@@ -260,8 +254,14 @@ export function memoryExplicitStatementEligible(
 // Stored proposals are never settled by maintenance or a later capture.
 export function promoteEligibleMemoryRecord(record: MemoryRecord): MemoryRecord {
   if (record.status !== "proposed" || record.provenance.sensitivity !== "public") return record;
-  if (!record.pinned && record.validity.validUntil !== undefined && record.validity.validUntil <= record.createdAt) return record;
-  return effectiveStrength(record, undefined, record.createdAt) >= MEMORY_MAINTENANCE_DEFAULTS.promoteStrength
+  if (
+    !record.pinned &&
+    record.validity.validUntil !== undefined &&
+    record.validity.validUntil <= record.createdAt
+  )
+    return record;
+  return effectiveStrength(record, undefined, record.createdAt) >=
+    MEMORY_MAINTENANCE_DEFAULTS.promoteStrength
     ? { ...record, status: "accepted", updatedAt: record.createdAt }
     : record;
 }

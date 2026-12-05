@@ -12,9 +12,7 @@ import { createRequire } from "node:module";
 
 import * as Barrel from "./index.js";
 import type {
-  BuildCorrectionInput,
   BuildForgetOperationsOptions,
-  CorrectionEnvelopes,
   ForgetSelector,
   ForgetSelectorKind,
   GovernanceContext,
@@ -25,7 +23,6 @@ import type {
   SuppressionResult,
 } from "./index.js";
 import {
-  buildCorrection,
   buildExpirationUpdate,
   buildForgetOperations,
   buildPinOperation,
@@ -53,7 +50,6 @@ describe("public barrel", () => {
   });
 
   it("exports every envelope builder as a function", () => {
-    expect(typeof buildCorrection).toBe("function");
     expect(typeof selectMemoriesForForget).toBe("function");
     expect(typeof buildForgetOperations).toBe("function");
     expect(typeof buildExpirationUpdate).toBe("function");
@@ -86,7 +82,6 @@ describe("public barrel", () => {
         "GovernanceError",
         "KEIKO_MEMORY_GOVERNANCE_VERSION",
         "MEMORY_MAINTENANCE_DEFAULTS",
-        "buildCorrection",
         "buildExpirationUpdate",
         "buildForgetOperations",
         "buildPinOperation",
@@ -103,9 +98,7 @@ describe("public barrel", () => {
   });
 
   it("pins the public type surface and loads the barrel at runtime", async () => {
-    pin<BuildCorrectionInput>();
     pin<BuildForgetOperationsOptions>();
-    pin<CorrectionEnvelopes>();
     pin<ForgetSelector>();
     pin<ForgetSelectorKind>();
     pin<GovernanceContext>();

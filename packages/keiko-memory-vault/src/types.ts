@@ -158,6 +158,7 @@ export interface MemoryGraphMutationResult {
 
 export interface MemoryBatchDelete {
   readonly id: MemoryId;
+  readonly expected?: Pick<MemoryRecord, "scope" | "status" | "updatedAt">;
   readonly options: DeleteMemoryOptions;
 }
 

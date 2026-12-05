@@ -26,15 +26,9 @@ import {
   MemoryStorageError,
   type MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
-import { runConsolidation } from "@oscharko-dev/keiko-memory-consolidation";
 import { GovernanceError } from "@oscharko-dev/keiko-memory-governance";
-import {
-  MEMORY_STATUS_TRANSITIONS,
-  PROFILE_EXCLUDED_MEMORY_TAG,
-  STANDING_FACT_RETENTION_POLICY_KEY,
-} from "@oscharko-dev/keiko-contracts/runtime/memory";
+import { PROFILE_EXCLUDED_MEMORY_TAG } from "@oscharko-dev/keiko-contracts/runtime/memory";
 import type {
-  MemoryAuditEvent,
   MemoryConversationId,
   MemoryEdgeId,
   MemoryId,
@@ -1342,10 +1336,12 @@ describe("memory handlers", () => {
       });
       const deps = makeDeps({
         memoryVault: reader,
+        memoryDeploymentCeiling: "supervised-coding",
         config: embeddingConfig(),
         configPresent: true,
         localKnowledgeEmbeddingRequest: request,
       });
+      deps.store.updateMemoryAutonomyPolicy("supervised-coding", 0);
       const projectPath = makeVaultDirectory();
       deps.store.createProject(projectPath, "synthetic-capture");
       const chat = deps.store.createChat(projectPath, "synthetic-capture", "synthetic-model");
@@ -1359,6 +1355,7 @@ describe("memory handlers", () => {
       await started;
       const captured = writer.listMemoriesAcrossScopes(writer.listMemoryScopes())[0];
       if (captured === undefined) throw new TypeError("Missing captured synthetic memory");
+      expect(captured.status).toBe("accepted");
       const expectedBody = edited ? "Latest synthetic capture preference" : captured.body;
       if (edited) {
         const result = await handleEditMemory(
@@ -2577,7 +2574,7 @@ describe("memory handlers", () => {
       expect(vault.listTombstonesByScope({ kind: "global" })).toEqual([]);
     });
 
-    it("keeps a pinned live entry and its history when a Chat statement named it", async () => {
+    it("keeps a pinned live entry and its history when a Chat statement named it", () => {
       const vault = makeVault();
       const { first, third } = threeValues(vault);
       vault.updateMemory(third, { pinned: true }, Date.now());
@@ -3004,8 +3001,6 @@ describe("memory handlers", () => {
   });
 });
 
-describe("memory handlers — outcome-driven forgetting (O-V1)", () => {});
-
 // ─── emitServerDiagnostic on storage failures (epic #3233, w4b) ───────────────
 // Before this wave every one of these catch blocks converted a real `MemoryStorageError` (or, for
 // the audit preflight, ANY thrown value) into an opaque response with the underlying cause
@@ -3354,6 +3349,30 @@ describe("the personal memory window (#4214)", () => {
       expect(vault.getMemory(memoryId("active"))?.status).toBe("accepted");
     },
   );
+  it("declines edit, pin and unpin for a proposal with a conflict and leaves the original intact", async () => {
+    const vault = makeVault();
+    const held = vault.insertMemory(
+      makeMemory("held-controls", "Original proposed fact", {
+        scope: { kind: "global" },
+        status: "proposed",
+      }),
+    );
+    const deps = tombstoneDeps(vault);
+    const pin = handlePinMemory(
+      makeCtx("/api/memory/held-controls/pin", {}, { id: held.id }),
+      deps,
+    );
+    const unpin = handleUnpinMemory(
+      makeCtx("/api/memory/held-controls/unpin", {}, { id: held.id }),
+      deps,
+    );
+    const edit = await handleEditMemory(
+      makeCtx("/api/memory/held-controls", { body: "Edited fact" }, { id: held.id }),
+      deps,
+    );
+    expect([pin.status, unpin.status, edit.status]).toEqual([409, 409, 409]);
+    expect(vault.getMemory(held.id)).toEqual(held);
+  });
   it("applies the proposal filter before decoding non-private search candidates", () => {
     const vault = makeVault();
     vault.insertMemory(makeMemory("private", "Synthetic", { scope: personal }));
@@ -3395,6 +3414,37 @@ describe("the personal memory window (#4214)", () => {
     for (const scope of proposalScopes.filter((entry) => entry.kind !== "global")) {
       expect(vault.getMemory(memoryId(scope.kind))?.status).toBe("proposed");
     }
+  });
+  it("rolls back the entire clear if a selected proposal has been replaced before deletion", async () => {
+    const vault = makeVault();
+    vault.insertMemory(makeMemory("private", "Private entry", { scope: personal }));
+    const scope = { kind: "global" } as const;
+    const held = vault.insertMemory(
+      makeMemory("held", "Previous global proposal", { scope, status: "proposed" }),
+    );
+    const removeBatch = vault.deleteMemories;
+    vi.spyOn(vault, "deleteMemories").mockImplementationOnce((batch) => {
+      vault.deleteMemory(held.id, {
+        nowMs: Date.now(),
+        tombstone: false,
+        forgetterSurface: "test",
+      });
+      vault.insertMemory(
+        makeMemory("held", "Replacement accepted fact", { scope, status: "accepted" }),
+      );
+      return removeBatch(batch);
+    });
+    const result = await handleForgetMemories(
+      makeCtx("/api/memory/forget", {
+        acknowledged: true,
+        selector: { kind: "all-in-window" },
+      }),
+      tombstoneDeps(vault),
+    );
+    expect(result.status).toBe(409);
+    expect(vault.getMemory(held.id)?.status).toBe("accepted");
+    expect(vault.getMemory(memoryId("private"))).toBeDefined();
+    expect(vault.listTombstonesByScope(personal)).toHaveLength(0);
   });
   it("rejects a narrowed bulk request without deleting any entries", async () => {
     const vault = makeVault();

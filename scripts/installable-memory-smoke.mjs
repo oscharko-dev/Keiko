@@ -542,7 +542,8 @@ async function main() {
     );
     const correctionId = corrected.memory?.id;
     assert(
-      correctionId === proposalId && corrected.memory.body === "project alpha uses yarn for installs",
+      correctionId === proposalId &&
+        corrected.memory.body === "project alpha uses yarn for installs",
       "the edit did not return the corrected record",
     );
 

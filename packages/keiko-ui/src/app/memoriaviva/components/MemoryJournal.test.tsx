@@ -162,6 +162,15 @@ describe("MemoryJournal loading and ordering", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
+  it("names the learned surface of a retained journal entry", async () => {
+    const capture = makeCapture("with-doc", 100);
+    renderJournal([
+      { ...capture, provenance: { ...capture.provenance, sourceSurface: "attachment" } },
+    ]);
+    const row = await screen.findByTestId("memory-journal-row");
+    expect(row).toHaveTextContent("Surface Chat with an attachment");
+  });
+
   it("sorts arbitrary input newest first and renders refused decisions without content or actions", async () => {
     const oldest = makeCapture("oldest", 100);
     const newest = makeCapture("newest", 300, { outcome: "proposed" });

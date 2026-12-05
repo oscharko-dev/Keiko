@@ -2876,7 +2876,7 @@ describe("desktop chat routes", () => {
     memoryVault.close();
   });
 
-  it("holds an ambient identity statement for review under an operator restriction", async () => {
+  it("preserves an unused identity proposal when an older Chat client tries to accept it", async () => {
     const memoryDir = join(tmp, "memory-vault-ambient-identity-restricted");
     mkdirSync(memoryDir);
     const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
@@ -2924,8 +2924,8 @@ describe("desktop chat routes", () => {
         body: "{}",
       },
     );
-    expect(acceptRes.status).toBe(200);
-    expect(memoryVault.getMemory(proposalId as MemoryId)?.status).toBe("accepted");
+    expect(acceptRes.status).toBe(404);
+    expect(memoryVault.getMemory(proposalId as MemoryId)?.status).toBe("proposed");
     memoryVault.close();
   });
 

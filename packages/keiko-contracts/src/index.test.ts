@@ -566,8 +566,6 @@ describe("keiko-contracts package surface", () => {
     type _MemoryRecord = import("./index.js").MemoryRecord;
     type _MemoryEdge = import("./index.js").MemoryEdge;
     type _MemoryProposal = import("./index.js").MemoryProposal;
-    type _MemoryAcceptance = import("./index.js").MemoryAcceptance;
-    type _MemoryRejection = import("./index.js").MemoryRejection;
     type _MemoryUpdate = import("./index.js").MemoryUpdate;
     type _MemorySupersession = import("./index.js").MemorySupersession;
     type _MemoryPin = import("./index.js").MemoryPin;
@@ -585,8 +583,6 @@ describe("keiko-contracts package surface", () => {
     pin<_MemoryRecord>();
     pin<_MemoryEdge>();
     pin<_MemoryProposal>();
-    pin<_MemoryAcceptance>();
-    pin<_MemoryRejection>();
     pin<_MemoryUpdate>();
     pin<_MemorySupersession>();
     pin<_MemoryPin>();

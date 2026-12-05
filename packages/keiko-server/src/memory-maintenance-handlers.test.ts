@@ -11,11 +11,9 @@ import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
-import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { validateActivityLogOperationRecord } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type {
   CodingWorkbenchMode,
-  MemoryAuditEvent,
   MemoryId,
   MemoryRecord,
   MemoryScope,
@@ -112,20 +110,6 @@ function makeVault(): MemoryVaultStore {
   return vault;
 }
 
-function makeConcurrentVaults(): readonly [MemoryVaultStore, MemoryVaultStore] {
-  const dir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-maintenance-concurrent-"));
-  tmpDirs.push(dir);
-  const options = {
-    memoryDir: dir,
-    vaultKey: Buffer.alloc(32, 67),
-    redactString: (s: string): string => s,
-  };
-  const reader = createMemoryVault(options);
-  const writer = createMemoryVault(options);
-  activeVaults.push(reader, writer);
-  return [reader, writer];
-}
-
 function mid(value: string): MemoryId {
   return value as unknown as MemoryId;
 }
@@ -195,7 +179,11 @@ describe("handleRunMaintenance", () => {
     "leaves an unused private proposal out of maintenance in %s",
     (mode) => {
       const vault = makeVault();
-      const record = insert(vault, { id: "old-proposal", status: "proposed", sensitivity: "public" });
+      const record = insert(vault, {
+        id: "old-proposal",
+        status: "proposed",
+        sensitivity: "public",
+      });
       const result = handleRunMaintenance(makeCtx(), makeUnattendedDeps(vault, mode));
       expect(result.status).toBe(200);
       expect(counts(result).promoted).toBe(0);
@@ -205,7 +193,11 @@ describe("handleRunMaintenance", () => {
 
   it("logs zero proposal selections and keeps historical selection lines readable", () => {
     const reader = makeVault();
-    const record = insert(reader, { id: "old-proposal", status: "proposed", sensitivity: "public" });
+    const record = insert(reader, {
+      id: "old-proposal",
+      status: "proposed",
+      sensitivity: "public",
+    });
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "debug" }));
     try {
@@ -303,14 +295,7 @@ describe("handleRunMaintenance", () => {
       { includeExpired: true, status: ["accepted", "conflicted"] },
       {
         includeExpired: true,
-        status: [
-          "accepted",
-          "rejected",
-          "archived",
-          "forgotten",
-          "conflicted",
-          "expired",
-        ],
+        status: ["accepted", "rejected", "archived", "forgotten", "conflicted", "expired"],
       },
     ]);
     // The planning snapshot excludes superseded history (#4223); its counters are read for exactly
@@ -602,7 +587,13 @@ describe("handleRunMaintenance", () => {
 
   it("excludes proposals from conflict review even in full access", () => {
     const vault = makeVault();
-    for (const id of ["old", "new"]) insert(vault, { id, status: "proposed", sensitivity: "public", body: "Same proposed preference" });
+    for (const id of ["old", "new"])
+      insert(vault, {
+        id,
+        status: "proposed",
+        sensitivity: "public",
+        body: "Same proposed preference",
+      });
     const result = handleRunMaintenance(makeCtx(), makeUnattendedDeps(vault));
     expect(result.body).toMatchObject({ promoted: 0, reviewItemsCreated: 0, reviewItems: [] });
     expect(vault.getMemory(mid("old"))?.status).toBe("proposed");
@@ -788,13 +779,7 @@ describe("handleRunMaintenance — autonomy-mode gate on promotion (ADR-0146 D2)
   });
 });
 
-// A `proposed` record exists solely to be decided by a human. An unattended pass may fade it out of
-// retrieval, but it may NOT destroy it: `proposed -> expired` is the contract's documented terminus
-// for "capture window elapsed before review" (MEMORY_STATUS_TRANSITIONS), and it keeps the record
-// visible in the review queue and recoverable (expired -> accepted / archived / forgotten).
-describe("handleRunMaintenance — un-reviewed proposals are expired, never hard-deleted", () => {
-  const SCOPE = { kind: "user", userId: "u-1" as unknown as MemoryUserId } as const;
-
+describe("handleRunMaintenance — validity-based deletion", () => {
   it("still hard-deletes a record whose explicit validity window elapsed", () => {
     // The validity-expired branch is an author-declared end date, not an un-answered review item.
     const vault = makeVault();

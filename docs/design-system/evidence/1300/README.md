@@ -738,6 +738,20 @@ passed: equivalence harness (427 probes, 0 gated differences), browser capture (
 zero page errors and unexpected API requests), editor capture (14 of 14 reference captures) and
 the accessibility proof (0 serious or critical violations, 0 unresolved incomplete findings).
 
+## MemoriaViva window — 2026-12-05
+
+The four original producers ran on signed source `f487c5339807ec68b07a12a8a29c6bbe4d33b17b`
+in Linux arm64 with Node 26.13.1 and Playwright 1.64.1. The workspace fixture now contains a
+pinned profile fact, a Voice entry and an unused project proposal. In each of the 18 memory-window
+captures the fixture found the profile, search field and both row delete controls. All 108
+workspace captures completed with zero page errors, unexpected API requests, missing selectors,
+error notices, crashed windows or unavailable workspace trust.
+
+The component replay measured 427 probes with zero gated differences. The editor replay measured
+160 probes with zero gated differences and captured all 14 reference pages. The seven-mode axe
+proof recorded zero serious or critical violations and zero unresolved incomplete findings.
+All 16 Issue #1300 freshness checks passed.
+
 ## DOMPurify 3.5.1 lockfile rerun — 2026-12-04
 
 The `dev` repair after PR #4622 raises the root DOMPurify override to 3.5.1 (GHSA-hrxw-jjj6-2g2j), a

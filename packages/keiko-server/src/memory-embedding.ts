@@ -41,7 +41,7 @@ import type {
   MemoryEdgeId,
   MemoryId,
   MemoryRecord,
-  MemoryScope,
+  MemoryStatus,
 } from "@oscharko-dev/keiko-contracts/memory";
 import type {
   MemoryEmbeddingInput,
@@ -847,6 +847,11 @@ function autoLinkRelatedMemories(
 // dedup corpus bound). Scope-local list preserves cross-scope isolation.
 const MAX_DEDUP_NEIGHBORS = 200;
 
+// A fresh accepted fact stands on its own even if the same wording was held in an earlier turn.
+function duplicateStatusesFor(record: MemoryRecord): readonly MemoryStatus[] {
+  return record.status === "accepted" ? ["accepted"] : ["accepted", "proposed"];
+}
+
 function gatherScopeEmbeddings(
   vault: MemoryVaultStore,
   record: MemoryRecord,
@@ -855,7 +860,7 @@ function gatherScopeEmbeddings(
   if (candidate === null) return new Map();
   const ids = vault
     .listMemoryMetadataByScope(record.scope, {
-      status: record.status === "accepted" ? ["accepted"] : ["accepted", "proposed"],
+      status: duplicateStatusesFor(record),
       limit: MAX_DEDUP_NEIGHBORS,
     })
     .map(({ id }) => id);
@@ -875,7 +880,7 @@ function exactLiveDuplicate(
   const wording = sameWordingKey(record.body);
   for (let offset = 0; ; offset += EXACT_BODY_PAGE_ROWS) {
     const page = vault.listMemoryMetadataByBody(record.scope, record.body, {
-      status: record.status === "accepted" ? ["accepted"] : ["accepted", "proposed"],
+      status: duplicateStatusesFor(record),
       limit: EXACT_BODY_PAGE_ROWS,
       offset,
     });

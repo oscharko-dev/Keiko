@@ -61,7 +61,7 @@ export const UI_ASSET_ROOT_SEGMENTS: ReadonlySet<string> = new Set(["_next", "as
 // reducer splits once and not a token run that every other long string list matches as a clone.
 export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
   (
-    "accept action-approvals action-sheet actions activate active activity agent agent-runs " +
+    "action-approvals action-sheet actions activate active activity agent agent-runs " +
     "answer api app-session apply apply-description approval-review approvals approve " +
     "approve-description atlassian-connectors attachments audit authorization " +
     "authorize autonomy-policy bind blame bootstrap branches breakpoints browser build cancel " +
@@ -69,7 +69,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "challenge channel chat chats check citation-preview cleanup client clone code " +
     "codex-subscription coding-sidecar coding-workbench commands commit compact completion " +
     "completions config connect connection connections containers content " +
-    "context control copy correct create credentials deactivate " +
+    "context control copy create credentials deactivate " +
     "deactivation debug delete dependencies description-draft desktop diagnostics diff directories " +
     "document download draft drafts dryrun-figma dryrun-jira edit editor editor-target end " +
     "evaluate events evidence exception-breakpoints execute executions explain export fetch " +
@@ -81,7 +81,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "servers chat-write-approval memory merge messages model-policy models " +
     "native-file-dialog navigate open open-browser operations options order orphans packs pair " +
     "patch-apply pause pin pods policy pr pr-description preflight preview producer profile " +
-    "profiles projects prompt-enhancement proposals propose prove pull push " +
+    "profiles projects prompt-enhancement propose prove pull push " +
     "quality-intelligence questions re-check read readiness recap reconciliation " +
     "recovery-ack refresh regenerate regenerate-stale reindex reject relationships " +
     "remediation remotes rename repair replace-apply replace-preview report repository " +

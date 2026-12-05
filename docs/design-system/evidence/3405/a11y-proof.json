@@ -3,7 +3,7 @@
   "epic": 3403,
   "verdict": "PASS",
   "tool": "axe-core 4.12.1",
-  "cssSha256": "3f6c50d10f141b14c19d3f4959e60146367c28d10e278c9d99c794a47b5fceb6",
+  "cssSha256": "7afe1a81a3896caf0f3f64c282efb07253e854ddb1c981215e35797a3cfb9f42",
   "sourceProvenanceVersion": 2,
   "sourceFiles": [
     {
@@ -84,7 +84,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "3f6c50d10f141b14c19d3f4959e60146367c28d10e278c9d99c794a47b5fceb6"
+      "sha256": "7afe1a81a3896caf0f3f64c282efb07253e854ddb1c981215e35797a3cfb9f42"
     },
     {
       "path": "packages/keiko-ui/src/lib/api.ts",
@@ -100,11 +100,11 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "f7b5b8b116ad1eb29a013027f317d9932f1e46f4dbde32a1f8664b58a52cb6a6"
+      "sha256": "809914648f52a1ec8cf43e97a17193ccfc5abd48e963ed2e25d15b655461a3ce"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "400ae0973456a022b551f4f3d0d6eff5d99d12b6daf8f2ec71c66b51f46d0db7"
+      "sha256": "b48f3a2f0fdb88fd3edac6e8ab01c65b837076289877b238a91a9ae333a107ec"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",

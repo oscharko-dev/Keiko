@@ -106,6 +106,8 @@ function reasonLabel(capture: JournalCapture, t: I18nTranslate): string {
 }
 
 function surfaceLabel(capture: JournalCapture, t: I18nTranslate): string {
+  const source = capture.provenance.sourceSurface;
+  if (source !== undefined) return t(`memoria.surface.${source}`);
   return capture.provenance.initiatorSurface === "voice"
     ? t("memoria.journal.surface.voice")
     : t("memoria.journal.surface.conversationCenter");

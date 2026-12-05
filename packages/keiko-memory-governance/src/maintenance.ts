@@ -5,15 +5,8 @@
 // compute a plan, and applies the plan back to the vault + audit ledger. The split mirrors the
 // consolidation engine: planning is a pure function, application is the impure caller's job.
 //
-// Each record receives AT MOST ONE decision. Priority (highest first):
-// forget > expire > archive > promote. A pinned record is never decayed, expired, archived, or
-// forgotten (its strength is pinned to 1); it may still be promoted since that only strengthens it.
-//
-// DESTRUCTION IS NEVER THE ANSWER TO AN UNANSWERED REVIEW. A `proposed` record exists because the
-// product told the human they would decide it (ADR-0146 D2), so the unattended pass fades it to
-// `expired` (a legal MEMORY_STATUS_TRANSITIONS edge that keeps the row, the review-queue row, and
-// the accepted/archived/forgotten exits) instead of hard-deleting it. Only an author-declared
-// validity window that has elapsed still forgets a non-accepted record.
+// Each eligible record receives at most one decision. Explicit expiration takes precedence over
+// strength-based archival. Pinned records and stored proposals retain their status.
 //
 // Strength model (human-memory analogue):
 //   base         = provenance.confidence                       (calibrated [0,1])
@@ -73,8 +66,6 @@ export interface MemoryMaintenancePolicy {
   readonly archiveMaxStrength: number;
   readonly archiveMinAgeMs: number;
   readonly forgetArchivedMinAgeMs: number;
-  readonly forgetProposedMaxStrength: number;
-  readonly forgetProposedMinAgeMs: number;
   readonly maxForgetPerRun: number;
   // Type-aware decay (systems consolidation / semanticization). Per-type MULTIPLIERS on the base
   // disuse half-life: episodic fades faster (< 1), semantic/procedural/preference persist longer
@@ -93,8 +84,6 @@ export const MEMORY_MAINTENANCE_DEFAULTS: MemoryMaintenancePolicy = {
   archiveMaxStrength: 0.2,
   archiveMinAgeMs: 3 * DAY_MS,
   forgetArchivedMinAgeMs: 30 * DAY_MS,
-  forgetProposedMaxStrength: 0.1,
-  forgetProposedMinAgeMs: 14 * DAY_MS,
   maxForgetPerRun: 25,
 };
 
@@ -263,7 +252,6 @@ interface FadeCandidate {
 }
 
 interface Accumulator {
-  readonly promote: MemoryId[];
   readonly archive: MemoryId[];
   readonly forgetCandidates: FadeCandidate[];
 }
@@ -283,8 +271,7 @@ function applyDecision(acc: Accumulator, c: RecordContext, decision: Decision): 
 }
 
 // Fade-out effects are bounded per run and ordered by ascending strength so the faintest memories
-// go first. Ties break on id for determinism. Expire and forget share the bound so one pass can
-// never fan out past `maxForgetPerRun` writes per effect.
+// go first. Ties break on id for determinism.
 function boundFade(
   candidates: readonly FadeCandidate[],
   maxPerRun: number,
@@ -304,7 +291,6 @@ export function planMemoryMaintenance(
 ): MemoryMaintenancePlan {
   const policy: MemoryMaintenancePolicy = { ...MEMORY_MAINTENANCE_DEFAULTS, ...options.policy };
   const acc: Accumulator = {
-    promote: [],
     archive: [],
     forgetCandidates: [],
   };

@@ -3,6 +3,7 @@
 import { makeMemoryRecord } from "@oscharko-dev/keiko-contracts/memory-fixtures";
 import { seedVault } from "../../../scripts/testing/memory-lab/seed-store.mjs";
 import { Buffer } from "node:buffer";
+import { mkdir } from "node:fs/promises";
 
 const scopes = [
   { kind: "user", userId: "local-operator" },
@@ -27,10 +28,13 @@ records.push(
   }),
 );
 
-if (process.env.KEIKO_OS_KEYCHAIN !== "off" || process.env.KEIKO_MEMORY_KEY === undefined)
+const memoryDir = process.env.KEIKO_MEMORY_DIR;
+if (!memoryDir || process.env.KEIKO_OS_KEYCHAIN !== "off" || !process.env.KEIKO_MEMORY_KEY)
   throw new Error("The certification seed requires an isolated test vault.");
+// A certification invocation gets a new directory. Never insert into a vault that already exists.
+await mkdir(memoryDir, { mode: 0o700 });
 await seedVault({
-  memoryDir: process.env.KEIKO_MEMORY_DIR,
+  memoryDir,
   vaultKey: Buffer.from(process.env.KEIKO_MEMORY_KEY, "base64"),
   plan: { records, edges: [], access: [] },
 });

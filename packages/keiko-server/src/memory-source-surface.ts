@@ -60,14 +60,14 @@ export function contextWithMessageSurface(
 export function storedMemorySurface(
   store: UiStore,
   surface: ConversationMemoryCaptureSurfaceWire,
-  userId: string,
-  answerId: string,
-): SourceSurface {
+  turn: { readonly user: { readonly id: string }; readonly correlationId: string },
+): SourceSurface | undefined {
   if (surface === "voice") return "voice";
-  const user = messageSurface(store.findMessageById(userId));
+  const user = messageSurface(store.findMessageById(turn.user.id));
   if (user !== undefined) return user;
-  const grounding = store.findMessageById(answerId)?.groundedAnswer?.groundingKind;
+  const grounding = store.findMessageById(turn.correlationId)?.groundedAnswer?.groundingKind;
   if (grounding === "connected-context") return "connected-folder";
   if (grounding === "local-knowledge") return "knowledge-pod";
-  return grounding ?? "plain";
+  // An older desktop mark can also be an image or a Git comparison. Its type is unknown.
+  return grounding;
 }

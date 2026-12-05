@@ -554,12 +554,7 @@ export class MemoryLearningRuntime {
         modelId,
         assistantText: turn.assistantText,
         surface: mark.surface,
-        sourceSurface: storedMemorySurface(
-          this.deps.store,
-          mark.surface,
-          turn.user.id,
-          turn.correlationId,
-        ),
+        sourceSurface: storedMemorySurface(this.deps.store, mark.surface, turn),
         correlationId: turn.correlationId,
         parentCorrelationId: passId,
         sourcePosition: turn.user.position,
