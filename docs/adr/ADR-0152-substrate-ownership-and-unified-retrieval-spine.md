@@ -45,9 +45,9 @@ The verified seams already provide the required extension points:
   [`vector-index.ts:194-201`](../../packages/keiko-local-knowledge/src/retrieval/vector-index.ts#L194-L201)).
 - Memory ranking already consumes a caller-supplied semantic score map and otherwise remains a pure
   ranker
-  ([`ranking.ts:87-101`](../../packages/keiko-memory-retrieval/src/ranking.ts#L87-L101)); the current
+  ([`ranking.ts`](../../packages/keiko-memory-retrieval/src/ranking.ts)); the current
   server composition performs the linear semantic sweep
-  ([`memory-retrieval-signals.ts:259-289`](../../packages/keiko-server/src/memory-retrieval-signals.ts#L259-L289)).
+  (`semanticScoresFrom` in [`memory-retrieval-signals.ts`](../../packages/keiko-server/src/memory-retrieval-signals.ts)).
 - Repository search already has a provider-free `SemanticSearchProvider` seam
   ([`repoSearchSemantic.ts:27-30`](../../packages/keiko-workspace/src/repoSearchSemantic.ts#L27-L30)).
   The server implementation creates a request-local vector cache
@@ -103,7 +103,7 @@ must converge on it; a third copy is forbidden. Identity incompatibility fails c
 are consumed.
 
 `keiko-memory-retrieval` remains a pure ranker under ADR-0019 rule 3j
-([`.dependency-cruiser.cjs:508-542`](../../.dependency-cruiser.cjs#L508-L542)). It continues to
+(`adr-0019-direction-3j-memory-retrieval-only-contracts-security` in [`.dependency-cruiser.cjs`](../../.dependency-cruiser.cjs)). It continues to
 receive only `semanticById`; the shared port never becomes a dependency of that package.
 
 > **Implementation status (2026-07-20).** D1 was recorded as decided in this file but was not built

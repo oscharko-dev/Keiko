@@ -30,9 +30,10 @@ configured model gateway, what is never transmitted, and how to delete it.
 
 MemoriaViva is Keiko's local memory surface. It can keep durable facts such as
 user preferences, recurring project routines, accepted outcomes, procedural
-guidance, and corrections that a reviewer approved or that a governed capture
-policy proposed for review. It is not a hosted profile, cloud telemetry, shared
-team memory, or a remote audit upload.
+guidance, and corrections that a reviewer approved, that a governed capture
+policy proposed for review, or that Keiko accepted under the capture rules
+below. It is not a hosted profile, cloud telemetry, shared team memory, or a
+remote audit upload.
 
 Each memory has a scope coordinate:
 
@@ -91,10 +92,13 @@ MemoriaViva exposes separate lifecycle controls:
 - **Tombstone retention** purges expired tombstones through the local vault port
   when a tombstone-retention threshold is configured.
 
-`keiko memory maintain` runs the same bounded maintenance pass as the UI memory
-maintenance route. It can promote strong proposed memories, reinforce frequently
-used memories, decay stale memories, archive faded memories, and forget expired
-or very low-confidence memories. It can also purge tombstones that are older
+`keiko memory maintain` runs the bounded maintenance pass of the UI memory
+maintenance route with one difference: it never promotes a proposed memory to
+accepted, because the command cannot read the mode the person selected. It
+archives faded memories, expires faint proposals nobody reviewed, and forgets
+memories whose stated validity has ended, unless they are accepted, archived or
+kept as history. The maintenance route can also promote strong proposed memories
+when the selected mode allows it. It can also purge tombstones that are older
 than the configured tombstone-retention threshold. Maintenance reports counts
 and review items; it does not print memory bodies.
 
@@ -106,7 +110,7 @@ payload values.
 
 The desktop Digital Twin panel does not store separate MemoriaViva entries in
 browser `localStorage`. MemoriaViva's user-facing memory surface is the
-in-desktop `memoria` window (opened from the launcher or via the `memoria`
+in-desktop `memoria` window (opened from the left rail or via the `memoria`
 `WindowType`, owned by #1295), backed by the local vault and `/api/memory/*`
 routes. The former `/memoriaviva` route stubs were removed in #2894
 (KEIKO-0129); bookmarked deep links fall through the server's `serveStatic`
@@ -142,12 +146,19 @@ model gateway for memory-specific processing:
   credential, provider endpoint, raw log, configured customer identifier, or
   non-public memory candidate, Keiko skips this embedding call and falls back to
   deterministic local retrieval signals.
-- **Salience learning.** After a completed response, Keiko may ask the selected
-  chat model to propose durable user-stated facts for review. This call uses the
-  user draft only; assistant output is not forwarded into the salience prompt.
-  The same memory capture safety check suppresses this call for unsafe turn
-  text, and proposed memories still require governed review before they can be
-  recalled.
+- **Salience learning.** After a Chat turn, Keiko may ask the selected chat
+  model to extract durable facts the person stated. An operator can route this
+  call to another configured model with `KEIKO_MEMORY_SALIENCE_MODEL_ID`. This runs in a learning pass
+  after the turn, never while the person waits (see
+  [MemoriaViva learning passes](./memory/memoria-viva-learning-passes.md)). The call receives the person's text and the assistant's answer. The
+  answer is sent as context only and is never a source of facts: only the
+  person's own words can become a memory, and each fact must carry evidence
+  copied verbatim from the person's text. The same memory capture safety check
+  suppresses this call for unsafe turn text. A routine private fact is accepted
+  without review in every mode, unless an operator configured the Memory ceiling
+  to `governed-assist`; then it waits for review before it can be recalled. A
+  team or project fact follows the selected mode. Confidential and restricted
+  content is refused, not parked for review.
 
 ## What is never transmitted to a model
 
@@ -165,9 +176,6 @@ model gateway for memory-specific processing:
 - **Raw error bodies from the provider.** The BFF runs `redact()` over every
   conversation error message before it is returned to the UI; `sk-…`,
   `ghp_…`, `AKIA…`, `Bearer …` and configured literal secrets are scrubbed.
-- **Assistant output for MemoriaViva salience learning.** Conversation replies
-  are stored in chat history, but they are not forwarded to the separate
-  salience-learning model call.
 
 ## How to delete conversation data
 

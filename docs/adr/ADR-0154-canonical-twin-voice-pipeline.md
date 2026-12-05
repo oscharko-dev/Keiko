@@ -247,7 +247,9 @@ therefore make the same retrieval decisions whether the text originated from typ
 
 Realtime receives none of those bodies. This removes a provider prompt-injection surface and keeps
 evidence and diagnostics body-free. Spoken facts reach MemoriaViva because the canonical user message
-is persisted and processed, not because Realtime receives a second memory tool.
+is persisted and processed, not because Realtime receives a second memory tool. They are learned as a
+typed message is: a clear "Merke dir" or "Vergiss das" at message time, everything else in a later
+learning pass (ADR-0146 D4b, D4d).
 
 ### D6 — Parallel answer routes and tool bridges are removed
 

@@ -1291,7 +1291,8 @@ cancellation; the successful-turn compaction manifest remains separate. These ar
 not provider-measured usage, and no conversation or image content is recorded. With memory on it and
 the grounded `chat.response.message` also count the standing profile and recall (#4228):
 `profileEntryCount`, `profileTokens`, `profileDroppedCount`, `profileRetrievedCount` (profile
-facts the question was about, sent once with recall), `retrievedMemoryCount`,
+facts the question was about, sent once with recall), `retrievedMemoryCount`, `earlierValueCount`
+(earlier, superseded values the retrieved memories carried to the answer),
 `belowFloorMemoryCount` and `semanticFloor` (the cosine floor in force, only with semantic scores),
 never a fact
 ([MemoriaViva standing profile](../memory/memoria-viva-standing-profile.md)).
