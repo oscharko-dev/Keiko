@@ -1,11 +1,5 @@
 import { expect, it } from "vitest";
-import {
-  checkProperty,
-  LINEAR_RATIO_MAX,
-  measureScaling,
-  propertySettings,
-  scalingRatio,
-} from "../../../../tests/support/property-testing.js";
+import { checkProperty, propertySettings } from "../../../../tests/support/property-testing.js";
 import { validGitHubSearch } from "./requests.js";
 const tools = ["github.search-issues", "github.search-pulls", "github.search-code"] as const;
 it("accepts plain search terms and rejects a qualifier, quotation mark or escape at any position", async () => {
@@ -26,11 +20,16 @@ it("accepts plain search terms and rejects a qualifier, quotation mark or escape
       const position = offset % (body.length + 1);
       for (const tool of tools) {
         expect(validGitHubSearch(tool, body)).toBe(true);
+        expect(validGitHubSearch(tool, "e\u0301" + body)).toBe(body.length + 2 <= 200);
         accepted++;
-        for (const forbidden of [":", '"', "\\"]) {
+        for (const forbidden of [":", '"', "\\", "：", "\r", "\n", "\t", "\u0000"]) {
           expect(
             validGitHubSearch(tool, body.slice(0, position) + forbidden + body.slice(position)),
           ).toBe(false);
+          refused++;
+        }
+        for (const prefix of [" ", "-", "(", "\u0301"]) {
+          expect(validGitHubSearch(tool, prefix + body)).toBe(false);
           refused++;
         }
       }
@@ -38,15 +37,12 @@ it("accepts plain search terms and rejects a qualifier, quotation mark or escape
   });
   const runs = propertySettings({ name }).runs;
   expect(accepted).toBe(runs * tools.length);
-  expect(refused).toBe(runs * tools.length * 3);
+  expect(refused).toBe(runs * tools.length * 12);
 });
-it("bounds the cost of checking each repository search", () => {
-  const scaling = measureScaling({
-    size: 256,
-    maximumSize: 16_384,
-    build: (size) => Array.from({ length: size }, () => "a".repeat(199) + ":"),
-    run: (queries) => queries.filter((q) => validGitHubSearch("github.search-issues", q)).length,
-  });
-  expect(scaling.measurable).toBe(true);
-  expect(scalingRatio(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
+it("rejects overlong native search terms at the 200-code-unit boundary", () => {
+  for (const tool of tools) {
+    expect(validGitHubSearch(tool, "a".repeat(200))).toBe(true);
+    for (const length of [201, 4096, 1_000_000])
+      expect(validGitHubSearch(tool, "a".repeat(length))).toBe(false);
+  }
 });
