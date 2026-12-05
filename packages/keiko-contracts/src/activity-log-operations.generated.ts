@@ -20830,6 +20830,18 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         maxLength: 64,
       },
+      attemptDigest: {
+        type: "string",
+        dataClass: "digest",
+        required: false,
+        maxLength: 64,
+      },
+      reconciliationStep: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["verified-no-effect", "released"],
+      },
       targetFailure: {
         type: "string",
         dataClass: "closed-enum",

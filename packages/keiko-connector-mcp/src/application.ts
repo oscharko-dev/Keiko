@@ -41,6 +41,13 @@ function startupGuidance(error: unknown): string {
   return "Startup failed. Check the configuration and access to its local files.";
 }
 
+export function reportStartupFailure(
+  error: unknown,
+  report: (message: string) => void = diagnostics,
+): void {
+  report(startupGuidance(error));
+}
+
 function closeWhenDone(
   server: ReturnType<typeof serveConnectorStdio>,
   state: ConnectorState,
@@ -100,7 +107,7 @@ export async function runConnector<Config extends Configuration>(
       recordStandalone(state.log, connector, startup, "startup", "failed");
       state.close();
     }
-    diagnostics(startupGuidance(error));
+    reportStartupFailure(error);
     process.exitCode = 1;
   }
 }

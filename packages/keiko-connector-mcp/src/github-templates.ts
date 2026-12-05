@@ -99,6 +99,7 @@ async function refreshScopedCatalog(
           cached !== undefined && cached.expiresAt > Date.now()
             ? cached.templates
             : await loadRepository(ports, repository, refuse);
+        signal.throwIfAborted();
         if (templates !== cached?.templates)
           cache.set(repository.id, { templates, expiresAt: Date.now() + CATALOG_TTL_MS });
         for (const template of templates) unique.set(template.identity, template);

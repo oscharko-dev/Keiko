@@ -52082,6 +52082,12 @@
               "required": false
             },
             {
+              "name": "attemptDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": false
+            },
+            {
               "name": "connector",
               "type": "string",
               "dataClass": "closed-enum",
@@ -52110,6 +52116,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "reconciliationStep",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "targetFailure",

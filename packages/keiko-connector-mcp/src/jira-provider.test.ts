@@ -2,6 +2,7 @@ import { mkdtempSync, realpathSync, writeFileSync, mkdirSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import * as activityLog from "@oscharko-dev/keiko-activity-log";
 import type { ConnectorMcpInvocation } from "@oscharko-dev/keiko-mcp";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { field } from "../../../tests/support/jira-managed-remote.js";
@@ -11,10 +12,13 @@ import {
   readPersistedActivityLog,
 } from "../../../tests/support/activity-log-proof.js";
 import { composeJira } from "./jira-provider.js";
+import { recordJiraNoEffect } from "./jira-effects.js";
 import { runJiraMaintenance } from "./jira-maintenance.js";
 import type { ConnectorApplication } from "./application.js";
 import { openConnectorState, type ConnectorState } from "./state.js";
 import { jiraConfig } from "./config.js";
+
+vi.mock("@oscharko-dev/keiko-activity-log", { spy: true });
 
 const SYNTHETIC_TITLE = "Valid synthetic issue title";
 const SYNTHETIC_ISSUE = { key: "SYN-1", id: "10001", fields: { summary: SYNTHETIC_TITLE } };
@@ -483,7 +487,7 @@ it("refuses unpublished v2 state and preserves its journal evidence", async () =
 
 it("releases one uncertain Jira effect only after interactive verification is durably recorded", async () => {
   const remote = fakeJira();
-  await jiraWriteFixture(remote, async (compose, _state, directory) => {
+  await jiraWriteFixture(remote, async (compose, state, directory) => {
     const app = await compose();
     const key = "standalone-manual-original";
     expect(await createWithKey(app, key)).toMatchObject({ outcome: "unknown" });
@@ -492,8 +496,9 @@ it("releases one uncertain Jira effect only after interactive verification is du
       outcome: "not-dispatched",
       reason: "earlier-effect-unsettled",
     });
-    const { actionDigest } = refusal;
-    if (typeof actionDigest !== "string") throw new Error("Missing earlier action digest");
+    const { actionDigest, attemptDigest } = refusal;
+    if (typeof actionDigest !== "string" || typeof attemptDigest !== "string")
+      throw new Error("Missing earlier Jira effect identity");
     const configPath = join(directory, "recovery.json");
     writeFileSync(
       configPath,
@@ -508,52 +513,83 @@ it("releases one uncertain Jira effect only after interactive verification is du
     const confirm = vi.fn<(digest: string) => Promise<boolean>>().mockResolvedValue(false);
     const report = vi.fn();
     const verify = (interactive = true): Promise<number> =>
-      runJiraMaintenance(args, actionDigest, { interactive, confirm, report });
+      runJiraMaintenance(args, attemptDigest, { interactive, confirm, report });
     expect(await verify(false)).toBe(1);
     expect(confirm).not.toHaveBeenCalled();
     expect(await verify()).toBe(1);
     confirm.mockResolvedValue(true);
-    vi.stubEnv("KEIKO_LOG_LEVEL", "warn");
+    const persist = vi.spyOn(activityLog, "persistActivityLogEvents").mockReturnValueOnce(false);
     try {
       expect(await verify()).toBe(1);
     } finally {
-      vi.unstubAllEnvs();
+      persist.mockRestore();
     }
+    expectUncommittedRelease(state, directory, attemptDigest);
     expect(await createWithKey(app, "standalone-still-blocked")).toMatchObject({
       reason: "earlier-effect-unsettled",
     });
     expect(remote.posts()).toBe(1);
-    expect(await verify()).toBe(0);
-    expect(await verify()).toBe(1);
-    expect(confirm).toHaveBeenLastCalledWith(actionDigest);
+    const actual = await vi.importActual<typeof activityLog>("@oscharko-dev/keiko-activity-log");
+    const releaseLog = vi
+      .spyOn(activityLog, "persistActivityLogEvents")
+      .mockImplementationOnce(actual.persistActivityLogEvents)
+      .mockReturnValueOnce(false);
+    vi.stubEnv("KEIKO_LOG_LEVEL", "warn");
+    try {
+      expect(await verify()).toBe(1);
+      expect(report).toHaveBeenLastCalledWith(expect.stringContaining("The fence was released"));
+      expect(await verify()).toBe(0);
+    } finally {
+      releaseLog.mockRestore();
+      vi.unstubAllEnvs();
+    }
+    expect(confirm).toHaveBeenLastCalledWith(attemptDigest);
     expect(remote.posts()).toBe(1);
     const restarted = await compose();
     expect(await createWithKey(restarted, key)).toMatchObject({
       outcome: "unknown",
       replayed: true,
     });
-    expect(
-      await createWithKey(restarted, "standalone-new-after-release", { links: [] }),
-    ).toMatchObject({
+    expect(await createWithKey(restarted, "standalone-new-after-release")).toMatchObject({
       outcome: "unknown",
     });
     expect(remote.posts()).toBe(2);
+    expect(await verify()).toBe(0);
+    const later = await createWithKey(app, "standalone-second-refusal");
+    expect(later).toMatchObject({ reason: "earlier-effect-unsettled", actionDigest });
+    expect(later.attemptDigest).not.toBe(attemptDigest);
     const record = persistedActivityLogLines(
       readPersistedActivityLog(directory),
       "connector.standalone.lifecycle",
-    ).find(
-      (line) => line.includes('"phase":"reconciliation"') && line.includes('"outcome":"ready"'),
-    );
+    ).find((line) => line.includes('"reconciliationStep":"released"'));
     if (record === undefined) throw new Error("Missing durable verification evidence");
     expect(expectActivityLogProof("connector.standalone.lifecycle.line", record)).toMatchObject({
       connector: "jira",
       phase: "reconciliation",
       actionDigest,
+      attemptDigest,
+      reconciliationStep: "released",
       outcome: "ready",
     });
     expect(record).not.toContain(SYNTHETIC_TITLE);
   });
 });
+
+function expectUncommittedRelease(state: ConnectorState, directory: string, attempt: string): void {
+  const exec = state.db.exec.bind(state.db);
+  const failCommit = vi.spyOn(state.db, "exec").mockImplementation((sql) => {
+    if (sql === "COMMIT") throw new Error("Synthetic commit failure");
+    exec(sql);
+  });
+  try {
+    expect(() => recordJiraNoEffect(state, directory, attempt)).toThrow(/commit failure/u);
+  } finally {
+    failCommit.mockRestore();
+  }
+  const raw = readPersistedActivityLog(directory);
+  expect(raw).toContain('"reconciliationStep":"verified-no-effect"');
+  expect(raw).not.toContain('"reconciliationStep":"released"');
+}
 
 async function createWithKey(
   app: ConnectorApplication,

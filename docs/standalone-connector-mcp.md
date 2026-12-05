@@ -108,20 +108,21 @@ survives restarts and blocks another attempt at the same uncertain effect, even 
 different Jira arguments produce the same primary request. If Jira account verification or
 journal access is unavailable, the result stays `pending`. Retry with the original key once
 access returns. `not-dispatched` with `earlier-effect-unsettled` means the current call never
-reached Jira and identifies the earlier action by `actionDigest`.
+reached Jira. The result gives the earlier `actionDigest` and the unique `attemptDigest` for
+the recorded write.
 
 If you independently verify in Jira that the earlier action had no effect, run the Jira entry
 point from your own terminal with the same owner-private configuration and state:
 
 ```sh
-keiko-jira-mcp --config /absolute/path/to/jira.json --record-no-effect ACTION_DIGEST
+keiko-jira-mcp --config /absolute/path/to/jira.json --record-no-effect ATTEMPT_DIGEST
 ```
 
-Replace `ACTION_DIGEST` with the full digest from the refusal and type it again at the prompt.
-This records your verification for that one action in the journal and the Activity Log. The
-original write key still returns its recorded outcome. Use a fresh key for a new write. If Jira
-did apply the effect or you cannot verify what happened, leave the original action in place
-and reconcile in Jira.
+Replace `ATTEMPT_DIGEST` with the full `attemptDigest` from the refusal and type it again at the
+prompt. The Activity Log records the verification and records the release after the journal
+commits it. The original write key still returns its recorded outcome. Use a fresh key for a
+new write. If Jira did apply the effect or you cannot verify what happened, leave the original
+attempt in place and reconcile in Jira.
 
 The server uses stdout for MCP frames and stderr for short diagnostics. Its standalone
 state holds the drafts, the mutation journal and the body-free Activity Log. Protect the

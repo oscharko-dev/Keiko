@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "761f8a5f3424d389734ab3d015ac950d8ed11542daab2911d82989ca1849dda0",
+    "catalogDigest": "bc538f03cf3d9a81bdb90a5bc1c79d61da188f1b0f1b8389c8df2642437c921f",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -21666,6 +21666,18 @@
             "required": false,
             "maxLength": 64
           },
+          "attemptDigest": {
+            "type": "string",
+            "dataClass": "digest",
+            "required": false,
+            "maxLength": 64
+          },
+          "reconciliationStep": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["verified-no-effect", "released"]
+          },
           "targetFailure": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -21686,8 +21698,8 @@
         "failureClasses": ["standalone-connector"],
         "proofIds": ["connector.standalone.lifecycle.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-mcp/src/activity.ts:68",
-        "emitterSites": ["packages/keiko-connector-mcp/src/activity.ts:126"]
+        "registrationSite": "packages/keiko-connector-mcp/src/activity.ts:82",
+        "emitterSites": ["packages/keiko-connector-mcp/src/activity.ts:147"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -121136,6 +121148,12 @@
                   "required": false
                 },
                 {
+                  "name": "attemptDigest",
+                  "type": "string",
+                  "dataClass": "digest",
+                  "required": false
+                },
+                {
                   "name": "connector",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -121164,6 +121182,12 @@
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "reconciliationStep",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
                 },
                 {
                   "name": "targetFailure",
@@ -128556,7 +128580,7 @@
     {
       "op": "connector.standalone.lifecycle",
       "category": "process",
-      "site": "packages/keiko-connector-mcp/src/activity.ts:71",
+      "site": "packages/keiko-connector-mcp/src/activity.ts:85",
       "package": "keiko-connector-mcp"
     },
     {

@@ -286,17 +286,22 @@ function protocolFixture(
 
 async function declinePublication(
   capable: ReturnType<typeof protocolFixture>,
+  version: string,
   params: object,
   deliveries: readonly object[],
 ): Promise<void> {
   const first = await capable.publish(params);
   expect(deliveries).toEqual([]);
-  if (first.method === "elicitation/create" && first.id !== undefined) {
+  if (version === "2025-11-25" || version === "2025-06-18") {
+    expect(first).toMatchObject({ method: "elicitation/create" });
+    if (first.id === undefined) throw new Error("Missing legacy elicitation request");
     capable.write({ id: first.id, result: { action: "decline" } });
     expect(await capable.next()).toMatchObject({
       result: { isError: true, structuredContent: { reason: "confirmation-declined" } },
     });
-  } else if (first.result?.requestState !== undefined) {
+  } else if (version === "2026-07-28") {
+    expect(first).toMatchObject({ result: { resultType: "input_required" } });
+    if (first.result?.requestState === undefined) throw new Error("Missing signed input request");
     expect(
       await capable.publish({
         ...params,
@@ -350,7 +355,7 @@ it.each(CONNECTOR_MCP_PROTOCOL_VERSIONS)(
       expect(await enabled.publish(params)).toMatchObject({
         result: { isError: true, structuredContent: { reason: "confirmation-unavailable" } },
       });
-      await declinePublication(capable, params, f.fixtureRemote.deliveries);
+      await declinePublication(capable, version, params, f.fixtureRemote.deliveries);
       expect(await disabled.publish(params)).toMatchObject({ error: { code: -32602 } });
       expect(f.fixtureRemote.deliveries).toEqual([]);
       expect(reader.fixtureRemote.deliveries).toEqual([]);
@@ -394,7 +399,7 @@ it("coalesces and caches prompt refreshes, preserving templates from reachable r
 it("reports an incomplete scoped template refresh when its deadline expires", async () => {
   const deadline = new AbortController();
   const f = fixture(false, [REPO, UNAVAILABLE_REPO], (path) => {
-    if (path.endsWith("/review.md")) deadline.abort();
+    if (path.endsWith("/review.md") && !deadline.signal.aborted) deadline.abort();
   });
   const app = await f.compose();
   const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
@@ -404,6 +409,9 @@ it("reports an incomplete scoped template refresh when its deadline expires", as
     });
     expect(f.fixtureRemote.remoteReads.some((path) => path.endsWith("/review.md"))).toBe(true);
     expect(f.fixtureRemote.remoteReads).not.toContain("/repositories/9/commits");
+    expect(await app.templates(new AbortController().signal)).toMatchObject([
+      { title: "Team Review" },
+    ]);
   } finally {
     timeout.mockRestore();
     f.close();

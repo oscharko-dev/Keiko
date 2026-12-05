@@ -73,10 +73,11 @@ reconciliation when its outcome is uncertain. The journal binds the write key to
 arguments and records the normalized primary request digest in the transaction that admits
 dispatch. A different key with the same uncertain effect cannot dispatch. If the connector
 cannot verify the account or read the journal, it returns an unresolved outcome. When a prior
-effect blocks a new write, the refusal identifies the earlier action digest. After verifying
-that Jira made no change, the local state owner may record that finding for one action in
-an interactive terminal. The original observation stays in the journal, and recording the
-finding sends no Jira request.
+effect blocks a new write, the refusal identifies the earlier action and the exact attempt.
+After verifying that Jira made no change, the local state owner may record that finding for
+that attempt in an interactive terminal. The Activity Log records verification before the
+journal can commit the release and records the release after the commit. The original
+observation stays in the journal, and recording the finding sends no Jira request.
 
 ## Verification
 

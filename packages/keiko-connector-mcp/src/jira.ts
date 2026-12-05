@@ -6,13 +6,13 @@ import { jiraConfig } from "./config.js";
 import { runJiraMaintenance } from "./jira-maintenance.js";
 import { composeJira } from "./jira-provider.js";
 
-async function confirmNoEffect(actionDigest: string): Promise<boolean> {
+async function confirmNoEffect(attemptDigest: string): Promise<boolean> {
   const terminal = createInterface({ input: process.stdin, output: process.stderr });
   try {
     const answer = await terminal.question(
-      `Independently verify that Jira applied no effect for action ${actionDigest}.\nType the full action digest to record that finding: `,
+      `Independently verify that Jira applied no effect for attempt ${attemptDigest}.\nType the full attempt digest to record that finding: `,
     );
-    return answer === actionDigest;
+    return answer === attemptDigest;
   } finally {
     terminal.close();
   }

@@ -146,7 +146,7 @@ function dispatch(
         data: {
           outcome: "not-dispatched",
           reason: "earlier-effect-unsettled",
-          actionDigest: error.actionDigest,
+          ...error.earlier,
           guidance: "Verify the earlier Jira effect before attempting this operation again.",
         },
       };

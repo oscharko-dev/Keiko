@@ -1,5 +1,6 @@
 import {
   appendDurableServerLogBatch,
+  persistActivityLogEvents,
   resolveServerLogThreshold,
   type ServerLogEvent,
   type ServerLogSink,
@@ -63,8 +64,21 @@ interface JournalEvidence {
   readonly journalOutcome: (typeof JOURNAL_OUTCOMES)[number];
   readonly actionDigest: string;
 }
+const RECONCILIATION_STEPS = ["verified-no-effect", "released"] as const;
+export interface JiraResolutionReceipt {
+  readonly actionDigest: string;
+  readonly attemptDigest: string;
+  readonly correlationId: string;
+}
+type ReconciliationStep = (typeof RECONCILIATION_STEPS)[number];
 type StandaloneEvidence =
-  JournalEvidence | { readonly actionDigest: string } | { readonly targetFailure: TargetFailure };
+  | JournalEvidence
+  | {
+      readonly actionDigest?: string;
+      readonly attemptDigest: string;
+      readonly reconciliationStep?: ReconciliationStep;
+    }
+  | { readonly targetFailure: TargetFailure };
 const STANDALONE = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -99,6 +113,13 @@ const STANDALONE = defineActivityLogOperation({
       values: JOURNAL_OUTCOMES,
     },
     actionDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    attemptDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    reconciliationStep: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: RECONCILIATION_STEPS,
+    },
     targetFailure: {
       type: "string",
       dataClass: "closed-enum",
@@ -185,10 +206,13 @@ export function durableJournalEvidence(directory: string): RecordConnectorMutati
 
 export function durableJiraResolution(
   directory: string,
-  correlationId: string,
-  actionDigest: string,
-): void {
-  durableLog(directory).write(
-    standaloneEvent("jira", correlationId, "reconciliation", "ready", { actionDigest }),
-  );
+  { correlationId, ...receipt }: JiraResolutionReceipt,
+  reconciliationStep: ReconciliationStep,
+): boolean {
+  return persistActivityLogEvents(directory, [
+    standaloneEvent("jira", correlationId, "reconciliation", "ready", {
+      ...receipt,
+      reconciliationStep,
+    }),
+  ]);
 }

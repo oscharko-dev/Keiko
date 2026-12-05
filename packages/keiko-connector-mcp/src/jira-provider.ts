@@ -31,7 +31,12 @@ import type { ApplicationPorts, ConnectorApplication } from "./application.js";
 import { recordStandalone, type TargetFailure } from "./activity.js";
 import { standaloneCatalog, type StandaloneInvocation } from "./catalog.js";
 import { persistedDrafts } from "./drafts.js";
-import { EarlierJiraEffect, findUnsettledJiraEffect, jiraEffectGuard } from "./jira-effects.js";
+import {
+  EarlierJiraEffect,
+  findUnsettledJiraEffect,
+  jiraEffectGuard,
+  type EarlierEffect,
+} from "./jira-effects.js";
 import { jiraHttp } from "./jira-http.js";
 import { jiraTemplates } from "./jira-templates.js";
 
@@ -197,17 +202,17 @@ async function executeJiraWrite(
     beforePrimaryDispatch: effect.admit,
   });
   const earlier = effect.blocker();
-  if (earlier !== undefined) refuseEarlierEffect(ports.state, intent, { actionDigest: earlier });
+  if (earlier !== undefined) refuseEarlierEffect(ports.state, intent, earlier);
   return result;
 }
 
 function refuseEarlierEffect(
   state: ApplicationPorts["state"],
   intent: JiraChatToolMutationIntent,
-  effect: { readonly actionDigest: string },
+  effect: EarlierEffect,
 ): never {
   recordStandalone(state.log, "jira", intent.correlationId, "mutation", "refused", effect);
-  throw new EarlierJiraEffect(effect.actionDigest);
+  throw new EarlierJiraEffect(effect);
 }
 
 function jiraConfirmation(
@@ -228,7 +233,7 @@ function priorJiraIntent(
   journal: NonNullable<JiraMutationExecution["journal"]>,
   intent: JiraChatToolMutationIntent,
   recordFailure: JiraMutationExecution["recordFailure"],
-): "fresh" | "replay" | "conflict" | "unavailable" | { readonly actionDigest: string } {
+): "fresh" | "replay" | "conflict" | "unavailable" | EarlierEffect {
   try {
     const existing = journal.find(intent.invocationId);
     if (existing !== undefined && existing.actionDigest !== intent.actionDigest) return "conflict";
@@ -242,8 +247,7 @@ function priorJiraIntent(
     if (typeof abandoned?.id === "string")
       journal.settle(abandoned.id, "not-dispatched", undefined, undefined, { reason: "cancelled" });
     if (existing !== undefined) return "replay";
-    const actionDigest = findUnsettledJiraEffect(state.db, intent);
-    return actionDigest === undefined ? "fresh" : { actionDigest };
+    return findUnsettledJiraEffect(state.db, intent) ?? "fresh";
   } catch (error) {
     recordFailure(intent.correlationId, error);
     return "unavailable";

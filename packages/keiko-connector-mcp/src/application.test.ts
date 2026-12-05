@@ -1,9 +1,10 @@
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
+import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { serveConnectorStdio } from "@oscharko-dev/keiko-mcp";
 import { SafeArtifactFileError } from "@oscharko-dev/keiko-security/fs-hardening";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi, type Mock } from "vitest";
 import { runConnector, type ConnectorApplication } from "./application.js";
 import { InputError, jiraConfig, loadConfiguration, type JiraConfig } from "./config.js";
 import { openConnectorState, type ConnectorState } from "./state.js";
@@ -39,12 +40,12 @@ const APP: ConnectorApplication = {
 };
 
 function fixtureState(): ConnectorState & {
-  log: { write: ReturnType<typeof vi.fn> };
+  log: { write: Mock<(event: ServerLogEvent) => void> };
 } {
   const db = new DatabaseSync(":memory:");
   return {
     db,
-    log: { write: vi.fn() },
+    log: { write: vi.fn<(event: ServerLogEvent) => void>() },
     journal: (): never => {
       throw new Error("Startup reached the mutation journal");
     },
