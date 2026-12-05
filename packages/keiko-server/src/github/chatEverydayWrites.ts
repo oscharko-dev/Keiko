@@ -7,6 +7,7 @@ import {
   executeGitHubMutation,
   executeGitHubMerge,
   previewGitHubMerge,
+  previewGitHubIssueRemovals,
   type GitHubEverydayWriteInput,
   type GitHubMergePin,
   type GitHubReviewJournal,
@@ -129,6 +130,12 @@ async function prepare(
     repository: `${repository.owner}/${repository.name}`,
     repositoryId: repository.id,
   };
+  if (operation === "github.update-issue") {
+    const changes = await previewGitHubIssueRemovals(input, session.read);
+    return "reason" in changes
+      ? refusal(input, changes.reason)
+      : { confirmation: { ...confirmation, ...changes } };
+  }
   if (operation !== "github.merge-pull-request") return { confirmation };
   if (!requestedMerge(session.text, input)) return refusal(input, "confirmation-required");
   const ready = await previewGitHubMerge(input.binding, input.arguments, session.read);
@@ -212,6 +219,12 @@ async function execute(
         number: prepared.pin.number,
       },
     };
+  }
+  if (prepared.confirmation.issueRemovals !== undefined) {
+    const changes = await previewGitHubIssueRemovals(input, ports.read);
+    if ("reason" in changes) return refusal(input, changes.reason);
+    if (canonicalise(changes.issueRemovals) !== canonicalise(prepared.confirmation.issueRemovals))
+      return refusal(input, "approval-stale");
   }
   const result = await executeGitHubMutation(
     input.operation,
@@ -299,7 +312,12 @@ export async function executeChatGitHubWrite(
       scope: session.configurationDigest,
       instance: input.binding.endpoints.restUrl,
       account: input.binding.accountId,
-      target: prepared.confirmation,
+      target: {
+        operation: input.operation,
+        repository: prepared.confirmation.repository,
+        repositoryId: input.repository.id,
+        ...(prepared.pin ? { merge: prepared.confirmation.merge } : {}),
+      },
       fields: { ...input.arguments, repository: prepared.confirmation.repository },
     }),
   );

@@ -93,6 +93,7 @@ export {
   GITHUB_RESOLVE_THREAD,
   type GitHubEverydayWriteInput,
 } from "./github-provider/writeDispatcher.js";
+export { previewGitHubIssueRemovals } from "./github-provider/issueRemovals.js";
 export { executeGitHubMutation } from "./github-provider/everydayMutation.js";
 export {
   executeGitHubMerge,

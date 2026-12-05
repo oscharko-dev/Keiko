@@ -124,6 +124,57 @@ describe("Jira Chat write approvals", () => {
     await userEvent.click(screen.getByRole("button", { name: "Approve this action" }));
     expect(decide).toHaveBeenCalledExactlyOnceWith(view, "approve");
   });
+  it("names the labels, assignees and milestone that a GitHub update removes", async () => {
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-1",
+      approvalId: "approval-1",
+      operation: "github.update-issue",
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      githubMutation: {
+        operation: "github.update-issue",
+        repository: "fixture/project",
+        repositoryId: 9,
+        issueRemovals: {
+          removedLabels: ["needs-triage", "P1"],
+          removedAssignees: ["former-assignee"],
+          removedMilestone: 27,
+        },
+      },
+    };
+    render(
+      <JiraWriteApproval
+        approval={view}
+        call={{
+          id: "call-1",
+          name: "github_write",
+          arguments: { number: 3, labels: ["bug"], assignees: [], milestone: null },
+        }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={vi.fn()}
+      />,
+    );
+    await ready();
+    const details = screen.getByRole("group", { name: "Proposed action details" });
+    for (const text of [
+      "Labels to remove",
+      "needs-triage",
+      "P1",
+      "Assignees to remove",
+      "former-assignee",
+      "Milestone to remove",
+      "27",
+      "bug",
+    ])
+      expect(details).toHaveTextContent(text);
+  });
+
   it("keeps a failed decision unavailable until a state-only refresh and never retries the POST", async () => {
     const diagnostic = vi.spyOn(diagnostics, "reportClientDiagnostic");
     const view = approval();
