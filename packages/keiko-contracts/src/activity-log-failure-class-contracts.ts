@@ -11498,17 +11498,20 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       failure: [
         "voice.live-dictation.capacity-rejected",
         "voice.live-dictation.initial-frame-timeout",
+        "voice.transport.opening-refused",
       ],
       loss: [],
     },
     requiredCausalOperations: [
       "voice.live-dictation.capacity-rejected",
       "voice.live-dictation.initial-frame-timeout",
+      "voice.transport.opening-refused",
     ],
     requiredLossOperations: [],
     requiredProofOperations: [
       "voice.live-dictation.capacity-rejected",
       "voice.live-dictation.initial-frame-timeout",
+      "voice.transport.opening-refused",
     ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [],

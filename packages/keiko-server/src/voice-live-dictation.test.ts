@@ -9,19 +9,23 @@ import {
 
 import { IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
-import { Duplex } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WebSocketServer } from "ws";
+import {
+  FakeVoiceUpgradeSocket,
+  sendClientFrame,
+} from "../../../tests/support/voice-upgrade-socket.js";
 import type { GatewayConfig } from "@oscharko-dev/keiko-model-gateway";
 import {
   createVoiceLiveDictationPlane,
   liveDictationSessionAtCap,
-  liveDictationSocketExceedsCap,
   MAX_ACTIVE_LIVE_DICTATION_SESSIONS,
   MAX_OPEN_LIVE_DICTATION_SOCKETS,
   resolveRequestedTranscriptionLanguage,
   VOICE_LIVE_TRANSCRIBE_PATH,
 } from "./voice-live-dictation.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
+import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import {
@@ -56,8 +60,6 @@ describe("live dictation admission limits (#3190)", () => {
 
   it("keeps a separate, looser cap on raw sockets", () => {
     expect(MAX_OPEN_LIVE_DICTATION_SOCKETS).toBe(MAX_ACTIVE_LIVE_DICTATION_SESSIONS * 4);
-    expect(liveDictationSocketExceedsCap(MAX_OPEN_LIVE_DICTATION_SOCKETS)).toBe(false);
-    expect(liveDictationSocketExceedsCap(MAX_OPEN_LIVE_DICTATION_SOCKETS + 1)).toBe(true);
   });
 });
 
@@ -111,24 +113,6 @@ describe("voice-live-dictation Activity Log proofs (#3532)", () => {
     ],
   };
 
-  // A real (fake-transport) Duplex, so `ws`'s own handshake/receiver code runs unmodified — only
-  // the byte transport is fake. Mirrors the established `Duplex`-subclass fake socket in
-  // coding-app-session/sessionStreamLifecycle.test.ts.
-  class FakeUpgradeSocket extends Duplex {
-    public override _read(): void {
-      // This fake transport never produces inbound bytes; neither proof below needs a client frame
-      // to arrive on the wire.
-    }
-
-    public override _write(
-      _chunk: Buffer,
-      _encoding: BufferEncoding,
-      callback: (error?: Error | null) => void,
-    ): void {
-      callback();
-    }
-  }
-
   function liveDictationDeps(): UiHandlerDeps {
     return {
       config: REALTIME_CAPABLE_CONFIG,
@@ -149,8 +133,11 @@ describe("voice-live-dictation Activity Log proofs (#3532)", () => {
 
   // Builds one fake upgrade request/socket pair accepted by isAllowedHost + isVoiceRealtimeCapable
   // and by `ws`'s own header validation (a well-formed Sec-WebSocket-Key/Version).
-  function fakeUpgrade(): { readonly req: IncomingMessage; readonly socket: FakeUpgradeSocket } {
-    const socket = new FakeUpgradeSocket();
+  function fakeUpgrade(): {
+    readonly req: IncomingMessage;
+    readonly socket: FakeVoiceUpgradeSocket;
+  } {
+    const socket = new FakeVoiceUpgradeSocket();
     const req = new IncomingMessage(socket as unknown as Socket);
     req.method = "GET";
     req.url = VOICE_LIVE_TRANSCRIBE_PATH;
@@ -181,16 +168,27 @@ describe("voice-live-dictation Activity Log proofs (#3532)", () => {
     const deps = liveDictationDeps();
     const plane = createVoiceLiveDictationPlane({ port: TEST_PORT, handlerDeps: () => deps });
     vi.useFakeTimers();
+    const upgrades = vi.spyOn(WebSocketServer.prototype, "handleUpgrade");
 
     for (let admitted = 0; admitted < MAX_OPEN_LIVE_DICTATION_SOCKETS; admitted += 1) {
       const { req, socket } = fakeUpgrade();
       plane.handleUpgrade(req, socket, Buffer.alloc(0));
     }
     expect(sink.events).toHaveLength(0);
+    expect(upgrades).toHaveBeenCalledTimes(MAX_OPEN_LIVE_DICTATION_SOCKETS);
+    const pendingTimers = vi.getTimerCount();
 
     const { req, socket } = fakeUpgrade();
     const accepted = plane.handleUpgrade(req, socket, Buffer.alloc(0));
     expect(accepted).toBe(true);
+
+    // Refused as a plain HTTP answer before ws sees the upgrade: nothing is tracked or timed.
+    expect(upgrades).toHaveBeenCalledTimes(MAX_OPEN_LIVE_DICTATION_SOCKETS);
+    expect(vi.getTimerCount()).toBe(pendingTimers);
+    expect(socket.writtenText()).toMatch(/^HTTP\/1\.1 503 /u);
+    expect(socket.writtenText()).toContain("Connection: close");
+    expect(socket.closeCodes()).toEqual([]);
+    expect(socket.writableEnded).toBe(true);
 
     const rejections = sink.events.filter(
       (event) => event.op === "voice.live-dictation.capacity-rejected",
@@ -206,6 +204,150 @@ describe("voice-live-dictation Activity Log proofs (#3532)", () => {
       observedCount: MAX_OPEN_LIVE_DICTATION_SOCKETS + 1,
       errorKind: "rate-limited",
     });
+  });
+
+  it("logs no second outcome when the opening frame deadline passes on an already refused socket", async () => {
+    const sink = captureServerLog();
+    const deps = liveDictationDeps();
+    const plane = createVoiceLiveDictationPlane({
+      port: TEST_PORT,
+      handlerDeps: () => deps,
+      initialFrameTimeoutMs: 1_000,
+    });
+    vi.useFakeTimers();
+    const { req, socket } = fakeUpgrade();
+    plane.handleUpgrade(req, socket, Buffer.alloc(0));
+
+    vi.advanceTimersByTime(900);
+    await sendClientFrame(socket, "not json");
+    expect(socket.closeCodes()).toEqual([1008]);
+    vi.advanceTimersByTime(200);
+
+    expect(
+      sink.events.filter((event) => event.op === "voice.live-dictation.initial-frame-timeout"),
+    ).toEqual([]);
+  });
+
+  function openingRefusals(sink: BufferedServerLogSink): BufferedServerLogSink["events"] {
+    return sink.events.filter((event) => event.op === "voice.transport.opening-refused");
+  }
+
+  function liveSessionCreate(overrides: Record<string, unknown>): string {
+    return JSON.stringify({
+      protocolVersion: "1",
+      sessionId: "sess-live-0",
+      seq: 0,
+      direction: "client-to-host",
+      kind: "session.create",
+      idempotencyKey: "idem-live-0",
+      requestedProfile: "full-realtime",
+      negotiationMode: "proxied-sdp",
+      ...overrides,
+    });
+  }
+
+  const liveRefusals: readonly {
+    readonly reason: string;
+    readonly frame: string;
+  }[] = [
+    { reason: "invalid-opening-frame", frame: "not json" },
+    { reason: "expected-session-create", frame: JSON.stringify({ kind: "something-else" }) },
+    {
+      reason: "dialogue-fields-not-accepted",
+      frame: liveSessionCreate({ chatContext: { chatId: "any-chat" } }),
+    },
+    {
+      reason: "invalid-session-identifiers",
+      frame: liveSessionCreate({ idempotencyKey: "has a space" }),
+    },
+    {
+      reason: "profile-mismatch",
+      frame: liveSessionCreate({ requestedProfile: "speech-to-text", negotiationMode: "disabled" }),
+    },
+    {
+      reason: "invalid-transcription-language",
+      frame: liveSessionCreate({ transcriptionLanguage: "1" }),
+    },
+  ];
+
+  it.each(liveRefusals)(
+    "records one body-free line for $reason under the socket's correlation id",
+    async ({ reason, frame }) => {
+      const sink = captureServerLog();
+      const deps = liveDictationDeps();
+      const plane = createVoiceLiveDictationPlane({ port: TEST_PORT, handlerDeps: () => deps });
+      vi.useFakeTimers();
+      const { req, socket } = fakeUpgrade();
+      plane.handleUpgrade(req, socket, Buffer.alloc(0));
+
+      await sendClientFrame(socket, frame);
+
+      expect(socket.closeCodes()).toEqual([1008]);
+      const lines = openingRefusals(sink);
+      expect(lines).toHaveLength(1);
+      const persisted = expectActivityLogProof(
+        "voice.transport.opening-refused.reason",
+        formatActivityLogProofLine(lines[0] ?? {}),
+      );
+      expect(persisted).toMatchObject({ transport: "live-dictation", reason });
+      expect(persisted.correlationId).not.toBe(UNKNOWN_CORRELATION_ID);
+      expect(JSON.stringify(persisted)).not.toContain("any-chat");
+    },
+  );
+
+  it("drops every frame that arrives after the socket was refused", async () => {
+    const sink = captureServerLog();
+    const deps = liveDictationDeps();
+    const plane = createVoiceLiveDictationPlane({ port: TEST_PORT, handlerDeps: () => deps });
+    vi.useFakeTimers();
+    const { req, socket } = fakeUpgrade();
+    plane.handleUpgrade(req, socket, Buffer.alloc(0));
+
+    await sendClientFrame(socket, "not json");
+    await sendClientFrame(socket, "still not json");
+    await sendClientFrame(socket, "and again");
+
+    expect(socket.closeCodes()).toEqual([1008]);
+    expect(openingRefusals(sink)).toHaveLength(1);
+  });
+
+  it("records the session cap with the socket's correlation id", async () => {
+    const sink = captureServerLog();
+    const deps = liveDictationDeps();
+    const plane = createVoiceLiveDictationPlane({ port: TEST_PORT, handlerDeps: () => deps });
+    vi.useFakeTimers();
+    for (let n = 0; n < MAX_ACTIVE_LIVE_DICTATION_SESSIONS; n += 1) {
+      const { req, socket } = fakeUpgrade();
+      plane.handleUpgrade(req, socket, Buffer.alloc(0));
+      await sendClientFrame(
+        socket,
+        liveSessionCreate({
+          sessionId: `sess-live-${String(n)}`,
+          idempotencyKey: `idem-${String(n)}`,
+        }),
+      );
+      expect(socket.closeCodes()).toEqual([]);
+    }
+
+    const { req, socket } = fakeUpgrade();
+    plane.handleUpgrade(req, socket, Buffer.alloc(0));
+    await sendClientFrame(socket, liveSessionCreate({}));
+
+    expect(socket.closeCodes()).toEqual([1013]);
+    const rejections = sink.events.filter(
+      (event) => event.op === "voice.live-dictation.capacity-rejected",
+    );
+    expect(rejections).toHaveLength(1);
+    const persisted = expectActivityLogProof(
+      "voice.live-dictation.capacity-rejected.count",
+      formatActivityLogProofLine(rejections[0] ?? {}),
+    );
+    expect(persisted).toMatchObject({
+      transport: "live-dictation",
+      reason: "active-session-cap",
+      observedCount: MAX_ACTIVE_LIVE_DICTATION_SESSIONS,
+    });
+    expect(persisted.correlationId).not.toBe(UNKNOWN_CORRELATION_ID);
   });
 
   it("resolves voice.live-dictation.initial-frame-timeout.deadline when no session.create frame arrives in time", () => {

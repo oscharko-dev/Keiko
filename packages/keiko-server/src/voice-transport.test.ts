@@ -1,12 +1,24 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RawData, WebSocket } from "ws";
+import { emitServerDiagnostic } from "./diagnostics-log.js";
 import {
   closeRejectedSocket,
   isRejectedVoiceSocket,
   rawDataByteLength,
   rawDataToString,
+  VOICE_REJECT_TERMINATE_TIMEOUT_MS,
 } from "./voice-transport.js";
+
+vi.mock("./diagnostics-log.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./diagnostics-log.js")>()),
+  emitServerDiagnostic: vi.fn(),
+}));
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.mocked(emitServerDiagnostic).mockClear();
+});
 
 const frames: readonly {
   name: string;
@@ -58,5 +70,41 @@ describe("voice transport: refusing a socket", () => {
     expect(socket.listenerCount("error")).toBe(1);
     expect(socket.listenerCount("close")).toBe(1);
     socket.terminate();
+  });
+});
+
+class ThrowingTerminateSocket extends RecordingSocket {
+  public override terminate(): void {
+    throw new Error("socket already destroyed");
+  }
+}
+
+describe("voice transport: a refused socket that cannot be terminated", () => {
+  it("records the failure under the socket's correlation id once the grace ends", () => {
+    vi.useFakeTimers();
+    const ws = new ThrowingTerminateSocket() as unknown as WebSocket;
+
+    closeRejectedSocket(ws, 1008, "refused", "corr-terminate-failure");
+    expect(emitServerDiagnostic).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(VOICE_REJECT_TERMINATE_TIMEOUT_MS);
+
+    expect(emitServerDiagnostic).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(emitServerDiagnostic).mock.calls[0]?.[1]).toMatchObject({
+      correlationId: "corr-terminate-failure",
+      operation: "voice.transport.terminate-rejected-socket",
+      source: "voice.transport",
+      errorClass: "Error",
+    });
+  });
+
+  it("does not record anything when the peer acknowledges the close in time", () => {
+    vi.useFakeTimers();
+    const socket = new ThrowingTerminateSocket();
+
+    closeRejectedSocket(socket as unknown as WebSocket, 1008, "refused", "corr-acknowledged");
+    socket.emit("close");
+    vi.advanceTimersByTime(VOICE_REJECT_TERMINATE_TIMEOUT_MS * 2);
+
+    expect(emitServerDiagnostic).not.toHaveBeenCalled();
   });
 });

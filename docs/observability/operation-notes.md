@@ -1529,6 +1529,24 @@ Coding Workbench composer reuses that store per Workbench window (`surface: "cod
 Draft text belongs to the authenticated, chat-bound private UiStore and never enters logs or
 browser persistence; stale revisions fail closed (ADR-0114 D1).
 
+## Voice WebSocket admission
+
+Both voice WebSocket transports (dialogue control and live dictation) share one admission contract,
+and every line carries a closed `transport` field (`control` or `live-dictation`) that analyzers
+must keep. The all-open socket ceiling is enforced at the HTTP upgrade boundary: an upgrade past it
+is answered with a plain `503` and `Connection: close` on the raw socket, so no WebSocket is
+allocated, tracked or timed for it, and `voice.live-dictation.capacity-rejected` records
+`reason: "socket-cap"` with the count including that attempt. A validated session past the session
+cap records the same operation with `reason: "active-session-cap"`. A socket that sends no opening
+frame in time records `voice.live-dictation.initial-frame-timeout`; a socket that was already
+refused records no second outcome when that deadline passes. A refused opening frame records
+`voice.transport.opening-refused` with the transport and one closed `reason` (`invalid-opening-frame`,
+`expected-session-create`, `dialogue-fields-not-accepted`, `invalid-session-identifiers`,
+`profile-mismatch`, `invalid-transcription-language`, `missing-chat-context`,
+`unknown-chat-context`, `idempotency-mismatch`, `session-already-attached`); it carries nothing from
+the frame. A refused socket that cannot be terminated after the grace is recorded as the
+`voice.transport.terminate-rejected-socket` diagnostic under the socket's own correlation id.
+
 ## Attachment text
 
 `desktop.attachment.text` records one read of an attached file's text by

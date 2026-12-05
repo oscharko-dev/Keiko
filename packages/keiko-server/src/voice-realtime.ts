@@ -5,9 +5,10 @@ import {
   closeRejectedSocket,
   isRejectedVoiceSocket,
   createVoiceUpgradeHandler,
+  rejectVoiceOpening,
   rejectVoiceSocketForCapacity,
+  type VoiceOpeningRefusalReason,
   startVoiceInitialFrameDeadline,
-  voiceSocketExceedsCap,
   VOICE_INITIAL_FRAME_TIMEOUT_MS,
   type VoiceUpgradeHandler,
 } from "./voice-transport.js";
@@ -776,12 +777,17 @@ export function sweepControlHeartbeat(sockets: Iterable<AliveControlSocket>): vo
   }
 }
 
-function readSessionCreateFrame(ws: WsSocket, raw: string): VoiceSessionCreateMessage | undefined {
+type RefuseOpening = (reason: VoiceOpeningRefusalReason) => void;
+
+function readSessionCreateFrame(
+  raw: string,
+  refuse: RefuseOpening,
+): VoiceSessionCreateMessage | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    closeRejectedSocket(ws, 1008, "invalid opening frame");
+    refuse("invalid-opening-frame");
     return undefined;
   }
   if (
@@ -789,7 +795,7 @@ function readSessionCreateFrame(ws: WsSocket, raw: string): VoiceSessionCreateMe
     !isRecord(parsed) ||
     parsed.kind !== "session.create"
   ) {
-    closeRejectedSocket(ws, 1008, "expected session.create");
+    refuse("expected-session-create");
     return undefined;
   }
   return parsed as unknown as VoiceSessionCreateMessage;
@@ -810,6 +816,7 @@ function resolveSessionChatContext(
   deps: UiHandlerDeps,
   sessionId: string,
   parsed: VoiceSessionCreateMessage,
+  refuse: RefuseOpening,
 ): VoiceSessionChatContext | undefined {
   if (
     parsed.transcriptionLanguage !== undefined ||
@@ -817,16 +824,38 @@ function resolveSessionChatContext(
     !isVoiceSessionChatContext(parsed.chatContext)
   ) {
     emitStandaloneError(ws, sessionId, "not-allowed-for-profile", deps.redactor);
-    closeRejectedSocket(ws, 1008, "missing chat context");
+    refuse("missing-chat-context");
     return undefined;
   }
   const chatContext = parsed.chatContext;
   if (deps.store.findChatById(chatContext.chatId) === undefined) {
     emitStandaloneError(ws, sessionId, "not-allowed-for-profile", deps.redactor);
-    closeRejectedSocket(ws, 1008, "unknown chat context");
+    refuse("unknown-chat-context");
     return undefined;
   }
   return chatContext;
+}
+
+function newSessionState(
+  voice: VoiceCapabilityResolution,
+  sessionId: string,
+  idempotencyKey: string,
+  chatContext: VoiceSessionChatContext | undefined,
+): SessionState {
+  return {
+    sessionId,
+    idempotencyKey,
+    profile: voice.profile,
+    capabilities: { ...voice.capabilities },
+    providerLocality: voice.providerLocality,
+    chatContext,
+    hostSeq: 0,
+    lastClientSeq: 0,
+    replay: [],
+    replayStart: 0,
+    detachedAt: undefined,
+    terminal: false,
+  };
 }
 
 class VoiceControlPlaneImpl implements VoiceControlPlane {
@@ -844,6 +873,7 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
   constructor(private readonly planeDeps: VoiceControlPlaneDeps) {
     this.handleUpgrade = createVoiceUpgradeHandler(
       planeDeps,
+      { transport: "control", maxOpenSockets: MAX_OPEN_VOICE_CONTROL_SOCKETS },
       this.wss,
       isVoiceControlUpgrade,
       (ws, deps, correlationId) => {
@@ -920,20 +950,24 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
     deps: UiHandlerDeps,
     voice: VoiceCapabilityResolution,
     raw: string,
+    correlationId: string,
   ): { state: SessionState; resume: boolean } | undefined {
-    const parsed = readSessionCreateFrame(ws, raw);
+    const refuse: RefuseOpening = (reason) => {
+      rejectVoiceOpening(ws, correlationId, "control", reason);
+    };
+    const parsed = readSessionCreateFrame(raw, refuse);
     if (parsed === undefined) return undefined;
     const sessionId = parsed.sessionId;
     if (!isSafeIdentifier(sessionId) || !isSafeIdentifier(parsed.idempotencyKey)) {
-      closeRejectedSocket(ws, 1008, "invalid session identifiers");
+      refuse("invalid-session-identifiers");
       return undefined;
     }
     if (!sessionCreateMatchesVoiceProfile(parsed, voice)) {
       emitStandaloneError(ws, sessionId, "not-allowed-for-profile", deps.redactor);
-      closeRejectedSocket(ws, 1008, "profile/negotiation mismatch");
+      refuse("profile-mismatch");
       return undefined;
     }
-    const chatContext = resolveSessionChatContext(ws, deps, sessionId, parsed);
+    const chatContext = resolveSessionChatContext(ws, deps, sessionId, parsed, refuse);
     if (chatContext === undefined) return undefined;
     return this.createOrResumeSession(
       ws,
@@ -942,6 +976,7 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
       parsed.idempotencyKey,
       chatContext,
       deps.redactor,
+      { correlationId, refuse },
     );
   }
 
@@ -952,6 +987,7 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
     idempotencyKey: string,
     chatContext: VoiceSessionChatContext | undefined,
     redact: (value: unknown) => unknown,
+    refusal: { readonly correlationId: string; readonly refuse: RefuseOpening },
   ): { state: SessionState; resume: boolean } | undefined {
     this.sweepExpired(Date.now());
     const resumed = this.sessions.get(idempotencyKey);
@@ -962,12 +998,12 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
         resumed.chatContext?.chatId === chatContext?.chatId;
       if (!sameBinding) {
         emitStandaloneError(ws, sessionId, "invalid-message", redact);
-        closeRejectedSocket(ws, 1008, "idempotency binding mismatch");
+        refusal.refuse("idempotency-mismatch");
         return undefined;
       }
       if (resumed.detachedAt === undefined) {
         emitStandaloneError(ws, sessionId, "rate-limited", redact);
-        closeRejectedSocket(ws, 1013, "session already attached");
+        refusal.refuse("session-already-attached");
         return undefined;
       }
       resumed.detachedAt = undefined;
@@ -975,23 +1011,15 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
     }
     if (this.sessions.size >= MAX_ACTIVE_SESSIONS) {
       emitStandaloneError(ws, sessionId, "rate-limited", redact);
-      closeRejectedSocket(ws, 1013, "too many sessions");
+      rejectVoiceSocketForCapacity(
+        ws,
+        refusal.correlationId,
+        { transport: "control", reason: "active-session-cap", observedCount: this.sessions.size },
+        "too many sessions",
+      );
       return undefined;
     }
-    const state: SessionState = {
-      sessionId,
-      idempotencyKey,
-      profile: voice.profile,
-      capabilities: { ...voice.capabilities },
-      providerLocality: voice.providerLocality,
-      chatContext,
-      hostSeq: 0,
-      lastClientSeq: 0,
-      replay: [],
-      replayStart: 0,
-      detachedAt: undefined,
-      terminal: false,
-    };
+    const state = newSessionState(voice, sessionId, idempotencyKey, chatContext);
     this.sessions.set(idempotencyKey, state);
     return { state, resume: false };
   }
@@ -1009,15 +1037,6 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
 
   // eslint-disable-next-line max-lines-per-function -- connection lifecycle keeps heartbeat, frame limits, session start, and detach handling together.
   private onConnection(ws: WsSocket, deps: UiHandlerDeps, correlationId: string): void {
-    if (voiceSocketExceedsCap(this.wss.clients.size, MAX_OPEN_VOICE_CONTROL_SOCKETS)) {
-      rejectVoiceSocketForCapacity(
-        ws,
-        correlationId,
-        { transport: "control", reason: "socket-cap", observedCount: this.wss.clients.size },
-        "too many voice control sockets",
-      );
-      return;
-    }
     this.attachHeartbeat(ws);
     const initialFrameDeadline = startVoiceInitialFrameDeadline(
       ws,
@@ -1044,21 +1063,26 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
       if (isRejectedVoiceSocket(ws)) return;
       if (rawDataByteLength(data) > MAX_VOICE_CONTROL_FRAME_BYTES) {
         if (activeSession !== undefined) activeSession.terminal = true;
-        closeRejectedSocket(ws, 1009, "control frame too large");
+        closeRejectedSocket(ws, 1009, "control frame too large", correlationId);
         return;
       }
       const raw = rawDataToString(data, isBinary);
       if (raw === undefined) {
         // Raw audio / binary frames are never a control message (AC1): reject and close.
         if (activeSession !== undefined) activeSession.terminal = true;
-        closeRejectedSocket(ws, 1003, "binary frames are not permitted on the control plane");
+        closeRejectedSocket(
+          ws,
+          1003,
+          "binary frames are not permitted on the control plane",
+          correlationId,
+        );
         return;
       }
       if (connection !== undefined) {
         void connection.receive(raw);
         return;
       }
-      const resolved = this.resolveSession(ws, deps, voice, raw);
+      const resolved = this.resolveSession(ws, deps, voice, raw, correlationId);
       if (resolved === undefined) {
         return;
       }
@@ -1091,7 +1115,7 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
     });
 
     ws.on("error", () => {
-      closeRejectedSocket(ws, 1011, "control plane error");
+      closeRejectedSocket(ws, 1011, "control plane error", correlationId);
     });
   }
 }
