@@ -140,6 +140,7 @@ export interface GitHubIssueRemovals {
   readonly removedLabels?: readonly string[];
   readonly removedAssignees?: readonly string[];
   readonly removedMilestone?: number;
+  readonly removedMilestoneTitle?: string;
 }
 
 function removedNames(value: unknown): boolean {
@@ -152,10 +153,14 @@ function removedNames(value: unknown): boolean {
 
 export function isGitHubIssueRemovals(value: unknown): value is GitHubIssueRemovals {
   if (!isRecord(value)) return false;
+  if (value.removedMilestoneTitle !== undefined && !positiveReviewCount(value.removedMilestone))
+    return false;
   return Object.entries(value).every(([key, field]) =>
-    key === "removedMilestone"
-      ? positiveReviewCount(field)
-      : (key === "removedLabels" || key === "removedAssignees") && removedNames(field),
+    key === "removedMilestoneTitle"
+      ? reviewTextFits(field, 100)
+      : key === "removedMilestone"
+        ? positiveReviewCount(field)
+        : (key === "removedLabels" || key === "removedAssignees") && removedNames(field),
   );
 }
 

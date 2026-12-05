@@ -247,7 +247,9 @@ async function execute(
       },
     };
   }
-  if (prepared.confirmation.issueRemovals !== undefined) {
+  // GitHub has no compare-and-set precondition for PATCH /issues/{number}. This read narrows
+  // the window, but a change made after it returns can still be replaced by the PATCH.
+  if (input.operation === "github.update-issue") {
     const changes = await previewGitHubIssueRemovals(input, ports.read);
     if ("reason" in changes) return refusal(input, changes.reason);
     if (canonicalise(changes.issueRemovals) !== canonicalise(prepared.confirmation.issueRemovals))

@@ -5,62 +5,68 @@ import {
 import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
 import type { GitHubEverydayWriteInput } from "./writeDispatcher.js";
 import type { GitHubReadRefusal } from "./refusals.js";
-import { compareGitHubText } from "./authoredText.js";
+import { compareGitHubText, projectGitHubAuthoredText } from "./authoredText.js";
 import { repositoryRead } from "./everydayReadback.js";
 import { nativeNumber } from "./everydayWire.js";
 import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
 
-function removedNames(current: unknown, proposed: unknown, property: string): string[] | undefined {
-  if (!Array.isArray(current) || !Array.isArray(proposed)) return undefined;
+interface Refusal {
+  readonly reason: GitHubReadRefusal | "removal-preview-sensitive";
+}
+type Preview = { readonly issueRemovals?: GitHubIssueRemovals } | Refusal;
+const unavailable: Refusal = { reason: "github-response-unavailable" };
+
+function removedNames(current: unknown, proposed: unknown, property: string): string[] | Refusal {
+  if (proposed === undefined) return [];
+  if (!Array.isArray(current) || !Array.isArray(proposed)) return unavailable;
   const kept = new Set(
     proposed.map((value: unknown) => (typeof value === "string" ? value.toLowerCase() : undefined)),
   );
-  if (kept.has(undefined)) return undefined;
+  if (kept.has(undefined)) return unavailable;
   const removed: string[] = [];
   for (const item of current) {
     const name = gitHubJsonObject(item)?.[property];
-    if (typeof name !== "string" || redactCredentialShapes(name) !== name) return undefined;
-    if (!kept.has(name.toLowerCase())) removed.push(name);
+    if (typeof name !== "string") return unavailable;
+    if (kept.has(name.toLowerCase())) continue;
+    if (redactCredentialShapes(name, [], true) !== name)
+      return { reason: "removal-preview-sensitive" };
+    removed.push(name);
   }
   return removed.sort(compareGitHubText);
 }
 
-function milestoneToRemove(current: unknown, proposed: unknown): number | null | undefined {
-  if (proposed === undefined || current === null) return null;
-  const number = gitHubJsonObject(current)?.number;
-  if (!nativeNumber(number)) return undefined;
-  return number === proposed ? null : number;
+function milestoneToRemove(current: unknown, proposed: unknown): GitHubIssueRemovals | Refusal {
+  if (proposed === undefined || current === null) return {};
+  const milestone = gitHubJsonObject(current);
+  if (!nativeNumber(milestone?.number)) return unavailable;
+  if (milestone.number === proposed) return {};
+  const { text } = projectGitHubAuthoredText(milestone.title, undefined, 100);
+  return { removedMilestone: milestone.number, ...(text ? { removedMilestoneTitle: text } : {}) };
 }
 
 function removals(
   row: Readonly<Record<string, unknown>>,
   args: GitHubEverydayWriteInput["arguments"],
-): GitHubIssueRemovals | undefined {
-  const result: {
-    removedLabels?: string[];
-    removedAssignees?: string[];
-    removedMilestone?: number;
-  } = {};
-  if (args.labels !== undefined) {
-    const names = removedNames(row.labels, args.labels, "name");
-    if (!names) return undefined;
-    result.removedLabels = names;
-  }
-  if (args.assignees !== undefined) {
-    const names = removedNames(row.assignees, args.assignees, "login");
-    if (!names) return undefined;
-    result.removedAssignees = names;
-  }
+): Preview {
+  const labels = removedNames(row.labels, args.labels, "name");
+  if ("reason" in labels) return labels;
+  const assignees = removedNames(row.assignees, args.assignees, "login");
+  if ("reason" in assignees) return assignees;
   const milestone = milestoneToRemove(row.milestone, args.milestone);
-  if (milestone === undefined) return undefined;
-  if (milestone !== null) result.removedMilestone = milestone;
-  return isGitHubIssueRemovals(result) ? result : undefined;
+  if ("reason" in milestone) return milestone;
+  const issueRemovals = {
+    ...(labels.length ? { removedLabels: labels } : {}),
+    ...(assignees.length ? { removedAssignees: assignees } : {}),
+    ...milestone,
+  };
+  if (!isGitHubIssueRemovals(issueRemovals)) return unavailable;
+  return Object.keys(issueRemovals).length ? { issueRemovals } : {};
 }
 
 export async function previewGitHubIssueRemovals(
   input: GitHubEverydayWriteInput,
   read: GitHubReviewRead,
-): Promise<{ issueRemovals?: GitHubIssueRemovals } | { reason: GitHubReadRefusal }> {
+): Promise<Preview> {
   const args = input.arguments;
   if (args.labels === undefined && args.assignees === undefined && args.milestone === undefined)
     return {};
@@ -72,8 +78,5 @@ export async function previewGitHubIssueRemovals(
   const row = gitHubJsonObject(reply.body);
   if (row?.number !== args.number || !nativeNumber(row.id))
     return { reason: "github-response-unavailable" };
-  const issueRemovals = removals(row, args);
-  return issueRemovals === undefined
-    ? { reason: "github-response-unavailable" }
-    : { issueRemovals };
+  return removals(row, args);
 }

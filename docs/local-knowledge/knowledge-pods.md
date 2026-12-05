@@ -466,6 +466,12 @@ arguments. After confirmation the provider reads the result back. For an explici
 for example `Squash merge pull request #42 in example/project`, the approval also identifies the
 head, base and strategy. A blocked or uncertain operation is shown in its result card.
 
+When an issue update replaces labels, assignees or a milestone, the approval lists each
+removal. For a milestone it includes GitHub's number and the available title. A label or
+assignee name that resembles a credential needs review on GitHub. Keiko reads the current
+values again before submitting the update. GitHub's issue update has no version precondition,
+so someone can still change a field between that read and the update.
+
 To link a Jira issue to a PR, select both Pods, paste the two links into the same message and ask
 to link them in both systems. Jira receives a remote link and the PR receives a conversation
 comment. Each write has its own confirmation and readback.

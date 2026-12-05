@@ -714,6 +714,59 @@ it.each(["throw-write", "throw-readback", "native-rejection"] as const)(
   },
 );
 
+it.each([false, true])(
+  "rechecks a removal-free replacement and preserves its journal identity (drift %s)",
+  async (drift) => {
+    const shown = deferred<Parameters<GitHubWaitForConsent>[0]>(),
+      decision = deferred<undefined>();
+    const f = fixture("governed-assist", "Add the triage label to issue #7", async (view) => {
+      shown.resolve(view);
+      await decision.promise;
+    });
+    const first = { id: 8, number: 7, labels: [{ name: "bug" }] };
+    const final = { ...first, labels: [...first.labels, { name: "triage" }] };
+    f.request
+      .mockResolvedValueOnce(native(first))
+      .mockResolvedValueOnce(
+        native(drift ? { ...first, labels: [...first.labels, { name: "later" }] } : first),
+      )
+      .mockResolvedValue(native(final));
+    f.write.mockResolvedValue(native(final));
+    const write = f.reviews.write;
+    if (!write) throw new Error("Missing GitHub change session");
+    const input = { ...ordinaryInput(), arguments: { number: 7, labels: ["bug", "triage"] } };
+    const pending = write(input, "add-triage", f.signal, () => true);
+    try {
+      const view = await Promise.race([
+        shown.promise,
+        pending.then(() => {
+          throw new Error("Missing metadata approval");
+        }),
+      ]);
+      expect(view.githubMutation).not.toHaveProperty("issueRemovals");
+      expect(
+        f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST)
+          .ok,
+      ).toBe(true);
+      decision.resolve(undefined);
+      if (drift) {
+        await expect(pending).resolves.toMatchObject({ data: { reason: "approval-stale" } });
+        expect(f.write).not.toHaveBeenCalled();
+        return;
+      }
+      await expect(pending).resolves.toMatchObject({ data: { outcome: "completed" } });
+      await expect(write(input, "next-turn", f.signal, () => true)).resolves.toMatchObject({
+        isError: true,
+      });
+      expect(f.db.prepare("SELECT COUNT(*) AS count FROM chat_tool_mutations").get()).toMatchObject(
+        { count: 1 },
+      );
+      expect(f.write).toHaveBeenCalledOnce();
+    } finally {
+      decision.resolve(undefined);
+    }
+  },
+);
 it("shows every replacement removal and refuses a newly added label after approval", async () => {
   const wait = deferred<Parameters<GitHubWaitForConsent>[0]>();
   const decide = deferred<undefined>();
@@ -730,7 +783,7 @@ it("shows every replacement removal and refuses a newly added label after approv
     number: 7,
     labels: [{ name: "Bug" }, { name: "P1" }],
     assignees: [{ login: "old-owner" }],
-    milestone: { number: 4 },
+    milestone: { number: 4, title: "Winter" },
   };
   f.request
     .mockResolvedValueOnce(native(first))
@@ -757,6 +810,7 @@ it("shows every replacement removal and refuses a newly added label after approv
           removedLabels: ["P1"],
           removedAssignees: ["old-owner"],
           removedMilestone: 4,
+          removedMilestoneTitle: "Winter",
         },
       },
     });
