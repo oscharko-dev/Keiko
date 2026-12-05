@@ -84,8 +84,10 @@ MemoriaViva exposes separate lifecycle controls:
   response carries them for the disclosure of the latest answer; the chat store
   does not. Versions before this rule stored that copy with the answer; the
   store removes it from every existing row when it is upgraded
-  (`store.grounded-memory.purged` reports the count). The person's own message
-  and the answer's text stay in the chat history until the chat is deleted.
+  (`store.grounded-memory.purged` reports the count) and overwrites the freed
+  bytes in the database file. A row whose stored answer is not valid JSON is
+  left as it is. The person's own message and the answer's text stay in the chat
+  history until the chat is deleted.
 - **Tombstone retention** purges expired tombstones through the local vault port
   when a tombstone-retention threshold is configured.
 

@@ -41,9 +41,24 @@ WHERE grounded_answer_json IS NOT NULL
   AND json_valid(grounded_answer_json)
   AND json_type(grounded_answer_json, '$.memory') IS NOT NULL`;
 
+// SQLite leaves the bytes of a shortened row in the freed part of the database file unless
+// `secure_delete` is on. The removal overwrites them, so the memory text is gone from the file and
+// not only from the row; the connection's own setting is restored afterwards.
+const SECURE_DELETE_SETTINGS: readonly string[] = ["OFF", "ON", "FAST"];
+
+function runWithSecureDelete(db: DatabaseSync, run: () => number): number {
+  const previous = Number(db.prepare("PRAGMA secure_delete").get()?.["secure_delete"] ?? 0);
+  db.exec("PRAGMA secure_delete = ON");
+  try {
+    return run();
+  } finally {
+    db.exec(`PRAGMA secure_delete = ${SECURE_DELETE_SETTINGS[previous] ?? "OFF"}`);
+  }
+}
+
 /** Removes the stored memory result from every grounded answer row and reports the count. */
 export function purgeStoredGroundedMemory(db: DatabaseSync, activityLog?: ServerLogSink): number {
-  const purgedCount = Number(db.prepare(PURGE_SQL).run().changes);
+  const purgedCount = runWithSecureDelete(db, () => Number(db.prepare(PURGE_SQL).run().changes));
   activityLog?.write(
     activityLogEvent(
       STORE_GROUNDED_MEMORY_PURGE_OPERATION,

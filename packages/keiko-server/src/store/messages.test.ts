@@ -1502,7 +1502,10 @@ describe("stored grounded answers carry no memory text (#4215)", () => {
     }
   }
 
-  function assistantMessage(fixture: { store: UiStore; chatId: string }, timestamp: number) {
+  function assistantMessage(
+    fixture: { store: UiStore; chatId: string },
+    timestamp: number,
+  ): Parameters<UiStore["createMessage"]>[0] {
     return {
       chatId: fixture.chatId,
       role: "assistant" as const,
@@ -1580,6 +1583,35 @@ describe("stored grounded answers carry no memory text (#4215)", () => {
     } finally {
       reopened.close();
     }
+  });
+
+  it("leaves no memory text in the database file once the removal is checkpointed", () => {
+    const fixture = createOnDiskStoreFixture();
+    const assistant = fixture.store.createMessage(assistantMessage(fixture, 504));
+    fixture.store.attachGroundedAnswer(
+      assistant.id,
+      groundedAnswer({ assistantMessageId: assistant.id }),
+    );
+    const stored = fixture.store.findMessageById(assistant.id)?.groundedAnswer;
+    fixture.store.close();
+    // Large enough to spill onto overflow pages, which the removal frees.
+    const marker = "freed-page-memory-canary";
+    tamperGroundedAnswerJson(
+      fixture.dbPath,
+      assistant.id,
+      JSON.stringify({ ...stored, memory: { text: `${marker} `.repeat(4_000) } }),
+    );
+
+    const db = new DatabaseSync(fixture.dbPath);
+    try {
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      expect(readFileSync(fixture.dbPath).includes(marker)).toBe(true);
+      expect(purgeStoredGroundedMemory(db)).toBe(1);
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+    expect(readFileSync(fixture.dbPath).includes(marker)).toBe(false);
   });
 
   it("leaves a row whose stored answer is not valid JSON as it is, without failing", () => {
