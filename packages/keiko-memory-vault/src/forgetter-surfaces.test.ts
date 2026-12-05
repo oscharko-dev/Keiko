@@ -94,6 +94,16 @@ function propertyProblem(expression: string): string | undefined {
   return `unaccounted expression ${text}`;
 }
 
+// Journal wire types describe the recorded writer on reads. An assignment still needs a
+// classified writer even when it happens to contain the name of the type.
+function isJournalReadDeclaration(match: RegExpMatchArray, expression: string): boolean {
+  return (
+    match[1] === "readonly" &&
+    match[2] === ":" &&
+    expression.trim() === "MemoryJournalForgetterSurfaceWire"
+  );
+}
+
 function scanWriters(files: ReadonlyMap<string, string>): Writers {
   const constants = new Map<string, Set<string>>();
   const problems: string[] = [];
@@ -109,15 +119,7 @@ function scanWriters(files: ReadonlyMap<string, string>): Writers {
       /\b(?:(readonly)\s+)?forgetterSurface\??\s*([:=])\s*([^,;\n)}]+)/gu,
     )) {
       const expression = match[3] ?? "";
-      // Journal wire types describe the recorded writer on reads. An assignment still needs a
-      // classified writer even when it happens to contain the name of the type.
-      if (
-        match[1] === "readonly" &&
-        match[2] === ":" &&
-        expression.trim() === "MemoryJournalForgetterSurfaceWire"
-      ) {
-        continue;
-      }
+      if (isJournalReadDeclaration(match, expression)) continue;
       if (/^\s*"/u.test(expression)) literals += 1;
       const problem = propertyProblem(expression);
       if (problem !== undefined) problems.push(`${file}: ${problem}`);
