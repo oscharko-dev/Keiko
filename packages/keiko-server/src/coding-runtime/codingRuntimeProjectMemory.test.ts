@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { MemoryId, MemoryProjectId } from "@oscharko-dev/keiko-contracts";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import { auditRunIdFor } from "../memory-audit-handler.js";
 import {
   codingRuntimeProjectMemoryScopes,
   createCodingRuntimeProjectMemoryPort,
@@ -51,6 +52,35 @@ function vaultWithProjectFact(repositoryRoot: string): MemoryVaultStore {
 }
 
 describe("createCodingRuntimeProjectMemoryPort", () => {
+  it("records project memory use only when the enabled initial prompt takes it", async () => {
+    const now = 1_700_000_000_000;
+    const evidenceStore = createInMemoryEvidenceStore();
+    let enabled = true;
+    const port = createCodingRuntimeProjectMemoryPort({
+      vault: vaultWithProjectFact("/repo"),
+      evidenceStore,
+      redactString: (value) => value,
+      now: () => now,
+      isEnabled: () => enabled,
+    });
+    const prepared = await port.getContextForRun({
+      runId: "run-1",
+      taskIntent: "format the repository with Prettier",
+      scopes: codingRuntimeProjectMemoryScopes("/repo"),
+    });
+    const evidence = (): string => evidenceStore.get(auditRunIdFor(now)) ?? "";
+    expect(evidence()).toContain("memory:retrieved");
+    expect(evidence()).not.toContain("memory:workflow-used");
+
+    enabled = false;
+    prepared.recordUse?.();
+    expect(evidence()).not.toContain("memory:workflow-used");
+
+    enabled = true;
+    prepared.recordUse?.();
+    expect(evidence()).toContain("memory:workflow-used");
+  });
+
   it("reads project memory while it is enabled and not while the switches are off", async () => {
     const repositoryRoot = "/repo";
     let enabled = true;

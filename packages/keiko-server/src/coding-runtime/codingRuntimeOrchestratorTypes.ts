@@ -101,11 +101,15 @@ export interface CodingRuntimeProjectMemoryRequest {
   readonly scopes: readonly MemoryScope[];
 }
 
+export interface CodingRuntimeProjectMemoryContext extends MemoryWorkflowContext {
+  readonly recordUse?: (() => void) | undefined;
+}
+
 export interface CodingRuntimeProjectMemoryPort {
   readonly isEnabled?: (() => boolean) | undefined;
   readonly getContextForRun: (
     request: CodingRuntimeProjectMemoryRequest,
-  ) => Promise<MemoryWorkflowContext>;
+  ) => Promise<CodingRuntimeProjectMemoryContext>;
 }
 
 export interface CodingRuntimeApprovalAuthority {

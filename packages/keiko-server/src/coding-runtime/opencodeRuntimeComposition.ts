@@ -190,6 +190,10 @@ import {
   type OpenCodePromptInputsRunPort,
   type PromptMediaInputs,
 } from "./opencodePromptInputs.js";
+import {
+  resolveCodingRuntimeInitialContext,
+  type CodingRuntimeInitialContext,
+} from "./productionCodingRuntimeHost.js";
 import { createOpenCodeInboxRunPort, type OpenCodeInboxRunPort } from "./opencodeInbox.js";
 import {
   commandDisplayText,
@@ -914,7 +918,7 @@ export interface OpenCodeRunPort {
   readonly submitTask: (
     runId: string,
     text: string,
-    initialContext?: string,
+    initialContext?: CodingRuntimeInitialContext,
     agent?: CodingWorkbenchAgent,
     inputs?: AdmittedPromptInputs,
     origin?: CodingRuntimeTurnOrigin,
@@ -1500,7 +1504,7 @@ function createSubmitTask(
 async function armAndPostTurn(
   run: ReadyRun,
   text: string,
-  initialContext: string | undefined,
+  initialContext: CodingRuntimeInitialContext | undefined,
   inputs: AdmittedPromptInputs | undefined,
   sinks: Parameters<typeof postTurnPrompt>[4],
   origin: CodingRuntimeTurnOrigin | undefined,
@@ -1648,7 +1652,7 @@ function turnPromptInputs(
 async function postTurnPrompt(
   run: ReadyRun,
   text: string,
-  initialContext: string | undefined,
+  preparedContext: CodingRuntimeInitialContext | undefined,
   inputs: AdmittedPromptInputs | undefined,
   sinks: {
     readonly diagnostics: ServerDiagnosticSink | undefined;
@@ -1669,6 +1673,7 @@ async function postTurnPrompt(
   // second one, so a lost reply does not end a turn the runtime already started (#3897 review).
   const id = mintTurnMessageId();
   bindNativeMcpHumanTurn(mcpMutations, run, { messageId: id, text, origin });
+  const initialContext = resolveCodingRuntimeInitialContext(preparedContext);
   let attempts = 0;
   const post = (): Promise<void> => {
     attempts += 1;

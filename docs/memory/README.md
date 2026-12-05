@@ -289,6 +289,10 @@ the system can still replay a pending forget. Turning memory off keeps existing 
 tombstones. The operator can inspect the resolved state and its deciding switch through
 `GET /api/memory/enablement` using an authorized app session.
 
+Coding Workbench checks the switch again before sending its initial prompt to the native runtime.
+If the person switches memory off while the run is preparing, the prompt keeps its repository
+instructions and drops the prepared project memory. The Activity Log records the final disposition.
+
 | Variable                                            | Effect                                                                                                               | Default                                            |
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `KEIKO_MEMORY_DIR`                                  | Vault directory (absolute path)                                                                                      | `<KEIKO_STATE_DIR>/memory`, else `~/.keiko/memory` |

@@ -7,7 +7,10 @@ import type {
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { createWorkflowMemoryPort } from "../memory-workflow-port.js";
-import type { CodingRuntimeProjectMemoryPort } from "./codingRuntimeOrchestratorTypes.js";
+import type {
+  CodingRuntimeProjectMemoryContext,
+  CodingRuntimeProjectMemoryPort,
+} from "./codingRuntimeOrchestratorTypes.js";
 
 export type { CodingRuntimeProjectMemoryPort } from "./codingRuntimeOrchestratorTypes.js";
 
@@ -51,7 +54,7 @@ export function createCodingRuntimeProjectMemoryPort(input: {
 }): CodingRuntimeProjectMemoryPort {
   return {
     isEnabled: input.isEnabled,
-    async getContextForRun(request): Promise<MemoryWorkflowContext> {
+    async getContextForRun(request): Promise<CodingRuntimeProjectMemoryContext> {
       const port = createWorkflowMemoryPort({
         vault: input.vault,
         evidenceStore: input.evidenceStore,
@@ -69,14 +72,17 @@ export function createCodingRuntimeProjectMemoryPort(input: {
         CODING_RUNTIME_PROJECT_MEMORY_BUDGET_TOKENS,
       );
       if (input.isEnabled?.() === false) return { text: "", includedMemoryIds: [] };
-      if (context.includedMemoryIds.length > 0) {
-        port.onMemoryUsed?.({
-          memoryIds: context.includedMemoryIds,
-          scopes: request.scopes,
-          reason: "coding-workbench-project-memory",
-        });
-      }
-      return context;
+      if (context.includedMemoryIds.length === 0) return context;
+      return {
+        ...context,
+        recordUse: (): void => {
+          port.onMemoryUsed?.({
+            memoryIds: context.includedMemoryIds,
+            scopes: request.scopes,
+            reason: "coding-workbench-project-memory",
+          });
+        },
+      };
     },
   };
 }

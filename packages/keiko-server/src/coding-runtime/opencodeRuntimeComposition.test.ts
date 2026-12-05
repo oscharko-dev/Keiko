@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { deferred } from "../_support.js";
 
 import { type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createHash } from "node:crypto";
@@ -111,6 +112,7 @@ import { withJiraWriteReview } from "./opencodeRuntimeComposition.js";
 import type {
   McpOAuthIssuerPort,
   OpenCodeRuntimeCompositionInput,
+  OpenCodeRunPort,
 } from "./opencodeRuntimeComposition.js";
 import { createMcpCredentialRelay } from "../mcp/mcpCredentialRelay.js";
 import { createCodingJiraPods, type CodingJiraPodDeps } from "./codingJiraPodMcp.js";
@@ -320,7 +322,7 @@ interface OpenCodeRuntimeComposition {
     readonly submitTask: (
       runId: string,
       text: string,
-      initialContext?: string,
+      initialContext?: Parameters<OpenCodeRunPort["submitTask"]>[2],
       // A built-in, or a custom primary agent the runtime lists (#3903 AC1).
       agent?: string,
       inputs?: AdmittedPromptInputs,
@@ -3078,6 +3080,46 @@ describe("private OpenCode run control", () => {
         message: expect.stringContaining("The user declined this step") as string,
       });
     } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("resolves live context after OpenCode synchronizes the turn baseline", async () => {
+    const enteredHistory = deferred<undefined>();
+    const history = deferred<Response>();
+    const promptBodies: string[] = [];
+    let holdHistory = false;
+    const fixture = await startBridgeFixture(facade, undefined, {
+      runControl: { promptBodies, abortSessions: [], statusResponses: [] },
+      historyResponseFactory: () => {
+        if (!holdHistory) return Promise.resolve(v2Envelope([]));
+        holdHistory = false;
+        enteredHistory.resolve(undefined);
+        return history.promise;
+      },
+    });
+    const intent = "Check inventory changes";
+    let enabled = true;
+    const context = vi.fn(() => (enabled ? "Use blue inventory badges" : undefined));
+    try {
+      holdHistory = true;
+      const submitted = fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, intent, context);
+      await Promise.race([
+        enteredHistory.promise,
+        submitted.then(() => {
+          throw new Error("Expected the native turn to wait for its baseline");
+        }),
+      ]);
+      expect(context).not.toHaveBeenCalled();
+      expect(promptBodies).toHaveLength(0);
+      enabled = false;
+      history.resolve(v2Envelope([]));
+
+      await expect(submitted).resolves.toBe(true);
+      expect(parsedBodies(promptBodies)).toEqual([turnPrompt({ text: intent })]);
+      expect(context).toHaveBeenCalledOnce();
+    } finally {
+      history.resolve(v2Envelope([]));
       await fixture.stop();
     }
   });
