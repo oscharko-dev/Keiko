@@ -5,6 +5,7 @@ import {
 import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
 import type { GitHubEverydayWriteInput } from "./writeDispatcher.js";
 import type { GitHubReadRefusal } from "./refusals.js";
+import { compareGitHubText } from "./authoredText.js";
 import { repositoryRead } from "./everydayReadback.js";
 import { nativeNumber } from "./everydayWire.js";
 import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
@@ -21,7 +22,7 @@ function removedNames(current: unknown, proposed: unknown, property: string): st
     if (typeof name !== "string" || redactCredentialShapes(name) !== name) return undefined;
     if (!kept.has(name.toLowerCase())) removed.push(name);
   }
-  return removed.sort();
+  return removed.sort(compareGitHubText);
 }
 
 function milestoneToRemove(current: unknown, proposed: unknown): number | null | undefined {
