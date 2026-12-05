@@ -6,7 +6,15 @@
 
 import { describe, expect, it } from "vitest";
 import { GIT_DELIVERY_ACTION_KINDS } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
-import { TERMINAL_COMMAND_RULES, isTerminalCommandAllowed } from "./terminal-policy.js";
+import {
+  GIT_EXACT_SAFE_LONG_FLAGS,
+  GIT_FORBIDDEN_OPTIONS,
+  GIT_GLOBAL_OPTIONS_ALLOWED,
+  GIT_SCOPED_FORBIDDEN_SHORT_FLAGS,
+  TERMINAL_COMMAND_RULES,
+  isExactSafeGitLongFlag,
+  isTerminalCommandAllowed,
+} from "./terminal-policy.js";
 
 describe("TERMINAL_COMMAND_RULES", () => {
   it("contains exactly the 13 commands ADR-0018 D3 documents", () => {
@@ -535,21 +543,20 @@ describe("AC5 — governed Git delivery boundary (ADR-0058)", () => {
 
 const GIT_RULE = TERMINAL_COMMAND_RULES.find((rule) => rule.executable === "git");
 const GIT_SUBCOMMANDS: readonly string[] = GIT_RULE?.allowedSubcommands ?? [];
-const GIT_FORBIDDEN_LONG: readonly string[] = (GIT_RULE?.denyFlags ?? []).filter((flag) =>
+const GIT_FORBIDDEN_LONG: readonly string[] = GIT_FORBIDDEN_OPTIONS.filter((flag) =>
   flag.startsWith("--"),
 );
 
 // Git resolves an exact option name before any prefix match, so `--text` (`-a`) is a legitimate
-// option of the diff family, not an abbreviation of `--textconv`, and `--ignore-rev` is blame's own
-// option, not an abbreviation of `--ignore-revs-file`. The sweep below skips both spellings; the
-// tests after it pin the subcommands each one is allowed for.
-const EXACT_GIT_OPTIONS = new Set(["--text", "--ignore-rev"]);
-
+// option of the diff family, not an abbreviation of `--textconv`, `--ignore-rev` is blame's own
+// option and `--exclude=<pattern>` belongs to ls-files, describe, log and show. The sweep below
+// skips each spelling for the subcommands that own it (the exported carve-out map); the tests after
+// it pin the subcommands each one is allowed for.
 // Every prefix of `flag` that is at least `--` plus one character, up to the full spelling.
-function longPrefixes(flag: string): readonly string[] {
+function longPrefixes(flag: string, subcommand: string): readonly string[] {
   return Array.from({ length: flag.length - 2 }, (_unused, index) =>
     flag.slice(0, index + 3),
-  ).filter((prefix) => !EXACT_GIT_OPTIONS.has(prefix));
+  ).filter((prefix) => !isExactSafeGitLongFlag(prefix, subcommand));
 }
 
 // The three ways an option reaches Git: bare, `=value`, and a separate value token.
@@ -565,12 +572,17 @@ describe("isTerminalCommandAllowed — git long-option abbreviations", () => {
     );
   });
 
+  it("derives the rule's deny list from the one exported forbidden set, with no value flags", () => {
+    expect(GIT_RULE?.denyFlags).toBe(GIT_FORBIDDEN_OPTIONS);
+    expect(GIT_RULE?.valueFlags).toBeUndefined();
+  });
+
   it.each(GIT_SUBCOMMANDS)(
     "refuses every prefix of every forbidden long option for git %s (bare, =value, separate value)",
     (subcommand) => {
       const accepted: string[] = [];
       for (const flag of GIT_FORBIDDEN_LONG) {
-        for (const prefix of longPrefixes(flag)) {
+        for (const prefix of longPrefixes(flag, subcommand)) {
           for (const spelling of spellings(prefix)) {
             if (isTerminalCommandAllowed("git", [subcommand, ...spelling]).allowed) {
               accepted.push(`${subcommand} ${spelling.join(" ")}`);
@@ -674,5 +686,157 @@ describe("isTerminalCommandAllowed — git long-option abbreviations", () => {
   it("allows the bare `--` separator and a single-dash option", () => {
     expect(isTerminalCommandAllowed("git", ["diff", "--", "a"]).allowed).toBe(true);
     expect(isTerminalCommandAllowed("git", ["log", "-n", "3"]).allowed).toBe(true);
+  });
+});
+
+// ─── Git options in front of the subcommand: an allow-list ──────────────────────────────────────
+// Only value-less switches that change nothing about config, cwd, pager, attribute source or exec
+// path may stand before the subcommand. Every other token there is refused, so the value of an
+// unknown option can never be read as the subcommand.
+
+const REFUSED_PRE_SUBCOMMAND_OPTIONS: readonly string[] = [
+  "--config-env",
+  "--attr-source",
+  "--paginate",
+  "-p",
+  "--super-prefix",
+  "--list-cmds",
+  "--exec-path",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--bare",
+  "--html-path",
+  "--man-path",
+  "--info-path",
+  "--no-lazy-fetch",
+  "--no-advice",
+  "--help",
+  "-h",
+  "-C",
+  "-c",
+  "--not-a-git-option",
+  "--",
+];
+
+describe("isTerminalCommandAllowed — git options before the subcommand", () => {
+  it.each(REFUSED_PRE_SUBCOMMAND_OPTIONS)(
+    "refuses %s before the subcommand (bare, =value, separate value)",
+    (option) => {
+      expect(isTerminalCommandAllowed("git", [option, "log"]).allowed).toBe(false);
+      expect(isTerminalCommandAllowed("git", [`${option}=x`, "log"]).allowed).toBe(false);
+      expect(isTerminalCommandAllowed("git", [option, "x", "log"]).allowed).toBe(false);
+      expect(isTerminalCommandAllowed("git", ["--no-pager", option, "log"]).allowed).toBe(false);
+    },
+  );
+
+  it.each([
+    ["--attr-source", "status", "log"],
+    ["--attr-source", "blame", "--text", "a"],
+    ["--config-env", "log", "status"],
+    ["--super-prefix", "branch", "diff"],
+    ["--list-cmds", "show", "log"],
+  ] as const)(
+    "refuses git %s %s: the value of an unknown option is never read as the subcommand",
+    (...args) => {
+      expect(isTerminalCommandAllowed("git", args).allowed).toBe(false);
+    },
+  );
+
+  it("names the refused pre-subcommand option", () => {
+    const decision = isTerminalCommandAllowed("git", ["--config-env=core.pager=HOME", "log"]);
+    expect(decision.reason).toContain("--config-env");
+  });
+
+  it.each([...GIT_GLOBAL_OPTIONS_ALLOWED])("allows %s before the subcommand", (option) => {
+    expect(isTerminalCommandAllowed("git", [option, "log"]).allowed).toBe(true);
+    expect(isTerminalCommandAllowed("git", ["--no-pager", option, "status"]).allowed).toBe(true);
+  });
+
+  it("allows every allow-listed switch together", () => {
+    expect(isTerminalCommandAllowed("git", [...GIT_GLOBAL_OPTIONS_ALLOWED, "log"]).allowed).toBe(
+      true,
+    );
+  });
+
+  it("keeps the allow-list free of anything that reconfigures or re-points git", () => {
+    for (const option of GIT_GLOBAL_OPTIONS_ALLOWED) {
+      expect(GIT_FORBIDDEN_OPTIONS).not.toContain(option);
+      expect(option.includes("=")).toBe(false);
+    }
+    expect(GIT_GLOBAL_OPTIONS_ALLOWED.has("--no-pager")).toBe(true);
+    for (const option of ["-c", "-C", "-p", "--paginate", "--help", "--config-env"]) {
+      expect(GIT_GLOBAL_OPTIONS_ALLOWED.has(option)).toBe(false);
+    }
+  });
+
+  it("still allows -p after the subcommand, where it is the harmless patch switch", () => {
+    expect(isTerminalCommandAllowed("git", ["log", "-p"]).allowed).toBe(true);
+    expect(isTerminalCommandAllowed("git", ["diff", "-p"]).allowed).toBe(true);
+    expect(isTerminalCommandAllowed("git", ["show", "-p", "HEAD"]).allowed).toBe(true);
+  });
+
+  it.each([
+    ["log", "--help"],
+    ["status", "--help"],
+    ["--no-pager", "log", "--help"],
+    ["--help", "log"],
+    ["log", "--hel"],
+  ] as const)("refuses git %s: --help starts the man viewer", (...args) => {
+    expect(isTerminalCommandAllowed("git", args).allowed).toBe(false);
+  });
+});
+
+// ─── Git options that read or write a caller-named file ─────────────────────────────────────────
+
+describe("isTerminalCommandAllowed — git options that touch a caller-named file", () => {
+  it.each([
+    ["ls-files", "-i", "-o", "--exclude-from=/etc/passwd"],
+    ["ls-files", "--exclude-from", "/etc/passwd"],
+    ["ls-files", "--exclude-f=/etc/passwd"],
+    ["ls-files", "-X/etc/passwd"],
+    ["ls-files", "-X", "/etc/passwd"],
+    ["ls-files", "-o", "--exclude-per-directory=/etc/x"],
+    ["ls-files", "--exclude-per-directory", "x"],
+    ["ls-files", "--exclude-per", "x"],
+    ["rev-parse", "--resolve-git-dir", "/outside"],
+    ["rev-parse", "--resolve-git-dir=/outside"],
+    ["cat-file", "--filters", "HEAD:a"],
+    ["cat-file", "--filters", "--path=a", "HEAD"],
+    ["branch", "--delete-merged=main"],
+    ["branch", "--delete-merged", "main"],
+    ["branch", "--delete-merg=main"],
+    ["branch", "--create-reflog"],
+  ] as const)("refuses git %s %s", (...args) => {
+    expect(isTerminalCommandAllowed("git", args).allowed).toBe(false);
+  });
+
+  it.each([
+    ["ls-files", "--exclude=*.log"],
+    ["ls-files", "-x", "*.log"],
+    ["ls-files", "--exclude-standard"],
+    ["describe", "--exclude=v1*"],
+    ["log", "--exclude=refs/heads/x", "--branches"],
+    ["diff", "-X"],
+    ["diff", "-Xfiles"],
+    ["branch", "--list"],
+    ["branch", "--no-edit-description"],
+    ["branch", "-a", "-v"],
+  ] as const)("still allows git %s %s", (...args) => {
+    expect(isTerminalCommandAllowed("git", args).allowed).toBe(true);
+  });
+
+  it("refuses --exclude where the exact option belongs to no subcommand", () => {
+    expect(isTerminalCommandAllowed("git", ["diff", "--exclude=x"]).allowed).toBe(false);
+    expect(isTerminalCommandAllowed("git", ["blame", "--exclude", "a"]).allowed).toBe(false);
+  });
+
+  it("scopes -X to ls-files, -S to blame and -O to every subcommand", () => {
+    expect(GIT_SCOPED_FORBIDDEN_SHORT_FLAGS.get("-X")).toEqual(["ls-files"]);
+    expect(GIT_SCOPED_FORBIDDEN_SHORT_FLAGS.get("-S")).toEqual(["blame"]);
+    expect(GIT_SCOPED_FORBIDDEN_SHORT_FLAGS.get("-O")).toBe("any");
+    expect(GIT_EXACT_SAFE_LONG_FLAGS.get("--exclude")).toEqual(
+      new Set(["ls-files", "describe", "log", "show"]),
+    );
   });
 });
