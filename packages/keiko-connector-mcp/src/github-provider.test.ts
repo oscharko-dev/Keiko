@@ -1,9 +1,15 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import type { ConnectorMcpInvocation } from "@oscharko-dev/keiko-mcp";
+import {
+  CONNECTOR_MCP_PROTOCOL_VERSIONS,
+  serveConnectorStdio,
+  type ConnectorMcpInvocation,
+} from "@oscharko-dev/keiko-mcp";
 import type { ConnectorApplication } from "./application.js";
 import { composeGitHub } from "./github-provider.js";
 import { gitHubConfig } from "./config.js";
@@ -182,6 +188,181 @@ function fixture(
 
 const noConfirmation: ConnectorMcpInvocation["confirm"] = () =>
   Promise.resolve({ decision: "unsupported" });
+
+interface Frame {
+  readonly id?: number;
+  readonly method?: string;
+  readonly result?: { readonly requestState?: string };
+}
+const TEST_CLIENT = { name: "synthetic-client", version: "1" };
+
+function protocolConnection(
+  app: ConnectorApplication,
+  writesEnabled: boolean,
+): {
+  readonly write: (frame: object) => void;
+  readonly next: () => Promise<Frame>;
+  readonly close: () => Promise<void>;
+} {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const lines = createInterface({ input: output });
+  const messages = lines[Symbol.asyncIterator]();
+  const server = serveConnectorStdio({
+    ...app,
+    writesEnabled,
+    log: { write: vi.fn() },
+    server: { name: "standalone-github-fixture", version: "1" },
+    streams: { input, output },
+    onProtocolError: vi.fn(),
+  });
+  return {
+    write: (frame): void => {
+      input.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n");
+    },
+    next: async (): Promise<Frame> => {
+      const frame = await messages.next();
+      expect(frame.done).toBe(false);
+      return JSON.parse(frame.value ?? "") as Frame;
+    },
+    close: async (): Promise<void> => {
+      await server.close();
+      lines.close();
+      input.destroy();
+      output.destroy();
+    },
+  };
+}
+
+function protocolFixture(
+  app: ConnectorApplication,
+  version: string,
+  writesEnabled: boolean,
+  forms = false,
+): ReturnType<typeof protocolConnection> & {
+  readonly ready: () => Promise<void>;
+  readonly publish: (args: object) => Promise<Frame>;
+} {
+  const connection = protocolConnection(app, writesEnabled);
+  const modern = version === "2026-07-28";
+  const capabilities = forms ? { elicitation: { form: {} } } : {};
+  const meta = modern
+    ? {
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": version,
+          "io.modelcontextprotocol/clientInfo": TEST_CLIENT,
+          "io.modelcontextprotocol/clientCapabilities": capabilities,
+        },
+      }
+    : {};
+  let id = 0;
+  const request = (method: string, params: object): Promise<Frame> => {
+    connection.write({ id: ++id, method, params: { ...params, ...meta } });
+    return connection.next();
+  };
+  return {
+    ...connection,
+    ready: async (): Promise<void> => {
+      if (modern)
+        expect(await request("server/discover", {})).toMatchObject({
+          result: { supportedVersions: [version] },
+        });
+      else {
+        expect(
+          await request("initialize", {
+            protocolVersion: version,
+            capabilities,
+            clientInfo: TEST_CLIENT,
+          }),
+        ).toMatchObject({
+          result: { protocolVersion: version },
+        });
+        connection.write({ method: "notifications/initialized" });
+      }
+    },
+    publish: (args): Promise<Frame> => request("tools/call", args),
+  };
+}
+
+async function declinePublication(
+  capable: ReturnType<typeof protocolFixture>,
+  params: object,
+  deliveries: readonly object[],
+): Promise<void> {
+  const first = await capable.publish(params);
+  expect(deliveries).toEqual([]);
+  if (first.method === "elicitation/create" && first.id !== undefined) {
+    capable.write({ id: first.id, result: { action: "decline" } });
+    expect(await capable.next()).toMatchObject({
+      result: { isError: true, structuredContent: { reason: "confirmation-declined" } },
+    });
+  } else if (first.result?.requestState !== undefined) {
+    expect(
+      await capable.publish({
+        ...params,
+        requestState: first.result.requestState,
+        inputResponses: { confirm: { action: "decline" } },
+      }),
+    ).toMatchObject({
+      result: { isError: true, structuredContent: { reason: "confirmation-declined" } },
+    });
+  } else {
+    expect(first).toMatchObject({
+      result: { isError: true, structuredContent: { reason: "confirmation-unavailable" } },
+    });
+  }
+}
+
+it.each(CONNECTOR_MCP_PROTOCOL_VERSIONS)(
+  "never dispatches a standalone GitHub review without acceptance on %s",
+  async (version) => {
+    const f = fixture(true);
+    const reader = fixture(false);
+    const app = await f.compose();
+    const tool = "connector_execute_write";
+    const identity = "keiko.github.submit.review";
+    const proposal = await operation(
+      app,
+      "keiko.github.stage.review",
+      {
+        number: 2,
+        summary: "Synthetic review",
+        template: "Team Review",
+      },
+      call(noConfirmation),
+    );
+    const describe = app.provider.tools().find(({ name }) => name === "connector_describe");
+    const metadata = await describe?.execute({ operation: identity }, call(noConfirmation));
+    const params = {
+      name: tool,
+      arguments: {
+        operation: identity,
+        contractDigest: metadata?.data.contractDigest,
+        arguments: { draftId: proposal.draftId, digest: proposal.digest, event: "COMMENT" },
+      },
+    };
+    const enabled = protocolFixture(app, version, true);
+    const capable = protocolFixture(app, version, true, true);
+    const disabled = protocolFixture(await reader.compose(), version, false);
+    try {
+      expect(proposal.outcome).toBe("staged");
+      for (const protocol of [enabled, capable, disabled]) await protocol.ready();
+      expect(await enabled.publish(params)).toMatchObject({
+        result: { isError: true, structuredContent: { reason: "confirmation-unavailable" } },
+      });
+      await declinePublication(capable, params, f.fixtureRemote.deliveries);
+      expect(await disabled.publish(params)).toMatchObject({ error: { code: -32602 } });
+      expect(f.fixtureRemote.deliveries).toEqual([]);
+      expect(reader.fixtureRemote.deliveries).toEqual([]);
+    } finally {
+      await enabled.close();
+      await capable.close();
+      await disabled.close();
+      f.close();
+      reader.close();
+    }
+  },
+);
 
 it("coalesces and caches prompt refreshes, preserving templates from reachable repositories", async () => {
   const f = fixture(false, [UNAVAILABLE_REPO, REPO]);

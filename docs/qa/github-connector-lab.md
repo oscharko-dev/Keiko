@@ -418,6 +418,29 @@ The heading array SHA-256 was
 The advisory check status differed between the two drafts. The independent GitHub review
 count stayed unchanged. Person-confirmed live submission remains open.
 
+On 2026-12-05, the independently installed tarball from `d27e8217a` read both live lab fixtures
+in all six revisions. The default profiles each listed four tools, with 6,926 serialized
+catalog bytes for Jira and 7,573 for GitHub. Jira search reached the same issue through
+discover, describe and the read executor.
+
+MCP Inspector 2.18.0 and MCP Tools 0.7.1 each listed and read both providers on macOS arm64
+and on the Windows guest with Node 26.13.1 x64. Both installs disabled npm lifecycle scripts.
+The tarball's SHA-512 integrity is
+`sha512-P9o+o0vGeeJ+0chS/b4hs7OO3zZeoRndHYpLwjGiO7egudZejhzhmtrv7A9T8Tzhp7ETCEf/JoHkPynaMn3oxA==`.
+
+The credential checks read four stdio frames per provider. They found protocol frames only on
+stdout and no credential material in tool results, stderr, Activity Log segments or process
+arguments. In the GitHub scope and injection walk, the permitted control read reached GitHub
+once, the out-of-scope request reached it zero times and the independent review count stayed
+unchanged. The standalone draft matched the three ordered headings in the ordinary Chat
+receipt above. These checks encountered zero native write effects.
+
+The hermetic GitHub provider and stdio tests exercised the actual review executor in every
+served revision. Disabled writes, clients without form support and forms without an accepted
+answer produced zero GitHub write requests. The Jira provider regressions verified template
+admission, lost responses, repeat refusal across equivalent arguments and the owner-private
+recovery command against synthetic requests.
+
 ### Person-confirmed review
 
 In the private lab, open two client sessions against the same synthetic pull request and
