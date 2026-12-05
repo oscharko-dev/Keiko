@@ -55,10 +55,9 @@ jobs:
           package-manager-cache: false
           registry-url: "https://registry.npmjs.org"
       - name: Verify governed Node.js and npm toolchain
+        # As in release.yml's publish job: publishing runs on the bundled npm of the verified
+        # Node archive, and no step replaces it (ADR-0130 D2).
         run: node scripts/check-runtime-toolchain.mjs --exact
-      - name: Ensure npm supports OIDC trusted publishing
-        # The same exact governed npm as release.yml's publish job.
-        run: npm install --global --ignore-scripts npm@11.20.0
       - name: Install dependencies
         run: npm ci --ignore-scripts
       - name: Build workspace packages for the verifier

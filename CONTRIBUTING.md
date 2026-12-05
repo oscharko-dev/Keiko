@@ -718,7 +718,8 @@ cancellation; the successful-turn compaction manifest remains separate. These ar
 not provider-measured usage, and no conversation or image content is recorded. With memory on it and
 the grounded `chat.response.message` also count the standing profile and recall (#4228):
 `profileEntryCount`, `profileTokens`, `profileDroppedCount`, `profileRetrievedCount` (profile
-facts the question was about, sent once with recall), `retrievedMemoryCount`,
+facts the question was about, sent once with recall), `retrievedMemoryCount`, `earlierValueCount`
+(earlier, superseded values the retrieved memories carried to the answer),
 `belowFloorMemoryCount` and `semanticFloor` (the cosine floor in force, only with semantic scores),
 never a fact
 ([MemoriaViva standing profile](docs/memory/memoria-viva-standing-profile.md)).
@@ -946,8 +947,12 @@ All required status checks must pass on the current pull-request head before a c
 
 The full SonarCloud analysis is not a pull-request check (ADR-0131, amended 2026-11-21). It needs
 most of a hosted runner's memory, and its verdict depended on the runner rather than on the change.
-A pull request is held by the `SonarJS rules on the changed files` step of Core quality inside the
-required `ci`. The local pre-push scan (`npm run gates:sonar`, run by `.githooks/pre-push` once
+A pull request targeting `dev` is held by two steps inside the required `ci`: the
+`SonarJS rules on the changed files` step of Core quality, and the SonarCloud analysis of its
+changed files in `coverage-sonar` (ADR-0131, amended 2026-12-05), which fails on a finding, on a
+scanner warning and on the Banking Grade gate, and is skipped only for a Dependabot or fork pull
+request (GitHub gives those no SonarCloud credential) and when every changed file is excluded in
+`sonar-project.properties`. The local pre-push scan (`npm run gates:sonar`, run by `.githooks/pre-push` once
 `node scripts/install-git-hooks.mjs` has been run in the checkout) adds the analyzer rules the
 plugin does not ship. It is a local check, not a pull-request check: a contributor can skip it (no
 hook installed, `git push --no-verify`), so it never stands in for the CI step.
@@ -1011,8 +1016,9 @@ request here.
 
 Qodo is retired by
 [ADR-0167](docs/adr/ADR-0167-zero-cost-autonomous-quality-gates.md); it is not Sonar evidence.
-Sonar is enforced on pull requests by the SonarJS rule step inside `ci`, supplemented by the
-skippable local pre-push scan, and in full on `dev` after integration. Full mutation runs daily/on demand and reference-machine performance evidence runs
+Sonar is enforced on pull requests by the SonarJS rule step and the SonarCloud analysis of the
+changed files inside `ci`, supplemented by the skippable local pre-push scan, and in full on `dev`
+after integration. Full mutation runs daily/on demand and reference-machine performance evidence runs
 outside the pull-request critical path. Fast semantic-duplication, secret, coverage, static-analysis,
 and deterministic performance proxies run in parallel on pull requests. Thresholds and operational details are
 in [`docs/qa/autonomous-quality-gates.md`](docs/qa/autonomous-quality-gates.md) and

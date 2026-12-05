@@ -10,6 +10,61 @@ import type { CommandRule } from "./types.js";
 
 const FROZEN_NONE: readonly string[] = Object.freeze([]);
 
+// The one source of truth for what the Git rule forbids. Every other structure below (the rule's
+// denyFlags, the exact-match gate, the long-option prefix closure, the glued short-flag check) and
+// both policy test files derive from this export; never restate a member elsewhere.
+//   - config, cwd, git-dir, namespace and exec-path switches that re-point or reconfigure Git;
+//   - options that run another program or a configured filter (`--help` starts the man viewer);
+//   - the only option that writes a file named by the caller;
+//   - options that make Git read a file named by the caller, which may lie outside the project.
+export const GIT_FORBIDDEN_OPTIONS: readonly string[] = Object.freeze([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--exec-path",
+  "--ext-diff",
+  "--textconv",
+  "--filters",
+  "--help",
+  "--output",
+  "--no-index",
+  "--contents",
+  "--ignore-revs-file",
+  "--orderfile",
+  "--pathspec-from-file",
+  "--exclude-from",
+  "--exclude-per-directory",
+  "--resolve-git-dir",
+]);
+
+// The only options accepted BEFORE the subcommand. Each is a switch without a value that changes
+// neither configuration, working directory, pager program, attribute source nor exec path.
+// Anything else in front of the subcommand is refused, so no value token of an unknown option can
+// ever be mistaken for the subcommand.
+export const GIT_GLOBAL_OPTIONS_ALLOWED: ReadonlySet<string> = new Set([
+  "--no-pager",
+  "-P",
+  "--no-optional-locks",
+  "--literal-pathspecs",
+  "--glob-pathspecs",
+  "--noglob-pathspecs",
+  "--icase-pathspecs",
+  "--no-replace-objects",
+  "--version",
+]);
+
+// Short options that make Git read a caller-named file, by the subcommands in which they do: the
+// diff family's `-O<orderfile>` (any subcommand), blame's `-S <revs-file>` (the diff family's `-S`
+// is the harmless pickaxe) and ls-files' `-X <exclude-file>` (the diff family's `-X` is dirstat).
+export const GIT_SCOPED_FORBIDDEN_SHORT_FLAGS: ReadonlyMap<string, readonly string[] | "any"> =
+  new Map<string, readonly string[] | "any">([
+    ["-O", "any"],
+    ["-S", Object.freeze(["blame"])],
+    ["-X", Object.freeze(["ls-files"])],
+  ]);
+
 // Read-only inspection commands. Each rule is conservative: omitted subcommands are denied by the
 // allowlist mode; the only flag policy expressed here is what CommandRule already supports.
 export const TERMINAL_COMMAND_RULES: readonly CommandRule[] = Object.freeze([
@@ -63,27 +118,7 @@ export const TERMINAL_COMMAND_RULES: readonly CommandRule[] = Object.freeze([
       "branch",
       "remote",
     ]),
-    valueFlags: Object.freeze([
-      "-C",
-      "-c",
-      "--git-dir",
-      "--work-tree",
-      "--namespace",
-      "--exec-path",
-    ]),
-    denyFlags: Object.freeze([
-      "-C",
-      "-c",
-      "--git-dir",
-      "--work-tree",
-      "--namespace",
-      "--exec-path",
-      "--ext-diff",
-      "--textconv",
-      "--output",
-      "--no-index",
-      "--contents",
-    ]),
+    denyFlags: GIT_FORBIDDEN_OPTIONS,
   },
 ]);
 
@@ -124,12 +159,16 @@ const GIT_BRANCH_DENY_FLAGS: ReadonlySet<string> = new Set([
   "--set-upstream-to",
   "--unset-upstream",
   "--edit-description",
+  // Git 2.56 deletes every merged branch whose upstream matches the pattern, and the `=` spelling
+  // carries the pattern inside the flag token, so no positional operand gives it away.
+  "--delete-merged",
+  "--create-reflog",
 ]);
 
 // The long-form members of GIT_BRANCH_DENY_FLAGS. `git branch` resolves options through git's
 // parse_options(), which accepts any unambiguous PREFIX of a long option, so each of these is
 // reachable under many spellings (`--unset-upstrea`, `--set-upstream-t=x`, …). Note this is a
-// subcommand-level parser behaviour: git's TOP-LEVEL flags (GIT_GLOBAL_DENY_FLAGS below) do NOT
+// subcommand-level parser behaviour: git's TOP-LEVEL flags (the pre-subcommand allow-list below) do NOT
 // abbreviate, which is why only the branch deny set needs prefix treatment. (KEIKO-0496.)
 const GIT_BRANCH_DENY_LONG_FLAGS: readonly string[] = Object.freeze(
   [...GIT_BRANCH_DENY_FLAGS].filter((f) => f.startsWith("--")),
@@ -142,25 +181,51 @@ function abbreviatedBranchDenyFlag(flag: string): string | undefined {
   return GIT_BRANCH_DENY_LONG_FLAGS.find((denied) => denied.startsWith(flag));
 }
 
-// Global git flags that modify git's own config, working-tree, cwd, or execution path (A5 /
-// ADR-0018 S-H2). These are checked BEFORE subcommand resolution so they cannot be smuggled via a
-// value-flag value that happens to look like a subcommand.
-const GIT_GLOBAL_DENY_FLAGS: ReadonlySet<string> = new Set([
-  "-C",
-  "-c",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--exec-path",
+// Every git subcommand parses its options with git's parse_options(), which accepts any
+// unambiguous PREFIX of a long option (`git blame --cont=<file>` is `--contents=<file>`; `git
+// cat-file --textc` is `--textconv`). Exact-spelling membership alone therefore leaves each
+// forbidden long option reachable. The policy is deny-closure: a long flag that equals, or is a
+// proper prefix of, ANY forbidden long flag is refused, in every position and for every subcommand,
+// whether or not this git build would resolve it (ambiguity is an error in git; refusing is safe).
+// The only carve-out is an exact git option that merely begins like a forbidden one: git resolves an
+// exact name before any prefix match, so `--text` (`-a`) is not an abbreviation of `--textconv`.
+// The carve-out holds only for the subcommands that own that exact option: `git cat-file` has no
+// `--text`, so there the same spelling IS an abbreviation of `--textconv`.
+const GIT_FORBIDDEN_LONG_FLAGS: readonly string[] = Object.freeze(
+  GIT_FORBIDDEN_OPTIONS.filter((f) => f.startsWith("--")),
+);
+const GIT_FORBIDDEN_SHORT_FLAGS: readonly string[] = Object.freeze(
+  GIT_FORBIDDEN_OPTIONS.filter((f) => !f.startsWith("--")),
+);
+// `--exclude=<pattern>` is a plain pattern option of ls-files, describe, log, show and rev-parse; it
+// merely begins like `--exclude-from`. rev-parse has no file-reading option of that beginning and
+// does not abbreviate its options.
+export const GIT_EXACT_SAFE_LONG_FLAGS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["--text", new Set(["diff", "log", "show"])],
+  ["--ignore-rev", new Set(["blame"])],
+  ["--exclude", new Set(["ls-files", "describe", "log", "show", "rev-parse"])],
 ]);
 
-const GIT_UNSAFE_FLAGS: ReadonlySet<string> = new Set([
-  "--ext-diff",
-  "--textconv",
-  "--output",
-  "--no-index",
-  "--contents",
-]);
+export function isExactSafeGitLongFlag(flag: string, subcommand: string | undefined): boolean {
+  return subcommand !== undefined && GIT_EXACT_SAFE_LONG_FLAGS.get(flag)?.has(subcommand) === true;
+}
+
+// Returns the forbidden long flag `flag` is, or abbreviates, or undefined. `--` alone is the
+// end-of-options marker, not an abbreviation of anything.
+function forbiddenGitLongFlag(flag: string, subcommand: string | undefined): string | undefined {
+  if (!flag.startsWith("--") || flag.length <= 2 || isExactSafeGitLongFlag(flag, subcommand)) {
+    return undefined;
+  }
+  return GIT_FORBIDDEN_LONG_FLAGS.find((forbidden) => forbidden.startsWith(flag));
+}
+
+function fileReadingGitShortFlag(arg: string, subcommand: string | undefined): string | undefined {
+  for (const [flag, scope] of GIT_SCOPED_FORBIDDEN_SHORT_FLAGS) {
+    if (!arg.startsWith(flag)) continue;
+    if (scope === "any" || (subcommand !== undefined && scope.includes(subcommand))) return flag;
+  }
+  return undefined;
+}
 
 export interface TerminalCommandDecision {
   readonly allowed: boolean;
@@ -199,59 +264,17 @@ function checkNode(args: readonly string[]): TerminalCommandDecision {
   return { allowed: true };
 }
 
-// Shared value-flags used by gitSubcommand and argsAfterSubcommand. Kept as a module-level
-// constant (not re-created per call) so the hot-path doesn't allocate on every invocation.
-const GIT_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  "-C",
-  "-c",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--exec-path",
-]);
-
-// Resolves the git subcommand (first non-flag arg, skipping value-flag pairs). Returns undefined
-// when the subcommand can't be determined — the caller treats that as not-a-mutation.
+// Resolves the git subcommand: the first non-flag token. checkGitGlobalOptions has already refused
+// every option in front of it that is not a value-less switch, so no value token can be mistaken
+// for the subcommand. Returns undefined when there is none.
 function gitSubcommand(args: readonly string[]): string | undefined {
-  let skipNext = false;
-  for (const arg of args) {
-    if (skipNext) {
-      skipNext = false;
-      continue;
-    }
-    if (!arg.startsWith("-")) {
-      return arg;
-    }
-    if (!arg.includes("=") && GIT_VALUE_FLAGS.has(arg)) {
-      skipNext = true;
-    }
-  }
-  return undefined;
+  return args.find((arg) => !arg.startsWith("-"));
 }
 
-// Returns the slice of args that appears AFTER the first token equal to `subcommand`, skipping
-// value-flag pairs using the same walk as gitSubcommand. Returns undefined when not found.
-function argsAfterSubcommand(
-  args: readonly string[],
-  subcommand: string,
-): readonly string[] | undefined {
-  // Convert to a mutable array for indexed access so we can use a for...of without a C-style loop
-  // (avoids noUncheckedIndexedAccess while remaining tsc-clean under no-non-null-assertion).
-  const arr = Array.from(args);
-  let skipNext = false;
-  for (const [i, arg] of arr.entries()) {
-    if (skipNext) {
-      skipNext = false;
-      continue;
-    }
-    if (arg === subcommand) {
-      return args.slice(i + 1);
-    }
-    if (arg.startsWith("-") && !arg.includes("=") && GIT_VALUE_FLAGS.has(arg)) {
-      skipNext = true;
-    }
-  }
-  return undefined;
+// Returns the slice of args that appears AFTER the subcommand, or undefined when there is none.
+function argsAfterSubcommand(args: readonly string[]): readonly string[] | undefined {
+  const index = args.findIndex((arg) => !arg.startsWith("-"));
+  return index === -1 ? undefined : args.slice(index + 1);
 }
 
 // A2 — After resolving the `branch` subcommand, walk the remaining args. Any non-flag positional
@@ -303,25 +326,78 @@ function checkGitRemote(argsAfterRemote: readonly string[]): TerminalCommandDeci
   return { allowed: true };
 }
 
-function deniedGitFlag(arg: string): string | undefined {
+function deniedGitFlag(arg: string, subcommand: string | undefined): string | undefined {
   const flag = arg.includes("=") ? arg.slice(0, arg.indexOf("=")) : arg;
-  // A5 — Deny global config/env-injection and cwd-shifting flags before resolving the subcommand.
-  if (
-    GIT_GLOBAL_DENY_FLAGS.has(flag) ||
-    arg.startsWith("-C") ||
-    (arg.startsWith("-c") && !arg.startsWith("--"))
-  ) {
+  // `-C<path>` and `-c<name>=<value>` carry their value in the same token, so the short forbidden
+  // options match by prefix (the only short options git glues to a value this way).
+  if (GIT_FORBIDDEN_SHORT_FLAGS.some((short) => arg.startsWith(short))) {
     return `git: denied global flag ${flag}`;
   }
-  if (GIT_UNSAFE_FLAGS.has(flag)) {
-    return `git: denied unsafe flag ${flag}`;
+  const expandsTo = forbiddenGitLongFlag(flag, subcommand);
+  if (expandsTo !== undefined) {
+    return expandsTo === flag
+      ? `git: denied flag ${flag}`
+      : `git: denied flag ${flag} (abbreviation of ${expandsTo})`;
   }
-  return undefined;
+  const fileReading = fileReadingGitShortFlag(arg, subcommand);
+  return fileReading === undefined ? undefined : `git: denied file-reading flag ${fileReading}`;
+}
+
+// Only value-less switches that change nothing about configuration, cwd, pager, attribute source or
+// exec path may stand in front of the subcommand; every other token there is refused, in bare,
+// `=value` and separate-value spelling alike.
+function checkGitGlobalOptions(args: readonly string[]): TerminalCommandDecision {
+  for (const arg of args) {
+    if (!arg.startsWith("-")) return { allowed: true };
+    if (!GIT_GLOBAL_OPTIONS_ALLOWED.has(arg)) {
+      const flag = arg.includes("=") ? arg.slice(0, arg.indexOf("=")) : arg;
+      return denied(`git: global option ${flag} is not permitted before the subcommand`);
+    }
+  }
+  return { allowed: true };
+}
+
+// Switches that take no value in any admitted subcommand, so a `--` right after one of them cannot
+// be that switch's value.
+const GIT_VALUELESS_SWITCHES: ReadonlySet<string> = new Set([
+  "--oneline",
+  "--stat",
+  "--name-only",
+  "--name-status",
+  "--cached",
+  "--staged",
+  "--patch",
+  "-p",
+  "--graph",
+  "--all",
+]);
+
+function cannotTakeNextTokenAsValue(previous: string): boolean {
+  if (!previous.startsWith("-")) return true;
+  if (previous.startsWith("--") && previous.includes("=")) return true;
+  return GIT_VALUELESS_SWITCHES.has(previous);
+}
+
+/**
+ * The index of git's end-of-options marker in `args`, or -1 when there is none. Every token after
+ * it is a pathspec, also one that begins like an option. A `--` counts only as the first one after
+ * the subcommand and only where the token before it cannot take it as a value: an option that
+ * reads its value from the next token swallows the marker (`git ls-files --exclude -- --others`),
+ * and the tokens after it are options again. Any other `--` is not the marker (fail closed).
+ */
+export function gitEndOfOptionsIndex(args: readonly string[]): number {
+  const subcommandIndex = args.findIndex((arg) => !arg.startsWith("-"));
+  if (subcommandIndex === -1) return -1;
+  const index = args.indexOf("--", subcommandIndex + 1);
+  if (index === -1) return -1;
+  return cannotTakeNextTokenAsValue(args[index - 1] ?? "-") ? index : -1;
 }
 
 function checkGitFlags(args: readonly string[]): TerminalCommandDecision {
-  for (const arg of args) {
-    const reason = deniedGitFlag(arg);
+  const subcommand = gitSubcommand(args);
+  const endOfOptions = gitEndOfOptionsIndex(args);
+  for (const arg of endOfOptions === -1 ? args : args.slice(0, endOfOptions)) {
+    const reason = deniedGitFlag(arg, subcommand);
     if (reason !== undefined) return denied(reason);
   }
   return { allowed: true };
@@ -330,17 +406,19 @@ function checkGitFlags(args: readonly string[]): TerminalCommandDecision {
 function checkGitSubcommand(args: readonly string[]): TerminalCommandDecision {
   const sub = gitSubcommand(args);
   if (sub === "branch") {
-    const rest = argsAfterSubcommand(args, "branch") ?? [];
+    const rest = argsAfterSubcommand(args) ?? [];
     return checkGitBranch(rest);
   }
   if (sub === "remote") {
-    const rest = argsAfterSubcommand(args, "remote") ?? [];
+    const rest = argsAfterSubcommand(args) ?? [];
     return checkGitRemote(rest);
   }
   return { allowed: true };
 }
 
 function checkGit(args: readonly string[]): TerminalCommandDecision {
+  const globals = checkGitGlobalOptions(args);
+  if (!globals.allowed) return globals;
   const flags = checkGitFlags(args);
   if (!flags.allowed) return flags;
   return checkGitSubcommand(args);

@@ -297,8 +297,13 @@ function meetsTargets(candidate, targets, arm) {
 
 // A pair is judged only when its two runs measured the same thing the same way, and a pair offered
 // as the holdout part only when both runs were sealed runs (the manifest says so): a run of the open
-// corpus under a holdout label would pass the rule without ever being unseen.
+// corpus under a holdout label would pass the rule without ever being unseen. A part that is neither
+// of the two is refused: read as development it would drop a mistyped holdout pair from the rule.
+const PAIR_PARTS = new Set(["development", "holdout"]);
+
 function assertJudgeable(pair) {
+  if (!PAIR_PARTS.has(pair.part))
+    throw new Error(`refusing to judge ${pair.model}: the part must be "development" or "holdout"`);
   const label = `${pair.model} ${pair.part}`;
   const differences = provenanceDifferences(pair.baseline, pair.candidate);
   if (differences.length > 0)

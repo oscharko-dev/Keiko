@@ -247,6 +247,18 @@ function persistedMemoryObservation(
   return event;
 }
 
+// The line counts what the answer received, taken from the answer itself: the prepared request of
+// the handler never carries the admitted memory, so reading it there records no count.
+function expectMemoryCounts(event: Record<string, unknown>, answer: GroundedAnswer): void {
+  const context = answer.memory?.context;
+  if (context?.enabled !== true) throw new TypeError("The answer carries no enabled memory");
+  expect(event).toMatchObject({
+    retrievedMemoryCount: context.memories.length,
+    profileEntryCount: context.profile?.entries.length ?? 0,
+    belowFloorMemoryCount: context.belowFloorCount ?? 0,
+  });
+}
+
 it.each([
   { scopes: 1, hybrid: false, budget: 1200 },
   { scopes: 2, hybrid: false, budget: 1200 },
@@ -267,10 +279,12 @@ it.each([
     const answer = result.body as GroundedAnswer;
     const markers = answer.uncertainty.filter((marker) => marker.kind === "uncited-memory-context");
     expect(markers.length > 0).toBe(budget === 1200);
-    persistedMemoryObservation(stateDir, {
+    const event = persistedMemoryObservation(stateDir, {
       uncitedMemoryContextMarkerCount: markers.length,
       memoryContextDisposition: budget === 1200 ? "included" : "excluded",
     });
+    expectMemoryCounts(event, answer);
+    if (budget === 1200) expect(event.retrievedMemoryCount).toBeGreaterThan(0);
   },
 );
 
@@ -279,8 +293,9 @@ it("does not mistake model-authored marker prose for governed memory inclusion",
   const result = await handleGroundedAsk(memoryRoute(root, chatId, undefined), deps);
   expect(result.status).toBe(200);
   expect((result.body as GroundedAnswer).content).toContain("uncited-memory-context");
-  persistedMemoryObservation(stateDir, {
+  const event = persistedMemoryObservation(stateDir, {
     uncitedMemoryContextMarkerCount: 0,
     memoryContextDisposition: "not-requested",
   });
+  expect(event).not.toHaveProperty("retrievedMemoryCount");
 });

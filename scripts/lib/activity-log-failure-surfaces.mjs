@@ -265,7 +265,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
     surface: "runtime-packages",
   },
   { owner: "keiko-server", emitterPrefix: "update-session", surface: "runtime-packages" },
-  { owner: "keiko-server", emitterPrefix: "voice-live-dictation", surface: "model-gateway" },
+  { owner: "keiko-server", emitterPrefix: "voice-transport", surface: "model-gateway" },
   { owner: "keiko-server", emitterPrefix: "voice-realtime", surface: "model-gateway" },
   { owner: "keiko-server", emitterPrefix: "workspace-root-denial-log", surface: "tools-workflows" },
   { owner: "keiko-server", emitterPrefix: "workspace-script-trust", surface: "tools-workflows" },

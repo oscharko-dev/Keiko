@@ -128,6 +128,11 @@ pull-request check. Neither is represented as full-project merge evidence: the f
 `dev`, a finding there turns the `dev` run red, and the next pull request repairs it. The #3377
 sequence is therefore possible again and is accepted by the owner; the red `dev` run is its signal.
 
+The ADR-0131 amendment of 2026-12-05 narrows that gap: inside the required `ci`, `coverage-sonar`
+runs the SonarCloud scanner over the files a pull request targeting `dev` changed, with the
+scanner-warning check and the Banking Grade pull-request validator. It is changed-file evidence,
+not full-project merge evidence; a finding in an unchanged file still surfaces on `dev` first.
+
 The required `ci` aggregate also owns native secure-read qualification on Linux x64, Windows x64,
 macOS arm64, and macOS x64. Each leg freshly compiles the product helper and executes the same
 normal-read, platform-denial, and bounded-load fixture used by portable artifact staging. It does

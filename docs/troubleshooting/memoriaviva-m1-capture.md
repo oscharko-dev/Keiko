@@ -42,8 +42,11 @@ soon as the learning pass has run. Only an operator who configured the deploymen
 
 **Diagnostic Steps**
 
-1. Open the MemoriaViva window and confirm the **Use MemoriaViva in chat requests** toggle is on;
-   if it is off, capture does not run at all for that turn.
+1. Memory is off by default and is switched per chat. The labels on this page are quoted from the
+   English interface; the German one is named beside them where it differs. In the chat, confirm
+   the button reads **Disable MemoriaViva for this chat** (German: **MemoriaViva für diesen Chat
+   deaktivieren**); memory is then on. If it reads **Enable MemoriaViva for this chat** (German:
+   **MemoriaViva für diesen Chat aktivieren**), capture does not run at all for that turn.
 2. Open the **Journal** and check for a content-free **Refused** row for the turn in question. A
    Refused row (with no body) confirms a hard denial fired — this is expected behavior, not a
    defect; no memory body or denied input is shown, only a plain-language reason (for example
@@ -57,12 +60,14 @@ soon as the learning pass has run. Only an operator who configured the deploymen
    appear while you keep writing; wait for the pause or switch Chats. `memory.learn.pass.settled`
    in the Activity Log shows whether a pass ran, was cancelled by new Chat work, or found the model
    unavailable. Voice- and desktop-originated captures are tagged distinctly in the underlying data
-   (`voice` vs `conversation-center`), but today's Journal UI renders both surfaces identically —
-   the absence of a visible surface badge is not a defect.
+   (`voice` vs `conversation-center`). The Journal shows **Surface Conversation** or **Surface Voice**
+   on every row (German: **Oberfläche Unterhaltung**, **Oberfläche Sprache**). The other Journal
+   labels on this page read in German: **Refused** is **Abgelehnt**, **Forgotten** is **Vergessen**,
+   "Awaiting review" is "Wartet auf Review" and **Keep** is **Behalten**.
 
 **Resolution**
 
-1. If the toggle was off, turn it on and repeat the turn.
+1. If memory was off for the chat, choose **Enable MemoriaViva for this chat** and repeat the turn.
 2. If a Refused row is present, a fail-closed hard-denial gate (authority, secret, or category)
    rejected the request; this is the boundary working as intended — do not attempt to relax it to
    force a capture through, in any mode.

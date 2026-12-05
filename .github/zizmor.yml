@@ -33,12 +33,12 @@ rules:
       # before removal: `zizmor` reports zero cache-poisoning findings for the pre-#2704 ci.yml with
       # no ignore list at all.
       # USearch runtime: coverage-packages, coverage-ui, coverage-scripts
-      - ci.yml:675
-      - ci.yml:781
-      - ci.yml:857
+      - ci.yml:676
+      - ci.yml:782
+      - ci.yml:858
       # coverage-sonar: npm download cache (the one job that saves it), Sonar Scanner CLI archive
-      - ci.yml:985
-      - ci.yml:1114
+      - ci.yml:986
+      - ci.yml:1137
   dangerous-triggers:
     ignore:
       # ADR-0161: the infrastructure-signature observer must see runs that have already completed, and
@@ -62,13 +62,3 @@ rules:
       # and holds no secret. Its only write grant is `actions: write`, which dispatches release.yml on a
       # tag; that run's authorize job refuses every commit no allowlisted release owner requested.
       - release-advance.yml:18
-  adhoc-packages:
-    ignore:
-      # Publishing deliberately uses the separately reviewed npm version required by ADR-0130;
-      # bootstrapping npm is inherently outside the lockfile since it changes the binary that
-      # later reads that lockfile. The version is pinned exactly (not @latest), which is the
-      # practical mitigation for this specific operation (see the inline comment there).
-      - release.yml:215
-      # The runtime-package publisher (#3898 AC8) uses the same exact npm for the same reason: OIDC
-      # trusted publishing needs it, and it changes the binary that later reads the lockfile.
-      - coding-runtime-publish.yml:61
