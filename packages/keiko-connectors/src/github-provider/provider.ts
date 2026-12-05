@@ -6,6 +6,7 @@ import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/go
 import type {
   ManagedMcpInvocationContext,
   ManagedMcpProvider,
+  ManagedMcpTool,
   ManagedMcpToolResult,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { ToolCatalogError, validateToolArguments } from "@oscharko-dev/keiko-tool-catalog";
@@ -691,12 +692,13 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
     options.recordReviewFacts === undefined ? [] : [createGitHubReviewSummaryTool(options, turn)];
   const workflows =
     options.reviewSession === undefined ? [] : createGitHubReviewWorkflowTools(options, turn);
-  const writes =
-    options.everydayWrite === undefined
-      ? []
-      : options.writeSurface === "confirmed-operations"
+  let writes: readonly ManagedMcpTool<Context>[] = [];
+  if (options.everydayWrite !== undefined) {
+    writes =
+      options.writeSurface === "confirmed-operations"
         ? createConfirmedGitHubOperations(options)
         : [createGitHubWriteDispatcher(options)];
+  }
   const tools = Object.freeze([...reads, ...review, ...summary, ...workflows, ...writes]);
   return Object.freeze({ id: "github", tools: () => tools });
 }
