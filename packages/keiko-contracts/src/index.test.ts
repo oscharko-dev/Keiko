@@ -572,7 +572,6 @@ describe("keiko-contracts package surface", () => {
     type _MemorySupersession = import("./index.js").MemorySupersession;
     type _MemoryPin = import("./index.js").MemoryPin;
     type _MemoryUnpin = import("./index.js").MemoryUnpin;
-    type _MemoryArchive = import("./index.js").MemoryArchive;
     type _MemoryForget = import("./index.js").MemoryForget;
     type _MemoryRetrievalRequest = import("./index.js").MemoryRetrievalRequest;
     type _MemoryAuditRecord = import("./index.js").MemoryAuditRecord;
@@ -592,7 +591,6 @@ describe("keiko-contracts package surface", () => {
     pin<_MemorySupersession>();
     pin<_MemoryPin>();
     pin<_MemoryUnpin>();
-    pin<_MemoryArchive>();
     pin<_MemoryForget>();
     pin<_MemoryRetrievalRequest>();
     pin<_MemoryAuditRecord>();

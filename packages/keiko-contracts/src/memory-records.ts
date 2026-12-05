@@ -56,8 +56,23 @@ export interface MemoryModelIdentity {
 // when the FACT is valid; `capturedAt` describes when the OBSERVATION was made. Conflating
 // these is the most common modeling mistake in temporally-aware memory systems; the names
 // are deliberate so a reader is forced to disambiguate.
+export const MEMORY_LEARNING_SURFACES = [
+  "plain",
+  "knowledge-pod",
+  "connected-folder",
+  "hybrid",
+  "tool",
+  "attachment",
+  "voice",
+  "coding",
+  "editor-context",
+  "git-description",
+  "workflow",
+] as const;
+
 export interface MemoryProvenance {
   readonly sourceKind: MemorySourceKind;
+  readonly sourceSurface?: (typeof MEMORY_LEARNING_SURFACES)[number];
   readonly sourceConversationId?: ConversationId;
   readonly sourceWorkflowRunId?: WorkflowRunId;
   readonly sourceEvidenceManifestId?: EvidenceManifestId;
@@ -143,17 +158,6 @@ export interface MemoryRecord {
 // use it to classify transitions without consulting process-local state that can be stale after a
 // restart or concurrent write.
 export type MemoryUpdatePreImage = Pick<MemoryRecord, "id" | "status" | "pinned">;
-
-// Shared BFF request/response shapes for correction review. These live beside MemoryRecord so the
-// server and browser cannot independently widen or narrow the predecessor-selection contract.
-export interface AcceptMemoryProposalOptions {
-  readonly bodyOverride?: string;
-  readonly predecessorId?: MemoryId;
-}
-
-export interface MemoryCorrectionPredecessorsResponse {
-  readonly candidates: readonly MemoryRecord[];
-}
 
 // ─── Structured payload ───────────────────────────────────────────────────────
 // Discriminated union so future kinds (e.g. "key-value-typed", "ordered-rule-set") can be

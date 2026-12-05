@@ -10,12 +10,7 @@ import {
   pinMemory,
   unpinMemory,
 } from "./memory-api";
-import {
-  acceptMemoryProposal,
-  loadMemoryAutonomyMode,
-  persistMemoryAutonomyMode,
-  rejectMemoryProposal,
-} from "./memory-session-api";
+import { loadMemoryAutonomyMode, persistMemoryAutonomyMode } from "./memory-session-api";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "./client-diagnostics";
 import {
   notifyCompletedChatMemoryChanges,
@@ -203,7 +198,7 @@ describe("memory BFF boundary helpers", () => {
     vi.unstubAllGlobals();
   });
 
-  it("encodes list, detail, lifecycle and proposal routes", async () => {
+  it("encodes the list, detail, edit, pin and forget routes", async () => {
     const fetchMock = vi.fn(() => Promise.resolve(jsonResponse({ memory: { id: "mem 1" } })));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -219,15 +214,13 @@ describe("memory BFF boundary helpers", () => {
     await pinMemory("mem 1" as MemoryId);
     await unpinMemory("mem 1" as MemoryId);
     await forgetMemory("mem 1" as MemoryId);
-    await acceptMemoryProposal("proposal 1");
-    await rejectMemoryProposal("proposal 1", "not applicable");
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory?q=atlas+rust&status=accepted%2Cproposed&limit=25&offset=50",
+      "/api/memory?view=personal&q=atlas+rust&status=accepted%2Cproposed&limit=25&offset=50",
       expect.objectContaining({ headers: expect.objectContaining({ Accept: "application/json" }) }),
     );
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory?since=123&order=desc&limit=10",
+      "/api/memory?view=personal&since=123&order=desc&limit=10",
       expect.objectContaining({ headers: expect.objectContaining({ Accept: "application/json" }) }),
     );
     expect(fetchMock).toHaveBeenCalledWith(
@@ -256,17 +249,6 @@ describe("memory BFF boundary helpers", () => {
         method: "POST",
         body: JSON.stringify({ acknowledged: true }),
         headers: expect.objectContaining({ "X-Keiko-CSRF": "1" }),
-      }),
-    );
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/proposals/proposal%201/accept",
-      expect.objectContaining({ method: "POST", body: "{}" }),
-    );
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/proposals/proposal%201/reject",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({ reason: "not applicable" }),
       }),
     );
   });

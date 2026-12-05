@@ -101,11 +101,7 @@ export const MEMORY_MAINTENANCE_DEFAULTS: MemoryMaintenancePolicy = {
 export interface MemoryMaintenancePlan {
   readonly promote: MemoryId[];
   readonly archive: MemoryId[];
-  // Non-destructive fade-out for records that exist to be DECIDED BY A HUMAN. A `proposed` record
-  // sitting in the review queue must never be hard-deleted by an unattended pass, so an aged-out
-  // faint proposal moves to `expired` — the contract's own documented terminus for "capture window
-  // elapsed before review" (MEMORY_STATUS_TRANSITIONS: `proposed -> expired`, and `expired` remains
-  // rehabilitable to accepted/archived/forgotten). Same shape and bound as `forget`.
+  // Historical counters stay available to callers. Persisted proposals are immutable.
   readonly expire: { id: MemoryId; reason: MemoryForgetReason }[];
   readonly forget: { id: MemoryId; reason: MemoryForgetReason }[];
 }
@@ -194,9 +190,7 @@ interface RecordContext {
 
 type Decision =
   | { readonly kind: "forget"; readonly reason: MemoryForgetReason }
-  | { readonly kind: "expire"; readonly reason: MemoryForgetReason }
   | { readonly kind: "archive" }
-  | { readonly kind: "promote" }
   | { readonly kind: "none" };
 
 function isValidityExpired(record: MemoryRecord, nowMs: number): boolean {
@@ -220,25 +214,7 @@ function shouldForget(
     // An author-declared end date on the belief itself, not an un-answered review item.
     return "validity-expired";
   }
-  // Archive is an explicit retention state, not consent to hard-delete later — and neither is
-  // `proposed`, which is an item explicitly AWAITING A HUMAN DECISION. A faint aged-out proposal is
-  // therefore expired (shouldExpire), never forgotten, by this unattended pass.
-  return null;
-}
-
-// A `proposed` record is the review queue's own backlog: it exists because the product promised the
-// local human would decide it (ADR-0146 D2). An unattended pass may fade it out of the live set
-// once it is faint, unrecalled, and old — but destroying it would answer the question on the
-// human's behalf, so the decision is a NON-DESTRUCTIVE status change to `expired`.
-function shouldExpire(c: RecordContext, p: MemoryMaintenancePolicy): MemoryForgetReason | null {
-  if (
-    c.record.status === "proposed" &&
-    c.strength < p.forgetProposedMaxStrength &&
-    c.accessCount === 0 &&
-    c.ageMs > p.forgetProposedMinAgeMs
-  ) {
-    return "proposed-faint-aged-out";
-  }
+  // Only explicitly expired beliefs in eligible states can be forgotten here.
   return null;
 }
 
@@ -250,23 +226,12 @@ function shouldArchive(c: RecordContext, p: MemoryMaintenancePolicy): boolean {
   );
 }
 
-function shouldPromote(c: RecordContext, p: MemoryMaintenancePolicy): boolean {
-  return (
-    c.record.status === "proposed" &&
-    c.record.provenance.sensitivity === "public" &&
-    c.strength >= p.promoteStrength
-  );
-}
-
 function decideForLive(c: RecordContext, p: MemoryMaintenancePolicy, nowMs: number): Decision {
   if (!c.record.pinned) {
     const forgetReason = shouldForget(c, p, nowMs);
     if (forgetReason !== null) return { kind: "forget", reason: forgetReason };
-    const expireReason = shouldExpire(c, p);
-    if (expireReason !== null) return { kind: "expire", reason: expireReason };
     if (shouldArchive(c, p)) return { kind: "archive" };
   }
-  if (shouldPromote(c, p)) return { kind: "promote" };
   return { kind: "none" };
 }
 
@@ -300,7 +265,6 @@ interface FadeCandidate {
 interface Accumulator {
   readonly promote: MemoryId[];
   readonly archive: MemoryId[];
-  readonly expireCandidates: FadeCandidate[];
   readonly forgetCandidates: FadeCandidate[];
 }
 
@@ -310,14 +274,8 @@ function applyDecision(acc: Accumulator, c: RecordContext, decision: Decision): 
     case "forget":
       acc.forgetCandidates.push({ id, reason: decision.reason, strength: c.strength });
       return;
-    case "expire":
-      acc.expireCandidates.push({ id, reason: decision.reason, strength: c.strength });
-      return;
     case "archive":
       acc.archive.push(id);
-      return;
-    case "promote":
-      acc.promote.push(id);
       return;
     case "none":
       return;
@@ -348,21 +306,20 @@ export function planMemoryMaintenance(
   const acc: Accumulator = {
     promote: [],
     archive: [],
-    expireCandidates: [],
     forgetCandidates: [],
   };
   for (const record of records) {
     // Archived retention is deliberately excluded from unattended maintenance. It has its own
     // acknowledged planner below; archival is never consent to an opportunistic tombstone.
-    if (record.status === "archived") continue;
+    if (record.status === "archived" || record.status === "proposed") continue;
     const stat = accessStats.get(record.id);
     const ctx = buildContext(record, stat, options.nowMs, policy);
     applyDecision(acc, ctx, decideForLive(ctx, policy, options.nowMs));
   }
   return {
-    promote: acc.promote,
+    promote: [],
     archive: acc.archive,
-    expire: boundFade(acc.expireCandidates, policy.maxForgetPerRun),
+    expire: [],
     forget: boundFade(acc.forgetCandidates, policy.maxForgetPerRun),
   };
 }

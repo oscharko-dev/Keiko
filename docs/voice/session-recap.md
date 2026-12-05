@@ -31,17 +31,17 @@ hook and component described by the original issue are not present in the curren
 > **existing** governed memory capture path (`extractCandidatesFromUserText`). The recap preserves
 > all governance: secrets are redacted, scope inference fails closed, sensitivity classification
 > applies, and the product-wide memory autonomy posture selects accepted versus proposed status.
-> Proposed candidates surface in the existing review queue for explicit user action.
+> Private proposals appear as unused entries in the memory window.
 >
 > No raw audio, no unreviewed transcript text, and no assistant claims are stored. The user controls
 > whether recap runs through an explicit trigger; candidates not eligible for shared mode-aware
-> acceptance remain in the review queue.
+> acceptance retain their proposed status.
 
 ## 1. Scope and data-retention contract
 
 - **In scope:** the recap trigger mechanism; capability gating based on `voiceRecapAllowed`; memory
   candidate derivation via `extractCandidatesFromUserText` from committed transcript projection only;
-  content-free audit record; integration with the existing memory review queue; data-retention
+  content-free audit record; integration with the memory list; data-retention
   guarantees (what is retained locally, what is never stored by default).
 - **Out of scope (deferred to later issues):** visible session transcript display before recap trigger
   (see §10).
@@ -168,23 +168,12 @@ leak into memory via voice recap.
 
 ## 5. Memory review and deduplication
 
-### Proposed candidates surface in the existing review queue
+### Private candidates in MemoriaViva
 
-Recap records that remain `proposed` are automatically included in the response of
-`GET /api/memory/review-queue`, which filters for
-`status: ["proposed", "conflicted", "expired"]`. Mode-eligible accepted records do not appear as
-false proposals.
-
-The user reviews, edits, accepts, or rejects candidates using the existing endpoints:
-
-- Accept: `POST /api/memory/proposals/:id/accept`
-- Reject: `POST /api/memory/proposals/:id/reject`
-- Edit: `PATCH /api/memory/:id`
-- Forget (remove): `POST /api/memory/:id/forget`
-
-**No new governance endpoints, no new mutation surface.** The recap only inserts new governed
-candidates; it does not modify, accept, or reject existing records. Status selection reuses the
-product-wide memory policy rather than a recap-specific authority rule.
+The memory window lists private proposals as unused and permits direct deletion. The upgrade
+preserves private proposals from the retired queue with the status `unused`. These entries are
+excluded from recall and maintenance promotion. Saying the fact again goes through ordinary capture.
+A fresh, governed proposal returned to an explicit recap caller retains its existing action routes.
 
 ### Deduplication for STT dictation
 
@@ -199,12 +188,11 @@ For STT dictation sessions, the same text can produce candidates twice:
 1. **Vault scope+body dedup:** the memory vault detects proposals with identical `scope + body` and
    either merges them or raises a conflict marker, rather than creating exact duplicates. This is
    the existing vault behavior; recap relies on it without new code.
-2. **Review queue visibility:** if a near-duplicate reaches the queue, the user sees it and can
-   reject it explicitly.
+2. **Memory window visibility:** a person can find and delete an unused private entry.
 
 **Architecture note:** The recap feature is primarily targeted at full-realtime sessions where
 `request.content` is empty (audio over WebRTC, not in the HTTP body), so double-proposal risk is low
-in the primary use case. For STT dictation, vault dedup and review-queue visibility provide the path
+in the primary use case. For STT dictation, vault dedup and the memory list provide the path
 to user control.
 
 ## 6. Historical #504 UI control and user agency
@@ -422,6 +410,6 @@ transcript handoff (ADR-0154 D1/D5).
 - [`packages/keiko-memory-capture/src/index.ts`](../../packages/keiko-memory-capture/src/index.ts) —
   `extractCandidatesFromUserText`; the governed capture entry point.
 - [`packages/keiko-server/src/memory-handlers.ts`](../../packages/keiko-server/src/memory-handlers.ts) —
-  existing review queue and mutation endpoints.
+  memory list and mutation endpoints.
 - Epic [#491](https://github.com/oscharko-dev/Keiko/issues/491), Issue
   [#504](https://github.com/oscharko-dev/Keiko/issues/504).

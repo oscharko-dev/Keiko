@@ -93,9 +93,7 @@ describe("detectConflicts - potential conflict (2-member negation pair)", () => 
     expect(hasNegation("we want tabs")).toBe(false);
   });
 
-  // Cross-layer pin (#208 <-> #209): the word list is owned by keiko-contracts and this layer reads
-  // ALL of its tiers — that is what makes its vocabulary a superset of the governance layer's, which
-  // reads only the "english-particle" tier. Derived from the production table, never restated.
+  // Derive the full vocabulary from its production owner in keiko-contracts.
   it("recognizes every token of every shared tier (this layer reads the full vocabulary)", () => {
     for (const tier of MEMORY_NEGATION_TIERS) {
       for (const token of MEMORY_NEGATION_VOCABULARY[tier]) {
@@ -114,11 +112,7 @@ describe("detectConflicts - potential conflict (2-member negation pair)", () => 
     expect(hasNegation("important notation cannotate nowhere keinerlei")).toBe(false);
   });
 
-  // Negative control for the same drift: these read as negations to a human but are deliberately
-  // absent from MEMORY_NEGATION_VOCABULARY. Re-growing a PRIVATE word list in this package — the
-  // exact regression the shared table was introduced to end — is what this catches; widening the
-  // vocabulary is legitimate, but it has to happen in the one owning table, which flips this
-  // assertion and forces the governance side to be considered at the same time.
+  // A local list in the detector could otherwise drift from the shared vocabulary.
   it("does not fire on negation-flavoured words that the shared table does not list", () => {
     const shared = memoryNegationTokens(MEMORY_NEGATION_TIERS);
     for (const control of ["nope", "nah", "nein", "negative", "nix"]) {

@@ -56,21 +56,16 @@ describe("persistCapturedMemory", () => {
 
     expect(persistCapturedMemory(store, record("proposed"), true)).toMatchObject({
       inserted: false,
-      promoted: false,
       memory: { status: "proposed" },
     });
   });
 
-  it("promotes a replayed canonical proposal exactly once", () => {
+  it("preserves a proposal on replay and stores a fresh eligible statement under its own id", () => {
     const store = vault();
-    persistCapturedMemory(store, record("proposed"), true);
-
-    expect(persistCapturedMemory(store, record("accepted", 200), true)).toMatchObject({
-      inserted: false,
-      promoted: true,
-      memory: { status: "accepted", updatedAt: 200 },
-    });
-    expect(persistCapturedMemory(store, record("accepted", 300), true).promoted).toBe(false);
+    const old = persistCapturedMemory(store, record("proposed"), true).memory;
+    expect(persistCapturedMemory(store, record("accepted", 200), true)).toEqual({ inserted: false, memory: old });
+    expect(persistCapturedMemory(store, record("accepted", 300, "fresh"), true)).toMatchObject({ inserted: true, memory: { id: "fresh", status: "accepted" } });
+    expect(store.getMemory(old.id)).toEqual(old);
   });
 
   it("reuses an exact scoped body produced under a different capture id", () => {
@@ -81,7 +76,6 @@ describe("persistCapturedMemory", () => {
       persistCapturedMemory(store, record("accepted", 200, "later-capture"), true),
     ).toMatchObject({
       inserted: false,
-      promoted: false,
       memory: { id: "first-capture", status: "accepted" },
     });
     expect(store.listMemoriesByScope(record("accepted").scope)).toHaveLength(1);
@@ -99,7 +93,6 @@ describe("persistCapturedMemory", () => {
       persistCapturedMemory(store, record("accepted", 200, "public-capture", "public"), true),
     ).toMatchObject({
       inserted: true,
-      promoted: false,
       memory: { id: "public-capture", status: "accepted" },
     });
     expect(store.getMemory("confidential-capture" as MemoryId)?.status).toBe("proposed");

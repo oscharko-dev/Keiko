@@ -1,7 +1,7 @@
 // Mode-aware memory capture journey (issue #2546, Memory M1.1). Drives the REAL exported
 // collectMemoryActions / captureSalientFromTurn against an in-process vault and a fake ModelPort —
 // no network, no real model — and asserts ONLY content-free facts: statuses, counts, scopes,
-// review-queue membership (through the exported handleMemoryReviewQueue projection), next-turn
+// proposed-record visibility (through the exported handleListMemories projection), next-turn
 // retrieval visibility (through the real accepted-only gatherExistingBodies dedup read), and the
 // content-free secret-drop diagnostic. Requested modes are bounded by the validated, server-owned
 // deps.codingRuntimeDeploymentCeiling. #4206: a routine PRIVATE fact is accepted at once in every
@@ -28,8 +28,9 @@ import {
   collectMemoryActions,
   type SendDesktopChatRequest,
 } from "./chat-handlers.js";
+import { makeMemoryRecord } from "@oscharko-dev/keiko-contracts/memory-fixtures";
 import { captureSalientFromTurn } from "./memory-salience.js";
-import { handleMemoryReviewQueue } from "./memory-handlers.js";
+import { handleListMemories } from "./memory-handlers.js";
 import type { RouteContext } from "./routes.js";
 import {
   conversationMemoryScopes,
@@ -260,21 +261,20 @@ function readByStatus(
   return records;
 }
 
-// handleMemoryReviewQueue reads only deps (its ctx parameter is unused), so a minimal stub keeps
-// the projection call hermetic while still exercising the real exported server handler.
-function reviewQueueContext(): RouteContext {
+// The centrally filtered list is also the source of the unused rows in the memory window.
+function proposedListContext(): RouteContext {
   return {
     params: {},
-    url: new URL("http://127.0.0.1/api/memory/review-queue"),
+    url: new URL("http://127.0.0.1/api/memory?status=proposed"),
   } as unknown as RouteContext;
 }
 
-// Content-free view of the real review-queue projection: how many entries and their statuses only.
-function reviewQueueProjection(deps: UiHandlerDeps): {
+// Content-free view of the real filtered list projection: how many entries and their statuses only.
+function proposedProjection(deps: UiHandlerDeps): {
   readonly total: number;
   readonly statuses: readonly string[];
 } {
-  const result = handleMemoryReviewQueue(reviewQueueContext(), deps);
+  const result = handleListMemories(proposedListContext(), deps);
   expect(result.status).toBe(200);
   const body = result.body as {
     readonly total: number;
@@ -428,7 +428,7 @@ describe("mode-aware memory capture journey", () => {
       expect.objectContaining({ kind: "candidate", status: "accepted" }),
     );
     // Nothing is pending for the person to review.
-    expect(reviewQueueProjection(deps).total).toBe(0);
+    expect(proposedProjection(deps).total).toBe(0);
   });
 
   // #4206: only an operator restriction (a configured governed-assist ceiling) still holds a private
@@ -444,8 +444,8 @@ describe("mode-aware memory capture journey", () => {
     expect(record?.provenance.sensitivity).toBe("public");
     expect(readByStatus(vault, ctx, "proposed")).toHaveLength(1);
     expect(readByStatus(vault, ctx, "accepted")).toHaveLength(0);
-    // AC: the restricted fact surfaces as a single proposal in the review-queue projection.
-    const queue = reviewQueueProjection(deps);
+    // AC: the restricted fact surfaces as a single proposal in the filtered list projection.
+    const queue = proposedProjection(deps);
     expect(queue.total).toBe(1);
     expect(queue.statuses).toEqual(["proposed"]);
   });
@@ -488,9 +488,8 @@ describe("mode-aware memory capture journey", () => {
     expect(record?.status).toBe("accepted");
     expect(readByStatus(vault, ctx, "accepted")).toHaveLength(1);
     expect(readByStatus(vault, ctx, "proposed")).toHaveLength(0);
-    // AC complement: an auto-accepted fact is NOT surfaced in the review queue (accepted is not a
-    // review-queue status), so the operator sees nothing pending for it.
-    expect(reviewQueueProjection(deps).total).toBe(0);
+    // The unused entries exclude accepted facts.
+    expect(proposedProjection(deps).total).toBe(0);
     expect(actions).toContainEqual(
       expect.objectContaining({ kind: "candidate", status: "accepted" }),
     );
@@ -564,7 +563,7 @@ describe("mode-aware memory capture journey", () => {
       reason: "sensitive-memory-requires-approval",
     });
     expect(readMemories(vault, ctx)).toHaveLength(0);
-    expect(reviewQueueProjection(deps).total).toBe(0);
+    expect(proposedProjection(deps).total).toBe(0);
   });
 
   it.each(ALL_MODES)(
@@ -612,7 +611,7 @@ describe("mode-aware memory capture journey", () => {
     expect(second).toEqual([]);
     expect(readMemories(vault, ctx)).toHaveLength(1);
     expect(readByStatus(vault, ctx, "accepted")).toHaveLength(0);
-    expect(reviewQueueProjection(deps).total).toBe(1);
+    expect(proposedProjection(deps).total).toBe(1);
   });
 
   it("does not re-propose a fact the operator rejected, and audits the refusal", async () => {
@@ -635,14 +634,14 @@ describe("mode-aware memory capture journey", () => {
       { status: "rejected", staleReason: "rejected from review queue" },
       Date.now(),
     );
-    expect(reviewQueueProjection(deps).total).toBe(0);
+    expect(proposedProjection(deps).total).toBe(0);
 
     // The extractor re-derives the identical fact from ordinary conversation on a later turn.
     const second = await captureSalientFromTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
     expect(second).toEqual([{ kind: "rejected", reason: "suppressed-by-rejection" }]);
     expect(readByStatus(vault, ctx, "proposed")).toHaveLength(0);
     expect(readMemories(vault, ctx)).toHaveLength(1);
-    expect(reviewQueueProjection(deps).total).toBe(0);
+    expect(proposedProjection(deps).total).toBe(0);
     // The refusal is auditable, and the audit trail still carries no body.
     const ledger = evidence.serialized();
     expect(ledger).toContain("suppressed-by-rejection");
@@ -871,6 +870,29 @@ describe("explicit remember statement in chat", () => {
       { kind: "rejected", reason: "instruction-override", explicitStatement: true },
     ]);
     expect(readMemories(vault, ctx)).toHaveLength(0);
+  });
+
+  it("stores a new explicit statement without accepting its retired private proposal", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    const deps = makeDeps({ vault, model: "[]", mode: "governed-assist" });
+    const body = "Ich bevorzuge Tabellen";
+    const original = vault.insertMemory(
+      makeMemoryRecord({
+        id: "legacy-unused" as MemoryRecord["id"],
+        scope: { kind: "user", userId: ctx.userId },
+        status: "proposed",
+        body,
+      }),
+    );
+    const actions = await collectMemoryActions(deps, turnRequest("Merke dir: " + body), ctx);
+    expect(actions).toContainEqual(
+      expect.objectContaining({ kind: "candidate", status: "accepted" }),
+    );
+    expect(vault.getMemory(original.id)).toEqual(original);
+    const accepted = readByStatus(vault, ctx, "accepted");
+    expect(accepted.map((record) => record.body)).toEqual([body]);
+    expect(accepted[0]?.id).not.toBe(original.id);
   });
 
   it("keeps an ordinary wish about how to answer", async () => {

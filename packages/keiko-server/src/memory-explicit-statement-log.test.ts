@@ -26,7 +26,7 @@ describe("memory.explicit.forget vocabularies", () => {
 
   it("lists every selector kind and the statement that nothing was stored from", () => {
     expect([...MEMORY_FORGET_SELECTOR_KINDS].sort()).toEqual(
-      [...Object.keys(EVERY_SELECTOR_KIND), "statement"].sort(),
+      [...Object.keys(EVERY_SELECTOR_KIND), "statement", "all-in-window"].sort(),
     );
   });
 });

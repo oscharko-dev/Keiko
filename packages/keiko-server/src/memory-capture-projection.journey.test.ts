@@ -26,7 +26,6 @@ import {
   createMemoryAuditHandler,
 } from "./memory-audit-handler.js";
 import {
-  handleAcceptMemoryProposal,
   handleForgetMemory,
   handleListMemories,
 } from "./memory-handlers.js";
@@ -264,47 +263,25 @@ describe("recent memory capture journey", () => {
     expect(recentCaptures(autonomous, since)).toEqual(afterForget);
   });
 
-  // End-to-end shape of the Journal defect: a governed-assist capture is proposed, the operator
-  // accepts it elsewhere (review queue / detail view / maintenance sweep), and the Journal row must
-  // then reflect `accepted`. Driving the real accept route rather than patching the vault keeps the
-  // expectation derived from the production transition.
-  it("reports the live status after a proposed capture is accepted elsewhere", async () => {
-    const evidenceStore = createInMemoryEvidenceStore();
-    const vault = makeVault(evidenceStore);
+  it.each(["desktop", "voice"] as const)("keeps the original proposal when the same fact is learned in a new %s turn", async (surface) => {
+    const evidence = createInMemoryEvidenceStore();
+    const vault = makeVault(evidence);
     const ctx = context();
-    const governed = depsFor(
-      vault,
-      evidenceStore,
-      "governed-assist",
-      modelFact("I review release notes every Friday."),
-    );
-
-    await captureSalientFromTurn(
-      governed,
-      makeRequest("I review release notes every Friday."),
-      ctx,
-      "gpt-test",
-      "ok",
-    );
-
-    const proposed = recentCaptures(governed, 0);
-    expect(proposed.map(({ outcome, currentStatus }) => [outcome, currentStatus])).toEqual([
-      ["proposed", "proposed"],
-    ]);
-    const proposedId = proposed[0]?.memoryId;
-    expect(proposedId).toBeDefined();
-
-    const accepted = await handleAcceptMemoryProposal(
-      makeRouteContext(`/api/memory/proposals/${String(proposedId)}/accept`, {}, proposedId),
-      governed,
-    );
-    expect(accepted.status).toBe(200);
-
-    const afterAccept = recentCaptures(governed, 0);
-    // The capture-time audit outcome is history; only the live status moves.
-    expect(afterAccept.map(({ outcome, currentStatus }) => [outcome, currentStatus])).toEqual([
-      ["proposed", "accepted"],
-    ]);
+    const body = "I review release notes every Friday.";
+    const governed = depsFor(vault, evidence, "governed-assist", modelFact(body));
+    const autonomous = depsFor(vault, evidence, "autonomous-delivery", modelFact(body));
+    const capture = (deps: UiHandlerDeps) =>
+      captureSalientFromTurn(deps, makeRequest(body), ctx, "gpt-test", "ok", surface);
+    await capture(governed);
+    const before = recentCaptures(governed, 0);
+    expect(before).toMatchObject([{ outcome: "proposed", currentStatus: "proposed" }]);
+    await capture(autonomous);
+    const after = recentCaptures(autonomous, 0);
+    expect(after).toEqual(expect.arrayContaining([
+      expect.objectContaining({ memoryId: before[0]?.memoryId, currentStatus: "proposed" }),
+      expect.objectContaining({ outcome: "auto-accepted", currentStatus: "accepted" }),
+    ]));
+    expect(new Set(after.map((entry) => entry.memoryId)).size).toBe(2);
   });
 });
 

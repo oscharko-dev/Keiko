@@ -1,5 +1,7 @@
 "use client";
 
+import { reportMemoryWindowAction } from "@/lib/memory-window-diagnostics";
+
 import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
@@ -19,8 +21,14 @@ import {
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
 import Link from "next/link";
-import type { MemoryId, MemoryRecord, MemoryStatus } from "@oscharko-dev/keiko-contracts";
-import { deleteMemory, fetchMemories, type MemoryListFilters } from "@/lib/memory-api";
+import type { MemoryWindowRecord as MemoryRecord } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { MemoryId, MemoryStatus } from "@oscharko-dev/keiko-contracts";
+import {
+  deleteMemory,
+  fetchMemories,
+  type MemoryListFilters,
+  type MemoryListResponse,
+} from "@/lib/memory-api";
 import { learnedLabel } from "@/lib/memory-learned-label";
 import { sourceKindLabel } from "@/lib/memory-source-label";
 import {
@@ -30,12 +38,16 @@ import {
 
 import { NATIVE_BLOCK_STYLE } from "../../components/desktop/native-element-styles";
 import { explainMemoryFailure, isChangedElsewhere } from "./memory-failure";
+import { MemoryProfile } from "./MemoryProfile";
+import { DeleteAllMemories } from "./DeleteAllMemories";
+import type { PersonalMemoryProfileEntryWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { MemoryEvidence } from "./MemoryEvidence";
 import { MemorySearch } from "./MemorySearch";
 
 // What Keiko knows and what it holds back unused. Superseded, archived, forgotten and rejected
 // records are history, not knowledge.
 const LISTED_STATUSES = ["accepted", "proposed"] as const;
-// What Keiko stores but no longer uses. A person can still see and delete all of it.
+// Earlier records include historical values a question about the past can still retrieve.
 const EARLIER_STATUSES = ["superseded", "archived", "conflicted", "expired", "rejected"] as const;
 // One page of entries; "Show more" loads the next with the list route's limit and offset.
 const PAGE_SIZE = 50;
@@ -101,8 +113,14 @@ function DeleteButton({
   );
 }
 
-// A record Keiko does not use: an old proposed one, or an earlier one it replaced or retired.
-// Muted, labelled, delete only. Nothing here opens it, accepts it or brings it back.
+function unusedNote(
+  status: MemoryStatus,
+): "memoria.unusedNote" | "memoria.replacedNote" | "memoria.earlierNote" {
+  if (status === "proposed") return "memoria.unusedNote";
+  return status === "superseded" ? "memoria.replacedNote" : "memoria.earlierNote";
+}
+
+// Held proposals and earlier entries keep their provenance and evidence. A person can delete them.
 function UnusedRow({ record, busy, onDelete, registerRow, t }: MemoryRowProps): ReactNode {
   return (
     <li className="mc-row-item mc-row-unused" data-status={record.status}>
@@ -110,13 +128,20 @@ function UnusedRow({ record, busy, onDelete, registerRow, t }: MemoryRowProps): 
         <MemoryRowScaffold
           body={record.body}
           metadata={
-            <span className="mc-row-note">
-              {t(record.status === "proposed" ? "memoria.unusedNote" : "memoria.earlierNote")}
-            </span>
+            <>
+              <span className="mc-row-learned">
+                {learnedLabel(record.provenance, t, record.sourceChatTitle)}
+              </span>
+              {record.status === "proposed" ? (
+                <span>{t(`memoria.scope.${record.scope.kind}`)}</span>
+              ) : null}
+              <span className="mc-row-note">{t(unusedNote(record.status))}</span>
+            </>
           }
           trailing={null}
         />
       </div>
+      <MemoryEvidence evidence={record.provenance.evidenceSpan} />
       <span ref={(node) => registerRow(record.id, node)}>
         <DeleteButton record={record} busy={busy} onDelete={onDelete} t={t} />
       </span>
@@ -132,7 +157,9 @@ function MemoryRow(props: MemoryRowProps): ReactNode {
       body={record.body}
       metadata={
         <>
-          <span className="mc-row-learned">{learnedLabel(record.provenance, t)}</span>
+          <span className="mc-row-learned">
+            {learnedLabel(record.provenance, t, record.sourceChatTitle)}
+          </span>
           <span className="mc-row-source">{sourceKindLabel(record.provenance.sourceKind, t)}</span>
           {record.pinned ? (
             <span className="mc-badge mc-badge-pinned">{t("memoria.pinned")}</span>
@@ -242,6 +269,7 @@ interface MemoryListBodyProps {
   readonly error: string | null;
   readonly memories: readonly MemoryRecord[];
   readonly hasQuery: boolean;
+  readonly showEmpty: boolean;
   readonly busyId: string | null;
   readonly onOpenDetail?: ((id: string) => void) | undefined;
   readonly onDelete: (record: MemoryRecord) => void;
@@ -250,18 +278,36 @@ interface MemoryListBodyProps {
   readonly t: I18nTranslate;
 }
 
-function MemoryListBody({
-  loading,
-  error,
+function MemoryRows({
   memories,
-  hasQuery,
-  busyId,
-  onOpenDetail,
-  onDelete,
-  onRetry,
-  registerRow,
-  t,
-}: MemoryListBodyProps): ReactNode {
+  proposals,
+  ...props
+}: MemoryListBodyProps & { readonly proposals: boolean }): ReactNode {
+  const rows = memories.filter((record) => (record.status === "proposed") === proposals);
+  if (rows.length === 0) return null;
+  const label = props.t(proposals ? "memoria.notUsed" : "memoria.memoryList");
+  return (
+    <>
+      {proposals && <h2 className="lk-section-head">{label}</h2>}
+      <ul aria-label={label} className="mc-list" data-loading={props.loading ? "true" : "false"}>
+        {rows.map((record) => (
+          <MemoryRow
+            key={record.id}
+            record={record}
+            busy={props.busyId === record.id}
+            onOpenDetail={props.onOpenDetail}
+            onDelete={props.onDelete}
+            registerRow={props.registerRow}
+            t={props.t}
+          />
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function MemoryListBody(props: MemoryListBodyProps): ReactNode {
+  const { loading, error, memories, hasQuery, showEmpty, t, onRetry } = props;
   return (
     <MemoryListState
       loading={loading}
@@ -270,26 +316,11 @@ function MemoryListBody({
       loadingLabel={t("memoria.loadingMemories")}
       retryLabel={t("memoria.retry")}
       loadingIsStatus
-      emptyState={<EmptyState hasQuery={hasQuery} t={t} />}
+      emptyState={showEmpty && <EmptyState hasQuery={hasQuery} t={t} />}
       onRetry={onRetry}
     >
-      <ul
-        aria-label={t("memoria.memoryList")}
-        className="mc-list"
-        data-loading={loading ? "true" : "false"}
-      >
-        {memories.map((record) => (
-          <MemoryRow
-            key={record.id}
-            record={record}
-            busy={busyId === record.id}
-            onOpenDetail={onOpenDetail}
-            onDelete={onDelete}
-            registerRow={registerRow}
-            t={t}
-          />
-        ))}
-      </ul>
+      <MemoryRows {...props} proposals={false} />
+      <MemoryRows {...props} proposals />
     </MemoryListState>
   );
 }
@@ -379,12 +410,16 @@ export interface MemoryListContentProps {
 // removed entry leaves at once, an edited one hides its stale text, then the list reloads.
 function useVaultViewSync(
   setMemories: Dispatch<SetStateAction<readonly MemoryRecord[]>>,
+  setProfile: Dispatch<SetStateAction<ProfileEntries>>,
   reload: () => void,
   t: I18nTranslate,
 ): void {
   useEffect(
     () =>
       subscribeMemoryVaultViewChanges((change) => {
+        if (change.kind !== "updated") {
+          setProfile((current) => current.filter((entry) => !change.ids.includes(entry.memoryId)));
+        }
         if (change.kind === "removed") {
           setMemories((current) => current.filter((record) => !change.ids.includes(record.id)));
         } else if (change.kind === "edited") {
@@ -397,11 +432,14 @@ function useVaultViewSync(
         }
         reload();
       }),
-    [reload, setMemories, t],
+    [reload, setMemories, setProfile, t],
   );
 }
 
+type ProfileEntries = readonly PersonalMemoryProfileEntryWire[];
+
 interface PagedMemories {
+  readonly profile: ProfileEntries;
   readonly memories: readonly MemoryRecord[];
   readonly total: number;
   readonly loading: boolean;
@@ -438,7 +476,10 @@ function useNextPage(deps: NextPageDeps): (onLoaded: (firstNewId: string) => voi
         .then((res) => {
           if (seq !== requestSeqRef.current) return;
           const first = res.memories[0];
-          if (first !== undefined) onLoaded(first.id);
+          if (first !== undefined) {
+            reportMemoryWindowAction("page extended");
+            onLoaded(first.id);
+          }
           setMemories((current) => [
             ...current,
             ...res.memories.filter((next) => !current.some((known) => known.id === next.id)),
@@ -468,11 +509,34 @@ function useNextPage(deps: NextPageDeps): (onLoaded: (firstNewId: string) => voi
 }
 
 interface PageSetters {
+  readonly setProfile: Dispatch<SetStateAction<ProfileEntries>>;
   readonly setMemories: Dispatch<SetStateAction<readonly MemoryRecord[]>>;
   readonly setTotal: Dispatch<SetStateAction<number>>;
   readonly setLoading: Dispatch<SetStateAction<boolean>>;
   readonly setLoadingMore: Dispatch<SetStateAction<boolean>>;
   readonly setError: Dispatch<SetStateAction<string | null>>;
+}
+
+// A reload can cover more rows than the route returns per request. Follow its actual offset
+// while this is still the current request, retaining the number of entries the person opened.
+async function reloadVisiblePages(
+  fetchPage: typeof fetchMemories,
+  filters: MemoryListFilters,
+  current: () => boolean,
+): Promise<MemoryListResponse> {
+  const first = await fetchPage(filters);
+  const target = Math.min(filters.limit ?? PAGE_SIZE, first.total);
+  const rows = new Map(first.memories.map((record) => [record.id, record]));
+  let offset = first.memories.length;
+  let total = first.total;
+  while (offset > 0 && offset < Math.min(total, target) && current()) {
+    const next = await fetchPage({ ...filters, limit: target - offset, offset });
+    if (next.offset !== offset || next.memories.length === 0) break;
+    for (const record of next.memories) rows.set(record.id, record);
+    offset += next.memories.length;
+    total = next.total;
+  }
+  return { ...first, total, memories: [...rows.values()] };
 }
 
 // Monotonic request guard (GEN-PERF-WIDGET-003): the debounced query still lets a slower earlier
@@ -484,7 +548,7 @@ function useFirstPageLoader(
   requestSeqRef: RefObject<number>,
   setters: PageSetters,
 ): (filters: MemoryListFilters) => Promise<void> {
-  const { setMemories, setTotal, setLoading, setLoadingMore, setError } = setters;
+  const { setProfile, setMemories, setTotal, setLoading, setLoadingMore, setError } = setters;
   return useCallback(
     async (filters: MemoryListFilters): Promise<void> => {
       const seq = (requestSeqRef.current += 1);
@@ -492,8 +556,13 @@ function useFirstPageLoader(
       setLoadingMore(false);
       setError(null);
       try {
-        const res = await fetchMemoriesImpl(filters);
+        const res = await reloadVisiblePages(
+          fetchMemoriesImpl,
+          filters,
+          () => seq === requestSeqRef.current,
+        );
         if (seq !== requestSeqRef.current) return;
+        setProfile(res.profile ?? []);
         setMemories(res.memories);
         setTotal(res.total);
       } catch (err) {
@@ -506,6 +575,7 @@ function useFirstPageLoader(
     [
       fetchMemoriesImpl,
       t,
+      setProfile,
       requestSeqRef,
       setMemories,
       setTotal,
@@ -522,6 +592,7 @@ function usePagedMemories(
   fetchMemoriesImpl: typeof fetchMemories,
   t: I18nTranslate,
 ): PagedMemories {
+  const [profile, setProfile] = useState<ProfileEntries>([]);
   const [memories, setMemories] = useState<readonly MemoryRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -532,6 +603,7 @@ function usePagedMemories(
 
   const requestSeqRef = useRef(0);
   const load = useFirstPageLoader(fetchMemoriesImpl, t, requestSeqRef, {
+    setProfile,
     setMemories,
     setTotal,
     setLoading,
@@ -561,8 +633,8 @@ function usePagedMemories(
   });
 
   useEffect(reload, [reload]);
-  useVaultViewSync(setMemories, reload, t);
-  return { memories, total, loading, loadingMore, error, reload, loadMore };
+  useVaultViewSync(setMemories, setProfile, reload, t);
+  return { profile, memories, total, loading, loadingMore, error, reload, loadMore };
 }
 
 // Deleting is direct: no confirmation. The neighbour that takes focus is chosen before the row is
@@ -605,6 +677,7 @@ function useRowDelete(
 }
 
 interface MemoryEntriesProps {
+  readonly onQueryChange?: (next: string) => void;
   readonly query: string;
   readonly statuses: readonly MemoryStatus[];
   readonly fetchMemoriesImpl: typeof fetchMemories;
@@ -670,10 +743,17 @@ function ShowMore({
   );
 }
 
+function memoryCountLabel(shown: number, total: number, t: I18nTranslate): string {
+  return shown >= total
+    ? t("memoria.memoriesFound", { count: shown })
+    : t("memoria.memoriesShown", { shown, total });
+}
+
 // One paged list of entries with its count line, delete and "Show more".
 function MemoryEntries({
   query,
   statuses,
+  onQueryChange,
   fetchMemoriesImpl,
   deleteMemoryImpl,
   onOpenDetail,
@@ -687,13 +767,22 @@ function MemoryEntries({
   const listRef = useRef<HTMLElement | null>(null);
   useReloadWhenShownAgain(listRef, data.reload);
   const shown = data.memories.length;
-  const countText =
-    shown >= data.total
-      ? t("memoria.memoriesFound", { count: shown })
-      : t("memoria.memoriesShown", { shown, total: data.total });
+  const countText = memoryCountLabel(shown, data.total, t);
+  const showingProfile = onQueryChange !== undefined && query.trim() === "";
 
   return (
     <>
+      {onQueryChange !== undefined && (
+        <>
+          {showingProfile && (
+            <MemoryProfile
+              entries={data.error !== null ? [] : data.profile}
+              onOpenDetail={onOpenDetail}
+            />
+          )}
+          <MemorySearch query={query} onChange={onQueryChange} />
+        </>
+      )}
       <EntriesStatus
         countText={data.loading || data.error !== null ? null : countText}
         deleteError={deleteError}
@@ -704,6 +793,7 @@ function MemoryEntries({
           error={data.error}
           memories={data.memories}
           hasQuery={query.trim().length > 0}
+          showEmpty={!showingProfile || data.profile.length === 0}
           busyId={busyId}
           onOpenDetail={onOpenDetail}
           onDelete={onDelete}
@@ -726,7 +816,7 @@ function MemoryEntries({
   );
 }
 
-// Earlier entries Keiko no longer uses: collapsed, and loaded only when opened, so a person can
+// Earlier entries are collapsed and loaded only when opened, so a person can
 // still see and delete everything Keiko stores about them without the list carrying history.
 function EarlierEntries(
   props: Omit<MemoryEntriesProps, "statuses" | "fallbackRef" | "label">,
@@ -744,6 +834,7 @@ function EarlierEntries(
         aria-expanded={open}
         aria-controls={regionId}
         onClick={() => {
+          if (!open) reportMemoryWindowAction("earlier entries opened");
           setOpen((current) => !current);
         }}
       >
@@ -820,8 +911,8 @@ export function MemoryListContent({
         onOpenJournal={onOpenJournal}
         t={t}
       />
-      <MemorySearch query={query} onChange={onQueryChange} />
       <MemoryEntries
+        onQueryChange={onQueryChange}
         query={query}
         statuses={LISTED_STATUSES}
         fetchMemoriesImpl={fetchMemoriesImpl}
@@ -834,7 +925,9 @@ export function MemoryListContent({
         query={query}
         fetchMemoriesImpl={fetchMemoriesImpl}
         deleteMemoryImpl={deleteMemoryImpl}
+        onOpenDetail={onOpenDetail}
       />
+      <DeleteAllMemories />
     </>
   );
 }

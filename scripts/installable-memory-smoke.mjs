@@ -367,16 +367,9 @@ async function sendChat(baseUrl, projectPath, chatId, content, enabled = true) {
   });
 }
 
-async function acceptProposal(baseUrl, proposalId) {
-  return api(baseUrl, `/api/memory/proposals/${encodeURIComponent(proposalId)}/accept`, {
-    method: "POST",
-    body: "{}",
-  });
-}
-
 async function correction(baseUrl, memoryId, body) {
-  return api(baseUrl, `/api/memory/${encodeURIComponent(memoryId)}/correct`, {
-    method: "POST",
+  return api(baseUrl, `/api/memory/${encodeURIComponent(memoryId)}`, {
+    method: "PATCH",
     body: JSON.stringify({ body }),
   });
 }
@@ -424,8 +417,8 @@ function assertNoFreshMemories(body, label) {
 async function assertFreshMemoryState(baseUrl) {
   assertNoFreshMemories(await api(baseUrl, "/api/memory?limit=10"), "fresh /api/memory");
   assertNoFreshMemories(
-    await api(baseUrl, "/api/memory/review-queue"),
-    "fresh /api/memory/review-queue",
+    await api(baseUrl, "/api/memory?status=proposed"),
+    "fresh proposed memories",
   );
 }
 
@@ -547,12 +540,11 @@ async function main() {
       proposalId,
       "project alpha uses yarn for installs",
     );
-    const correctionId = corrected.correction?.id;
+    const correctionId = corrected.memory?.id;
     assert(
-      typeof correctionId === "string" && correctionId.length > 0,
-      "correction flow did not create a correction record",
+      correctionId === proposalId && corrected.memory.body === "project alpha uses yarn for installs",
+      "the edit did not return the corrected record",
     );
-    await acceptProposal(ui.baseUrl, correctionId);
 
     const correctedChatId = await createChat(ui.baseUrl, projectA);
     const correctedRetrieval = await sendChat(
@@ -567,7 +559,7 @@ async function main() {
         correctedRetrieval.memory?.context?.memories?.some((memory) =>
           memory.bodyExcerpt.includes("yarn"),
         ),
-      "corrected memory was not surfaced after acceptance",
+      "corrected memory was not surfaced after the edit",
     );
 
     const isolatedChatId = await createChat(ui.baseUrl, projectB);

@@ -16,7 +16,7 @@ import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { NormalizedResponse } from "@oscharko-dev/keiko-contracts";
+import type { KnowledgeCapsuleId, NormalizedResponse } from "@oscharko-dev/keiko-contracts";
 import type {
   ConversationId,
   MemoryReviewerId,
@@ -24,7 +24,11 @@ import type {
   UserId,
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
-import type { ConversationMemoryResultWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type {
+  ChatGitChangeScope,
+  ChatLocalKnowledgeScope,
+  ConversationMemoryResultWire,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
@@ -34,16 +38,21 @@ import {
   createMemoryAuditHandler,
 } from "./memory-audit-handler.js";
 import {
+  buildCanonicalTurnMemoryResult,
+  collectMemoryActions,
   parseMemoryRequest,
   runPostCommitCanonicalTurnMemorySideEffects,
   runPostCommitConversationMemorySideEffects,
   type SendDesktopChatRequest,
 } from "./chat-handlers.js";
 import { handleListMemories } from "./memory-handlers.js";
-import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
+import {
+  resolveConversationMemoryContext,
+  type ConversationMemoryRuntimeContext,
+} from "./memory-conversation-context.js";
 import type { RouteContext } from "./routes.js";
 import { createInMemoryUiStore } from "./store/index.js";
-import { memoryLearningRuntime } from "./memory-learning.js";
+import { disposeMemoryLearningRuntime, memoryLearningRuntime } from "./memory-learning.js";
 
 interface RecentCaptureWire {
   readonly outcome: "captured" | "proposed" | "auto-accepted" | "rejected";
@@ -206,7 +215,11 @@ interface StoredTurn {
   readonly context: ConversationMemoryRuntimeContext;
 }
 
-function storeTurn(deps: UiHandlerDeps, content: string): StoredTurn {
+function storeTurn(
+  deps: UiHandlerDeps,
+  content: string,
+  documentContext: SendDesktopChatRequest["documentContext"] = [],
+): StoredTurn {
   const projectPath = mkdtempSync(join(realpathSync(tmpdir()), "keiko-capture-surface-project-"));
   temporaryDirectories.push(projectPath);
   deps.store.createProject(projectPath);
@@ -217,6 +230,7 @@ function storeTurn(deps: UiHandlerDeps, content: string): StoredTurn {
     chatId: chat.id,
     role: "user",
     content,
+    documentContext,
     timestamp: now,
   });
   deps.store.createMessage({
@@ -270,7 +284,178 @@ describe("conversation memory capture-surface wire", () => {
   });
 });
 
+const GIT_SCOPE: ChatGitChangeScope = {
+  kind: "git-change",
+  relationshipId: "rel-1",
+  remoteDigest: "1".repeat(64),
+  comparisonLabel: "Fixture comparison",
+  baseRef: "dev",
+  headRef: "topic",
+  baseSha: "1".repeat(40),
+  headSha: "2".repeat(40),
+  mergeBaseSha: "1".repeat(40),
+  snapshotDigest: "3".repeat(64),
+  fileCount: 1,
+  totalFiles: 1,
+  omittedFiles: 0,
+  truncatedFiles: 0,
+  descriptionStatus: "current",
+  connectedAtMs: 1,
+};
+const FOLDER = { kind: "directory", relativePaths: ["src"], connectedAtMs: 1 } as const;
+const POD: ChatLocalKnowledgeScope = {
+  kind: "capsule",
+  capsuleId: "fixture-pod" as KnowledgeCapsuleId,
+  connectedAtMs: 1,
+};
+const SOURCE_BINDINGS = [
+  ["plain", {}],
+  ["knowledge-pod", { localKnowledgeScopes: [POD] }],
+  ["connected-folder", { connectedScopes: [FOLDER] }],
+  ["hybrid", { localKnowledgeScopes: [POD], connectedScopes: [FOLDER] }],
+  ["git-description", { gitChangeScopes: [GIT_SCOPE] }],
+] as const;
+
 describe("post-commit capture-surface attribution", () => {
+  it.each(SOURCE_BINDINGS)(
+    "preserves the admitted %s surface with a person's explicit words",
+    async (surface, scopes) => {
+      const evidence = createInMemoryEvidenceStore();
+      const vault = makeVault(evidence);
+      const content = "Remember that I prefer diagrams.";
+      const deps = depsFor(vault, evidence, modelFact("I prefer diagrams."));
+      const turn = storeTurn(deps, content);
+      deps.store.updateChat(turn.chatId, scopes);
+      const bound = resolveConversationMemoryContext(deps, turn.projectPath, turn.chatId);
+      if ("status" in bound) throw new Error("Missing test chat");
+      const request = {
+        ...sendRequest(content),
+        chatId: turn.chatId,
+        projectPath: turn.projectPath,
+      };
+      if (surface === "plain" || surface === "git-description") {
+        await collectMemoryActions(deps, request, bound, "fixture-source", turn.userMessageId);
+      } else {
+        await buildCanonicalTurnMemoryResult(
+          deps,
+          {
+            ...request,
+            sourceMessageId: turn.userMessageId,
+            messages: [{ role: "user", content }],
+          },
+          bound,
+          { precomputedMemory: EMPTY_MEMORY_RESULT },
+        );
+      }
+      expect(handleListMemories(makeRouteContext("/api/memory"), deps).body).toMatchObject({
+        memories: [{ sourceChatTitle: "Surface", provenance: { sourceSurface: surface } }],
+      });
+      deps.store.deleteChat(turn.chatId);
+      const deletedChat = handleListMemories(makeRouteContext("/api/memory"), deps).body;
+      expect(deletedChat).toMatchObject({ memories: [{ provenance: { sourceSurface: surface } }] });
+      expect(JSON.stringify(deletedChat)).not.toContain('"sourceChatTitle"');
+    },
+  );
+
+  it("attributes a delayed attachment capture to the stored document while keeping only the person's words", async () => {
+    const evidence = createInMemoryEvidenceStore();
+    const vault = makeVault(evidence);
+    const content = "I prefer diagrams.";
+    const deps = depsFor(vault, evidence, modelFact(content));
+    const documentContext = [
+      {
+        id: "source-doc",
+        displayName: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 32,
+        extractedBytes: 32,
+        truncated: false,
+        text: "Document fixture text.",
+      },
+    ];
+    const turn = storeTurn(deps, content, documentContext);
+    runPostCommitConversationMemorySideEffects(
+      deps,
+      { ...sendRequest(content), documentContext, sourceMessageId: turn.userMessageId },
+      turn.context,
+      EMPTY_MEMORY_RESULT,
+      "Noted.",
+      "source-document",
+    );
+    disposeMemoryLearningRuntime(deps);
+    await surfaceOfSingleCapture(deps);
+    expect(handleListMemories(makeRouteContext("/api/memory"), deps).body).toMatchObject({
+      memories: [
+        { body: content, provenance: { sourceSurface: "attachment", evidenceSpan: content } },
+      ],
+    });
+  });
+
+  it("attributes an explicit statement in a tool turn to its stored exchange", async () => {
+    const evidence = createInMemoryEvidenceStore();
+    const vault = makeVault(evidence);
+    const deps = depsFor(vault, evidence, modelFact("I prefer diagrams."));
+    const content = "Remember that I prefer diagrams.";
+    const turn = storeTurn(deps, content);
+    deps.store.updateChatToolTranscript(
+      turn.userMessageId,
+      {
+        kind: "started",
+        call: { id: "tool-call-1", name: "jira_issue", arguments: { issueKey: "SYN-1" } },
+      },
+      "synthetic-source-surface",
+    );
+    await collectMemoryActions(
+      deps,
+      { ...sendRequest(content), chatId: turn.chatId, projectPath: turn.projectPath },
+      turn.context,
+      "synthetic-source-surface",
+      turn.userMessageId,
+    );
+    expect(handleListMemories(makeRouteContext("/api/memory"), deps).body).toMatchObject({
+      memories: [{ provenance: { sourceSurface: "tool" } }],
+    });
+  });
+
+  it.each(["attachment", "git-description"] as const)(
+    "retains the admitted %s surface when a later learning pass resumes after a rebind",
+    async (surface) => {
+      const evidenceStore = createInMemoryEvidenceStore();
+      const vault = makeVault(evidenceStore);
+      const fact = "I prefer diagrams.";
+      const deps = depsFor(vault, evidenceStore, modelFact(fact));
+      const turn = storeTurn(deps, fact);
+      if (surface === "git-description") {
+        deps.store.updateChat(turn.chatId, { gitChangeScopes: [GIT_SCOPE] });
+      }
+      const bound = resolveConversationMemoryContext(deps, turn.projectPath, turn.chatId);
+      if ("status" in bound) throw new Error("Missing test chat");
+      runPostCommitConversationMemorySideEffects(
+        deps,
+        {
+          ...sendRequest(fact),
+          chatId: turn.chatId,
+          projectPath: turn.projectPath,
+          sourceMessageId: turn.userMessageId,
+          attachments:
+            surface === "attachment"
+              ? [{ kind: "image", mimeType: "image/png", sizeBytes: 64 }]
+              : [],
+        },
+        bound,
+        EMPTY_MEMORY_RESULT,
+        "Noted.",
+        "source-surface-pass",
+      );
+      disposeMemoryLearningRuntime(deps);
+      deps.store.updateChat(turn.chatId, { gitChangeScopes: [] });
+      await surfaceOfSingleCapture(deps);
+      expect(handleListMemories(makeRouteContext("/api/memory"), deps).body).toMatchObject({
+        memories: [{ provenance: { sourceSurface: surface } }],
+      });
+    },
+  );
+
   it("files a voice-declared desktop-chat turn under the voice audit surface", async () => {
     const evidenceStore = createInMemoryEvidenceStore();
     const vault = makeVault(evidenceStore);
@@ -290,6 +475,9 @@ describe("post-commit capture-surface attribution", () => {
     );
 
     expect(await surfaceOfSingleCapture(deps)).toBe("voice");
+    expect(handleListMemories(makeRouteContext("/api/memory"), deps).body).toMatchObject({
+      memories: [{ sourceChatTitle: "Surface", provenance: { sourceSurface: "voice" } }],
+    });
   });
 
   it("keeps an undeclared turn on the desktop audit surface", async () => {

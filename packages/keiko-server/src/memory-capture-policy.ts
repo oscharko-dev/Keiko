@@ -8,10 +8,10 @@ import type {
   CapturePolicyOptions,
   RejectionReason,
 } from "@oscharko-dev/keiko-memory-capture";
-import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
+import type { MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
 import {
-  planMemoryMaintenance,
-  type MemoryAccessStatLike,
+  effectiveStrength,
+  MEMORY_MAINTENANCE_DEFAULTS,
 } from "@oscharko-dev/keiko-memory-governance";
 import type { UiHandlerDeps } from "./deps.js";
 import { currentRedactionSecrets } from "./deps.js";
@@ -35,7 +35,6 @@ export const SENSITIVE_MEMORY_ACTION_BODY = "Sensitive memory pending review.";
 // The posture a memory surface falls back to when nothing narrower is resolvable: ADR-0124 D2 /
 // ADR-0138 D2 fail closed to the most restrictive mode, and ADR-0146 D5 restates that for memory.
 export const DEFAULT_MEMORY_AUTONOMY_MODE: CodingWorkbenchMode = "governed-assist";
-const EMPTY_CAPTURE_ACCESS_STATS: ReadonlyMap<MemoryId, MemoryAccessStatLike> = new Map();
 
 const DEFAULT_MEMORY_DENIED_CATEGORY_MATCHERS: NonNullable<
   CapturePolicyOptions["deniedCategoryMatchers"]
@@ -257,13 +256,12 @@ export function memoryExplicitStatementEligible(
   );
 }
 
-// Route every mode-eligible capture through the existing governance promotion plan. This keeps
-// promotion thresholds and future governance changes identical across all capture surfaces.
+// A fresh, policy-admitted capture uses the established strength floor before its first insert.
+// Stored proposals are never settled by maintenance or a later capture.
 export function promoteEligibleMemoryRecord(record: MemoryRecord): MemoryRecord {
-  const plan = planMemoryMaintenance([record], EMPTY_CAPTURE_ACCESS_STATS, {
-    nowMs: record.createdAt,
-  });
-  return plan.promote.includes(record.id)
+  if (record.status !== "proposed" || record.provenance.sensitivity !== "public") return record;
+  if (!record.pinned && record.validity.validUntil !== undefined && record.validity.validUntil <= record.createdAt) return record;
+  return effectiveStrength(record, undefined, record.createdAt) >= MEMORY_MAINTENANCE_DEFAULTS.promoteStrength
     ? { ...record, status: "accepted", updatedAt: record.createdAt }
     : record;
 }

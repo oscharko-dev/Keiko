@@ -6,6 +6,11 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  resetClientDiagnosticWriter,
+  setClientDiagnosticWriter,
+  type ClientDiagnosticWriter,
+} from "@/lib/client-diagnostics";
 import { MemoryDetail } from "./MemoryDetail";
 import { deferred } from "./__tests__/test-support";
 import { deleteMemory, editMemory, type MemoryDetailResponse } from "@/lib/memory-api";
@@ -112,6 +117,49 @@ function rejectsWith(message: string) {
 
 afterEach(() => {
   window.localStorage.removeItem(I18N_STORAGE_KEY);
+});
+
+it("reports opening the source words without the memory, evidence or source chat", async () => {
+  const recorder = vi.fn<ClientDiagnosticWriter>();
+  setClientDiagnosticWriter(recorder);
+  try {
+    const base = makeRecord();
+    const record = {
+      ...base,
+      sourceChatTitle: "Source chat fixture",
+      provenance: {
+        ...base.provenance,
+        evidenceSpan: "Synthetic evidence words.",
+        sourceSurface: "voice" as const,
+      },
+    };
+    render(<MemoryDetail id={base.id} fetchMemoryImpl={resolvesWith(record)} />);
+    const user = userEvent.setup();
+    const control = await screen.findByRole("button", { name: /show what you said/i });
+    recorder.mockClear();
+    await user.click(control);
+    const calls = recorder.mock.calls;
+    expect(calls.map(([, meta]) => meta?.stageReport)).toEqual([
+      { stage: "memory evidence shown", phase: "started", ordinal: 1 },
+      { stage: "memory evidence shown", phase: "settled", ordinal: 1, durationMs: 0 },
+    ]);
+    const correlation = calls[0]?.[1]?.correlationId;
+    expect(correlation).toEqual(expect.any(String));
+    expect(calls[1]?.[1]?.correlationId).toBe(correlation);
+    const evidence = JSON.stringify(calls);
+    for (const privateValue of [
+      record.id,
+      record.body,
+      record.provenance.evidenceSpan,
+      record.sourceChatTitle,
+    ]) {
+      expect(evidence).not.toContain(privateValue);
+    }
+    await user.click(control);
+    expect(recorder).toHaveBeenCalledTimes(2);
+  } finally {
+    resetClientDiagnosticWriter();
+  }
 });
 
 describe("MemoryDetail — loading state", () => {
@@ -424,6 +472,7 @@ describe("MemoryDetail — success state", () => {
       />,
     );
     expect(await screen.findByText(/Keiko does not use this/)).toBeInTheDocument();
+    expect(screen.getByText("Global")).toBeVisible();
   });
 
   it("does not say a kept record is unused", async () => {

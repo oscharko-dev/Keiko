@@ -12,14 +12,16 @@ import {
 // WCAG: role="status" aria-live="polite" for loading/error regions, aria-expanded on the evidence
 // disclosure, focus-visible rings on action links.
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
-import type { MemoryRecord, MemoryId } from "@oscharko-dev/keiko-contracts";
+import type { MemoryWindowRecord as MemoryRecord } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { MemoryId } from "@oscharko-dev/keiko-contracts";
 import { fetchMemory, type MemoryDetailResponse } from "@/lib/memory-api";
 import { subscribeMemoryVaultViewChanges } from "@/lib/memory-vault-view-changes";
 
 import { explainMemoryFailure } from "./memory-failure";
+import { MemoryEvidence } from "./MemoryEvidence";
 import { MemoryActions } from "./MemoryActions";
 import { learnedLabel } from "@/lib/memory-learned-label";
 import { sourceKindLabel } from "@/lib/memory-source-label";
@@ -35,32 +37,12 @@ function LearnedSection({
   readonly record: MemoryRecord;
   readonly t: I18nTranslate;
 }): ReactNode {
-  const [evidenceOpen, setEvidenceOpen] = useState(false);
-  const evidence = record.provenance.evidenceSpan;
-  const evidenceId = useId();
   return (
     <section aria-label={t("memoria.learned.title")} className="mc-section">
       <h2 className="lk-section-head">{t("memoria.learned.title")}</h2>
-      <p className="mc-learned">{learnedLabel(record.provenance, t)}</p>
+      <p className="mc-learned">{learnedLabel(record.provenance, t, record.sourceChatTitle)}</p>
       <p className="mc-learned">{sourceKindLabel(record.provenance.sourceKind, t)}</p>
-      {evidence === undefined ? null : (
-        <>
-          <button
-            type="button"
-            className="lk-btn lk-btn-ghost"
-            aria-expanded={evidenceOpen}
-            aria-controls={evidenceId}
-            onClick={() => {
-              setEvidenceOpen((open) => !open);
-            }}
-          >
-            {evidenceOpen ? t("memoria.evidence.hide") : t("memoria.evidence.show")}
-          </button>
-          <blockquote id={evidenceId} className="mc-evidence" hidden={!evidenceOpen}>
-            {evidence}
-          </blockquote>
-        </>
-      )}
+      <MemoryEvidence evidence={record.provenance.evidenceSpan} />
     </section>
   );
 }
@@ -164,7 +146,9 @@ function RecordContent({
       </section>
 
       {record.status === "proposed" ? (
-        <p className="mc-unused-note">{t("memoria.unusedNote")}</p>
+        <p className="mc-unused-note">
+          <span>{t(`memoria.scope.${record.scope.kind}`)}</span> · {t("memoria.unusedNote")}
+        </p>
       ) : null}
 
       <LearnedSection record={record} t={t} />

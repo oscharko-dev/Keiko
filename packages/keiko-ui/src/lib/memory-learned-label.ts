@@ -1,25 +1,37 @@
 import type { MemoryProvenance } from "@oscharko-dev/keiko-contracts";
 import type { OptionalWidgetTranslate } from "./optional-widget-i18n";
 
-// When and where Keiko learned a memory, in a person's words and with no ids or codes. The record
-// carries the conversation or workflow run it came from, which is the nearest thing to a surface
-// it states; anything else reads as a plain date (#4214, epic #4205 R14).
+// A legacy record can name its chat without saying whether the turn was typed, spoken or grounded.
+type Source = Pick<
+  MemoryProvenance,
+  "capturedAt" | "sourceConversationId" | "sourceWorkflowRunId" | "sourceSurface"
+>;
+
+function historicalLabel(provenance: Source, date: string, t: OptionalWidgetTranslate): string {
+  if (date === "") return t("memoria.learned.unknownDate");
+  if (provenance.sourceWorkflowRunId !== undefined) return t("memoria.learned.workflow", { date });
+  const when =
+    provenance.sourceConversationId === undefined
+      ? "memoria.learned.other"
+      : "memoria.learned.chat";
+  return `${t(when, { date })} · ${t("memoria.surface.unrecorded")}`;
+}
+
 export function learnedLabel(
-  provenance: Pick<MemoryProvenance, "capturedAt" | "sourceConversationId" | "sourceWorkflowRunId">,
+  provenance: Source,
   t: OptionalWidgetTranslate,
+  chatTitle?: string,
 ): string {
   const date = new Date(provenance.capturedAt);
-  if (Number.isNaN(date.getTime())) return t("memoria.learned.unknownDate");
-  const formatted = date.toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
-  if (provenance.sourceConversationId !== undefined) {
-    return t("memoria.learned.chat", { date: formatted });
+  const knownDate = !Number.isNaN(date.getTime());
+  const formatted = knownDate
+    ? date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
+    : "";
+  const origin = provenance.sourceSurface;
+  if (origin === undefined && chatTitle === undefined) {
+    return historicalLabel(provenance, formatted, t);
   }
-  if (provenance.sourceWorkflowRunId !== undefined) {
-    return t("memoria.learned.workflow", { date: formatted });
-  }
-  return t("memoria.learned.other", { date: formatted });
+  const surface =
+    origin === undefined ? t("memoria.surface.unrecorded") : t(`memoria.surface.${origin}`);
+  return [surface, chatTitle, formatted].filter(Boolean).join(" · ");
 }

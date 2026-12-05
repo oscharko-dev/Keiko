@@ -1,5 +1,7 @@
 "use client";
 
+import { reportMemoryWindowAction } from "@/lib/memory-window-diagnostics";
+
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 
 // MemoriaViva search: the one filter a person needs, a free-text query over what Keiko knows.
@@ -39,6 +41,7 @@ export function MemorySearch({ query, onChange }: MemorySearchProps): ReactNode 
       clearTimer();
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
+        reportMemoryWindowAction("search changed");
         onChangeRef.current(value);
       }, MEMORY_QUERY_DEBOUNCE_MS);
     },

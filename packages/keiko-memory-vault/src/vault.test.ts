@@ -1,3 +1,5 @@
+import { MIGRATIONS } from "./schema.js";
+import { insertPreV17MemoryRow, TEST_CIPHER } from "./_support.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes } from "node:crypto";
@@ -224,7 +226,7 @@ describe("onMemoryEvent fires post-commit and never on rollback", () => {
     const v = openVault(dir, events);
     const memory = makeMemory({
       id: "m-update-preimage" as MemoryId,
-      status: "proposed",
+      status: "archived",
       pinned: true,
     });
     v.insertMemory(memory);
@@ -235,7 +237,7 @@ describe("onMemoryEvent fires post-commit and never on rollback", () => {
     expect(events).toEqual([
       expect.objectContaining({
         kind: "memory:updated",
-        previous: { id: memory.id, status: "proposed", pinned: true },
+        previous: { id: memory.id, status: "archived", pinned: true },
       }),
     ]);
     v.close();
@@ -670,44 +672,44 @@ describe("atomic graph mutations", () => {
     const dir = freshDir();
     const events: MemoryEvent[] = [];
     const vault = openVault(dir, events);
-    const proposed = makeMemory({ id: "m-proposed" as MemoryId, status: "proposed" });
+    const predecessor = makeMemory({ id: "m-predecessor" as MemoryId, status: "accepted" });
     const accepted = makeMemory({ id: "m-accepted" as MemoryId });
-    vault.insertMemory(proposed);
+    vault.insertMemory(predecessor);
     vault.insertMemory(accepted);
     events.length = 0;
 
     const edge: MemoryEdge = {
       id: "e-superseded" as MemoryEdgeId,
       schemaVersion: "1",
-      fromMemoryId: proposed.id,
+      fromMemoryId: predecessor.id,
       toMemoryId: accepted.id,
       kind: "supersedes",
-      createdAt: proposed.updatedAt + 1,
+      createdAt: predecessor.updatedAt + 1,
     };
     const result = vault.applyGraphMutation({
       preconditions: [
         {
-          id: proposed.id,
-          expectedStatus: proposed.status,
-          expectedUpdatedAt: proposed.updatedAt,
+          id: predecessor.id,
+          expectedStatus: predecessor.status,
+          expectedUpdatedAt: predecessor.updatedAt,
         },
       ],
       updates: [
         {
-          id: proposed.id,
+          id: predecessor.id,
           patch: { status: "superseded" },
-          nowMs: proposed.updatedAt + 1,
-          expectedStatus: proposed.status,
-          expectedUpdatedAt: proposed.updatedAt,
+          nowMs: predecessor.updatedAt + 1,
+          expectedStatus: predecessor.status,
+          expectedUpdatedAt: predecessor.updatedAt,
         },
       ],
       edges: [edge],
     });
 
-    expect(result.memories).toMatchObject([{ id: proposed.id, status: "superseded" }]);
+    expect(result.memories).toMatchObject([{ id: predecessor.id, status: "superseded" }]);
     expect(result.edges).toEqual([edge]);
-    expect(vault.getMemory(proposed.id)?.status).toBe("superseded");
-    expect(vault.listOutgoingEdges(proposed.id)).toEqual([edge]);
+    expect(vault.getMemory(predecessor.id)?.status).toBe("superseded");
+    expect(vault.listOutgoingEdges(predecessor.id)).toEqual([edge]);
     expect(events.map((event) => event.kind)).toEqual(["memory:updated", "edge:inserted"]);
     vault.close();
   });
@@ -1221,105 +1223,58 @@ describe("embedding replacement bound to the current body", () => {
   });
 });
 
-describe("list filters", () => {
-  it("releases a review snapshot after a storage failure", () => {
-    const vault = openVault(freshDir());
-    const record = makeMemory({ id: "snapshot-recovery" as MemoryId, status: "proposed" });
-    const prepare = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, "prepare")
-      ?.value as DatabaseSync["prepare"];
-    try {
-      vault.insertMemory(record);
-      const fault = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
-        this: DatabaseSync,
-        sql: string,
-      ): ReturnType<typeof prepare> {
-        if (sql.startsWith("SELECT * FROM memories WHERE")) {
-          throw new MemoryStorageError("internal", "Synthetic read failure");
-        }
-        return prepare.call(this, sql);
-      });
+describe("existing proposals", () => {
+  it.each([
+    { kind: "user", userId: "owner" as UserId },
+    { kind: "workspace", workspaceId: "workspace" as WorkspaceId },
+    { kind: "project", projectId: "project" as ProjectId },
+    { kind: "workflow", workflowDefinitionId: "workflow" as WorkflowDefinitionId },
+    { kind: "global" },
+  ] as const)(
+    "preserves the $kind proposal across upgrade and rejects later mutations",
+    (scope) => {
+      const dir = freshDir();
+      const record = makeMemory({ id: "proposal" as MemoryId, scope, status: "proposed" });
+      const db = new DatabaseSync(join(dir, MEMORY_DB_FILENAME));
       try {
-        expect(() => vault.listMemoryReviewQueue()).toThrow(MemoryStorageError);
+        for (const migration of MIGRATIONS.filter(({ version }) => version <= 17))
+          db.exec(migration.sql);
+        db.exec("PRAGMA user_version = 17");
+        insertPreV17MemoryRow(db, record);
       } finally {
-        fault.mockRestore();
+        db.close();
       }
-      expect(
-        vault.updateMemory(record.id, { tags: ["after-failure"] }, record.updatedAt + 1).tags,
-      ).toEqual(["after-failure"]);
-      expect(vault.listMemoryReviewQueue().map(({ id }) => id)).toEqual([record.id]);
-    } finally {
-      vault.close();
-    }
-  });
+      const vault = createMemoryVault({ memoryDir: dir, cipher: TEST_CIPHER });
+      try {
+        expect(vault.getMemory(record.id)).toEqual(record);
+        for (const patch of [
+          { status: "accepted" },
+          { status: "rejected" },
+          { pinned: true },
+        ] as const) {
+          expect(() => vault.updateMemory(record.id, patch, record.updatedAt)).toThrow(
+            MemoryStoragePreconditionError,
+          );
+        }
+        expect(vault.getMemory(record.id)).toEqual(record);
+        vault.deleteMemory(record.id, {
+          nowMs: record.updatedAt,
+          tombstone: true,
+          reason: "user-request",
+          forgetterSurface: "memory-center",
+        });
+        expect(vault.getMemory(record.id)).toBeUndefined();
+        expect(vault.listTombstonesByScope(scope)).toMatchObject([
+          { memoryId: record.id, originalStatus: "proposed" },
+        ]);
+      } finally {
+        vault.close();
+      }
+    },
+  );
+});
 
-  it("keeps superseded history out of the review queue, whatever its stale reason (#4223, audit A5)", () => {
-    const vault = openVault(freshDir());
-    try {
-      vault.insertMemory(
-        makeMemory({
-          id: "replaced" as MemoryId,
-          status: "superseded",
-          staleReason: "replaced by a newer statement",
-        }),
-      );
-      vault.insertMemory(makeMemory({ id: "waiting" as MemoryId, status: "proposed" }));
-      vault.insertMemory(
-        makeMemory({
-          id: "changed" as MemoryId,
-          status: "accepted",
-          staleReason: "changed-source",
-        }),
-      );
-      expect(
-        vault
-          .listMemoryReviewQueue()
-          .map(({ id }) => id)
-          .sort(),
-      ).toEqual(["changed", "waiting"]);
-    } finally {
-      vault.close();
-    }
-  });
-
-  it("keeps both review status alternatives within the requested scope and sensitivity", () => {
-    const vault = openVault(freshDir());
-    try {
-      const sample = makeMemory({
-        id: "stale" as MemoryId,
-        status: "accepted",
-        staleReason: "changed-source",
-      });
-      const provenance = { ...sample.provenance, sensitivity: "public" as const };
-      const stale = { ...sample, provenance };
-      vault.insertMemory(stale);
-      vault.insertMemory({
-        ...stale,
-        id: "confidential" as MemoryId,
-        provenance: { ...stale.provenance, sensitivity: "confidential" },
-      });
-      vault.insertMemory({ ...stale, id: "foreign" as MemoryId, scope: { kind: "global" } });
-      vault.insertMemory(
-        makeMemory({ id: "ordinary" as MemoryId, status: "proposed", provenance }),
-      );
-      vault.insertMemory(
-        makeMemory({ id: "accepted-current" as MemoryId, status: "accepted", provenance }),
-      );
-      const matches = vault.listMemoriesAcrossScopes([stale.scope], {
-        status: ["proposed"],
-        includeStaleStatuses: ["accepted"],
-        sensitivity: ["public"],
-      });
-      expect(matches.map((record) => record.id).sort()).toEqual(["ordinary", "stale"]);
-      const staleOnly = vault.listMemoriesAcrossScopes([stale.scope], {
-        includeStaleStatuses: ["accepted"],
-        sensitivity: ["public"],
-      });
-      expect(staleOnly.map((record) => record.id)).toEqual(["stale"]);
-    } finally {
-      vault.close();
-    }
-  });
-
+describe("list filters", () => {
   it("filters by type, status, pinned, and excludes expired by default", () => {
     const dir = freshDir();
     const v = openVault(dir);
@@ -2067,6 +2022,7 @@ describe("exact body lookup by the keyed fingerprint index (v17)", () => {
     const raw = new DatabaseSync(join(dir, MEMORY_DB_FILENAME));
     raw.exec("DROP INDEX idx_memories_scope_body_hash");
     raw.exec("DROP INDEX idx_memories_body_hash_pending");
+    raw.exec("ALTER TABLE memories DROP COLUMN source_surface");
     raw.exec("ALTER TABLE memories DROP COLUMN body_hash");
     raw.exec("PRAGMA user_version = 16");
     raw.close();

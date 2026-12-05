@@ -357,10 +357,6 @@ import {
   type EditorLocalHistoryStore,
 } from "./editor/localHistory/localHistoryStore.js";
 import {
-  createConsolidationJobRegistry,
-  type ConsolidationJobRegistry,
-} from "./memory-consolidation-registry.js";
-import {
   createRelationshipStorePort,
   type RelationshipHandlerDeps,
 } from "./relationship-handlers.js";
@@ -1268,7 +1264,6 @@ export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
   readonly qualityIntelligenceReviewPrincipal?:
     QualityIntelligenceReviewPrincipalResolver | undefined;
   // Issue #208 — explicit, bounded in-memory consolidation job registry for MemoriaViva polling.
-  readonly consolidationJobs?: ConsolidationJobRegistry | undefined;
   readonly gitChangeSnapshotService?: GitChangeSnapshotService | undefined;
   // #3399: the durable recordStatus/readStatus bridge over the shared node evidence store
   // (createPrDescriptionReceiptStatusBridge), so the PR-description application service persists
@@ -6325,7 +6320,6 @@ type IntegrationUiHandlerDeps = ReturnType<typeof autonomousDeliveryFields> &
     | "contextProfile"
     | "contextProfileForModel"
     | "workspaceIndexForRoot"
-    | "consolidationJobs"
   >;
 
 function buildIntegrationUiHandlerDeps(
@@ -6373,7 +6367,6 @@ function buildIntegrationUiHandlerDeps(
       diagnostics: args.options.diagnostics,
       securityLogSink: processServerLogSink(),
     }),
-    consolidationJobs: createConsolidationJobRegistry({ evidenceStore: args.evidenceStore }),
   };
 }
 

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -7,6 +7,11 @@ import type {
   MemoryDetailResponse,
 } from "@/lib/memory-api";
 import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts";
+import {
+  setClientDiagnosticWriter,
+  resetClientDiagnosticWriter,
+  type ClientDiagnosticWriter,
+} from "@/lib/client-diagnostics";
 import { MemoriaVivaWindow } from "./MemoriaVivaWindow";
 
 function makeListResponse(memories: readonly MemoryRecord[] = []): MemoryListResponse {
@@ -96,4 +101,62 @@ describe("MemoriaVivaWindow", () => {
     expect(screen.getByRole("heading", { name: "MemoriaViva" })).toBeInTheDocument();
     vi.restoreAllMocks();
   });
+});
+
+it("shows the server profile and records requesting, cancelling and confirming a bulk deletion without text or IDs", async () => {
+  const writer = vi.fn<ClientDiagnosticWriter>();
+  setClientDiagnosticWriter(writer);
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(Response.json({ forgotten: true, memoryIds: ["one"], count: 1 }));
+  const user = userEvent.setup();
+  try {
+    render(
+      <MemoriaVivaWindow
+        fetchMemoriesImpl={vi.fn().mockResolvedValue({
+          ...makeListResponse(),
+          profile: [{ memoryId: "one", text: "A clipped profile fact", pinned: true }],
+        })}
+      />,
+    );
+    const profile = await screen.findByRole("region", { name: "What Keiko knows about you" });
+    expect(await within(profile).findByText("A clipped profile fact")).toBeVisible();
+    expect(screen.queryByTestId("memory-empty-state")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Delete everything" }));
+    const dialog = screen.getByRole("alertdialog");
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus(),
+    );
+    expect(request).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Delete everything" }));
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete everything" }),
+    );
+    expect(request).toHaveBeenCalledWith(
+      "/api/memory/forget",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ acknowledged: true, selector: { kind: "all-in-window" } }),
+      }),
+    );
+    const actions = writer.mock.calls
+      .map(([, meta]) => meta?.stageReport)
+      .filter((report) => report?.phase === "settled")
+      .map((report) => report?.stage);
+    expect(actions).toEqual(
+      expect.arrayContaining([
+        "memory window opened",
+        "memory clear requested",
+        "memory clear cancelled",
+        "memory entries cleared",
+      ]),
+    );
+    expect(JSON.stringify(writer.mock.calls)).not.toContain("A clipped profile fact");
+    expect(JSON.stringify(writer.mock.calls)).not.toContain('"one"');
+  } finally {
+    request.mockRestore();
+    resetClientDiagnosticWriter();
+  }
 });

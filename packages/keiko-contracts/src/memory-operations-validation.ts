@@ -5,7 +5,6 @@
 
 import type {
   MemoryAcceptance,
-  MemoryArchive,
   MemoryForget,
   MemoryPin,
   MemoryProposal,
@@ -285,26 +284,6 @@ export function validateMemoryPin(input: unknown): MemoryValidation<MemoryPin> {
 
 export function validateMemoryUnpin(input: unknown): MemoryValidation<MemoryUnpin> {
   return validatePinOrUnpinShape("unpin", "unpinnedAt", input) as MemoryValidation<MemoryUnpin>;
-}
-
-export function validateMemoryArchive(input: unknown): MemoryValidation<MemoryArchive> {
-  if (!isRecord(input)) {
-    return { ok: false, errors: ["archive must be an object"] };
-  }
-  const errors: string[] = [];
-  validateSchemaVersionLiteral(input, errors);
-  validateMemoryIdString("archive.memoryId", input.memoryId, errors);
-  validateMemoryIdString("archive.reviewerId", input.reviewerId, errors);
-  if (!isFiniteNonNegativeNumber(input.archivedAt)) {
-    errors.push("archive.archivedAt must be a finite non-negative number");
-  }
-  if (input.reason !== undefined && !isSafeText(input.reason, MEMORY_REASON_MAX_CHARS)) {
-    errors.push("archive.reason must be a bounded control-free string when set");
-  }
-  if (errors.length > 0) {
-    return { ok: false, errors };
-  }
-  return { ok: true, value: input as unknown as MemoryArchive };
 }
 
 // ─── Forget ───────────────────────────────────────────────────────────────────

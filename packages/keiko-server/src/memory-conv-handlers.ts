@@ -417,6 +417,7 @@ function buildCaptureContext(input: ConversationMemoryRuntimeContext): CaptureCo
   // exactOptionalPropertyTypes — only set fields when present.
   return {
     userId: input.userId,
+    sourceSurface: "plain",
     nowMs: Date.now(),
     newMemoryId: () => randomUUID() as MemoryId,
     newProposalId: () => randomUUID() as MemoryProposalId,
@@ -525,7 +526,7 @@ function persistCandidateOutcome(
   const persisted = persistCapturedMemory(vault, candidate, true);
   decision.inserted.push(...insertedMemory(persisted));
   const accepted = persisted.memory.status === "accepted";
-  if ((persisted.inserted || persisted.promoted) && accepted) {
+  if (persisted.inserted && accepted) {
     recordAutoAcceptedMemoryCaptureDecision(deps, mode, "desktop", persisted.memory, correlationId);
   }
   return {

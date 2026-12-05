@@ -1,3 +1,4 @@
+import { applyLearnedSupersession } from "./memory-learned-facts.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import {
   createBufferedServerLogSink,
@@ -15,7 +16,6 @@ import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { DatabaseSync } from "node:sqlite";
 import {
   createAuditRedactor,
   createInMemoryEvidenceStore,
@@ -29,7 +29,6 @@ import {
 import { runConsolidation } from "@oscharko-dev/keiko-memory-consolidation";
 import { GovernanceError } from "@oscharko-dev/keiko-memory-governance";
 import {
-  MEMORY_STATUSES,
   MEMORY_STATUS_TRANSITIONS,
   PROFILE_EXCLUDED_MEMORY_TAG,
   STANDING_FACT_RETENTION_POLICY_KEY,
@@ -53,22 +52,15 @@ import type {
 } from "@oscharko-dev/keiko-model-gateway";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import {
-  handleAcceptMemoryProposal,
-  handleArchiveMemory,
-  handleCorrectMemory,
   handleDeleteMemory,
   handleEditMemory,
   handleForgetMemories,
   handleForgetMemory,
   forgetStatementNotLearned,
-  handleGetCorrectionPredecessors,
   handleGetMemory,
   handleListMemories,
   handleListMemoryTombstones,
-  handleMemoryReviewQueue,
   handlePinMemory,
-  handleRejectMemoryProposal,
-  handleResolveMemoryConflict,
   handleUnpinMemory,
   forgetMemoryFromStatement,
 } from "./memory-handlers.js";
@@ -161,7 +153,7 @@ function makeVault(dir = makeVaultDirectory()): MemoryVaultStore {
   return vault;
 }
 
-function makeReviewVaults(): readonly [MemoryVaultStore, MemoryVaultStore] {
+function makeConcurrentVaults(): readonly [MemoryVaultStore, MemoryVaultStore] {
   const options = {
     memoryDir: makeVaultDirectory(),
     vaultKey: Buffer.alloc(32, 67),
@@ -171,40 +163,6 @@ function makeReviewVaults(): readonly [MemoryVaultStore, MemoryVaultStore] {
   const writer = createMemoryVault(options);
   activeVaults.push(reader, writer);
   return [reader, writer];
-}
-
-function interleaveAfterScopeRead<T>(read: () => T, write: () => void): T {
-  const prepare = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, "prepare")
-    ?.value as DatabaseSync["prepare"];
-  let restoreRead = (): void => undefined;
-  let interleaved = false;
-  const scopePrepare = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
-    this: DatabaseSync,
-    sql: string,
-  ): ReturnType<typeof prepare> {
-    const statement = prepare.call(this, sql);
-    if (sql.includes("SELECT DISTINCT scope_kind, scope_coordinate")) {
-      const all = statement.all.bind(statement);
-      const scopeRead = vi.spyOn(statement, "all").mockImplementationOnce((...params) => {
-        const rows = all(...params);
-        interleaved = true;
-        write();
-        return rows;
-      });
-      restoreRead = (): void => {
-        scopeRead.mockRestore();
-      };
-    }
-    return statement;
-  });
-  try {
-    const result = read();
-    expect(interleaved).toBe(true);
-    return result;
-  } finally {
-    restoreRead();
-    scopePrepare.mockRestore();
-  }
 }
 
 function memoryId(value: string): MemoryId {
@@ -275,41 +233,25 @@ function asJson(result: RouteResult): Record<string, unknown> {
   return result.body as Record<string, unknown>;
 }
 
-// The person's own corrections, through the production correction and acceptance routes: three
-// values of one fact, the first two superseded.
-async function correctAndAccept(
-  vault: MemoryVaultStore,
-  id: string,
-  body: string,
-): Promise<MemoryId> {
-  const proposal = await handleCorrectMemory(
-    makeCtx(`/api/memory/${id}/correct`, { body }, { id }),
-    makeDeps({ memoryVault: vault }),
-  );
-  const correction = asJson(proposal).correction as MemoryRecord;
-  const accepted = await handleAcceptMemoryProposal(
-    makeCtx(`/api/memory/proposals/${String(correction.id)}/accept`, {}, { id: correction.id }),
-    makeDeps({ memoryVault: vault }),
-  );
-  expect(accepted.status).toBe(200);
-  return correction.id;
-}
-
-async function threeValues(vault: MemoryVaultStore): Promise<{
+// Establish real supersession edges with the same atomic mutation that replaces a learned fact.
+function threeValues(vault: MemoryVaultStore): {
   readonly first: MemoryId;
   readonly second: MemoryId;
   readonly third: MemoryId;
-}> {
-  vault.insertMemory(makeMemory("lineage-1", "Ich wohne in Köln"));
-  const second = await correctAndAccept(vault, "lineage-1", "Ich wohne in Düsseldorf");
-  const third = await correctAndAccept(vault, String(second), "Ich wohne in Bonn");
-  return { first: memoryId("lineage-1"), second, third };
-}
-
-function readAllAuditEvents(store: EvidenceStore): readonly MemoryAuditEvent[] {
-  return store
-    .list()
-    .flatMap((runId) => JSON.parse(store.get(runId) ?? "[]") as readonly MemoryAuditEvent[]);
+} {
+  const values = ["Ich wohne in Köln", "Ich wohne in Düsseldorf", "Ich wohne in Bonn"].map(
+    (body, i) => {
+      const record = makeMemory("lineage-" + String(i + 1), body);
+      return { ...record, provenance: { ...record.provenance, evidenceSpan: body } };
+    },
+  );
+  const [first, second, third] = values;
+  if (first === undefined || second === undefined || third === undefined)
+    throw new Error("Missing test fact.");
+  vault.insertMemory(first);
+  applyLearnedSupersession(vault, second, first.id, first);
+  applyLearnedSupersession(vault, third, second.id, second);
+  return { first: first.id, second: second.id, third: third.id };
 }
 
 describe("memory handlers", () => {
@@ -772,7 +714,7 @@ describe("memory handlers", () => {
     expect(reads.mock.results[0]?.value).toEqual([base]);
   });
 
-  it("records only selection counts for an operator's list and review queue reads", () => {
+  it("records only selection counts for an operator's list reads", () => {
     const vault = makeVault();
     vault.insertMemory(
       makeMemory("selection-fixture", "selection-fixture-body", { status: "proposed" }),
@@ -784,9 +726,6 @@ describe("memory handlers", () => {
       expect(
         handleListMemories(makeCtx("/api/memory?q=missing-fixture-query", {}), deps).status,
       ).toBe(200);
-      expect(handleMemoryReviewQueue(makeCtx("/api/memory/review-queue", {}), deps).status).toBe(
-        200,
-      );
     } finally {
       resetServerLogger();
     }
@@ -796,315 +735,9 @@ describe("memory handlers", () => {
     const observations = lines.map((line) =>
       expectActivityLogProof("memory.vault.records.selected.line", line),
     );
-    expect(observations).toMatchObject([
-      { selection: "list", decodedCount: 1, selectedCount: 0 },
-      { selection: "review-queue", decodedCount: 1, selectedCount: 1 },
-    ]);
+    expect(observations).toMatchObject([{ selection: "list", decodedCount: 1, selectedCount: 0 }]);
     expect(lines.join(" ")).not.toContain("fixture");
   });
-
-  it("decrypts each reviewable memory once across every current status", () => {
-    const vault = makeVault();
-    for (const status of MEMORY_STATUSES) {
-      for (const state of ["current", "stale"]) {
-        const id = `${status}-${state}`;
-        vault.insertMemory(
-          makeMemory(id, id, {
-            status,
-            createdAt: 1,
-            updatedAt: 1,
-            ...(state === "stale" ? { staleReason: "superseded-source" } : {}),
-          }),
-        );
-      }
-    }
-    const reads = vi.spyOn(vault, "listMemoryReviewQueue");
-    const result = handleMemoryReviewQueue(
-      makeCtx("/api/memory/review-queue", {}),
-      makeDeps({ memoryVault: vault }),
-    );
-    expect(result.status).toBe(200);
-    const queued = (asJson(result).memories as readonly MemoryRecord[]).map((memory) => memory.id);
-    expect(queued).toEqual([
-      "accepted-stale",
-      "conflicted-current",
-      "conflicted-stale",
-      "expired-current",
-      "expired-stale",
-      "proposed-current",
-      "proposed-stale",
-      // "superseded-stale" is kept history, no review item (#4223, audit A5).
-    ]);
-    const decoded = reads.mock.results.flatMap((call) =>
-      (call.value as readonly MemoryRecord[]).map((memory) => memory.id),
-    );
-    expect(decoded.sort((left, right) => left.localeCompare(right))).toEqual(queued);
-  });
-
-  it.each([
-    ["proposed", "accepted"],
-    ["accepted", "conflicted"],
-  ] as const)(
-    "reads one queue snapshot when another connection changes %s to %s",
-    (before, after) => {
-      const dir = makeVaultDirectory();
-      const reader = makeVault(dir);
-      const writer = makeVault(dir);
-      const record = makeMemory("moving-review-record", "Synthetic review record", {
-        status: before,
-        staleReason: "changed-source",
-      });
-      reader.insertMemory(record);
-      const read = reader.listMemoryReviewQueue;
-      const selections = vi
-        .spyOn(reader, "listMemoryReviewQueue")
-        .mockImplementationOnce((...args) => {
-          const rows = read(...args);
-          writer.updateMemory(record.id, { status: after }, record.updatedAt + 1);
-          return rows;
-        });
-      const statuses = (): readonly string[] => {
-        const response = handleMemoryReviewQueue(
-          makeCtx("/api/memory/review-queue", {}),
-          makeDeps({ memoryVault: reader }),
-        );
-        expect(response.status).toBe(200);
-        return (asJson(response).memories as readonly MemoryRecord[]).map(
-          (memory) => memory.status,
-        );
-      };
-      expect(statuses()).toEqual([before]);
-      expect(selections).toHaveBeenCalledTimes(1);
-      expect(statuses()).toEqual([after]);
-    },
-  );
-
-  it.each([
-    { kind: "global" },
-    { kind: "user", userId: "shared-coordinate" },
-    { kind: "project", projectId: "shared-coordinate" },
-    { kind: "workspace", workspaceId: "shared-coordinate" },
-    { kind: "workflow", workflowDefinitionId: "shared-coordinate" },
-  ] as readonly MemoryScope[])(
-    "keeps a queue snapshot when a new %j scope is inserted",
-    (scope) => {
-      const [reader, writer] = makeReviewVaults();
-      const previous = makeMemory("existing-scope-record", "Synthetic existing preference", {
-        scope: { kind: "project", projectId: "existing-project" as ProjectId },
-        status: "accepted",
-        createdAt: 20,
-        updatedAt: 20,
-      });
-      const stable = makeMemory("stable-user-review", "Synthetic personal preference", {
-        scope: { kind: "user", userId: userId("stable-user") },
-        status: "proposed",
-        createdAt: 30,
-        updatedAt: 30,
-      });
-      reader.insertMemory(previous);
-      reader.insertMemory(stable);
-      const deps = makeDeps({ memoryVault: reader });
-      const read = (): RouteResult =>
-        handleMemoryReviewQueue(makeCtx("/api/memory/review-queue", {}), deps);
-      const result = interleaveAfterScopeRead(read, () => {
-        writer.insertMemory(
-          makeMemory("new-scope-record", "Synthetic new preference", {
-            scope,
-            status: "proposed",
-            createdAt: 10,
-            updatedAt: 10,
-          }),
-        );
-        writer.updateMemory(previous.id, { status: "conflicted" }, 21);
-      });
-      expect(result.status).toBe(200);
-      expect((asJson(result).memories as readonly MemoryRecord[]).map(({ id }) => id)).toEqual([
-        stable.id,
-      ]);
-      expect((asJson(read()).memories as readonly MemoryRecord[]).map(({ id }) => id)).toEqual([
-        stable.id,
-        previous.id,
-        "new-scope-record",
-      ]);
-    },
-  );
-
-  it("reads a consistent empty queue while the first scope is concurrently inserted", () => {
-    const [reader, writer] = makeReviewVaults();
-    const deps = makeDeps({ memoryVault: reader });
-    const read = (): RouteResult =>
-      handleMemoryReviewQueue(makeCtx("/api/memory/review-queue", {}), deps);
-    const result = interleaveAfterScopeRead(read, () => {
-      writer.insertMemory(
-        makeMemory("first-review-record", "Synthetic preference", { status: "proposed" }),
-      );
-    });
-    expect(result.status).toBe(200);
-    expect(asJson(result).total).toBe(0);
-    expect(asJson(read()).total).toBe(1);
-  });
-
-  it("includes non-global conflicts in the review queue", () => {
-    const vault = makeVault();
-    vault.insertMemory(
-      makeMemory("conflict-1", "conflict", {
-        scope: { kind: "workspace", workspaceId: workspaceId("ws-9") },
-        status: "conflicted",
-      }),
-    );
-
-    const result = handleMemoryReviewQueue(
-      makeCtx("/api/memory/review-queue", {}),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(200);
-    const body = asJson(result);
-    expect(body.total).toBe(1);
-    const memories = body.memories as readonly MemoryRecord[];
-    expect(memories[0]?.id).toBe("conflict-1");
-  });
-
-  it("includes expired and stale accepted memories in the review queue", () => {
-    const vault = makeVault();
-    vault.insertMemory(
-      makeMemory("expired-1", "expired proposal", {
-        status: "expired",
-        createdAt: 30,
-        updatedAt: 30,
-      }),
-    );
-    vault.insertMemory(
-      makeMemory("stale-accepted-1", "stale accepted preference", {
-        status: "accepted",
-        staleReason: "source workflow was revoked",
-        createdAt: 20,
-        updatedAt: 20,
-      }),
-    );
-    vault.insertMemory(
-      makeMemory("archived-stale-1", "resolved stale preference", {
-        status: "archived",
-        staleReason: "already handled",
-        createdAt: 10,
-        updatedAt: 10,
-      }),
-    );
-
-    const result = handleMemoryReviewQueue(
-      makeCtx("/api/memory/review-queue", {}),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(200);
-    const body = asJson(result);
-    expect(body.total).toBe(2);
-    const memories = body.memories as readonly MemoryRecord[];
-    expect(memories.map((memory) => memory.id)).toEqual(["expired-1", "stale-accepted-1"]);
-  });
-
-  // MEMORY_STATUS_TRANSITIONS forbids `conflicted -> rejected`; `rejected` is reachable only from
-  // `proposed`. The reject route was the ONE governance mutation that wrote the status without
-  // consulting checkStatusTransition, so it produced a record in a state the contract says cannot
-  // exist. The legal way to retire a conflicted record is `archived` (see the next test).
-  it("refuses the contract-forbidden conflicted -> rejected transition", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("conflict-2", "dismiss me", { status: "conflicted" }));
-
-    const result = await handleRejectMemoryProposal(
-      makeCtx(
-        "/api/memory/proposals/conflict-2/reject",
-        { reason: "dismissed from queue" },
-        { id: "conflict-2" },
-      ),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(409);
-    expect(asJson(result).error).toMatchObject({ code: "CONFLICT" });
-    expect(vault.getMemory("conflict-2" as MemoryId)?.status).toBe("conflicted");
-  });
-
-  it("archives a conflicted memory through the transition the contract does allow", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("conflict-3", "retire me", { status: "conflicted" }));
-
-    const result = await handleArchiveMemory(
-      makeCtx(
-        "/api/memory/conflict-3/archive",
-        { reason: "archived conflicting memory from review queue" },
-        { id: "conflict-3" },
-      ),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(200);
-    const archived = asJson(result).memory as MemoryRecord;
-    expect(archived.status).toBe("archived");
-    // KEIKO-0348: the archive route now threads the (sanitised) reason through to
-    // vault.updateMemory so it lands on the record. Before the fix, staleReason was
-    // undefined here — the reason was validated and then discarded.
-    expect(archived.staleReason).toBe("archived-by-user");
-    // KEIKO-0216: a persisted archived record confirms the raw client string never
-    // survives to disk verbatim; the closed-vocabulary sanitiser collapses out-of-enum
-    // strings (which may contain PII/secrets from a coerced client) to a safe default.
-    expect(archived.staleReason).not.toContain("archived conflicting memory");
-  });
-
-  it("persists a client-provided in-enum archive reason as-is (KEIKO-0348)", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("in-enum-1", "archive me", { status: "accepted" }));
-
-    const result = await handleArchiveMemory(
-      makeCtx("/api/memory/in-enum-1/archive", { reason: "user-request" }, { id: "in-enum-1" }),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(200);
-    expect((asJson(result).memory as MemoryRecord).staleReason).toBe("user-request");
-  });
-
-  it("still rejects a proposed memory, the one legal source state", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("proposal-9", "reject me", { status: "proposed" }));
-
-    const result = await handleRejectMemoryProposal(
-      makeCtx(
-        "/api/memory/proposals/proposal-9/reject",
-        { reason: "rejected from review queue" },
-        { id: "proposal-9" },
-      ),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(200);
-    const memory = asJson(result).memory as MemoryRecord;
-    expect(memory.status).toBe("rejected");
-    // KEIKO-0216: a free-form client-supplied reason is normalised to the closed enum;
-    // "rejected from review queue" is not in the allowed vocabulary, so it collapses
-    // to the safe "rejected-by-user" default instead of being persisted verbatim.
-    expect(memory.staleReason).toBe("rejected-by-user");
-  });
-
-  it.each(["accepted", "archived", "superseded", "expired"] as const)(
-    "refuses to reject a %s memory (no contract edge to rejected)",
-    async (status) => {
-      const vault = makeVault();
-      vault.insertMemory(makeMemory(`from-${status}`, "not rejectable", { status }));
-
-      const result = await handleRejectMemoryProposal(
-        makeCtx(
-          `/api/memory/proposals/from-${status}/reject`,
-          { reason: "nope" },
-          { id: `from-${status}` },
-        ),
-        makeDeps({ memoryVault: vault }),
-      );
-
-      expect(result.status).toBe(409);
-      expect(vault.getMemory(`from-${status}` as MemoryId)?.status).toBe(status);
-    },
-  );
 
   it("sanitises GovernanceError responses so the memory id is not leaked", () => {
     const vault = makeVault();
@@ -1509,7 +1142,7 @@ describe("memory handlers", () => {
   it.each(["unchanged", "unrelated", "metadata"] as const)(
     "stores the edited version's vector with an %s competing record",
     async (change) => {
-      const [reader, writer] = makeReviewVaults();
+      const [reader, writer] = makeConcurrentVaults();
       const record = reader.insertMemory(makeMemory("embedding-current", "Initial preference"));
       const unrelated = reader.insertMemory(makeMemory("embedding-unrelated", "Other preference"));
       const body = "Current synthetic preference";
@@ -1557,7 +1190,7 @@ describe("memory handlers", () => {
   it.each(["success", "transport", "rejected-vector"] as const)(
     "keeps the newer edit's vector after an older refresh finishes with %s",
     async (outcome) => {
-      const [reader, writer] = makeReviewVaults();
+      const [reader, writer] = makeConcurrentVaults();
       const record = reader.insertMemory(makeMemory("embedding-edit-race", "Initial preference"));
       const olderBody = "Earlier synthetic preference";
       const newerBody = "Latest synthetic preference";
@@ -1647,7 +1280,7 @@ describe("memory handlers", () => {
   it.each(["body-changed", "deleted"] as const)(
     "skips provider work when a refresh already has a %s body binding",
     async (change) => {
-      const [reader, writer] = makeReviewVaults();
+      const [reader, writer] = makeConcurrentVaults();
       const record = reader.insertMemory(makeMemory("refresh-already-stale", "Old synthetic body"));
       if (change === "body-changed") {
         writer.updateMemory(record.id, { body: "Current synthetic body" }, record.updatedAt);
@@ -1684,7 +1317,7 @@ describe("memory handlers", () => {
   it.each([false, true])(
     "binds a delayed capture vector after a manual edit %s",
     async (edited) => {
-      const [reader, writer] = makeReviewVaults();
+      const [reader, writer] = makeConcurrentVaults();
       let finish: (result: OpenAIEmbeddingOutcome) => void = () => {
         throw new TypeError("Capture embedding not started");
       };
@@ -1777,344 +1410,6 @@ describe("memory handlers", () => {
     expect(result.status).toBe(200);
     expect(vault.getMemory(memoryId("memory-edit-2"))?.body).toBe("Body whose embed fails");
     expect(vault.getEmbedding(memoryId("memory-edit-2"))).toBeUndefined();
-  });
-
-  // #2902 w5-sse-counters: readJsonBody now consolidates onto the shared readBoundedRequestBody,
-  // so an oversized body must still yield the shared reader's own 413 rejection shape.
-  it("rejects an oversized body using the shared bounded-body reader", async () => {
-    const vault = makeVault();
-
-    const result = await handleCorrectMemory(
-      makeCtx(
-        "/api/memory/memory-oversize/correct",
-        { body: "x".repeat(70_000) },
-        { id: "memory-oversize" },
-      ),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(413);
-    expect(asJson(result)).toEqual({
-      error: { code: "PAYLOAD_TOO_LARGE", message: "Request body too large." },
-    });
-  });
-
-  it("creates a correction proposal with a provenance-preserving predecessor binding", async () => {
-    const vault = makeVault();
-    const evidenceStore = createInMemoryEvidenceStore();
-    vault.insertMemory(makeMemory("memory-correct-1", "Prefer yarn for package installs."));
-
-    const result = await handleCorrectMemory(
-      makeCtx(
-        "/api/memory/memory-correct-1/correct",
-        { body: "Prefer npm ci for package installs." },
-        { id: "memory-correct-1" },
-      ),
-      makeDeps({ memoryVault: vault, evidenceStore }),
-    );
-
-    expect(result.status).toBe(201);
-    const body = asJson(result);
-    const correction = body.correction as MemoryRecord;
-    expect(correction.type).toBe("correction");
-    expect(correction.status).toBe("proposed");
-    expect(correction.provenance.sourceKind).toBe("accepted-correction");
-    expect(correction.body).toBe("Prefer npm ci for package installs.");
-
-    const edges = vault.listOutgoingEdges(memoryId("memory-correct-1"));
-    expect(edges).toHaveLength(1);
-    expect(edges[0]?.kind).toBe("corrects");
-    expect(edges[0]?.fromMemoryId).toBe(memoryId("memory-correct-1"));
-    expect(edges[0]?.toMemoryId).toBe(correction.id);
-    expect(edges[0]?.provenanceSummary).toBe("user-issued correction");
-
-    expect(readAllAuditEvents(evidenceStore)).toEqual([
-      expect.objectContaining({
-        kind: "memory:proposed",
-        memoryId: correction.id,
-      }),
-    ]);
-  });
-
-  it("accepts a correction by superseding the original and writing body-free audit evidence", async () => {
-    const vault = makeVault();
-    const evidenceStore = createInMemoryEvidenceStore();
-    vault.insertMemory(makeMemory("memory-correct-accept", "Prefer yarn for package installs."));
-
-    const proposalResult = await handleCorrectMemory(
-      makeCtx(
-        "/api/memory/memory-correct-accept/correct",
-        { body: "Prefer npm ci for package installs." },
-        { id: "memory-correct-accept" },
-      ),
-      makeDeps({ memoryVault: vault, evidenceStore }),
-    );
-
-    const correction = asJson(proposalResult).correction as MemoryRecord;
-    const acceptResult = await handleAcceptMemoryProposal(
-      makeCtx(`/api/memory/proposals/${String(correction.id)}/accept`, {}, { id: correction.id }),
-      makeDeps({ memoryVault: vault, evidenceStore }),
-    );
-
-    expect(acceptResult.status).toBe(200);
-    expect(asJson(acceptResult).supersededMemoryIds).toEqual([memoryId("memory-correct-accept")]);
-    const superseded = vault.getMemory(memoryId("memory-correct-accept"));
-    expect(superseded?.status).toBe("superseded");
-    // Bi-temporal-lite (#204, C1): the superseded fact's belief window is CLOSED at acceptance, so
-    // "what did we believe as of T" is answerable and it drops out of default retrieval.
-    expect(superseded?.validity.validUntil).toBeGreaterThan(superseded?.validity.validFrom ?? 0);
-    expect(vault.getMemory(correction.id)?.status).toBe("accepted");
-    expect(
-      vault
-        .listOutgoingEdges(memoryId("memory-correct-accept"))
-        .some((edge) => edge.kind === "supersedes" && edge.toMemoryId === correction.id),
-    ).toBe(true);
-    // The replacement's window stays OPEN (the current belief).
-    expect(vault.getMemory(correction.id)?.validity.validUntil).toBeUndefined();
-    expect(vault.getMemory(correction.id)?.type).toBe("preference");
-    expect(vault.getMemory(correction.id)?.provenance.sourceKind).toBe("accepted-correction");
-
-    const events = readAllAuditEvents(evidenceStore);
-    expect(events).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          kind: "memory:superseded",
-          oldMemoryId: memoryId("memory-correct-accept"),
-          newMemoryId: correction.id,
-        }),
-      ]),
-    );
-    const persistedAudit = JSON.stringify(events);
-    expect(persistedAudit).not.toContain("Prefer yarn");
-    expect(persistedAudit).not.toContain("Prefer npm ci");
-  });
-
-  it("lets an accepted correction take the corrected fact's place in the profile (#4228)", async () => {
-    const vault = makeVault();
-    const deps = makeDeps({ memoryVault: vault });
-    const person = { kind: "user", userId: userId("local-operator") } as const;
-    vault.insertMemory(
-      makeMemory("memory-profile-pinned", "Arbeitet vormittags.", {
-        scope: person,
-        type: "episodic",
-        pinned: true,
-      }),
-    );
-    vault.insertMemory(
-      makeMemory("memory-profile-removed", "Bevorzugt Tabellen.", {
-        scope: person,
-        tags: [PROFILE_EXCLUDED_MEMORY_TAG],
-      }),
-    );
-    const correctAndAccept = async (id: string, body: string): Promise<MemoryRecord> => {
-      const proposed = await handleCorrectMemory(
-        makeCtx(`/api/memory/${id}/correct`, { body }, { id }),
-        deps,
-      );
-      const correction = asJson(proposed).correction as MemoryRecord;
-      const accepted = await handleAcceptMemoryProposal(
-        makeCtx(`/api/memory/proposals/${String(correction.id)}/accept`, {}, { id: correction.id }),
-        deps,
-      );
-      expect(accepted.status).toBe(200);
-      const stored = vault.getMemory(correction.id);
-      if (stored === undefined) throw new Error("correction missing");
-      return stored;
-    };
-    const inProfile = (id: MemoryId): boolean =>
-      standingProfileForUser(vault, person.userId, Date.now()).entries.some(
-        (entry) => entry.id === id,
-      );
-
-    const afternoon = await correctAndAccept("memory-profile-pinned", "Arbeitet nachmittags.");
-    expect(afternoon.retentionHint?.policyKey).toBe(STANDING_FACT_RETENTION_POLICY_KEY);
-    expect(inProfile(afternoon.id)).toBe(true);
-    const lists = await correctAndAccept("memory-profile-removed", "Bevorzugt Listen.");
-    expect(lists.tags).toContain(PROFILE_EXCLUDED_MEMORY_TAG);
-    expect(inProfile(lists.id)).toBe(false);
-  });
-
-  it("returns the bound predecessor to the authorized review surface", () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("memory-correction-candidate", "Prefer yarn."));
-    const correction = vault.insertMemory(
-      makeMemory("memory-correction-proposal", "Prefer npm ci.", {
-        type: "correction",
-        status: "proposed",
-      }),
-    );
-    vault.insertEdge({
-      id: "memory-correction-binding" as MemoryEdgeId,
-      schemaVersion: "1",
-      fromMemoryId: memoryId("memory-correction-candidate"),
-      toMemoryId: correction.id,
-      kind: "corrects",
-      createdAt: correction.createdAt,
-    });
-
-    const result = handleGetCorrectionPredecessors(
-      makeCtx(
-        `/api/memory/proposals/${correction.id}/correction-predecessors`,
-        {},
-        {
-          id: correction.id,
-        },
-      ),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(200);
-    expect(asJson(result)).toMatchObject({
-      candidates: [{ id: "memory-correction-candidate", body: "Prefer yarn." }],
-    });
-  });
-
-  it("does not accept a correction when the original can no longer be superseded", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("memory-correct-archived", "Prefer yarn."));
-
-    const proposalResult = await handleCorrectMemory(
-      makeCtx(
-        "/api/memory/memory-correct-archived/correct",
-        { body: "Prefer npm ci." },
-        { id: "memory-correct-archived" },
-      ),
-      makeDeps({ memoryVault: vault }),
-    );
-    const correction = asJson(proposalResult).correction as MemoryRecord;
-    vault.updateMemory(memoryId("memory-correct-archived"), { status: "archived" }, Date.now());
-
-    const acceptResult = await handleAcceptMemoryProposal(
-      makeCtx(`/api/memory/proposals/${String(correction.id)}/accept`, {}, { id: correction.id }),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(acceptResult.status).toBe(409);
-    expect(vault.getMemory(correction.id)?.status).toBe("proposed");
-    expect(vault.getMemory(memoryId("memory-correct-archived"))?.status).toBe("archived");
-  });
-
-  it("fails closed when a bound predecessor has already been superseded", async () => {
-    const vault = makeVault();
-    vault.insertMemory(
-      makeMemory("memory-correct-superseded", "Prefer yarn.", { status: "superseded" }),
-    );
-    const correction = vault.insertMemory(
-      makeMemory("memory-correct-superseded-proposal", "Prefer npm ci.", {
-        type: "correction",
-        status: "proposed",
-      }),
-    );
-    vault.insertEdge({
-      id: "memory-correct-superseded-binding" as MemoryEdgeId,
-      schemaVersion: "1",
-      fromMemoryId: memoryId("memory-correct-superseded"),
-      toMemoryId: correction.id,
-      kind: "corrects",
-      createdAt: correction.createdAt,
-    });
-
-    const result = await handleAcceptMemoryProposal(
-      makeCtx(`/api/memory/proposals/${correction.id}/accept`, {}, { id: correction.id }),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(409);
-    expect((asJson(result).error as { code: string }).code).toBe(
-      "CORRECTION_PREDECESSOR_ALREADY_SUPERSEDED",
-    );
-    expect(vault.getMemory(correction.id)?.status).toBe("proposed");
-  });
-
-  it("fails closed when the caller loses authorization for a bound predecessor", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("memory-correct-forbidden", "Prefer yarn."));
-    const proposalResult = await handleCorrectMemory(
-      makeCtx(
-        "/api/memory/memory-correct-forbidden/correct",
-        { body: "Prefer npm ci." },
-        { id: "memory-correct-forbidden" },
-      ),
-      makeDeps({ memoryVault: vault }),
-    );
-    const correction = asJson(proposalResult).correction as MemoryRecord;
-
-    const result = await handleAcceptMemoryProposal(
-      makeCtx(`/api/memory/proposals/${correction.id}/accept`, {}, { id: correction.id }),
-      makeDeps({
-        memoryVault: vault,
-        memoryAuthorization: {
-          reviewerId: reviewerId("scope-limited-reviewer"),
-          authorizedScopes: () => [{ kind: "workspace", workspaceId: workspaceId("allowed") }],
-        },
-      }),
-    );
-
-    expect(result.status).toBe(403);
-    expect((asJson(result).error as { code: string }).code).toBe("MEMORY_SCOPE_FORBIDDEN");
-    expect(vault.getMemory(correction.id)?.status).toBe("proposed");
-  });
-
-  it("fails closed when acceptance loses its predecessor version race", async () => {
-    const vault = makeVault();
-    const original = vault.insertMemory(makeMemory("memory-correct-race", "Prefer yarn."));
-    const proposalResult = await handleCorrectMemory(
-      makeCtx(
-        "/api/memory/memory-correct-race/correct",
-        { body: "Prefer npm ci." },
-        { id: "memory-correct-race" },
-      ),
-      makeDeps({ memoryVault: vault }),
-    );
-    const correction = asJson(proposalResult).correction as MemoryRecord;
-    const applyGraphMutation = vault.applyGraphMutation.bind(vault);
-    vi.spyOn(vault, "applyGraphMutation").mockImplementationOnce((mutation) => {
-      vault.updateMemory(original.id, { status: "archived" }, original.updatedAt + 1);
-      return applyGraphMutation(mutation);
-    });
-
-    const result = await handleAcceptMemoryProposal(
-      makeCtx(`/api/memory/proposals/${correction.id}/accept`, {}, { id: correction.id }),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(409);
-    expect((asJson(result).error as { code: string }).code).toBe("CORRECTION_PREDECESSOR_STALE");
-    expect(vault.getMemory(correction.id)?.status).toBe("proposed");
-    expect(vault.listOutgoingEdges(original.id).some((edge) => edge.kind === "supersedes")).toBe(
-      false,
-    );
-  });
-
-  it("attributes a proposal version race to the proposal rather than its predecessor", async () => {
-    const vault = makeVault();
-    const original = vault.insertMemory(makeMemory("memory-correct-proposal-race", "Prefer yarn."));
-    const proposalResult = await handleCorrectMemory(
-      makeCtx(
-        "/api/memory/memory-correct-proposal-race/correct",
-        { body: "Prefer npm ci." },
-        { id: "memory-correct-proposal-race" },
-      ),
-      makeDeps({ memoryVault: vault }),
-    );
-    const correction = asJson(proposalResult).correction as MemoryRecord;
-    const applyGraphMutation = vault.applyGraphMutation.bind(vault);
-    vi.spyOn(vault, "applyGraphMutation").mockImplementationOnce((mutation) => {
-      vault.updateMemory(correction.id, { status: "archived" }, correction.updatedAt + 1);
-      return applyGraphMutation(mutation);
-    });
-
-    const result = await handleAcceptMemoryProposal(
-      makeCtx(`/api/memory/proposals/${correction.id}/accept`, {}, { id: correction.id }),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(409);
-    expect((asJson(result).error as { code: string }).code).toBe("PROPOSAL_STALE");
-    expect(vault.getMemory(original.id)?.status).toBe("accepted");
-    expect(vault.listOutgoingEdges(original.id).some((edge) => edge.kind === "supersedes")).toBe(
-      false,
-    );
   });
 
   it("forgets a memory only after acknowledgement and persists a body-free tombstone", async () => {
@@ -2606,7 +1901,7 @@ describe("memory handlers", () => {
 
     it("does not follow an edge into another scope and counts it", async () => {
       const vault = makeVault();
-      const { first, second, third } = await threeValues(vault);
+      const { first, second, third } = threeValues(vault);
       const foreign = makeMemory("lineage-foreign", "Ich wohne in Ulm", {
         scope: { kind: "workspace", workspaceId: workspaceId("ws-other") },
         status: "superseded",
@@ -2685,7 +1980,7 @@ describe("memory handlers", () => {
 
     it("counts a fact and the earlier values it replaced in one line", async () => {
       const vault = makeVault();
-      const { third } = await threeValues(vault);
+      const { third } = threeValues(vault);
       const { result, events } = await forgetWithLog(
         String(third),
         makeDeps({ memoryVault: vault }),
@@ -3029,7 +2324,7 @@ describe("memory handlers", () => {
 
     it("forgets every earlier value with the current entry, each with its own tombstone", async () => {
       const vault = makeVault();
-      const { first, second, third } = await threeValues(vault);
+      const { first, second, third } = threeValues(vault);
       vault.insertMemory(makeMemory("lineage-other", "Ich nutze Vim"));
 
       const result = await forgetById(vault, String(third));
@@ -3054,7 +2349,7 @@ describe("memory handlers", () => {
 
     it("forgets only the picked history row and keeps the chain whole", async () => {
       const vault = makeVault();
-      const { first, second, third } = await threeValues(vault);
+      const { first, second, third } = threeValues(vault);
 
       const result = await forgetById(vault, String(second));
 
@@ -3077,7 +2372,7 @@ describe("memory handlers", () => {
 
     it("ends on a cycle of supersession edges", async () => {
       const vault = makeVault();
-      const { first, third } = await threeValues(vault);
+      const { first, third } = threeValues(vault);
       vault.insertEdge({
         id: "lineage-cycle" as MemoryEdgeId,
         schemaVersion: "1",
@@ -3093,16 +2388,8 @@ describe("memory handlers", () => {
       expect(asJson(result).count).toBe(3);
     });
 
-    async function archive(vault: MemoryVaultStore, id: MemoryId): Promise<void> {
-      const result = await handleArchiveMemory(
-        makeCtx(
-          `/api/memory/${String(id)}/archive`,
-          { reason: "user-request" },
-          { id: String(id) },
-        ),
-        makeDeps({ memoryVault: vault }),
-      );
-      expect(result.status).toBe(200);
+    function archive(vault: MemoryVaultStore, id: MemoryId): void {
+      vault.updateMemory(id, { status: "archived" }, Date.now());
     }
 
     // Archive is a legal transition from superseded: an archived history row is still a value of the
@@ -3111,9 +2398,9 @@ describe("memory handlers", () => {
       "forgets archived history too (%s value archived)",
       async (which) => {
         const vault = makeVault();
-        const { first, second, third } = await threeValues(vault);
-        if (which !== "the oldest") await archive(vault, second);
-        if (which !== "the middle") await archive(vault, first);
+        const { first, second, third } = threeValues(vault);
+        if (which !== "the oldest") archive(vault, second);
+        if (which !== "the middle") archive(vault, first);
 
         const result = await forgetById(vault, String(third));
 
@@ -3129,7 +2416,7 @@ describe("memory handlers", () => {
 
     it("forgets an expired and a rejected earlier value as well", async () => {
       const vault = makeVault();
-      const { first, second, third } = await threeValues(vault);
+      const { first, second, third } = threeValues(vault);
       vault.updateMemory(first, { status: "archived" }, Date.now());
       vault.updateMemory(first, { status: "expired" }, Date.now());
       vault.updateMemory(second, { status: "rejected" }, Date.now());
@@ -3142,7 +2429,7 @@ describe("memory handlers", () => {
     // fact, and its earlier values go with it.
     it("forgets the earlier values although the newest value has an edge to a rejected record", async () => {
       const vault = makeVault();
-      const { first, second, third } = await threeValues(vault);
+      const { first, second, third } = threeValues(vault);
       vault.insertMemory(
         makeMemory("lineage-rejected", "Ich wohne in Trier", { status: "rejected" }),
       );
@@ -3190,15 +2477,19 @@ describe("memory handlers", () => {
       const vault = makeVault();
       vault.insertMemory(makeMemory("cf-winner", "formatter is biome"));
       vault.insertMemory(makeMemory("cf-loser", "formatter is prettier"));
-      const resolved = await handleResolveMemoryConflict(
-        makeCtx("/api/memory/conflicts/resolve", {
-          winner: "cf-winner",
-          losers: ["cf-loser"],
-          reason: "conflict-resolved",
-        }),
-        makeDeps({ memoryVault: vault }),
-      );
-      expect(resolved.status).toBe(200);
+      function linkConflict(recordVault: MemoryVaultStore, prefix: string): void {
+        const loser = memoryId(prefix + "-loser");
+        recordVault.updateMemory(loser, { status: "conflicted" }, Date.now());
+        recordVault.insertEdge({
+          id: (prefix + "-resolution") as MemoryEdgeId,
+          schemaVersion: "1",
+          kind: "supersedes",
+          fromMemoryId: loser,
+          toMemoryId: memoryId(prefix + "-winner"),
+          createdAt: Date.now(),
+        });
+      }
+      linkConflict(vault, "cf");
       vault.updateMemory(memoryId("cf-loser"), { status: "accepted" }, Date.now());
 
       const alone = await forgetById(vault, "cf-loser");
@@ -3208,14 +2499,7 @@ describe("memory handlers", () => {
       const other = makeVault();
       other.insertMemory(makeMemory("cf2-winner", "formatter is biome"));
       other.insertMemory(makeMemory("cf2-loser", "formatter is prettier"));
-      await handleResolveMemoryConflict(
-        makeCtx("/api/memory/conflicts/resolve", {
-          winner: "cf2-winner",
-          losers: ["cf2-loser"],
-          reason: "conflict-resolved",
-        }),
-        makeDeps({ memoryVault: other }),
-      );
+      linkConflict(other, "cf2");
       const together = await forgetById(other, "cf2-winner");
       expect(asJson(together).count).toBe(2);
       expect(other.getMemory(memoryId("cf2-loser"))).toBeUndefined();
@@ -3255,8 +2539,8 @@ describe("memory handlers", () => {
 
     it("picking an archived history row forgets only that row", async () => {
       const vault = makeVault();
-      const { first, second, third } = await threeValues(vault);
-      await archive(vault, second);
+      const { first, second, third } = threeValues(vault);
+      archive(vault, second);
       const result = await forgetById(vault, String(second));
       expect(result.status).toBe(200);
       expect(asJson(result).count).toBe(1);
@@ -3295,7 +2579,7 @@ describe("memory handlers", () => {
 
     it("keeps a pinned live entry and its history when a Chat statement named it", async () => {
       const vault = makeVault();
-      const { first, third } = await threeValues(vault);
+      const { first, third } = threeValues(vault);
       vault.updateMemory(third, { pinned: true }, Date.now());
 
       const deps = makeDeps({ memoryVault: vault });
@@ -3365,7 +2649,7 @@ describe("memory handlers", () => {
 
     it("counts a fact and the earlier values it replaced", async () => {
       const vault = makeVault();
-      const { third } = await threeValues(vault);
+      const { third } = threeValues(vault);
       const { value, events } = await withLog(() =>
         forgetMemoryFromStatement(makeDeps({ memoryVault: vault }), vault, third, "corr-chat"),
       );
@@ -3718,298 +3002,9 @@ describe("memory handlers", () => {
     expect(asJson(forgotten).count).toBe(2);
     expect(vault.getMemory(memoryId("sw-first"))).toBeUndefined();
   });
-
-  it("resolves conflicts by marking losers conflicted and linking them to the winner", async () => {
-    const vault = makeVault();
-    const evidenceStore = createInMemoryEvidenceStore();
-    vault.insertMemory(makeMemory("conflict-winner", "formatter is biome"));
-    vault.insertMemory(makeMemory("conflict-loser", "formatter is prettier"));
-
-    const result = await handleResolveMemoryConflict(
-      makeCtx("/api/memory/conflicts/resolve", {
-        winner: "conflict-winner",
-        losers: ["conflict-loser"],
-        reason: "reviewed and winner selected",
-      }),
-      makeDeps({ memoryVault: vault, evidenceStore }),
-    );
-
-    expect(result.status).toBe(200);
-    expect(vault.getMemory(memoryId("conflict-loser"))?.status).toBe("conflicted");
-    // KEIKO-0216: the client-supplied free-form reason "reviewed and winner selected" is
-    // outside the closed vocabulary; sanitisation collapses it to the "conflict-resolved"
-    // default rather than persisting the raw string.
-    expect(vault.getMemory(memoryId("conflict-loser"))?.staleReason).toBe("conflict-resolved");
-    const edges = vault.listOutgoingEdges(memoryId("conflict-loser"));
-    expect(edges).toHaveLength(1);
-    expect(edges[0]).toEqual(
-      expect.objectContaining({
-        kind: "supersedes",
-        fromMemoryId: memoryId("conflict-loser"),
-        toMemoryId: memoryId("conflict-winner"),
-      }),
-    );
-    expect(readAllAuditEvents(evidenceStore)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          kind: "memory:superseded",
-          oldMemoryId: memoryId("conflict-loser"),
-          newMemoryId: memoryId("conflict-winner"),
-        }),
-      ]),
-    );
-  });
-
-  // Pins what `persistConflictTransitions` documents: a conflict loser lands in `conflicted`, a
-  // state MEMORY_STATUS_TRANSITIONS lets return to `accepted`, so its belief window must stay OPEN.
-  // Only monotonic supersession (the correction-acceptance path) closes a window.
-  it("leaves a conflict loser rehabilitable with its belief window open", async () => {
-    const vault = makeVault();
-    const evidenceStore = createInMemoryEvidenceStore();
-    vault.insertMemory(makeMemory("validity-winner", "formatter is biome"));
-    vault.insertMemory(makeMemory("validity-loser", "formatter is prettier"));
-    const before = vault.getMemory(memoryId("validity-loser"))?.validity;
-
-    const result = await handleResolveMemoryConflict(
-      makeCtx("/api/memory/conflicts/resolve", {
-        winner: "validity-winner",
-        losers: ["validity-loser"],
-        reason: "reviewed and winner selected",
-      }),
-      makeDeps({ memoryVault: vault, evidenceStore }),
-    );
-
-    expect(result.status).toBe(200);
-    const loser = vault.getMemory(memoryId("validity-loser"));
-    expect(loser?.status).toBe("conflicted");
-    expect(loser?.validity).toEqual(before);
-    expect(loser?.validity).not.toHaveProperty("validUntil");
-    expect(MEMORY_STATUS_TRANSITIONS.conflicted).toContain("accepted");
-  });
-
-  it("rejects conflict resolution for duplicate ids before mutating state", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("conflict-dup-winner", "formatter is biome"));
-    vault.insertMemory(makeMemory("conflict-dup-loser", "formatter is prettier"));
-
-    const result = await handleResolveMemoryConflict(
-      makeCtx("/api/memory/conflicts/resolve", {
-        winner: "conflict-dup-winner",
-        losers: ["conflict-dup-loser", "conflict-dup-loser"],
-      }),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(400);
-    expect(vault.getMemory(memoryId("conflict-dup-loser"))?.status).toBe("accepted");
-    expect(vault.listOutgoingEdges(memoryId("conflict-dup-loser"))).toEqual([]);
-  });
-
-  it("rejects conflict resolution across scope boundaries", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("conflict-scope-winner", "formatter is biome"));
-    vault.insertMemory(
-      makeMemory("conflict-scope-loser", "formatter is prettier", {
-        scope: { kind: "workspace", workspaceId: workspaceId("ws-conflict") },
-      }),
-    );
-
-    const result = await handleResolveMemoryConflict(
-      makeCtx("/api/memory/conflicts/resolve", {
-        winner: "conflict-scope-winner",
-        losers: ["conflict-scope-loser"],
-      }),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(400);
-    expect(vault.getMemory(memoryId("conflict-scope-loser"))?.status).toBe("accepted");
-    expect(vault.listOutgoingEdges(memoryId("conflict-scope-loser"))).toEqual([]);
-  });
-
-  it("rejects conflict resolution across memory types", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("conflict-type-winner", "formatter is biome"));
-    vault.insertMemory(
-      makeMemory("conflict-type-loser", "formatter is prettier", { type: "decision" }),
-    );
-
-    const result = await handleResolveMemoryConflict(
-      makeCtx("/api/memory/conflicts/resolve", {
-        winner: "conflict-type-winner",
-        losers: ["conflict-type-loser"],
-      }),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(400);
-    expect(vault.getMemory(memoryId("conflict-type-loser"))?.status).toBe("accepted");
-    expect(vault.listOutgoingEdges(memoryId("conflict-type-loser"))).toEqual([]);
-  });
-
-  it("rejects conflict resolution when the records are not actually conflicting", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("conflict-real-winner", "formatter is biome"));
-    vault.insertMemory(makeMemory("conflict-real-loser", "deploys happen on Tuesdays"));
-
-    const result = await handleResolveMemoryConflict(
-      makeCtx("/api/memory/conflicts/resolve", {
-        winner: "conflict-real-winner",
-        losers: ["conflict-real-loser"],
-      }),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(400);
-    expect(vault.getMemory(memoryId("conflict-real-loser"))?.status).toBe("accepted");
-    expect(vault.listOutgoingEdges(memoryId("conflict-real-loser"))).toEqual([]);
-  });
-
-  // Structural pin for MemoryConsolidation.tsx's withheld merge control: the winner/losers are
-  // taken VERBATIM from the consolidation engine's own review item (no hand-written pair), so this
-  // stays true if the engine's clustering or winner selection moves. A duplicate cluster is by
-  // construction above the dedup overlap threshold that disqualifies `value-mismatch`, so the
-  // resolution route can never accept what a duplicate-derived merge item proposes.
-  it("refuses the merge action the consolidation engine emits for a duplicate cluster", async () => {
-    const vault = makeVault();
-    const capturedAt = Date.now();
-    const ids = ["dup-a", "dup-b", "dup-c"];
-    ids.forEach((id, index) => {
-      const at = capturedAt + index * 1_000;
-      vault.insertMemory(
-        makeMemory(id, "The user prefers tabs over spaces.", {
-          createdAt: at,
-          updatedAt: at,
-          validity: { validFrom: at },
-        }),
-      );
-    });
-    const records = ids.flatMap((id) => {
-      const record = vault.getMemory(memoryId(id));
-      return record === undefined ? [] : [record];
-    });
-
-    let reviewSeq = 0;
-    let edgeSeq = 0;
-    const consolidated = runConsolidation(records, {
-      nowMs: Date.now(),
-      newEdgeId: () => `edge-${String((edgeSeq += 1))}` as MemoryEdgeId,
-      newReviewItemId: () => `rv-${String((reviewSeq += 1))}`,
-      includeStatuses: ["accepted", "proposed", "conflicted"],
-    });
-    const mergeAction = consolidated.reviewItems
-      .map((item) => item.proposedAction)
-      .find((action) => action?.kind === "merge");
-    if (mergeAction === undefined) {
-      throw new TypeError("consolidation no longer emits a merge action for a duplicate cluster");
-    }
-
-    const result = await handleResolveMemoryConflict(
-      makeCtx("/api/memory/conflicts/resolve", {
-        winner: mergeAction.winner,
-        losers: mergeAction.losers,
-        reason: "resolved from consolidation review item",
-      }),
-      makeDeps({ memoryVault: vault }),
-    );
-
-    expect(result.status).toBe(400);
-    // The refusal is the conflict precondition itself, not an incidental status-transition guard.
-    expect(asJson(result)).toMatchObject({
-      error: { message: "Governance constraint violated (invalid-resolution)." },
-    });
-    for (const loser of mergeAction.losers) {
-      expect(vault.getMemory(loser)?.status).toBe("accepted");
-      expect(vault.listOutgoingEdges(loser)).toEqual([]);
-    }
-  });
 });
 
-describe("memory handlers — outcome-driven forgetting (O-V1)", () => {
-  it("records a positive outcome for a conflict winner and a negative for the loser", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("ov1-winner", "formatter is biome"));
-    vault.insertMemory(makeMemory("ov1-loser", "formatter is prettier"));
-
-    const result = await handleResolveMemoryConflict(
-      makeCtx("/api/memory/conflicts/resolve", {
-        winner: "ov1-winner",
-        losers: ["ov1-loser"],
-        reason: "reviewed and winner selected",
-      }),
-      makeDeps({ memoryVault: vault }),
-    );
-    expect(result.status).toBe(200);
-
-    const winner = vault.getAccessStats([memoryId("ov1-winner")]).get(memoryId("ov1-winner"));
-    expect(winner).toMatchObject({ outcomeCount: 1, utilitySum: 1 });
-    const loser = vault.getAccessStats([memoryId("ov1-loser")]).get(memoryId("ov1-loser"));
-    expect(loser).toMatchObject({ outcomeCount: 1, utilitySum: 0 });
-  });
-
-  it("records a positive outcome for an accepted correction and a negative for its origin", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("ov1-origin", "Prefer yarn for installs."));
-    const proposalResult = await handleCorrectMemory(
-      makeCtx(
-        "/api/memory/ov1-origin/correct",
-        { body: "Prefer npm ci for installs." },
-        { id: "ov1-origin" },
-      ),
-      makeDeps({ memoryVault: vault }),
-    );
-    const correction = asJson(proposalResult).correction as MemoryRecord;
-
-    const acceptResult = await handleAcceptMemoryProposal(
-      makeCtx(`/api/memory/proposals/${String(correction.id)}/accept`, {}, { id: correction.id }),
-      makeDeps({ memoryVault: vault }),
-    );
-    expect(acceptResult.status).toBe(200);
-
-    expect(vault.getAccessStats([correction.id]).get(correction.id)).toMatchObject({
-      outcomeCount: 1,
-      utilitySum: 1,
-    });
-    expect(
-      vault.getAccessStats([memoryId("ov1-origin")]).get(memoryId("ov1-origin")),
-    ).toMatchObject({ outcomeCount: 1, utilitySum: 0 });
-  });
-
-  it("records a positive outcome for a plain accepted proposal and no negative", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("ov1-proposal", "Use tabs over spaces.", { status: "proposed" }));
-
-    const result = await handleAcceptMemoryProposal(
-      makeCtx("/api/memory/proposals/ov1-proposal/accept", {}, { id: "ov1-proposal" }),
-      makeDeps({ memoryVault: vault }),
-    );
-    expect(result.status).toBe(200);
-    expect(
-      vault.getAccessStats([memoryId("ov1-proposal")]).get(memoryId("ov1-proposal")),
-    ).toMatchObject({ outcomeCount: 1, utilitySum: 1 });
-  });
-
-  it("records a negative outcome when a proposal is rejected", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("ov1-reject", "speculative note", { status: "proposed" }));
-
-    const result = await handleRejectMemoryProposal(
-      makeCtx(
-        "/api/memory/proposals/ov1-reject/reject",
-        { reason: "not useful" },
-        { id: "ov1-reject" },
-      ),
-      makeDeps({ memoryVault: vault }),
-    );
-    expect(result.status).toBe(200);
-    expect(
-      vault.getAccessStats([memoryId("ov1-reject")]).get(memoryId("ov1-reject")),
-    ).toMatchObject({
-      outcomeCount: 1,
-      utilitySum: 0,
-    });
-  });
-});
+describe("memory handlers — outcome-driven forgetting (O-V1)", () => {});
 
 // ─── emitServerDiagnostic on storage failures (epic #3233, w4b) ───────────────
 // Before this wave every one of these catch blocks converted a real `MemoryStorageError` (or, for
@@ -4059,23 +3054,6 @@ describe("emitServerDiagnostic on memory-handler storage failures (w4b)", () => 
     );
     expect(result.status).toBe(500);
     expectMemoryStorageDiagnostic(records, "corr-list-1", "memory.list");
-  });
-
-  it("reports a review-queue failure", () => {
-    const vault = makeVault();
-    const { records, diagnostics } = recordingSink();
-    const broken: MemoryVaultStore = {
-      ...vault,
-      listMemoryReviewQueue: () => {
-        throw new MemoryStorageError("internal", "simulated review-queue failure");
-      },
-    };
-    const result = handleMemoryReviewQueue(
-      withCorrelation(makeCtx("/api/memory/review-queue", {}), "corr-review-1"),
-      makeDeps({ memoryVault: broken, diagnostics }),
-    );
-    expect(result.status).toBe(500);
-    expectMemoryStorageDiagnostic(records, "corr-review-1", "memory.review-queue");
   });
 
   it("reports a get failure", () => {
@@ -4150,27 +3128,6 @@ describe("emitServerDiagnostic on memory-handler storage failures (w4b)", () => 
     );
     expect(result.status).toBe(500);
     expectMemoryStorageDiagnostic(records, "corr-unpin-1", "memory.unpin");
-  });
-
-  it("reports an archive failure", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("archive-1", "archivable body"));
-    const { records, diagnostics } = recordingSink();
-    const broken: MemoryVaultStore = {
-      ...vault,
-      updateMemory: () => {
-        throw new MemoryStorageError("internal", "simulated archive failure");
-      },
-    };
-    const result = await handleArchiveMemory(
-      withCorrelation(
-        makeCtx("/api/memory/archive-1/archive", {}, { id: "archive-1" }),
-        "corr-archive-1",
-      ),
-      makeDeps({ memoryVault: broken, diagnostics }),
-    );
-    expect(result.status).toBe(500);
-    expectMemoryStorageDiagnostic(records, "corr-archive-1", "memory.archive");
   });
 
   it("reports a forget failure", async () => {
@@ -4270,94 +3227,6 @@ describe("emitServerDiagnostic on memory-handler storage failures (w4b)", () => 
     );
   });
 
-  it("reports a conflict-resolution failure", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("resolve-winner", "formatter is biome"));
-    vault.insertMemory(makeMemory("resolve-loser", "formatter is prettier"));
-    const { records, diagnostics } = recordingSink();
-    const broken: MemoryVaultStore = {
-      ...vault,
-      updateMemory: () => {
-        throw new MemoryStorageError("internal", "simulated conflict-resolve failure");
-      },
-    };
-    const result = await handleResolveMemoryConflict(
-      withCorrelation(
-        makeCtx("/api/memory/conflicts/resolve", {
-          winner: "resolve-winner",
-          losers: ["resolve-loser"],
-        }),
-        "corr-resolve-1",
-      ),
-      makeDeps({ memoryVault: broken, diagnostics }),
-    );
-    expect(result.status).toBe(500);
-    expectMemoryStorageDiagnostic(records, "corr-resolve-1", "memory.conflicts.resolve");
-  });
-
-  it("reports a correction failure", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("correct-1", "original body"));
-    const { records, diagnostics } = recordingSink();
-    const broken: MemoryVaultStore = {
-      ...vault,
-      insertMemory: () => {
-        throw new MemoryStorageError("internal", "simulated correction failure");
-      },
-    };
-    const result = await handleCorrectMemory(
-      withCorrelation(
-        makeCtx("/api/memory/correct-1/correct", { body: "corrected body" }, { id: "correct-1" }),
-        "corr-correct-1",
-      ),
-      makeDeps({ memoryVault: broken, diagnostics }),
-    );
-    expect(result.status).toBe(500);
-    expectMemoryStorageDiagnostic(records, "corr-correct-1", "memory.correct");
-  });
-
-  it("reports an accept-proposal failure", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("accept-1", "proposed body", { status: "proposed" }));
-    const { records, diagnostics } = recordingSink();
-    const broken: MemoryVaultStore = {
-      ...vault,
-      applyGraphMutation: () => {
-        throw new MemoryStorageError("internal", "simulated accept failure");
-      },
-    };
-    const result = await handleAcceptMemoryProposal(
-      withCorrelation(
-        makeCtx("/api/memory/proposals/accept-1/accept", {}, { id: "accept-1" }),
-        "corr-accept-1",
-      ),
-      makeDeps({ memoryVault: broken, diagnostics }),
-    );
-    expect(result.status).toBe(500);
-    expectMemoryStorageDiagnostic(records, "corr-accept-1", "memory.proposals.accept");
-  });
-
-  it("reports a reject-proposal failure", async () => {
-    const vault = makeVault();
-    vault.insertMemory(makeMemory("reject-1", "proposed body", { status: "proposed" }));
-    const { records, diagnostics } = recordingSink();
-    const broken: MemoryVaultStore = {
-      ...vault,
-      updateMemory: () => {
-        throw new MemoryStorageError("internal", "simulated reject failure");
-      },
-    };
-    const result = await handleRejectMemoryProposal(
-      withCorrelation(
-        makeCtx("/api/memory/proposals/reject-1/reject", {}, { id: "reject-1" }),
-        "corr-reject-1",
-      ),
-      makeDeps({ memoryVault: broken, diagnostics }),
-    );
-    expect(result.status).toBe(500);
-    expectMemoryStorageDiagnostic(records, "corr-reject-1", "memory.proposals.reject");
-  });
-
   it("mints a fresh correlation id when the route context carries none", () => {
     const vault = makeVault();
     const { records, diagnostics } = recordingSink();
@@ -4393,4 +3262,190 @@ describe("memory request response-shape isolation", () => {
       expect(result.body).not.toEqual(body);
     },
   );
+});
+
+describe("the personal memory window (#4214)", () => {
+  const personal: MemoryScope = { kind: "user", userId: userId("local-operator") };
+  function personalList(vault: MemoryVaultStore, suffix = ""): Record<string, unknown> {
+    return asJson(
+      handleListMemories(makeCtx("/api/memory?view=personal" + suffix, {}), tombstoneDeps(vault)),
+    );
+  }
+  it("uses the answer selector for the profile and pages everything else within the person's scope", () => {
+    const vault = makeVault();
+    vault.insertMemory(makeMemory("selected-profile", "Synthetic preference", { scope: personal }));
+    vault.insertMemory(
+      makeMemory("other-fact", "Synthetic fact", { scope: personal, type: "semantic-fact" }),
+    );
+    vault.insertMemory(makeMemory("outside", "Synthetic project preference"));
+    vault.insertMemory(
+      makeMemory("another-person", "Synthetic private preference", {
+        scope: { kind: "user", userId: userId("someone-else") },
+      }),
+    );
+    const selected = standingProfileForUser(vault, personal.userId, Date.now());
+    expect(selected.entries).toHaveLength(1);
+    const page = personalList(vault);
+    expect(page.profile).toEqual(
+      selected.entries.map(({ id, text, pinned }) => ({ memoryId: id, text, pinned })),
+    );
+    expect(page.total).toBe(1);
+    expect(page.memories).toEqual([expect.objectContaining({ id: "other-fact" })]);
+    expect(personalList(vault, "&q=preference").memories).toEqual([
+      expect.objectContaining({ id: "selected-profile" }),
+    ]);
+  });
+  it("respects the list filters and the caller's authorized scopes in the personal view", () => {
+    const vault = makeVault();
+    vault.insertMemory(
+      makeMemory("current", "Private statement", { scope: personal, type: "decision" }),
+    );
+    expect(personalList(vault, "&type=procedural").total).toBe(0);
+    expect(personalList(vault, "&scope=global&q=statement").total).toBe(0);
+    const restricted = makeDeps({
+      memoryVault: vault,
+      memoryAuthorization: {
+        reviewerId: reviewerId("preview"),
+        authorizedScopes: () => [{ kind: "global" }],
+      },
+    });
+    expect(
+      handleListMemories(makeCtx("/api/memory?view=personal", {}), restricted).body,
+    ).toMatchObject({
+      memories: [],
+      profile: [],
+      total: 0,
+    });
+  });
+  const proposalScopes: readonly MemoryScope[] = [
+    personal,
+    { kind: "project", projectId: "test-project" as ProjectId },
+    { kind: "workspace", workspaceId: workspaceId("test-workspace") },
+    {
+      kind: "workflow",
+      workflowDefinitionId: "test-workflow" as Extract<
+        MemoryScope,
+        { kind: "workflow" }
+      >["workflowDefinitionId"],
+    },
+    { kind: "global" },
+  ];
+  it.each(proposalScopes)(
+    "lists, searches and deletes the original $kind proposal without touching active non-private memory",
+    async (scope) => {
+      const vault = makeVault();
+      vault.insertMemory(makeMemory("held", "Synthetic held entry", { scope, status: "proposed" }));
+      vault.insertMemory(
+        makeMemory("active", "Synthetic active entry", { scope: { kind: "global" } }),
+      );
+      for (const suffix of ["", "&q=synthetic", "&status=proposed&limit=1"]) {
+        const result = personalList(vault, suffix);
+        expect(result.total).toBe(1);
+        expect(result.memories).toEqual([
+          expect.objectContaining({ id: "held", scope, status: "proposed" }),
+        ]);
+      }
+      const result = await handleDeleteMemory(
+        makeCtx("/api/memory/held", { acknowledged: true }, { id: "held" }),
+        tombstoneDeps(vault),
+      );
+      expect(result.status).toBe(200);
+      expect(vault.getMemory(memoryId("held"))).toBeUndefined();
+      expect(vault.getMemory(memoryId("active"))?.status).toBe("accepted");
+    },
+  );
+  it("applies the proposal filter before decoding non-private search candidates", () => {
+    const vault = makeVault();
+    vault.insertMemory(makeMemory("private", "Synthetic", { scope: personal }));
+    vault.insertMemory(makeMemory("project", "Synthetic hidden"));
+    const read = vi.spyOn(vault, "listMemoriesAcrossScopes");
+    const result = personalList(vault, "&q=synthetic");
+    expect(result.total).toBe(1);
+    expect(
+      read.mock.calls.some(
+        ([scopes, options]) =>
+          scopes.some((scope) => scope.kind !== "user") && !options?.status?.includes("proposed"),
+      ),
+    ).toBe(false);
+  });
+  it("honors the caller's scope grants for proposals in the list and the bulk delete", async () => {
+    const vault = makeVault();
+    for (const scope of proposalScopes) {
+      vault.insertMemory(
+        makeMemory(scope.kind, "Synthetic proposal", { scope, status: "proposed" }),
+      );
+    }
+    const deps = makeDeps({
+      memoryVault: vault,
+      memoryAuthorization: {
+        reviewerId: reviewerId("restricted"),
+        authorizedScopes: () => [{ kind: "global" }],
+      },
+    });
+    const result = handleListMemories(makeCtx("/api/memory?view=personal", {}), deps);
+    expect(asJson(result).memories).toEqual([expect.objectContaining({ id: "global" })]);
+    const deletion = await handleForgetMemories(
+      makeCtx("/api/memory/forget", {
+        acknowledged: true,
+        selector: { kind: "all-in-window" },
+      }),
+      deps,
+    );
+    expect(asJson(deletion).memoryIds).toEqual(["global"]);
+    for (const scope of proposalScopes.filter((entry) => entry.kind !== "global")) {
+      expect(vault.getMemory(memoryId(scope.kind))?.status).toBe("proposed");
+    }
+  });
+  it("rejects a narrowed bulk request without deleting any entries", async () => {
+    const vault = makeVault();
+    vault.insertMemory(makeMemory("private", "Synthetic", { scope: personal }));
+    const response = await handleForgetMemories(
+      makeCtx("/api/memory/forget", {
+        acknowledged: true,
+        selector: { kind: "all-in-window", memoryId: "private" },
+      }),
+      tombstoneDeps(vault),
+    );
+    expect(response.status).toBe(400);
+    expect(vault.getMemory(memoryId("private"))).toBeDefined();
+  });
+  it("clears every private entry including pins and archived facts in one acknowledged operation", async () => {
+    const vault = makeVault();
+    for (const [id, patch] of [
+      ["pin", { pinned: true }],
+      ["old", { status: "archived" }],
+      ["proposal", { status: "proposed" }],
+    ] as const) {
+      vault.insertMemory(makeMemory(id, "Synthetic fact " + id, { scope: personal, ...patch }));
+    }
+    vault.insertMemory(makeMemory("outside", "Separate scope"));
+    for (const scope of proposalScopes.slice(1)) {
+      vault.insertMemory(makeMemory(scope.kind, "Foreign proposal", { scope, status: "proposed" }));
+    }
+    const clear = (acknowledged: boolean): Promise<RouteResult> =>
+      handleForgetMemories(
+        makeCtx("/api/memory/forget", { acknowledged, selector: { kind: "all-in-window" } }),
+        tombstoneDeps(vault),
+      );
+    expect((await clear(false)).status).toBe(400);
+    expect(vault.listMemoriesByScope(personal)).toHaveLength(3);
+    const result = await clear(true);
+    expect(result.status).toBe(200);
+    expect(asJson(result).count).toBe(7);
+    for (const scope of proposalScopes.slice(1)) {
+      expect(vault.getMemory(memoryId(scope.kind))).toBeUndefined();
+      expect(vault.listTombstonesByScope(scope).map(({ memoryId: id }) => id)).toContain(
+        scope.kind,
+      );
+    }
+    expect(vault.listMemoriesByScope(personal)).toHaveLength(0);
+    expect(vault.getMemory(memoryId("outside"))).toBeDefined();
+    expect(
+      vault
+        .listTombstonesByScope(personal)
+        .map((row) => row.memoryId)
+        .sort(),
+    ).toEqual(["old", "pin", "proposal"]);
+    expect(asJson(await clear(true)).count).toBe(0);
+  });
 });

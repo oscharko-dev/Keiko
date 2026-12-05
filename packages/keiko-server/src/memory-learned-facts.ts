@@ -32,7 +32,7 @@ export interface SeenFact {
 export function isReplaceable(record: MemoryRecord | undefined): record is MemoryRecord {
   return (
     record !== undefined &&
-    (record.status === "accepted" || record.status === "proposed") &&
+    record.status === "accepted" &&
     record.provenance.evidenceSpan !== undefined
   );
 }

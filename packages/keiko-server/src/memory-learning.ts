@@ -5,6 +5,7 @@
 // has been learned: the text stays in the Chat's own messages, and a turn written while memory was
 // off carries no mark and is never learned.
 
+import { storedMemorySurface } from "./memory-source-surface.js";
 import { randomUUID } from "node:crypto";
 import type { ConversationId, ProjectId, WorkspaceId } from "@oscharko-dev/keiko-contracts/memory";
 import type { ConversationMemoryCaptureSurfaceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -553,6 +554,12 @@ export class MemoryLearningRuntime {
         modelId,
         assistantText: turn.assistantText,
         surface: mark.surface,
+        sourceSurface: storedMemorySurface(
+          this.deps.store,
+          mark.surface,
+          turn.user.id,
+          turn.correlationId,
+        ),
         correlationId: turn.correlationId,
         parentCorrelationId: passId,
         sourcePosition: turn.user.position,

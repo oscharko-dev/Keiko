@@ -3,12 +3,13 @@
 // Browser-safe: imports only from @oscharko-dev/keiko-contracts (ADR-0019 rule 8).
 // CSRF header added automatically for all mutating methods.
 
+import { reportMemoryWindowAction } from "./memory-window-diagnostics";
 import { bffFetchJson } from "./http";
 import { notifyMemoryVaultViewChange } from "./memory-vault-view-changes";
+import type { MemoryWindowRecord } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   CodingWorkbenchMode,
   MemoryId,
-  MemoryRecord,
   MemoryScope,
   MemorySourceKind,
   MemoryStatus,
@@ -19,22 +20,21 @@ import type {
 // ---------------------------------------------------------------------------
 
 export interface MemoryListResponse {
-  readonly memories: readonly MemoryRecord[];
+  readonly profile?: readonly PersonalMemoryProfileEntryWire[];
+  readonly memories: readonly MemoryWindowRecord[];
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
 }
 
 export interface MemoryDetailResponse {
-  readonly memory: MemoryRecord;
+  readonly memory: MemoryWindowRecord;
 }
 
-// The calls the first-load desktop shell makes (chat proposals, forget) and the two response shapes
-// they share live in memory-session-api.ts so this module — everything the lazily loaded MemoriaViva
-// window needs — stays out of the initial chunk (PR #3602); the forget call is re-exported here so the
-// Journal keeps one import surface.
+// Chat uses the same governed forget operation without loading this window's bundle.
 export { forgetMemory } from "./memory-session-api";
-import type { MemoryActionResponse } from "./memory-session-api";
+import type { PersonalMemoryProfileEntryWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { MemoryForgetResponse } from "./memory-session-api";
 
 export interface MemoryDeleteResponse {
   readonly deleted: true;
@@ -68,7 +68,7 @@ export interface MemoryRecentCapture {
   readonly memoryId?: MemoryId;
   readonly bodyExcerpt?: string;
   // The record's status RIGHT NOW, reconciled server-side against the live vault. `outcome` stays
-  // the capture-time audit decision; a capture proposed then is routinely accepted afterwards.
+  // the capture-time audit decision, including for records subsequently changed on older installations.
   // Absent for a record-free rejection and for pre-reconciliation server builds.
   readonly currentStatus?: MemoryStatus;
 }
@@ -100,14 +100,14 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 // ---------------------------------------------------------------------------
-// List + review queue
+// Memory window list and journal
 // ---------------------------------------------------------------------------
 
 export async function fetchMemories(
   filters: MemoryListFilters = {},
   fetchImpl = fetchJson<MemoryListResponse>,
 ): Promise<MemoryListResponse> {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ view: "personal" });
   if (filters.query !== undefined && filters.query.trim().length > 0) {
     params.set("q", filters.query.trim());
   }
@@ -126,6 +126,7 @@ export async function fetchRecentCaptures(
   fetchImpl = fetchJson<MemoryRecentCapturesResponse>,
 ): Promise<MemoryRecentCapturesResponse> {
   const params = new URLSearchParams({
+    view: "personal",
     since: String(filters.since ?? 0),
     order: "desc",
   });
@@ -156,13 +157,14 @@ export interface EditMemoryInput {
 export async function editMemory(
   id: MemoryId,
   input: EditMemoryInput,
-  fetchImpl = fetchJson<MemoryActionResponse>,
-): Promise<MemoryActionResponse> {
+  fetchImpl = fetchJson<MemoryDetailResponse>,
+): Promise<MemoryDetailResponse> {
   const result = await fetchImpl(`/api/memory/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(input),
   });
   if (result?.memory !== undefined) {
+    if (input.body !== undefined) reportMemoryWindowAction("entry corrected");
     const kind = input.body !== undefined ? "edited" : "updated";
     notifyMemoryVaultViewChange({ kind, ids: [id] });
   }
@@ -175,16 +177,28 @@ export async function editMemory(
 
 export async function pinMemory(
   id: MemoryId,
-  fetchImpl = fetchJson<MemoryActionResponse>,
-): Promise<MemoryActionResponse> {
-  return fetchImpl(`/api/memory/${encodeURIComponent(id)}/pin`, { method: "POST", body: "{}" });
+  fetchImpl = fetchJson<MemoryDetailResponse>,
+): Promise<MemoryDetailResponse> {
+  const response = await fetchImpl(`/api/memory/${encodeURIComponent(id)}/pin`, {
+    method: "POST",
+    body: "{}",
+  });
+  reportMemoryWindowAction("entry pinned");
+  notifyMemoryVaultViewChange({ kind: "updated", ids: [id] });
+  return response;
 }
 
 export async function unpinMemory(
   id: MemoryId,
-  fetchImpl = fetchJson<MemoryActionResponse>,
-): Promise<MemoryActionResponse> {
-  return fetchImpl(`/api/memory/${encodeURIComponent(id)}/unpin`, { method: "POST", body: "{}" });
+  fetchImpl = fetchJson<MemoryDetailResponse>,
+): Promise<MemoryDetailResponse> {
+  const response = await fetchImpl(`/api/memory/${encodeURIComponent(id)}/unpin`, {
+    method: "POST",
+    body: "{}",
+  });
+  reportMemoryWindowAction("entry unpinned");
+  notifyMemoryVaultViewChange({ kind: "updated", ids: [id] });
+  return response;
 }
 
 // ---------------------------------------------------------------------------
@@ -202,7 +216,20 @@ export async function deleteMemory(
     }),
   });
   if (result === undefined || result?.deleted === true) {
+    reportMemoryWindowAction("entry deleted");
     notifyMemoryVaultViewChange({ kind: "removed", ids: result?.memoryIds ?? [id] });
   }
+  return result;
+}
+
+export async function deleteAllWindowMemories(
+  fetchImpl = fetchJson<MemoryForgetResponse>,
+): Promise<MemoryForgetResponse> {
+  const result = await fetchImpl("/api/memory/forget", {
+    method: "POST",
+    body: JSON.stringify({ acknowledged: true, selector: { kind: "all-in-window" } }),
+  });
+  reportMemoryWindowAction("entries cleared");
+  notifyMemoryVaultViewChange({ kind: "removed", ids: result.memoryIds });
   return result;
 }

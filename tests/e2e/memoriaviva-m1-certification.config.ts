@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { devServerEnv, HERMETIC_OUTBOUND_ENV } from "./support/dev-server-env.js";
 import { e2eStateDir } from "./support/e2e-state-dir.js";
@@ -59,12 +60,14 @@ export default defineConfig({
       cwd: root,
       command:
         `node -e ${JSON.stringify(prepareRuntimeConfig)} && ` +
-        "npm run build:packages && node scripts/dev-runner.mjs",
+        "npm run build:packages && node tests/e2e/support/seed-legacy-memory-proposals.mjs && node scripts/dev-runner.mjs",
       url: `http://127.0.0.1:${String(publicPort)}`,
       reuseExistingServer: false,
       timeout: 120_000,
       env: {
         ...devServerEnv({ publicPort, bffPort, nextPort, stateDir, runtimeConfigPath }),
+        KEIKO_MEMORY_DIR: join(stateDir, `memory-${randomUUID()}`),
+        KEIKO_MEMORY_KEY: randomBytes(32).toString("base64"),
         KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",
       },
     },

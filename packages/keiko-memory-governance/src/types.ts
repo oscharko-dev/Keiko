@@ -10,7 +10,6 @@ import type {
   MemoryId,
   MemoryReviewerId,
   MemoryScope,
-  MemoryStatus,
   MemoryType,
 } from "@oscharko-dev/keiko-contracts/memory";
 
@@ -45,35 +44,6 @@ export type ForgetSelector =
   | { readonly kind: "by-time-window"; readonly scope: MemoryScope; readonly olderThanMs: number };
 
 export type ForgetSelectorKind = ForgetSelector["kind"];
-
-// ─── Status transitions ───────────────────────────────────────────────────────
-// `buildConflictTransitions` returns one of these per loser. The contracts validator
-// `checkStatusTransition` is consulted at construction time; a transition that would be
-// illegal under MEMORY_STATUS_TRANSITIONS surfaces as a GovernanceError instead of being
-// silently emitted.
-export interface StatusTransition {
-  readonly memoryId: MemoryId;
-  readonly from: MemoryStatus;
-  readonly to: MemoryStatus;
-  readonly transitionedAt: number;
-}
-
-// ─── Conflict-detection result ────────────────────────────────────────────────
-export type ConflictReason = "negation-flip" | "polarity-mismatch" | "value-mismatch";
-
-export interface ConflictPair {
-  readonly hasConflict: boolean;
-  readonly reason?: ConflictReason;
-}
-
-// ─── Conflict resolution input ────────────────────────────────────────────────
-// `winner` is the surviving MemoryId; `losers` are demoted to `conflicted`. The losers
-// list MUST be non-empty and MUST NOT contain the winner. Construction throws a
-// GovernanceError otherwise.
-export interface ConflictResolution {
-  readonly winner: MemoryId;
-  readonly losers: readonly MemoryId[];
-}
 
 // ─── Forget option flags ──────────────────────────────────────────────────────
 // `protectPinned` defaults to TRUE at the call site of `selectMemoriesForForget` — pinned

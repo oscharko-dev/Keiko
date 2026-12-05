@@ -23,6 +23,16 @@ describe("learnedLabel", () => {
     expect(label).not.toContain("c-1");
   });
 
+  it("keeps the recorded surface when its chat was deleted, and identifies missing legacy provenance", () => {
+    const date = { capturedAt: CAPTURED_AT };
+    expect(learnedLabel({ ...date, sourceSurface: "voice" }, t)).toMatch(/^Voice · /u);
+    expect(learnedLabel(date, t)).toContain("Source not recorded");
+    expect(learnedLabel(date, t, "Planning")).toMatch(/^Source not recorded · Planning · /u);
+    expect(learnedLabel({ ...date, sourceSurface: "hybrid" }, t, "Planning")).toMatch(
+      /^Combined sources · Planning · /u,
+    );
+  });
+
   it("names a workflow run when the memory came from one", () => {
     const label = learnedLabel(
       { capturedAt: CAPTURED_AT, sourceWorkflowRunId: "w-1" as WorkflowRunId },
@@ -32,7 +42,7 @@ describe("learnedLabel", () => {
     expect(label).not.toContain("w-1");
   });
 
-  it("falls back to the date alone", () => {
+  it("keeps the capture date when the historical origin is unknown", () => {
     expect(learnedLabel({ capturedAt: CAPTURED_AT }, t)).toMatch(/^Learned on /);
   });
 

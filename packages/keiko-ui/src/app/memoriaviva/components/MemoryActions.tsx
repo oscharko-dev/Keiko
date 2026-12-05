@@ -105,7 +105,7 @@ export function MemoryActions({
   const [busy, error, run] = useMemoryActionRunner(contentPending, record.id);
   const [showCorrect, setShowCorrect] = useState(false);
   const id = record.id as MemoryId;
-  const unused = record.status === "proposed";
+  const unused = record.status !== "accepted";
 
   const handleOpenCorrect = useCallback((): void => {
     if (busy === null) setShowCorrect(true);

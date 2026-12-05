@@ -157,7 +157,7 @@ function gatherKnownFacts(
   const seen = new Map<MemoryId, SeenFact>();
   for (const scope of conversationMemoryScopes(context)) {
     const records = vault.listMemoriesByScope(scope, {
-      status: ["accepted", "proposed"],
+      status: ["accepted"],
       sensitivity: ["public"],
       limit: MAX_KNOWN_FACTS - known.length,
     });
@@ -180,9 +180,13 @@ function gatherKnownFacts(
   return { facts: known, seen };
 }
 
-function buildSalienceContext(context: ConversationMemoryRuntimeContext): CaptureContext {
+function buildSalienceContext(
+  context: ConversationMemoryRuntimeContext,
+  sourceSurface: CaptureContext["sourceSurface"],
+): CaptureContext {
   return {
     userId: context.userId,
+    sourceSurface,
     nowMs: Date.now(),
     newMemoryId: () => randomUUID() as MemoryId,
     newProposalId: () => randomUUID() as MemoryProposalId,
@@ -255,8 +259,7 @@ function salienceSeedFor(deps: UiHandlerDeps, modelId: string): number | undefin
 }
 
 // Content-free operator diagnostic for the salience pipeline: routes through the single
-// redaction-safe server diagnostic sink (diagnostics-log.ts) instead of console.* directly, mirroring
-// the emitAdvisoryPhaseSummary pattern in memory-conflict-advisory.ts. errorClass doubles as a
+// redaction-safe server diagnostic sink (diagnostics-log.ts) instead of console.* directly. errorClass doubles as a
 // machine-readable event-kind tag; expected records explicitly select the routine observation channel.
 // `correlationId` is always the turn-scoped id `captureSalientFromTurn` already resolved (or its
 // own fallback default) — never minted fresh here — so an informational salience diagnostic joins
@@ -317,8 +320,7 @@ function logSalienceDiagnostic(
     diagnostic.kind === "dropped-model-items"
       ? `reason=${diagnostic.reason}:count=${String(diagnostic.count)}`
       : `rawItemCount=${String(diagnostic.rawItemCount)}`;
-  // `code` is a colon-joined machine token (no spaces — the same closed shape
-  // `memory-conflict-advisory.ts`'s `emitAdvisoryPhaseSummary` uses), bounded again by the writer
+  // `code` is a colon-joined machine token (no spaces), bounded again by the writer
   // (`diagnostics-log.ts` drops a `code` outside DIAGNOSTIC_CODE_SHAPE). It carries the
   // response-format bit, the diagnostic kind and counts only — never the model id (this file's
   // convention: a model id is recorded once by `gateway.config.resolved`, and the correlation id
@@ -962,6 +964,7 @@ function activeSalienceVault(
 }
 
 interface SalienceCaptureInputs extends TurnSalienceInputs {
+  readonly sourceSurface?: CaptureContext["sourceSurface"];
   readonly surface: SalienceCaptureSurface;
 }
 
@@ -982,7 +985,10 @@ async function runSalienceCapture(
   const { surface, correlationId } = inputs;
   const mode = resolveMemoryCaptureAutonomyMode(deps, request.memory?.mode);
   const decisionTrace: DecisionTrace = { mode, surface, correlationId };
-  const captureContext = buildSalienceContext(context);
+  const captureContext = buildSalienceContext(
+    context,
+    inputs.sourceSurface ?? (surface === "voice" ? "voice" : "plain"),
+  );
   const extraction = await extractTurnSalienceOutcomes(
     deps,
     vault,
@@ -1057,6 +1063,7 @@ export async function captureSalientFromTurn(
 
 /** One stored turn a learning pass hands to the learner (#4213). */
 export interface StoredLearningTurn {
+  readonly sourceSurface?: CaptureContext["sourceSurface"];
   readonly request: SalienceTurnRequest;
   readonly context: ConversationMemoryRuntimeContext;
   readonly modelId: string;
@@ -1127,6 +1134,7 @@ export async function learnStoredTurn(
       modelId: turn.modelId,
       assistantText: memoryAssistantText(deps, turn.assistantText),
       surface: turn.surface,
+      sourceSurface: turn.sourceSurface,
       correlationId: turn.correlationId,
       parentCorrelationId: turn.parentCorrelationId,
       sourcePosition: turn.sourcePosition,

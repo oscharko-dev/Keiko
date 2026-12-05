@@ -239,6 +239,25 @@ describe("MemoryListContent — shown again", () => {
 });
 
 describe("MemoryListContent — loading state", () => {
+  it("removes a forgotten profile fact before a pending refresh settles", async () => {
+    const record = makeRecord();
+    const refresh = deferred<MemoryListResponse>();
+    renderDefaultList(
+      vi
+        .fn()
+        .mockResolvedValueOnce({
+          ...makeListResponse([]),
+          profile: [{ memoryId: record.id, text: record.body, pinned: true }],
+        })
+        .mockReturnValue(refresh.promise),
+    );
+    expect(await screen.findByText(record.body)).toBeVisible();
+    await act(async () => {
+      await settledDelete(record.id);
+    });
+    expect(screen.queryByText(record.body)).toBeNull();
+    await act(async () => refresh.resolve(makeListResponse([])));
+  });
   it("hides obsolete edited text without detaching a focused record after an edit", async () => {
     {
       const record = makeRecord({ body: "Obsolete private preference" });
@@ -452,6 +471,37 @@ describe("MemoryListContent — populated state", () => {
 
 // #4214: no approval queue returns. An old proposed record is never used and never accepted.
 describe("MemoryListContent — old proposed records", () => {
+  it("shows a project proposal's scope, source and evidence and deletes it without acceptance", async () => {
+    const user = userEvent.setup();
+    const base = makeRecord({
+      status: "proposed",
+      scope: { kind: "project", projectId: "fixture-project" as never },
+    });
+    const record = {
+      ...base,
+      sourceChatTitle: "Planning",
+      provenance: {
+        ...base.provenance,
+        sourceSurface: "voice" as const,
+        evidenceSpan: "A spoken fixture.",
+      },
+    };
+    const { fetchImpl, deleteImpl } = serverWith([record]);
+    renderDefaultList(fetchImpl, { deleteMemoryImpl: deleteImpl });
+    const rowElement = (await screen.findByText(record.body)).closest("li");
+    if (rowElement === null) throw new Error("Missing unused row");
+    const row = within(rowElement);
+    expect(row.getByText("Project")).toBeInTheDocument();
+    expect(row.getByText(/Voice.*Planning/)).toBeInTheDocument();
+    await user.click(row.getByRole("button", { name: /show what you said/i }));
+    expect(row.getByText("A spoken fixture.")).toBeVisible();
+    expect(
+      row.queryByRole("button", { name: /approve|accept|keep|reject|correct|pin/i }),
+    ).toBeNull();
+    await user.click(row.getByRole("button", { name: /^Delete:/ }));
+    expect(deleteImpl).toHaveBeenCalledWith(record.id);
+  });
+
   it("shows them as not used, with delete only and no way to accept or open them", async () => {
     const proposed = makeRecord({
       id: makeMemoryId(7),
@@ -469,7 +519,9 @@ describe("MemoryListContent — old proposed records", () => {
     ).toBeInTheDocument();
     expect(scope.queryByRole("link")).not.toBeInTheDocument();
     expect(scope.getAllByRole("button")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: /approve|accept|keep|reject/i })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /approve|accept|keep|reject|correct|pin/i }),
+    ).toBeNull();
   });
 });
 
@@ -657,7 +709,7 @@ describe("MemoryListContent — a11y", () => {
 
 // A person can see and delete everything Keiko stores about them, also what it no longer uses.
 describe("MemoryListContent — earlier entries", () => {
-  const OPEN = { name: "Earlier entries Keiko no longer uses" } as const;
+  const OPEN = { name: "Earlier entries" } as const;
 
   it("keeps a superseded record out of the list, loads it only when opened, and deletes it there", async () => {
     const user = userEvent.setup();
@@ -680,7 +732,7 @@ describe("MemoryListContent — earlier entries", () => {
     const row = (await screen.findByText("Replaced plan")).closest("li");
     expect(row).not.toBeNull();
     const scope = within(row as HTMLElement);
-    expect(scope.getByText("Keiko no longer uses this. You can delete it.")).toBeInTheDocument();
+    expect(scope.getByText("This value was replaced.")).toBeInTheDocument();
     expect(scope.getAllByRole("button")).toHaveLength(1);
     expect(scope.queryByRole("link")).not.toBeInTheDocument();
     expect(fetchImpl).toHaveBeenCalledWith({
@@ -721,9 +773,7 @@ describe("MemoryListContent — earlier entries", () => {
           />
         </I18nProvider>,
       );
-      expect(
-        await screen.findByRole("button", { name: "Frühere Einträge, die Keiko nicht mehr nutzt" }),
-      ).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: "Frühere Einträge" })).toBeInTheDocument();
     } finally {
       window.localStorage.removeItem(I18N_STORAGE_KEY);
     }
@@ -766,6 +816,20 @@ describe("MemoryListContent — more than one page", () => {
     expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   });
 
+  it("keeps every loaded page when a refresh exceeds the server's per-request limit", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl, deleteImpl } = serverWith(many(101));
+    const capped: typeof fetchMemories = (filters = {}) =>
+      fetchImpl({ ...filters, limit: Math.min(50, filters.limit ?? 50) });
+    renderDefaultList(capped, { deleteMemoryImpl: deleteImpl });
+    await screen.findByText("Entry 50");
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByText("Entry 100");
+    await user.click(screen.getByRole("button", { name: "Delete: Entry 1" }));
+    await waitFor(() => expect(screen.queryByText("Entry 1")).toBeNull());
+    expect(await screen.findByText("Entry 101")).toBeVisible();
+    expect(screen.getByText("Entry 100")).toBeVisible();
+  });
   it("keeps the loaded pages when a delete reloads the list", async () => {
     const user = userEvent.setup();
     const { fetchImpl, deleteImpl } = serverWith(many(60));
@@ -800,4 +864,23 @@ describe("MemoryListContent — pinned entries", () => {
     });
     expect(screen.getByText("Other entry")).toBeInTheDocument();
   });
+});
+
+it("groups proposed entries under Not used and shows a matching profile entry only once during search", async () => {
+  const match = makeRecord({ body: "Matching profile statement" });
+  const proposal = makeRecord({
+    id: makeMemoryId(2),
+    body: "Matching proposal",
+    status: "proposed",
+  });
+  renderDefaultList(
+    vi.fn().mockResolvedValue({
+      ...makeListResponse([match, proposal]),
+      profile: [{ memoryId: match.id, text: match.body, pinned: true }],
+    }),
+    { query: "Matching" },
+  );
+  const list = await screen.findByRole("list", { name: "Not used" });
+  expect(within(list).getByText("Matching proposal")).toBeVisible();
+  expect(screen.getAllByText(match.body)).toHaveLength(1);
 });

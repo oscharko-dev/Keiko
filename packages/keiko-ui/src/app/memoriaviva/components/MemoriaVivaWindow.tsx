@@ -1,9 +1,11 @@
 "use client";
 
+import { reportMemoryWindowAction } from "@/lib/memory-window-diagnostics";
+
 // MemoriaViva, the one plain place where a person sees what Keiko knows, corrects it and deletes it
 // (#4214). Three views: the list, one entry, and the Journal of recent learning.
 
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type {
   deleteMemory,
   fetchMemories,
@@ -36,13 +38,18 @@ export function MemoriaVivaWindow({
   const [view, setView] = useState<MemoriaVivaWindowView>({ kind: "list" });
   const [query, setQuery] = useState("");
 
+  useEffect(() => {
+    reportMemoryWindowAction("window opened");
+  }, []);
   const openList = useCallback((): void => {
     setView({ kind: "list" });
   }, []);
   const openDetail = useCallback((id: string): void => {
+    reportMemoryWindowAction("entry opened");
     setView({ kind: "detail", id });
   }, []);
   const openJournal = useCallback((): void => {
+    reportMemoryWindowAction("journal opened");
     setView({ kind: "journal" });
   }, []);
 

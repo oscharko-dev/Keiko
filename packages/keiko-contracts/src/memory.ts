@@ -45,8 +45,6 @@ export {
 
 // ─── Record types ─────────────────────────────────────────────────────────────
 export type {
-  AcceptMemoryProposalOptions,
-  MemoryCorrectionPredecessorsResponse,
   MemoryEdge,
   MemoryModelIdentity,
   MemoryProvenance,
@@ -71,7 +69,6 @@ export {
 // ─── Operation envelopes ──────────────────────────────────────────────────────
 export type {
   MemoryAcceptance,
-  MemoryArchive,
   MemoryAuditAction,
   MemoryAuditInitiatorSurface,
   MemoryAuditRecord,
@@ -132,7 +129,6 @@ export {
 // ─── Operation validators ─────────────────────────────────────────────────────
 export {
   validateMemoryAcceptance,
-  validateMemoryArchive,
   validateMemoryForget,
   validateMemoryPin,
   validateMemoryProposal,

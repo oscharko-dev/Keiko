@@ -5,7 +5,6 @@ import { canonicalise } from "@oscharko-dev/keiko-security";
 export interface PersistedCapturedMemory {
   readonly memory: MemoryRecord;
   readonly inserted: boolean;
-  readonly promoted: boolean;
 }
 
 function memoryCaptureProjection(record: MemoryRecord): string {
@@ -31,7 +30,7 @@ function reusableScopedMemory(
   const bodyHash = memoryBodySuppressionHash(record.body);
   return vault
     .listMemoriesByScope(record.scope, {
-      status: ["proposed", "accepted"],
+      status: record.status === "accepted" ? ["accepted"] : ["proposed", "accepted"],
       includeExpired: true,
     })
     .find(
@@ -39,21 +38,6 @@ function reusableScopedMemory(
         memoryBodySuppressionHash(existing.body) === bodyHash &&
         memoryCaptureProjection(existing) === memoryCaptureProjection(record),
     );
-}
-
-export function reuseCapturedMemory(
-  vault: MemoryVaultStore,
-  existing: MemoryRecord,
-  record: MemoryRecord,
-): PersistedCapturedMemory {
-  if (existing.status === "proposed" && record.status === "accepted") {
-    return {
-      memory: vault.updateMemory(existing.id, { status: "accepted" }, record.updatedAt),
-      inserted: false,
-      promoted: true,
-    };
-  }
-  return { memory: existing, inserted: false, promoted: false };
 }
 
 function insertOrReuseCanonicalMemory(
@@ -69,8 +53,8 @@ function insertOrReuseCanonicalMemory(
   }
   const existing = existingById ?? reusableScopedMemory(vault, record);
   return existing === undefined
-    ? { memory: vault.insertMemory(record), inserted: true, promoted: false }
-    : reuseCapturedMemory(vault, existing, record);
+    ? { memory: vault.insertMemory(record), inserted: true }
+    : { memory: existing, inserted: false };
 }
 
 // The same statement said again, in the same words: it confirms what is there. Rejected and forgotten
@@ -82,7 +66,7 @@ export function confirmRestatedMemory(
   const bodyHash = memoryBodySuppressionHash(record.body);
   const existing = vault
     .listMemoriesByScope(record.scope, {
-      status: ["proposed", "accepted"],
+      status: ["accepted"],
       nowMs: record.updatedAt,
     })
     .find((memory) => memoryBodySuppressionHash(memory.body) === bodyHash);
@@ -95,7 +79,7 @@ function confirmExistingMemory(
   record: MemoryRecord,
 ): PersistedCapturedMemory {
   vault.recordAccess([existing.id], record.updatedAt, record.provenance.sourceConversationId);
-  return reuseCapturedMemory(vault, existing, record);
+  return { memory: existing, inserted: false };
 }
 
 export function persistCapturedMemory(
@@ -104,5 +88,5 @@ export function persistCapturedMemory(
   canonicalCapture: boolean,
 ): PersistedCapturedMemory {
   if (canonicalCapture) return insertOrReuseCanonicalMemory(vault, candidate);
-  return { memory: vault.insertMemory(candidate), inserted: true, promoted: false };
+  return { memory: vault.insertMemory(candidate), inserted: true };
 }

@@ -84,8 +84,6 @@ function session(): ChatSessionApi {
     setMemoryBudgetTokens: vi.fn(),
     latestMemory: undefined,
     clearLatestMemory: vi.fn(),
-    acceptMemoryCandidate: vi.fn(),
-    rejectMemoryCandidate: vi.fn(),
     forgetMemoryAction: vi.fn(),
     lastSentDocuments: [],
   };

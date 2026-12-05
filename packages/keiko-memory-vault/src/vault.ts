@@ -695,7 +695,6 @@ type MemoryMutators = Pick<
   | "deleteMemories"
   | "getMemory"
   | "listMemoryScopes"
-  | "listMemoryReviewQueue"
   | "listMemoryCenterPage"
   | "listMemoriesAcrossScopes"
   | "listMemoriesByScope"
@@ -830,6 +829,9 @@ function updateMemoryInPlace(
   }
   if (update.expectedUpdatedAt !== undefined && existing.updatedAt !== update.expectedUpdatedAt) {
     throw new MemoryStoragePreconditionError("updatedAt", update.id);
+  }
+  if (existing.status === "proposed") {
+    throw new MemoryStoragePreconditionError("status", update.id);
   }
   const merged = mergePatch(existing, update.patch, update.nowMs);
   const ready = preparedForWrite(merged, opts);
@@ -971,7 +973,6 @@ type MemoryReadOps = Pick<
   MemoryMutators,
   | "getMemory"
   | "listMemoryScopes"
-  | "listMemoryReviewQueue"
   | "listMemoryCenterPage"
   | "listMemoriesAcrossScopes"
   | "listMemoriesByScope"
@@ -1045,26 +1046,6 @@ function buildMemoryWriteOps(db: DatabaseSync, opts: ResolvedOptions): MemoryWri
   };
 }
 
-function readMemoryReviewQueue(db: DatabaseSync, opts: ResolvedOptions): readonly MemoryRecord[] {
-  db.exec("BEGIN");
-  try {
-    const scopes = listMemoryScopeRows(db);
-    for (const scope of scopes) gateMemoryScope(scope);
-    const options = gateListOptions({
-      status: ["proposed", "conflicted", "expired"],
-      // A superseded record is wanted history, not an item awaiting a decision (#4223).
-      includeStaleStatuses: ["accepted"],
-      includeExpired: true,
-    });
-    const records = listMemoriesAcrossScopeRows(db, scopes, options, opts.now(), opts.cipher);
-    db.exec("COMMIT");
-    return records;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
-
 function isMemoryCenterFilter(value: unknown, allowed: readonly string[]): boolean {
   return (
     value === undefined ||
@@ -1097,6 +1078,36 @@ function validateMemoryCenterPage(options: MemoryCenterPageOptions): void {
   }
 }
 
+function memoryCenterMetadata(
+  db: DatabaseSync,
+  options: MemoryCenterPageOptions,
+  now: number,
+): readonly MemoryMetadata[] {
+  const scopes = (options.scopes ?? listMemoryScopeRows(db)).filter(
+    (scope) => !options.scopeKinds?.length || options.scopeKinds.includes(scope.kind),
+  );
+  for (const scope of scopes) gateMemoryScope(scope);
+  return [
+    ...listMemoryMetadataAcrossScopeRows(
+      db,
+      scopes,
+      {
+        ...(options.type === undefined ? {} : { type: options.type }),
+        ...(options.status === undefined ? {} : { status: options.status }),
+        ...(options.sensitivity === undefined ? {} : { sensitivity: options.sensitivity }),
+        includeExpired: true,
+      },
+      now,
+    ),
+  ]
+    .filter((record) => options.includeRecord?.(record) ?? true)
+    .sort((a, b) => {
+      if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;
+      if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
+      return a.id.localeCompare(b.id);
+    });
+}
+
 function readMemoryCenterPage(
   db: DatabaseSync,
   opts: ResolvedOptions,
@@ -1105,27 +1116,7 @@ function readMemoryCenterPage(
   validateMemoryCenterPage(options);
   db.exec("BEGIN");
   try {
-    const scopes = listMemoryScopeRows(db).filter(
-      (scope) => !options.scopeKinds?.length || options.scopeKinds.includes(scope.kind),
-    );
-    for (const scope of scopes) gateMemoryScope(scope);
-    const metadata = [
-      ...listMemoryMetadataAcrossScopeRows(
-        db,
-        scopes,
-        {
-          ...(options.type === undefined ? {} : { type: options.type }),
-          ...(options.status === undefined ? {} : { status: options.status }),
-          ...(options.sensitivity === undefined ? {} : { sensitivity: options.sensitivity }),
-          includeExpired: true,
-        },
-        opts.now(),
-      ),
-    ].sort((a, b) => {
-      if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;
-      if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
-      return a.id.localeCompare(b.id);
-    });
+    const metadata = memoryCenterMetadata(db, options, opts.now());
     const page = metadata.slice(options.offset, options.offset + options.limit);
     const rows = getMemoryRowsByIds(
       db,
@@ -1180,7 +1171,6 @@ function buildMemoryReadOps(db: DatabaseSync, opts: ResolvedOptions): MemoryRead
     },
     getMemory: (id: MemoryId): MemoryRecord | undefined => getMemoryRow(db, id, opts.cipher),
     listMemoryScopes: (): readonly MemoryScope[] => listMemoryScopeRows(db),
-    listMemoryReviewQueue: (): readonly MemoryRecord[] => readMemoryReviewQueue(db, opts),
     listMemoryCenterPage: (options): MemoryCenterPage => readMemoryCenterPage(db, opts, options),
     listMemoriesAcrossScopes: (
       scopes: readonly MemoryScope[],

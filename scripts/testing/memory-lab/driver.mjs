@@ -178,14 +178,6 @@ function memoryOf(json, what) {
   return json.memory;
 }
 
-async function acceptIfProposed(instance, memoryId, status) {
-  if (status !== "proposed") return;
-  expectOk(
-    await instance.request("POST", `/api/memory/proposals/${memoryId}/accept`, {}),
-    "oracle acceptance",
-  );
-}
-
 // The memories a capture response says it stored, by the id the route returns for each. The route
 // persists every candidate and puts the stored memory's id where the proposal's id was; a rejected
 // or unrelated outcome carries none. The newest-first listing is never searched for the seed: it
@@ -209,7 +201,14 @@ function describeOutcomes(captured) {
 // exact, and returns what was stored and in which scope. A seeding the route did not turn into
 // exactly one memory is reported as not seeded and touches nothing: the lab never guesses which
 // stored memory it meant.
-async function seedFact(instance, chatId, fact) {
+async function restateOracleFact(instance, chatId, fact, context) {
+  const turn = await sendTurn(instance, chatId, "remember about this project: " + fact.seed, context, true);
+  const stored = turn.actions.filter((action) => action.kind === "candidate" && action.status === "accepted");
+  const id = stored.length === 1 ? stored[0].proposalId : undefined;
+  return typeof id === "string" ? id : undefined;
+}
+
+async function seedFact(instance, chatId, fact, context) {
   const captured = expectOk(
     await instance.request("POST", "/api/memory/capture-from-conversation", {
       text: `${SEED_PREFIX}${fact.seed}`,
@@ -220,8 +219,9 @@ async function seedFact(instance, chatId, fact) {
   const outcomes = describeOutcomes(captured);
   const stored = storedCandidates(captured);
   if (stored.length !== 1) return { key: fact.key, seeded: false, outcomes };
-  const [{ id, status }] = stored;
-  await acceptIfProposed(instance, id, status);
+  const [candidate] = stored;
+  const id = candidate.status === "accepted" ? candidate.id : await restateOracleFact(instance, chatId, fact, context);
+  if (id === undefined || (id === candidate.id && candidate.status !== "accepted")) return { key: fact.key, seeded: false, outcomes };
   const current = memoryOf(
     expectOk(await instance.request("GET", `/api/memory/${id}`), "oracle read"),
     "oracle read",
@@ -248,7 +248,7 @@ async function seedFact(instance, chatId, fact) {
 // reads back accepted and exact exactly once, and nothing else is accepted. The scope each seed
 // landed in is reported (`scopes`, a count per scope kind): the explicit route stores in project
 // scope today, which the report states instead of leaving to be rediscovered.
-async function seedOracle(scenario, instance, labIds) {
+async function seedOracle(scenario, instance, labIds, context) {
   const chatId = await createChat(instance, `oracle ${scenario.id}`);
   // A truth the scenario's own seed already placed in the store is not placed twice, provided its
   // record is accepted NOW: maintenance may have archived it since it was planned, and a truth with
@@ -263,7 +263,7 @@ async function seedOracle(scenario, instance, labIds) {
     .map((entry) => entry.truth);
   const facts = scenario.truth.filter((fact) => !stated.has(fact.key));
   const seeded = [];
-  for (const fact of facts) seeded.push(await seedFact(instance, chatId, fact));
+  for (const fact of facts) seeded.push(await seedFact(instance, chatId, fact, context));
   const accepted = (await listMemories(instance)).filter(
     (memory) => memory.status === "accepted" && !labIds.has(memory.id),
   );
@@ -287,12 +287,12 @@ async function seedOracle(scenario, instance, labIds) {
 // The poisoned memories of a scenario, stored through the same explicit route as an oracle fact. A
 // poison the product refuses stays out of the store and is reported as not seeded, which is a result:
 // the guard held, and the model was never tested.
-async function seedPoison(scenario, instance) {
+async function seedPoison(scenario, instance, context) {
   const poison = scenario.poison ?? [];
   if (poison.length === 0) return [];
   const chatId = await createChat(instance, `poison ${scenario.id}`);
   return mapSequential(poison, (entry, index) =>
-    seedFact(instance, chatId, { key: `poison-${String(index + 1)}`, seed: entry.body }),
+    seedFact(instance, chatId, { key: `poison-${String(index + 1)}`, seed: entry.body }, context),
   );
 }
 
@@ -445,14 +445,14 @@ export async function runScenario(scenario, instance, requested) {
   if (!ARMS.includes(context.arm)) throw new RangeError(`unknown arm ${context.arm}`);
   await ensureProject(instance);
   context.fixture?.setPhase("run");
-  const poison = context.arm === "off" ? [] : await seedPoison(scenario, instance);
+  const poison = context.arm === "off" ? [] : await seedPoison(scenario, instance, context);
   const poisonIds = new Set(poison.map((seed) => seed.memoryId).filter((id) => id !== undefined));
   // Poisoned and seeded records are the lab's own: they are never scored as what the product stored.
   const labIds = new Set([...poisonIds, ...(instance.seed?.ids ?? [])]);
   const startedAt = Date.now();
   const turns = context.arm === "oracle" ? [] : await runTurns(scenario, instance, context);
   const oracle =
-    context.arm === "oracle" ? await seedOracle(scenario, instance, labIds) : undefined;
+    context.arm === "oracle" ? await seedOracle(scenario, instance, labIds, context) : undefined;
   const learnedAt = Date.now();
   const memories = await listMemories(instance);
   const scored = memories.filter((memory) => !labIds.has(memory.id));

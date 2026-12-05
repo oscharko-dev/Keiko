@@ -82,20 +82,6 @@ function isAgeExpired(record: MemoryRecord, nowMs: number, policy: MemoryRetenti
   return nowMs - record.updatedAt > policy.maxAgeMs;
 }
 
-function isProposalExpired(
-  record: MemoryRecord,
-  nowMs: number,
-  policy: MemoryRetentionPolicy,
-): boolean {
-  if (policy.expireProposalsAfterMs === undefined) {
-    return false;
-  }
-  if (record.status !== "proposed") {
-    return false;
-  }
-  return nowMs - record.updatedAt > policy.expireProposalsAfterMs;
-}
-
 function historyRank(record: MemoryRecord): number {
   return record.status === "superseded" ? 0 : 1;
 }
@@ -112,7 +98,7 @@ function selectOverflowEvictions(
   if (policy.maxRecordsPerScope === undefined) {
     return [];
   }
-  const nonPinned = records.filter((r) => !r.pinned && !alreadyDeleted.has(r.id));
+  const nonPinned = records.filter((r) => !r.pinned && r.status !== "proposed" && !alreadyDeleted.has(r.id));
   if (nonPinned.length <= policy.maxRecordsPerScope) {
     return [];
   }
@@ -138,14 +124,11 @@ function classifyAgeOrProposal(
   nowMs: number,
   policy: MemoryRetentionPolicy,
 ): MemoryRetentionReason | undefined {
-  if (record.pinned) {
+  if (record.pinned || record.status === "proposed") {
     return undefined;
   }
   if (isAgeExpired(record, nowMs, policy)) {
     return "expire-age";
-  }
-  if (isProposalExpired(record, nowMs, policy)) {
-    return "expire-proposal";
   }
   return undefined;
 }

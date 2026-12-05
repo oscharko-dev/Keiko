@@ -11,6 +11,7 @@ import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widge
 // focus-visible rings on all interactive elements. aria-modal on the dialog.
 
 import { useCallback, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ChangeEvent, KeyboardEvent, ReactNode } from "react";
 import type { MemoryRecord } from "@oscharko-dev/keiko-contracts";
 import { editMemory } from "@/lib/memory-api";
@@ -64,18 +65,19 @@ export function EditMemoryDialog({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDialogElement>): void => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !saving) {
+        e.stopPropagation();
         onClose();
       }
     },
-    [onClose],
+    [onClose, saving],
   );
 
   const handleBackdropClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>): void => {
-      if (e.target === backdropRef.current) onClose();
+      if (!saving && e.target === backdropRef.current) onClose();
     },
-    [onClose],
+    [onClose, saving],
   );
 
   const handleSave = useCallback(async (): Promise<void> => {
@@ -115,7 +117,7 @@ export function EditMemoryDialog({
   }
   const errorMessage = saveErrorMessage();
 
-  return (
+  return createPortal(
     <>
       {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- pointer-only backdrop dismissal is additive; Escape and explicit Close provide keyboard dismissal. */}
       <div ref={backdropRef} className="mc-dialog-backdrop" onClick={handleBackdropClick}>
@@ -188,6 +190,7 @@ export function EditMemoryDialog({
           </div>
         </dialog>
       </div>
-    </>
+    </>,
+    document.body,
   );
 }

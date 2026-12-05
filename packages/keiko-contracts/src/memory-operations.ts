@@ -168,17 +168,6 @@ export interface MemoryUnpin {
   readonly reason?: string;
 }
 
-// ─── Archive ──────────────────────────────────────────────────────────────────
-// Non-destructive: the record is removed from active retrieval but remains readable in
-// MemoriaViva for restoration. Status transitions `accepted → archived`.
-export interface MemoryArchive {
-  readonly schemaVersion: "1";
-  readonly memoryId: MemoryId;
-  readonly reviewerId: MemoryReviewerId;
-  readonly archivedAt: number;
-  readonly reason?: string;
-}
-
 // ─── Forget ───────────────────────────────────────────────────────────────────
 // Destructive delete. The storage layer is required to preserve an audit tombstone that
 // records ONLY: the original MemoryId, the original scope (for governance reporting),
