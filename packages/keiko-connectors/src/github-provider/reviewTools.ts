@@ -348,7 +348,11 @@ async function stageReview<Context extends ManagedMcpInvocationContext>(
   const access = await resolveGitHubReviewAccess(options, GITHUB_STAGE_REVIEW, args, context);
   if ("reason" in access) return refused(access.reason);
   const state = turn.target(options.reviewSnapshotOwner?.(context), access);
-  const selection = await stageTemplate(access, state, options.reviewTemplates?.(context));
+  const source = options.reviewTemplates?.(context);
+  const selection =
+    options.explicitReviewTemplates === true && source !== undefined
+      ? await explicitStageTemplate(access, source)
+      : await stageTemplate(access, state, source);
   if ("reason" in selection) return refused(selection.reason);
   const facts = await readGitHubReviewFacts(access.read, access.binding, access.pull);
   if ("reason" in facts) return refused(facts.reason);
@@ -368,6 +372,22 @@ function stageRefusal(
 interface DraftTemplateSelection {
   readonly template: GitHubReviewTemplateCandidate | undefined;
   readonly notice: GitHubTemplateNotice | null;
+}
+
+async function explicitStageTemplate(
+  { read, binding, pull, args }: GitHubReviewAccess,
+  source: GitHubTemplateSourceOptions,
+): Promise<
+  DraftTemplateSelection | { readonly reason: GitHubReviewSubmitFailure | "template-not-selected" }
+> {
+  const name = typeof args.template === "string" ? args.template : undefined;
+  const selected = await reviewTemplatesForPull(read, binding, pull, source, name);
+  const notice = templateNotice(selected);
+  if (name === undefined) return { template: undefined, notice };
+  if (notice !== null)
+    return { reason: isGitHubReadRefusal(notice) ? notice : "template-not-selected" };
+  const template = selected.templates[0];
+  return template === undefined ? { reason: "template-not-selected" } : { template, notice };
 }
 
 async function stageTemplate(

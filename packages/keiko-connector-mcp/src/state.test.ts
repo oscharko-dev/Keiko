@@ -1,0 +1,126 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { openConnectorState } from "./state.js";
+
+function inDirectory(test: (directory: string) => void): void {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-connector-state-"));
+  try {
+    test(directory);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+it.each(["jira", "github"] as const)(
+  "gives a %s state directory one connector and one writer",
+  (connector) => {
+    inDirectory((directory) => {
+      const first = openConnectorState(directory, connector);
+      try {
+        expect(existsSync(join(directory, `${connector}.sqlite`))).toBe(true);
+        expect(() => openConnectorState(directory, connector)).toThrow(/already in use/u);
+      } finally {
+        first.close();
+      }
+      const other = connector === "jira" ? "github" : "jira";
+      expect(() => openConnectorState(directory, other)).toThrow(/separate state directory/u);
+      expect(existsSync(join(directory, `${other}.sqlite`))).toBe(false);
+      const reopened = openConnectorState(directory, connector);
+      reopened.close();
+      reopened.close();
+    });
+  },
+);
+
+const INSERT_MUTATION = `
+  INSERT INTO chat_tool_mutations (
+    invocation_id, chat_id, user_message_id, turn_ref, actor_id, authority_digest, action_digest,
+    operation, source_kind, configuration_digest, server_name, tool_name, correlation_id,
+    phase, outcome, protocol_outcome, created_at, updated_at, consumer_kind
+  ) VALUES ('attempt','chat','message','turn','actor',hex(zeroblob(32)),hex(zeroblob(32)),
+    'github.create-issue','configured-mcp',hex(zeroblob(32)),'keiko-github','github_write','correlation',
+    'settled','succeeded','success',1,1,'chat');
+  INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id) VALUES ('attempt', 19);
+`;
+
+const V3_RECEIPTS = `
+  DROP TABLE chat_tool_github_receipts;
+  CREATE TABLE chat_tool_github_receipts (
+    invocation_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_tool_mutations(invocation_id) ON DELETE CASCADE,
+    native_effect_id INTEGER NOT NULL CHECK (native_effect_id BETWEEN 1 AND 9007199254740991)
+  ) STRICT;
+  PRAGMA user_version=3;
+`;
+
+it.each(["new", "v3"] as const)(
+  "preserves and archives GitHub receipts in %s standalone state",
+  (source) => {
+    inDirectory((directory) => {
+      const initial = openConnectorState(directory, "github");
+      try {
+        if (source === "v3") initial.db.exec(V3_RECEIPTS);
+        initial.db.exec(INSERT_MUTATION);
+      } finally {
+        initial.close();
+      }
+      const state = openConnectorState(directory, "github");
+      try {
+        const { db } = state;
+        expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+        const receipt = db.prepare("SELECT * FROM chat_tool_github_receipts");
+        expect(receipt.get()).toEqual({
+          invocation_id: "attempt",
+          native_effect_id: 19,
+          native_resource_number: null,
+        });
+        expect(() => {
+          db.exec("UPDATE chat_tool_github_receipts SET native_resource_number=0");
+        }).toThrow();
+        db.exec(
+          "UPDATE chat_tool_github_receipts SET native_resource_number=7; UPDATE chat_tool_mutations SET invocation_id='archived'",
+        );
+        expect(receipt.get()).toEqual({
+          invocation_id: "archived",
+          native_effect_id: 19,
+          native_resource_number: 7,
+        });
+        db.exec("DELETE FROM chat_tool_mutations");
+        expect(receipt.get()).toBeUndefined();
+        expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+      } finally {
+        state.close();
+      }
+    });
+  },
+);
+
+it("preserves an earlier unpublished shared database while refusing the directory", () => {
+  inDirectory((directory) => {
+    const path = join(directory, "standalone-connector.sqlite");
+    writeFileSync(path, "synthetic earlier journal", { mode: 0o600 });
+    expect(() => openConnectorState(directory, "jira")).toThrow(/unsupported version/u);
+    expect(() => openConnectorState(directory, "github")).toThrow(/unsupported version/u);
+    expect(readFileSync(path, "utf8")).toBe("synthetic earlier journal");
+  });
+});
+
+it.skipIf(process.platform === "win32")(
+  "refuses shared directory permissions before opening a database",
+  () => {
+    inDirectory((directory) => {
+      chmodSync(directory, 0o755);
+      expect(() => openConnectorState(directory, "jira")).toThrow(/owner-private/u);
+      expect(existsSync(join(directory, "state-writer.sqlite"))).toBe(false);
+    });
+  },
+);

@@ -63,7 +63,11 @@ import {
 } from "./reviewSummaryTool.js";
 import { gitHubJsonObject, type GitHubReviewReadTool } from "./reviewPull.js";
 import { createGitHubReviewWorkflowTools, type GitHubReviewToolSession } from "./reviewTools.js";
-import { createGitHubWriteDispatcher, type GitHubEverydayWriteInput } from "./writeDispatcher.js";
+import {
+  createConfirmedGitHubOperations,
+  createGitHubWriteDispatcher,
+  type GitHubEverydayWriteInput,
+} from "./writeDispatcher.js";
 import { createGitHubReviewTurnState } from "./reviewTurnState.js";
 
 export type GitHubHttpReadResult = (
@@ -115,12 +119,14 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   ) => Promise<GitHubHttpReadResult>;
   readonly activity: GitHubReadActivity;
   readonly reviewTemplates?: (context: Context) => GitHubTemplateSourceOptions;
+  /** Standalone calls identify the template directly against the current source, without a Chat turn. */
+  readonly explicitReviewTemplates?: true;
   readonly reviewLanguage?: (context: Context) => GitHubReviewLanguage;
   readonly recordReviewFacts?: (correlationId: string, facts: GitHubReviewFactsObservation) => void;
   readonly reviewSnapshotOwner?: (context: Context) => object | undefined;
   /** Resolved by the host from an earlier result card belonging to this chat. */
   readonly reviewPageReference?: (context: Context) => string | undefined;
-  readonly writeSurface?: "resolve-thread";
+  readonly writeSurface?: "resolve-thread" | "confirmed-operations";
   readonly everydayWrite?: (
     input: GitHubEverydayWriteInput,
     context: Context,
@@ -685,7 +691,12 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
     options.recordReviewFacts === undefined ? [] : [createGitHubReviewSummaryTool(options, turn)];
   const workflows =
     options.reviewSession === undefined ? [] : createGitHubReviewWorkflowTools(options, turn);
-  const writes = options.everydayWrite === undefined ? [] : [createGitHubWriteDispatcher(options)];
+  const writes =
+    options.everydayWrite === undefined
+      ? []
+      : options.writeSurface === "confirmed-operations"
+        ? createConfirmedGitHubOperations(options)
+        : [createGitHubWriteDispatcher(options)];
   const tools = Object.freeze([...reads, ...review, ...summary, ...workflows, ...writes]);
   return Object.freeze({ id: "github", tools: () => tools });
 }

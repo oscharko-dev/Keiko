@@ -69,6 +69,8 @@ export {
 } from "./github-provider/reviewPublication.js";
 export { resolveGitHubReviewAccess } from "./github-provider/reviewPull.js";
 export {
+  listGitHubReviewTemplateCatalog,
+  type GitHubReviewTemplateCandidate,
   type GitHubPersonalTemplate,
   type GitHubTemplateObservation,
 } from "./github-provider/reviewTemplates.js";
@@ -113,3 +115,10 @@ export {
   GITHUB_BRANCH_DELETION_QUERY,
   type GitHubBranchDeletionPin,
 } from "./github-provider/branchDeletion.js";
+
+export { createGitHubReviewDrafts } from "./github-provider/reviewDraftStore.js";
+export {
+  gitHubNativeReviewDigest,
+  gitHubMutationApprovalDigest,
+  gitHubReviewApprovalDigest,
+} from "./github-provider/reviewApprovalDigest.js";

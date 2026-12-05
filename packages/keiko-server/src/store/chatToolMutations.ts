@@ -1,163 +1,19 @@
-import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
-  GITHUB_EVERYDAY_WRITE_OPERATIONS,
-  type GitHubCreationReceipt,
-  isGitHubEverydayWriteOperation,
-} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import type { ConnectorMutationOutcome } from "@oscharko-dev/keiko-contracts/bff-wire";
-import {
-  GITHUB_REPLY_TO_REVIEW_COMMENT,
-  GITHUB_SUBMIT_REVIEW,
-} from "@oscharko-dev/keiko-connectors/github-provider";
+  COLUMNS,
+  createConnectorMutationStore,
+  rowRecord,
+  MutationJournalError,
+  type ChatToolMutationIntent,
+  type ChatToolMutationRecord,
+  type ChatToolMutationStore,
+} from "@oscharko-dev/keiko-connector-runtime/journal";
 import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
-import { UiStoreError } from "./errors.js";
-import { withImmediateTransaction } from "./transaction.js";
 import { CHAT_TOOL_TURN_BUDGET } from "../chat-tool-turn-budget.js";
-import {
-  acknowledgedStatus,
-  journalConflict,
-  sameMutationIdentity,
-  validateMutationIntent,
-  validateMutationSettlement,
-} from "./chatToolMutationState.js";
+import { journalConflict, uiJournalError } from "./chatToolMutationState.js";
 import { recordChatToolMutation } from "./chatToolMutationActivity.js";
-import type {
-  ChatToolMutationIntent,
-  ChatToolMutationLinkCounts,
-  ChatToolMutationMetrics,
-  ChatToolMutationRecord,
-  ChatToolMutationPreparation,
-  ManagedEffectRefusal,
-  ChatToolMutationLocalRefusal,
-  ChatToolMutationSettleEvidence,
-  ChatToolMutationStore,
-  McpChatToolMutationIntent,
-} from "./chatToolMutationTypes.js";
-const COLUMNS = `invocation_id AS invocationId, chat_id AS chatId, user_message_id AS userMessageId,
-  turn_ref AS turnRef, actor_id AS actorId, pod_id AS podId, binding_generation AS bindingGeneration,
-  authentication_generation AS credentialGeneration, authority_digest AS authorityDigest, action_digest AS actionDigest,
-  operation, correlation_id AS correlationId, phase, outcome, http_status AS httpStatus, created_at AS createdAt, updated_at AS updatedAt,
-  source_kind AS sourceKind, configuration_digest AS configurationDigest, server_name AS serverName,
-  tool_name AS toolName, protocol_outcome AS protocolOutcome,
-  consumer_kind AS consumerKind, coding_run_id AS codingRunId, native_session_id AS nativeSessionId,
-  native_message_id AS nativeMessageId, native_call_id AS nativeCallId, native_arguments_digest AS nativeArgumentsDigest,
-  native_mcp_action_digest AS nativeMcpActionDigest, batch_digest AS batchDigest`;
-// Single writes of one turn. The items of an approved draft are bounded by their own batch instead.
-const MAX_MUTATIONS_PER_TURN = 32;
-function consumerColumns(intent: ChatToolMutationIntent): readonly (string | null)[] {
-  const consumer = intent.consumer;
-  return consumer === undefined
-    ? ["chat", null, null, null, null, null, null]
-    : [
-        consumer.kind,
-        consumer.runId,
-        consumer.sessionId,
-        consumer.messageId,
-        consumer.callId,
-        consumer.argumentsDigest,
-        consumer.mcpActionDigest ?? null,
-      ];
-}
-class GuardDenied extends Error {}
 
-function assertGitHubNativeEffect(
-  current: ChatToolMutationRecord,
-  success: boolean,
-  id: number | undefined,
-): void {
-  if (id === undefined) return;
-  if (
-    !success ||
-    current.sourceKind !== "configured-mcp" ||
-    current.serverName !== "keiko-github" ||
-    !supportsRetryableEffect(current) ||
-    !Number.isSafeInteger(id) ||
-    id < 1
-  )
-    throw journalConflict();
-}
-const CREATION_RECEIPTS = new Set([
-  "github.create-issue",
-  "github.create-pull-request",
-  "github.comment-issue",
-]);
-function assertGitHubResourceNumber(
-  record: ChatToolMutationRecord,
-  id: number | undefined,
-  number: number | undefined,
-): void {
-  if (number === undefined) return;
-  if (
-    id === undefined ||
-    !Number.isSafeInteger(number) ||
-    number < 1 ||
-    !CREATION_RECEIPTS.has(record.operation)
-  )
-    throw journalConflict();
-}
-interface MutationChange {
-  readonly record: ChatToolMutationRecord;
-  readonly event: "response" | "settled" | "replayed";
-}
-function durableWrite<T>(db: DatabaseSync, operation: () => T): T {
-  if (db.isTransaction) throw journalConflict();
-  const setting = db.prepare("PRAGMA synchronous").get();
-  if (typeof setting?.synchronous !== "number" || setting.synchronous < 2) throw journalConflict();
-  try {
-    return withImmediateTransaction(db, operation);
-  } catch (error) {
-    if (error instanceof UiStoreError || error instanceof GuardDenied) throw error;
-    throw new UiStoreError("INTERNAL", "The mutation journal could not be persisted.", 500);
-  }
-}
-function timestamp(now: () => number, previous = 0): number {
-  const value = now();
-  if (!Number.isSafeInteger(value) || value < 0) throw journalConflict();
-  return Math.max(value, previous);
-}
-function rowRecord(value: unknown): ChatToolMutationRecord | undefined {
-  if (value === undefined) return undefined;
-  const {
-    consumerKind,
-    codingRunId,
-    nativeSessionId,
-    nativeMessageId,
-    nativeCallId,
-    nativeArgumentsDigest,
-    nativeMcpActionDigest,
-    batchDigest,
-    ...fields
-  } = value as Record<string, unknown>;
-  const row = {
-    ...fields,
-    ...(batchDigest === null ? {} : { batchDigest }),
-    ...(consumerKind === "coding"
-      ? {
-          consumer: {
-            kind: "coding",
-            runId: codingRunId,
-            sessionId: nativeSessionId,
-            messageId: nativeMessageId,
-            callId: nativeCallId,
-            argumentsDigest: nativeArgumentsDigest,
-            ...(nativeMcpActionDigest === null ? {} : { mcpActionDigest: nativeMcpActionDigest }),
-          },
-        }
-      : {}),
-  } as unknown as ChatToolMutationRecord;
-  if (row.sourceKind === "configured-mcp") return Object.freeze(row);
-  const {
-    sourceKind: _source,
-    configurationDigest: _configuration,
-    serverName: _server,
-    toolName: _tool,
-    protocolOutcome: _protocol,
-    ...legacy
-  } = row as unknown as Record<string, unknown>;
-  return Object.freeze(legacy as unknown as ChatToolMutationRecord);
-}
 /** Read the already admitted canonical turn; this never prepares or dispatches an action. */
 export function readChatToolMutationTurn(
   db: DatabaseSync,
@@ -194,10 +50,10 @@ export function readCodingJiraMutationMessage(
     .filter((row): row is ChatToolMutationRecord => row !== undefined);
 }
 
-function assertCurrentTurn(
+function isCurrentTurn(
   db: DatabaseSync,
   intent: ChatToolMutationRecord | ChatToolMutationIntent,
-): void {
+): boolean {
   if (intent.consumer !== undefined) {
     const row = db
       .prepare(
@@ -220,565 +76,55 @@ function assertCurrentTurn(
         intent.actorId,
         intent.authorityDigest,
       );
-    if (row === undefined) throw journalConflict();
-    return;
+    return row !== undefined;
   }
   const row = db
     .prepare(
       "SELECT 1 FROM chat_messages WHERE id = ? AND chat_id = ? AND role = 'user' AND client_turn_id = ? AND client_turn_state = 'pending'",
     )
     .get(intent.userMessageId, intent.chatId, intent.turnRef);
-  if (row === undefined) throw journalConflict();
+  return row !== undefined;
 }
-function observedWithinNativeCall(
-  row: ChatToolMutationRecord,
-  intent: Pick<ChatToolMutationIntent, "consumer" | "invocationId">,
-): boolean {
-  const current = intent.consumer;
-  const prior = row.consumer;
-  if (current === undefined || prior === undefined || row.invocationId === intent.invocationId)
-    return false;
-  return (
-    row.phase === "acknowledged" &&
-    prior.runId === current.runId &&
-    prior.sessionId === current.sessionId &&
-    prior.messageId === current.messageId &&
-    prior.callId === current.callId
-  );
-}
-const TURN = "chat_id = ? AND turn_ref = ?";
-interface TurnKey {
-  readonly chatId: string;
-  readonly turnRef: string;
-}
-function hasInflightBarrier(
-  rows: readonly ChatToolMutationRecord[],
-  intent: Pick<ChatToolMutationIntent, "consumer" | "invocationId">,
-): boolean {
-  return rows.some(
-    (row) =>
-      row.phase === "dispatched" ||
-      (row.phase === "acknowledged" && !observedWithinNativeCall(row, intent)),
-  );
-}
-/**
- * What stops further writes in a turn: an effect of unknown outcome, or a write in flight. Only
- * those rows are read, so admitting the next item of a large approved draft does not re-read every
- * record the turn already holds.
- */
-function turnBarrier(
-  db: DatabaseSync,
-  intent: TurnKey & Pick<ChatToolMutationIntent, "consumer" | "invocationId">,
-): "unknown-effect" | "in-flight" | undefined {
-  const unknown = db
-    .prepare(
-      `SELECT 1 FROM chat_tool_mutations WHERE ${TURN} AND outcome IN ('unknown','succeeded-unconfirmed') LIMIT 1`,
-    )
-    .get(intent.chatId, intent.turnRef);
-  if (unknown !== undefined) return "unknown-effect";
-  const open = db
-    .prepare(
-      `SELECT ${COLUMNS} FROM chat_tool_mutations WHERE ${TURN} AND phase IN ('dispatched','acknowledged')`,
-    )
-    .all(intent.chatId, intent.turnRef)
-    .map(rowRecord)
-    .filter((row): row is ChatToolMutationRecord => row !== undefined);
-  return hasInflightBarrier(open, intent) ? "in-flight" : undefined;
-}
-/**
- * Whether a record may have reached the provider. The turn bound limits single writes, so a record
- * that settled as a local refusal before dispatch (an existing draft item, a value refused before
- * sending) does not use it up (#4175, #4178). The settlement rules admit those two outcomes only
- * without a provider response; every other record counts.
- */
-const HELD_SINGLE_WRITES = `SELECT COUNT(*) AS held FROM chat_tool_mutations WHERE ${TURN}
-  AND batch_digest IS NULL AND NOT (phase = 'settled' AND outcome IN ('not-dispatched','rejected'))`;
-function blockedTurn(
-  db: DatabaseSync,
-  intent: ChatToolMutationIntent,
-): ChatToolMutationPreparation | undefined {
-  const barrier = turnBarrier(db, intent);
-  if (barrier !== undefined) return { kind: "blocked", reason: barrier };
-  // The items of one approved draft are their own batch: the draft authorizes exactly its own
-  // items, and its size is bounded in bytes where it is staged, not by this per-turn count (#4178).
-  if (intent.batchDigest !== undefined) return undefined;
-  const row = db.prepare(HELD_SINGLE_WRITES).get(intent.chatId, intent.turnRef);
-  return Number(row?.held ?? 0) >= MAX_MUTATIONS_PER_TURN
-    ? { kind: "blocked", reason: "capacity" }
-    : undefined;
-}
-function retryableAttachment(
-  prior: ChatToolMutationRecord,
-  intent: ChatToolMutationIntent,
-): boolean {
-  return (
-    prior.operation === "jira.attach" &&
-    prior.phase === "settled" &&
-    (prior.outcome === "rejected" || prior.outcome === "not-dispatched") &&
-    prior.invocationId !== intent.invocationId &&
-    sameMutationIdentity(prior, intent)
-  );
-}
-
-/** Only registered providers able to prove a non-effect can reuse an effect key in another turn. */
-const RETRYABLE_MANAGED_EFFECTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  [
-    "keiko-github",
-    new Set([
-      GITHUB_SUBMIT_REVIEW,
-      GITHUB_REPLY_TO_REVIEW_COMMENT,
-      ...GITHUB_EVERYDAY_WRITE_OPERATIONS,
-    ]),
-  ],
-]);
-
-function supportsRetryableEffect(source: ChatToolMutationIntent | ChatToolMutationRecord): boolean {
-  return (
-    source.sourceKind === "configured-mcp" &&
-    source.toolName === source.operation &&
-    RETRYABLE_MANAGED_EFFECTS.get(source.serverName)?.has(source.operation) === true
-  );
-}
-
-function reusableManagedOutcome(prior: ChatToolMutationRecord): boolean {
-  if (
-    prior.phase === "prepared" ||
-    prior.outcome === "rejected" ||
-    prior.outcome === "not-dispatched"
-  )
-    return true;
-  // A new human turn may ask for the same change again (for example close after reopen).
-  // Only independently verified everyday writes can repeat after a successful effect.
-  return isGitHubEverydayWriteOperation(prior.operation) && prior.outcome === "succeeded";
-}
-
-function canReprepareEffect(prior: ChatToolMutationRecord, next: ChatToolMutationIntent): boolean {
-  return (
-    supportsRetryableEffect(prior) &&
-    prior.operation === next.operation &&
-    prior.actionDigest === next.actionDigest &&
-    (prior.chatId !== next.chatId || prior.turnRef !== next.turnRef) &&
-    reusableManagedOutcome(prior)
-  );
-}
-
-function effectConflict(
-  prior: ChatToolMutationRecord | undefined,
-  intent: McpChatToolMutationIntent,
-): ManagedEffectRefusal | undefined {
-  if (!supportsRetryableEffect(intent)) return "identity-conflict";
-  if (prior === undefined) return undefined;
-  const sameTurn = prior.chatId === intent.chatId && prior.turnRef === intent.turnRef;
-  const compatible = sameTurn
-    ? prior.phase === "prepared" && sameMutationIdentity(prior, intent)
-    : canReprepareEffect(prior, intent);
-  return compatible ? undefined : "identity-conflict";
-}
-
-function competingTurnEffect(
-  record: ChatToolMutationRecord | undefined,
-  intent: McpChatToolMutationIntent,
-): ManagedEffectRefusal | undefined {
-  if (record === undefined || record.invocationId === intent.invocationId) return undefined;
-  if (record.outcome === "rejected") return "turn-effect-rejected";
-  if (record.outcome === "not-dispatched") return "turn-effect-not-dispatched";
-  return "turn-effect-conflict";
-}
-
-function holdsTurnReservation(
-  record: ChatToolMutationRecord | undefined,
-  intent: ChatToolMutationIntent,
-): boolean {
-  return (
-    record?.phase === "prepared" &&
-    record.chatId === intent.chatId &&
-    record.turnRef === intent.turnRef
-  );
-}
-
-function sameTurnPreparation(
-  record: ChatToolMutationRecord,
-  intent: ChatToolMutationIntent,
-  durableEffect: boolean,
-): boolean {
-  return (
-    (!durableEffect || record.invocationId === intent.invocationId) &&
-    sameMutationIdentity(record, intent)
-  );
-}
-
-/** One SQLite commit precedes every possible external effect; nested savepoints are insufficient. */
-class MutationStore implements ChatToolMutationStore {
-  constructor(
-    private readonly db: DatabaseSync,
-    private readonly now: () => number,
-    private readonly log: ServerLogSink,
-  ) {}
-  find(invocationId: string): ChatToolMutationRecord | undefined {
-    return rowRecord(
-      this.db
-        .prepare(`SELECT ${COLUMNS} FROM chat_tool_mutations WHERE invocation_id = ?`)
-        .get(invocationId),
-    );
-  }
-  preparedNative(
-    input: Parameters<NonNullable<ChatToolMutationStore["preparedNative"]>>[0],
-  ): ChatToolMutationRecord | undefined {
-    const rows = this.db
-      .prepare(
-        `SELECT ${COLUMNS} FROM chat_tool_mutations WHERE consumer_kind='coding'
-      AND coding_run_id=? AND native_session_id=? AND server_name=? AND tool_name=? AND native_arguments_digest=? AND turn_ref=? AND phase='prepared' LIMIT 2`,
-      )
-      .all(
-        input.runId,
-        input.sessionId,
-        input.serverName,
-        input.toolName,
-        input.argumentsDigest,
-        input.turnRef,
-      );
-    return rows.length === 1 ? rowRecord(rows[0]) : undefined;
-  }
-  unsettledNative(runId: string): readonly ChatToolMutationRecord[] {
-    return this.db
-      .prepare(
-        `SELECT ${COLUMNS} FROM chat_tool_mutations WHERE consumer_kind='coding' AND coding_run_id=?
-      AND (phase IN ('dispatched','acknowledged') OR outcome IN ('unknown','succeeded-unconfirmed')) LIMIT 257`,
-      )
-      .all(runId)
-      .map((row) => rowRecord(row))
-      .filter((row): row is ChatToolMutationRecord => row !== undefined);
-  }
-  private requireRecord(invocationId: string): ChatToolMutationRecord {
-    const record = this.find(invocationId);
-    if (record === undefined) throw journalConflict();
-    return record;
-  }
-  prepare(intent: ChatToolMutationIntent): ChatToolMutationPreparation {
-    return this.prepareIntent(intent, false);
-  }
-  checkRetryableEffect(intent: McpChatToolMutationIntent): ManagedEffectRefusal | undefined {
-    const prior = this.find(intent.invocationId);
-    const conflict =
-      effectConflict(prior, intent) ?? competingTurnEffect(this.findTurnEffect(intent), intent);
-    if (conflict !== undefined) return conflict;
-    if (holdsTurnReservation(prior, intent))
-      return turnBarrier(this.db, intent) === undefined ? undefined : "turn-blocked";
-    const refusal = blockedTurn(this.db, intent);
-    if (refusal?.kind !== "blocked") return undefined;
-    return refusal.reason === "capacity" ? "turn-capacity" : "turn-blocked";
-  }
-  prepareRetryableEffect(intent: McpChatToolMutationIntent): ChatToolMutationPreparation {
-    if (!supportsRetryableEffect(intent)) throw journalConflict();
-    return this.prepareIntent(intent, true);
-  }
-  private findTurnEffect(intent: ChatToolMutationIntent): ChatToolMutationRecord | undefined {
-    return rowRecord(
-      this.db
-        .prepare(`SELECT ${COLUMNS} FROM chat_tool_mutations WHERE ${TURN} AND action_digest = ?`)
-        .get(intent.chatId, intent.turnRef, intent.actionDigest),
-    );
-  }
-  private prepareIntent(
-    intent: ChatToolMutationIntent,
-    retryAcrossTurns: boolean,
-  ): ChatToolMutationPreparation {
-    validateMutationIntent(intent);
-    const result = durableWrite(this.db, (): ChatToolMutationPreparation => {
-      const prior = this.findTurnEffect(intent);
-      if (prior !== undefined && !retryableAttachment(prior, intent)) {
-        if (!sameTurnPreparation(prior, intent, retryAcrossTurns)) throw journalConflict();
-        return { kind: "replayed", record: prior };
-      }
-      // Reading this exact durable outcome grants no new effect, including after turn recovery.
-      // Retiring/retrying an attachment and preparing any new write still require a current turn.
-      assertCurrentTurn(this.db, intent);
-      if (prior !== undefined) this.retire(prior);
-      const blocked = blockedTurn(this.db, intent);
-      if (blocked !== undefined) return blocked;
-      const existingInvocation = this.find(intent.invocationId);
-      if (existingInvocation !== undefined) {
-        if (!retryAcrossTurns || !canReprepareEffect(existingInvocation, intent))
-          throw journalConflict();
-        this.archiveSettledAttempt(existingInvocation);
-      }
-      const createdAt = timestamp(this.now);
-      this.insertPrepared(intent, createdAt);
-      return { kind: "prepared", record: this.requireRecord(intent.invocationId) };
-    });
-    if (result.kind !== "blocked") recordChatToolMutation(this.log, result.record, result.kind);
-    return result;
-  }
-  /** Keep the historical attempt and free the effect id for a fresh human turn. */
-  private archiveSettledAttempt(record: ChatToolMutationRecord): void {
-    const archivedId = createHash("sha256")
-      .update(JSON.stringify([record.invocationId, record.chatId, record.turnRef]))
-      .digest("hex");
-    this.db
-      .prepare(
-        "UPDATE chat_tool_mutations SET invocation_id = ?, phase = 'settled', outcome = ?, updated_at = ? WHERE invocation_id = ?",
-      )
-      .run(
-        archivedId,
-        record.outcome ?? "not-dispatched",
-        timestamp(this.now, record.updatedAt),
-        record.invocationId,
-      );
-  }
-  /**
-   * A refused or never-sent attachment left no remote effect, and the model is told to request it
-   * again after correcting the file; the retry is a new call and must not replay that refusal. The
-   * old record keeps its identity and outcome under a retired action digest (#4176).
-   */
-  private retire(record: ChatToolMutationRecord): void {
-    this.db
-      .prepare("UPDATE chat_tool_mutations SET action_digest = ? WHERE invocation_id = ?")
-      .run(
-        createHash("sha256")
-          .update(`${record.actionDigest}:retired:${record.invocationId}`)
-          .digest("hex"),
-        record.invocationId,
-      );
-  }
-  private insertPrepared(intent: ChatToolMutationIntent, createdAt: number): void {
-    this.db
-      .prepare(
-        `INSERT INTO chat_tool_mutations (invocation_id, chat_id, user_message_id, turn_ref, actor_id, pod_id, binding_generation, authentication_generation, authority_digest, action_digest, operation, correlation_id, phase, created_at, updated_at, source_kind, configuration_digest, server_name, tool_name, consumer_kind, coding_run_id, native_session_id, native_message_id, native_call_id, native_arguments_digest, native_mcp_action_digest, batch_digest) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      )
-      .run(
-        intent.invocationId,
-        intent.chatId,
-        intent.userMessageId,
-        intent.turnRef,
-        intent.actorId,
-        intent.podId,
-        intent.bindingGeneration,
-        intent.credentialGeneration,
-        intent.authorityDigest,
-        intent.actionDigest,
-        intent.operation,
-        intent.correlationId,
-        createdAt,
-        createdAt,
-        intent.sourceKind ?? "jira",
-        intent.sourceKind === "configured-mcp" ? intent.configurationDigest : null,
-        intent.sourceKind === "configured-mcp" ? intent.serverName : null,
-        intent.sourceKind === "configured-mcp" ? intent.toolName : null,
-        ...consumerColumns(intent),
-        intent.batchDigest ?? null,
-      );
-  }
-  gitHubNativeEffectId(invocationId: string): number | undefined {
-    const row = this.db
-      .prepare(
-        "SELECT native_effect_id AS effectId FROM chat_tool_github_receipts WHERE invocation_id = ?",
-      )
-      .get(invocationId);
-    return typeof row?.effectId === "number" ? row.effectId : undefined;
-  }
-  gitHubCreationReceipt(invocationId: string): GitHubCreationReceipt | undefined {
-    const row = this.db
-      .prepare(
-        "SELECT native_effect_id AS id, native_resource_number AS number FROM chat_tool_github_receipts WHERE invocation_id = ?",
-      )
-      .get(invocationId);
-    return typeof row?.id === "number" && typeof row.number === "number"
-      ? { id: row.id, number: row.number }
-      : undefined;
-  }
-  private assertCreationReceipt(invocationId: string, expected: GitHubCreationReceipt): void {
-    const current = this.gitHubCreationReceipt(invocationId);
-    if (current?.id !== expected.id || current.number !== expected.number) throw journalConflict();
-  }
-  private assertReplayReceipt(
-    invocationId: string,
-    id: number | undefined,
-    number: number | undefined,
-  ): void {
-    if (id === undefined) return;
-    if (number !== undefined) this.assertCreationReceipt(invocationId, { id, number });
-    else if (this.gitHubNativeEffectId(invocationId) !== id) throw journalConflict();
-  }
-  beginDispatch(invocationId: string, guard: () => boolean): boolean {
+function mapError<Args extends unknown[], Result>(
+  run: (...args: Args) => Result,
+): (...args: Args) => Result {
+  return (...args) => {
     try {
-      const record = durableWrite(this.db, (): ChatToolMutationRecord | undefined => {
-        const current = this.requireRecord(invocationId);
-        if (current.phase !== "prepared") return undefined;
-        assertCurrentTurn(this.db, current);
-        if (turnBarrier(this.db, current) !== undefined) return undefined;
-        // A synchronous guard may atomically redeem an approval in this same transaction.
-        if (!guardApproved(guard())) throw new GuardDenied();
-        this.db
-          .prepare(
-            "UPDATE chat_tool_mutations SET phase = 'dispatched', updated_at = ? WHERE invocation_id = ?",
-          )
-          .run(timestamp(this.now, current.updatedAt), invocationId);
-        return this.requireRecord(invocationId);
-      });
-      if (record === undefined) return false;
-      recordChatToolMutation(this.log, record, "dispatched");
-      return true;
+      return run(...args);
     } catch (error) {
-      if (error instanceof GuardDenied) return false;
+      if (error instanceof MutationJournalError) throw uiJournalError(error);
       throw error;
     }
-  }
-  acknowledge(invocationId: string, httpStatus: number): ChatToolMutationRecord {
-    if (!Number.isInteger(httpStatus) || httpStatus < 100 || httpStatus > 599)
-      throw journalConflict();
-    const change = durableWrite(this.db, (): MutationChange => {
-      const current = this.requireRecord(invocationId);
-      if (current.sourceKind === "configured-mcp") throw journalConflict();
-      if (current.httpStatus !== null) {
-        if (current.httpStatus !== httpStatus) throw journalConflict();
-        return { record: current, event: "replayed" };
-      }
-      if (current.phase !== "dispatched") throw journalConflict();
-      this.db
-        .prepare(
-          "UPDATE chat_tool_mutations SET phase = ?, http_status = ?, updated_at = ? WHERE invocation_id = ?",
-        )
-        .run(
-          acknowledgedStatus(httpStatus) ? "acknowledged" : "dispatched",
-          httpStatus,
-          timestamp(this.now, current.updatedAt),
-          invocationId,
-        );
-      return { record: this.requireRecord(invocationId), event: "response" };
-    });
-    recordChatToolMutation(this.log, change.record, change.event);
-    return change.record;
-  }
-  acknowledgeMcp(
-    invocationId: string,
-    success: boolean,
-    gitHubNativeEffectId?: number,
-    nativeResourceNumber?: number,
-  ): ChatToolMutationRecord {
-    const protocolOutcome = success ? "success" : "error";
-    const change = durableWrite(this.db, (): MutationChange => {
-      const current = this.requireRecord(invocationId);
-      if (current.sourceKind !== "configured-mcp") throw journalConflict();
-      assertGitHubNativeEffect(current, success, gitHubNativeEffectId);
-      assertGitHubResourceNumber(current, gitHubNativeEffectId, nativeResourceNumber);
-      if (current.protocolOutcome !== null) {
-        if (current.protocolOutcome !== protocolOutcome) throw journalConflict();
-        this.assertReplayReceipt(invocationId, gitHubNativeEffectId, nativeResourceNumber);
-        return { record: current, event: "replayed" };
-      }
-      if (current.phase !== "dispatched") throw journalConflict();
-      if (gitHubNativeEffectId !== undefined) {
-        this.db
-          .prepare(
-            "INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id, native_resource_number) VALUES (?, ?, ?)",
-          )
-          .run(invocationId, gitHubNativeEffectId, nativeResourceNumber ?? null);
-      }
-      this.db
-        .prepare(
-          "UPDATE chat_tool_mutations SET phase = ?, protocol_outcome = ?, updated_at = ? WHERE invocation_id = ?",
-        )
-        .run(
-          success ? "acknowledged" : "dispatched",
-          protocolOutcome,
-          timestamp(this.now, current.updatedAt),
-          invocationId,
-        );
-      return { record: this.requireRecord(invocationId), event: "response" };
-    });
-    recordChatToolMutation(this.log, change.record, change.event);
-    return change.record;
-  }
-  /** Requires definitive non-effect evidence from the managed transport. */
-  settleManagedNonEffect(
-    invocationId: string,
-    evidence: Parameters<ChatToolMutationStore["settleManagedNonEffect"]>[1],
-  ): void {
-    if (evidence.kind === "rejected" && !definitiveNativeRefusalStatus(evidence.status))
-      throw journalConflict();
-    const record = durableWrite(this.db, (): ChatToolMutationRecord => {
-      const current = this.requireRecord(invocationId);
-      if (
-        current.sourceKind !== "configured-mcp" ||
-        !supportsRetryableEffect(current) ||
-        current.phase !== "dispatched" ||
-        current.protocolOutcome !== null
-      )
-        throw journalConflict();
-      this.db
-        .prepare(
-          "UPDATE chat_tool_mutations SET phase = 'settled', outcome = ?, updated_at = ? WHERE invocation_id = ?",
-        )
-        .run(evidence.kind, timestamp(this.now, current.updatedAt), invocationId);
-      return this.requireRecord(invocationId);
-    });
-    recordChatToolMutation(this.log, record, "settled");
-  }
-  /** Reconcile an attempted managed write after the provider proves its exact effect. */
-  acknowledgeManagedReadback(invocationId: string, receipt?: GitHubCreationReceipt): void {
-    const change = durableWrite(this.db, (): MutationChange => {
-      const prior = this.requireRecord(invocationId);
-      if (!supportsRetryableEffect(prior) || prior.phase === "prepared") throw journalConflict();
-      if (receipt) this.assertCreationReceipt(invocationId, receipt);
-      if (prior.outcome === "succeeded") return { record: prior, event: "replayed" };
-      if (
-        prior.phase === "settled" &&
-        prior.outcome !== "unknown" &&
-        prior.outcome !== "succeeded-unconfirmed"
-      )
-        throw journalConflict();
-      this.db
-        .prepare(
-          "UPDATE chat_tool_mutations SET phase = 'settled', outcome = 'succeeded', protocol_outcome = 'success', updated_at = ? WHERE invocation_id = ?",
-        )
-        .run(timestamp(this.now, prior.updatedAt), invocationId);
-      return { record: this.requireRecord(invocationId), event: "settled" };
-    });
-    recordChatToolMutation(this.log, change.record, change.event);
-  }
-  settle(
-    invocationId: string,
-    outcome: ConnectorMutationOutcome,
-    links?: ChatToolMutationLinkCounts,
-    evidence?: ChatToolMutationSettleEvidence,
-    refusal?: ChatToolMutationLocalRefusal,
-    metrics?: ChatToolMutationMetrics,
-  ): ChatToolMutationRecord {
-    const change = durableWrite(this.db, (): MutationChange => {
-      const current = this.requireRecord(invocationId);
-      validateMutationSettlement(current, outcome, evidence?.jiraErrorDocument === true);
-      if (current.phase === "settled") return { record: current, event: "replayed" };
-      this.db
-        .prepare(
-          "UPDATE chat_tool_mutations SET phase = 'settled', outcome = ?, updated_at = ? WHERE invocation_id = ?",
-        )
-        .run(outcome, timestamp(this.now, current.updatedAt), invocationId);
-      return { record: this.requireRecord(invocationId), event: "settled" };
-    });
-    const settled = change.event === "settled";
-    recordChatToolMutation(
-      this.log,
-      change.record,
-      change.event,
-      settled ? links : undefined,
-      settled ? refusal : undefined,
-      settled ? metrics : undefined,
-    );
-    return change.record;
-  }
+  };
 }
 
-function definitiveNativeRefusalStatus(status: number): boolean {
-  return Number.isInteger(status) && status >= 400 && status < 500 && status !== 408;
-}
-
-function guardApproved(result: unknown): boolean {
-  return result === true;
-}
 export function createChatToolMutationStore(
   db: DatabaseSync,
   now: () => number,
   log: ServerLogSink = processServerLogSink(),
 ): ChatToolMutationStore {
-  return new MutationStore(db, now, log);
+  const store = createConnectorMutationStore(
+    db,
+    now,
+    (...event) => {
+      recordChatToolMutation(log, ...event);
+    },
+    (intent) => isCurrentTurn(db, intent),
+  );
+  return {
+    find: mapError(store.find.bind(store)),
+    prepare: mapError(store.prepare.bind(store)),
+    checkRetryableEffect: mapError(store.checkRetryableEffect.bind(store)),
+    prepareRetryableEffect: mapError(store.prepareRetryableEffect.bind(store)),
+    settleManagedNonEffect: mapError(store.settleManagedNonEffect.bind(store)),
+    acknowledgeManagedReadback: mapError(store.acknowledgeManagedReadback.bind(store)),
+    gitHubCreationReceipt: mapError(store.gitHubCreationReceipt.bind(store)),
+    gitHubNativeEffectId: mapError(store.gitHubNativeEffectId.bind(store)),
+    beginDispatch: mapError(store.beginDispatch.bind(store)),
+    acknowledge: mapError(store.acknowledge.bind(store)),
+    acknowledgeMcp: mapError(store.acknowledgeMcp.bind(store)),
+    settle: mapError(store.settle.bind(store)),
+    preparedNative: mapError(store.preparedNative.bind(store)),
+    unsettledNative: mapError(store.unsettledNative.bind(store)),
+  };
 }

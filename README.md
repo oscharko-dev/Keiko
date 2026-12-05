@@ -117,6 +117,9 @@ Then start Keiko with `keiko start`. New Terminal windows find `node`, `npm` and
 
 Connected folders do not need Git metadata or a `package.json`. Run `npx keiko init` only if you want to add optional commands to an existing Node.js project. `npx keiko start` and `npx keiko restart`, including the generated `keiko:start` project script, open an authenticated browser session at `http://127.0.0.1:1983` by default. Use `--no-open` for a headless start. `npx keiko stop` shuts it down, and `npx keiko start --port <n>` picks another port. Requires Node.js `>=26.13.1 <27`; the desktop packages bring their own runtime. On macOS (Apple Silicon or Intel) and on Windows x64, npm selects the optional coding-runtime package for the computer, and Keiko verifies its contents before use. A missing or unsupported runtime is reported as unavailable; installing Keiko does not bypass platform checks. Update an npm installation with `keiko update apply`, then `keiko restart`.
 
+Keiko includes the Jira and GitHub connectors. To use the connectors from another local MCP
+client, see the [standalone connector guide](https://github.com/oscharko-dev/Keiko/blob/dev/docs/standalone-connector-mcp.md).
+
 ## Honest limits
 
 - The Linux package is a community tier. It keeps what it does today, but new features that depend on the operating system are built and qualified for macOS and Windows first and may not reach Linux ([ADR-0183](https://github.com/oscharko-dev/Keiko/blob/dev/docs/adr/ADR-0183-linux-desktop-community-tier.md)).

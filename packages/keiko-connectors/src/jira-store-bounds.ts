@@ -17,7 +17,10 @@ function largestOwner(entries: Iterable<OwnedBytes>): string | undefined {
  * nothing left to evict stops there.
  */
 export function trimOwnedBytes<Entry extends OwnedBytes>(
-  entries: Map<string, Entry>,
+  entries: {
+    readonly values: () => Iterable<Entry>;
+    readonly delete: (id: string) => boolean;
+  },
   limit: number,
   evictFor: (owner: string) => Entry | undefined,
 ): void {

@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import {
   MANAGED_MCP_PROTOCOL_VERSION,
   type ManagedMcpHost,
@@ -8,7 +8,6 @@ import {
   type ManagedMcpLogPort,
   type ManagedMcpProvider,
   type ManagedMcpTool,
-  type ManagedMcpToolResult,
   type ManagedMcpToolDeclaration,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import {
@@ -18,53 +17,13 @@ import {
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { recordManagedMcp } from "./activity.js";
 import { mcpRequestTimeouts } from "./request-timeouts.js";
+import { capturedResult, hasReservedArgument, validatorFor } from "./tool-validation.js";
 import { ManagedMcpError, definitionIdentity, toolDefinition, toolsOf } from "./definitions.js";
 
 import { deepFreeze, isDeepFrozen } from "@oscharko-dev/keiko-contracts/runtime/deep-freeze";
 
 const INTERNAL_URL = "https://keiko-managed.invalid/mcp";
 const SERVER_INFO = { name: "keiko-managed", version: "1" };
-const RESERVED_ARGUMENTS = new Set([
-  "authRef",
-  "credentialRef",
-  "baseUrl",
-  "destination",
-  "binding",
-  "consumer",
-  "authority",
-  "context",
-  "_meta",
-]);
-
-type SchemaValidator = ReturnType<typeof fromJsonSchema<CatalogJsonObject>>;
-/** Compiled schemas are pure and immutable, so equal schema content shares one compilation. */
-const VALIDATORS_MAX = 1024;
-const validatorsByIdentity = new WeakMap<object, SchemaValidator>();
-const validatorsByContent = new Map<string, SchemaValidator>();
-
-/**
- * Compiling a JSON Schema is the dominant cost of building a host's SDK server, which the
- * stateless handler does for every request (initialize, list, each call), and every turn admits
- * its own host over the same descriptors. Reuse the validator by object identity, then by
- * canonical content; the content cache is bounded and evicts the oldest entry.
- */
-function validatorFor(schema: CatalogJsonObject): SchemaValidator {
-  const known = validatorsByIdentity.get(schema);
-  if (known !== undefined) return known;
-  const key = canonicalise(schema);
-  let validator = validatorsByContent.get(key);
-  if (validator === undefined) {
-    validator = fromJsonSchema<CatalogJsonObject>(schema);
-    if (validatorsByContent.size >= VALIDATORS_MAX) {
-      const oldest = validatorsByContent.keys().next();
-      if (oldest.done !== true) validatorsByContent.delete(oldest.value);
-    }
-    validatorsByContent.set(key, validator);
-  }
-  validatorsByIdentity.set(schema, validator);
-  return validator;
-}
-
 function failure(error: unknown, signal?: AbortSignal): ManagedMcpError {
   if (signal?.aborted) return new ManagedMcpError("aborted");
   return error instanceof ManagedMcpError ? error : new ManagedMcpError("protocol-error");
@@ -80,22 +39,6 @@ function withSignal<Context extends ManagedMcpInvocationContext>(
     signal,
     beforeEffect: () => !signal.aborted && context.beforeEffect() && !signal.aborted,
   };
-}
-
-async function capturedResult<Context extends ManagedMcpInvocationContext>(
-  tool: ManagedMcpTool<Context>,
-  result: ManagedMcpToolResult,
-): Promise<CatalogJsonObject> {
-  const encoded = JSON.stringify(result.data);
-  if (Buffer.byteLength(encoded) > tool.descriptor.bounds.maxResultBytes)
-    throw new ManagedMcpError("protocol-error");
-  // Capture before the asynchronous validator so a provider cannot mutate an admitted result.
-  const captured: unknown = JSON.parse(encoded);
-  const validated = await validatorFor(tool.descriptor.resultSchema)["~standard"].validate(
-    captured,
-  );
-  if (validated.issues !== undefined) throw new ManagedMcpError("protocol-error");
-  return validated.value;
 }
 
 function sameProtocolMetadata(
@@ -376,7 +319,7 @@ class ManagedHost<Context extends ManagedMcpInvocationContext> implements Manage
       if (!this.#admitted) throw new ManagedMcpError("not-admitted");
       if (context.signal.aborted) throw new ManagedMcpError("aborted");
       if (
-        Object.keys(argumentsValue).some((key) => RESERVED_ARGUMENTS.has(key)) ||
+        hasReservedArgument(argumentsValue) ||
         !this.currentTools().some((tool) => tool.name === name)
       )
         throw new ManagedMcpError("invalid-arguments");

@@ -1,4 +1,5 @@
 export * from "./canonicalUriSegment.js";
+export { resolveConnectorAddressClass } from "./connectorEgress.js";
 export {
   requestGatewayGitHubRead,
   requestGatewayGitHubWrite,

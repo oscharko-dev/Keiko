@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const scriptPath = resolve(repoRoot, "scripts", "check-package-surface.mjs");
 const rulesPath = resolve(repoRoot, "scripts", "package-surface-rules.mjs");
+const releasePolicyPath = resolve(repoRoot, "scripts", "release-workspace-policy.mjs");
 
 describe("check-package-surface script", () => {
   it("exists at the expected path", () => {
@@ -45,9 +46,10 @@ describe("check-package-surface script", () => {
 
   it("keeps the editor package as an explicit non-bundled workspace exclusion", () => {
     const source = readFileSync(scriptPath, "utf8");
-    expect(source).toContain("EXPECTED_BUNDLE_EXCLUSIONS");
-    expect(source).toContain("@oscharko-dev/keiko-editor");
-    expect(source).toContain("Issue #1191");
+    const policy = readFileSync(releasePolicyPath, "utf8");
+    expect(source).toContain('from "./release-workspace-policy.mjs"');
+    expect(source).toContain("explicitPrivateWorkspaceExclusions.get(workspaceName)");
+    expect(policy).toMatch(/\[\s*"@oscharko-dev\/keiko-editor",\s*"[^"\n]*\(Issue #1191\)"/u);
   });
 
   it("rejects bundled optional native canvas payloads and any native addon binary", () => {

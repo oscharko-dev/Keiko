@@ -87,6 +87,20 @@ const THREAD_INDEX = githubWriteOperations.find(({ tool }) => tool === "github.r
 if (THREAD_INDEX === undefined) throw new Error("Missing GitHub thread resolution operation");
 export const GITHUB_RESOLVE_THREAD = THREAD_INDEX.declaration;
 
+/** Standalone discovery wraps these same governed operations in its compact stdio catalog.
+ * Its client has no independently verified human-authored merge command. */
+export function createConfirmedGitHubOperations<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+): readonly ManagedMcpTool<Context>[] {
+  return githubWriteOperations
+    .filter(({ tool }) => tool !== "github.merge-pull-request")
+    .map((entry) => ({
+      ...entry.declaration,
+      execute: (args, context) =>
+        observeWrite(options, entry, { ...args, operation: entry.tool }, context),
+    }));
+}
+
 export function createGitHubWriteDispatcher<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
 ): ManagedMcpTool<Context> {
@@ -120,21 +134,21 @@ async function observeWrite<Context extends ManagedMcpInvocationContext>(
   context: Context,
 ): Promise<ManagedMcpToolResult> {
   let reason: string | undefined = "internal";
-  let possible = false;
+  const dispatch = { possible: false };
   try {
     context.signal.throwIfAborted();
     const result = await execute(options, entry, args, context, (next) => {
-      possible = next;
+      dispatch.possible = next;
     });
     if (result.data.outcome === "completed") reason = undefined;
     else if (typeof result.data.reason === "string") reason = result.data.reason;
     else {
-      reason = possible ? "outcome-unknown" : "internal";
+      reason = dispatch.possible ? "outcome-unknown" : "internal";
       return refused(entry.tool, reason);
     }
     return result;
   } catch (error) {
-    reason = failureReason(error, context.signal, possible);
+    reason = failureReason(error, context.signal, dispatch.possible);
     throw error;
   } finally {
     let outcome: "completed" | "uncertain" | "refused" = "refused";
