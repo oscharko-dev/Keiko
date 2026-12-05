@@ -320,7 +320,8 @@ export function recordEverydayGitHubWrite(
   outcome: Outcome,
   reason?: string,
 ): void {
-  const failure = outcome === "completed" ? undefined : safeReason(reason) ? reason : "internal";
+  let failure: Reason | undefined;
+  if (outcome !== "completed") failure = safeReason(reason) ? reason : "internal";
   const facts: Facts = {
     outcome,
     ...(failure === undefined ? {} : { reason: failure }),
