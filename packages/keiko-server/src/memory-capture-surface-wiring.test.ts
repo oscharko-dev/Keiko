@@ -342,6 +342,7 @@ describe("post-commit capture-surface attribution", () => {
       const vault = makeVault(evidence);
       const content = "Remember that I prefer diagrams.";
       const deps = depsFor(vault, evidence, modelFact("I prefer diagrams."));
+      deps.store.updateMemoryAutonomyPolicy("supervised-coding", 0);
       const { chatId, projectPath } = storeTurn(deps, content);
       deps.store.updateChat(chatId, scopes);
       const ctx = makeRouteContext("/api/memory/capture-from-conversation");
@@ -351,7 +352,7 @@ describe("post-commit capture-surface attribution", () => {
       ctx.req.push(null);
       expect((await handleMemoryCaptureFromConversation(ctx, deps)).status).toBe(200);
       expect(vault.listMemoriesAcrossScopes(vault.listMemoryScopes())).toMatchObject([
-        { provenance: { sourceSurface: surface } },
+        { status: "accepted", provenance: { sourceSurface: surface } },
       ]);
     },
   );
