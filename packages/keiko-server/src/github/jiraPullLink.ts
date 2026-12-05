@@ -100,7 +100,7 @@ export function jiraPullLinkGuidance(plan: Plan): string {
     return "For a two-way link, ask for one Jira issue key and one pull request URL belonging to the attached GitHub Pod.";
   const current = plan.retained
     ? "This Chat retains GitHub content. If the Jira link is absent, explain that a new Chat with both Pods is required to create it. If the exact Jira link already exists, finish the GitHub direction."
-    : "Read the issue, actor, and existing remote links in Jira before any GitHub reads. When the exact link is absent, use jira_upsert_remote_link with expectAbsent true, the current actor, and the complete value below. Require independent readback.";
+    : "Read the actor and run jira_remote_links on the exact issue before any GitHub content reads. The turn verifies the native PR identity privately before a write. When the exact link is absent, use jira_upsert_remote_link with expectAbsent true, the current actor, and the complete value below. After confirmation, call jira_remote_links again on the same issue and global ID to verify the exact native value.";
   return [
     `For the requested two-way link of ${plan.issueKey} to ${plan.repository}#${String(plan.number)}, inspect the Jira remote link with the specified global ID. ${current}`,
     `Use this exact Jira remote link value: ${JSON.stringify(plan.value)}.`,

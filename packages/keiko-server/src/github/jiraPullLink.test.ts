@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { createJiraPullLinkSequence, verifyJiraLinkPull } from "./jiraPullLinkSequence.js";
+import { expect, it, vi } from "vitest";
 import { createGitHubRepositoryScope } from "@oscharko-dev/keiko-connectors/github-provider";
 import { planJiraPullLink, jiraPullLinkGuidance, jiraPullLinkCallAllowed } from "./jiraPullLink.js";
 const scope = createGitHubRepositoryScope([{ id: 4, owner: "team", name: "app" }], 4, 1);
@@ -79,3 +80,75 @@ it("admits the exact reciprocal comment with the Pod's default or an explicit re
   expect(allowed(args, nonDefault)).toBe(false);
   expect(allowed({ ...args, repository: "team/app" }, nonDefault)).toBe(true);
 });
+
+function pullResponse(kind: string): { status: number; body: unknown } {
+  if (kind === "missing-pr") return { status: 404, body: {} };
+  if (kind === "issue-instead-of-pr") return { status: 200, body: { number: 3 } };
+  return {
+    status: 200,
+    body: { number: 3, id: 27, base: { repo: { id: 4 } }, head: { sha: "a".repeat(40) } },
+  };
+}
+it.each([
+  "missing-pr",
+  "issue-instead-of-pr",
+  "missing-jira",
+  "declined-first",
+  "wrong-url",
+  "unordered",
+  "verified",
+] as const)(
+  "checks native identities and independent Jira readback before publishing either direction (%s)",
+  async (kind) => {
+    const plan = planJiraPullLink(input);
+    if (plan?.kind !== "links") throw new Error("Missing link plan");
+    const request = vi.fn(() =>
+      Promise.resolve({ kind: "response" as const, headers: new Headers(), ...pullResponse(kind) }),
+    );
+    const sequence = createJiraPullLinkSequence(plan, (item) => verifyJiraLinkPull(item, request));
+    const first = {
+      name: "jira_upsert_remote_link",
+      arguments: {
+        issueIdOrKey: plan.issueKey,
+        expectAbsent: true,
+        expectedActorKey: "actor",
+        value: plan.value,
+      },
+    };
+    const second = {
+      name: "github_write",
+      arguments: { operation: "github_comment_issue", number: 3, body: plan.issueUrl },
+    };
+    const observe = (items: unknown[]): void => {
+      sequence.observeJiraLinks(plan.issueKey, {
+        outcome: "succeeded",
+        issueId: "15",
+        issueKey: plan.issueKey,
+        items,
+      });
+    };
+    if (kind !== "missing-jira") observe([]);
+    const jira = vi.fn(),
+      github = vi.fn();
+    if (kind !== "unordered" && (await sequence.allows(first))) {
+      jira();
+      sequence.jiraSettled(kind !== "declined-first");
+      if (kind !== "declined-first")
+        observe([
+          {
+            reviewSnapshotAvailable: true,
+            reviewSnapshot: {
+              ...plan.value,
+              id: "18",
+              ...(kind === "wrong-url" ? { url: "https://other.invalid" } : {}),
+            },
+          },
+        ]);
+    }
+    if (await sequence.allows(second)) github();
+    expect(jira).toHaveBeenCalledTimes(
+      Number(["verified", "wrong-url", "declined-first"].includes(kind)),
+    );
+    expect(github).toHaveBeenCalledTimes(Number(kind === "verified"));
+  },
+);

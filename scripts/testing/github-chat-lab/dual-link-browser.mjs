@@ -121,6 +121,14 @@ async function decide(run, exchange, facts, seen) {
   requireLab(jiraPullLinkCallAllowed(plan, exchange.call), "link-approval-target-mismatch");
   if (exchange.approval.operation === "jira.upsert-remote-link") {
     requireLab(!(await jiraObservation(jira, plan)), "jira-link-already-present");
+    if (facts.decline) {
+      const review = run.region
+        .getByRole("region", { name: "Review Jira action", exact: true })
+        .last();
+      await review.getByRole("button", { name: "Decline this action", exact: true }).click();
+      seen.add(exchange.approval.approvalId);
+      return;
+    }
     return approveWorkflowExchange(
       run.region,
       exchange,
@@ -244,6 +252,34 @@ async function qualifiedJira(jiraDirectory) {
   return jira;
 }
 
+async function linkDecisions(options, jiraSession, prompt, facts, initial, signal) {
+  return withGitHubLabBrowser({ ...options, jiraSession }, async (run) => {
+    await createPod(run.page, facts.jira);
+    await focusWorkflowChat(run.page, run.context, run.chat.id);
+    await connectPodFromPanel(run.page, run.region, "Browser Jira");
+    await scriptLink(run, facts.jira, prompt, facts.plan, initial);
+    return submitAndObserve(run, prompt, facts, signal);
+  });
+}
+
+async function declineFirstLink(options, jiraSession, prompt, facts, initial, signal) {
+  if (initial.some(Boolean)) return;
+  const declined = await linkDecisions(
+    options,
+    jiraSession,
+    prompt,
+    { ...facts, decline: true },
+    initial,
+    signal,
+  );
+  requireLab(
+    declined === 1 &&
+      !(await jiraObservation(facts.jira, facts.plan)) &&
+      !(await pullObservation(facts.api, facts.plan, facts.target)),
+    "declined-link-changed-native-state",
+  );
+}
+
 export async function dualLinkWalk(options, access, jiraDirectory, signal) {
   const jira = await qualifiedJira(jiraDirectory);
   const api = access.reviewerApi;
@@ -271,22 +307,18 @@ export async function dualLinkWalk(options, access, jiraDirectory, signal) {
     ...jira,
     token: readPrivateFile(join(jira.directory, "secrets", "api-token")),
   };
-  return withGitHubLabBrowser({ ...options, jiraSession }, async (run) => {
-    await createPod(run.page, jira);
-    await focusWorkflowChat(run.page, run.context, run.chat.id);
-    await connectPodFromPanel(run.page, run.region, "Browser Jira");
-    await scriptLink(run, jira, prompt, plan, initial);
-    const decisions = await submitAndObserve(run, prompt, { jira, api, target, plan }, signal);
-    requireLab(decisions === initial.filter((value) => !value).length, "link-missing-confirmation");
-    requireLab(
-      (await jiraObservation(jira, plan)) && (await pullObservation(api, plan, target)),
-      "reciprocal-link-incomplete",
-    );
-    return {
-      tool: "github.comment-issue",
-      state: "jira-reciprocal-link",
-      passed: true,
-      nativeStatus: 200,
-    };
-  });
+  const facts = { jira, api, target, plan };
+  await declineFirstLink(options, jiraSession, prompt, facts, initial, signal);
+  const decisions = await linkDecisions(options, jiraSession, prompt, facts, initial, signal);
+  requireLab(decisions === initial.filter((value) => !value).length, "link-missing-confirmation");
+  requireLab(
+    (await jiraObservation(jira, plan)) && (await pullObservation(api, plan, target)),
+    "reciprocal-link-incomplete",
+  );
+  return {
+    tool: "github.comment-issue",
+    state: "jira-reciprocal-link",
+    passed: true,
+    nativeStatus: 200,
+  };
 }
