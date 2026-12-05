@@ -1,5 +1,5 @@
 import type { Duplex } from "node:stream";
-import type { WebSocket, RawData, WebSocketServer } from "ws";
+import { WebSocketServer, type WebSocket, type RawData } from "ws";
 import { resolveCorrelationId, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
   DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
@@ -42,7 +42,7 @@ export function rawDataByteLength(data: RawData): number {
   return Buffer.from(data).byteLength;
 }
 
-export function closeVoiceSockets(server: WebSocketServer): void {
+function closeVoiceSockets(server: WebSocketServer): void {
   for (const client of server.clients) client.close(1001, "server shutting down");
   server.close();
 }
@@ -100,15 +100,65 @@ export function acceptVoiceUpgrade(
 
 export type VoiceUpgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean;
 
-export function createVoiceUpgradeHandler(
+// What one voice transport fixes about its sockets: the ceiling, the largest frame, the liveness
+// sweep interval and the upgrade requests it owns.
+export interface VoiceSocketPlaneSpec extends VoiceUpgradeCeiling {
+  readonly maxFrameBytes: number;
+  readonly heartbeatIntervalMs: number;
+  readonly matches: (req: IncomingMessage) => boolean;
+}
+
+export interface VoiceSocketPlane {
+  readonly server: WebSocketServer;
+  readonly handleUpgrade: VoiceUpgradeHandler;
+  // Starts the liveness sweep on the first call; later calls change nothing.
+  readonly startHeartbeat: (sweep: () => void) => void;
+  // Shutdown: stops the sweep and closes every socket.
+  readonly close: () => void;
+}
+
+interface VoiceHeartbeat {
+  readonly start: (sweep: () => void) => void;
+  readonly stop: () => void;
+}
+
+function createVoiceHeartbeat(intervalMs: number): VoiceHeartbeat {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  return {
+    start: (sweep): void => {
+      if (timer !== undefined) return;
+      timer = setInterval(sweep, intervalMs);
+      // Do not keep the Node process alive solely for the heartbeat.
+      timer.unref();
+    },
+    stop: (): void => {
+      if (timer === undefined) return;
+      clearInterval(timer);
+      timer = undefined;
+    },
+  };
+}
+
+// The socket server of one voice transport, the upgrade handler that admits into it and its
+// liveness sweep. Both transports build theirs here, so the ceiling is checked the same way for each.
+export function createVoiceSocketPlane(
   context: VoiceUpgradeContext,
-  ceiling: VoiceUpgradeCeiling,
-  server: WebSocketServer,
-  matches: (req: IncomingMessage) => boolean,
+  spec: VoiceSocketPlaneSpec,
   onConnection: (ws: WebSocket, deps: UiHandlerDeps, correlationId: string) => void,
-): VoiceUpgradeHandler {
-  return (req, socket, head) =>
-    matches(req) && acceptVoiceUpgrade(context, ceiling, server, req, socket, head, onConnection);
+): VoiceSocketPlane {
+  const server = new WebSocketServer({ maxPayload: spec.maxFrameBytes, noServer: true });
+  const heartbeat = createVoiceHeartbeat(spec.heartbeatIntervalMs);
+  return {
+    server,
+    handleUpgrade: (req, socket, head) =>
+      spec.matches(req) &&
+      acceptVoiceUpgrade(context, spec, server, req, socket, head, onConnection),
+    startHeartbeat: heartbeat.start,
+    close: (): void => {
+      heartbeat.stop();
+      closeVoiceSockets(server);
+    },
+  };
 }
 
 // Both voice transports (dialogue control and live dictation) admit a socket through the helpers

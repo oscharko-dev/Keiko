@@ -1,7 +1,6 @@
 import {
   rawDataToString,
   rawDataByteLength,
-  closeVoiceSockets,
   closeRejectedSocket,
   isRejectedVoiceSocket,
   rejectVoiceOpening,
@@ -9,7 +8,9 @@ import {
   type VoiceOpeningRefusalReason,
   startVoiceInitialFrameDeadline,
   VOICE_INITIAL_FRAME_TIMEOUT_MS,
-  createVoiceUpgradeHandler,
+  createVoiceSocketPlane,
+  type VoiceSocketPlane,
+  type VoiceSocketPlaneSpec,
   type VoiceUpgradeHandler,
 } from "./voice-transport.js";
 // BFF live dictation control plane (Keiko Voice P3). This is intentionally narrower than the
@@ -19,7 +20,7 @@ import {
 // persisted transcripts.
 
 import type { IncomingMessage } from "node:http";
-import { WebSocketServer, type RawData, type WebSocket as WsSocket } from "ws";
+import type { RawData, WebSocket as WsSocket } from "ws";
 import {
   findConfiguredCapability,
   requestRealtimeNegotiation,
@@ -470,45 +471,33 @@ interface LiveDictationConnectionState {
   activeSession: boolean;
 }
 
+const LIVE_DICTATION_SOCKETS: VoiceSocketPlaneSpec = {
+  transport: "live-dictation",
+  maxOpenSockets: MAX_OPEN_LIVE_DICTATION_SOCKETS,
+  maxFrameBytes: MAX_VOICE_CONTROL_FRAME_BYTES,
+  heartbeatIntervalMs: 15_000,
+  matches: isLiveTranscribeUpgrade,
+};
+
 class VoiceLiveDictationPlaneImpl implements VoiceControlPlane {
-  private readonly wss = new WebSocketServer({
-    maxPayload: MAX_VOICE_CONTROL_FRAME_BYTES,
-    noServer: true,
-  });
+  private readonly plane: VoiceSocketPlane;
   private readonly activeSessionSockets = new Set<WsSocket>();
-  private heartbeat: ReturnType<typeof setInterval> | undefined;
 
   public readonly handleUpgrade: VoiceUpgradeHandler;
 
   constructor(private readonly planeDeps: VoiceLiveDictationPlaneDeps) {
-    this.handleUpgrade = createVoiceUpgradeHandler(
+    this.plane = createVoiceSocketPlane(
       planeDeps,
-      { transport: "live-dictation", maxOpenSockets: MAX_OPEN_LIVE_DICTATION_SOCKETS },
-      this.wss,
-      isLiveTranscribeUpgrade,
+      LIVE_DICTATION_SOCKETS,
       (ws, deps, correlationId) => {
         this.onConnection(ws, deps, correlationId);
       },
     );
+    this.handleUpgrade = this.plane.handleUpgrade;
   }
 
   closeAll(): void {
-    if (this.heartbeat !== undefined) {
-      clearInterval(this.heartbeat);
-      this.heartbeat = undefined;
-    }
-    closeVoiceSockets(this.wss);
-  }
-
-  private startHeartbeat(): void {
-    if (this.heartbeat !== undefined) {
-      return;
-    }
-    const timer = setInterval(() => {
-      sweepControlHeartbeat(this.wss.clients as Set<AliveControlSocket>);
-    }, 15_000);
-    timer.unref();
-    this.heartbeat = timer;
+    this.plane.close();
   }
 
   private attachHeartbeat(ws: WsSocket): void {
@@ -517,7 +506,9 @@ class VoiceLiveDictationPlaneImpl implements VoiceControlPlane {
     ws.on("pong", () => {
       live.isAlive = true;
     });
-    this.startHeartbeat();
+    this.plane.startHeartbeat(() => {
+      sweepControlHeartbeat(this.plane.server.clients as Set<AliveControlSocket>);
+    });
   }
 
   private buildNegotiate(

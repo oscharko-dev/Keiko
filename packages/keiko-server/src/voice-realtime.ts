@@ -1,10 +1,11 @@
 import {
   rawDataToString,
   rawDataByteLength,
-  closeVoiceSockets,
   closeRejectedSocket,
   isRejectedVoiceSocket,
-  createVoiceUpgradeHandler,
+  createVoiceSocketPlane,
+  type VoiceSocketPlane,
+  type VoiceSocketPlaneSpec,
   rejectVoiceOpening,
   rejectVoiceSocketForCapacity,
   type VoiceOpeningRefusalReason,
@@ -33,7 +34,7 @@ import {
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { createHash } from "node:crypto";
-import { WebSocketServer, type RawData, type WebSocket as WsSocket } from "ws";
+import type { RawData, WebSocket as WsSocket } from "ws";
 import {
   findConfiguredCapability,
   requestRealtimeNegotiation,
@@ -858,49 +859,33 @@ function newSessionState(
   };
 }
 
+const VOICE_CONTROL_SOCKETS: VoiceSocketPlaneSpec = {
+  transport: "control",
+  maxOpenSockets: MAX_OPEN_VOICE_CONTROL_SOCKETS,
+  maxFrameBytes: MAX_VOICE_CONTROL_FRAME_BYTES,
+  heartbeatIntervalMs: DEFAULT_VOICE_PROTOCOL_TIMEOUTS.heartbeatIntervalMs,
+  matches: isVoiceControlUpgrade,
+};
+
 class VoiceControlPlaneImpl implements VoiceControlPlane {
-  private readonly wss = new WebSocketServer({
-    maxPayload: MAX_VOICE_CONTROL_FRAME_BYTES,
-    noServer: true,
-  });
+  private readonly plane: VoiceSocketPlane;
   private readonly sessions = new Map<string, SessionState>();
-  // Liveness sweep timer, started lazily on the first connection and cleared on closeAll (shutdown).
-  // A socket that misses a ping/pong cycle is terminated by the next sweep.
-  private heartbeat: ReturnType<typeof setInterval> | undefined;
 
   public readonly handleUpgrade: VoiceUpgradeHandler;
 
   constructor(private readonly planeDeps: VoiceControlPlaneDeps) {
-    this.handleUpgrade = createVoiceUpgradeHandler(
+    this.plane = createVoiceSocketPlane(
       planeDeps,
-      { transport: "control", maxOpenSockets: MAX_OPEN_VOICE_CONTROL_SOCKETS },
-      this.wss,
-      isVoiceControlUpgrade,
+      VOICE_CONTROL_SOCKETS,
       (ws, deps, correlationId) => {
         this.onConnection(ws, deps, correlationId);
       },
     );
-  }
-
-  private startHeartbeat(): void {
-    if (this.heartbeat !== undefined) {
-      return;
-    }
-    const timer = setInterval(() => {
-      this.sweepExpired(Date.now());
-      sweepControlHeartbeat(this.wss.clients as Set<AliveControlSocket>);
-    }, DEFAULT_VOICE_PROTOCOL_TIMEOUTS.heartbeatIntervalMs);
-    // Do not keep the Node process alive solely for the heartbeat.
-    timer.unref();
-    this.heartbeat = timer;
+    this.handleUpgrade = this.plane.handleUpgrade;
   }
 
   closeAll(): void {
-    if (this.heartbeat !== undefined) {
-      clearInterval(this.heartbeat);
-      this.heartbeat = undefined;
-    }
-    closeVoiceSockets(this.wss);
+    this.plane.close();
     this.sessions.clear();
   }
 
@@ -1032,7 +1017,12 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
     ws.on("pong", () => {
       live.isAlive = true;
     });
-    this.startHeartbeat();
+    // Liveness sweep, started lazily on the first connection and stopped on closeAll (shutdown). A
+    // socket that misses a ping/pong cycle is terminated by the next sweep.
+    this.plane.startHeartbeat(() => {
+      this.sweepExpired(Date.now());
+      sweepControlHeartbeat(this.plane.server.clients as Set<AliveControlSocket>);
+    });
   }
 
   // eslint-disable-next-line max-lines-per-function -- connection lifecycle keeps heartbeat, frame limits, session start, and detach handling together.

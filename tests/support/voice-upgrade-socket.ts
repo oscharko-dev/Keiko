@@ -45,7 +45,7 @@ export class FakeVoiceUpgradeSocket extends Duplex {
 }
 
 // One masked client text frame (RFC 6455 §5.2) carrying `text`, with a zero masking key.
-export function clientTextFrame(text: string): Buffer {
+function clientTextFrame(text: string): Buffer {
   const payload = Buffer.from(text, "utf8");
   const header =
     payload.length < 126

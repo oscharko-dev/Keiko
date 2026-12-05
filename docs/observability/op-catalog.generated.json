@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5698055f38bc25b713667c64b1d3b85eb1de2394fccc53a2931a7ca9dc0744e1",
+    "catalogDigest": "71f302b322edcf468abcdf72703e58d170940c52f32fecddcf9e627a2bb5eef3",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -55682,8 +55682,8 @@
         "failureClasses": ["voice-live-dictation-admission"],
         "proofIds": ["voice.live-dictation.capacity-rejected.count"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/voice-transport.ts:126",
-        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:335"]
+        "registrationSite": "packages/keiko-server/src/voice-transport.ts:176",
+        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:385"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55716,8 +55716,8 @@
         "failureClasses": ["voice-live-dictation-admission"],
         "proofIds": ["voice.live-dictation.initial-frame-timeout.deadline"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/voice-transport.ts:151",
-        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:416"]
+        "registrationSite": "packages/keiko-server/src/voice-transport.ts:201",
+        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:466"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55756,8 +55756,8 @@
         "failureClasses": ["voice-realtime-policy"],
         "proofIds": ["voice.realtime.policy-decision.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/voice-realtime.ts:124",
-        "emitterSites": ["packages/keiko-server/src/voice-realtime.ts:581"]
+        "registrationSite": "packages/keiko-server/src/voice-realtime.ts:125",
+        "emitterSites": ["packages/keiko-server/src/voice-realtime.ts:582"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55784,8 +55784,8 @@
         "failureClasses": ["voice-realtime-session"],
         "proofIds": ["voice.realtime.session-ended.closed"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/voice-realtime.ts:108",
-        "emitterSites": ["packages/keiko-server/src/voice-realtime.ts:535"]
+        "registrationSite": "packages/keiko-server/src/voice-realtime.ts:109",
+        "emitterSites": ["packages/keiko-server/src/voice-realtime.ts:536"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55823,8 +55823,8 @@
         "failureClasses": ["voice-realtime-session"],
         "proofIds": ["voice.realtime.session-started.profile"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/voice-realtime.ts:84",
-        "emitterSites": ["packages/keiko-server/src/voice-realtime.ts:452"]
+        "registrationSite": "packages/keiko-server/src/voice-realtime.ts:85",
+        "emitterSites": ["packages/keiko-server/src/voice-realtime.ts:453"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55874,8 +55874,8 @@
         "failureClasses": ["voice-live-dictation-admission"],
         "proofIds": ["voice.transport.opening-refused.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/voice-transport.ts:242",
-        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:394"]
+        "registrationSite": "packages/keiko-server/src/voice-transport.ts:292",
+        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:444"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -130356,14 +130356,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/voice-live-dictation.ts:436",
+      "site": "packages/keiko-server/src/voice-live-dictation.ts:437",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/voice-realtime.ts:625",
+      "site": "packages/keiko-server/src/voice-realtime.ts:626",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -135485,45 +135485,45 @@
     {
       "op": "voice.live-dictation.capacity-rejected",
       "category": "http",
-      "site": "packages/keiko-server/src/voice-transport.ts:129",
+      "site": "packages/keiko-server/src/voice-transport.ts:179",
       "package": "keiko-server"
     },
     {
       "op": "voice.live-dictation.initial-frame-timeout",
       "category": "http",
-      "site": "packages/keiko-server/src/voice-transport.ts:154",
+      "site": "packages/keiko-server/src/voice-transport.ts:204",
       "package": "keiko-server"
     },
     {
       "op": "voice.live-dictation.negotiate",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/voice-live-dictation.ts:431",
+      "site": "packages/keiko-server/src/voice-live-dictation.ts:432",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "voice.realtime.negotiate",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/voice-realtime.ts:620",
+      "site": "packages/keiko-server/src/voice-realtime.ts:621",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "voice.realtime.policy-decision",
       "category": "http",
-      "site": "packages/keiko-server/src/voice-realtime.ts:127",
+      "site": "packages/keiko-server/src/voice-realtime.ts:128",
       "package": "keiko-server"
     },
     {
       "op": "voice.realtime.session-ended",
       "category": "http",
-      "site": "packages/keiko-server/src/voice-realtime.ts:111",
+      "site": "packages/keiko-server/src/voice-realtime.ts:112",
       "package": "keiko-server"
     },
     {
       "op": "voice.realtime.session-started",
       "category": "http",
-      "site": "packages/keiko-server/src/voice-realtime.ts:87",
+      "site": "packages/keiko-server/src/voice-realtime.ts:88",
       "package": "keiko-server"
     },
     {
@@ -135536,13 +135536,13 @@
     {
       "op": "voice.transport.opening-refused",
       "category": "http",
-      "site": "packages/keiko-server/src/voice-transport.ts:245",
+      "site": "packages/keiko-server/src/voice-transport.ts:295",
       "package": "keiko-server"
     },
     {
       "op": "voice.transport.terminate-rejected-socket",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/voice-transport.ts:313",
+      "site": "packages/keiko-server/src/voice-transport.ts:363",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
