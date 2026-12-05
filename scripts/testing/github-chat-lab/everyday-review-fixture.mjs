@@ -1,5 +1,16 @@
 import { requireLab } from "./lab-session.mjs";
 
+function closedFixture(pull) {
+  return (
+    pull.state === "closed" &&
+    pull.merged_at === null &&
+    Number.isSafeInteger(pull.number) &&
+    pull.number > 0 &&
+    /^[a-f0-9]{40}$/u.test(pull.head.sha) &&
+    /^keiko-lab\/[a-f0-9]{24}\/daily-review$/u.test(pull.head.ref)
+  );
+}
+
 // A resource-guarded run can stop after its Actions author opened the disposable PR. Resume only
 // an unopened review on this runner's exact fixture, with its source ref still absent.
 export async function reopenEverydayReview(ctx, roles) {
@@ -14,10 +25,9 @@ export async function reopenEverydayReview(ctx, roles) {
       pull.base.ref === repository.default_branch &&
       pull.title === "Keiko synthetic fixture: everyday review" &&
       pull.body === "Independent reviewer fixture." &&
-      !pull.merged_at &&
-      /^keiko-lab\/[a-f0-9]{24}\/daily-review$/u.test(pull.head.ref),
+      closedFixture(pull),
   );
-  for (const pull of candidates) {
+  for (const pull of candidates.slice(0, 3)) {
     const file = "synthetic/everyday-" + pull.head.ref.split("/")[1] + ".txt";
     const route = "/pulls/" + String(pull.number);
     if (await resumable(ctx, pull, file, route)) return restore(ctx, pull, file, route);
