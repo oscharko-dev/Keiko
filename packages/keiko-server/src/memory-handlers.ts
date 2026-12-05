@@ -1733,6 +1733,24 @@ interface ForgetCandidates {
   readonly scopeKind: MemoryScopeKind | undefined;
 }
 
+function forgetLookupFailure(
+  result: RouteResult,
+  expectedUpdatedAt: number | undefined,
+): RouteResult {
+  return result.status === 404 && expectedUpdatedAt !== undefined ? changedMemoryResult() : result;
+}
+
+function hasExpectedForgetRevision(
+  selector: RevisionedForgetSelector,
+  record: MemoryRecord | undefined,
+): boolean {
+  return (
+    selector.kind !== "by-id" ||
+    selector.expectedUpdatedAt === undefined ||
+    record?.updatedAt === selector.expectedUpdatedAt
+  );
+}
+
 // The records a selector reaches, or why the caller may not forget them.
 function authorizedForgetCandidates(
   vault: MemoryVaultStore,
@@ -1745,21 +1763,16 @@ function authorizedForgetCandidates(
   }
   const records = listForgetCandidates(vault, selector);
   if (isRouteResult(records)) {
-    const route =
-      records.status === 404 && selector.expectedUpdatedAt !== undefined
-        ? changedMemoryResult()
-        : records;
-    return { route, scopeKind: requestedScope?.kind };
+    return {
+      route: forgetLookupFailure(records, selector.expectedUpdatedAt),
+      scopeKind: requestedScope?.kind,
+    };
   }
   const scopeKind = requestedScope?.kind ?? records[0]?.scope.kind;
   if (records.some((record) => !scopeAuthorized(record.scope, authorizedScopes))) {
     return { route: forbiddenMemoryScopeResult(), scopeKind };
   }
-  if (
-    selector.kind === "by-id" &&
-    selector.expectedUpdatedAt !== undefined &&
-    records[0]?.updatedAt !== selector.expectedUpdatedAt
-  ) {
+  if (!hasExpectedForgetRevision(selector, records[0])) {
     return { route: changedMemoryResult(), scopeKind };
   }
   return { records, scopeKind };
@@ -1849,7 +1862,9 @@ function executeForgetSelection(
   const nowMs = Date.now();
   const assertClear =
     selector.kind === "all-in-window"
-      ? (): void => assertWindowClearRevision(deps, vault, selector.expectedRevision)
+      ? (): void => {
+          assertWindowClearRevision(deps, vault, selector.expectedRevision);
+        }
       : undefined;
   assertClear?.();
   const selected = selectForgetTargets(deps, vault, selector, caller, nowMs);

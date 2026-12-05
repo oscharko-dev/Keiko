@@ -61,6 +61,24 @@ function fakeProduct({
     memories.splice(index, 1);
     return { status: 200, json: {} };
   }
+  function restate(seed) {
+    let record;
+    if (historicalRestatement !== undefined) {
+      record = memories.find((memory) => memory.body === seed);
+      Object.assign(record, historicalRestatement);
+    } else {
+      record = {
+        id: "fresh-" + String(counter++),
+        body: edit === undefined ? seed : edit(seed),
+        status: "accepted",
+        scope: { kind: "project" },
+      };
+      memories.unshift(record);
+    }
+    return {
+      memory: { actions: [{ kind: "candidate", status: "accepted", proposalId: record.id }] },
+    };
+  }
   const routes = {
     "POST /api/projects": () => ({}),
     "POST /api/chats": () => ({ chat: { id: `chat-${String(counter++)}` } }),
@@ -83,24 +101,8 @@ function fakeProduct({
     },
     "POST /api/desktop/chat": (body) => {
       const restatement = "remember about this project: ";
-      if (body.content.startsWith(restatement)) {
-        const seed = body.content.slice(restatement.length);
-        if (historicalRestatement !== undefined) {
-          const record = memories.find((memory) => memory.body === seed);
-          Object.assign(record, historicalRestatement);
-          return {
-            memory: { actions: [{ kind: "candidate", status: "accepted", proposalId: record.id }] },
-          };
-        }
-        const id = "fresh-" + String(counter++);
-        memories.unshift({
-          id,
-          body: edit === undefined ? seed : edit(seed),
-          status: "accepted",
-          scope: { kind: "project" },
-        });
-        return { memory: { actions: [{ kind: "candidate", status: "accepted", proposalId: id }] } };
-      }
+      if (body.content.startsWith(restatement))
+        return restate(body.content.slice(restatement.length));
       const action = body.content === FORGET ? forgetAction : undefined;
       if (action?.forgotten === true) {
         const index = memories.findIndex((memory) => memory.id === action.memoryId);

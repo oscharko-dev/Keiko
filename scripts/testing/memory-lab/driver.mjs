@@ -262,7 +262,7 @@ async function seedFact(instance, chatId, fact, context) {
     seeded: true,
     outcomes,
     memoryId: id,
-    scope: exact?.scope?.kind ?? "unknown",
+    scope: exact.scope?.kind ?? "unknown",
   };
 }
 

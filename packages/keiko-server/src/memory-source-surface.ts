@@ -38,7 +38,7 @@ export function requestMemorySurface(
   bound?: SourceSurface,
 ): SourceSurface {
   if (request.memory?.surface === "voice") return "voice";
-  if ((request.attachments?.length ?? 0) > 0 || (request.documentContext?.length ?? 0) > 0)
+  if (Boolean(request.attachments?.length) || Boolean(request.documentContext?.length))
     return "attachment";
   return groundedMemorySurface(request.groundingKind) ?? bound ?? "plain";
 }

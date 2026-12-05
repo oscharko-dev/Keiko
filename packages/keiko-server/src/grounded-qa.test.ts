@@ -5225,11 +5225,8 @@ describe("handleGroundedAsk", () => {
           await memoryLearningRuntime(runtime).runPass("inactivity", undefined);
         }
         const memories = vault.listMemoriesAcrossScopes(vault.listMemoryScopes());
-        expect(memories).toEqual([
-          expect.objectContaining({
-            provenance: expect.objectContaining({ sourceSurface: "knowledge-pod" }),
-          }),
-        ]);
+        expect(memories).toHaveLength(1);
+        expect(memories[0]?.provenance.sourceSurface).toBe("knowledge-pod");
       } finally {
         disposeMemoryLearningRuntime(runtime);
         vault.close();
