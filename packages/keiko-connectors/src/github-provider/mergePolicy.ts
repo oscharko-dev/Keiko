@@ -2,7 +2,7 @@ import { gitHubJsonObject as object } from "./reviewPull.js";
 import type { GitDeliveryMergeStrategyHint } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
 
 export type MergeStrategy = Exclude<GitDeliveryMergeStrategyHint, "provider-default">;
-export const MERGE_STRATEGIES: readonly MergeStrategy[] = ["squash", "rebase", "merge-commit"];
+const MERGE_STRATEGIES: readonly MergeStrategy[] = ["squash", "rebase", "merge-commit"];
 type Row = Readonly<Record<string, unknown>>;
 
 interface Check {

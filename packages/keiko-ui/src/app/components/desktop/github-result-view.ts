@@ -83,7 +83,7 @@ function resultRefusalHint(
   return WRITE_REFUSALS.get(reason) ?? READ_REFUSALS.get(reason) ?? "githubChange.cannotVerify";
 }
 
-export function gitHubReadRefusalHint(reason: string | undefined): WidgetMessageKey | undefined {
+function gitHubReadRefusalHint(reason: string | undefined): WidgetMessageKey | undefined {
   return reason === undefined ? undefined : READ_REFUSALS.get(reason);
 }
 

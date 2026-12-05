@@ -2,7 +2,6 @@ import {
   isGitHubBranchName as gitHubBranchName,
   type GitHubEverydayWriteOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-export { gitHubBranchName };
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 
 export type GitHubMutationTool = Exclude<GitHubEverydayWriteOperation, "github.merge-pull-request">;
