@@ -1744,26 +1744,31 @@ describe("GitHub Pods on the ordinary Chat route", () => {
       };
       const f = await fixture(options);
       await f.expandScope();
+      if (paused) {
+        for (let index = 0; index < 8; index++) {
+          f.calls.length = 0;
+          expect(
+            (await send(f, "Search this Pod", "search-window-warm-" + String(index))).status,
+          ).toBe(200);
+        }
+        f.calls.length = 0;
+      }
       await send(f, "Search code across both repositories");
-      const prior = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user");
-      const exchange = prior?.toolTranscript?.exchanges[0];
-      const page = exchange?.result;
+      const prior = f.deps.store.listMessages(f.chatId).findLast(({ role }) => role === "user");
+      const page = prior?.toolTranscript?.exchanges[0]?.result;
       const cursor = (page?.data as Record<string, unknown> | undefined)?.nextCursor;
       if (typeof cursor !== "string" || !page?.invocationId)
         throw new Error("Missing scope cursor");
-      if (paused && prior && exchange && page.status === "completed") {
-        const data = page.data;
-        if (typeof data !== "object" || data === null || Array.isArray(data))
-          throw new Error("Missing search result");
-        const limited = {
-          ...page,
-          status: "failed" as const,
-          reason: "provider-reported-error" as const,
-          data: { ...data, reason: "search-window-limit", retryAfterSeconds: 14 },
-        };
-        f.deps.store.updateMessage(prior.id, {
-          toolTranscript: { schemaVersion: 1, exchanges: [{ ...exchange, result: limited }] },
+      expect(page.status).toBe(paused ? "failed" : "completed");
+      if (paused) {
+        expect(page.data).toMatchObject({
+          reason: "search-window-limit",
+          searchedRepositories: 0,
+          totalRepositories: 2,
+          repository: "fixture-organization/primary",
         });
+        const cold = performance.now() + 61_000;
+        vi.spyOn(performance, "now").mockReturnValue(cold);
       }
       options.actions = [{ name: COMPACT_READ, arguments: { operation, cursor } }];
       f.calls.length = 0;
@@ -1777,7 +1782,9 @@ describe("GitHub Pods on the ordinary Chat route", () => {
       const queries = f.github.mock.calls.map(([input]) =>
         githubRequest(input).searchParams.get("q"),
       );
-      expect(queries).toContain('"search fixture" repo:fixture-organization/secondary');
+      expect(queries).toContain(
+        '"search fixture" repo:fixture-organization/' + (paused ? "primary" : "secondary"),
+      );
     },
   );
 
