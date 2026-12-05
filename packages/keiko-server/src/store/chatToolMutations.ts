@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import {
+  GITHUB_EVERYDAY_WRITE_OPERATIONS,
+  isGitHubEverydayWriteOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { ConnectorMutationOutcome } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   GITHUB_REPLY_TO_REVIEW_COMMENT,
@@ -298,7 +302,14 @@ function retryableAttachment(
 
 /** Only registered providers able to prove a non-effect can reuse an effect key in another turn. */
 const RETRYABLE_MANAGED_EFFECTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ["keiko-github", new Set([GITHUB_SUBMIT_REVIEW, GITHUB_REPLY_TO_REVIEW_COMMENT, "github.write"])],
+  [
+    "keiko-github",
+    new Set([
+      GITHUB_SUBMIT_REVIEW,
+      GITHUB_REPLY_TO_REVIEW_COMMENT,
+      ...GITHUB_EVERYDAY_WRITE_OPERATIONS,
+    ]),
+  ],
 ]);
 
 function supportsRetryableEffect(source: ChatToolMutationIntent | ChatToolMutationRecord): boolean {
@@ -318,7 +329,7 @@ function reusableManagedOutcome(prior: ChatToolMutationRecord): boolean {
     return true;
   // A new human turn may ask for the same change again (for example close after reopen).
   // Only independently verified everyday writes can repeat after a successful effect.
-  return prior.operation === "github.write" && prior.outcome === "succeeded";
+  return isGitHubEverydayWriteOperation(prior.operation) && prior.outcome === "succeeded";
 }
 
 function canReprepareEffect(prior: ChatToolMutationRecord, next: ChatToolMutationIntent): boolean {

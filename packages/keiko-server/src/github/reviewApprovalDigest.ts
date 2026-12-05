@@ -21,5 +21,7 @@ export function gitHubMutationApprovalDigest(
   argumentsDigest: string,
   githubMutation: GitHubMutationConfirmation,
 ): string {
-  return sha256Hex(canonicalise({ operation: "github.write", argumentsDigest, githubMutation }));
+  return sha256Hex(
+    canonicalise({ operation: githubMutation.operation, argumentsDigest, githubMutation }),
+  );
 }

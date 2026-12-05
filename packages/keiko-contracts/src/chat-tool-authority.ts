@@ -1,4 +1,5 @@
 import {
+  isGitHubEverydayWriteOperation,
   isGitHubMutationConfirmation,
   isGitHubReviewConfirmation,
   type GitHubMutationConfirmation,
@@ -585,7 +586,9 @@ const GITHUB_REVIEW_APPROVAL_OPERATIONS = new Set<unknown>([
 ]);
 function validateMcpWriteApprovalKeys(value: Record<string, unknown>, errors: string[]): void {
   const github = GITHUB_REVIEW_APPROVAL_OPERATIONS.has(value.operation);
-  const mutation = value.operation === "github.write";
+  const mutation = isGitHubEverydayWriteOperation(value.operation);
+  if (value.operation === "github.write")
+    errors.push("chatWriteApproval requires a concrete GitHub operation");
   if (!github && !mutation) {
     validateKeys(value, MCP_WRITE_APPROVAL_KEYS, errors, "chatWriteApproval");
     return;
@@ -600,7 +603,8 @@ function validateMcpWriteApprovalKeys(value: Record<string, unknown>, errors: st
     "chatWriteApproval",
   );
   const valid = mutation
-    ? isGitHubMutationConfirmation(value.githubMutation)
+    ? isGitHubMutationConfirmation(value.githubMutation) &&
+      value.githubMutation.operation === value.operation
     : isGitHubReviewConfirmation(value.githubReview);
   if (!valid) errors.push(`chatWriteApproval.${preview} is invalid`);
   if (revokedBeforeClaim && (value.revokedBeforeClaim !== true || value.state !== "revoked"))

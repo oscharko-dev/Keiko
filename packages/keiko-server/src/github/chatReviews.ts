@@ -6,6 +6,7 @@ import type {
   GitHubChatToolAuthoritySubject,
 } from "@oscharko-dev/keiko-contracts";
 import type {
+  GitHubEverydayWriteOperation,
   GitHubReviewConfirmation,
   GitHubReviewEvent,
   GitHubReviewLanguage,
@@ -101,7 +102,9 @@ export interface GitHubChatReviews {
 }
 
 type ReviewOperation =
-  typeof GITHUB_SUBMIT_REVIEW | typeof GITHUB_REPLY_TO_REVIEW_COMMENT | "github.write";
+  | typeof GITHUB_SUBMIT_REVIEW
+  | typeof GITHUB_REPLY_TO_REVIEW_COMMENT
+  | GitHubEverydayWriteOperation;
 function writeIdentity(
   invocationId: string,
   operation: ReviewOperation,
@@ -488,7 +491,7 @@ function everydayWrite(options: ChatReviewOptions): NonNullable<GitHubChatReview
   return async (input, invocationId, signal, beforeEffect) => {
     const current = (): boolean => options.current() && beforeEffect() && !signal.aborted;
     const invocation = { ...options, current };
-    const ports = chatWritePorts(invocation, "github.write", signal);
+    const ports = chatWritePorts(invocation, input.operation, signal);
     const store = options.deps.store.chatToolMutations;
     if (ports === undefined || store === undefined)
       return {
@@ -512,7 +515,7 @@ function everydayWrite(options: ChatReviewOptions): NonNullable<GitHubChatReview
           invocation,
           {
             invocationId,
-            operation: "github.write",
+            operation: input.operation,
             githubMutation,
             actionDigest: gitHubMutationApprovalDigest(input.argumentsDigest, githubMutation),
           },

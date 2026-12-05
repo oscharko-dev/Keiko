@@ -509,7 +509,7 @@ it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const
     ]);
     try {
       expect(view).toMatchObject({
-        operation: "github.write",
+        operation: "github.update-issue",
         githubMutation: {
           operation: "github.update-issue",
           repository: "fixture/review",
@@ -587,10 +587,11 @@ function mergeFixtureRead(f: ApprovalFixture): void {
       return Promise.resolve(
         native({
           number: 7,
-          merged: true,
+          state: f.write.mock.calls.length > 0 ? "closed" : "open",
+          merged: f.write.mock.calls.length > 0,
           merge_commit_sha: "c".repeat(40),
           head: { sha: HEAD },
-          base: { ref: "dev", repo: { id: REPO.id } },
+          base: { ref: "dev", sha: BASE, repo: { id: REPO.id } },
         }),
       );
     throw new Error("Unexpected merge read");

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { validateChatToolWriteApprovalView } from "./chat-tool-authority.js";
 import {
+  GITHUB_EVERYDAY_WRITE_OPERATIONS,
   GITHUB_REVIEW_BODY_MAX,
   GITHUB_REVIEW_EVENTS,
   GITHUB_REVIEW_INLINE_MAX,
@@ -169,32 +170,53 @@ describe("GitHub write approval receipts in Chat", () => {
     expect(validateChatToolWriteApprovalView({ ...approval, operation }).ok).toBe(false);
   });
 
-  it("binds a GitHub change to its resolved repository and pins a merge to both revisions", () => {
-    const target = { repository: "fixture/project", repositoryId: 7 };
-    const merge = {
-      headSha: "a".repeat(40),
-      baseSha: "b".repeat(40),
-      baseRef: "dev",
-      number: 9,
-      strategy: "squash",
-    };
-    const write = (githubMutation: unknown): boolean =>
-      validateChatToolWriteApprovalView({ ...approval, operation: "github.write", githubMutation })
-        .ok;
-    expect(write({ ...target, operation: "github.create-issue" })).toBe(true);
-    expect(write({ ...target, operation: "github.merge-pull-request", merge })).toBe(true);
-    expect(write({ ...target, operation: "github.merge-pull-request" })).toBe(false);
+  const target = { repository: "fixture/project", repositoryId: 7 };
+  const merge = {
+    headSha: "a".repeat(40),
+    baseSha: "b".repeat(40),
+    baseRef: "dev",
+    number: 9,
+    strategy: "squash",
+  };
+  it.each(GITHUB_EVERYDAY_WRITE_OPERATIONS)("binds approval and preview to %s", (operation) => {
+    const merging = operation === "github.merge-pull-request";
+    const githubMutation = { ...target, operation, ...(merging ? { merge } : {}) };
+    const view = { ...approval, operation, githubMutation };
+    expect(validateChatToolWriteApprovalView(view).ok).toBe(true);
     expect(
-      write({
-        ...target,
-        operation: "github.merge-pull-request",
-        merge: { ...merge, headSha: "" },
-      }),
+      validateChatToolWriteApprovalView({ ...view, state: "revoked", revokedBeforeClaim: true }).ok,
+    ).toBe(true);
+    expect(validateChatToolWriteApprovalView({ ...view, revokedBeforeClaim: true }).ok).toBe(false);
+    expect(validateChatToolWriteApprovalView({ ...approval, operation }).ok).toBe(false);
+    expect(
+      validateChatToolWriteApprovalView({ ...view, operation: "github.submit-review" }).ok,
     ).toBe(false);
-    expect(write({ ...target, operation: "github.create-issue", merge })).toBe(false);
-    expect(write({ ...target, operation: "github.unknown" })).toBe(false);
-    expect(write({ ...target, operation: "github.update-issue", repositoryId: 0 })).toBe(false);
-    expect(write(undefined)).toBe(false);
+    expect(validateChatToolWriteApprovalView({ ...view, operation: "github.write" }).ok).toBe(
+      false,
+    );
+    const wrongOperation = merging ? "github.delete-branch" : "github.merge-pull-request";
+    expect(validateChatToolWriteApprovalView({ ...view, operation: wrongOperation }).ok).toBe(
+      false,
+    );
+    expect(
+      validateChatToolWriteApprovalView({
+        ...view,
+        githubMutation: { ...target, operation, ...(merging ? {} : { merge }) },
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("rejects the generic GitHub dispatcher and an unknown GitHub preview", () => {
+    expect(validateChatToolWriteApprovalView({ ...approval, operation: "github.write" }).ok).toBe(
+      false,
+    );
+    expect(
+      validateChatToolWriteApprovalView({
+        ...approval,
+        operation: "github.unknown",
+        githubMutation: { ...target, operation: "github.unknown" },
+      }).ok,
+    ).toBe(false);
   });
 
   it("admits a pre-claim withdrawal receipt only on a revoked GitHub action", () => {

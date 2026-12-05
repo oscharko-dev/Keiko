@@ -78,7 +78,7 @@ describe("Jira Chat write approvals", () => {
       chatId: "chat",
       invocationId: "call-1",
       approvalId: "approval-1",
-      operation: "github.write",
+      operation: "github.merge-pull-request",
       actionDigest: "a".repeat(64),
       state: "pending",
       requestedAt: Date.now(),

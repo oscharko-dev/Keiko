@@ -142,6 +142,12 @@ export function isGitHubBranchName(value: unknown): value is string {
   );
 }
 
+export function isGitHubEverydayWriteOperation(
+  value: unknown,
+): value is GitHubEverydayWriteOperation {
+  return WRITE_OPERATIONS.has(value);
+}
+
 function isMergeConfirmation(value: unknown): boolean {
   if (!isRecord(value) || Object.keys(value).length !== 5) return false;
   return (
@@ -156,7 +162,7 @@ function isMergeConfirmation(value: unknown): boolean {
 }
 
 export function isGitHubMutationConfirmation(value: unknown): value is GitHubMutationConfirmation {
-  if (!isRecord(value) || !WRITE_OPERATIONS.has(value.operation)) return false;
+  if (!isRecord(value) || !isGitHubEverydayWriteOperation(value.operation)) return false;
   const merge = value.operation === "github.merge-pull-request";
   return (
     Object.keys(value).length === (merge ? 4 : 3) &&
@@ -300,7 +306,12 @@ export type GitHubConnectionVerificationFailure =
       readonly reason: "missing-permission";
       readonly permissions: readonly GitHubRepositoryPermission[];
     }
-  | { readonly status: "failed"; readonly reason: "primary-rate-limit"; readonly resetAt?: number }
+  | {
+      readonly status: "failed";
+      readonly reason: "primary-rate-limit";
+      readonly resetAt?: number;
+      readonly retryAfterSeconds?: number;
+    }
   | {
       readonly status: "failed";
       readonly reason: "secondary-rate-limit";

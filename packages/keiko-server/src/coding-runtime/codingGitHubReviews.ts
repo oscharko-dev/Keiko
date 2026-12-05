@@ -464,7 +464,7 @@ function resolveThread(
   context: CodingGitHubManagedContext,
 ): Promise<ManagedMcpToolResult> {
   const preview = previewThread(options, input.arguments);
-  const ports = journalFor(options, context, "github.write");
+  const ports = journalFor(options, context, "github.resolve-thread");
   const store = options.store.chatToolMutations;
   if (
     !ports ||

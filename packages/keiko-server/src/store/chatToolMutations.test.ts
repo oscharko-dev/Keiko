@@ -1295,7 +1295,7 @@ it.each(["unknown", "succeeded"] as const)(
   "preserves an everyday GitHub %s when a new human turn requests the same effect",
   (outcome) => {
     const f = fixture();
-    const first = githubEffect(f.intent, "github.write");
+    const first = githubEffect(f.intent, "github.update-issue");
     expect(f.journal.prepareRetryableEffect(first).kind).toBe("prepared");
     expect(f.journal.beginDispatch(first.invocationId, () => true)).toBe(true);
     if (outcome === "succeeded") f.journal.acknowledgeMcp(first.invocationId, true);
@@ -1303,7 +1303,7 @@ it.each(["unknown", "succeeded"] as const)(
     f.store.failChatTurn(f.intent.chatId, "synthetic-turn");
     const second = githubEffect(
       intentFor(f.store, f.intent.chatId, "second-change"),
-      "github.write",
+      "github.update-issue",
     );
     if (outcome === "unknown") {
       expect(f.journal.checkRetryableEffect(second)).toBe("identity-conflict");
