@@ -201,6 +201,7 @@ describe("voice-live-dictation Activity Log proofs (#3532)", () => {
       formatActivityLogProofLine(rejections[0] ?? {}),
     );
     expect(persisted).toMatchObject({
+      transport: "live-dictation",
       reason: "socket-cap",
       observedCount: MAX_OPEN_LIVE_DICTATION_SOCKETS + 1,
       errorKind: "rate-limited",
@@ -233,6 +234,7 @@ describe("voice-live-dictation Activity Log proofs (#3532)", () => {
     expect(persisted).toMatchObject({
       op: "voice.live-dictation.initial-frame-timeout",
       errorKind: "timeout",
+      transport: "live-dictation",
     });
   });
 });

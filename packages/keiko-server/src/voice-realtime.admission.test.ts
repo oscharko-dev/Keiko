@@ -235,7 +235,7 @@ describe("voice control admission limits", () => {
       "voice.live-dictation.initial-frame-timeout.deadline",
       formatActivityLogProofLine(timeouts[0] ?? {}),
     );
-    expect(persisted).toMatchObject({ errorKind: "timeout" });
+    expect(persisted).toMatchObject({ errorKind: "timeout", transport: "control" });
   });
 
   it("refuses upgrades beyond the all-socket cap while earlier pre-session sockets stay open", () => {
@@ -264,6 +264,7 @@ describe("voice control admission limits", () => {
       formatActivityLogProofLine(rejections[0] ?? {}),
     );
     expect(persisted).toMatchObject({
+      transport: "control",
       reason: "socket-cap",
       observedCount: MAX_OPEN_VOICE_CONTROL_SOCKETS + 1,
       errorKind: "rate-limited",

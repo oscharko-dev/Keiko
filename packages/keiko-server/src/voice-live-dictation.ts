@@ -591,8 +591,7 @@ class VoiceLiveDictationPlaneImpl implements VoiceControlPlane {
     rejectVoiceSocketForCapacity(
       ws,
       correlationId,
-      reason,
-      observedCount,
+      { transport: "live-dictation", reason, observedCount },
       "too many live-dictation sessions",
     );
   }
@@ -671,6 +670,7 @@ class VoiceLiveDictationPlaneImpl implements VoiceControlPlane {
     const initialFrameDeadline = startVoiceInitialFrameDeadline(
       ws,
       correlationId,
+      "live-dictation",
       this.planeDeps.initialFrameTimeoutMs ?? VOICE_INITIAL_FRAME_TIMEOUT_MS,
     );
     const state: LiveDictationConnectionState = { activeSession: false, connection: undefined };

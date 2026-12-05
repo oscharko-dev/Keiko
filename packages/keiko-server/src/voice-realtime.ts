@@ -1012,8 +1012,7 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
       rejectVoiceSocketForCapacity(
         ws,
         correlationId,
-        "socket-cap",
-        this.wss.clients.size,
+        { transport: "control", reason: "socket-cap", observedCount: this.wss.clients.size },
         "too many voice control sockets",
       );
       return;
@@ -1022,6 +1021,7 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
     const initialFrameDeadline = startVoiceInitialFrameDeadline(
       ws,
       correlationId,
+      "control",
       this.planeDeps.initialFrameTimeoutMs ?? VOICE_INITIAL_FRAME_TIMEOUT_MS,
     );
     const voice = resolveVoiceCapability(currentGatewayConfig(deps) ?? { providers: [] }, {

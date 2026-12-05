@@ -57362,6 +57362,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "transport",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
@@ -57380,8 +57386,15 @@
           "lifecycle": "failure",
           "causal": "correlation",
           "analyzerProjection": "failure-cluster",
-          "safeContextFields": [],
-          "evidenceClasses": ["completeness-state", "loss-state"],
+          "safeContextFields": [
+            {
+              "name": "transport",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false

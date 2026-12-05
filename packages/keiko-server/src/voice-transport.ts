@@ -90,17 +90,25 @@ export function createVoiceUpgradeHandler(
     matches(req) && acceptVoiceUpgrade(context, server, req, socket, head, onConnection);
 }
 
-// The registrations below are shared by both voice transports (dialogue control and live dictation).
-// Their registrations are the canonical live-dictation admission operations (the `emitter` label is
-// part of the canonical contract and is kept verbatim); voice control reuses them rather than
-// adding an operation, so a refused or timed-out control socket is told apart by its correlation id.
+// Both voice transports (dialogue control and live dictation) admit a socket through the helpers
+// below and report a refusal on the same two operations. The operation names predate voice control's
+// use of them; the `transport` field says which transport refused the socket.
+const VOICE_TRANSPORT_VALUES = ["control", "live-dictation"] as const;
+export type VoiceSocketTransport = (typeof VOICE_TRANSPORT_VALUES)[number];
+const TRANSPORT_FIELD = {
+  type: "string",
+  dataClass: "closed-enum",
+  required: true,
+  values: VOICE_TRANSPORT_VALUES,
+} as const;
+
 const VOICE_CAPACITY_REJECTED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
   op: "voice.live-dictation.capacity-rejected",
   category: "http",
   owner: "keiko-server",
-  emitter: "voice-live-dictation.rejectForCapacity",
+  emitter: "voice-transport.rejectVoiceSocketForCapacity",
   fields: {
     observedCount: { type: "integer", dataClass: "count", required: true },
     reason: {
@@ -109,6 +117,7 @@ const VOICE_CAPACITY_REJECTED_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["active-session-cap", "socket-cap"],
     },
+    transport: TRANSPORT_FIELD,
   },
   causal: "correlation",
   lifecycle: "failure",
@@ -124,8 +133,8 @@ const VOICE_INITIAL_FRAME_TIMEOUT_OPERATION = defineActivityLogOperation({
   op: "voice.live-dictation.initial-frame-timeout",
   category: "http",
   owner: "keiko-server",
-  emitter: "voice-live-dictation.startInitialFrameDeadline",
-  fields: {},
+  emitter: "voice-transport.startVoiceInitialFrameDeadline",
+  fields: { transport: TRANSPORT_FIELD },
   causal: "correlation",
   lifecycle: "failure",
   analyzerProjection: "failure-cluster",
@@ -169,15 +178,18 @@ export function closeRejectedSocket(ws: WebSocket, code: number, reason: string)
 export function rejectVoiceSocketForCapacity(
   ws: WebSocket,
   correlationId: string,
-  reason: "active-session-cap" | "socket-cap",
-  observedCount: number,
+  refusal: {
+    readonly transport: VoiceSocketTransport;
+    readonly reason: "active-session-cap" | "socket-cap";
+    readonly observedCount: number;
+  },
   closeReason: string,
 ): void {
   getServerLogger().info(
     activityLogEvent(
       VOICE_CAPACITY_REJECTED_OPERATION,
       { correlationId, errorKind: "rate-limited" },
-      { reason, observedCount },
+      refusal,
     ),
   );
   closeRejectedSocket(ws, 1013, closeReason);
@@ -188,6 +200,7 @@ export function rejectVoiceSocketForCapacity(
 export function startVoiceInitialFrameDeadline(
   ws: WebSocket,
   correlationId: string,
+  transport: VoiceSocketTransport,
   timeoutMs: number,
 ): ReturnType<typeof setTimeout> {
   const timer = setTimeout(() => {
@@ -195,7 +208,7 @@ export function startVoiceInitialFrameDeadline(
       activityLogEvent(
         VOICE_INITIAL_FRAME_TIMEOUT_OPERATION,
         { correlationId, errorKind: "timeout" },
-        {},
+        { transport },
       ),
     );
     closeRejectedSocket(ws, 1008, "initial session frame deadline exceeded");

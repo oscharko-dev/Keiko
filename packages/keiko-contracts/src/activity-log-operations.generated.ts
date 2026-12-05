@@ -53579,7 +53579,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     op: "voice.live-dictation.capacity-rejected",
     category: "http",
     owner: "keiko-server",
-    emitter: "voice-live-dictation.rejectForCapacity",
+    emitter: "voice-transport.rejectVoiceSocketForCapacity",
     fields: {
       completeness: {
         type: "string",
@@ -53602,6 +53602,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         values: ["active-session-cap", "socket-cap"],
       },
+      transport: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["control", "live-dictation"],
+      },
     },
     causal: "correlation",
     lifecycle: "failure",
@@ -53616,7 +53622,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     op: "voice.live-dictation.initial-frame-timeout",
     category: "http",
     owner: "keiko-server",
-    emitter: "voice-live-dictation.startInitialFrameDeadline",
+    emitter: "voice-transport.startVoiceInitialFrameDeadline",
     fields: {
       completeness: {
         type: "string",
@@ -53627,6 +53633,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "loss-state",
         required: true,
+      },
+      transport: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["control", "live-dictation"],
       },
     },
     causal: "correlation",
