@@ -140,14 +140,18 @@ function changeSentence(text: string): boolean {
 function unquotedText(text: string): string {
   const parts: string[] = [];
   let start = 0;
-  for (let index = 0; index < text.length; index++) {
+  let index = 0;
+  while (index < text.length) {
     const endQuote = QUOTE_END.get(text.charAt(index));
-    if (endQuote === undefined) continue;
+    if (endQuote === undefined) {
+      index++;
+      continue;
+    }
     parts.push(text.slice(start, index), " ");
     const end = text.indexOf(endQuote, index + 1);
     if (end === -1) return parts.join("");
-    index = end;
     start = end + 1;
+    index = start;
   }
   parts.push(text.slice(start));
   return parts.join("");
