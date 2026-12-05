@@ -196,7 +196,7 @@ function allowedWriteGuard(
       ? { current: options.current, consume: options.current }
       : { reason: "confirmation-required" };
   }
-  const target = action.githubReview?.replyTo;
+  const target = action.githubReview.replyTo;
   return target !== undefined && requestedReplyComment(text, true) === target.id
     ? { current: options.current, consume: options.current }
     : { reason: "confirmation-required" };

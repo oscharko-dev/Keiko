@@ -612,22 +612,97 @@ it("refuses a Full access GitHub write on the transport path during a read-only 
   expect(f.request).not.toHaveBeenCalled();
 });
 
-it("refuses a protected branch in ordinary Chat without creating a confirmation or a native write", async () => {
-  const consent = vi.fn<GitHubWaitForConsent>();
-  const f = fixture("autonomous-delivery", "Delete the team/work branch.", consent);
+const BRANCH_TARGET = "team/work";
+const DELETE_BRANCH_INPUT = {
+  ...ordinaryInput(),
+  operation: "github.delete-branch",
+  arguments: { branch: BRANCH_TARGET },
+} as const;
+
+function branchGraph({
+  defaultBranch = "main",
+  openBases = 0,
+  head = HEAD,
+  sources = [],
+}: {
+  readonly defaultBranch?: string;
+  readonly openBases?: number;
+  readonly head?: string;
+  readonly sources?: readonly string[];
+}): unknown {
+  return {
+    data: {
+      node: {
+        databaseId: REPO.id,
+        defaultBranchRef: { name: defaultBranch },
+        pullRequests: { totalCount: openBases },
+        ref: {
+          name: BRANCH_TARGET,
+          prefix: "refs/heads/",
+          target: { oid: head },
+          associatedPullRequests: {
+            totalCount: sources.length,
+            pageInfo: { hasNextPage: false },
+            nodes: sources.map((id) => ({ id })),
+          },
+        },
+      },
+    },
+  };
+}
+
+function mockBranchCheck(f: ApprovalFixture, graph: unknown, protectedBranch = false): void {
   f.request
     .mockResolvedValueOnce(native({ id: 8, full_name: "fixture/review", node_id: "R_8" }))
-    .mockResolvedValueOnce(native({ name: "team/work", protected: true, commit: { sha: HEAD } }));
-  const input = {
-    ...ordinaryInput(),
-    operation: "github.delete-branch" as const,
-    arguments: { branch: "team/work" },
-  };
-  await expect(f.reviews.write?.(input, "delete", f.signal, () => true)).resolves.toMatchObject({
-    isError: true,
-    data: { outcome: "refused", reason: "branch-protected" },
+    .mockResolvedValueOnce(
+      native({
+        name: BRANCH_TARGET,
+        protected: protectedBranch,
+        commit: { sha: HEAD },
+      }),
+    );
+  if (!protectedBranch) f.request.mockResolvedValueOnce(native(graph));
+}
+
+it.each([
+  ["branch-default", branchGraph({ defaultBranch: BRANCH_TARGET }), false],
+  ["branch-protected", branchGraph({}), true],
+  ["branch-open-base", branchGraph({ openBases: 1 }), false],
+  ["branch-changed", branchGraph({ head: "f".repeat(40) }), false],
+] as const)(
+  "refuses %s before confirming or dispatching a Chat branch deletion",
+  async (reason, graph, protectedBranch) => {
+    const consent = vi.fn<GitHubWaitForConsent>();
+    const f = fixture("governed-assist", "Delete the team/work branch.", consent);
+    mockBranchCheck(f, graph, protectedBranch);
+    await expect(
+      f.reviews.write?.(DELETE_BRANCH_INPUT, "delete", f.signal, () => true),
+    ).resolves.toMatchObject({ isError: true, data: { outcome: "refused", reason } });
+    expect(consent).not.toHaveBeenCalled();
+    expect(f.write).not.toHaveBeenCalled();
+  },
+);
+
+it("refuses an approved Chat branch deletion after a different open PR takes its place", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("governed-assist", "Delete the team/work branch.", consent);
+  mockBranchCheck(f, branchGraph({ sources: ["first-pr"] }));
+  mockBranchCheck(f, branchGraph({ sources: ["next-pr"] }));
+  consent.mockImplementation((view) => {
+    expect(view).toMatchObject({ githubMutation: { branchDeletion: { openPullCount: 1 } } });
+    expect(f.write).not.toHaveBeenCalled();
+    expect(
+      f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST).ok,
+    ).toBe(true);
+    return Promise.resolve();
   });
-  expect(consent).not.toHaveBeenCalled();
+  await expect(
+    f.reviews.write?.(DELETE_BRANCH_INPUT, "delete", f.signal, () => true),
+  ).resolves.toMatchObject({
+    isError: true,
+    data: { outcome: "refused", reason: "branch-changed" },
+  });
+  expect(consent).toHaveBeenCalledOnce();
   expect(f.write).not.toHaveBeenCalled();
 });
 
