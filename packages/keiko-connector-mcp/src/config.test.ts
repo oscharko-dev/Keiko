@@ -1,9 +1,14 @@
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import * as os from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import * as windows from "@oscharko-dev/keiko-security/windows-owner-private";
 import { gitHubConfig, jiraConfig, loadConfiguration } from "./config.js";
 import { connectorCredential } from "./credential.js";
+
+vi.mock("node:os", { spy: true });
+vi.mock("@oscharko-dev/keiko-security/windows-owner-private", { spy: true });
 
 const BASE = {
   url: "https://127.0.0.1",
@@ -21,19 +26,66 @@ function inDirectory(test: (path: string) => void): void {
 }
 
 it("loads relative file references from the configuration location and defaults to reads", () => {
+  const platform = vi.spyOn(os, "platform").mockReturnValue("darwin");
+  try {
+    inDirectory((base) => {
+      const path = join(base, "jira.json");
+      writeFileSync(path, JSON.stringify(BASE), { mode: 0o600 });
+      expect(loadConfiguration(["--config", path], jiraConfig)).toMatchObject({
+        writesEnabled: false,
+        stateDirectory: join(base, "state"),
+        credential: { kind: "file", path: join(base, "credential") },
+      });
+      expect(() =>
+        loadConfiguration(["--config", path, "--token", "unaccepted"], jiraConfig),
+      ).toThrow();
+      writeFileSync(path, "{", { mode: 0o600 });
+      expect(() => loadConfiguration(["--config", path], jiraConfig)).toThrow(/valid JSON/u);
+    });
+  } finally {
+    platform.mockRestore();
+  }
+});
+
+it("accepts only a Windows owner-private verdict for the opened configuration file", () => {
   inDirectory((base) => {
     const path = join(base, "jira.json");
     writeFileSync(path, JSON.stringify(BASE), { mode: 0o600 });
-    expect(loadConfiguration(["--config", path], jiraConfig)).toMatchObject({
-      writesEnabled: false,
-      stateDirectory: join(base, "state"),
-      credential: { kind: "file", path: join(base, "credential") },
+    const { dev, ino } = statSync(path, { bigint: true });
+    const facts = {
+      kind: "facts",
+      attributes: 0x20,
+      volumeSerial: dev,
+      fileIndex: ino,
+      links: 1,
+      descriptor: new Uint8Array(),
+    } as const;
+    const principal = { userSid: "S-1-5-21-1-2-3-1001", tokenOwnerSid: "S-1-5-21-1-2-3-1001" };
+    const platform = vi.spyOn(os, "platform").mockReturnValue("win32");
+    const inspect = vi.spyOn(windows, "inspectWindowsOwnerPrivateFiles").mockReturnValue({
+      principal,
+      files: [facts],
     });
-    expect(() =>
-      loadConfiguration(["--config", path, "--token", "unaccepted"], jiraConfig),
-    ).toThrow();
-    writeFileSync(path, "{", { mode: 0o600 });
-    expect(() => loadConfiguration(["--config", path], jiraConfig)).toThrow(/valid JSON/u);
+    const verdict = vi.spyOn(windows, "windowsOwnerPrivateVerdict");
+    verdict.mockReturnValueOnce({ kind: "refused", reason: "foreign-owner" });
+    verdict.mockReturnValueOnce({ kind: "owner-private" });
+    const parse = vi.fn(jiraConfig);
+    try {
+      expect(() => loadConfiguration(["--config", path], parse)).toThrow(/Limit access/u);
+      expect(parse).not.toHaveBeenCalled();
+      expect(loadConfiguration(["--config", path], parse).writesEnabled).toBe(false);
+      expect(inspect.mock.calls.map(([files]) => files)).toEqual([[path], [path]]);
+      expect(verdict).toHaveBeenCalledWith(
+        facts,
+        principal,
+        expect.objectContaining({ dev, ino }),
+        "none",
+      );
+    } finally {
+      verdict.mockRestore();
+      inspect.mockRestore();
+      platform.mockRestore();
+    }
   });
 });
 

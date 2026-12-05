@@ -15,8 +15,9 @@ start `node` with the absolute path to the matching installed `.mjs` entry.
 
 ## Configure a connection
 
-Save a JSON file in a directory you control. Relative paths are relative to that file. Keep
-each server's state in a separate owner-private directory.
+Save an owner-private JSON file in a directory you control. Use Unix mode `0600` or an
+owner-only Windows ACL for the file. Relative paths are relative to that file. Keep each
+server's state in a separate owner-private directory.
 
 ```json
 {

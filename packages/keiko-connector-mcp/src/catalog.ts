@@ -41,6 +41,7 @@ function tool(
   description: string,
   inputSchema: CatalogJsonObject,
   execute: Tool["execute"],
+  maxDurationMs = 120_000,
 ): Tool {
   const toolRef = createToolRef(`keiko.${name.replaceAll("_", ".")}`, 1);
   const effects = risk === "read" ? ["workspace-read"] : ["connector-access"];
@@ -60,7 +61,7 @@ function tool(
         maxArgumentBytes: MAX_DISPATCH_BYTES,
         maxResultBytes: TOOL_CATALOG_LIMITS.maxResultBytes,
         maxResultCount: PAGE_SIZE,
-        maxDurationMs: 120_000,
+        maxDurationMs,
       },
       idempotency: risk === "read" ? "read-only" : "server-key-required",
       cancellation: "before-effect",
@@ -150,6 +151,8 @@ function execTool(name: string, effect: Effect, operations: Operations, keyed = 
       ["operation", "contractDigest", "arguments", ...(keyed ? ["writeKey"] : [])],
     ),
     (args, context) => dispatch(operations, effect, args, context),
+    // The dispatcher enforces the validated operation's own deadline.
+    TOOL_CATALOG_LIMITS.maxDurationMs,
   );
   // The read executor can stage drafts. Its remote write admission still uses the operation risk.
   return effect === "read"

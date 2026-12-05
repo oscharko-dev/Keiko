@@ -41,7 +41,8 @@ skills extension expose templates using the same source admission as the provide
 
 ### D3 — Authority, confirmation and durable evidence
 
-The person selects the instance, credentials and profile in a local configuration file. GitHub
+The person selects the instance, credentials and profile in an owner-private local configuration
+file. On Windows the ACL check identifies the same descriptor that the connector reads. GitHub
 requests stay within the explicitly configured repository IDs. Writes start disabled. Enabling
 writes requires both the write profile and the write switch. Jira enforces its template checks
 and prompts capable clients. GitHub requires an accepted protocol confirmation for every review

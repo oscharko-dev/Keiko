@@ -64,11 +64,11 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "47ca5b2b514c397a27581318e2200bef055a4b41f9f283fb0db9be0981097a1b"
+      "sha256": "e4c59230fb288cdea1bbdfa09181cad3852d27cef275852cd1020218814fffbe"
     },
     {
       "path": "package.json",
-      "sha256": "f02e728b6f0f9502413c9cbc1a595c79ad9f6690a25a0f93ada5dae00d2e8f1a"
+      "sha256": "43ed88413038430657741d57febef5e16b7d70c7fb486f9f59c4fb1e0fe01ce9"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -139,9 +139,9 @@
     "keiko-nav.css": "a84751a5e33b29484e57914c3d13bb9c165e9ea8bf2c2a5192bbb2e6db8be71b"
   },
   "run": {
-    "startedAt": "2026-12-04T22:01:35.926Z",
-    "generatedAt": "2026-12-04T22:01:38.973Z",
-    "repoHeadSha": "e29a893b9fa7f4acd236d74d8c97274d0f1012d2"
+    "startedAt": "2026-12-05T06:19:42.551Z",
+    "generatedAt": "2026-12-05T06:19:46.054Z",
+    "repoHeadSha": "4d8c068eab74bce8445ecba56bac171bdc9a974d"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "groupR": {
@@ -395,7 +395,7 @@
   "boundedRowSmoke": {
     "ok": true,
     "rowCount": 250,
-    "durationMs": 0.19999998807907104,
+    "durationMs": 0.09999996423721313,
     "afterScrollTop": 8113,
     "scrollHeight": 8533,
     "clientHeight": 420,

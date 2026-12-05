@@ -1,32 +1,14 @@
-import { fstatSync } from "node:fs";
 import {
   createSecretSpellingStreamRedactor,
   type SecurityLogSink,
 } from "@oscharko-dev/keiko-security";
 import { readMacosKeychainSecret } from "@oscharko-dev/keiko-security/macos-keychain";
-import {
-  inspectWindowsOwnerPrivateFiles,
-  windowsOwnerPrivateVerdict,
-} from "@oscharko-dev/keiko-security/windows-owner-private";
 import { InputError, readPrivateFile, type CredentialReference } from "./config.js";
 
 interface Custody {
   /** For the governed execution adapter only. */
   readonly resolve: () => string;
   readonly assertNoCredential: (text: string) => void;
-}
-
-function assertCredentialPrivacy(file: string, descriptor: number, log: SecurityLogSink): void {
-  // The safe file opener enforces Unix ownership and permissions.
-  if (process.platform !== "win32") return;
-  const stat = fstatSync(descriptor, { bigint: true });
-  const inspection = inspectWindowsOwnerPrivateFiles([file], { securityLogSink: log });
-  const facts = inspection.files[0];
-  if (
-    facts === undefined ||
-    windowsOwnerPrivateVerdict(facts, inspection.principal, stat, "none").kind !== "owner-private"
-  )
-    throw new InputError("Limit access to the credential file to its owner and try again.");
 }
 
 function readReference(ref: CredentialReference, log: SecurityLogSink): string | undefined {
@@ -37,9 +19,7 @@ function readReference(ref: CredentialReference, log: SecurityLogSink): string |
       return value;
     }
     case "file":
-      return readPrivateFile(ref.path, 4096, (descriptor) => {
-        assertCredentialPrivacy(ref.path, descriptor, log);
-      }).trim();
+      return readPrivateFile(ref.path, 4096, "credential", log).trim();
     case "keychain": {
       const read = readMacosKeychainSecret(ref.service, ref.account, { sink: log });
       return read.kind === "found" ? read.secret : undefined;

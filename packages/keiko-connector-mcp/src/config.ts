@@ -1,4 +1,5 @@
 import { closeSync, fstatSync, readSync } from "node:fs";
+import { platform } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { canonicalAtlassianConnectorBaseUrl } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
@@ -7,7 +8,12 @@ import {
   parseGitHubRepositoryIdentity,
   type GitHubRepositoryScope,
 } from "@oscharko-dev/keiko-connectors/github-provider";
+import { nullSecurityLogSink, type SecurityLogSink } from "@oscharko-dev/keiko-security";
 import { openSafeArtifactFile } from "@oscharko-dev/keiko-security/fs-hardening";
+import {
+  inspectWindowsOwnerPrivateFiles,
+  windowsOwnerPrivateVerdict,
+} from "@oscharko-dev/keiko-security/windows-owner-private";
 
 export type CredentialReference =
   | { readonly kind: "environment"; readonly name: string }
@@ -192,7 +198,8 @@ export function readBoundedFile(descriptor: number, limit: number): string {
 export function readPrivateFile(
   path: string,
   limit: number,
-  check?: (descriptor: number) => void,
+  purpose: "configuration" | "credential",
+  log: SecurityLogSink = nullSecurityLogSink(),
 ): string {
   const descriptor = openSafeArtifactFile(path, {
     mode: "read",
@@ -200,7 +207,18 @@ export function readPrivateFile(
     artifactClass: "integrity-artifact",
   });
   try {
-    check?.(descriptor);
+    if (platform() === "win32") {
+      const opened = fstatSync(descriptor, { bigint: true });
+      const { principal, files } = inspectWindowsOwnerPrivateFiles([path], {
+        securityLogSink: log,
+      });
+      const facts = files[0];
+      if (
+        facts === undefined ||
+        windowsOwnerPrivateVerdict(facts, principal, opened, "none").kind !== "owner-private"
+      )
+        throw new InputError(`Limit access to the ${purpose} file to its owner and try again.`);
+    }
     return readBoundedFile(descriptor, limit);
   } finally {
     closeSync(descriptor);
@@ -221,7 +239,7 @@ export function loadConfiguration<T>(
     throw new InputError(
       "Start the connector with --config and an absolute path to the owner-private JSON file.",
     );
-  const contents = readPrivateFile(configFile, 65_536);
+  const contents = readPrivateFile(configFile, 65_536, "configuration");
   let value: unknown;
   try {
     value = JSON.parse(contents);
