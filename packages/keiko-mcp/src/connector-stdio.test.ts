@@ -862,10 +862,20 @@ it("bounds pending confirmations and releases them once they expire", async () =
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   try {
     await negotiate(f, modern);
-    for (let index = 0; index < 256; index += 1)
-      expect(await f.request("tools/call", WRITE, modern, CONFIRM_CAPABILITY)).toMatchObject({
-        result: { resultType: "input_required" },
-      });
+    // Sequential requests keep each response paired with its own request ID.
+    const requested = await Array.from({ length: 256 }).reduce<Promise<unknown[]>>(
+      async (prior) => [
+        ...(await prior),
+        await f.request("tools/call", WRITE, modern, CONFIRM_CAPABILITY),
+      ],
+      Promise.resolve([]),
+    );
+    const kinds = requested.map(
+      (value) =>
+        (value as { readonly result?: { readonly resultType?: string } }).result?.resultType,
+    );
+    expect(new Set(kinds)).toEqual(new Set(["input_required"]));
+    expect(kinds).toHaveLength(256);
     expect(await f.request("tools/call", WRITE, modern, CONFIRM_CAPABILITY)).toMatchObject({
       result: { isError: true },
     });

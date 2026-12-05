@@ -199,16 +199,16 @@ async function listOverStdio(entry, config) {
     stderr += text;
   });
   const lines = createInterface({ input: child.stdout });
+  const reader = lines[Symbol.asyncIterator]();
   const frames = [];
   try {
     child.stdin.write(frame(1, "server/discover"));
+    frames.push((await reader.next()).value);
     child.stdin.write(frame(2, "tools/list"));
-    for await (const line of lines) {
-      frames.push(line);
-      if (frames.length === 2) break;
-    }
+    frames.push((await reader.next()).value);
   } finally {
     child.stdin.end();
+    lines.close();
   }
   const [status] = await exit;
   return { args, frames, stderr, status };
