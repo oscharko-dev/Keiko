@@ -3,7 +3,8 @@ import type {
   ManagedMcpInvocationContext,
   ManagedMcpTool,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
-import { createGitHubReadProvider } from "./provider.js";
+import type { GitHubEverydayWriteInput } from "./writeDispatcher.js";
+import { createGitHubReadProvider, type GitHubReadProviderOptions } from "./provider.js";
 import { createGitHubChatProvider } from "./chatCatalog.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
 
@@ -24,18 +25,19 @@ const context: ManagedMcpInvocationContext = {
   beforeEffect: () => true,
   signal: new AbortController().signal,
 };
+type Write = NonNullable<GitHubReadProviderOptions<ManagedMcpInvocationContext>["everydayWrite"]>;
 type TestTool = ManagedMcpTool<ManagedMcpInvocationContext>;
 function fixture(): {
   tool: (name: string) => TestTool;
   request: Mock;
   recordWrite: Mock;
-  everydayWrite: Mock;
+  everydayWrite: Mock<Write>;
 } {
   const request = vi.fn();
-  const everydayWrite = vi.fn().mockResolvedValue({ data: { outcome: "completed" } });
+  const everydayWrite = vi.fn<Write>().mockResolvedValue({ data: { outcome: "completed" } });
   const recordWrite = vi.fn();
   const provider = createGitHubChatProvider(
-    createGitHubReadProvider({
+    createGitHubReadProvider<ManagedMcpInvocationContext>({
       binding: () => binding,
       request,
       activity: { recordRead: vi.fn(), recordWrite },
@@ -55,17 +57,20 @@ describe("GitHub Release 2 catalog dispatch", () => {
     const f = fixture();
     const args = { operation: "github_create_issue", title: "Synthetic title" };
     await f.tool("github.write").execute(args, context);
-    expect(f.everydayWrite).toHaveBeenCalledWith(
-      {
-        operation: "github.create-issue",
-        arguments: { title: args.title },
-        binding,
-        repository,
-        // Fixed wire vector: changing any approved argument changes its digest.
-        argumentsDigest: "6c4b8174538020d2143ca14fbe71dd26c0cc00cb98a1f9b6c8053c4280cf9447",
-      },
-      context,
-    );
+    expect(f.everydayWrite).toHaveBeenCalledOnce();
+    const received = f.everydayWrite.mock.calls[0];
+    if (!received) throw new Error("Missing GitHub change request");
+    const [{ onDispatch, ...input }, invocation] = received;
+    expect(onDispatch).toBeTypeOf("function");
+    expect(invocation).toBe(context);
+    expect(input).toEqual({
+      operation: "github.create-issue",
+      arguments: { title: args.title },
+      binding,
+      repository,
+      // Fixed wire vector: changing any approved argument changes its digest.
+      argumentsDigest: "6c4b8174538020d2143ca14fbe71dd26c0cc00cb98a1f9b6c8053c4280cf9447",
+    });
     expect(f.tool("github.write").risk).toBe("write");
     expect(f.recordWrite).toHaveBeenCalled();
   });
@@ -90,6 +95,38 @@ describe("GitHub Release 2 catalog dispatch", () => {
     });
     expect(f.everydayWrite).not.toHaveBeenCalled();
     expect(f.request).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { dispatched: false, aborted: false, outcome: "refused", reason: "internal" },
+    { dispatched: false, aborted: true, outcome: "refused", reason: "aborted" },
+    { dispatched: true, aborted: false, outcome: "uncertain", reason: "outcome-unknown" },
+    { dispatched: true, aborted: true, outcome: "uncertain", reason: "outcome-unknown" },
+  ])("logs one body-free terminal effect on thrown failures: %o", async (fault) => {
+    const f = fixture();
+    const error = fault.aborted ? new DOMException("private", "AbortError") : new Error("private");
+    f.everydayWrite.mockImplementation((input: GitHubEverydayWriteInput) => {
+      if (fault.dispatched) input.onDispatch?.(true);
+      throw error;
+    });
+    const args = { operation: "github.create-issue", title: "never in the log" };
+    await expect(f.tool("github.write").execute(args, context)).rejects.toBe(error);
+    expect(f.recordWrite.mock.calls).toEqual([
+      [context.correlationId, args.operation, fault.outcome, fault.reason],
+    ]);
+  });
+
+  it("records a pre-aborted invocation without calling the host", async () => {
+    const f = fixture();
+    const signal = AbortSignal.abort(new Error("private abort reason"));
+    const args = { operation: "github.create-issue", title: "unused" };
+    await expect(f.tool("github.write").execute(args, { ...context, signal })).rejects.toBe(
+      signal.reason,
+    );
+    expect(f.everydayWrite).not.toHaveBeenCalled();
+    expect(f.recordWrite.mock.calls).toEqual([
+      [context.correlationId, args.operation, "refused", "aborted"],
+    ]);
   });
 
   it("keeps every write out of read dispatch", async () => {

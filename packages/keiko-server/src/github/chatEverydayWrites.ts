@@ -166,6 +166,7 @@ function transport(
   session: ChatWriteSession,
   guard: Guard,
   key: string,
+  onDispatch: GitHubEverydayWriteInput["onDispatch"],
 ): {
   readonly ports: Transport;
   readonly started: () => boolean;
@@ -186,9 +187,11 @@ function transport(
         if (started || session.journal.begin(key, guard.consume) !== undefined)
           return { kind: "cancelled", notDispatched: true };
         started = true;
+        onDispatch?.(true);
         const response = await session.write(request, guard.current);
         notDispatched = "notDispatched" in response && response.notDispatched;
         if (response.kind === "response") rejectedStatus = nativeRefusalStatus(response);
+        if (notDispatched || rejectedStatus !== undefined) onDispatch?.(false);
         return response;
       },
     },
@@ -269,7 +272,7 @@ async function dispatchConfirmed(
   key: string,
   guard: Guard,
 ): Promise<ManagedMcpToolResult> {
-  const dispatch = transport(session, guard, key);
+  const dispatch = transport(session, guard, key, input.onDispatch);
   let result: ManagedMcpToolResult;
   try {
     result = await execute(input, prepared, dispatch.ports);

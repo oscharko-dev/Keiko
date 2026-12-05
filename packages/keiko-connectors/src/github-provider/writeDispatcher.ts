@@ -26,6 +26,8 @@ export interface GitHubEverydayWriteInput {
   readonly argumentsDigest: string;
   readonly repository: GitHubRepository;
   readonly binding: GitHubReadBinding;
+  /** Report entry into native dispatch, or definitive proof the provider did not apply it. */
+  readonly onDispatch?: (possible: boolean) => void;
 }
 
 export const GITHUB_WRITE = gitHubWriteDeclaration(
@@ -72,11 +74,12 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   entry: GitHubWriteOperation,
   args: CatalogJsonObject,
   context: Context,
+  onDispatch: (possible: boolean) => void,
 ): Promise<ManagedMcpToolResult> {
   const input = prepare(options, entry, args, context);
   if ("data" in input) return input;
   if (options.everydayWrite === undefined) return refused(entry.tool, "confirmation-unavailable");
-  const result = await options.everydayWrite(input, context);
+  const result = await options.everydayWrite({ ...input, onDispatch }, context);
   return { ...result, data: { ...result.data, operation: entry.tool } };
 }
 
@@ -103,6 +106,13 @@ export function createGitHubWriteDispatcher<Context extends ManagedMcpInvocation
   };
 }
 
+function failureReason(error: unknown, signal: AbortSignal, possible: boolean): string {
+  if (possible) return "outcome-unknown";
+  return signal.aborted || (error instanceof Error && error.name === "AbortError")
+    ? "aborted"
+    : "internal";
+}
+
 async function observeWrite<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
   entry: GitHubWriteOperation,
@@ -110,12 +120,18 @@ async function observeWrite<Context extends ManagedMcpInvocationContext>(
   context: Context,
 ): Promise<ManagedMcpToolResult> {
   let reason: string | undefined = "internal";
+  let possible = false;
   try {
     context.signal.throwIfAborted();
-    const result = await execute(options, entry, args, context);
+    const result = await execute(options, entry, args, context, (next) => {
+      possible = next;
+    });
     if (result.data.outcome === "completed") reason = undefined;
     else if (typeof result.data.reason === "string") reason = result.data.reason;
     return result;
+  } catch (error) {
+    reason = failureReason(error, context.signal, possible);
+    throw error;
   } finally {
     let outcome: "completed" | "uncertain" | "refused" = "refused";
     if (reason === undefined) outcome = "completed";
