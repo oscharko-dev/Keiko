@@ -12,6 +12,7 @@ import {
 } from "@oscharko-dev/keiko-connectors";
 import {
   GITHUB_MERGE_READINESS_QUERY,
+  GITHUB_BRANCH_DELETION_QUERY,
   GITHUB_REVIEW_THREADS_QUERY,
   githubReviewThreadAnchorOperation,
   gitHubReviewWriteWire,
@@ -284,6 +285,7 @@ function graphWire(
     "review-threads": GITHUB_REVIEW_THREADS_QUERY,
     "review-thread-anchors": anchor.document,
     "merge-readiness": GITHUB_MERGE_READINESS_QUERY,
+    "branch-deletion": GITHUB_BRANCH_DELETION_QUERY,
   }[request.kind];
   return {
     url: target.endpoints.graphqlUrl,

@@ -65,8 +65,8 @@ before updating the pin.
 
 ### Release 2 merge and review documents
 
-On 2026-12-05 GraphQL.js 16.12.0 parsed and validated the four production documents below
-against each of the six digest-verified SDL snapshots in the table above. All 24 validations
+On 2026-12-05 GraphQL.js 16.12.0 parsed and validated the five production documents below
+against each of the six digest-verified SDL snapshots in the table above. All 30 validations
 returned an empty error array. The managed-provider registry test pins the document bytes.
 For the mutations, extract `query` from the JSON body returned by `gitHubReviewWriteWire` for
 a scoped `everyday` request with a node ID. The merge readiness query is exported from the
@@ -78,3 +78,10 @@ GitHub provider as `GITHUB_MERGE_READINESS_QUERY`.
 | Mark a PR ready       | `22b40b5c9cc4a40a09a9b8c5ff76231cd95a42bbef8b23551895ac67bb6ab0a6` |
 | Resolve review thread | `1da2dd13915217df67aed3be5fbb5a77a52220b1ffe1ea6668ed3c4963594d33` |
 | Reopen review thread  | `36798b70ab8cbadbd3a1f0dd4b45b8925a74ca1c7c22d7ed607f70a35a3778d8` |
+
+The branch-deletion preflight reuses the merge gateway’s REST branch-detail route
+(`GET /repos/{owner}/{repo}/branches/{branch}`, addressed by the selected numeric repository
+ID). It reads the protection flag and native head before querying the default ref, the number
+of open PRs targeting the branch and all visible open PRs attached to its head ref. The SHA-256
+of its validated GraphQL document is
+`431881a902fa53355aa5c37919bbafb90f20501ee7b5a4cc2fffd6227ac403b2`.

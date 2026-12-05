@@ -26,6 +26,7 @@ export interface GitHubRestReadRequest {
 
 export type GitHubOperationRequest =
   | GitHubRestReadRequest
+  | { readonly kind: "branch-deletion"; readonly variables: CatalogJsonObject }
   | { readonly kind: "merge-readiness"; readonly variables: CatalogJsonObject }
   | { readonly kind: "review-threads"; readonly variables: CatalogJsonObject }
   | {

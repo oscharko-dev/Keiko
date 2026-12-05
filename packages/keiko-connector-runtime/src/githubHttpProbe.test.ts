@@ -8,6 +8,7 @@ import {
   githubConnectionEndpoints,
 } from "@oscharko-dev/keiko-connectors";
 import {
+  GITHUB_BRANCH_DELETION_QUERY,
   GITHUB_MERGE_READINESS_QUERY,
   githubReviewThreadAnchorOperation,
 } from "@oscharko-dev/keiko-connectors/github-provider";
@@ -526,21 +527,36 @@ describe("typed GitHub everyday transport", () => {
   const target = { endpoints, addressClass: "public" } as const;
   const options: GitHubGatewayHttpOptions = { gatewayLog, resolveToken: () => TOKEN };
 
-  it("uses the immutable GraphQL document on the verified GraphQL endpoint", async () => {
-    const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ data: {} })));
-    const variables = { repository: "R_8", number: 3, cursor: null };
-    await requestGatewayGitHubRead({ ...options, fetchImpl }, target, {
+  it.each([
+    {
       kind: "merge-readiness",
-      variables,
-    });
-    expect(fetchImpl).toHaveBeenCalledWith(
-      endpoints.graphqlUrl,
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({ query: GITHUB_MERGE_READINESS_QUERY, variables }),
-      }),
-    );
-  });
+      variables: { repository: "R_8", number: 3, cursor: null },
+      document: GITHUB_MERGE_READINESS_QUERY,
+    },
+    {
+      kind: "branch-deletion",
+      variables: {
+        repository: "R_8",
+        branch: "team/one",
+        ref: "refs/heads/team/one",
+        cursor: "second",
+      },
+      document: GITHUB_BRANCH_DELETION_QUERY,
+    },
+  ] as const)(
+    "uses the immutable $kind document on the verified GraphQL endpoint",
+    async ({ document, ...query }) => {
+      const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ data: {} })));
+      await requestGatewayGitHubRead({ ...options, fetchImpl }, target, query);
+      expect(fetchImpl).toHaveBeenCalledWith(
+        endpoints.graphqlUrl,
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ query: document, variables: query.variables }),
+        }),
+      );
+    },
+  );
 
   it("checks a bodyless branch deletion and does not retry if GitHub's response is lost", async () => {
     const fetchImpl = vi.fn<typeof fetch>(() =>

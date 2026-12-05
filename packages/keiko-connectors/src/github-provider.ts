@@ -101,3 +101,9 @@ export {
   type GitHubMergePin,
 } from "./github-provider/mergePull.js";
 export { GITHUB_MERGE_READINESS_QUERY } from "./github-provider/mergeReadiness.js";
+
+export {
+  previewGitHubBranchDeletion,
+  GITHUB_BRANCH_DELETION_QUERY,
+  type GitHubBranchDeletionPin,
+} from "./github-provider/branchDeletion.js";

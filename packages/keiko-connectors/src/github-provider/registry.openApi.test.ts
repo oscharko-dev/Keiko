@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import { GITHUB_BRANCH_DELETION_QUERY } from "./branchDeletion.js";
 import { GITHUB_MERGE_READINESS_QUERY } from "./mergeReadiness.js";
 import { githubReadOperations, GITHUB_REVIEW_THREADS_QUERY } from "./registry.js";
 import { gitHubReviewWriteWire, githubOperationRequest } from "./requests.js";
@@ -175,6 +176,12 @@ describe("GitHub registry against upstream API descriptions", () => {
         .map(({ identity }) => identity),
     );
     expect(new Set(Object.keys(source.connectorRequests))).toEqual(reads);
+  });
+
+  it("pins the qualified branch-deletion Ref and pull-request document", () => {
+    expect(sha256Hex(GITHUB_BRANCH_DELETION_QUERY)).toBe(
+      "431881a902fa53355aa5c37919bbafb90f20501ee7b5a4cc2fffd6227ac403b2",
+    );
   });
 
   it("pins the merge-readiness document validated on all six deployment schemas", () => {
