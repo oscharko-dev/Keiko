@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { clearTimeout, setTimeout } from "node:timers";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 import { secureWindowsVaultDirectory } from "@oscharko-dev/keiko-security";
@@ -187,6 +188,18 @@ function frame(id, method) {
   return `${JSON.stringify({ jsonrpc: "2.0", id, method, params: { _meta: meta } })}\n`;
 }
 
+const STDIO_EXCHANGE_MS = 15_000;
+
+async function exchange(child, reader) {
+  const frames = [];
+  child.stdin.write(frame(1, "server/discover"));
+  frames.push((await reader.next()).value);
+  child.stdin.write(frame(2, "tools/list"));
+  frames.push((await reader.next()).value);
+  child.stdin.end();
+  return frames;
+}
+
 async function listOverStdio(entry, config) {
   const args = [entry, "--config", config];
   const child = spawn(process.execPath, args, {
@@ -199,19 +212,25 @@ async function listOverStdio(entry, config) {
     stderr += text;
   });
   const lines = createInterface({ input: child.stdout });
-  const reader = lines[Symbol.asyncIterator]();
-  const frames = [];
+  // One watchdog bounds the whole exchange and the exit; it always reaps the child.
+  let timer;
+  const watchdog = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error("The packaged connector did not finish its stdio exchange in time"));
+    }, STDIO_EXCHANGE_MS);
+  });
   try {
-    child.stdin.write(frame(1, "server/discover"));
-    frames.push((await reader.next()).value);
-    child.stdin.write(frame(2, "tools/list"));
-    frames.push((await reader.next()).value);
+    const frames = await Promise.race([exchange(child, lines[Symbol.asyncIterator]()), watchdog]);
+    const [status] = await Promise.race([exit, watchdog]);
+    return { args, frames, stderr, status };
   } finally {
-    child.stdin.end();
+    clearTimeout(timer);
     lines.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await exit;
+    }
   }
-  const [status] = await exit;
-  return { args, frames, stderr, status };
 }
 
 async function assertDefaultProfileOverStdio(directory, connector) {
