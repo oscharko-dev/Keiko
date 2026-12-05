@@ -474,6 +474,11 @@ describe("shell indirection can no longer reach Git", () => {
     ["bash 3<<< 'git push' <&3"],
     // A here-document on another descriptor is not the script; what the shell reads is unknown.
     ["bash 3<<'DOC'\necho ok\nDOC"],
+    // `{name}>file` opens a descriptor of its own (bash 4.1 and later, zsh); it is no script
+    // operand, so the here-document is still what the shell reads.
+    ["bash <<'A' {x}>/dev/null\ng=git; $g push\nA"],
+    ["bash {x}>/dev/null <<'A'\ngit push\nA"],
+    ["bash {log}>>run.log <<< 'git push'"],
     // An unquoted here-document is expanded also when a later redirection feeds the shell.
     ["bash <<DOC <<< 'echo ok'\n$(git push)\nDOC"],
     ["source <(echo git push)"],
@@ -886,6 +891,8 @@ describe("ordinary work is not refused as a reserved operation", () => {
     ["bash <<'DOC' <<< 'echo ok'\n$TASK\nDOC"],
     ["bash <<< 'echo skipped' <<'DOC'\necho ok\nDOC"],
     ["cat 3<<'DOC' <<< 'ok'\nnotes\nDOC"],
+    ["echo hi {fd}>out.txt"],
+    ["bash <<'A' {x}>/dev/null\necho ok\nA"],
   ])("keeps %s as an ordinary command", (command) => {
     expect(effects([command]), command).toEqual(UNVETTED_EFFECTS);
   });

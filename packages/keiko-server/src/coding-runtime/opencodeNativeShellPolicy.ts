@@ -974,6 +974,8 @@ function hasBraceExpansion(text: string): boolean {
   return false;
 }
 const DESCRIPTOR = /^\d+$/u;
+/** `{name}` glued to a redirection operator: the shell opens a new descriptor and stores it in `name`. */
+const NAMED_DESCRIPTOR = /^\{\w+\}$/u;
 const BRACKET_WORD = /^\[\[?$/u;
 
 interface MutableCommand {
@@ -1404,12 +1406,16 @@ function newline(source: Source, state: ListState): void {
   readHeredocs(source);
 }
 
-/** The descriptor a redirection operator is glued to (`2>`), which is no word of the command. */
-function takeDescriptor(source: Source, state: ListState): number | undefined {
+/**
+ * The descriptor a redirection operator is glued to, which is no word of the command: a number
+ * (`2>`), or `"named"` for `{name}>`, a descriptor of its own that is never standard input.
+ */
+function takeDescriptor(source: Source, state: ListState): number | "named" | undefined {
   const { word } = state;
-  if (word.started && !word.quoted && DESCRIPTOR.test(word.text)) {
+  const glued = word.started && !word.quoted;
+  if (glued && (DESCRIPTOR.test(word.text) || NAMED_DESCRIPTOR.test(word.text))) {
     state.word = newWord();
-    return Number(word.text);
+    return DESCRIPTOR.test(word.text) ? Number(word.text) : "named";
   }
   finishWord(source, state);
   return undefined;
