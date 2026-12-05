@@ -527,3 +527,110 @@ describe("AC5 — governed Git delivery boundary (ADR-0058)", () => {
     }
   });
 });
+
+// ─── Git long-option abbreviation (finding 8) ────────────────────────────────────────────────────
+// Git's parse_options() accepts any unambiguous PREFIX of a long option (`git blame --cont=<file>`
+// is `--contents=<file>`). A forbidden option is therefore only refused when every prefix of it is.
+// The option set below is DERIVED from the production rule, never restated by hand.
+
+const GIT_RULE = TERMINAL_COMMAND_RULES.find((rule) => rule.executable === "git");
+const GIT_SUBCOMMANDS: readonly string[] = GIT_RULE?.allowedSubcommands ?? [];
+const GIT_FORBIDDEN_LONG: readonly string[] = (GIT_RULE?.denyFlags ?? []).filter((flag) =>
+  flag.startsWith("--"),
+);
+
+// Git resolves an exact option name before any prefix match, so `--text` (`-a`) is a legitimate
+// option, not an abbreviation of `--textconv`; it is the one prefix the policy deliberately allows.
+const EXACT_GIT_OPTIONS = new Set(["--text"]);
+
+// Every prefix of `flag` that is at least `--` plus one character, up to the full spelling.
+function longPrefixes(flag: string): readonly string[] {
+  return Array.from({ length: flag.length - 2 }, (_unused, index) =>
+    flag.slice(0, index + 3),
+  ).filter((prefix) => !EXACT_GIT_OPTIONS.has(prefix));
+}
+
+// The three ways an option reaches Git: bare, `=value`, and a separate value token.
+function spellings(flag: string): readonly (readonly string[])[] {
+  return [[flag], [`${flag}=/outside/value`], [flag, "/outside/value"]];
+}
+
+describe("isTerminalCommandAllowed — git long-option abbreviations (finding 8)", () => {
+  it("derives a non-trivial option set and subcommand set from the production rule", () => {
+    expect(GIT_SUBCOMMANDS.length).toBeGreaterThanOrEqual(11);
+    expect(GIT_FORBIDDEN_LONG).toEqual(
+      expect.arrayContaining(["--no-index", "--output", "--ext-diff", "--textconv", "--contents"]),
+    );
+  });
+
+  it.each(GIT_SUBCOMMANDS)(
+    "refuses every prefix of every forbidden long option for git %s (bare, =value, separate value)",
+    (subcommand) => {
+      const accepted: string[] = [];
+      for (const flag of GIT_FORBIDDEN_LONG) {
+        for (const prefix of longPrefixes(flag)) {
+          for (const spelling of spellings(prefix)) {
+            if (isTerminalCommandAllowed("git", [subcommand, ...spelling]).allowed) {
+              accepted.push(`${subcommand} ${spelling.join(" ")}`);
+            }
+          }
+        }
+      }
+      expect(accepted).toEqual([]);
+    },
+  );
+
+  it("refuses the abbreviation wherever it sits relative to other arguments", () => {
+    const refused: readonly (readonly string[])[] = [
+      ["diff", "--no-ind", "/etc/x", "/dev/null"],
+      ["diff", "--stat", "--outp=/p", "HEAD"],
+      ["blame", "--cont=/etc/hosts", "a"],
+      ["cat-file", "--textc", "HEAD:a"],
+      ["log", "--out", "/p"],
+    ];
+    for (const args of refused) {
+      expect(isTerminalCommandAllowed("git", args).allowed).toBe(false);
+    }
+  });
+
+  it("names the forbidden option an abbreviation expands to", () => {
+    const decision = isTerminalCommandAllowed("git", ["blame", "--cont=/etc/hosts", "a"]);
+    expect(decision.reason).toContain("--contents");
+  });
+
+  // Negative controls: a spelling Git resolves to a DIFFERENT option must keep working (an exact
+  // option always beats a prefix match, so `--text` is `-a`, not an abbreviation of `--textconv`).
+  it.each([
+    ["diff", "--text"],
+    ["diff", "--output-indicator-new=+"],
+    ["diff", "--no-ext-diff"],
+    ["diff", "--no-textconv"],
+    ["diff", "--no-color"],
+    ["diff", "--name-only"],
+    ["diff", "--stat"],
+    ["log", "--name-status"],
+    ["log", "--oneline"],
+    ["ls-files", "--others"],
+    ["ls-files", "--exclude-standard"],
+    ["rev-parse", "--show-toplevel"],
+    ["rev-parse", "--git-common-dir"],
+    ["status", "--porcelain"],
+    ["blame", "--line-porcelain"],
+  ] as const)(
+    "still allows git %s %s (a different option than the forbidden ones)",
+    (sub, flag) => {
+      expect(isTerminalCommandAllowed("git", [sub, flag]).allowed).toBe(true);
+    },
+  );
+
+  // An ambiguous prefix is an error inside Git itself, so refusing it here is the correct outcome.
+  it("refuses an ambiguous prefix that Git itself rejects (fail closed)", () => {
+    expect(isTerminalCommandAllowed("git", ["diff", "--no-i"]).allowed).toBe(false);
+    expect(isTerminalCommandAllowed("git", ["diff", "--no"]).allowed).toBe(false);
+  });
+
+  it("allows the bare `--` separator and a single-dash option", () => {
+    expect(isTerminalCommandAllowed("git", ["diff", "--", "a"]).allowed).toBe(true);
+    expect(isTerminalCommandAllowed("git", ["log", "-n", "3"]).allowed).toBe(true);
+  });
+});

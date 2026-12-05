@@ -562,6 +562,25 @@ describe("TerminalExecutionManager — denials and validation", () => {
     ).rejects.toMatchObject({ code: "COMMAND_DENIED" });
   });
 
+  it.each([
+    ["diff", "--no-ind", "/etc/hosts", "/dev/null"],
+    ["diff", "--outp=/tmp/keiko-out"],
+    ["diff", "--out", "/tmp/keiko-out"],
+    ["blame", "--cont=/etc/hosts", "README.md"],
+    ["cat-file", "--textc", "HEAD:README.md"],
+    ["log", "--ext-d"],
+  ])(
+    "refuses abbreviated git option `git %s %s` with COMMAND_DENIED before any spawn",
+    async (...args) => {
+      const spawn = vi.fn<SpawnFn>(makeSpawn());
+      const manager = makeManager(spawn);
+      await expect(
+        manager.execute({ projectId: workspaceRoot, command: "git", args }),
+      ).rejects.toMatchObject({ code: "COMMAND_DENIED" });
+      expect(spawn).not.toHaveBeenCalled();
+    },
+  );
+
   it("rejects an absolute file path operand outside the selected project before spawn", async () => {
     const outside = mkdtempSync(join(tmpdir(), "keiko-term-outside-"));
     outsideRoots.push(outside);

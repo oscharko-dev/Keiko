@@ -162,6 +162,28 @@ const GIT_UNSAFE_FLAGS: ReadonlySet<string> = new Set([
   "--contents",
 ]);
 
+// Finding 8: every subcommand parses its options with git's parse_options(), which accepts any
+// unambiguous PREFIX of a long option (`git blame --cont=<file>` is `--contents=<file>`; `git
+// cat-file --textc` is `--textconv`). Exact-spelling membership alone therefore leaves each
+// forbidden long option reachable. The policy is deny-closure: a long flag that equals, or is a
+// proper prefix of, ANY forbidden long flag is refused, in every position and for every subcommand,
+// whether or not this git build would resolve it (ambiguity is an error in git; refusing is safe).
+// The only carve-out is an exact git option that merely begins like a forbidden one: git resolves an
+// exact name before any prefix match, so `--text` (`-a`) is not an abbreviation of `--textconv`.
+const GIT_FORBIDDEN_LONG_FLAGS: readonly string[] = Object.freeze(
+  [...GIT_GLOBAL_DENY_FLAGS, ...GIT_UNSAFE_FLAGS].filter((f) => f.startsWith("--")),
+);
+const GIT_EXACT_SAFE_LONG_FLAGS: ReadonlySet<string> = new Set(["--text"]);
+
+// Returns the forbidden long flag `flag` is, or abbreviates, or undefined. `--` alone is the
+// end-of-options marker, not an abbreviation of anything.
+function forbiddenGitLongFlag(flag: string): string | undefined {
+  if (!flag.startsWith("--") || flag.length <= 2 || GIT_EXACT_SAFE_LONG_FLAGS.has(flag)) {
+    return undefined;
+  }
+  return GIT_FORBIDDEN_LONG_FLAGS.find((forbidden) => forbidden.startsWith(flag));
+}
+
 export interface TerminalCommandDecision {
   readonly allowed: boolean;
   readonly reason?: string | undefined;
@@ -315,6 +337,10 @@ function deniedGitFlag(arg: string): string | undefined {
   }
   if (GIT_UNSAFE_FLAGS.has(flag)) {
     return `git: denied unsafe flag ${flag}`;
+  }
+  const expandsTo = forbiddenGitLongFlag(flag);
+  if (expandsTo !== undefined) {
+    return `git: denied flag ${flag} (abbreviation of ${expandsTo})`;
   }
   return undefined;
 }
