@@ -1,0 +1,312 @@
+import {
+  appendDurableServerLogBatch,
+  causeChain,
+  contentFreeErrorClass,
+  persistActivityLogEvents,
+  reportServerLogFailure,
+  resolveServerLogThreshold,
+  type ServerLogEvent,
+  type ServerLogSink,
+} from "@oscharko-dev/keiko-activity-log";
+import type { ConnectorTemplateFailure } from "@oscharko-dev/keiko-mcp";
+import type { RecordConnectorMutation } from "@oscharko-dev/keiko-connector-runtime/journal";
+import { GITHUB_CONNECTION_FAILURE_REASONS } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+  recordActivityLogLoss,
+  type ActivityLogErrorKind,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+
+type Connector = "jira" | "github";
+const CONNECTOR_TYPES = ["jira", "github"] as const;
+const PHASES = [
+  "startup",
+  "stdio",
+  "target-admission",
+  "credential-floor",
+  "operation",
+  "mutation",
+  "reconciliation",
+  "template",
+] as const;
+type Phase = (typeof PHASES)[number];
+const TARGET_FAILURES = [
+  "timeout",
+  "network",
+  "tls",
+  "http-response",
+  "response-too-large",
+  "invalid-identity",
+  ...GITHUB_CONNECTION_FAILURE_REASONS,
+] as const;
+export type TargetFailure = (typeof TARGET_FAILURES)[number];
+const LIFECYCLE_OUTCOMES = ["ready", "not-dispatched", "refused", "failed"] as const;
+type Outcome = (typeof LIFECYCLE_OUTCOMES)[number];
+const JOURNAL_EVENTS = ["prepared", "replayed", "dispatched", "response", "settled"] as const;
+const JOURNAL_OUTCOMES = [
+  "none",
+  "not-dispatched",
+  "rejected",
+  "succeeded",
+  "succeeded-unconfirmed",
+  "unknown",
+] as const;
+const JOURNAL_LIFECYCLE = {
+  none: "ready",
+  "not-dispatched": "not-dispatched",
+  rejected: "refused",
+  succeeded: "ready",
+  "succeeded-unconfirmed": "failed",
+  unknown: "failed",
+} as const satisfies Record<(typeof JOURNAL_OUTCOMES)[number], Outcome>;
+const LIFECYCLE_LOGGING = {
+  ready: { level: "info" },
+  "not-dispatched": { level: "warn", errorKind: "cancelled" },
+  refused: { level: "warn", errorKind: "permission-denied" },
+  failed: { level: "error", errorKind: "unavailable" },
+} as const;
+interface JournalEvidence {
+  readonly journalEvent: (typeof JOURNAL_EVENTS)[number];
+  readonly journalOutcome: (typeof JOURNAL_OUTCOMES)[number];
+  readonly actionDigest: string;
+}
+const RECONCILIATION_STEPS = ["verified-no-effect", "released"] as const;
+const STARTUP_REASONS = [
+  "config-unreadable",
+  "config-permission",
+  "config-invalid",
+  "credential-unusable",
+  "state-unavailable",
+  "target-verification",
+  "internal",
+] as const;
+export type StartupReason = (typeof STARTUP_REASONS)[number];
+const TEMPLATE_FAILURES: readonly ConnectorTemplateFailure[] = [
+  "source-unavailable",
+  "credential-floor",
+  "aborted",
+];
+const STARTUP_ERROR_KINDS = {
+  "config-unreadable": "unavailable",
+  "config-permission": "permission-denied",
+  "config-invalid": "invalid-request",
+  "credential-unusable": "permission-denied",
+  "state-unavailable": "unavailable",
+  "target-verification": "unavailable",
+  internal: "internal",
+} as const;
+interface FailureEvidence {
+  readonly causeChain: readonly string[];
+  readonly startupReason?: StartupReason;
+  readonly templateFailure?: ConnectorTemplateFailure;
+  readonly shutdownReason?: "drain-deadline";
+  readonly unsettledInvocations?: number;
+}
+
+export function connectorCauseChain(error: unknown): readonly string[] {
+  return [contentFreeErrorClass(error), ...causeChain(error, 4)];
+}
+export interface JiraResolutionReceipt {
+  readonly actionDigest: string;
+  readonly attemptDigest: string;
+  readonly correlationId: string;
+}
+type ReconciliationStep = (typeof RECONCILIATION_STEPS)[number];
+type StandaloneEvidence =
+  | JournalEvidence
+  | FailureEvidence
+  | { readonly unconfirmedWrites: boolean }
+  | {
+      readonly actionDigest?: string;
+      readonly attemptDigest: string;
+      readonly reconciliationStep?: ReconciliationStep;
+    }
+  | { readonly targetFailure: TargetFailure };
+const STANDALONE = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "connector.standalone.lifecycle",
+  category: "process",
+  owner: "keiko-connector-mcp",
+  emitter: "activity.recordStandalone",
+  fields: {
+    connector: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: CONNECTOR_TYPES,
+    },
+    phase: { type: "string", dataClass: "closed-enum", required: true, values: PHASES },
+    unconfirmedWrites: { type: "boolean", dataClass: "closed-enum", required: false },
+    startupReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: STARTUP_REASONS,
+    },
+    templateFailure: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: TEMPLATE_FAILURES,
+    },
+    shutdownReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["drain-deadline"],
+    },
+    unsettledInvocations: { type: "integer", dataClass: "count", required: false },
+    causeChain: {
+      type: "string-array",
+      dataClass: "error-kind",
+      required: false,
+      maxLength: 128,
+      maxItems: 5,
+    },
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: LIFECYCLE_OUTCOMES,
+    },
+    journalEvent: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: JOURNAL_EVENTS,
+    },
+    journalOutcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: JOURNAL_OUTCOMES,
+    },
+    actionDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    attemptDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    reconciliationStep: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: RECONCILIATION_STEPS,
+    },
+    targetFailure: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: TARGET_FAILURES,
+    },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["standalone-connector"],
+  proofIds: ["connector.standalone.lifecycle.line"],
+  releaseImpact: "minor",
+});
+
+export function reportStandaloneCleanupFailure(correlationId: string, error: unknown): void {
+  reportServerLogFailure(error, {
+    op: STANDALONE.op,
+    correlationId,
+    errorKind: "internal",
+    loss: "event-location-unknown",
+  });
+}
+
+function standaloneEvent(
+  connector: Connector,
+  correlationId: string,
+  phase: Phase,
+  outcome: Outcome,
+  evidence?: StandaloneEvidence,
+): ServerLogEvent {
+  const lifecycle = LIFECYCLE_LOGGING[outcome];
+  const errorKind = failureKind(lifecycle, evidence);
+  return activityLogEvent(
+    STANDALONE,
+    { correlationId, level: lifecycle.level, ...(errorKind === undefined ? {} : { errorKind }) },
+    { connector, phase, outcome, ...evidence, completeness: "complete", loss: "none" },
+  );
+}
+
+function failureKind(
+  lifecycle: (typeof LIFECYCLE_LOGGING)[Outcome],
+  evidence: StandaloneEvidence | undefined,
+): ActivityLogErrorKind | undefined {
+  if (evidence !== undefined && "causeChain" in evidence) {
+    if (evidence.startupReason !== undefined) return STARTUP_ERROR_KINDS[evidence.startupReason];
+    if (evidence.templateFailure === "aborted") return "cancelled";
+    if (evidence.shutdownReason === "drain-deadline") return "timeout";
+  }
+  return "errorKind" in lifecycle ? lifecycle.errorKind : undefined;
+}
+
+export function recordStandalone(
+  log: ServerLogSink,
+  connector: Connector,
+  correlationId: string,
+  phase: Phase,
+  outcome: Outcome,
+  evidence?: StandaloneEvidence,
+): void {
+  try {
+    log.write(standaloneEvent(connector, correlationId, phase, outcome, evidence));
+  } catch {
+    recordActivityLogLoss("port-sink-failed");
+    if (
+      evidence !== undefined &&
+      "journalEvent" in evidence &&
+      (evidence.journalEvent === "prepared" || evidence.journalEvent === "dispatched")
+    )
+      throw new Error("The standalone journal evidence could not be recorded.");
+  }
+}
+
+export function journalEvidence(log: ServerLogSink): RecordConnectorMutation {
+  return (record, journalEvent) => {
+    const journalOutcome = record.outcome ?? "none";
+    recordStandalone(
+      log,
+      record.sourceKind === "configured-mcp" ? "github" : "jira",
+      record.correlationId,
+      "mutation",
+      JOURNAL_LIFECYCLE[journalOutcome],
+      { journalEvent, journalOutcome, actionDigest: record.actionDigest },
+    );
+  };
+}
+
+function durableLog(directory: string): ServerLogSink {
+  const level = resolveServerLogThreshold(process.env);
+  return {
+    write: (event): void => {
+      const receipt = appendDurableServerLogBatch(directory, {
+        level,
+        inspect: () => ({ status: "append", events: [event] }),
+      });
+      if (receipt.status !== "appended" || receipt.appendedCount !== 1)
+        throw new Error("The standalone journal evidence could not be persisted.");
+    },
+  };
+}
+
+export function durableJournalEvidence(directory: string): RecordConnectorMutation {
+  return journalEvidence(durableLog(directory));
+}
+
+export function durableJiraResolution(
+  directory: string,
+  { correlationId, ...receipt }: JiraResolutionReceipt,
+  reconciliationStep: ReconciliationStep,
+): boolean {
+  return persistActivityLogEvents(directory, [
+    standaloneEvent("jira", correlationId, "reconciliation", "ready", {
+      ...receipt,
+      reconciliationStep,
+    }),
+  ]);
+}

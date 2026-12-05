@@ -1,0 +1,25 @@
+{
+  "name": "@oscharko-dev/keiko-connector-mcp",
+  "version": "1.5.15",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Standalone composition for Keiko's Jira and GitHub MCP servers.",
+  "engines": {
+    "node": ">=26.13.1 <27"
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "tsc -b tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@oscharko-dev/keiko-activity-log": "1.5.15",
+    "@oscharko-dev/keiko-connector-runtime": "1.5.15",
+    "@oscharko-dev/keiko-connectors": "1.5.15",
+    "@oscharko-dev/keiko-contracts": "1.5.15",
+    "@oscharko-dev/keiko-mcp": "1.5.15",
+    "@oscharko-dev/keiko-security": "1.5.15",
+    "@oscharko-dev/keiko-tool-catalog": "1.5.15"
+  }
+}

@@ -31,8 +31,9 @@ A change that alters such behaviour updates that document, not this one.
 ## 1. What Keiko is (and the one rule you cannot break)
 
 Keiko is a **governed, local-first agentic workspace** for regulated engineering and knowledge
-work. It is a TypeScript monorepo (npm workspaces, Node >=26.13.1 <27) that ships as one bundled
-product.
+work. It is a TypeScript monorepo (npm workspaces, Node >=26.13.1 <27). The product bundle
+contains both connectors. A separate npm distribution provides standalone Jira and GitHub
+MCP servers for other clients (ADR-0186).
 
 **The human-control invariant — non-negotiable:**
 

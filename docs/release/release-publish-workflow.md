@@ -3,6 +3,15 @@
 This repository has a dedicated, human-authorized release workflow at
 [`.github/workflows/release.yml`](../../.github/workflows/release.yml). It is the release button.
 
+## Standalone connector package
+
+The Jira and GitHub stdio servers have a separate npm distribution,
+`@oscharko-dev/keiko-mcp-connectors`. Build the qualification tarball with
+`npm run package:standalone-mcp`. The output under `.keiko/standalone-mcp` contains both
+entry points and their install instructions. The build neither starts Keiko nor publishes
+the package. The release owner decides how to bootstrap its first npm publication.
+See the [installation and configuration guide](../standalone-connector-mcp.md).
+
 ## Operator contract
 
 A stable release starts from a reviewed, unpublished version already integrated into `dev`

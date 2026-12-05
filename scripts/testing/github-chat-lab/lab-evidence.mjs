@@ -27,6 +27,7 @@ const NUMERIC_FIELDS = new Set([
   "sourceLine",
   "bindings",
   "toolCount",
+  "toolCatalogBytes",
   "itemCount",
   "nativeStatus",
   "filePageCounts",

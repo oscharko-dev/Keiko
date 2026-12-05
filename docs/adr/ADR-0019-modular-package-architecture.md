@@ -123,7 +123,10 @@ npm run keiko:start
 
 The root package must keep the public install flow stable while internal package boundaries become stricter.
 
-The published package may bundle internal workspace packages into `dist` to avoid publishing many customer-facing packages prematurely. Publishing separate internal packages is a later decision, not part of this ADR.
+The published package bundles internal workspace packages into `dist`. [ADR-0186](
+ADR-0186-standalone-connector-mcp-servers.md) adds a separate assembled npm distribution for
+the two standalone connector MCP servers. The workspace composition and the reused internal
+packages stay private. The product keeps its single installation path.
 
 ## Migration Strategy
 

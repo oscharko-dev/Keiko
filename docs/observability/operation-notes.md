@@ -1575,6 +1575,34 @@ paths, URLs and credential values are excluded. A known configuration refusal on
 Settings write is recorded through the routine diagnostic channel with code
 `mcp-settings-update-invalid`.
 
+## Standalone connector lifecycle
+
+`connector.standalone.lifecycle` records the connector, phase and closed outcome for stdio
+startup, target admission, credential-floor failures, provider operations and template loading.
+The startup phase records the Jira unattended-write setting and uses a closed reason for
+failures. The template phase distinguishes source unavailability, credential-floor refusals
+and caller aborts by request correlation. Their cause chains carry only error classes.
+The stdio phase records `shutdownReason: drain-deadline` and the unsettled invocation count
+once when the shutdown ceiling expires. The stderr diagnostic includes that count and the
+correlation identifier even if the file sink fails. The connector attempts state cleanup before
+exiting. Its cleanup diagnostic on stderr includes the same correlation identifier. The existing
+`server-log.write-failed` notice can also report the cleanup failure after writer release, subject
+to the notice rate limit.
+Mutation records carry the action digest, journal transition and settled outcome. The
+standalone journal requires a durable Activity Log receipt for preparation and dispatch.
+An unavailable or filtered receipt rolls back the admission transaction before transport.
+Journal rejection is recorded as `refused`, and an unsent attempt as `not-dispatched`.
+Jira identity admission adds a closed `targetFailure` when the account could not be verified.
+When an earlier Jira effect blocks a new write, the refusal carries the action and attempt digests.
+The `reconciliation` phase records `verified-no-effect` before the journal can commit the release
+and `released` after the commit, joined by the same attempt digest. The verification is required
+independently of the configured diagnostic level.
+The correlation identifier joins these lines to the shared transport and MCP host diagnostics.
+Standalone `mcp.managed.lifecycle` calls include the digest of the registered operation. The
+executor records the selected operation's digest at completion or refusal.
+Standalone state contains its own Activity Log segments. Result bodies, draft text, native
+addresses and credentials are excluded from these events.
+
 ## GitHub connection settings
 
 `github.connection.activity` records list, create, verify, update, delete and retired-credential

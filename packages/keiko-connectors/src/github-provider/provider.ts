@@ -106,6 +106,8 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   ) => Promise<GitHubHttpReadResult>;
   readonly activity: GitHubReadActivity;
   readonly reviewTemplates?: (context: Context) => GitHubTemplateSourceOptions;
+  /** Standalone calls identify the template directly against the current source, without a Chat turn. */
+  readonly explicitReviewTemplates?: true;
   readonly reviewLanguage?: (context: Context) => GitHubReviewLanguage;
   readonly recordReviewFacts?: (correlationId: string, facts: GitHubReviewFactsObservation) => void;
   readonly reviewSnapshotOwner?: (context: Context) => object | undefined;
