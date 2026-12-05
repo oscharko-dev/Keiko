@@ -165,14 +165,17 @@ describe("MemoriaVivaWindow", () => {
 it("shows the server profile and records requesting, cancelling and confirming a bulk deletion without text or IDs", async () => {
   const writer = vi.fn<ClientDiagnosticWriter>();
   setClientDiagnosticWriter(writer);
+  const revision = "a".repeat(64);
   const request = vi
     .spyOn(globalThis, "fetch")
-    .mockImplementation((_input, init) =>
+    .mockImplementation((input, init) =>
       Promise.resolve(
         Response.json(
           init?.method === "POST"
             ? { forgotten: true, memoryIds: ["one"], count: 1 }
-            : MEMORY_ALLOWED,
+            : String(input).includes("summary=clear")
+              ? { count: 1, revision }
+              : MEMORY_ALLOWED,
         ),
       ),
     );
@@ -191,10 +194,11 @@ it("shows the server profile and records requesting, cancelling and confirming a
     expect(screen.queryByTestId("memory-empty-state")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("1 memory found");
     await user.click(screen.getByRole("button", { name: "Delete everything" }));
-    const dialog = screen.getByRole("alertdialog");
+    const dialog = await screen.findByRole("alertdialog");
     await waitFor(() =>
       expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus(),
     );
+    expect(within(dialog).getByText("1 entry will be deleted.")).toBeVisible();
     expect(
       request.mock.calls.filter(([, init]) => ![undefined, "GET"].includes(init?.method)),
     ).toEqual([]);
@@ -202,13 +206,19 @@ it("shows the server profile and records requesting, cancelling and confirming a
     expect(screen.queryByRole("alertdialog")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Delete everything" }));
     await user.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete everything" }),
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Delete everything",
+      }),
     );
     expect(request).toHaveBeenCalledWith(
       "/api/memory/forget",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ acknowledged: true, selector: { kind: "all-in-window" } }),
+        body: JSON.stringify({
+          acknowledged: true,
+          selector: { kind: "all-in-window" },
+          expectedRevision: revision,
+        }),
       }),
     );
     const actions = writer.mock.calls

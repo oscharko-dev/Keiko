@@ -14,7 +14,10 @@
 //
 // Every response is redacted through `deps.redactor` before serialisation to honour D9.
 
-import type { PersonalMemoryProfileEntryWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type {
+  MemoryWindowClearPreviewWire,
+  PersonalMemoryProfileEntryWire,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { IncomingMessage } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -713,15 +716,49 @@ interface MemoryWindowView {
 }
 
 function windowScopes(deps: UiHandlerDeps, vault: MemoryVaultStore): readonly MemoryScope[] {
-  return authorizedMemoryScopes(deps, vault).filter(
+  const allowed = authorizedMemoryScopes(deps, vault).filter(
     (scope) => scope.kind !== "user" || scopeKey(scope) === scopeKey(PRIVATE_MEMORY_SCOPE),
   );
+  return [...new Map(allowed.map((scope) => [scopeKey(scope), scope])).values()];
 }
 
 // The only non-private records in this window are held proposals. Apply this boundary before
 // counting, paging or returning a record, and use the same selection for an acknowledged clear.
 function windowRecord(record: Pick<MemoryRecord, "scope" | "status">): boolean {
   return record.scope.kind === "user" || record.status === "proposed";
+}
+
+function windowClearPreview(
+  deps: UiHandlerDeps,
+  vault: MemoryVaultStore,
+): MemoryWindowClearPreviewWire {
+  const rows = windowScopes(deps, vault).flatMap((scope) => {
+    const filter =
+      scope.kind === "user"
+        ? { includeExpired: true }
+        : { includeExpired: true, status: ["proposed"] as const };
+    return vault.listMemoryMetadataByScope(scope, filter);
+  });
+  const revisions = rows
+    .filter((row) => row.status !== "forgotten")
+    .map(({ id, scope, status, updatedAt }) =>
+      JSON.stringify([id, scopeKey(scope), status, updatedAt]),
+    )
+    .sort();
+  return {
+    count: revisions.length,
+    revision: createHash("sha256").update(JSON.stringify(revisions), "utf8").digest("hex"),
+  };
+}
+
+function assertWindowClearRevision(
+  deps: UiHandlerDeps,
+  vault: MemoryVaultStore,
+  expected: string,
+): void {
+  if (windowClearPreview(deps, vault).revision !== expected) {
+    throw new MemoryStoragePreconditionError("selection");
+  }
 }
 
 function personalMemoryView(deps: UiHandlerDeps, vault: MemoryVaultStore): MemoryWindowView {
@@ -827,6 +864,9 @@ export function handleListMemories(ctx: RouteContext, deps: UiHandlerDeps): Rout
 
   try {
     const personal = ctx.url.searchParams.get("view") === "personal";
+    if (personal && ctx.url.searchParams.get("summary") === "clear") {
+      return { status: 200, body: windowClearPreview(deps, vault) };
+    }
     if (params.kind === "recent") return handleRecentMemories(deps, vault, params, personal);
     return handleLegacyMemories(ctx, deps, vault, params, personal);
   } catch (err) {
@@ -1380,7 +1420,13 @@ interface DestructiveInput {
   readonly reason: MemoryForgetReason;
 }
 
-type MemoryWindowForgetSelector = ForgetSelector | { readonly kind: "all-in-window" };
+type RevisionedForgetSelector = ForgetSelector & { readonly expectedUpdatedAt?: number };
+type MemoryWindowForgetSelector =
+  | RevisionedForgetSelector
+  | {
+      readonly kind: "all-in-window";
+      readonly expectedRevision: string;
+    };
 
 interface ForgetSelectionInput extends DestructiveInput {
   readonly selector: MemoryWindowForgetSelector;
@@ -1501,7 +1547,14 @@ function parseForgetSelectionInput(
         body: errorBody("BAD_REQUEST", "The whole-window selector takes no filters."),
       };
     }
-    return { ...destructive, selector: { kind: "all-in-window" } };
+    const expectedRevision = raw.expectedRevision;
+    if (typeof expectedRevision !== "string" || !/^[a-f0-9]{64}$/u.test(expectedRevision)) {
+      return {
+        status: 400,
+        body: errorBody("BAD_REQUEST", "The clear preview revision is required."),
+      };
+    }
+    return { ...destructive, selector: { kind: "all-in-window", expectedRevision } };
   }
   const selector = parseForgetSelector(raw.selector);
   if (isRouteResult(selector)) return selector;
@@ -1632,7 +1685,7 @@ function withEarlierValues(
     return {
       status: 409,
       body: errorBody(
-        "GOVERNANCE_ERROR",
+        "MEMORY_LINEAGE_LIMIT",
         "The history of this memory is too long to forget in one step.",
       ),
     };
@@ -1652,7 +1705,7 @@ interface ForgetCandidates {
 // The records a selector reaches, or why the caller may not forget them.
 function authorizedForgetCandidates(
   vault: MemoryVaultStore,
-  selector: ForgetSelector,
+  selector: RevisionedForgetSelector,
   authorizedScopes: readonly MemoryScope[],
 ): ForgetCandidates | ForgetRefusal {
   const requestedScope = selectorScope(selector);
@@ -1660,10 +1713,23 @@ function authorizedForgetCandidates(
     return { route: forbiddenMemoryScopeResult(), scopeKind: requestedScope.kind };
   }
   const records = listForgetCandidates(vault, selector);
-  if (isRouteResult(records)) return { route: records, scopeKind: requestedScope?.kind };
+  if (isRouteResult(records)) {
+    const route =
+      records.status === 404 && selector.expectedUpdatedAt !== undefined
+        ? changedMemoryResult()
+        : records;
+    return { route, scopeKind: requestedScope?.kind };
+  }
   const scopeKind = requestedScope?.kind ?? records[0]?.scope.kind;
   if (records.some((record) => !scopeAuthorized(record.scope, authorizedScopes))) {
     return { route: forbiddenMemoryScopeResult(), scopeKind };
+  }
+  if (
+    selector.kind === "by-id" &&
+    selector.expectedUpdatedAt !== undefined &&
+    records[0]?.updatedAt !== selector.expectedUpdatedAt
+  ) {
+    return { route: changedMemoryResult(), scopeKind };
   }
   return { records, scopeKind };
 }
@@ -1716,6 +1782,7 @@ function deleteSelectedMemories(
   targets: readonly MemoryRecord[],
   operations: ReturnType<typeof buildForgetOperations>,
   forgetterSurface: string,
+  assertSelection?: () => void,
 ): void {
   // The vault keeps the chain whole: a forgotten history row's earlier values stay linked to the
   // newer ones, whichever selector removed it.
@@ -1737,6 +1804,7 @@ function deleteSelectedMemories(
         nowMs: operation.forgottenAt,
       },
     })),
+    assertSelection,
   );
 }
 
@@ -1748,6 +1816,11 @@ function executeForgetSelection(
   caller: ForgetCaller,
 ): ForgetDone | ForgetRefusal {
   const nowMs = Date.now();
+  const assertClear =
+    selector.kind === "all-in-window"
+      ? (): void => assertWindowClearRevision(deps, vault, selector.expectedRevision)
+      : undefined;
+  assertClear?.();
   const selected = selectForgetTargets(deps, vault, selector, caller, nowMs);
   if (isForgetRefusal(selected)) return selected;
   const { records: targets, crossScopeSkipped } = selected;
@@ -1770,7 +1843,7 @@ function executeForgetSelection(
     if (!(error instanceof GovernanceError)) throw error;
     return { route: { status: 400, body: governanceErrorBody(error) }, scopeKind };
   }
-  deleteSelectedMemories(vault, targets, operations, caller.forgetterSurface);
+  deleteSelectedMemories(vault, targets, operations, caller.forgetterSurface, assertClear);
   return {
     memoryIds: operations.map((operation) => operation.memoryId),
     scopeKind,
@@ -2063,6 +2136,7 @@ export async function forgetStatementNotLearned(
 interface ForgetByIdRequest {
   readonly vault: MemoryVaultStore;
   readonly id: MemoryId;
+  readonly selector: RevisionedForgetSelector;
   readonly reason: MemoryForgetReason;
   readonly correlationId: string;
 }
@@ -2079,9 +2153,19 @@ async function readForgetByIdRequest(
   if (isRouteResult(request)) return logMemoryWindowForgetEarlyExit(request, correlationId);
   const input = parseDestructiveInput(request.body);
   if (isRouteResult(input)) return logMemoryWindowForgetEarlyExit(input, correlationId);
+  const expectedUpdatedAt = request.body.expectedUpdatedAt;
+  if (!isOptionalEditRevision(expectedUpdatedAt)) {
+    const body = errorBody("BAD_REQUEST", "Invalid memory revision.", correlationId);
+    return logMemoryWindowForgetEarlyExit({ status: 400, body }, correlationId);
+  }
   const auditReady = preflightPrivacyCriticalAudit(deps, correlationId);
   if (auditReady !== undefined) return logMemoryWindowForgetEarlyExit(auditReady, correlationId);
-  return { vault: request.vault, id: request.id, reason: input.reason, correlationId };
+  const selector: RevisionedForgetSelector = {
+    kind: "by-id",
+    memoryId: request.id,
+    ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }),
+  };
+  return { vault: request.vault, id: request.id, selector, reason: input.reason, correlationId };
 }
 
 export async function handleForgetMemory(
@@ -2090,16 +2174,10 @@ export async function handleForgetMemory(
 ): Promise<RouteResult> {
   const request = await readForgetByIdRequest(ctx, deps);
   if (isRouteResult(request)) return request;
-  const { vault, id, reason, correlationId } = request;
+  const { vault, selector, reason, correlationId } = request;
 
   try {
-    const result = forgetFromMemoryWindow(
-      deps,
-      vault,
-      { kind: "by-id", memoryId: id },
-      reason,
-      correlationId,
-    );
+    const result = forgetFromMemoryWindow(deps, vault, selector, reason, correlationId);
     if (isRouteResult(result)) return result;
     return { status: 200, body: formatForgetBody(result.memoryIds) };
   } catch (err) {
@@ -2156,16 +2234,10 @@ export async function handleDeleteMemory(
 ): Promise<RouteResult> {
   const request = await readForgetByIdRequest(ctx, deps);
   if (isRouteResult(request)) return request;
-  const { vault, id, reason, correlationId } = request;
+  const { vault, id, selector, reason, correlationId } = request;
 
   try {
-    const result = forgetFromMemoryWindow(
-      deps,
-      vault,
-      { kind: "by-id", memoryId: id },
-      reason,
-      correlationId,
-    );
+    const result = forgetFromMemoryWindow(deps, vault, selector, reason, correlationId);
     if (isRouteResult(result)) return result;
     return {
       status: 200,

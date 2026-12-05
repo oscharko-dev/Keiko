@@ -36,6 +36,7 @@ function makeCapture(
     reason: "governance-auto-accepted",
     memoryId: memoryId(id),
     bodyExcerpt: `Memory ${id}`,
+    currentUpdatedAt: occurredAt + 1,
     ...overrides,
   };
 }

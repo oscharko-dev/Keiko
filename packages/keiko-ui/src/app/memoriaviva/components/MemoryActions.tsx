@@ -112,10 +112,10 @@ export function MemoryActions({
   }, [busy]);
   const handleDelete = useCallback((): void => {
     run("delete", async () => {
-      await deleteImpl(id);
+      await deleteImpl(id, undefined, record.updatedAt);
       onRecordChange(null);
     });
-  }, [deleteImpl, id, onRecordChange, run]);
+  }, [deleteImpl, id, onRecordChange, record.updatedAt, run]);
   const handlePin = useCallback((): void => {
     run("pin", async () => {
       onRecordChange((await pinImpl(id)).memory);

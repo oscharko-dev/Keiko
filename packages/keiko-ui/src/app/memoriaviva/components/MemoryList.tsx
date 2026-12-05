@@ -423,6 +423,12 @@ function useVaultViewSync(
   useEffect(
     () =>
       subscribeMemoryVaultViewChanges((change) => {
+        if (change.kind === "cleared" || change.kind === "invalidated") {
+          setMemories([]);
+          setProfile([]);
+          reload();
+          return;
+        }
         if (change.kind !== "updated") {
           setProfile((current) => current.filter((entry) => !change.ids.includes(entry.memoryId)));
         }
@@ -670,7 +676,7 @@ function useRowDelete(
       setBusyId(record.id);
       setDeleteError(null);
       requestFocus(neighbourAfterRemoval(memories, record.id));
-      deleteMemoryImpl(record.id as MemoryId)
+      deleteMemoryImpl(record.id as MemoryId, undefined, record.updatedAt)
         .catch((err: unknown) => {
           clearRequest();
           setDeleteError(explainMemoryFailure(err, "delete", t));

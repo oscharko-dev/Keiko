@@ -120,6 +120,7 @@ export interface MemoryCaptureDecision {
   // Live status is read separately from the immutable capture-time audit outcome. Older
   // installations can already contain accepted records whose original capture was proposed.
   readonly currentStatus?: MemoryStatus;
+  readonly currentUpdatedAt?: number;
 }
 
 export interface BuildMemoryCaptureDecisionAuditEventInput {
@@ -298,7 +299,7 @@ function buildProjectedDecision(
     occurredAt: event.occurredAt,
     reason: parsed.reason,
     ...(memoryId === undefined ? {} : { memoryId }),
-    ...(live === undefined ? {} : { currentStatus: live.status }),
+    ...(live === undefined ? {} : { currentStatus: live.status, currentUpdatedAt: live.updatedAt }),
   };
 }
 

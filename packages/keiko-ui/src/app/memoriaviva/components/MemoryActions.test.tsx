@@ -81,7 +81,7 @@ describe("MemoryActions", () => {
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() => {
-      expect(deleteImpl).toHaveBeenCalledWith("mem-actions-1");
+      expect(deleteImpl).toHaveBeenCalledWith("mem-actions-1", undefined, makeRecord().updatedAt);
       expect(onRecordChange).toHaveBeenCalledWith(null);
     });
   });
@@ -170,7 +170,7 @@ describe("MemoryActions", () => {
     );
     await user.click(screen.getByRole("button", { name: "Delete this memory" }));
     await waitFor(() => {
-      expect(deleteImpl).toHaveBeenCalledWith("mem-actions-1");
+      expect(deleteImpl).toHaveBeenCalledWith("mem-actions-1", undefined, makeRecord().updatedAt);
       expect(onRecordChange).toHaveBeenCalledWith(null);
     });
   });
@@ -232,11 +232,14 @@ describe("MemoryActions", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("saves a correction through the edit route and reports the changed record", async () => {
-    const corrected = makeRecord({ body: "Prefer strict typing everywhere." });
+  it("saves through the correction route and reports the accepted successor", async () => {
+    const corrected = makeRecord({
+      id: "successor" as MemoryRecord["id"],
+      body: "Prefer strict typing everywhere.",
+    });
     const network = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValue(Response.json({ memory: corrected }));
+      .mockResolvedValue(Response.json({ correction: corrected }));
     const onRecordChange = vi.fn();
     const user = userEvent.setup();
     try {
@@ -250,8 +253,8 @@ describe("MemoryActions", () => {
         expect(onRecordChange).toHaveBeenCalledWith(corrected);
       });
       const [url, init] = network.mock.calls[0] as [string, RequestInit];
-      expect(url).toBe("/api/memory/mem-actions-1");
-      expect(init.method).toBe("PATCH");
+      expect(url).toBe("/api/memory/mem-actions-1/correct");
+      expect(init.method).toBe("POST");
       expect(JSON.parse(String(init.body))).toEqual({
         body: corrected.body,
         expectedUpdatedAt: 1_700_000_000_000,

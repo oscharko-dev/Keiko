@@ -47,11 +47,13 @@ export async function persistMemoryAutonomyMode(
 export async function forgetMemory(
   id: MemoryId,
   fetchImpl = fetchJson<MemoryForgetResponse>,
+  expectedUpdatedAt?: number,
 ): Promise<MemoryForgetResponse> {
   const result = await fetchImpl(`/api/memory/${encodeURIComponent(id)}/forget`, {
     method: "POST",
     body: JSON.stringify({
       acknowledged: true,
+      expectedUpdatedAt,
     }),
   });
   if (result?.forgotten === true) {

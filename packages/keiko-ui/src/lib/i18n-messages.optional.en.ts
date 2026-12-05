@@ -5040,8 +5040,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.profileTitle": "What Keiko knows about you",
   "memoria.notUsed": "Not used",
   "memoria.deleteAll": "Delete everything",
-  "memoria.confirmDeleteAll":
-    "Delete all private memories, including pinned and earlier entries, and all unused proposals shown here?",
+  "memoria.confirmDeleteAll": "Delete all private memories and unused proposals?",
+  "memoria.clearEntryCount":
+    "{count} entries will be deleted, including pinned and earlier entries.",
+  "memoria.clearOneEntry": "1 entry will be deleted.",
+  "memoria.nothingToDelete": "There are no memories or unused proposals to delete.",
   "memoria.deletedAll": "The memories and unused proposals have been deleted.",
   "memoria.deleteRecord": "Delete",
   "memoria.filters": "Memory filters",

@@ -2193,6 +2193,24 @@ describe("memory handlers", () => {
     expect(JSON.stringify(tombstones)).not.toContain("DELETE-BODY-FINGERPRINT");
   });
 
+  it("keeps a corrected memory when deletion names an older displayed revision", async () => {
+    const vault = makeVault();
+    const record = makeMemory("stale-window-delete", "Earlier wording");
+    vault.insertMemory(record);
+    vault.updateMemory(record.id, { body: "Corrected wording" }, record.updatedAt + 1);
+    const response = await handleDeleteMemory(
+      makeCtx(
+        "/api/memory/stale-window-delete",
+        { acknowledged: true, expectedUpdatedAt: record.updatedAt },
+        { id: record.id },
+      ),
+      makeDeps({ memoryVault: vault }),
+    );
+    expect(response).toMatchObject({ status: 409, body: { error: { code: "CONFLICT" } } });
+    expect(vault.getMemory(record.id)?.body).toBe("Corrected wording");
+    expect(vault.listTombstonesByScope(record.scope)).toEqual([]);
+  });
+
   it("selectively forgets memories by type while preserving pinned records", async () => {
     const vault = makeVault();
     vault.insertMemory(
@@ -3373,6 +3391,15 @@ describe("the personal memory window (#4214)", () => {
     expect([pin.status, unpin.status, edit.status]).toEqual([409, 409, 409]);
     expect(vault.getMemory(held.id)).toEqual(held);
   });
+  function clearPreview(deps: UiHandlerDeps): { count: number; revision: string } {
+    const reply = handleListMemories(makeCtx("/api/memory?view=personal&summary=clear", {}), deps);
+    expect(reply.status).toBe(200);
+    const { count, revision } = asJson(reply);
+    if (typeof count !== "number" || typeof revision !== "string")
+      throw new Error("Missing clear preview");
+    return { count, revision };
+  }
+
   it("applies the proposal filter before decoding non-private search candidates", () => {
     const vault = makeVault();
     vault.insertMemory(makeMemory("private", "Synthetic", { scope: personal }));
@@ -3403,10 +3430,13 @@ describe("the personal memory window (#4214)", () => {
     });
     const result = handleListMemories(makeCtx("/api/memory?view=personal", {}), deps);
     expect(asJson(result).memories).toEqual([expect.objectContaining({ id: "global" })]);
+    const preview = clearPreview(deps);
+    expect(preview.count).toBe(1);
     const deletion = await handleForgetMemories(
       makeCtx("/api/memory/forget", {
         acknowledged: true,
         selector: { kind: "all-in-window" },
+        expectedRevision: preview.revision,
       }),
       deps,
     );
@@ -3422,8 +3452,10 @@ describe("the personal memory window (#4214)", () => {
     const held = vault.insertMemory(
       makeMemory("held", "Previous global proposal", { scope, status: "proposed" }),
     );
+    const deps = tombstoneDeps(vault);
+    const preview = clearPreview(deps);
     const removeBatch = vault.deleteMemories;
-    vi.spyOn(vault, "deleteMemories").mockImplementationOnce((batch) => {
+    vi.spyOn(vault, "deleteMemories").mockImplementationOnce((batch, assertion) => {
       vault.deleteMemory(held.id, {
         nowMs: Date.now(),
         tombstone: false,
@@ -3432,14 +3464,15 @@ describe("the personal memory window (#4214)", () => {
       vault.insertMemory(
         makeMemory("held", "Replacement accepted fact", { scope, status: "accepted" }),
       );
-      return removeBatch(batch);
+      return removeBatch(batch, assertion);
     });
     const result = await handleForgetMemories(
       makeCtx("/api/memory/forget", {
         acknowledged: true,
         selector: { kind: "all-in-window" },
+        expectedRevision: preview.revision,
       }),
-      tombstoneDeps(vault),
+      deps,
     );
     expect(result.status).toBe(409);
     expect(vault.getMemory(held.id)?.status).toBe("accepted");
@@ -3459,6 +3492,51 @@ describe("the personal memory window (#4214)", () => {
     expect(response.status).toBe(400);
     expect(vault.getMemory(memoryId("private"))).toBeDefined();
   });
+  it("refuses an outdated whole-window revision even when the displayed count is unchanged", async () => {
+    const vault = makeVault();
+    const deps = tombstoneDeps(vault);
+    const row = vault.insertMemory(makeMemory("private", "Earlier wording", { scope: personal }));
+    const preview = clearPreview(deps);
+    expect(preview.count).toBe(1);
+    const changed = vault.updateMemory(row.id, { body: "Changed wording" }, row.updatedAt + 1);
+    expect(clearPreview(deps).count).toBe(preview.count);
+    const response = await handleForgetMemories(
+      makeCtx("/api/memory/forget", {
+        acknowledged: true,
+        selector: { kind: "all-in-window" },
+        expectedRevision: preview.revision,
+      }),
+      deps,
+    );
+    expect(response.status).toBe(409);
+    expect(asJson(response)).toMatchObject({ error: { code: "CONFLICT" } });
+    expect(vault.getMemory(row.id)).toEqual(changed);
+    expect(vault.listTombstonesByScope(personal)).toEqual([]);
+  });
+
+  it("rolls back clear when an additional entry arrives before the vault acquires the write lock", async () => {
+    const vault = makeVault();
+    const deps = tombstoneDeps(vault);
+    const shown = vault.insertMemory(makeMemory("first", "Shown entry", { scope: personal }));
+    const preview = clearPreview(deps);
+    const removeBatch = vault.deleteMemories;
+    vi.spyOn(vault, "deleteMemories").mockImplementationOnce((batch, assertSelection) => {
+      vault.insertMemory(makeMemory("added", "Unseen entry", { scope: personal }));
+      return removeBatch(batch, assertSelection);
+    });
+    const response = await handleForgetMemories(
+      makeCtx("/api/memory/forget", {
+        acknowledged: true,
+        selector: { kind: "all-in-window" },
+        expectedRevision: preview.revision,
+      }),
+      deps,
+    );
+    expect(response.status).toBe(409);
+    expect(vault.getMemory(shown.id)).toEqual(shown);
+    expect(vault.getMemory(memoryId("added"))).toBeDefined();
+    expect(vault.listTombstonesByScope(personal)).toEqual([]);
+  });
   it("clears every private entry including pins and archived facts in one acknowledged operation", async () => {
     const vault = makeVault();
     for (const [id, patch] of [
@@ -3472,10 +3550,16 @@ describe("the personal memory window (#4214)", () => {
     for (const scope of proposalScopes.slice(1)) {
       vault.insertMemory(makeMemory(scope.kind, "Foreign proposal", { scope, status: "proposed" }));
     }
+    const deps = tombstoneDeps(vault);
+    expect(clearPreview(deps).count).toBe(7);
     const clear = (acknowledged: boolean): Promise<RouteResult> =>
       handleForgetMemories(
-        makeCtx("/api/memory/forget", { acknowledged, selector: { kind: "all-in-window" } }),
-        tombstoneDeps(vault),
+        makeCtx("/api/memory/forget", {
+          acknowledged,
+          selector: { kind: "all-in-window" },
+          expectedRevision: clearPreview(deps).revision,
+        }),
+        deps,
       );
     expect((await clear(false)).status).toBe(400);
     expect(vault.listMemoriesByScope(personal)).toHaveLength(3);

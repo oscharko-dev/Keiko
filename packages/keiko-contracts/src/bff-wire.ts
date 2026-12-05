@@ -1343,6 +1343,11 @@ export type MemoryWindowRecord = import("./memory-records.js").MemoryRecord & {
   readonly sourceChatTitle?: string;
 };
 
+export interface MemoryWindowClearPreviewWire {
+  readonly count: number;
+  readonly revision: string;
+}
+
 export interface ConversationStandingProfileWire {
   readonly entries: readonly ConversationStandingProfileEntryWire[];
   readonly tokens: number;

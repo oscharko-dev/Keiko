@@ -5301,8 +5301,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.profileTitle": "Das weiß Keiko über dich",
   "memoria.notUsed": "Nicht verwendet",
   "memoria.deleteAll": "Alles löschen",
-  "memoria.confirmDeleteAll":
-    "Alle privaten Erinnerungen einschließlich angehefteter und früherer Einträge sowie alle hier angezeigten ungenutzten Vorschläge löschen?",
+  "memoria.confirmDeleteAll": "Alle privaten Erinnerungen und ungenutzten Vorschläge löschen?",
+  "memoria.clearEntryCount":
+    "{count} Einträge werden gelöscht, einschließlich angehefteter und früherer Einträge.",
+  "memoria.clearOneEntry": "1 Eintrag wird gelöscht.",
+  "memoria.nothingToDelete": "Es gibt keine Erinnerungen oder ungenutzten Vorschläge zum Löschen.",
   "memoria.deletedAll": "Die Erinnerungen und ungenutzten Vorschläge wurden gelöscht.",
   "memoria.deleteRecord": "Löschen",
   "memoria.filters": "Erinnerungsfilter",

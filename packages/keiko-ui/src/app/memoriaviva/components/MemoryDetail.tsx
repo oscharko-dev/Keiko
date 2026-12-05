@@ -156,6 +156,34 @@ function RecordContent({
   );
 }
 
+function EmptyMemoryDetail({
+  removed,
+  onBack,
+  controlRef,
+  t,
+}: {
+  readonly removed: boolean;
+  readonly onBack: MemoryDetailProps["onBack"];
+  readonly controlRef: (node: BackControlElement) => void;
+  readonly t: I18nTranslate;
+}): ReactNode {
+  return (
+    <div className="lk-empty">
+      <div>
+        <p className="lk-empty-title">
+          {t(removed ? "memoria.removedTitle" : "memoria.notFoundTitle")}
+        </p>
+        <p role="status" aria-live="polite" className="lk-empty-body">
+          {t(removed ? "memoria.removedBody" : "memoria.notFoundBody")}
+        </p>
+        <p>
+          <BackToMemoriaControl onBack={onBack} controlRef={controlRef} t={t} />
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function MemoryDetail({
   id: requestedId,
   fetchMemoryImpl = fetchMemory,
@@ -248,6 +276,11 @@ export function MemoryDetail({
   useEffect(
     () =>
       subscribeMemoryVaultViewChanges((change) => {
+        if (change.kind === "cleared" || change.kind === "invalidated") {
+          if (change.ids.includes(id)) showRemovedRecord();
+          else void load();
+          return;
+        }
         if (!change.ids.includes(id)) return;
         if (change.kind === "removed") showRemovedRecord();
         else void load(change.kind);
@@ -301,19 +334,12 @@ export function MemoryDetail({
 
   if (record === null) {
     return (
-      <div className="lk-empty">
-        <div>
-          <p className="lk-empty-title">
-            {removed ? t("memoria.removedTitle") : t("memoria.notFoundTitle")}
-          </p>
-          <p role="status" aria-live="polite" className="lk-empty-body">
-            {removed ? t("memoria.removedBody") : t("memoria.notFoundBody")}
-          </p>
-          <p>
-            <BackToMemoriaControl onBack={onBack} controlRef={setRemovedBackControlRef} t={t} />
-          </p>
-        </div>
-      </div>
+      <EmptyMemoryDetail
+        removed={removed}
+        onBack={onBack}
+        controlRef={setRemovedBackControlRef}
+        t={t}
+      />
     );
   }
 

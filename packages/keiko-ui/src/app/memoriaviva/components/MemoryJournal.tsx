@@ -166,6 +166,7 @@ interface JournalActionsProps {
 }
 
 function JournalActions({ capture, busy, onForget, t }: JournalActionsProps): ReactNode {
+  if (capture.currentUpdatedAt === undefined) return null;
   return (
     <div className={styles.mvJournalTrailing}>
       <div className={styles.mvJournalActions}>
@@ -452,7 +453,7 @@ function useForgetAction(
       if (busyId !== null || forgottenIds.current.has(capture.memoryId)) return;
       setBusyId(capture.memoryId);
       options.setActionError(null);
-      void forgetImpl(capture.memoryId)
+      void forgetImpl(capture.memoryId, undefined, capture.currentUpdatedAt)
         .then(() => {
           const target = focusTargetAfterRemoval(options.rows, capture.memoryId);
           forgottenIds.current.add(capture.memoryId);

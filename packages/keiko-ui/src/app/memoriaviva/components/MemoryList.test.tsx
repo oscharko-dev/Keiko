@@ -499,7 +499,7 @@ describe("MemoryListContent — old proposed records", () => {
       row.queryByRole("button", { name: /approve|accept|keep|reject|correct|pin/i }),
     ).toBeNull();
     await user.click(row.getByRole("button", { name: /^Delete:/ }));
-    expect(deleteImpl).toHaveBeenCalledWith(record.id);
+    expect(deleteImpl).toHaveBeenCalledWith(record.id, undefined, record.updatedAt);
   });
 
   it("shows them as not used, with delete only and no way to accept or open them", async () => {
@@ -536,7 +536,7 @@ describe("MemoryListContent — direct delete", () => {
     await user.click(await screen.findByRole("button", { name: "Delete: First entry" }));
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(deleteImpl).toHaveBeenCalledExactlyOnceWith("mem-1");
+    expect(deleteImpl).toHaveBeenCalledExactlyOnceWith("mem-1", undefined, makeRecord().updatedAt);
     await waitFor(() => {
       expect(screen.queryByText("First entry")).not.toBeInTheDocument();
     });
@@ -743,7 +743,7 @@ describe("MemoryListContent — earlier entries", () => {
     });
 
     await user.click(scope.getByRole("button", { name: "Delete: Replaced plan" }));
-    expect(deleteImpl).toHaveBeenCalledExactlyOnceWith("mem-2");
+    expect(deleteImpl).toHaveBeenCalledExactlyOnceWith("mem-2", undefined, makeRecord().updatedAt);
     await waitFor(() => {
       expect(screen.queryByText("Replaced plan")).not.toBeInTheDocument();
     });
@@ -858,7 +858,7 @@ describe("MemoryListContent — pinned entries", () => {
 
     await user.click(within(row).getByRole("button", { name: "Delete: Pinned entry" }));
 
-    expect(deleteImpl).toHaveBeenCalledExactlyOnceWith("mem-1");
+    expect(deleteImpl).toHaveBeenCalledExactlyOnceWith("mem-1", undefined, makeRecord().updatedAt);
     await waitFor(() => {
       expect(screen.queryByText("Pinned entry")).not.toBeInTheDocument();
     });

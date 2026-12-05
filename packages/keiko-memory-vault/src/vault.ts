@@ -810,10 +810,12 @@ function runBatchDeleteMemories(
   db: DatabaseSync,
   deletes: readonly MemoryBatchDelete[],
   opts: ResolvedOptions,
+  assertSelection?: () => void,
 ): readonly MemoryDeleteResult[] {
   const deduped = [...new Map(deletes.map((entry) => [entry.id, entry])).values()];
   db.exec("BEGIN IMMEDIATE");
   try {
+    assertSelection?.();
     const ready = deduped.map((entry) =>
       prepareDelete(db, entry.id, entry.options, opts, entry.expected),
     );
@@ -1054,9 +1056,9 @@ function buildMemoryWriteOps(db: DatabaseSync, opts: ResolvedOptions): MemoryWri
         deleteMemoryWithEvents(db, id, options, opts);
       });
     },
-    deleteMemories: (deletes: readonly MemoryBatchDelete[]): readonly MemoryDeleteResult[] => {
+    deleteMemories: (deletes, assertSelection): readonly MemoryDeleteResult[] => {
       return withSidecarHardening(opts, () => {
-        const ready = runBatchDeleteMemories(db, deletes, opts);
+        const ready = runBatchDeleteMemories(db, deletes, opts, assertSelection);
         emitDeletedRecords(ready, opts);
         return ready;
       });

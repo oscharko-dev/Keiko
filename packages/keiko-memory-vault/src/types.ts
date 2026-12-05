@@ -235,7 +235,11 @@ export interface MemoryVaultStore {
   readonly applyGraphMutation: (mutation: MemoryGraphMutation) => MemoryGraphMutationResult;
   readonly getMemory: (id: MemoryId) => MemoryRecord | undefined;
   readonly deleteMemory: (id: MemoryId, options: DeleteMemoryOptions) => void;
-  readonly deleteMemories: (deletes: readonly MemoryBatchDelete[]) => readonly MemoryDeleteResult[];
+  readonly deleteMemories: (
+    deletes: readonly MemoryBatchDelete[],
+    /** Revalidates a caller's selection under the same write lock as the delete. */
+    assertSelection?: () => void,
+  ) => readonly MemoryDeleteResult[];
   readonly listMemoryScopes: () => readonly MemoryScope[];
   // Local operator list without a content query. Sorting and page bodies share one snapshot.
   readonly listMemoryCenterPage: (options: MemoryCenterPageOptions) => MemoryCenterPage;

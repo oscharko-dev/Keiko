@@ -8,6 +8,7 @@ import { bffFetchJson } from "./http";
 import { notifyMemoryVaultViewChange } from "./memory-vault-view-changes";
 import type {
   MemoryEnablementWire,
+  MemoryWindowClearPreviewWire,
   MemoryWindowRecord,
   PersonalMemoryProfileEntryWire,
   UpdateMemoryEnablementWire,
@@ -89,6 +90,7 @@ export interface MemoryRecentCapture {
   // the capture-time audit decision, including for records subsequently changed on older installations.
   // Absent for a record-free rejection and for pre-reconciliation server builds.
   readonly currentStatus?: MemoryStatus;
+  readonly currentUpdatedAt?: number;
 }
 
 export interface MemoryRecentCapturesResponse {
@@ -240,11 +242,13 @@ export async function unpinMemory(
 export async function deleteMemory(
   id: MemoryId,
   fetchImpl = fetchJson<MemoryDeleteResponse>,
+  expectedUpdatedAt?: number,
 ): Promise<MemoryDeleteResponse> {
   const result = await fetchImpl(`/api/memory/${encodeURIComponent(id)}`, {
     method: "DELETE",
     body: JSON.stringify({
       acknowledged: true,
+      expectedUpdatedAt,
     }),
   });
   if (result === undefined || result?.deleted === true) {
@@ -254,14 +258,23 @@ export async function deleteMemory(
   return result;
 }
 
+export async function fetchMemoryClearPreview(): Promise<MemoryWindowClearPreviewWire> {
+  return fetchJson<MemoryWindowClearPreviewWire>("/api/memory?view=personal&summary=clear");
+}
+
 export async function deleteAllWindowMemories(
+  expectedRevision: string,
   fetchImpl = fetchJson<MemoryForgetResponse>,
 ): Promise<MemoryForgetResponse> {
   const result = await fetchImpl("/api/memory/forget", {
     method: "POST",
-    body: JSON.stringify({ acknowledged: true, selector: { kind: "all-in-window" } }),
+    body: JSON.stringify({
+      acknowledged: true,
+      selector: { kind: "all-in-window" },
+      expectedRevision,
+    }),
   });
   reportMemoryWindowAction("entries cleared");
-  notifyMemoryVaultViewChange({ kind: "removed", ids: result.memoryIds });
+  notifyMemoryVaultViewChange({ kind: "cleared", ids: result.memoryIds });
   return result;
 }
