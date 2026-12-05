@@ -776,6 +776,35 @@ describe("TerminalExecutionManager — denials and validation", () => {
       }
     });
 
+    // A value Git matches or prints is no path: `--grep=/api/` searches commit messages. Only the
+    // options named as text-valued are exempt; every other attached value stays a path candidate.
+    it.each([
+      ["log", "--grep=/api/"],
+      ["log", "--author=a/b..c", "--committer=/x/"],
+      ["log", "-S/etc/x", "-G../y"],
+      ["show", "--format=../%H", "--date=format:/%Y/"],
+      ["diff", "--src-prefix=/old/", "--dst-prefix=../new/", "--word-diff-regex=/+"],
+      ["log", "--glob=/refs/*", "--exclude=../x", "--decorate-refs=/tags/"],
+      ["describe", "--match=/v*", "--exclude=../rc"],
+      ["ls-files", "-x/build/", "--exclude=/dist/"],
+    ])("runs `git %s`: the value of a text option is not a path", async (...args) => {
+      const spawn = vi.fn<SpawnFn>(makeSpawn());
+      const manager = makeManager(spawn);
+      await manager.execute({ projectId: workspaceRoot, command: "git", args: [...args] });
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      // The same spelling under a subcommand where the option is not a text option.
+      ["ls-files", "--grep=/etc"],
+      ["describe", "-S/etc/x"],
+      // An abbreviation or an unknown option is not on the list.
+      ["log", "--gre=/api/"],
+      ["log", "--unknown-option=/etc/x"],
+    ])("refuses `git %s`: only a named text option is exempt", async (...args) => {
+      await refusedBeforeSpawn(args);
+    });
+
     it("does not refuse a revision for a denied-looking name that is no file in the project", async () => {
       // The deny vocabulary applies to a path that exists on disk, never to a revision name.
       const spawn = vi.fn<SpawnFn>(makeSpawn());
