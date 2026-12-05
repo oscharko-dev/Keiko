@@ -57,8 +57,12 @@ function shellCommands(run) {
     .filter((command) => command.length > 0);
 }
 
+/**
+ * The words of a command as the shell passes them on: quotes and backslashes are removed wherever
+ * they stand in a word, because the shell joins quoted and unquoted parts (`'npm'@11` is `npm@11`).
+ */
 function words(command) {
-  return command.split(/\s+/u).map((word) => word.replaceAll(/^["']|["']$/gu, ""));
+  return command.split(/\s+/u).map((word) => word.replaceAll(/["'\\]/gu, ""));
 }
 
 function namesNpmPackage(word) {
@@ -166,6 +170,33 @@ function refusedReachableActions(steps, loadComposite = localComposite, seen = n
     if (typeof steps === "string") return [[reference, steps]];
     return refusedReachableActions(steps, loadComposite, seen);
   });
+}
+
+const NPM_COMMAND = /(?:^|[\s;&|])(?:npm|npx)\s/u;
+
+/**
+ * True when a step runs the exact toolchain check so that its failure stops the job: the check is
+ * the step's whole command, the step has no condition, and its failure is not tolerated. A check
+ * that is a comment, one command among others, conditional or `continue-on-error` does not count.
+ */
+function enforcesExactToolchain(step) {
+  return (
+    typeof step.run === "string" &&
+    step.run.trim() === EXACT_TOOLCHAIN_CHECK &&
+    step.if === undefined &&
+    (step["continue-on-error"] ?? false) === false
+  );
+}
+
+/** Why the steps run npm without an enforced exact toolchain check before it, or null. */
+function toolchainGap(steps) {
+  const firstNpm = steps.findIndex(
+    (step) => typeof step.run === "string" && NPM_COMMAND.test(step.run),
+  );
+  if (firstNpm === -1) return null;
+  const check = steps.findIndex(enforcesExactToolchain);
+  if (check === -1) return "runs npm without an enforced exact toolchain check";
+  return check < firstNpm ? null : "runs npm before the exact toolchain check";
 }
 
 function runLines(job) {
@@ -308,14 +339,30 @@ describe("release workflow npm pin", () => {
 
   it("verifies the exact governed toolchain before the first npm command of such a job", () => {
     for (const [label, job] of publishAuthorityJobs()) {
-      const runs = runLines(job);
-      const firstNpm = runs.findIndex((run) => /(?:^|[\s;&|])(?:npm|npx)\s/u.test(run));
-      if (firstNpm === -1) continue;
-      const exactCheck = runs.findIndex((run) => run.includes(EXACT_TOOLCHAIN_CHECK));
-      expect(exactCheck, `${label} runs npm without the exact toolchain check`).toBeGreaterThan(-1);
-      expect(exactCheck, `${label} runs npm before the exact toolchain check`).toBeLessThan(
-        firstNpm,
-      );
+      expect(toolchainGap(job.steps ?? []), label).toBeNull();
+    }
+  });
+
+  it("counts only a toolchain check that runs and whose failure stops the job", () => {
+    const npm = { run: "npm ci --ignore-scripts" };
+    const check = { run: EXACT_TOOLCHAIN_CHECK };
+    const missing = "runs npm without an enforced exact toolchain check";
+    expect(toolchainGap([{ uses: "actions/checkout" }, check, npm])).toBeNull();
+    expect(toolchainGap([{ run: `${EXACT_TOOLCHAIN_CHECK}\n` }, npm])).toBeNull();
+    expect(toolchainGap([check, { run: "echo no package manager here" }])).toBeNull();
+    expect(toolchainGap([npm, check])).toBe("runs npm before the exact toolchain check");
+    for (const weakened of [
+      { run: `# ${EXACT_TOOLCHAIN_CHECK}` },
+      { run: `echo "${EXACT_TOOLCHAIN_CHECK}"` },
+      { run: `${EXACT_TOOLCHAIN_CHECK} || true` },
+      { run: `set +e\n${EXACT_TOOLCHAIN_CHECK}\necho done` },
+      { ...check, if: false },
+      { ...check, if: "github.event_name == 'push'" },
+      { ...check, "continue-on-error": true },
+      { ...check, "continue-on-error": "${{ inputs.lenient }}" },
+      { name: EXACT_TOOLCHAIN_CHECK },
+    ]) {
+      expect(toolchainGap([weakened, npm]), JSON.stringify(weakened)).toBe(missing);
     }
   });
 
@@ -350,6 +397,13 @@ describe("release workflow npm pin", () => {
       "node --version && sudo npm install -g npm",
       // Quoted text is treated as a command on purpose: `sh -c "..."` runs it.
       'sh -c "npm install -g npm"',
+      // The shell joins quoted and unquoted parts of one word.
+      "npm install --global 'npm'@11.20.0",
+      'npm install -g "npm"@latest',
+      "npm install -g n'p'm",
+      'npm i -g np"m@"11.20.0',
+      "npm install -g np\\m@11.20.0",
+      "npx 'npm' publish",
     ]) {
       expect(shellCommands(replaced).some(replacesNpm), replaced).toBe(true);
     }
@@ -359,6 +413,7 @@ describe("release workflow npm pin", () => {
       "npm publish --provenance",
       "npm install --global --ignore-scripts @oscharko-dev/keiko@1.0.0",
       "npm install --no-save npm-run-all@4.1.5",
+      "npm install --no-save 'npm-run-all'@4.1.5",
       "tar -xzf npm-run-all-4.1.5.tgz",
       "tar -xzf keiko-npm-folder.tgz",
       "npm pack --pack-destination dist",
