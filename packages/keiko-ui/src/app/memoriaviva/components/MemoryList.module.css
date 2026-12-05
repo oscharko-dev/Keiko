@@ -1,4 +1,4 @@
-.entries {
+.cmpEntries {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -9,6 +9,6 @@
   padding-inline-end: 4px;
 }
 
-.entries > * {
+.cmpEntries > * {
   flex: none;
 }

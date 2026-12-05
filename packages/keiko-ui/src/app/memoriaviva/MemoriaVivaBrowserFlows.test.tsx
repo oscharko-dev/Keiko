@@ -95,47 +95,54 @@ describe("MemoriaViva browser-tier flows", () => {
   it("covers the correct and delete controls without local file edits", async () => {
     const user = userEvent.setup();
     const record = makeMemory();
-    const edited = makeMemory({ body: "Prefer strict TypeScript and explicit return types." });
-    const onEditSave = vi.fn();
-    const editMemoryImpl = vi.fn().mockResolvedValue({ memory: edited });
+    const successor = makeMemory({
+      id: "mem-browser-2" as MemoryId,
+      body: "Prefer strict TypeScript and explicit return types.",
+      updatedAt: record.updatedAt + 1,
+    });
+    const onSave = vi.fn();
+    const correctMemoryImpl = vi.fn().mockResolvedValue({ memory: successor });
 
     const editView = render(
       <EditMemoryDialog
         record={record}
-        onSave={onEditSave}
+        onSave={onSave}
         onClose={vi.fn()}
-        editMemoryImpl={editMemoryImpl}
+        correctMemoryImpl={correctMemoryImpl}
       />,
     );
 
     await user.clear(screen.getByLabelText("What Keiko knows"));
-    await user.type(screen.getByLabelText("What Keiko knows"), edited.body);
+    await user.type(screen.getByLabelText("What Keiko knows"), successor.body);
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(editMemoryImpl).toHaveBeenCalledWith("mem-browser-1", {
-        body: edited.body,
-        // The edit names the revision it was made against, so a concurrent change is refused.
+      expect(correctMemoryImpl).toHaveBeenCalledExactlyOnceWith(record.id, {
+        body: successor.body,
         expectedUpdatedAt: record.updatedAt,
       });
-      expect(onEditSave).toHaveBeenCalledWith(edited);
+      expect(onSave).toHaveBeenCalledWith(successor);
     });
     editView.unmount();
 
     const onRecordChange = vi.fn();
     const deleteImpl = vi
       .fn()
-      .mockResolvedValue({ deleted: true as const, memoryId: "mem-browser-1" });
+      .mockResolvedValue({ deleted: true as const, memoryIds: [successor.id], count: 1 });
 
     render(
-      <MemoryActions record={record} onRecordChange={onRecordChange} deleteImpl={deleteImpl} />,
+      <MemoryActions record={successor} onRecordChange={onRecordChange} deleteImpl={deleteImpl} />,
     );
 
     // One click deletes: there is no confirmation step.
     await user.click(screen.getByRole("button", { name: "Delete this memory" }));
 
     await waitFor(() => {
-      expect(deleteImpl).toHaveBeenCalledExactlyOnceWith("mem-browser-1");
+      expect(deleteImpl).toHaveBeenCalledExactlyOnceWith(
+        successor.id,
+        undefined,
+        successor.updatedAt,
+      );
       expect(onRecordChange).toHaveBeenCalledWith(null);
     });
   });
@@ -165,7 +172,10 @@ describe("MemoriaViva browser-tier flows", () => {
     expect(await screen.findByText("Memory removed")).toBeInTheDocument();
     expect(network).toHaveBeenCalledWith(
       "/api/memory/mem-browser-1",
-      expect.objectContaining({ method: "DELETE" }),
+      expect.objectContaining({
+        method: "DELETE",
+        body: JSON.stringify({ acknowledged: true, expectedUpdatedAt: record.updatedAt }),
+      }),
     );
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Back to MemoriaViva" })).toHaveFocus();

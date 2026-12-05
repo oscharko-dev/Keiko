@@ -1,4 +1,4 @@
-.setting {
+.cmpSetting {
   display: inline-flex;
   align-items: center;
   gap: var(--space-3);
@@ -6,7 +6,7 @@
   max-inline-size: 100%;
 }
 
-.note {
+.cmpNote {
   max-inline-size: 23ch;
   overflow-wrap: anywhere;
 }

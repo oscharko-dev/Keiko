@@ -71,7 +71,7 @@ export function MemoryEnablementControl(): ReactNode {
   const { state, busy, error, reload, save } = useMemoryEnablement(t);
   if (state === undefined) {
     return error === undefined ? null : (
-      <div className={styles.setting}>
+      <div className={styles.cmpSetting}>
         <span className="auto-text" role="alert">
           {error}
         </span>
@@ -83,13 +83,13 @@ export function MemoryEnablementControl(): ReactNode {
   }
   const note = error ?? enablementMessage(state, t);
   return (
-    <div className={styles.setting}>
+    <div className={styles.cmpSetting}>
       <div className="auto-text">
         <span id={labelId} className="auto-name">
           {t("memoria.enablement.label")}
         </span>
         {note === undefined ? null : (
-          <span id={noteId} className={`auto-when ${styles.note}`} aria-live="polite">
+          <span id={noteId} className={`auto-when ${styles.cmpNote}`} aria-live="polite">
             {note}
           </span>
         )}

@@ -985,7 +985,7 @@ export function MemoryListContent({
           onQueryChange(next);
         }}
       />
-      <div className={styles.entries}>
+      <div className={styles.cmpEntries}>
         <MemoryEntries
           {...entries}
           statuses={LISTED_STATUSES}
