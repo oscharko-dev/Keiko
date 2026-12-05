@@ -15,7 +15,8 @@ import type { ConnectorApplication } from "./application.js";
 import { openConnectorState, type ConnectorState } from "./state.js";
 import { jiraConfig } from "./config.js";
 
-const SYNTHETIC_ISSUE = { key: "SYN-1", id: "10001", fields: { summary: "Synthetic issue" } };
+const SYNTHETIC_TITLE = "Valid synthetic issue title";
+const SYNTHETIC_ISSUE = { key: "SYN-1", id: "10001", fields: { summary: SYNTHETIC_TITLE } };
 const RULE = [
   "---",
   "keiko: jira-issue-template",
@@ -28,18 +29,22 @@ const RULE = [
   "# Task",
 ].join("\n");
 
+function activeActor(): Response {
+  return Response.json({
+    key: "SYN-USER",
+    active: true,
+    groups: {
+      items: Array.from({ length: 220 }, (_, index) => ({
+        name: `synthetic-team-${String(index)}`,
+        self: "https://jira.example.test/group",
+      })),
+    },
+  });
+}
+
 function fakeJira(
-  actor = (): Response =>
-    Response.json({
-      key: "SYN-USER",
-      active: true,
-      groups: {
-        items: Array.from({ length: 220 }, (_, index) => ({
-          name: `synthetic-team-${String(index)}`,
-          self: "https://jira.example.test/group",
-        })),
-      },
-    }),
+  actor = activeActor,
+  create = (): Promise<Response> => Promise.reject(new TypeError("Synthetic lost response")),
 ): { fetchImpl: typeof fetch; posts: () => number } {
   let posts = 0;
   const fetchImpl = vi.fn<typeof fetch>((input, init) => {
@@ -49,7 +54,7 @@ function fakeJira(
     if (request.method === "POST") {
       expect(path).toBe("/rest/api/2/issue");
       posts += 1;
-      return Promise.reject(new TypeError("Synthetic lost response"));
+      return create();
     }
     if (path.includes("createmeta"))
       return Promise.resolve(
@@ -71,7 +76,17 @@ function fakeJira(
       );
     if (path.endsWith("/issuetype/3"))
       return Promise.resolve(Response.json({ id: "3", name: "Task" }));
-    if (path.endsWith("/issue/SYN-1")) return Promise.resolve(Response.json(SYNTHETIC_ISSUE));
+    if (path.endsWith("/issue/SYN-1"))
+      return Promise.resolve(
+        Response.json({
+          ...SYNTHETIC_ISSUE,
+          fields: {
+            ...SYNTHETIC_ISSUE.fields,
+            project: { id: "10000" },
+            issuetype: { id: "3" },
+          },
+        }),
+      );
     throw new TypeError("Unexpected synthetic Jira request");
   });
   return { fetchImpl, posts: () => posts };
@@ -151,14 +166,14 @@ it("reuses Jira reads and template admission, and preserves a lost create across
       data: { outcome: "rejected" },
     });
     expect(remote.posts()).toBe(0);
-    const valid = args("Valid synthetic issue title");
+    const valid = args(SYNTHETIC_TITLE);
     expect(await write.execute(valid, context())).toMatchObject({ data: { outcome: "unknown" } });
     expect(remote.posts()).toBe(1);
     expect(await write.execute(args("Changed synthetic issue title"), context())).toMatchObject({
       data: { outcome: "not-dispatched", reason: "conflict" },
     });
     expect(
-      await write.execute(args("Valid synthetic issue title", "standalone-write-0002"), context()),
+      await write.execute(args(SYNTHETIC_TITLE, "standalone-write-0002"), context()),
     ).toMatchObject({ data: { outcome: "pending" } });
     expect(remote.posts()).toBe(1);
     state.log.flush?.();
@@ -176,7 +191,7 @@ it("reuses Jira reads and template admission, and preserves a lost create across
       correlationId: "scripted-correlation",
       errorKind: "unavailable",
     });
-    expect(raw).not.toContain("Valid synthetic issue title");
+    expect(raw).not.toContain(SYNTHETIC_TITLE);
     state.close();
     state = openConnectorState(stateDir);
     const restarted = (await app()).provider.tools().find(({ name }) => name === write.name);
@@ -304,7 +319,7 @@ it("starts Jira tools offline and reports retryable, body-free identity failures
     });
     expect(actor).not.toHaveBeenCalled();
     expect(await createWithKey(app, "standalone-identity-refusal")).toMatchObject({
-      outcome: "not-dispatched",
+      outcome: "pending",
       reason: "unavailable",
     });
     expect(actor).toHaveBeenCalledOnce();
@@ -319,9 +334,159 @@ it("starts Jira tools offline and reports retryable, body-free identity failures
   }
 });
 
+async function jiraWriteFixture(
+  remote: ReturnType<typeof fakeJira>,
+  verify: (
+    compose: (state?: ConnectorState) => Promise<ConnectorApplication>,
+    state: ConnectorState,
+    directory: string,
+  ) => Promise<void>,
+): Promise<void> {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-jira-write-"));
+  const stateDirectory = join(directory, "state");
+  const templates = join(directory, "templates");
+  mkdirSync(templates);
+  writeFileSync(join(templates, "task.md"), RULE);
+  const state = openConnectorState(stateDirectory);
+  const config = jiraConfig(
+    {
+      url: "https://127.0.0.1",
+      stateDirectory,
+      templateDirectory: templates,
+      credential: { kind: "environment", name: "SYN_JIRA_TOKEN" },
+      profile: "write",
+      writesEnabled: true,
+    },
+    directory,
+  );
+  const credential = {
+    resolve: (): string => "synthetic-standalone-pat",
+    assertNoCredential: vi.fn(),
+  };
+  try {
+    await verify(
+      (opened = state) => composeJira(config, { state: opened, credential }, remote.fetchImpl),
+      state,
+      stateDirectory,
+    );
+  } finally {
+    state.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+it.each([true, false])(
+  "blocks equivalent creates after a lost response (explicit links first: %s)",
+  async (explicitFirst) => {
+    const remote = fakeJira();
+    await jiraWriteFixture(remote, async (compose) => {
+      const app = await compose();
+      const original = explicitFirst ? { links: [] } : {};
+      const equivalent = explicitFirst ? {} : { links: [] };
+      const key = "standalone-equivalent-first";
+      expect(await createWithKey(app, key, original)).toMatchObject({ outcome: "unknown" });
+      expect(await createWithKey(app, key, equivalent)).toMatchObject({
+        outcome: "not-dispatched",
+        reason: "conflict",
+      });
+      const restarted = await compose();
+      expect(
+        await createWithKey(restarted, "standalone-equivalent-next", equivalent),
+      ).toMatchObject({
+        outcome: "pending",
+        reason: "unavailable",
+      });
+      expect(await createWithKey(restarted, key, original)).toMatchObject({
+        outcome: "unknown",
+        replayed: true,
+      });
+      expect(remote.posts()).toBe(1);
+      expect(
+        await createWithKey(restarted, "standalone-unrelated-write", {
+          fields: { summary: "Different synthetic title" },
+        }),
+      ).toMatchObject({ outcome: "unknown" });
+      expect(remote.posts()).toBe(2);
+    });
+  },
+);
+
+it("permits a deliberate equivalent create with a fresh key after confirmed success", async () => {
+  const remote = fakeJira(activeActor, () =>
+    Promise.resolve(
+      Response.json({ key: SYNTHETIC_ISSUE.key, id: SYNTHETIC_ISSUE.id }, { status: 201 }),
+    ),
+  );
+  await jiraWriteFixture(remote, async (compose) => {
+    const app = await compose();
+    expect(await createWithKey(app, "standalone-succeeded-first")).toMatchObject({
+      outcome: "succeeded",
+    });
+    expect(await createWithKey(app, "standalone-succeeded-next", { links: [] })).toMatchObject({
+      outcome: "succeeded",
+    });
+    expect(remote.posts()).toBe(2);
+  });
+});
+
+it("preserves uncertainty if the actor or the journal cannot be read after a lost Jira response", async () => {
+  const actor = vi.fn(activeActor);
+  const remote = fakeJira(actor);
+  await jiraWriteFixture(remote, async (compose, state) => {
+    const key = "standalone-replay-unavailable";
+    expect(await createWithKey(await compose(), key)).toMatchObject({ outcome: "unknown" });
+    actor.mockImplementationOnce(() => Response.json({}, { status: 503 }));
+    const pending = { outcome: "pending", reason: "unavailable" };
+    const restarted = await compose();
+    expect(await createWithKey(restarted, key)).toMatchObject(pending);
+    const broken: ConnectorState = {
+      ...state,
+      journal: (current) => {
+        const journal = state.journal(current);
+        vi.spyOn(journal, "find").mockImplementation(() => {
+          throw new Error("Synthetic journal outage");
+        });
+        return journal;
+      },
+    };
+    expect(await createWithKey(await compose(broken), key)).toMatchObject(pending);
+    expect(await createWithKey(restarted, key)).toMatchObject({
+      outcome: "unknown",
+      replayed: true,
+    });
+    expect(remote.posts()).toBe(1);
+  });
+});
+
+it("preserves v2 outcomes and fences uncertain Jira creates when no native digest exists", async () => {
+  const remote = fakeJira();
+  await jiraWriteFixture(remote, async (compose, state, directory) => {
+    const key = "standalone-legacy-write";
+    expect(await createWithKey(await compose(), key)).toMatchObject({ outcome: "unknown" });
+    state.db.exec(`
+      DROP INDEX chat_tool_mutations_jira_effect;
+      ALTER TABLE chat_tool_mutations DROP COLUMN jira_effect_digest;
+      PRAGMA user_version=2
+    `);
+    const upgraded = openConnectorState(directory);
+    try {
+      const app = await compose(upgraded);
+      expect(await createWithKey(app, key)).toMatchObject({ outcome: "unknown", replayed: true });
+      expect(await createWithKey(app, "standalone-legacy-next", { links: [] })).toMatchObject({
+        outcome: "pending",
+        reason: "unavailable",
+      });
+      expect(remote.posts()).toBe(1);
+    } finally {
+      upgraded.close();
+    }
+  });
+});
+
 async function createWithKey(
   app: ConnectorApplication,
   writeKey: string,
+  variants: CatalogJsonObject = {},
 ): Promise<CatalogJsonObject> {
   const tools = app.provider.tools();
   const describe = tools.find(({ name }) => name === "connector_describe");
@@ -339,7 +504,8 @@ async function createWithKey(
         arguments: {
           projectId: "10000",
           issueTypeId: "3",
-          fields: { summary: "Valid synthetic issue title" },
+          fields: { summary: SYNTHETIC_TITLE },
+          ...variants,
         },
       },
       context(),

@@ -102,7 +102,7 @@ export type ConnectorDraftMetadata = Pick<
 
 export interface ConnectorDraftRecords {
   readonly size: number;
-  readonly get: (id: string) => StagedJiraDraft | undefined;
+  readonly get: (id: string, owner: string) => StagedJiraDraft | undefined;
   readonly set: (id: string, value: StagedJiraDraft) => void;
   readonly delete: (id: string) => boolean;
   readonly metadata: () => Iterable<ConnectorDraftMetadata>;
@@ -245,7 +245,7 @@ function newestOpen(
 ): StagedJiraDraft | undefined {
   const newest = held.at(-1);
   return newest !== undefined && records.completedDigest(newest.id) !== newest.digest
-    ? records.get(newest.id)
+    ? records.get(newest.id, newest.owner)
     : undefined;
 }
 
@@ -273,7 +273,10 @@ function memoryRecords(): ConnectorDraftRecords {
     get size(): number {
       return drafts.size;
     },
-    get: (id) => drafts.get(id),
+    get: (id, owner): StagedJiraDraft | undefined => {
+      const draft = drafts.get(id);
+      return draft?.owner === owner ? draft : undefined;
+    },
     set: (id, draft): void => {
       drafts.set(id, draft);
     },
@@ -317,10 +320,7 @@ export function createConnectorDraftStore(
   const perOwner = options.maxDraftsPerOwner ?? JIRA_DRAFT_OWNER_DRAFTS_MAX;
   const drafts: Drafts = options.records ?? memoryRecords();
   const swept = sweeper(drafts, { now, idleTtlMs, maxTotalBytes });
-  const peek = (id: string, owner: string): StagedJiraDraft | undefined => {
-    const draft = swept().get(id);
-    return draft?.owner === owner ? draft : undefined;
-  };
+  const peek = (id: string, owner: string): StagedJiraDraft | undefined => swept().get(id, owner);
   return {
     append: (owner, draftId, fingerprint, page, sourceBindings = []): JiraDraftAppend => {
       const current = draftId === undefined ? undefined : peek(draftId, owner);

@@ -93,7 +93,7 @@ async function refreshScopedCatalog(
   await repositories.reduce(
     (pending, repository) =>
       pending.then(async () => {
-        if (signal.aborted) return;
+        signal.throwIfAborted();
         const cached = cache.get(repository.id);
         const templates =
           cached !== undefined && cached.expiresAt > Date.now()
@@ -105,6 +105,7 @@ async function refreshScopedCatalog(
       }),
     Promise.resolve(),
   );
+  signal.throwIfAborted();
   return [...unique.values()];
 }
 
@@ -120,7 +121,7 @@ export function gitHubTemplateCatalog(
   );
   let pending: Promise<readonly ConnectorTemplate[]> | undefined;
 
-  const refresh = (): Promise<readonly ConnectorTemplate[]> => {
+  const refresh = async (): Promise<readonly ConnectorTemplate[]> => {
     const id = randomUUID();
     const timeout = AbortSignal.timeout(120_000);
     const read = http.read({
@@ -137,9 +138,15 @@ export function gitHubTemplateCatalog(
       ...(observe === undefined ? {} : { observe }),
     };
     // At most one sequential refresh over the configured repository scope is active.
-    return refreshScopedCatalog(repositories, cache, ports, timeout, () => {
+    const refuse = (): void => {
       recordStandalone(app.state.log, "github", id, "template", "refused");
-    });
+    };
+    try {
+      return await refreshScopedCatalog(repositories, cache, ports, timeout, refuse);
+    } catch (error) {
+      if (timeout.aborted) refuse();
+      throw error;
+    }
   };
   return async (signal) => {
     signal.throwIfAborted();

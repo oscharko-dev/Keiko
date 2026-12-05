@@ -21,6 +21,8 @@ it("keeps the settled digest closed across a restart and does not read other dra
     const reopened = persistedDrafts(state.db);
     expect(reopened.latest("actor-1")).toBeUndefined();
     expect(reopened.peek(id, "actor-2")).toBeUndefined();
+    expect(reopened.peek(unrelated.draft.id, "actor-1")).toBeUndefined();
+    expect(reopened.get(unrelated.draft.id, "actor-1")).toBeUndefined();
     expect(reopened.peek(id, "actor-1")).toMatchObject({ digest });
     expect(reopened.append("actor-1", id, "fixture", [{ ref: "two" }])).toMatchObject({ ok: true });
     expect(reopened.latest("actor-1")?.items).toEqual([{ ref: "one" }, { ref: "two" }]);

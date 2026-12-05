@@ -63,7 +63,12 @@ CREATE TABLE connector_drafts (
   last_used_at INTEGER NOT NULL, digest TEXT NOT NULL, draft TEXT NOT NULL,
   completed_digest TEXT
 ) STRICT;
-PRAGMA user_version=2;
+`;
+const JIRA_EFFECT_SCHEMA = `
+ALTER TABLE chat_tool_mutations ADD COLUMN jira_effect_digest TEXT
+  CHECK (jira_effect_digest IS NULL OR length(jira_effect_digest) = 64);
+CREATE INDEX chat_tool_mutations_jira_effect ON chat_tool_mutations(chat_id, operation, jira_effect_digest);
+PRAGMA user_version=3;
 `;
 export interface ConnectorState {
   readonly db: DatabaseSync;
@@ -95,8 +100,9 @@ function initialize(db: DatabaseSync): void {
   db.exec("PRAGMA busy_timeout=2500; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON");
   connectorTransaction(db, () => {
     const version = db.prepare("PRAGMA user_version").get()?.user_version;
-    if (version === 0) db.exec(SCHEMA + DRAFT_SCHEMA);
-    else if (version !== 2)
+    if (version === 0) db.exec(SCHEMA + DRAFT_SCHEMA + JIRA_EFFECT_SCHEMA);
+    else if (version === 2) db.exec(JIRA_EFFECT_SCHEMA);
+    else if (version !== 3)
       throw new InputError("The standalone state database uses an unsupported version.");
   });
 }

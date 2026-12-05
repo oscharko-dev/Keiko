@@ -84,7 +84,8 @@ For GitHub, Keiko reads `.github/review-templates` from the default branch. The 
 `templateDirectory` for the local Markdown fallback. GitHub stages the assembled text with the
 same headings, facts and provenance as Keiko. Prompts and the MCP skills extension expose
 templates for clients that support them. The discovery tools and explicit template name also
-work in clients without those features.
+work in clients without those features. If the catalog refresh exceeds its deadline, the client
+gets a retryable template-source error and the Activity Log records the refusal.
 
 Jira lists its tools when the instance is temporarily unreachable. Staging and writing require
 verification of the Jira account. If verification fails, check the connection, credential and TLS
@@ -103,9 +104,13 @@ confirmation when the client supports it and enforces the configured write profi
 template rules on every client. Give each new Jira write a unique `writeKey` in the
 write executor call and keep it for retries. Reusing the key with changed arguments is refused.
 When a write result is uncertain, check the native record in Jira or GitHub. The journal
-survives restarts and blocks another attempt at the same uncertain effect. A Jira attempt
-reported as `not-dispatched` was never sent. Use a fresh key for a new attempt once the
-reported problem is resolved.
+survives restarts and blocks another attempt at the same uncertain effect, even when two
+different Jira arguments produce the same primary request. If Jira account verification or
+journal access is unavailable, the result stays `pending`. Retry with the original key once
+access returns. Older standalone state retains recorded outcomes. An unresolved legacy write
+also pauses fresh calls to the same Jira operation for that account when its native request
+digest is unavailable. A Jira attempt reported as `not-dispatched` was never sent. Use a
+fresh key for a new attempt once the reported problem is resolved.
 
 The server uses stdout for MCP frames and stderr for short diagnostics. Its standalone
 state holds the drafts, the mutation journal and the body-free Activity Log. Protect the

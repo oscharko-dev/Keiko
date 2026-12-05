@@ -37,6 +37,8 @@ export interface JiraMutationExecution {
   readonly beforeEffect: () => boolean;
   /** Claim this exact mutation's approval inside the journal transaction, only before POST/PUT/DELETE. */
   readonly beforeMutation: (itemRef?: string) => boolean;
+  /** Optional host admission for the provider's final primary request, in the dispatch transaction. */
+  readonly beforePrimaryDispatch?: (request: AtlassianHttpBodyRequest) => boolean;
   /** Standalone retry receipts can distinguish interrupted dispatch and acknowledgement. */
   readonly reportUnsettledOutcome?: boolean;
   readonly recordFailure: (correlationId: string, error: unknown) => void;
@@ -76,6 +78,19 @@ function replayOutcome(
   if (reportUnsettled && record.phase !== "prepared") return observedOutcome(record);
   return record.outcome ?? "pending";
 }
+
+function admitPrimaryDispatch(
+  input: JiraMutationExecution,
+  request: AtlassianHttpBodyRequest,
+): boolean {
+  const { beforeEffect, beforePrimaryDispatch, beforeMutation } = input;
+  return (
+    confirmed(beforeEffect()) &&
+    (beforePrimaryDispatch === undefined || confirmed(beforePrimaryDispatch(request))) &&
+    confirmed(beforeMutation())
+  );
+}
+
 /**
  * Jira takes one `issuelinks` operation per create/edit, so a request with several links is that
  * request plus one `POST /rest/api/2/issueLink` per further link (#4176). Those calls are the same
@@ -107,10 +122,7 @@ function mutationTransport(
         continuing = true;
         return true;
       }
-      return journal.beginDispatch(
-        intent.invocationId,
-        () => confirmed(input.beforeEffect()) && confirmed(input.beforeMutation()),
-      );
+      return journal.beginDispatch(intent.invocationId, () => admitPrimaryDispatch(input, request));
     },
     onResponse: (
       request: AtlassianHttpRequest | AtlassianHttpBodyRequest,

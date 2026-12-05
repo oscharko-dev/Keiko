@@ -1,12 +1,55 @@
+import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { URL } from "node:url";
 import { expect, it } from "vitest";
-import { buildConnectorPackage } from "../build-connector-mcp-package.mjs";
+import { buildConnectorPackage, connectorShrinkwrap } from "../build-connector-mcp-package.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
 import { manifestRuntimeEdges, resolveLockfileEdge } from "../lib/runtime-requirements.mjs";
+
+const lockEntry = {
+  version: "1.0.0",
+  resolved: "https://registry.npmjs.org/fixture-leaf/-/fixture-leaf-1.0.0.tgz",
+  integrity: `sha512-${Buffer.alloc(64).toString("base64")}`,
+};
+const fixtureManifest = {
+  name: "test-connectors",
+  version: "0.1.0",
+  dependencies: { "fixture-root": "1.0.0" },
+};
+
+function closureFixture(leaf) {
+  return {
+    packages: {
+      "node_modules/fixture-root": {
+        ...lockEntry,
+        resolved: "https://registry.npmjs.org/fixture-root/-/fixture-root-1.0.0.tgz",
+        dependencies: { "fixture-leaf": "^1.0.0" },
+      },
+      ...(leaf === undefined ? {} : { "node_modules/fixture-leaf": leaf }),
+    },
+  };
+}
+
+it("includes an admitted transitive dependency in the shrinkwrap", () => {
+  const lock = closureFixture(lockEntry);
+  expect(connectorShrinkwrap(lock, fixtureManifest).packages).toMatchObject(lock.packages);
+});
+
+it.each([
+  ["missing", undefined],
+  ["incompatible version", { ...lockEntry, version: "2.0.0" }],
+  ["development-only", { ...lockEntry, dev: true }],
+  ["install script", { ...lockEntry, hasInstallScript: true }],
+  ["unapproved registry", { ...lockEntry, resolved: "https://example.test/fixture-leaf.tgz" }],
+  ["invalid integrity", { ...lockEntry, integrity: "sha512-truncated" }],
+])("rejects a %s transitive dependency", (_case, leaf) => {
+  expect(() => connectorShrinkwrap(closureFixture(leaf), fixtureManifest)).toThrow(
+    "The connector runtime dependency is not pinned and install-safe: fixture-leaf",
+  );
+});
 
 function packedJson(file, name) {
   return JSON.parse(

@@ -95,7 +95,7 @@ function pinnedDependency(packages, origin, requirement) {
     !descriptorIsSatisfied(requirement, entry.version) ||
     entry.dev === true ||
     entry.hasInstallScript === true ||
-    !/^sha512-[A-Za-z0-9+/]+={0,2}$/u.test(entry.integrity ?? "") ||
+    !/^sha512-[A-Za-z0-9+/]{85}[AQgw]==$/u.test(entry.integrity ?? "") ||
     !entry.resolved?.startsWith("https://registry.npmjs.org/")
   )
     throw new Error(
@@ -104,8 +104,7 @@ function pinnedDependency(packages, origin, requirement) {
   return { path, entry };
 }
 
-async function writeShrinkwrap(staging, { name, version, engines, dependencies }) {
-  const lock = JSON.parse(await readFile(join(root, "package-lock.json"), "utf8"));
+export function connectorShrinkwrap(lock, { name, version, engines, dependencies }) {
   const all = new Map(Object.entries(lock.packages));
   const scoped = new Map([["", { name, version, engines, dependencies }]]);
   for (const [origin, manifest] of scoped) {
@@ -117,7 +116,12 @@ async function writeShrinkwrap(staging, { name, version, engines, dependencies }
   const packages = Object.fromEntries(
     [...scoped].sort(([left], [right]) => left.localeCompare(right, "en")),
   );
-  const shrinkwrap = { name, version, lockfileVersion: 3, requires: true, packages };
+  return { name, version, lockfileVersion: 3, requires: true, packages };
+}
+
+async function writeShrinkwrap(staging, published) {
+  const lock = JSON.parse(await readFile(join(root, "package-lock.json"), "utf8"));
+  const shrinkwrap = connectorShrinkwrap(lock, published);
   await writeFile(join(staging, "npm-shrinkwrap.json"), `${JSON.stringify(shrinkwrap, null, 2)}\n`);
 }
 

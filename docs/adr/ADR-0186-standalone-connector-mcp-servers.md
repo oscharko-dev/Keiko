@@ -69,7 +69,10 @@ Jira verifies the native account when staging a draft or admitting a write. Read
 start and respond independently of that identity check. A per-state SQLite guard serializes
 Jira writes across local processes. After a process stops, a later call can settle a matching
 reservation that never dispatched. A dispatched or acknowledged effect still requires native
-reconciliation when its outcome is uncertain.
+reconciliation when its outcome is uncertain. The journal binds the write key to the exact
+arguments and records the normalized primary request digest in the transaction that admits
+dispatch. A different key with the same uncertain effect cannot dispatch. If the connector
+cannot verify the account or read the journal, it returns an unresolved outcome.
 
 ## Verification
 

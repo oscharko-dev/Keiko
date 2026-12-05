@@ -85,7 +85,7 @@ function fixtureBody(path: string): unknown {
   throw new Error(`Unexpected synthetic GitHub read ${path}`);
 }
 
-function fixtureRemote(): {
+function fixtureRemote(onRead?: (path: string) => void): {
   readonly fetchImpl: typeof fetch;
   readonly remoteReads: readonly string[];
   readonly deliveries: readonly object[];
@@ -107,6 +107,7 @@ function fixtureRemote(): {
       return Response.json(review);
     }
     remoteReads.push(path);
+    onRead?.(path);
     if (path === "/repositories/9/commits") return Response.json({}, { status: 403 });
     if (path.endsWith("/reviews/42")) return Response.json(review);
     if (path.endsWith("/reviews")) return Response.json(review === undefined ? [] : [review]);
@@ -147,6 +148,7 @@ async function operation(
 function fixture(
   writesEnabled: boolean,
   repositories = [REPO],
+  onRead?: (path: string) => void,
 ): {
   readonly compose: () => Promise<ConnectorApplication>;
   readonly fixtureRemote: ReturnType<typeof fixtureRemote>;
@@ -167,7 +169,7 @@ function fixture(
     },
     path,
   );
-  const remote = fixtureRemote();
+  const remote = fixtureRemote(onRead);
   return {
     compose: () => composeGitHub(config, { state, credential }, remote.fetchImpl),
     fixtureRemote: remote,
@@ -204,6 +206,25 @@ it("coalesces and caches prompt refreshes, preserving templates from reachable r
     expect(f.fixtureRemote.deliveries).toEqual([]);
   } finally {
     clock.mockRestore();
+    f.close();
+  }
+});
+
+it("reports an incomplete scoped template refresh when its deadline expires", async () => {
+  const deadline = new AbortController();
+  const f = fixture(false, [REPO, UNAVAILABLE_REPO], (path) => {
+    if (path.endsWith("/review.md")) deadline.abort();
+  });
+  const app = await f.compose();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  try {
+    await expect(app.templates(new AbortController().signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(f.fixtureRemote.remoteReads.some((path) => path.endsWith("/review.md"))).toBe(true);
+    expect(f.fixtureRemote.remoteReads).not.toContain("/repositories/9/commits");
+  } finally {
+    timeout.mockRestore();
     f.close();
   }
 });

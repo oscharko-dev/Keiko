@@ -31,6 +31,7 @@ import type { ApplicationPorts, ConnectorApplication } from "./application.js";
 import { recordStandalone, type TargetFailure } from "./activity.js";
 import { standaloneCatalog, type StandaloneInvocation } from "./catalog.js";
 import { persistedDrafts } from "./drafts.js";
+import { jiraEffectGuard } from "./jira-effects.js";
 import { jiraHttp } from "./jira-http.js";
 import { jiraTemplates } from "./jira-templates.js";
 
@@ -122,7 +123,7 @@ function journaledJira(
     if (context.writeKey === undefined)
       return jiraMutationToolResult("not-dispatched", "malformed-payload");
     const actor = await identity(context).catch(() => undefined);
-    if (actor === undefined) return jiraMutationToolResult("not-dispatched", "unavailable");
+    if (actor === undefined) return jiraMutationToolResult("pending", "unavailable");
     const guard = ports.state.guardJiraWrite();
     if (guard === undefined) {
       recordStandalone(
@@ -178,10 +179,10 @@ async function executeJiraWrite(
     },
   };
   const previous = priorJiraIntent(ports.state, journal, intent, base.recordFailure);
-  if (previous !== "fresh")
-    return previous === "replay"
-      ? executeJournaledJiraMutation({ ...base, beforeMutation: () => false })
-      : jiraMutationToolResult("not-dispatched", previous);
+  if (previous === "unavailable") return jiraMutationToolResult("pending", "unavailable");
+  if (previous === "conflict") return jiraMutationToolResult("not-dispatched", "conflict");
+  if (previous === "replay")
+    return executeJournaledJiraMutation({ ...base, beforeMutation: () => false });
   const checked = await checkJiraManagedMutation(
     operation,
     args,
@@ -194,7 +195,13 @@ async function executeJiraWrite(
   );
   const beforeMutation = approval(decision);
   if (beforeMutation === undefined) return jiraMutationToolResult("not-dispatched", "cancelled");
-  return executeJournaledJiraMutation({ ...base, beforeMutation });
+  const effect = jiraEffectGuard(ports.state.db, intent);
+  const result = await executeJournaledJiraMutation({
+    ...base,
+    beforeMutation,
+    beforePrimaryDispatch: effect.admit,
+  });
+  return effect.blocked() ? jiraMutationToolResult("pending", "unavailable") : result;
 }
 
 function jiraConfirmation(

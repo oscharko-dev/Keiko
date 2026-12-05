@@ -9,16 +9,18 @@ import {
   type StagedJiraDraft,
 } from "@oscharko-dev/keiko-connectors";
 
-function decode(value: unknown): StagedJiraDraft | undefined {
+function decode(id: string, owner: string, value: unknown): StagedJiraDraft | undefined {
   if (typeof value !== "string") return undefined;
   const restored = JSON.parse(value) as StagedJiraDraft;
+  if (restored.id !== id || restored.owner !== owner)
+    throw new TypeError("The standalone draft identity does not match");
   if (restored.digest !== jiraDraftDigest(restored.items, restored.sourceBindings))
     throw new TypeError("The standalone draft digest does not match");
   return restored;
 }
 
 function records(db: DatabaseSync): ConnectorDraftRecords {
-  const get = db.prepare("SELECT draft FROM connector_drafts WHERE id=?");
+  const get = db.prepare("SELECT draft FROM connector_drafts WHERE id=? AND owner=?");
   const put = db.prepare(`INSERT INTO connector_drafts(id,owner,bytes,last_used_at,digest,draft)
     VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
     bytes=excluded.bytes,last_used_at=excluded.last_used_at,digest=excluded.digest,draft=excluded.draft`);
@@ -36,7 +38,7 @@ function records(db: DatabaseSync): ConnectorDraftRecords {
     get size(): number {
       return Number(count.get()?.held ?? 0);
     },
-    get: (id) => decode(get.get(id)?.draft),
+    get: (id, owner) => decode(id, owner, get.get(id, owner)?.draft),
     set: (id, value): void => {
       put.run(id, value.owner, value.bytes, value.lastUsedAt, value.digest, JSON.stringify(value));
     },
