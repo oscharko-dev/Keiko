@@ -3476,9 +3476,11 @@ A text classifier cannot be complete. It reads what the text says and cannot kno
 tool or a renamed program does once it runs. The classes that stay outside it, and with the sandbox
 and the delivery path, are scripts and configuration files that the model writes and then uses, build
 tools and interpreters that call Git on their own, a copy, link or rename of Git under another
-name, environment set in one shell call and used by Git in a later one, and programs outside the
-known launchers that take a command as an option value or as a quoted script. Closing one more spelling never makes the class closed; the refusal protects the delivery
-path, it is not a security boundary.
+name, environment set in one shell call and used by Git in a later one, programs outside the
+known launchers that take a command as an option value or as a quoted script, and a direct call to
+a forge's HTTP interface that delivers without Git or `gh` (`curl -X POST` to a merge endpoint).
+Closing one more spelling never makes the class closed; the refusal protects the delivery path, it
+is not a security boundary.
 
 A read or edit path is checked where it physically resolves as well as lexically. The deepest
 existing ancestor is resolved with `realpath`, the containment and sensitive-path rules run again on

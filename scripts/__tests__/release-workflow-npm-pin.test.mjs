@@ -137,6 +137,18 @@ function localComposite(reference) {
 }
 
 /**
+ * The steps of a local action when it is a composite with steps to read, else why it is refused.
+ * Only a composite is admitted: its steps are what this test reads. A JavaScript or Docker action
+ * runs code no step names, so the exception for local actions does not cover it.
+ */
+function compositeSteps(action) {
+  if (action === undefined) return "local action not found";
+  if (action?.runs?.using !== "composite") return "local action is not a composite";
+  const steps = action.runs.steps;
+  return Array.isArray(steps) && steps.length > 0 ? steps : "local composite has no steps";
+}
+
+/**
  * Every `uses:` reference a list of steps reaches that such a job may not use, as
  * `[reference, reason]`: the steps' own references and, through each local composite action, the
  * references of that action's steps, to any depth. A composite runs with the authority of the job
@@ -150,9 +162,9 @@ function refusedReachableActions(steps, loadComposite = localComposite, seen = n
     const reason = refusedAction(reference);
     if (reason !== null) return [[reference, reason]];
     if (!LOCAL_ACTION.test(reference)) return [];
-    const composite = loadComposite(reference);
-    if (composite === undefined) return [[reference, "local action not found"]];
-    return refusedReachableActions(composite.runs?.steps, loadComposite, seen);
+    const steps = compositeSteps(loadComposite(reference));
+    if (typeof steps === "string") return [[reference, steps]];
+    return refusedReachableActions(steps, loadComposite, seen);
   });
 }
 
@@ -176,6 +188,19 @@ function versionAtLeast(version, minimum) {
   }
   return true;
 }
+
+function composite(steps) {
+  return { runs: { using: "composite", steps } };
+}
+
+// Local actions the publish exception does not cover: their code is not in steps this test reads.
+const LOCAL_ACTION_FIXTURES = {
+  "./.github/actions/javascript": { runs: { using: "node20", main: "index.js" } },
+  "./.github/actions/docker": { runs: { using: "docker", image: "Dockerfile" } },
+  "./.github/actions/empty": composite([]),
+  "./.github/actions/no-steps": { runs: { using: "composite" } },
+  "./.github/actions/no-runs": { name: "nothing" },
+};
 
 describe("release workflow npm pin", () => {
   it("finds the jobs that hold publish authority", () => {
@@ -215,14 +240,16 @@ describe("release workflow npm pin", () => {
   it("holds the actions inside a local composite action to the same list", () => {
     const sha = "3d3c42e5aac5ba805825da76410c181273ba90b1";
     const composites = {
-      "./.github/actions/outer": {
-        runs: { steps: [{ uses: "./.github/actions/inner" }, { run: "echo ok" }] },
-      },
-      "./.github/actions/inner": {
-        runs: { steps: [{ uses: `someone/setup-npm@${sha}` }, { uses: "actions/checkout@v4" }] },
-      },
-      "./.github/actions/clean": { runs: { steps: [{ uses: `actions/checkout@${sha}` }] } },
-      "./.github/actions/loop": { runs: { steps: [{ uses: "./.github/actions/loop" }] } },
+      "./.github/actions/outer": composite([
+        { uses: "./.github/actions/inner" },
+        { run: "echo ok" },
+      ]),
+      "./.github/actions/inner": composite([
+        { uses: `someone/setup-npm@${sha}` },
+        { uses: "actions/checkout@v4" },
+      ]),
+      "./.github/actions/clean": composite([{ uses: `actions/checkout@${sha}` }]),
+      "./.github/actions/loop": composite([{ uses: "./.github/actions/loop" }]),
     };
     const load = (reference) => composites[reference];
     expect(refusedReachableActions([{ uses: "./.github/actions/outer" }], load)).toEqual([
@@ -234,6 +261,24 @@ describe("release workflow npm pin", () => {
     expect(refusedReachableActions([{ uses: "./.github/actions/missing" }], load)).toEqual([
       ["./.github/actions/missing", "local action not found"],
     ]);
+  });
+
+  it.each([
+    ["javascript", "local action is not a composite"],
+    ["docker", "local action is not a composite"],
+    ["no-runs", "local action is not a composite"],
+    ["empty", "local composite has no steps"],
+    ["no-steps", "local composite has no steps"],
+  ])("refuses the local action `%s`: only a composite with steps is read", (name, reason) => {
+    const reference = `./.github/actions/${name}`;
+    const load = (wanted) => LOCAL_ACTION_FIXTURES[wanted];
+    expect(refusedReachableActions([{ uses: reference }], load)).toEqual([[reference, reason]]);
+  });
+
+  it("admits every local action of this repository as a composite with steps", () => {
+    for (const { name, document } of compositeActions()) {
+      expect(Array.isArray(compositeSteps(document)), name).toBe(true);
+    }
   });
 
   it("refuses an unknown, unpinned or remote action for such a job", () => {
