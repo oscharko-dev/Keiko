@@ -124,6 +124,47 @@ describe("Jira Chat write approvals", () => {
     await userEvent.click(screen.getByRole("button", { name: "Approve this action" }));
     expect(decide).toHaveBeenCalledExactlyOnceWith(view, "approve");
   });
+  it("shows how deleting the pinned branch affects open pull requests before a decision", async () => {
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-1",
+      approvalId: "approval-1",
+      operation: "github.delete-branch",
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      githubMutation: {
+        operation: "github.delete-branch",
+        repository: "fixture/review",
+        repositoryId: 8,
+        branchDeletion: { openPullCount: 12, headSha: "a".repeat(40) },
+      },
+    };
+    const decide = vi.fn();
+    render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-1", name: "github_write", arguments: { branch: "team/work" } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={decide}
+      />,
+    );
+    await ready();
+    const details = screen.getByRole("group", { name: "Proposed action details" });
+    for (const value of [
+      "Open pull requests using this branch as their source",
+      "deleting it can close them",
+      "12",
+      "team/work",
+      "a".repeat(40),
+    ])
+      expect(details).toHaveTextContent(value);
+    expect(decide).not.toHaveBeenCalled();
+  });
   it("names the labels, assignees and milestone that a GitHub update removes", async () => {
     const view: ChatToolWriteApprovalView = {
       kind: "mcp-chat-write",

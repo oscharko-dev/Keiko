@@ -32,11 +32,16 @@ const READ_REFUSALS = new Map<string, WidgetMessageKey>([
 ]);
 
 const WRITE_REFUSALS = new Map<string, WidgetMessageKey>([
-  ["removal-preview-sensitive", "githubChange.removalSensitive"],
   ["outcome-unknown", "githubChange.unknown"],
   ["merge-blocked", "githubChange.mergeBlocked"],
   ["confirmation-required", "githubChange.requireConfirmation"],
   ["confirmation-declined", "githubChange.declined"],
+  ["removal-preview-sensitive", "githubChange.removalSensitive"],
+  ["page-limit", "githubChange.incompletePreflight"],
+  ["branch-default", "githubChange.branchDefault"],
+  ["branch-protected", "githubChange.branchProtected"],
+  ["branch-open-base", "githubChange.branchOpenBase"],
+  ["branch-changed", "githubChange.branchChanged"],
   ["approval-expired", "githubChange.approvalInvalid"],
   ["approval-stale", "githubChange.approvalInvalid"],
   ["confirmation-conflict", "githubChange.confirmationUnavailable"],

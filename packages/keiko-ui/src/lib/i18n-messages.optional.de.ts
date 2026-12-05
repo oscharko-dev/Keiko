@@ -2836,6 +2836,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubChange.field.threadId": "ID des Review-Threads",
   "githubChange.field.strategy": "Merge-Strategie",
   "githubChange.field.baseRef": "Zielbranch",
+  "githubChange.field.openPullCount":
+    "Offene Pull Requests mit diesem Quell-Branch (Löschen kann sie schließen)",
+  "githubChange.incompletePreflight":
+    "GitHub hat mehr Seiten geliefert, als Keiko prüfen kann. Die Änderung erfordert eine vollständige Prüfung.",
+  "githubChange.branchDefault": "Der Standard-Branch kann nicht gelöscht werden.",
+  "githubChange.branchProtected": "Dieser Branch ist geschützt und kann nicht gelöscht werden.",
+  "githubChange.branchOpenBase":
+    "Ein offener Pull Request hat diesen Ziel-Branch. Ändere das Ziel oder schließe ihn vor dem Löschen.",
+  "githubChange.branchChanged":
+    "Der Branch oder seine offenen Pull Requests haben sich geändert. Prüfe die Auswirkungen vor dem Löschen.",
   "githubChange.field.baseSha": "Ziel-Commit",
   "githubChange.field.headSha": "Quell-Commit",
   "githubChange.blocker.checks-failing":

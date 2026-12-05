@@ -290,6 +290,7 @@ const GITHUB_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   strategy: "githubChange.field.strategy",
   baseRef: "githubChange.field.baseRef",
   baseSha: "githubChange.field.baseSha",
+  openPullCount: "githubChange.field.openPullCount",
   headSha: "githubChange.field.headSha",
 };
 
@@ -310,6 +311,7 @@ function GitHubChangeDetails({
   const proposed = {
     repository: approval.repository,
     ...fields,
+    ...approval.branchDeletion,
     ...approval.issueRemovals,
     ...approval.merge,
   };

@@ -2679,6 +2679,16 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubChange.field.threadId": "Review thread ID",
   "githubChange.field.strategy": "Merge strategy",
   "githubChange.field.baseRef": "Target branch",
+  "githubChange.field.openPullCount":
+    "Open pull requests using this branch as their source (deleting it can close them)",
+  "githubChange.incompletePreflight":
+    "GitHub returned more pages than Keiko can verify. The change needs a complete check.",
+  "githubChange.branchDefault": "The default branch cannot be deleted.",
+  "githubChange.branchProtected": "This branch is protected and cannot be deleted.",
+  "githubChange.branchOpenBase":
+    "An open pull request targets this branch. Retarget or close it before deleting the branch.",
+  "githubChange.branchChanged":
+    "The branch or its open pull requests changed. Review the current impact before deleting it.",
   "githubChange.field.baseSha": "Target commit",
   "githubChange.field.headSha": "Source commit",
   "githubChange.blocker.checks-failing": "Required checks have not passed.",
