@@ -4,10 +4,10 @@
   "evidenceClass": "functional-performance-paired-host",
   "role": "measurement",
   "thresholdOwnerIssue": 3415,
-  "measuredAtIso": "2026-12-05T06:02:50.165Z",
+  "measuredAtIso": "2026-12-05T22:19:45.597Z",
   "subject": {
     "sourceTreeSha256": "03d3ab40d1456f111c435ff0a75dd26b0435197e6ce4fd918317dd2c430a569b",
-    "lockfileSha256": "1ead45ca325026cda0fee8abcc0fb9dbffe7822d036717fcdbfe1da75cf7d8a3",
+    "lockfileSha256": "c3612045e1355badd1c1c3c24e9e6641cf9ccdb30dd16bbc6967d6d8fb4cf6f1",
     "measurementHarnessSha256": "f666da3dd127ed7203906f2d89290f2dbcf5d12f43f66765a70398137dc9a0b3"
   },
   "environment": {
@@ -38,240 +38,240 @@
       "toolCount": 6,
       "samples": [
         {
-          "coldCompileMs": 1.2465000000001965,
-          "lookupBatchMs": 0.3566249999998945,
+          "coldCompileMs": 1.2168750000000728,
+          "lookupBatchMs": 0.3652910000000702,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.1804590000001554,
-          "lookupBatchMs": 0.3597500000000764,
+          "coldCompileMs": 1.1909169999998994,
+          "lookupBatchMs": 0.3717920000003687,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.1478750000001128,
-          "lookupBatchMs": 0.35591599999997925,
+          "coldCompileMs": 1.9570839999996679,
+          "lookupBatchMs": 0.3452500000003056,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.1811670000001868,
-          "lookupBatchMs": 0.35212500000034197,
+          "coldCompileMs": 1.157832999999755,
+          "lookupBatchMs": 0.3397920000002159,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.9047919999998157,
-          "lookupBatchMs": 0.3781669999998485,
+          "coldCompileMs": 1.08337500000016,
+          "lookupBatchMs": 0.34400000000005093,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.1767500000000837,
-          "lookupBatchMs": 0.3540419999999358,
+          "coldCompileMs": 1.123833999999988,
+          "lookupBatchMs": 0.3581250000002001,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.172917000000325,
-          "lookupBatchMs": 0.37412499999982174,
+          "coldCompileMs": 1.1023329999998168,
+          "lookupBatchMs": 0.3500420000000304,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.1665829999997186,
-          "lookupBatchMs": 0.3520000000003165,
+          "coldCompileMs": 1.1313749999999345,
+          "lookupBatchMs": 0.3423330000000533,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.1248749999999745,
-          "lookupBatchMs": 0.3539170000003651,
+          "coldCompileMs": 1.665124999999989,
+          "lookupBatchMs": 0.3257499999999709,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.1075000000000728,
-          "lookupBatchMs": 0.3522499999999127,
+          "coldCompileMs": 1.021958000000268,
+          "lookupBatchMs": 0.3580419999998412,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.1793750000001637,
-          "lookupBatchMs": 0.3522499999999127,
+          "coldCompileMs": 1.0954999999999018,
+          "lookupBatchMs": 0.3575829999999769,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.1385000000000218,
-          "lookupBatchMs": 0.35716699999966295,
+          "coldCompileMs": 1.0618750000003274,
+          "lookupBatchMs": 0.3608750000003056,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.5582910000002812,
-          "lookupBatchMs": 0.3650830000001406,
+          "coldCompileMs": 1.0921669999997903,
+          "lookupBatchMs": 0.3649999999997817,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.0856250000001637,
-          "lookupBatchMs": 0.3505000000000109,
+          "coldCompileMs": 1.0651669999997466,
+          "lookupBatchMs": 0.3605000000002292,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.0106250000003456,
-          "lookupBatchMs": 0.37516699999969205,
+          "coldCompileMs": 1.023584000000028,
+          "lookupBatchMs": 0.36416700000017954,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.08849999999984,
-          "lookupBatchMs": 0.35716699999966295,
+          "coldCompileMs": 1.1090829999998277,
+          "lookupBatchMs": 0.3585000000002765,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.0270829999999478,
-          "lookupBatchMs": 0.35995900000034453,
+          "coldCompileMs": 1.3000409999999647,
+          "lookupBatchMs": 0.36637500000006185,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.033542000000125,
-          "lookupBatchMs": 0.3760829999996531,
+          "coldCompileMs": 1.0727090000000317,
+          "lookupBatchMs": 0.32749999999987267,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.058542000000216,
-          "lookupBatchMs": 0.35733299999992596,
+          "coldCompileMs": 0.9680830000002061,
+          "lookupBatchMs": 0.363582999999835,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.1919160000002194,
-          "lookupBatchMs": 0.3745840000001408,
+          "coldCompileMs": 1.2061250000001564,
+          "lookupBatchMs": 0.3570830000003298,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.5357910000002448,
-          "lookupBatchMs": 0.37187500000027285,
+          "coldCompileMs": 1.0003339999998389,
+          "lookupBatchMs": 0.35920900000019174,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.101165999999921,
-          "lookupBatchMs": 0.3932079999999587,
+          "coldCompileMs": 1.0453330000000278,
+          "lookupBatchMs": 0.34391699999969205,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 0.9962500000001455,
-          "lookupBatchMs": 0.3866250000000946,
+          "coldCompileMs": 0.9801659999998265,
+          "lookupBatchMs": 0.3599170000002232,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.008625000000393,
-          "lookupBatchMs": 0.38012499999967986,
+          "coldCompileMs": 0.9997080000002825,
+          "lookupBatchMs": 0.3827080000000933,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 0.9791669999999613,
-          "lookupBatchMs": 0.397707999999966,
+          "coldCompileMs": 0.992207999999664,
+          "lookupBatchMs": 0.504041000000143,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 0.9785839999999553,
-          "lookupBatchMs": 0.3781669999998485,
+          "coldCompileMs": 1.2077079999999114,
+          "lookupBatchMs": 0.32720900000003894,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.0993330000001151,
-          "lookupBatchMs": 0.39325000000008004,
+          "coldCompileMs": 0.9804159999998774,
+          "lookupBatchMs": 0.3594589999997879,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.016291999999794,
-          "lookupBatchMs": 0.3850410000000011,
+          "coldCompileMs": 0.9589169999999285,
+          "lookupBatchMs": 0.3609169999999722,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.0203329999999369,
-          "lookupBatchMs": 0.6608750000000327,
+          "coldCompileMs": 0.9639579999998205,
+          "lookupBatchMs": 0.36229099999991377,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
           "projectionDigest": "4d29806050a081eac818626a3df78bd5372890e1a66e53e24f7206cb3dfdceed"
         },
         {
-          "coldCompileMs": 1.3084170000001905,
-          "lookupBatchMs": 0.3862500000000182,
+          "coldCompileMs": 0.9881669999999758,
+          "lookupBatchMs": 0.3667080000000169,
           "lookups": 6000,
           "toolCount": 6,
           "catalogRevision": "0192a2d3c76b31c536710646bdbfc79be9c51a3d675ba3e0e5c8a35beb77bf01",
@@ -280,16 +280,16 @@
       ],
       "aggregates": {
         "coldCompileMs": {
-          "minimum": 0.9785839999999553,
-          "maximum": 1.9047919999998157,
-          "p50": 1.1075000000000728,
-          "p95": 1.5582910000002812
+          "minimum": 0.9589169999999285,
+          "maximum": 1.9570839999996679,
+          "p50": 1.0727090000000317,
+          "p95": 1.665124999999989
         },
         "lookupBatchMs": {
-          "minimum": 0.3505000000000109,
-          "maximum": 0.6608750000000327,
-          "p50": 0.3650830000001406,
-          "p95": 0.397707999999966
+          "minimum": 0.3257499999999709,
+          "maximum": 0.504041000000143,
+          "p50": 0.35920900000019174,
+          "p95": 0.3827080000000933
         }
       }
     },
@@ -297,87 +297,15 @@
       "toolCount": 19,
       "samples": [
         {
-          "coldCompileMs": 6.119666999999936,
-          "lookupBatchMs": 0.3795839999997952,
+          "coldCompileMs": 6.237209000000348,
+          "lookupBatchMs": 0.36799999999993815,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 6.570125000000189,
-          "lookupBatchMs": 0.39791699999977936,
-          "lookups": 5985,
-          "toolCount": 19,
-          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
-          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
-        },
-        {
-          "coldCompileMs": 6.639791999999943,
-          "lookupBatchMs": 0.3882909999997537,
-          "lookups": 5985,
-          "toolCount": 19,
-          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
-          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
-        },
-        {
-          "coldCompileMs": 6.529207999999926,
-          "lookupBatchMs": 0.38658399999985704,
-          "lookups": 5985,
-          "toolCount": 19,
-          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
-          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
-        },
-        {
-          "coldCompileMs": 6.104499999999916,
-          "lookupBatchMs": 0.38666600000033213,
-          "lookups": 5985,
-          "toolCount": 19,
-          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
-          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
-        },
-        {
-          "coldCompileMs": 6.892749999999978,
-          "lookupBatchMs": 0.3752910000002885,
-          "lookups": 5985,
-          "toolCount": 19,
-          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
-          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
-        },
-        {
-          "coldCompileMs": 6.469082999999955,
-          "lookupBatchMs": 0.38641699999971024,
-          "lookups": 5985,
-          "toolCount": 19,
-          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
-          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
-        },
-        {
-          "coldCompileMs": 6.126874999999927,
-          "lookupBatchMs": 0.3807919999999285,
-          "lookups": 5985,
-          "toolCount": 19,
-          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
-          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
-        },
-        {
-          "coldCompileMs": 5.9159169999998085,
-          "lookupBatchMs": 0.37983299999996234,
-          "lookups": 5985,
-          "toolCount": 19,
-          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
-          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
-        },
-        {
-          "coldCompileMs": 6.066542000000027,
-          "lookupBatchMs": 0.39283400000022084,
-          "lookups": 5985,
-          "toolCount": 19,
-          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
-          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
-        },
-        {
-          "coldCompileMs": 5.946541999999681,
+          "coldCompileMs": 6.08054200000015,
           "lookupBatchMs": 0.37462500000037835,
           "lookups": 5985,
           "toolCount": 19,
@@ -385,152 +313,224 @@
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 5.751416999999947,
-          "lookupBatchMs": 0.4119999999998072,
+          "coldCompileMs": 6.697709000000032,
+          "lookupBatchMs": 0.3630409999996118,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 6.214416999999685,
-          "lookupBatchMs": 0.3868750000001455,
+          "coldCompileMs": 5.882290999999896,
+          "lookupBatchMs": 0.37849999999980355,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 5.8592499999999745,
-          "lookupBatchMs": 0.3894169999998667,
+          "coldCompileMs": 6.157459000000017,
+          "lookupBatchMs": 0.3639159999997901,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 6.579208000000108,
-          "lookupBatchMs": 0.384708000000046,
+          "coldCompileMs": 5.926832999999988,
+          "lookupBatchMs": 0.36283400000002075,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 5.895792000000256,
-          "lookupBatchMs": 0.38283400000000256,
+          "coldCompileMs": 6.125832999999602,
+          "lookupBatchMs": 0.36675000000013824,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 5.9926659999996446,
-          "lookupBatchMs": 0.3962499999997817,
+          "coldCompileMs": 5.639250000000175,
+          "lookupBatchMs": 0.373833999999988,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 5.81229200000007,
-          "lookupBatchMs": 0.38950000000022555,
+          "coldCompileMs": 5.885459000000083,
+          "lookupBatchMs": 0.3581659999999829,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 6.070624999999836,
-          "lookupBatchMs": 0.37862500000028376,
+          "coldCompileMs": 5.645332999999937,
+          "lookupBatchMs": 0.3673750000002656,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 5.754207999999835,
-          "lookupBatchMs": 0.37962500000003274,
+          "coldCompileMs": 5.913625000000138,
+          "lookupBatchMs": 0.3650840000000244,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 6.281666999999743,
-          "lookupBatchMs": 0.38004099999989194,
+          "coldCompileMs": 5.57950000000028,
+          "lookupBatchMs": 0.3687079999999696,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 5.617083999999977,
-          "lookupBatchMs": 0.383542000000034,
+          "coldCompileMs": 5.935500000000047,
+          "lookupBatchMs": 0.379790999999841,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 6.1466669999999795,
-          "lookupBatchMs": 0.394416000000092,
+          "coldCompileMs": 5.555207999999766,
+          "lookupBatchMs": 0.5021249999999782,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 5.869416999999885,
-          "lookupBatchMs": 0.3904579999998532,
+          "coldCompileMs": 5.958957999999711,
+          "lookupBatchMs": 0.3592079999998532,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 6.422083000000384,
-          "lookupBatchMs": 0.3844579999999951,
+          "coldCompileMs": 5.488292000000001,
+          "lookupBatchMs": 0.500583000000006,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 5.923833000000286,
-          "lookupBatchMs": 0.4266250000000582,
+          "coldCompileMs": 5.5770840000000135,
+          "lookupBatchMs": 0.3544999999999163,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 7.157500000000255,
-          "lookupBatchMs": 0.3985000000002401,
+          "coldCompileMs": 5.533040999999685,
+          "lookupBatchMs": 0.5058329999997113,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 6.144874999999956,
-          "lookupBatchMs": 0.4153329999999187,
+          "coldCompileMs": 5.583499999999731,
+          "lookupBatchMs": 0.37191600000005565,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 6.692041999999674,
-          "lookupBatchMs": 0.41374999999970896,
+          "coldCompileMs": 5.721457999999984,
+          "lookupBatchMs": 0.36741699999993216,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
           "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
         },
         {
-          "coldCompileMs": 6.453958000000057,
-          "lookupBatchMs": 0.42124999999987267,
+          "coldCompileMs": 5.578750000000127,
+          "lookupBatchMs": 0.3581669999998667,
+          "lookups": 5985,
+          "toolCount": 19,
+          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
+          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
+        },
+        {
+          "coldCompileMs": 5.619500000000244,
+          "lookupBatchMs": 0.3724160000001575,
+          "lookups": 5985,
+          "toolCount": 19,
+          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
+          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
+        },
+        {
+          "coldCompileMs": 5.657541999999921,
+          "lookupBatchMs": 0.36358400000017355,
+          "lookups": 5985,
+          "toolCount": 19,
+          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
+          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
+        },
+        {
+          "coldCompileMs": 5.688124999999673,
+          "lookupBatchMs": 0.3590839999997115,
+          "lookups": 5985,
+          "toolCount": 19,
+          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
+          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
+        },
+        {
+          "coldCompileMs": 5.572000000000116,
+          "lookupBatchMs": 0.36416700000017954,
+          "lookups": 5985,
+          "toolCount": 19,
+          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
+          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
+        },
+        {
+          "coldCompileMs": 5.687417000000096,
+          "lookupBatchMs": 0.3642910000003212,
+          "lookups": 5985,
+          "toolCount": 19,
+          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
+          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
+        },
+        {
+          "coldCompileMs": 5.437167000000045,
+          "lookupBatchMs": 0.367917000000034,
+          "lookups": 5985,
+          "toolCount": 19,
+          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
+          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
+        },
+        {
+          "coldCompileMs": 5.636166999999659,
+          "lookupBatchMs": 0.3747910000001866,
+          "lookups": 5985,
+          "toolCount": 19,
+          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
+          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
+        },
+        {
+          "coldCompileMs": 5.612208999999893,
+          "lookupBatchMs": 0.3796670000001541,
+          "lookups": 5985,
+          "toolCount": 19,
+          "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
+          "projectionDigest": "bc2faef2df7ac53044cd78d99e6055d5473878c147f3c12a05dcbf65cd7ff721"
+        },
+        {
+          "coldCompileMs": 5.758832999999868,
+          "lookupBatchMs": 0.34204200000021956,
           "lookups": 5985,
           "toolCount": 19,
           "catalogRevision": "91d9cd3608fafe623aa928533fb4ceb9763744e116219dc904fe9baefdc8cb4a",
@@ -539,16 +539,16 @@
       ],
       "aggregates": {
         "coldCompileMs": {
-          "minimum": 5.617083999999977,
-          "maximum": 7.157500000000255,
-          "p50": 6.119666999999936,
-          "p95": 6.892749999999978
+          "minimum": 5.437167000000045,
+          "maximum": 6.697709000000032,
+          "p50": 5.657541999999921,
+          "p95": 6.237209000000348
         },
         "lookupBatchMs": {
-          "minimum": 0.37462500000037835,
-          "maximum": 0.4266250000000582,
-          "p50": 0.38666600000033213,
-          "p95": 0.42124999999987267
+          "minimum": 0.34204200000021956,
+          "maximum": 0.5058329999997113,
+          "p50": 0.3673750000002656,
+          "p95": 0.5021249999999782
         }
       }
     },
@@ -556,240 +556,240 @@
       "toolCount": 300,
       "samples": [
         {
-          "coldCompileMs": 35.920250000000124,
-          "lookupBatchMs": 0.5743749999996908,
+          "coldCompileMs": 33.603250000000116,
+          "lookupBatchMs": 0.5227919999997539,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.759000000000015,
-          "lookupBatchMs": 0.6036249999997381,
+          "coldCompileMs": 33.50629100000015,
+          "lookupBatchMs": 0.5370419999999285,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.51066600000013,
-          "lookupBatchMs": 0.6364579999999478,
+          "coldCompileMs": 33.424167000000125,
+          "lookupBatchMs": 0.5306249999998727,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 37.61662500000011,
-          "lookupBatchMs": 0.67574999999988,
+          "coldCompileMs": 32.93887500000028,
+          "lookupBatchMs": 0.509708000000046,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 39.05616700000019,
-          "lookupBatchMs": 0.6051660000002812,
+          "coldCompileMs": 33.12679200000002,
+          "lookupBatchMs": 0.5000420000001213,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 36.48204100000021,
-          "lookupBatchMs": 0.595042000000376,
+          "coldCompileMs": 33.73341699999992,
+          "lookupBatchMs": 0.5170000000002801,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 36.16295899999977,
-          "lookupBatchMs": 0.5749590000000353,
+          "coldCompileMs": 33.57933300000013,
+          "lookupBatchMs": 0.5724170000003141,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.42787500000031,
-          "lookupBatchMs": 0.5800420000000486,
+          "coldCompileMs": 33.17191700000012,
+          "lookupBatchMs": 0.5457919999998921,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.210625000000164,
-          "lookupBatchMs": 0.5909580000002279,
+          "coldCompileMs": 33.56445799999983,
+          "lookupBatchMs": 0.5381670000001577,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.97850000000017,
-          "lookupBatchMs": 0.5936670000000959,
+          "coldCompileMs": 33.264500000000226,
+          "lookupBatchMs": 0.5262499999998909,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.181290999999874,
-          "lookupBatchMs": 0.826082999999926,
+          "coldCompileMs": 33.71487500000012,
+          "lookupBatchMs": 0.5262499999998909,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 34.658957999999984,
-          "lookupBatchMs": 0.6427500000004329,
+          "coldCompileMs": 33.297541999999794,
+          "lookupBatchMs": 0.4769579999997404,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.12541599999986,
-          "lookupBatchMs": 0.5852500000000873,
+          "coldCompileMs": 33.19999999999982,
+          "lookupBatchMs": 0.4884580000002643,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.8849580000001,
-          "lookupBatchMs": 0.5735420000000886,
+          "coldCompileMs": 33.76274999999987,
+          "lookupBatchMs": 0.6927919999998267,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.239624999999705,
-          "lookupBatchMs": 0.5941250000000764,
+          "coldCompileMs": 33.21466700000019,
+          "lookupBatchMs": 0.5360829999999623,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.35741700000017,
-          "lookupBatchMs": 0.5394999999998618,
+          "coldCompileMs": 34.439792000000125,
+          "lookupBatchMs": 0.5202500000000327,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 34.74966699999959,
-          "lookupBatchMs": 0.543583000000126,
+          "coldCompileMs": 33.39387500000021,
+          "lookupBatchMs": 0.48945899999989706,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 34.53650000000016,
-          "lookupBatchMs": 0.5447920000001432,
+          "coldCompileMs": 33.23166599999968,
+          "lookupBatchMs": 0.4954590000002099,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 33.89204199999995,
-          "lookupBatchMs": 0.5587080000000242,
+          "coldCompileMs": 32.88679199999979,
+          "lookupBatchMs": 0.48691699999972116,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 34.528749999999945,
-          "lookupBatchMs": 0.661167000000205,
+          "coldCompileMs": 33.28174999999965,
+          "lookupBatchMs": 0.4794160000001284,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 36.52483400000028,
-          "lookupBatchMs": 0.556833000000097,
+          "coldCompileMs": 33.448959000000286,
+          "lookupBatchMs": 0.5040829999998095,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 36.32475000000022,
-          "lookupBatchMs": 0.5897500000000946,
+          "coldCompileMs": 33.022791999999754,
+          "lookupBatchMs": 0.5486670000000231,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.71858299999985,
-          "lookupBatchMs": 0.5372910000000957,
+          "coldCompileMs": 33.51433300000008,
+          "lookupBatchMs": 0.5276249999997162,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.31954199999973,
-          "lookupBatchMs": 0.5542080000000169,
+          "coldCompileMs": 33.427666000000045,
+          "lookupBatchMs": 0.5067500000000109,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.32787499999995,
-          "lookupBatchMs": 0.5736249999999927,
+          "coldCompileMs": 32.90541699999994,
+          "lookupBatchMs": 0.4909170000000813,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 34.8315419999999,
-          "lookupBatchMs": 0.555000000000291,
+          "coldCompileMs": 33.252750000000106,
+          "lookupBatchMs": 0.48949999999967986,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.44016600000032,
-          "lookupBatchMs": 0.6395419999998921,
+          "coldCompileMs": 33.02624999999989,
+          "lookupBatchMs": 0.48937500000010914,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 36.65549999999985,
-          "lookupBatchMs": 0.5890420000000631,
+          "coldCompileMs": 32.88316699999996,
+          "lookupBatchMs": 0.498833999999988,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 36.19495800000004,
-          "lookupBatchMs": 0.541374999999789,
+          "coldCompileMs": 32.961083000000144,
+          "lookupBatchMs": 0.4833749999997963,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
           "projectionDigest": "8f4acb82787e197076a18dbb069c0230d110585785a31db710d01ddb80ec8078"
         },
         {
-          "coldCompileMs": 35.220290999999634,
-          "lookupBatchMs": 0.5535409999997682,
+          "coldCompileMs": 32.947208000000046,
+          "lookupBatchMs": 0.53387500000008,
           "lookups": 6000,
           "toolCount": 300,
           "catalogRevision": "fd03870f989436a5ca1a0dd1f1756cbfeb48aab17514018ac04864ca5b7b7cfd",
@@ -798,26 +798,26 @@
       ],
       "aggregates": {
         "coldCompileMs": {
-          "minimum": 33.89204199999995,
-          "maximum": 39.05616700000019,
-          "p50": 35.42787500000031,
-          "p95": 37.61662500000011
+          "minimum": 32.88316699999996,
+          "maximum": 34.439792000000125,
+          "p50": 33.264500000000226,
+          "p95": 33.76274999999987
         },
         "lookupBatchMs": {
-          "minimum": 0.5372910000000957,
-          "maximum": 0.826082999999926,
-          "p50": 0.5800420000000486,
-          "p95": 0.67574999999988
+          "minimum": 0.4769579999997404,
+          "maximum": 0.6927919999998267,
+          "p50": 0.509708000000046,
+          "p95": 0.5724170000003141
         }
       }
     }
   },
   "portablePair": {
-    "baselineCommit": "5aa4cbd04552a6f80ee4b7a7418f6896d68ac912",
-    "candidateCommit": "4d8c068eab74bce8445ecba56bac171bdc9a974d",
-    "previousCalibrationSha256": "8c484ebdd966a29d15b9fa347561355a68a077586cad254f272e3b95f6611cde",
-    "previousBudgetSha256": "01a1ae20be12819c45b04c5e395eb0436c6f7657b31b1c2f34eb61be2d659eda"
+    "baselineCommit": "252b951f3809180e02d7190faad68294d20e466d",
+    "candidateCommit": "775f9457c6d2e10e5c59514b7546f296954b8984",
+    "previousCalibrationSha256": "c15e9023882d2fed1efc18aa12f672a16c9de0d5419583feea0386331b1a6e83",
+    "previousBudgetSha256": "7057361da6cddb16e53580fa73f5c05f7bf26c10ce00662c87593a65f8b64506"
   },
-  "calibrationSha256": "c15e9023882d2fed1efc18aa12f672a16c9de0d5419583feea0386331b1a6e83",
-  "documentSha256": "a5504053b90d1ce80f4db53ec665d01d3ba69307320dd885b7bd6b735dbe7f07"
+  "calibrationSha256": "183597e7a34c0ce8df2456fd1d32af4336e281baa4cc4a2b547cfd3327d71795",
+  "documentSha256": "3eaa4309919047ec358a32f6c87fc3c1b983fe44cefbbd3e66625ca41e295fd6"
 }
