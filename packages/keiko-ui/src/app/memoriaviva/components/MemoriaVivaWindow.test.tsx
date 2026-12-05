@@ -73,14 +73,39 @@ describe("MemoriaVivaWindow", () => {
         <MemoriaVivaWindow fetchMemoriesImpl={vi.fn().mockResolvedValue(makeListResponse())} />,
       );
       const toggle = await screen.findByRole("switch", { name: "Allow memory" });
+      expect(toggle.closest("header")).toContainElement(
+        screen.getByRole("button", { name: "Journal" }),
+      );
       expect(toggle).toBeChecked();
-      await user.click(toggle);
+      await user.tab();
+      expect(toggle).toHaveFocus();
+      await user.keyboard(" ");
       await waitFor(() => expect(toggle).not.toBeChecked());
+      expect(toggle).toHaveFocus();
       expect(request).toHaveBeenCalledWith(
         "/api/memory/enablement",
         expect.objectContaining({ method: "PUT", body: JSON.stringify({ enabled: false }) }),
       );
       expect(screen.getByRole("heading", { name: "MemoriaViva" })).toBeVisible();
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  it("explains an operator shutdown alongside the saved personal setting", async () => {
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(() =>
+        Promise.resolve(Response.json({ ...MEMORY_ALLOWED, operator: "off", effective: false })),
+      );
+    try {
+      render(
+        <MemoriaVivaWindow fetchMemoriesImpl={vi.fn().mockResolvedValue(makeListResponse())} />,
+      );
+      const toggle = await screen.findByRole("switch", { name: "Allow memory" });
+      expect(toggle).toBeChecked();
+      expect(toggle).toHaveAccessibleDescription("Your operator has turned memory off.");
+      expect(screen.getByRole("button", { name: "Journal" })).toBeVisible();
     } finally {
       request.mockRestore();
     }

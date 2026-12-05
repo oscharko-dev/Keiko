@@ -880,11 +880,13 @@ function MemoryListHeader({
   headingRef,
   showWorkspaceBackLink,
   onOpenJournal,
+  memoryControl,
   t,
 }: {
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
   readonly showWorkspaceBackLink: boolean;
   readonly onOpenJournal?: (() => void) | undefined;
+  readonly memoryControl?: ReactNode;
   readonly t: I18nTranslate;
 }): ReactNode {
   return (
@@ -900,6 +902,7 @@ function MemoryListHeader({
             {t("memoria.backToWorkspace")}
           </Link>
         ) : null}
+        {memoryControl}
         {onOpenJournal === undefined ? (
           <Link href="/memoriaviva/journal" className="lk-btn lk-btn-ghost lk-btn-lg">
             {t("memoria.journal.open")}
@@ -932,9 +935,9 @@ export function MemoryListContent({
         headingRef={headingRef}
         showWorkspaceBackLink={showWorkspaceBackLink}
         onOpenJournal={onOpenJournal}
+        memoryControl={memoryControl}
         t={t}
       />
-      {memoryControl}
       <MemoryEntries
         onQueryChange={onQueryChange}
         query={query}

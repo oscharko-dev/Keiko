@@ -9,6 +9,7 @@ import {
 } from "@/lib/optional-widget-i18n";
 import { Toggle } from "../../components/desktop/widgets/shared/Toggle";
 import { explainMemoryFailure } from "./memory-failure";
+import styles from "./MemoryEnablementControl.module.css";
 
 function enablementMessage(
   state: MemoryEnablementWire,
@@ -38,8 +39,8 @@ function useMemoryEnablement(t: OptionalWidgetTranslate): {
       (result) => {
         if (!controller.signal.aborted) setState(result);
       },
-      (failure: unknown) => {
-        if (!controller.signal.aborted) setError(explainMemoryFailure(failure, "load", t));
+      (error_: unknown) => {
+        if (!controller.signal.aborted) setError(explainMemoryFailure(error_, "load", t));
       },
     );
     return (): void => {
@@ -56,7 +57,7 @@ function useMemoryEnablement(t: OptionalWidgetTranslate): {
     setError(undefined);
     setBusy(true);
     void writeMemoryEnablement({ enabled })
-      .then(setState, (failure: unknown) => setError(explainMemoryFailure(failure, "edit", t)))
+      .then(setState, (error_: unknown) => setError(explainMemoryFailure(error_, "edit", t)))
       .finally(() => setBusy(false));
   }
 
@@ -70,11 +71,11 @@ export function MemoryEnablementControl(): ReactNode {
   const { state, busy, error, reload, save } = useMemoryEnablement(t);
   if (state === undefined) {
     return error === undefined ? null : (
-      <div className="auto-row">
+      <div className={styles.setting}>
         <span className="auto-text" role="alert">
           {error}
         </span>
-        <button type="button" className="lk-btn lk-btn-ghost" onClick={reload}>
+        <button type="button" className="lk-btn lk-btn-ghost lk-btn-lg" onClick={reload}>
           {t("memoria.enablement.retry")}
         </button>
       </div>
@@ -82,13 +83,13 @@ export function MemoryEnablementControl(): ReactNode {
   }
   const note = error ?? enablementMessage(state, t);
   return (
-    <div className="auto-row">
+    <div className={styles.setting}>
       <div className="auto-text">
         <span id={labelId} className="auto-name">
           {t("memoria.enablement.label")}
         </span>
         {note === undefined ? null : (
-          <span id={noteId} className="auto-when" aria-live="polite">
+          <span id={noteId} className={`auto-when ${styles.note}`} aria-live="polite">
             {note}
           </span>
         )}

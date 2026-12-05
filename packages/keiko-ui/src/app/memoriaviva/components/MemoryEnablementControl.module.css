@@ -1,0 +1,12 @@
+.setting {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.note {
+  max-inline-size: 23ch;
+  overflow-wrap: anywhere;
+}

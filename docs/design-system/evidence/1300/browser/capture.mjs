@@ -289,6 +289,7 @@ const SCENARIOS = [
     windows: scenarioWindows(["issue-1300-memoria", "issue-1300-relationships"]),
     requiredSelectors: [
       '[data-window-id="issue-1300-memoria"]',
+      '[data-window-id="issue-1300-memoria"] header .mc-view-actions [role="switch"]',
       '[data-window-id="issue-1300-memoria"] section[aria-label="What Keiko knows about you"] .mc-row',
       '[data-window-id="issue-1300-memoria"] input[type="search"]',
       '[data-window-id="issue-1300-memoria"] li[data-status="accepted"] .mc-row-delete',

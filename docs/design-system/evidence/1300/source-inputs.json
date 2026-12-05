@@ -23,6 +23,7 @@
   "packages/keiko-ui/src/app/components/desktop/widgets/cards/PdfCitationPreviewWindow.module.css",
   "packages/keiko-ui/src/app/components/desktop/widgets/cards/TerminalWidget.module.css",
   "packages/keiko-ui/src/app/globals.css",
+  "packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.module.css",
   "scripts/lib/css-rendered-evidence.mjs",
   "scripts/lib/design-evidence-sources.mjs",
   "scripts/lib/host-executable.mjs",

@@ -663,10 +663,13 @@ test("the personal switch survives reopening and blocks capture while Chat remai
   const window = await openMemoryWindow(page);
   const toggle = window.getByRole("switch", { name: "Allow memory" });
   await expect(toggle).toBeChecked();
+  await expect(window.getByRole("button", { name: "Journal" })).toBeVisible();
   const initial = await storedMemoryIds(request);
   try {
-    await toggle.click();
+    await toggle.focus();
+    await toggle.press("Space");
     await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeFocused();
     await closeMemoryWindow(page);
     await openMemoryWindow(page);
     await expect(toggle).not.toBeChecked();
