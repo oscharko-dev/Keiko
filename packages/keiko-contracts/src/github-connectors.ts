@@ -155,13 +155,11 @@ export function isGitHubIssueRemovals(value: unknown): value is GitHubIssueRemov
   if (!isRecord(value)) return false;
   if (value.removedMilestoneTitle !== undefined && !positiveReviewCount(value.removedMilestone))
     return false;
-  return Object.entries(value).every(([key, field]) =>
-    key === "removedMilestoneTitle"
-      ? reviewTextFits(field, 100)
-      : key === "removedMilestone"
-        ? positiveReviewCount(field)
-        : (key === "removedLabels" || key === "removedAssignees") && removedNames(field),
-  );
+  return Object.entries(value).every(([key, field]) => {
+    if (key === "removedMilestoneTitle") return reviewTextFits(field, 100);
+    if (key === "removedMilestone") return positiveReviewCount(field);
+    return (key === "removedLabels" || key === "removedAssignees") && removedNames(field);
+  });
 }
 
 /** The transcript carries the exact action arguments. This preview adds the server-resolved target. */
