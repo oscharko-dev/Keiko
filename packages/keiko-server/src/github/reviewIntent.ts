@@ -94,6 +94,9 @@ const READ_REQUEST =
   /^(?:read|show|list|describe|explain|summarize|find|lies|zeige?|liste|beschreibe|erkläre|suche)\b/u;
 const TARGET_FIRST =
   /^(?:(?:den|das|die|der|diesen|dieses) )?(?:issue|pr|pull[ -]request|branch|zweig|label|thread)\b/u;
+const ISSUE_WITH_CONTENT =
+  /^(?:(?:create|open|file) (?:an? )?issue (?=asking|about|describing|explaining)|(?:erstelle|eröffne) (?:ein )?issue (?=darüber|über|mit der frage))\b/u;
+const ACTION_CONJUNCTION = /(?:,? (?:and then|then|and|but|und dann|dann|und|aber) )/u;
 
 function removeRequestPrefixes(clause: string): string {
   let request = clause;
@@ -133,7 +136,8 @@ function affirmativeGitHubClause(request: string): boolean {
 
 function changeClause(clause: string): boolean {
   const request = removeRequestPrefixes(clause);
-  if (!affirmativeGitHubClause(request)) return false;
+  const action = ISSUE_WITH_CONTENT.exec(request)?.[0] ?? request;
+  if (!affirmativeGitHubClause(action)) return false;
   const [first] = request.split(" ", 1);
   if (CHANGE_VERBS.has(first ?? "") || /^(?:squash|rebase)[ -]merge\b/u.test(request)) return true;
   if (/^mach(?:e)? (?:das )?issue\b/u.test(request) && request.endsWith(" zu")) return true;
@@ -160,10 +164,7 @@ function changeSentence(text: string): boolean {
     command.startsWith("do not ")
   )
     return false;
-  return (
-    changeClause(sentence) ||
-    sentence.split(/ (?:and then|then|and|und dann|dann|und) /u).some(changeClause)
-  );
+  return changeClause(sentence) || sentence.split(ACTION_CONJUNCTION).some(changeClause);
 }
 
 function unquotedText(text: string): string {

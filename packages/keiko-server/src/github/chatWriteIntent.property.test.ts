@@ -262,6 +262,10 @@ it("recognizes inflected requests and withholds writes for coordinated reads and
         "Erstelle ein Issue ohne Label",
         "Schließe Issue #" + n + " und lösche nicht den Branch",
         "Close #" + n + " and don't touch the PR",
+        "Create an issue asking why the task did not run",
+        "Close issue #" + n + ", but don't delete the branch",
+        "Erstelle ein Issue darüber, warum der Test nicht lief",
+        "Schließe Issue #" + n + ", aber lösche den Branch nicht",
         "Comment on #" + n + ": not reproducible on main",
         "Mach Issue #" + n + " zu",
       ])
@@ -269,6 +273,7 @@ it("recognizes inflected requests and withholds writes for coordinated reads and
       for (const prompt of [
         "Don't close #" + n,
         "Don't close #" + n + " and delete the branch",
+        "Don't close #" + n + ", but delete the branch",
         "Do not close #" + n + " and delete the branch",
         "Bitte nicht Issue #" + n + " schließen und lösche den Branch",
         "Wie schließe ich ein Issue?",
