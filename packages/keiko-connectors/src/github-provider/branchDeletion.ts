@@ -2,6 +2,7 @@ import { isGitHubBranchName } from "@oscharko-dev/keiko-contracts/runtime/github
 import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import { compareGitHubText } from "./authoredText.js";
 import type { GitHubReadBinding } from "./provider.js";
 import type { GitHubReadRefusal } from "./refusals.js";
 import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
@@ -193,7 +194,7 @@ async function deletionImpact(
       repository: target.repository.id,
       branch: target.branch,
       head: target.head,
-      ids: [...ids].sort(),
+      ids: [...ids].sort(compareGitHubText),
     }),
   );
   return { headSha: target.head, openPullCount: ids.size, impactDigest };
