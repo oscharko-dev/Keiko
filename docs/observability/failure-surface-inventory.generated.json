@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5367ee3fdda18b5d90a035e2aad196bf5fc1303573ee064cb8819a101475a207"
+    "catalogDigest": "b6a4632e2986637ccd531b7a88215511d0019412a822bd2423d54d7af342f527"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 760,
-    "proofCount": 786,
-    "resolvedProofCount": 786,
-    "failureClassCount": 428,
+    "operationCount": 761,
+    "proofCount": 787,
+    "resolvedProofCount": 787,
+    "failureClassCount": 429,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -390,7 +390,7 @@
     },
     {
       "surface": "tools-workflows",
-      "owners": ["keiko-mcp", "keiko-server"],
+      "owners": ["keiko-connector-mcp", "keiko-mcp", "keiko-server"],
       "ports": ["ManagedMcpLogPort", "ServerLogSink"],
       "operations": [
         "chat.approval-continuation.state",
@@ -539,6 +539,7 @@
         "coding-workbench.issue.previewed",
         "coding-workbench.issue.resolved",
         "command.terminated",
+        "connector.standalone.lifecycle",
         "git.ci-repair.budget",
         "git.verified-commit.authority",
         "harness.context.compacted",
@@ -954,6 +955,7 @@
     }
   ],
   "failureClassScenarios": {
+    "standalone-connector": ["tools-workflows.dependency-failure"],
     "knowledge-citation-editor-target": ["memory-knowledge.dependency-failure"],
     "knowledge-citation-manual-check": ["memory-knowledge.dependency-failure"],
     "mcp-authorization": ["tools-workflows.dependency-failure"],
@@ -2237,6 +2239,11 @@
     ],
     "command.terminated.line": [
       "packages/keiko-server/src/process-log-sink.activity-log-proof.test.ts"
+    ],
+    "connector.standalone.lifecycle.line": [
+      "packages/keiko-connector-mcp/src/application.test.ts",
+      "packages/keiko-connector-mcp/src/jira-provider.test.ts",
+      "packages/keiko-connector-mcp/src/provider-http.test.ts"
     ],
     "consolidation.log.sink-failed.body-free": [
       "packages/keiko-memory-consolidation/src/log-port.test.ts"

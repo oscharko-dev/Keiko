@@ -65,6 +65,8 @@ export {
 } from "./github-provider/reviewPublication.js";
 export { resolveGitHubReviewAccess } from "./github-provider/reviewPull.js";
 export {
+  listGitHubReviewTemplateCatalog,
+  type GitHubReviewTemplateCandidate,
   type GitHubPersonalTemplate,
   type GitHubTemplateObservation,
 } from "./github-provider/reviewTemplates.js";
@@ -84,3 +86,9 @@ export type {
   GitHubFileListTarget,
   GitHubListSnapshot,
 } from "./github-provider/fileListSnapshot.js";
+
+export { createGitHubReviewDrafts } from "./github-provider/reviewDraftStore.js";
+export {
+  gitHubNativeReviewDigest,
+  gitHubReviewApprovalDigest,
+} from "./github-provider/reviewApprovalDigest.js";

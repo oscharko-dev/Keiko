@@ -770,3 +770,22 @@ on a copy that carries the real commit `e984b9daa`, and each passed: equivalence
 probes, 0 gated differences), browser capture (108 scenarios, zero page errors and unexpected API
 requests), editor capture (14 of 14 reference captures) and the accessibility proof (0 serious or
 critical violations, 0 unresolved incomplete findings).
+
+## Standalone connector package rerun — 2026-12-05
+
+The root manifest and lockfile register the standalone MCP composition and its bundler.
+All four original producers passed in the isolated Linux gates container (Node 26.13.1,
+npm 11.20.0) at `4d8c068ea`. Component and editor fidelity passed 427 and 160 probes
+respectively. The browser replay captured all 108 scenarios without page errors, unexpected API
+requests, missing selectors, crashes, visible error notices or unavailable workspace trust.
+The editor captured all 14 reference pages, and the seven accessibility modes reported zero
+serious or critical violations and zero unresolved incomplete findings. The checked-in PNGs
+retain their original capture provenance. The generated JSON records the new run.
+
+## MemoriaViva merge with the standalone connector package
+
+All four producers were rerun on Linux arm64 with Node 26.13.1 on the combined tree of
+`711b2a30f` and `252b951f3`. The component and editor fidelity gates passed with zero gated
+differences. The browser captured all 108 views and the editor captured all 14 references. Axe
+reported zero serious or critical violations and zero unresolved incomplete findings across seven
+modes. The four regenerated JSON records and their PNGs bind the combined source.

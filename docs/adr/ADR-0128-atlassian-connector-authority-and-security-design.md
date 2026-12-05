@@ -137,6 +137,12 @@ and composes D4 with the central matrix before an action executes. The connector
 Knowledge packages remain independent. The transport uses the governed HTTP entry point and
 connector execution imports no model-provider SDK.
 
+[ADR-0186](ADR-0186-standalone-connector-mcp-servers.md) adds the standalone composition.
+It supplies connection configuration, local credential references and state, and stdio
+admission to the same Jira and GitHub providers, governed transport and shared journal.
+Standalone write authority comes from the operator's profile and write switch, with
+provider-specific confirmation rules. Keiko continues to use the Authority Envelope in D4.
+
 ### D2 — Credential custody: a dedicated secret vault, opaque `authRef`, write-only surface
 
 **GitHub connection custody (#4603).** GitHub uses the same connector custody transaction,

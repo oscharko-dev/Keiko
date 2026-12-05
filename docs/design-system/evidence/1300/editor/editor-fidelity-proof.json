@@ -65,11 +65,11 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "47ca5b2b514c397a27581318e2200bef055a4b41f9f283fb0db9be0981097a1b"
+      "sha256": "e4c59230fb288cdea1bbdfa09181cad3852d27cef275852cd1020218814fffbe"
     },
     {
       "path": "package.json",
-      "sha256": "38d2d958b1f8427c3362a911254fefee2fbb4e9c6db06fb64ec08bc481829947"
+      "sha256": "c37ebe0a8e2c70498f49ba47ce87f8a64cb6544716035069623cddc473732c39"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -140,8 +140,8 @@
     "keiko-editor-tokens.css": "f6003eb2fbbad9ac0f4e4cb6fff2476d63e7a1e33e48ec218e7bef8df2e3cffc"
   },
   "run": {
-    "generatedAt": "2026-12-05T18:47:43.943Z",
-    "repoHeadSha": "1b8b598edb3bf23001eb3726977fecf3ed30e0e0"
+    "generatedAt": "2026-12-05T19:16:04.647Z",
+    "repoHeadSha": "711b2a30fe2d922a15029d404e7bafbef179de75"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "tokenFidelity": {

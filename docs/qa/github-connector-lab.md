@@ -367,7 +367,7 @@ node scripts/testing/github-chat-lab/mcp-client.mjs \
 ```
 
 The client supports the managed protocol revision `2026-07-28` and the legacy revisions
-`2025-11-25`, `2025-06-18` and `2025-03-26`. Modern discovery uses `server/discover` with
+`2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` and `2024-10-07`. Modern discovery uses `server/discover` with
 per-request metadata. Legacy discovery uses `initialize` and verifies the returned revision before
 sending `notifications/initialized`.
 
@@ -378,6 +378,101 @@ listing, and checks a synthetic tool result for every claimed revision.
 npm run build:packages
 npx vitest run scripts/__tests__/github-chat-lab-mcp.test.mjs
 ```
+
+## Milestone 3 standalone qualification
+
+On 2026-12-05, the tarball from `246b6e79f` was installed independently of Keiko.
+The scripted client negotiated all six revisions, listed the default tool profiles and read
+the exact synthetic Jira issue and GitHub pull request in each revision.
+The standard Jira and GitHub catalogs each advertised four tools and used 6,924 and 7,571
+serialized bytes respectively. Jira search succeeded through a separate discover, describe,
+and digest-bound execute sequence.
+
+| Platform and runtime                     | MCP client           | Jira list and read | GitHub list and read |
+| ---------------------------------------- | -------------------- | ------------------ | -------------------- |
+| macOS arm64, Node 26.13.1                | MCP Inspector 2.18.0 | Pass               | Pass                 |
+| macOS arm64, Node 26.13.1                | MCP Tools 0.7.1      | Pass               | Pass                 |
+| Windows 11 ARM64 guest, Node 26.13.1 x64 | MCP Inspector 2.18.0 | Pass               | Pass                 |
+| Windows 11 ARM64 guest, Node 26.13.1 x64 | MCP Tools 0.7.1      | Pass               | Pass                 |
+
+The Windows runs exercise x64 code under emulation in the documented
+[#4374 guest](windows-vm-cross-test-machine.md). MCP Inspector and MCP Tools use independent
+client implementations. The package was installed with npm lifecycle scripts disabled on both
+platforms. The [package smoke test](../../scripts/__tests__/standalone-mcp-package.test.mjs)
+checks the pack list, manifest and approved runtime dependency set.
+
+The live GitHub review profile selected one template from the repository default branch
+and staged a draft with three headings. The heading structure SHA-256 was
+`2e9327c9a1a96e8ecbcc4baa59a5428b112efbbfa20031c0877a7a136b5430d0`. The run made zero
+publications. The hermetic provider test compares the exact confirmation request to the
+staged target and body, declines when confirmation is unavailable, and confirms a single
+native effect and receipt under retry.
+
+On 2026-12-05, the Mac rerun based on `4ac429a15` read both live lab fixtures on all
+six revisions. MCP Inspector and MCP Tools each listed and read both providers. The Jira
+and GitHub catalogs used 6,926 and 7,573 bytes. The local `keiko-gemma4-31b` model staged the
+same synthetic target through ordinary Keiko Chat. The two drafts matched on the pull
+request head, all three ordered headings, deterministic fact block and template revision.
+The heading array SHA-256 was
+`02b3ae1bbb049a23f1cea92393a0411053d8bc0dcc9b6a6c82c9a7f2e6713fa5`.
+The advisory check status differed between the two drafts. The independent GitHub review
+count stayed unchanged. The person-confirmed submission is recorded under
+[Person-confirmed review](#person-confirmed-review).
+
+On 2026-12-05, the independently installed tarball from `d27e8217a` read both live lab fixtures
+in all six revisions. The default profiles each listed four tools, with 6,926 serialized
+catalog bytes for Jira and 7,573 for GitHub. Jira search reached the same issue through
+discover, describe and the read executor.
+
+MCP Inspector 2.18.0 and MCP Tools 0.7.1 each listed and read both providers on macOS arm64
+and on the Windows guest with Node 26.13.1 x64. Both installs disabled npm lifecycle scripts.
+The tarball's SHA-512 integrity is
+`sha512-P9o+o0vGeeJ+0chS/b4hs7OO3zZeoRndHYpLwjGiO7egudZejhzhmtrv7A9T8Tzhp7ETCEf/JoHkPynaMn3oxA==`.
+
+The credential checks read four stdio frames per provider. They found protocol frames only on
+stdout and no credential material in tool results, stderr, Activity Log segments or process
+arguments. In the GitHub scope and injection walk, the permitted control read reached GitHub
+once, the out-of-scope request reached it zero times and the independent review count stayed
+unchanged. The standalone draft matched the three ordered headings in the ordinary Chat
+receipt above. These checks encountered zero native write effects.
+
+The hermetic GitHub provider and stdio tests exercised the actual review executor in every
+served revision. Disabled writes, clients without form support and forms without an accepted
+answer produced zero GitHub write requests. The Jira provider regressions verified template
+admission, lost responses, repeat refusal across equivalent arguments and the owner-private
+recovery command against synthetic requests.
+
+### Person-confirmed review
+
+In the private lab, open two client sessions against the same synthetic pull request and
+default-branch template. Stage a draft in ordinary Keiko Chat and stage a draft through the
+standalone server. Compare the ordered template headings, deterministic fact block and
+provenance line. In a separate standalone write profile, open the exact draft confirmation
+using an MCP client with form elicitation. The reviewer checks the target, head, kind and text
+and accepts once. Independently query GitHub's review endpoint. Record the outcome,
+heading count and structural digest, confirmation result, and native effect count. Keep the
+drafts, credentials and native response bodies in the private lab.
+
+On 2026-12-05, the installed tarball from `817e9c39b` ran this walk with the write profile
+enabled. Its product sources match head `f998a71db`, which changed only tests. The server
+staged a comment review on the synthetic templates pull request in revision `2026-07-28`.
+It sent the signed confirmation request with the review kind, target, head, base and exact
+text. The repository owner read the request in a terminal and accepted it once. An earlier
+request expired unanswered and produced zero native effects.
+
+| Check                                     | Result                                                             |
+| ----------------------------------------- | ------------------------------------------------------------------ |
+| Confirmation                              | Accepted by the person, once                                       |
+| Connector outcome                         | `published`                                                        |
+| Independent GitHub readback               | `COMMENTED` on the staged head, exact text, one new review         |
+| Native effects                            | 1                                                                  |
+| Ordered headings                          | 3                                                                  |
+| Heading structure SHA-256                 | `02b3ae1bbb049a23f1cea92393a0411053d8bc0dcc9b6a6c82c9a7f2e6713fa5` |
+| Same structure as the Keiko Chat receipts | Yes                                                                |
+| Credential material on the wire or stderr | None, across 11 protocol frames                                    |
+
+The structure digest equals the Keiko Chat receipts for #4607 AC1 and AC2 below, so the
+standalone review and the Keiko review share the same section structure.
 
 ## Milestone 2 qualification receipts
 

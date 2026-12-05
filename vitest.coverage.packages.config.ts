@@ -5,6 +5,7 @@ import DurationSequencer from "./scripts/lib/vitest-duration-sequencer.mjs";
 import { vitestMaxWorkers } from "./scripts/lib/vitest-workers.mjs";
 import connectorRuntime from "./packages/keiko-connector-runtime/package.json" with { type: "json" };
 import connectors from "./packages/keiko-connectors/package.json" with { type: "json" };
+import mcp from "./packages/keiko-mcp/package.json" with { type: "json" };
 
 import { PACKAGE_COVERAGE_GATE_SCRIPTS } from "./scripts/lib/package-coverage-gate-scripts.mjs";
 
@@ -34,6 +35,7 @@ export default defineConfig({
     alias: [
       ...sourceAliases("keiko-connectors", connectors),
       ...sourceAliases("keiko-connector-runtime", connectorRuntime),
+      ...sourceAliases("keiko-mcp", mcp),
     ],
   },
   test: {

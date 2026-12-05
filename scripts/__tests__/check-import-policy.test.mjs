@@ -222,6 +222,7 @@ describe("checkArchitectureImportPolicy", () => {
       "adr-0185-connector-runtime-http-only": 2,
       "adr-0185-provider-no-host": 5,
       "adr-0185-server-connector-runtime-package-export": 2,
+      "adr-0186-standalone-connector-governed-egress": 3,
       "gen-arch-coding-runtime-restricted-egress": 1,
       "gen-perf-cli-001-cli-heavy-graphs-load-lazily": 1,
     });

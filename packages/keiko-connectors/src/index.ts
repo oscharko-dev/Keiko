@@ -438,8 +438,11 @@ export { createJiraReportTemplateChecker } from "./jira-report-template-checker.
 export { createJiraReportStore, type JiraReportStore } from "./jira-report-store.js";
 export {
   createConnectorDraftStore,
+  jiraDraftDigest,
   createJiraDraftStore,
   type ConnectorDraftStore,
+  type ConnectorDraftRecords,
+  type ConnectorDraftMetadata,
   type JiraDraftSourceBinding,
   type JiraDraftStore,
   type StagedJiraDraft,
@@ -491,3 +494,4 @@ export type {
   JiraEmailTemplateObservation,
 } from "./jira-email-template-values.js";
 export { jiraEpicLinkRefusalMessage } from "./jira-epic-link-target.js";
+export { operationNameKey } from "./catalogOperationNames.js";

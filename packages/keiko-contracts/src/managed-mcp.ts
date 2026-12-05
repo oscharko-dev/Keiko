@@ -94,6 +94,8 @@ export interface ManagedMcpToolDeclaration {
     | {
         readonly openWorldHint?: boolean | undefined;
         readonly idempotentHint?: boolean | undefined;
+        /** Read-profile tools may persist local work such as a staged draft. */
+        readonly readOnlyHint?: false | undefined;
       }
     | undefined;
 }

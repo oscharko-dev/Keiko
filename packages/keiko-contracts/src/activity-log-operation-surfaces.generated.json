@@ -263,6 +263,7 @@
   "coding-workbench.issue.previewed": "tools-workflows",
   "coding-workbench.issue.resolved": "tools-workflows",
   "command.terminated": "tools-workflows",
+  "connector.standalone.lifecycle": "tools-workflows",
   "consolidation.log.sink-failed": "memory-knowledge",
   "consolidation.summary.fallback": "memory-knowledge",
   "dap.debug-runtime.selected": "editor-delivery",
