@@ -21,7 +21,10 @@ import {
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
 import Link from "next/link";
-import type { MemoryWindowRecord as MemoryRecord } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type {
+  MemoryWindowRecord as MemoryRecord,
+  PersonalMemoryProfileEntryWire,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { MemoryId, MemoryStatus } from "@oscharko-dev/keiko-contracts";
 import {
   deleteMemory,
@@ -40,7 +43,6 @@ import { NATIVE_BLOCK_STYLE } from "../../components/desktop/native-element-styl
 import { explainMemoryFailure, isChangedElsewhere } from "./memory-failure";
 import { MemoryProfile } from "./MemoryProfile";
 import { DeleteAllMemories } from "./DeleteAllMemories";
-import type { PersonalMemoryProfileEntryWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { MemoryEvidence } from "./MemoryEvidence";
 import { MemorySearch } from "./MemorySearch";
 
@@ -82,13 +84,16 @@ function bodyPreview(body: string): string {
   return body.length > 60 ? `${body.slice(0, 60)}…` : body;
 }
 
-interface MemoryRowProps {
+interface DeletableMemoryRowProps {
   readonly record: MemoryRecord;
   readonly busy: boolean;
-  readonly onOpenDetail?: ((id: string) => void) | undefined;
   readonly onDelete: (record: MemoryRecord) => void;
   readonly registerRow: (id: string, node: HTMLElement | null) => void;
   readonly t: I18nTranslate;
+}
+
+interface MemoryRowProps extends DeletableMemoryRowProps {
+  readonly onOpenDetail?: ((id: string) => void) | undefined;
 }
 
 function DeleteButton({
@@ -121,7 +126,7 @@ function unusedNote(
 }
 
 // Held proposals and earlier entries keep their provenance and evidence. A person can delete them.
-function UnusedRow({ record, busy, onDelete, registerRow, t }: MemoryRowProps): ReactNode {
+function UnusedRow({ record, busy, onDelete, registerRow, t }: DeletableMemoryRowProps): ReactNode {
   return (
     <li className="mc-row-item mc-row-unused" data-status={record.status}>
       <div className="mc-row mc-row-static">
@@ -399,8 +404,8 @@ function useListFocus(
 export interface MemoryListContentProps {
   readonly query: string;
   readonly onQueryChange: (next: string) => void;
-  readonly fetchMemoriesImpl?: typeof fetchMemories;
-  readonly deleteMemoryImpl?: typeof deleteMemory;
+  readonly fetchMemoriesImpl?: typeof fetchMemories | undefined;
+  readonly deleteMemoryImpl?: typeof deleteMemory | undefined;
   readonly onOpenDetail?: ((id: string) => void) | undefined;
   readonly onOpenJournal?: (() => void) | undefined;
   readonly showWorkspaceBackLink?: boolean;
@@ -464,6 +469,14 @@ interface NextPageDeps {
   readonly setError: Dispatch<SetStateAction<string | null>>;
 }
 
+function mergeMemoryPage(
+  current: readonly MemoryRecord[],
+  next: readonly MemoryRecord[],
+): readonly MemoryRecord[] {
+  const known = new Set(current.map(({ id }) => id));
+  return [...current, ...next.filter(({ id }) => !known.has(id))];
+}
+
 // The next page, appended below the pages already shown. A newer load makes this one stale.
 function useNextPage(deps: NextPageDeps): (onLoaded: (firstNewId: string) => void) => void {
   const { query, statuses, fetchMemoriesImpl, t, requestSeqRef, loadedRef } = deps;
@@ -480,10 +493,7 @@ function useNextPage(deps: NextPageDeps): (onLoaded: (firstNewId: string) => voi
             reportMemoryWindowAction("page extended");
             onLoaded(first.id);
           }
-          setMemories((current) => [
-            ...current,
-            ...res.memories.filter((next) => !current.some((known) => known.id === next.id)),
-          ]);
+          setMemories((current) => mergeMemoryPage(current, res.memories));
           setTotal(res.total);
         })
         .catch((err: unknown) => {

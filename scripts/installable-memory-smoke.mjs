@@ -190,23 +190,28 @@ async function startFakeProvider() {
   };
 }
 
-async function waitForHealth(baseUrl) {
-  const deadline = Date.now() + HEALTH_TIMEOUT_MS;
-  let lastError = "health endpoint never answered";
-  while (Date.now() < deadline) {
-    try {
-      const res = await globalThis.fetch(`${baseUrl}/api/health`);
-      if (res.ok) {
-        const body = await res.json();
-        if (body.status === "ok") return;
-      }
-      lastError = `health returned HTTP ${String(res.status)}`;
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-    }
-    await sleep(HEALTH_POLL_INTERVAL_MS);
+async function readHealthProblem(baseUrl) {
+  try {
+    const res = await globalThis.fetch(`${baseUrl}/api/health`);
+    if (res.ok && (await res.json()).status === "ok") return undefined;
+    return `health returned HTTP ${String(res.status)}`;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   }
-  fail(`UI health check did not pass within ${String(HEALTH_TIMEOUT_MS)}ms: ${lastError}`);
+}
+
+async function waitForHealth(
+  baseUrl,
+  deadline = Date.now() + HEALTH_TIMEOUT_MS,
+  lastError = "health endpoint never answered",
+) {
+  if (Date.now() >= deadline) {
+    fail(`UI health check did not pass within ${String(HEALTH_TIMEOUT_MS)}ms: ${lastError}`);
+  }
+  const problem = await readHealthProblem(baseUrl);
+  if (problem === undefined) return;
+  await sleep(HEALTH_POLL_INTERVAL_MS);
+  return waitForHealth(baseUrl, deadline, problem);
 }
 
 // eslint-disable-next-line max-lines-per-function

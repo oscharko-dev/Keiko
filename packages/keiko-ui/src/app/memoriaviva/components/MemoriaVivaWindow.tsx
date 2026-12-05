@@ -62,16 +62,16 @@ export function MemoriaVivaWindow({
           onOpenDetail={openDetail}
           onOpenJournal={openJournal}
           showWorkspaceBackLink={false}
-          {...(fetchMemoriesImpl === undefined ? {} : { fetchMemoriesImpl })}
-          {...(deleteMemoryImpl === undefined ? {} : { deleteMemoryImpl })}
+          fetchMemoriesImpl={fetchMemoriesImpl}
+          deleteMemoryImpl={deleteMemoryImpl}
         />
       ) : null}
       {view.kind === "detail" ? <MemoryDetail id={view.id} onBack={openList} /> : null}
       {view.kind === "journal" ? (
         <MemoryJournal
           onBack={openList}
-          {...(fetchRecentCapturesImpl === undefined ? {} : { fetchRecentCapturesImpl })}
-          {...(forgetMemoryImpl === undefined ? {} : { forgetMemoryImpl })}
+          fetchRecentCapturesImpl={fetchRecentCapturesImpl}
+          forgetMemoryImpl={forgetMemoryImpl}
         />
       ) : null}
     </div>

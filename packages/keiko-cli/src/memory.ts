@@ -22,6 +22,7 @@ import { redact } from "@oscharko-dev/keiko-security";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import type { MemoryRecord, MemoryScope } from "@oscharko-dev/keiko-contracts";
+import { mapWithConcurrency } from "@oscharko-dev/keiko-contracts/runtime/bounded-concurrency";
 import { cliActivityLogSink } from "./cli-activity-log.js";
 import { loadGatewayConfigFromFile } from "./gateway-config.js";
 // GEN-PERF-CLI-001 — server/evidence/gateway graphs load per subcommand at dispatch;
@@ -377,12 +378,11 @@ async function backfillEmbeddings(
   const totalMissingAtStart = vault.countAcceptedMemoriesMissingEmbedding();
   counts.skipped = Math.max(0, acceptedCountAtStart - totalMissingAtStart);
   const unembeddedIds = vault.listAcceptedMemoryIdsMissingEmbedding(limit);
-  for (const id of unembeddedIds) {
-    if (counts.embedded + counts.failed >= limit) break;
+  await mapWithConcurrency(unembeddedIds, 1, async (id): Promise<void> => {
+    if (counts.embedded + counts.failed >= limit) return;
     const record = vault.getMemory(id);
-    if (record === undefined) continue;
-    await embedOne(vault, embed, record, counts);
-  }
+    if (record !== undefined) await embedOne(vault, embed, record, counts);
+  });
   // PR-review follow-up (Codex thread 3772192294): the `remaining` count is the number of
   // accepted memories still missing an embedding after this pass — the operator's
   // "unattempted work" signal. Deriving it as totalMissingAtStart - embedded - failed

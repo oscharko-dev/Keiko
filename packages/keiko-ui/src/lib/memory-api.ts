@@ -6,7 +6,10 @@
 import { reportMemoryWindowAction } from "./memory-window-diagnostics";
 import { bffFetchJson } from "./http";
 import { notifyMemoryVaultViewChange } from "./memory-vault-view-changes";
-import type { MemoryWindowRecord } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type {
+  MemoryWindowRecord,
+  PersonalMemoryProfileEntryWire,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   CodingWorkbenchMode,
   MemoryId,
@@ -33,7 +36,6 @@ export interface MemoryDetailResponse {
 
 // Chat uses the same governed forget operation without loading this window's bundle.
 export { forgetMemory } from "./memory-session-api";
-import type { PersonalMemoryProfileEntryWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { MemoryForgetResponse } from "./memory-session-api";
 
 export interface MemoryDeleteResponse {

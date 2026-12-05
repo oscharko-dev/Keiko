@@ -49,8 +49,8 @@ const JOURNAL_HISTORY_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
 
 interface MemoryJournalProps {
   readonly onBack: () => void;
-  readonly fetchRecentCapturesImpl?: typeof fetchRecentCaptures;
-  readonly forgetMemoryImpl?: typeof forgetMemory;
+  readonly fetchRecentCapturesImpl?: typeof fetchRecentCaptures | undefined;
+  readonly forgetMemoryImpl?: typeof forgetMemory | undefined;
 }
 
 function isJournalCapture(capture: MemoryRecentCapture): capture is JournalCapture {
