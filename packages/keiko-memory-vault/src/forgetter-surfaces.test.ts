@@ -105,8 +105,19 @@ function scanWriters(files: ReadonlyMap<string, string>): Writers {
       files.add(file);
       constants.set(match[0], files);
     }
-    for (const match of source.matchAll(/\bforgetterSurface\??\s*[:=]\s*([^,;\n)}]+)/gu)) {
-      const expression = match[1] ?? "";
+    for (const match of source.matchAll(
+      /\b(?:(readonly)\s+)?forgetterSurface\??\s*([:=])\s*([^,;\n)}]+)/gu,
+    )) {
+      const expression = match[3] ?? "";
+      // Journal wire types describe the recorded writer on reads. An assignment still needs a
+      // classified writer even when it happens to contain the name of the type.
+      if (
+        match[1] === "readonly" &&
+        match[2] === ":" &&
+        expression.trim() === "MemoryJournalForgetterSurfaceWire"
+      ) {
+        continue;
+      }
       if (/^\s*"/u.test(expression)) literals += 1;
       const problem = propertyProblem(expression);
       if (problem !== undefined) problems.push(`${file}: ${problem}`);
@@ -189,6 +200,8 @@ describe("forgetter surface classification (#4223)", () => {
           "g({ forgetterSurface: MEMORY_RETENTION_FORGETTER_SURFACE });",
           "h({ forgetterSurface });",
           'k({ forgetterSurface: "brand-new-writer" });',
+          "interface JournalRead { readonly forgetterSurface?: MemoryJournalForgetterSurfaceWire }",
+          "l({ forgetterSurface: MemoryJournalForgetterSurfaceWire });",
           'import { MEMORY_MAINTENANCE_FORGETTER_SURFACE } from "./x.js";',
         ].join("\n"),
       ],
@@ -200,7 +213,10 @@ describe("forgetter surface classification (#4223)", () => {
       "MEMORY_RETENTION_FORGETTER_SURFACE",
     ]);
     expect(literals).toBe(1);
-    expect(problems).toEqual(['sample.ts: unclassified literal "brand-new-writer"']);
+    expect(problems).toEqual([
+      'sample.ts: unclassified literal "brand-new-writer"',
+      "sample.ts: unaccounted expression MemoryJournalForgetterSurfaceWire",
+    ]);
   });
 
   it("rejects an unclassified literal writer (the scan is not vacuous)", () => {
