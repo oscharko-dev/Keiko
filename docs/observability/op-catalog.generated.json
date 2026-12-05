@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f760121184ab84447085a8e6213e8398aa057397813b8333a34cc893b3929332",
+    "catalogDigest": "5367ee3fdda18b5d90a035e2aad196bf5fc1303573ee064cb8819a101475a207",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -43027,8 +43027,8 @@
         "failureClasses": ["memory-edit-conflict"],
         "proofIds": ["memory.edit.settled.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/memory-handlers.ts:165",
-        "emitterSites": ["packages/keiko-server/src/memory-handlers.ts:195"]
+        "registrationSite": "packages/keiko-server/src/memory-handlers.ts:166",
+        "emitterSites": ["packages/keiko-server/src/memory-handlers.ts:196"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43770,8 +43770,8 @@
         "failureClasses": ["memory-vault-selection"],
         "proofIds": ["memory.vault.records.selected.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/memory-handlers.ts:116",
-        "emitterSites": ["packages/keiko-server/src/memory-handlers.ts:157"]
+        "registrationSite": "packages/keiko-server/src/memory-handlers.ts:117",
+        "emitterSites": ["packages/keiko-server/src/memory-handlers.ts:158"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -130567,7 +130567,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-handlers.ts:236",
+      "site": "packages/keiko-server/src/memory-handlers.ts:237",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -134678,7 +134678,7 @@
     {
       "op": "memory.edit.settled",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-handlers.ts:168",
+      "site": "packages/keiko-server/src/memory-handlers.ts:169",
       "package": "keiko-server"
     },
     {
@@ -134732,7 +134732,7 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-learning.ts:654",
+      "site": "packages/keiko-server/src/memory-learning.ts:658",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -134824,7 +134824,7 @@
     {
       "op": "memory.vault.records.selected",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-handlers.ts:119",
+      "site": "packages/keiko-server/src/memory-handlers.ts:120",
       "package": "keiko-server"
     },
     {
