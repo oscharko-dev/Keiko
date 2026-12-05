@@ -14,6 +14,8 @@
 //   analysed sources, because the scanner warns about every LCOV record whose file it did not index
 //   and the analysis-log check rejects every scanner warning. The copies live beside the merged
 //   reports under `coverage/`, which Git ignores and the project's own exclusions keep unindexed.
+//   When no analysed source has a record, one empty report is named, because the scanner also
+//   warns when the property names no report it can read.
 //
 // It fails closed when the scope cannot be expressed exactly. It never answers with a whole-project
 // scan: the workflow refuses to start a pull-request analysis without the arguments written here.
@@ -43,6 +45,10 @@ const LCOV_REPORT_PATHS_PROPERTY = "sonar.javascript.lcov.reportPaths";
 const MAXIMUM_ARGUMENT_BYTES = 120_000;
 
 const LCOV_SCOPE_DIRECTORY = "coverage/sonar-pull-request";
+// Measured with the pinned scanner: an empty report property, like a report that does not exist,
+// makes the coverage sensor warn "No coverage information will be saved because all LCOV files
+// cannot be found". An existing report without a record is read without a warning.
+const LCOV_EMPTY_REPORT = `${LCOV_SCOPE_DIRECTORY}/lcov-none.info`;
 
 export const SCAN_SKIPPED_WITHOUT_CREDENTIAL =
   "no SonarCloud credential is available to this pull request (Dependabot or a fork)";
@@ -90,6 +96,9 @@ export function pullRequestScannerArguments({ id, lcovReports, partition, tsconf
   // disjoint. An excluded sentinel keeps a side that has no changed file bounded instead of open.
   const sources = partition.sources.join(",") || `.keiko/sonar-pull-request-empty-source-${id}`;
   const tests = partition.tests.join(",") || `.keiko/sonar-pull-request-empty-test-${id}`;
+  if (lcovReports.length === 0) {
+    throw new TypeError("the pull-request analysis names no LCOV report");
+  }
   const scannerArguments = [
     `-Dsonar.inclusions=${sources}`,
     `-Dsonar.test.inclusions=${tests}`,
@@ -132,7 +141,9 @@ function writeFilteredLcovReports({ makeDirectory, properties, read, root, sourc
     write(resolve(root, target), text);
     reports.push(target);
   }
-  return reports;
+  if (reports.length > 0) return reports;
+  write(resolve(root, LCOV_EMPTY_REPORT), "");
+  return [LCOV_EMPTY_REPORT];
 }
 
 function reportOutcome({ githubOutput, log, outcome, write }) {

@@ -125,17 +125,17 @@ describe("pullRequestScannerArguments", () => {
     ]);
   });
 
-  it("bounds an empty side with an excluded sentinel and clears the reports it cannot keep", () => {
+  it("bounds an empty side with an excluded sentinel", () => {
     const scannerArguments = pullRequestScannerArguments({
       id,
-      lcovReports: [],
+      lcovReports: ["coverage/sonar-pull-request/lcov-none.info"],
       partition: { excluded: [], sources: [], tests: ["src/a.test.ts"] },
       tsconfigPaths: [],
     });
     expect(scannerArguments).toEqual([
       "-Dsonar.inclusions=.keiko/sonar-pull-request-empty-source-0123456789ab",
       "-Dsonar.test.inclusions=src/a.test.ts",
-      "-Dsonar.javascript.lcov.reportPaths=",
+      "-Dsonar.javascript.lcov.reportPaths=coverage/sonar-pull-request/lcov-none.info",
     ]);
     // The sentinel is excluded by the project's own configuration, so it can never match a file.
     const sentinel = scannerArguments[0].slice("-Dsonar.inclusions=".length);
@@ -145,11 +145,25 @@ describe("pullRequestScannerArguments", () => {
     expect(
       pullRequestScannerArguments({
         id,
-        lcovReports: [],
+        lcovReports: ["coverage/sonar-pull-request/lcov-none.info"],
         partition: { excluded: [], sources: ["src/a.ts"], tests: [] },
         tsconfigPaths: [],
       })[1],
     ).toBe("-Dsonar.test.inclusions=.keiko/sonar-pull-request-empty-test-0123456789ab");
+  });
+
+  // Measured with the pinned scanner: an empty report property, like a report that does not exist,
+  // makes the coverage sensor warn "No coverage information will be saved because all LCOV files
+  // cannot be found", and the analysis-log check rejects every scanner warning.
+  it("refuses an analysis that names no LCOV report", () => {
+    expect(() =>
+      pullRequestScannerArguments({
+        id,
+        lcovReports: [],
+        partition: { excluded: [], sources: ["src/a.ts"], tests: [] },
+        tsconfigPaths: [],
+      }),
+    ).toThrow("the pull-request analysis names no LCOV report");
   });
 
   it("fails closed when one argument exceeds the operating system's limit", () => {
@@ -157,7 +171,7 @@ describe("pullRequestScannerArguments", () => {
     expect(() =>
       pullRequestScannerArguments({
         id,
-        lcovReports: [],
+        lcovReports: ["coverage/sonar-pull-request/lcov-none.info"],
         partition: { excluded: [], sources, tests: [] },
         tsconfigPaths: [],
       }),
@@ -257,6 +271,9 @@ describe("runPullRequestScope", () => {
       `${lcovRecord("scripts/tool.mjs")}\n`,
     );
     expect(() => run.read("checkout/coverage/sonar-pull-request/lcov-1.info")).toThrow(/ENOENT/u);
+    expect(() => run.read("checkout/coverage/sonar-pull-request/lcov-none.info")).toThrow(
+      /ENOENT/u,
+    );
     expect(run.read("github-output")).toBe("scan=true\n");
     expect(run.logs).toEqual([
       "sonar-pull-request-scope: PASS - 2 source and 1 test file(s) scoped; 0 changed file(s) " +
@@ -341,12 +358,13 @@ describe("runPullRequestScope", () => {
     expect(() => run.read("github-output")).toThrow(/ENOENT/u);
   });
 
-  it("clears the report property when no changed source has a coverage record", async () => {
+  it("names an existing empty report when no changed source has a coverage record", async () => {
     const run = harness({ diff: "src/a.test.ts\0docs/guide.md\0" });
     await expect(runPullRequestScope(run.input)).resolves.toMatchObject({ scan: true });
     expect(run.read("scope/scanner.args").split("\n")).toContain(
-      "-Dsonar.javascript.lcov.reportPaths=",
+      "-Dsonar.javascript.lcov.reportPaths=coverage/sonar-pull-request/lcov-none.info",
     );
+    expect(run.read("checkout/coverage/sonar-pull-request/lcov-none.info")).toBe("");
   });
 
   it.each([

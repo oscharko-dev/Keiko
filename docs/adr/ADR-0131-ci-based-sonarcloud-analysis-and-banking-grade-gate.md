@@ -233,7 +233,8 @@ of the three warning classes of 2026-11-23 and 2026-11-26 in it emitted none of 
   programs rooted at the changed files (the generator of the local scan), and
   `sonar.javascript.lcov.reportPaths` names copies of the merged reports reduced to the analysed
   sources (written under `coverage/sonar-pull-request/`), because the scanner warns about every
-  LCOV record whose file it did not index.
+  LCOV record whose file it did not index. When no analysed source has a record, the property
+  names one empty report, because the scanner also warns when it names no report it can read.
 - The memory reason of the 2026-11-21 amendment stands. A whole-project scan never runs on a pull
   request: the scope step fails closed when a changed path cannot be named exactly (a comma, a
   wildcard, a line break, leading or trailing white space, bytes that are not UTF-8; this holds
