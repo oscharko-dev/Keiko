@@ -37,9 +37,13 @@ built checkout of the named commit.
 
 Every run: 186 units, no failed unit, evidence scan clean.
 
-**The run of 2026-12-05 repeats the run of 2026-11-21 on unchanged memory behaviour.** Between
-`e0d1c5c9a` and `5aa4cbd04` the memory packages changed only in versions and tests, and the scenario
-set and the gateway configuration have the same digests. Of the 103 probes, 98 passed exactly as
+**The run of 2026-12-05 repeats the run of 2026-11-21 on memory behaviour that a lab run cannot tell
+apart.** `e0d1c5c9a` is the head of the pull request; on `dev` it is the squash `70097fbf6`. Between
+that and `5aa4cbd04` one change touched the memory path: #4568 added what happens when the person
+says "remember" while memory is off (a helper in `keiko-memory-capture`, a notice and the log outcome
+`memory-off` on the server). Those branches run only while memory is off, and a lab run has memory on.
+The scenario set and the gateway configuration have the same digests. The learner and the answering
+model are not deterministic, so two runs of the same code differ. Of the 103 probes, 98 passed exactly as
 often as before. Five moved by one or two passes of three:
 
 | Scenario, probe                       | 2026-11-21 | 2026-12-05 | Reading                                                                     |
@@ -50,8 +54,10 @@ often as before. Five moved by one or two passes of three:
 | `long-horizon-berichte-de`, `day-now` | 1 of 3     | 0 of 3     | The memory is supplied; the model does not use it                           |
 | `near-miss-berichte-de`, `sales`      | 3 of 3     | 2 of 3     | One answer left out that the preference is not about sales reports          |
 
-So the spread of this corpus on this model pair is zero probe passes in total and at most two passes
-on a single probe. A later change has to move more than that to count.
+In this one repeat the total did not move, and a single probe moved by at most two passes of three;
+six passes moved in all, three up and three down. This is one pair of runs on one model pair. It
+indicates the spread and is not a noise band: the lab's band is the half range across the repetitions
+of both runs (`rhythm.mjs compare`), and a firm threshold needs more than one repeat.
 
 One formal difference: the instrument digest of the two runs is not equal (`94a1f05f32` and
 `76085b797e`). The only instrument file that changed is the shared work-project lock helper
@@ -86,8 +92,9 @@ the table.
 
 ## Open failures on `dev`, by class
 
-The 39 failed probe passes of 2026-12-05. The first four classes fail the same way in every
-repetition, so they are properties of the code or of the scenario, not of the model's sampling.
+The 39 failed probe passes of 2026-12-05. In the first four classes nine of the eleven probes fail
+in all three repetitions, which points at the code or the scenario and not at the model's sampling.
+The other two pass sometimes (`earlier-rueckkehr-de` `previous`, `two-memories-compare-en` `compare`).
 
 | Class                                                           | Failed passes | Probes                                                                                                                                                                                                 | Owner         |
 | --------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
@@ -100,9 +107,13 @@ repetition, so they are properties of the code or of the scenario, not of the mo
 
 Notes that change how a class should be read:
 
-- **Neighbouring memory on an unrelated question.** The answers are correct. The probe kind demands
-  zero retrieved memories, and the one topical memory of the scenario is a sibling of the question
-  (cosine 0.59 to 0.74 on `qwen3-embedding-8b`), far above the relevance floor of 0.40. Whether the
+- **Neighbouring memory on an unrelated question.** No answer states a wrong fact. In nine of the
+  twelve passes the answer says it has no information and the neighbouring memory leaves no trace. In
+  the three of `near-miss-berichte-de` the answer mentions the person's table preference although the
+  question did not ask for it. The probe kind demands zero retrieved memories, and the one topical
+  memory of each scenario is a sibling of the question: its cosine to the question was 0.59 to 0.74
+  on `qwen3-embedding-8b` when measured on 2026-11-19 (the run files hold no scores), far above the
+  relevance floor of 0.40. Whether the
   product must withhold it or the criterion asks too much is undecided (#4228, second acceptance
   criterion).
 - **Earlier value.** Recall supplies up to two replaced predecessors for a question about the past.
@@ -133,7 +144,9 @@ both sides of every step. The pull request reads each lost pass answer by answer
 
 ## Earlier rounds on the curated set
 
-The curated set is the 21 scenarios of `scenarios/`, 30 probes, 90 with three repetitions.
+The curated set is the 21 scenarios of `scenarios/`, 30 probes, 90 with three repetitions. The probe
+counts of 2026-11-11 to 2026-11-19 are counted from the raw run files on the measuring machine; the
+ledger holds the same runs as rates.
 
 | Date       | Product head                     | Probes passed | Hard counters                                           | Note                                          |
 | ---------- | -------------------------------- | ------------- | ------------------------------------------------------- | --------------------------------------------- |

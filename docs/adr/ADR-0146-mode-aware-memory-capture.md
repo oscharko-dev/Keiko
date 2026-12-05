@@ -25,8 +25,8 @@ surface onto the existing vocabulary, as D6 requires.
 ## Context
 
 This section describes the product at the time of #2546 (July 2026). Two things it states changed
-later and are recorded where they changed: memory is off until the person switches it on (the
-`enabled: false` default of the Chat memory settings, MemoriaViva step 2 in #4205 changes it), and
+later and are recorded where they changed: memory is off until the person switches it on for a chat (`enabled: false` in the Chat memory
+settings; switching it on by default is planned as step 2 of #4205 and is not built), and
 natural conversation is learned in passes after the turn, not at message time (D4d).
 
 MemoriaViva turn capture (`captureSalientFromTurn` in

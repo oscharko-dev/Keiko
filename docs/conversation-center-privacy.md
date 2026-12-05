@@ -83,10 +83,13 @@ MemoriaViva exposes separate lifecycle controls:
 - **Tombstone retention** purges expired tombstones through the local vault port
   when a tombstone-retention threshold is configured.
 
-`keiko memory maintain` runs the same bounded maintenance pass as the UI memory
-maintenance route. It can promote strong proposed memories, reinforce frequently
-used memories, decay stale memories, archive faded memories, and forget expired
-or very low-confidence memories. It can also purge tombstones that are older
+`keiko memory maintain` runs the bounded maintenance pass of the UI memory
+maintenance route with one difference: it never promotes a proposed memory to
+accepted, because the command cannot read the mode the person selected. It
+archives faded memories, expires faint proposals nobody reviewed, and forgets
+memories whose stated validity has ended, unless they are accepted, archived or
+kept as history. The maintenance route can also promote strong proposed memories
+when the selected mode allows it. It can also purge tombstones that are older
 than the configured tombstone-retention threshold. Maintenance reports counts
 and review items; it does not print memory bodies.
 
@@ -135,11 +138,12 @@ model gateway for memory-specific processing:
   non-public memory candidate, Keiko skips this embedding call and falls back to
   deterministic local retrieval signals.
 - **Salience learning.** After a Chat turn, Keiko may ask the selected chat
-  model to extract durable facts the person stated. This runs in a learning pass
+  model to extract durable facts the person stated. An operator can route this
+  call to another configured model with `KEIKO_MEMORY_SALIENCE_MODEL_ID`. This runs in a learning pass
   after the turn, never while the person waits (see
-  [MemoriaViva learning passes](./memory/memoria-viva-learning-passes.md)). The
-  call receives the person's text and, as context only, the assistant's answer.
-  Only the person's own words can become a memory: each fact must carry evidence
+  [MemoriaViva learning passes](./memory/memoria-viva-learning-passes.md)). The call receives the person's text and the assistant's answer. The
+  answer is sent as context only and is never a source of facts: only the
+  person's own words can become a memory, and each fact must carry evidence
   copied verbatim from the person's text. The same memory capture safety check
   suppresses this call for unsafe turn text. A routine private fact is accepted
   without review in every mode, unless an operator configured the Memory ceiling
@@ -163,10 +167,6 @@ model gateway for memory-specific processing:
 - **Raw error bodies from the provider.** The BFF runs `redact()` over every
   conversation error message before it is returned to the UI; `sk-…`,
   `ghp_…`, `AKIA…`, `Bearer …` and configured literal secrets are scrubbed.
-- **Assistant output as a source for MemoriaViva memories.** Conversation replies
-  are stored in chat history. The salience-learning call receives the assistant's
-  answer as context only, marked as never a source of facts. A memory can rest
-  only on the person's own words.
 
 ## How to delete conversation data
 

@@ -26,8 +26,8 @@ to the pages that hold the detail.
 | `keiko-memory-retrieval`                               | Standing profile, ranking, relevance floor, context assembly             |
 | `keiko-server` (`src/memory-*.ts`, `chat-handlers.ts`) | Composition: learning passes, acceptance rules, routes, logging          |
 
-The domain packages are pure or take injected ports. Only the server reads the clock, calls
-models and writes the Activity Log.
+The domain packages are pure or take injected ports. Model calls and Activity Log lines come from
+the server.
 
 ## The path of a fact
 
@@ -89,14 +89,15 @@ once only when the effective mode is Supervised workspace or Full access. Otherw
 approval explicitly (`memoryOperatorRestrictsAcceptance`) keeps every learned fact as `proposed`;
 the person's own "remember" is still accepted.
 
-The effective mode is the mode the person chose, limited by the Memory ceiling. In the standard
-composition the ceiling is `KEIKO_CODING_DEPLOYMENT_CEILING` when set and Ask for approval when it
-is not (`deps.ts`, `memoryDeploymentCeilingFields`). The person's mode is set in the MemoriaViva
+The effective mode is the mode the person chose, limited by the Memory ceiling. In the standard composition the ceiling is the configured one (the `codingRuntimeDeploymentCeiling`
+option and `KEIKO_CODING_DEPLOYMENT_CEILING`; the narrower wins, an invalid value means Ask for
+approval) and Ask for approval when nothing is configured (`deps.ts`, `memoryDeploymentCeilingFields`). The person's mode is set in the MemoriaViva
 window and defaults to Ask for approval. [ADR-0146](../adr/ADR-0146-mode-aware-memory-capture.md)
 describes the rule.
 
 The person's earlier "forget" can also refuse a fact: a forgotten fact is not learned again, and
-with an embedding model not even in other words (`memory-suppression.ts`).
+with an embedding model not even in other words (`memory-suppression.ts`). A proposal the person
+rejected is not learned again either.
 
 ### 5. The vault
 
@@ -138,16 +139,15 @@ semantic recall are skipped.
 ### 6. Maintenance
 
 A maintenance pass runs from the chat path at most once every 6 hours per server process, before
-the memory for an answer is chosen (`maybeRunChatAutoMaintenance`). It also runs from
-`POST /api/memory/maintenance` and `keiko memory maintain`. A pass does four things in order
+the memory for an answer is chosen (`maybeRunChatAutoMaintenance`). It also runs from `POST /api/memory/maintenance` and `keiko memory maintain`; the command never
+promotes. A pass does four things in order
 (`runMemoryMaintenance` in `memory-maintenance-handlers.ts`):
 
 1. Promotes strong `proposed` records to `accepted`. This runs only in Supervised workspace or
    Full access.
 2. Consolidates: links near-duplicates and raises merge or conflict items for review. It changes no
    status itself.
-3. Archives faded `accepted` records, expires faint unreviewed proposals and forgets non-accepted
-   records whose stated validity has ended (`keiko-memory-governance/src/maintenance.ts`). Strength
+3. Archives faded `accepted` records, expires faint unreviewed proposals and forgets records whose stated validity has ended, unless they are `accepted`, `archived` or `superseded` (`keiko-memory-governance/src/maintenance.ts`). Strength
    decays with a 45-day half-life. Pinned records are never decayed, archived or forgotten.
    `superseded` records are not touched.
 4. Applies the operator's retention policy, if one is set.
@@ -243,7 +243,8 @@ of Chat.
 | `KEIKO_MEMORY_CONFLICT_ADVISORY`                     | `1` lets a model advise on consolidation items ([ADR-0120](../adr/ADR-0120-memoriaviva-conflict-advisory-model-boundary.md)) | off                                                |
 | `KEIKO_CODING_DEPLOYMENT_CEILING`                    | Sets the Memory ceiling as well as the Coding ceiling                                                                        | unset: memory ceiling Ask for approval             |
 
-A malformed retention variable disables only the retention step of the maintenance pass.
+A malformed retention variable disables only the retention step of the pass in the chat path.
+`POST /api/memory/maintenance` answers 500 `MEMORY_RETENTION_CONFIG_INVALID` and runs no pass.
 
 ## Where to read more
 
@@ -267,6 +268,7 @@ These are in the plan (epic #4205) but do not exist in the code, so do not look 
 
 - project memory as files in the project;
 - memory on by default;
+- a marker on every stored answer that drew on memory (the disclosure covers the latest answer);
 - export and import of memory;
 - episodes;
 - a consolidation pass that runs in idle time (consolidation runs only inside the maintenance pass
