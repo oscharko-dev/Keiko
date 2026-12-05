@@ -62,7 +62,7 @@ const GITHUB_CHAT_GUIDANCE = [
   "Call github_discover and github_describe for additional reads, then pass the named arguments to github_read.",
   "Use github_stage_review when offered and the person asks for a draft. For a named template, first call github_read with github_review_templates and the exact template name. Let the draft card carry the draft identifier and digest. In Chat, refer to the draft and the verdict buttons.",
   "Use github_submit_review with the staged id and digest only when offered and the person asks to publish. Keiko presents the exact review for confirmation.",
-  "For an issue, pull request, branch or review thread change, use github_discover and github_describe to find the operation. Submit its arguments to github_write. The person confirms the exact change in Chat. For a merge, first read the pull request head and choose the requested supported strategy.",
+  "For an issue, pull request, branch or review thread change, use github_discover and github_describe to find the operation. Submit its arguments to github_write. Chat follows the person's access mode and shows a confirmation when required. For an explicitly requested merge, first read the head and select the requested supported strategy. The person always confirms a merge.",
   "When a result says truncated, say how much you read and that the rest was left out. When GitHub refuses a diff, say so. Use one changed-file page for a refused diff or the file at the reviewed commit for a missing patch.",
 ].join(" ");
 

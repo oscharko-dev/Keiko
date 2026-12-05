@@ -32,7 +32,7 @@ export interface GitHubEverydayWriteInput {
 
 export const GITHUB_WRITE = gitHubWriteDeclaration(
   "github.write",
-  "Ask the person to confirm one GitHub write. Use github_describe for its fields, and pass them alongside operation.",
+  "Request one GitHub change under the current authority. Use github_describe for its fields, and pass them alongside operation.",
   {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     type: "object",

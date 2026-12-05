@@ -172,7 +172,7 @@ async function takeApproval(
     new Date().toISOString(),
     correlationId,
   );
-  if (decision.kind === "allowed") return unconfirmedReplyGuard(options, action);
+  if (decision.kind === "allowed") return allowedWriteGuard(options, action);
   if (decision.kind === "denied" || decision.kind === "claimed")
     return { reason: "approval-stale" };
   if (decision.kind === "review-required") {
@@ -186,12 +186,18 @@ async function takeApproval(
   return settledConfirmationGuard(options, registry, action, decision.approval);
 }
 
-function unconfirmedReplyGuard(
+function allowedWriteGuard(
   options: ChatReviewOptions,
   action: GitHubReviewWriteIdentity,
 ): ConfirmationDecision {
+  const text = options.message.content;
+  if (action.githubMutation !== undefined) {
+    return requestsGitHubChange(text)
+      ? { current: options.current, consume: options.current }
+      : { reason: "confirmation-required" };
+  }
   const target = action.githubReview?.replyTo;
-  return target !== undefined && requestedReplyComment(options.message.content, true) === target.id
+  return target !== undefined && requestedReplyComment(text, true) === target.id
     ? { current: options.current, consume: options.current }
     : { reason: "confirmation-required" };
 }

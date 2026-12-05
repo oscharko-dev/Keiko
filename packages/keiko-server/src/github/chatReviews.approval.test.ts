@@ -118,6 +118,7 @@ function admitTestAuthority(
   mode: Mode,
   subject: ChatReviewOptions["subject"],
   authority: ChatReviewOptions["authority"],
+  readOnly = false,
 ): void {
   const owner = githubAuthority.createGitHubChatAuthority(undefined, "fixture-review");
   vi.spyOn(githubAuthority, "createGitHubChatAuthority").mockReturnValue({
@@ -133,7 +134,9 @@ function admitTestAuthority(
         effectiveMode: mode,
         deploymentCeiling: "autonomous-delivery",
         actionClasses: ["connector-access"],
-        connectorScopes: ["source-control.read", "source-control.write"],
+        connectorScopes: readOnly
+          ? ["source-control.read"]
+          : ["source-control.read", "source-control.write"],
         budget: { maxRuntimeMs: 120_000, maxToolCalls: 64, maxPatchBytes: 0 },
         expiresAt: new Date(Date.now() + 120_000).toISOString(),
         approvalProofDigest: DIGEST,
@@ -533,15 +536,21 @@ function ordinaryInput(): GitHubEverydayWriteInput {
   };
 }
 
-it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
-  "confirms one exact issue change and refuses its repeat in %s",
-  async (mode) => {
+it.each([
+  ["governed-assist", true],
+  ["supervised-coding", true],
+  ["autonomous-delivery", false],
+] as const)(
+  "grounds one exact issue change in %s (confirmation %s) and refuses its repeat",
+  async (mode, requiresConfirmation) => {
     const shown = deferred<Parameters<GitHubWaitForConsent>[0]>();
     const decision = deferred<undefined>();
-    const f = fixture(mode, "Close issue #7", async (view) => {
+    const consent = vi.fn<GitHubWaitForConsent>(async (view) => {
+      expect(requiresConfirmation).toBe(true);
       shown.resolve(view);
       await decision.promise;
     });
+    const f = fixture(mode, "Close issue #7", consent);
     const write = f.reviews.write;
     if (write === undefined) throw new Error("Missing GitHub change session");
     f.write.mockResolvedValue(native({ id: 8, number: 7 }));
@@ -549,37 +558,59 @@ it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const
     const execute = (): Promise<Awaited<ReturnType<typeof write>>> =>
       write(ordinaryInput(), "exact-intent", f.signal, () => true);
     const change = execute();
-    const view = await Promise.race([
-      shown.promise,
-      change.then(() => {
-        throw new Error("No confirmation requested");
-      }),
-    ]);
     try {
-      expect(view).toMatchObject({
-        operation: "github.update-issue",
-        githubMutation: {
+      if (requiresConfirmation) {
+        const view = await Promise.race([
+          shown.promise,
+          change.then(() => {
+            throw new Error("No confirmation requested");
+          }),
+        ]);
+        expect(view).toMatchObject({
           operation: "github.update-issue",
-          repository: "fixture/review",
-          repositoryId: REPO.id,
-        },
-      });
-      expect(f.write).not.toHaveBeenCalled();
-      expect(
-        f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST)
-          .ok,
-      ).toBe(true);
-      expect(f.write).not.toHaveBeenCalled();
+          githubMutation: { repository: "fixture/review", repositoryId: REPO.id },
+        });
+        expect(f.write).not.toHaveBeenCalled();
+        expect(
+          f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST)
+            .ok,
+        ).toBe(true);
+        expect(f.write).not.toHaveBeenCalled();
+      }
       decision.resolve(undefined);
       await expect(change).resolves.toMatchObject({ data: { outcome: "completed", number: 7 } });
       await expect(execute()).resolves.toMatchObject({ isError: true });
       expect(f.write).toHaveBeenCalledOnce();
       expect(f.request).toHaveBeenCalledOnce();
+      expect(consent).toHaveBeenCalledTimes(requiresConfirmation ? 1 : 0);
     } finally {
       decision.resolve(undefined);
     }
   },
 );
+
+it("keeps Full access writes behind the live GitHub write scope", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", "Close issue #7", consent);
+  admitTestAuthority("autonomous-delivery", f.subject, f.authority, true);
+  await expect(
+    f.reviews.write?.(ordinaryInput(), "no-write-scope", f.signal, () => true),
+  ).resolves.toMatchObject({ isError: true, data: { reason: "approval-stale" } });
+  expect(consent).not.toHaveBeenCalled();
+  expect(f.write).not.toHaveBeenCalled();
+  expect(f.request).not.toHaveBeenCalled();
+});
+
+it("refuses a Full access GitHub write on the transport path during a read-only turn", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", "Summarize issue #7", consent);
+  await expect(
+    f.reviews.write?.(ordinaryInput(), "read-only-turn", f.signal, () => true),
+  ).resolves.toMatchObject({ isError: true, data: { reason: "confirmation-required" } });
+  expect(consent).not.toHaveBeenCalled();
+  expect(f.write).not.toHaveBeenCalled();
+  expect(f.request).not.toHaveBeenCalled();
+});
 
 it("refuses a protected branch in ordinary Chat without creating a confirmation or a native write", async () => {
   const consent = vi.fn<GitHubWaitForConsent>();
@@ -769,10 +800,6 @@ it.each(["throw-write", "throw-readback", "native-rejection"] as const)(
   async (failure) => {
     const consent = vi.fn<GitHubWaitForConsent>();
     const f = fixture("autonomous-delivery", "Close issue #7", consent);
-    consent.mockImplementation((view) => {
-      f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST);
-      return Promise.resolve();
-    });
     if (failure === "throw-write")
       f.write.mockRejectedValue(new Error("synthetic transport failure"));
     if (failure === "throw-readback") {
@@ -792,7 +819,7 @@ it.each(["throw-write", "throw-readback", "native-rejection"] as const)(
       { phase: "settled", outcome: unknown ? "unknown" : "rejected" },
     ]);
     await expect(invoke()).resolves.toMatchObject({ isError: true });
-    expect(consent).toHaveBeenCalledOnce();
+    expect(consent).not.toHaveBeenCalled();
     expect(f.write).toHaveBeenCalledOnce();
   },
 );
@@ -853,6 +880,7 @@ it.each([false, true])(
           throw new Error("Missing metadata approval");
         }),
       ]);
+      if (view.kind !== "mcp-chat-write") throw new Error("Missing GitHub change approval");
       expect(view.githubMutation).not.toHaveProperty("issueRemovals");
       expect(
         f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST)
@@ -881,7 +909,7 @@ it("shows every replacement removal and refuses a newly added label after approv
   const wait = deferred<Parameters<GitHubWaitForConsent>[0]>();
   const decide = deferred<undefined>();
   const f = fixture(
-    "autonomous-delivery",
+    "governed-assist",
     "Replace labels and assignees and clear the milestone on #7",
     async (view) => {
       wait.resolve(view);
@@ -942,10 +970,6 @@ it("retains an uncertain native effect across a fresh turn and Pod reconfigurati
   const consent = vi.fn<GitHubWaitForConsent>();
   const f = fixture("autonomous-delivery", "Create an issue", consent);
   let subject = f.subject;
-  consent.mockImplementation((view) => {
-    f.registry.acceptChatWriteApproval(view.approvalId, subject, f.authority, view, DIGEST);
-    return Promise.resolve();
-  });
   const input: GitHubEverydayWriteInput = {
     ...ordinaryInput(),
     operation: "github.create-issue",
@@ -983,5 +1007,5 @@ it("retains an uncertain native effect across a fresh turn and Pod reconfigurati
     data: { reason: "outcome-unknown" },
   });
   expect(f.write).toHaveBeenCalledOnce();
-  expect(consent).toHaveBeenCalledOnce();
+  expect(consent).not.toHaveBeenCalled();
 });

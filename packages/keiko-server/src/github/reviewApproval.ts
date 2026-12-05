@@ -6,6 +6,7 @@ import type {
   GitHubMutationConfirmation,
   GitHubReviewConfirmation,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { codingWorkbenchPolicyEffectFor } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import type {
   ChatToolWriteActionIdentity,
   ChatWriteApprovalEntry,
@@ -17,7 +18,6 @@ import {
 } from "../chat-tool-approvals.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { createGitHubChatAuthority } from "./chatAuthority.js";
-import { gitHubReplyRequiresConfirmation } from "./reviewIntent.js";
 
 type Current = ReturnType<ReturnType<typeof createGitHubChatAuthority>["resolve"]>;
 type Envelope = Extract<Current, { ok: true }>["envelope"];
@@ -64,11 +64,17 @@ const owner = createChatWriteApprovalOwner<UiHandlerDeps, Envelope, GitHubReview
     approval.kind === "mcp-chat-write" &&
     (approval.githubReview !== undefined || approval.githubMutation !== undefined),
   policy: (entry, envelope) => {
-    if (!envelope.connectorScopes.includes("source-control.write")) return "denied";
-    return entry.approval.operation === "github.reply-to-review-comment" &&
-      !gitHubReplyRequiresConfirmation(envelope.effectiveMode)
-      ? "allowed"
-      : "review-required";
+    if (
+      !envelope.connectorScopes.includes("source-control.write") ||
+      !envelope.actionClasses.includes("connector-access")
+    )
+      return "denied";
+    const operation = entry.approval.operation;
+    if (operation === "github.submit-review" || operation === "github.merge-pull-request")
+      return "review-required";
+    const risk = operation === "github.delete-branch" ? "high" : "medium";
+    const effect = codingWorkbenchPolicyEffectFor(envelope.effectiveMode, "internet", risk);
+    return effect === "approval-required" ? "review-required" : effect;
   },
   pending,
 });

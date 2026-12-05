@@ -1,4 +1,5 @@
 import type { ChatToolAuthorityEnvelope } from "@oscharko-dev/keiko-contracts";
+import { codingWorkbenchPolicyEffectFor } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import {
   isGitHubReviewPublicationChoice,
   type GitHubReviewEvent,
@@ -25,7 +26,7 @@ export function githubChatReviewRequest(
 type ReviewMode = ChatToolAuthorityEnvelope["effectiveMode"];
 
 export function gitHubReplyRequiresConfirmation(mode: ReviewMode): boolean {
-  return mode !== "autonomous-delivery";
+  return codingWorkbenchPolicyEffectFor(mode, "internet", "medium") !== "allowed";
 }
 
 // A read-only turn never offers GitHub's mutation dispatcher, even when a repository returns
