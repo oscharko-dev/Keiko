@@ -1,4 +1,9 @@
-import { isGitHubReviewConfirmation, type GitHubReviewConfirmation } from "./github-connectors.js";
+import {
+  isGitHubMutationConfirmation,
+  isGitHubReviewConfirmation,
+  type GitHubMutationConfirmation,
+  type GitHubReviewConfirmation,
+} from "./github-connectors.js";
 import {
   JIRA_MUTATION_OPERATIONS,
   isJiraApprovalNamedIds,
@@ -468,6 +473,7 @@ export interface McpChatToolWriteApprovalView {
   readonly expiresAt: number;
   readonly state: ChatToolWriteApprovalState;
   readonly githubReview?: GitHubReviewConfirmation;
+  readonly githubMutation?: GitHubMutationConfirmation;
   /** A GitHub confirmation withdrawn while still pending cannot have dispatched a write. */
   readonly revokedBeforeClaim?: true;
 }
@@ -573,15 +579,19 @@ function validateWriteApprovalNames(value: Record<string, unknown>, errors: stri
     errors.push("chatWriteApproval.transition is invalid");
   if (value.operation !== "jira.transition") errors.push("chatWriteApproval.operation is invalid");
 }
+const GITHUB_REVIEW_APPROVAL_OPERATIONS = new Set<unknown>([
+  "github.submit-review",
+  "github.reply-to-review-comment",
+]);
 function validateMcpWriteApprovalKeys(value: Record<string, unknown>, errors: string[]): void {
-  const github =
-    value.operation === "github.submit-review" ||
-    value.operation === "github.reply-to-review-comment";
-  if (!github) {
+  const github = GITHUB_REVIEW_APPROVAL_OPERATIONS.has(value.operation);
+  const mutation = value.operation === "github.write";
+  if (!github && !mutation) {
     validateKeys(value, MCP_WRITE_APPROVAL_KEYS, errors, "chatWriteApproval");
     return;
   }
-  const keys = [...MCP_WRITE_APPROVAL_KEYS, "githubReview"];
+  const preview = mutation ? "githubMutation" : "githubReview";
+  const keys = [...MCP_WRITE_APPROVAL_KEYS, preview];
   const revokedBeforeClaim = Object.hasOwn(value, "revokedBeforeClaim");
   validateKeys(
     value,
@@ -589,8 +599,10 @@ function validateMcpWriteApprovalKeys(value: Record<string, unknown>, errors: st
     errors,
     "chatWriteApproval",
   );
-  if (!isGitHubReviewConfirmation(value.githubReview))
-    errors.push("chatWriteApproval.githubReview is invalid");
+  const valid = mutation
+    ? isGitHubMutationConfirmation(value.githubMutation)
+    : isGitHubReviewConfirmation(value.githubReview);
+  if (!valid) errors.push(`chatWriteApproval.${preview} is invalid`);
   if (revokedBeforeClaim && (value.revokedBeforeClaim !== true || value.state !== "revoked"))
     errors.push("chatWriteApproval.revokedBeforeClaim is invalid");
 }

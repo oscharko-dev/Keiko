@@ -85,6 +85,66 @@ export interface GitHubReviewConfirmation {
   readonly replyTo?: GitHubReviewReplyTarget;
 }
 
+export const GITHUB_EVERYDAY_WRITE_OPERATIONS = [
+  "github.create-issue",
+  "github.update-issue",
+  "github.comment-issue",
+  "github.create-pull-request",
+  "github.update-pull-request",
+  "github.mark-ready",
+  "github.request-reviewers",
+  "github.remove-reviewers",
+  "github.create-branch",
+  "github.delete-branch",
+  "github.resolve-thread",
+  "github.reopen-thread",
+  "github.merge-pull-request",
+] as const;
+export type GitHubEverydayWriteOperation = (typeof GITHUB_EVERYDAY_WRITE_OPERATIONS)[number];
+
+export interface GitHubMergeConfirmation {
+  readonly number: number;
+  readonly headSha: string;
+  readonly baseSha: string;
+  readonly baseRef: string;
+  readonly strategy: "merge-commit" | "squash" | "rebase";
+}
+/** The transcript carries the exact action arguments. This preview adds the server-resolved target. */
+export interface GitHubMutationConfirmation {
+  readonly operation: GitHubEverydayWriteOperation;
+  readonly repository: string;
+  readonly repositoryId: number;
+  readonly merge?: GitHubMergeConfirmation;
+}
+
+const WRITE_OPERATIONS: ReadonlySet<unknown> = new Set(GITHUB_EVERYDAY_WRITE_OPERATIONS);
+const MERGE_STRATEGIES: ReadonlySet<unknown> = new Set(["merge-commit", "squash", "rebase"]);
+
+function isMergeConfirmation(value: unknown): boolean {
+  if (!isRecord(value) || Object.keys(value).length !== 5) return false;
+  return (
+    positiveReviewCount(value.number) &&
+    typeof value.headSha === "string" &&
+    /^[a-f0-9]{40}$/u.test(value.headSha) &&
+    typeof value.baseSha === "string" &&
+    /^[a-f0-9]{40}$/u.test(value.baseSha) &&
+    reviewTextFits(value.baseRef, 1024) &&
+    MERGE_STRATEGIES.has(value.strategy)
+  );
+}
+
+export function isGitHubMutationConfirmation(value: unknown): value is GitHubMutationConfirmation {
+  if (!isRecord(value) || !WRITE_OPERATIONS.has(value.operation)) return false;
+  const merge = value.operation === "github.merge-pull-request";
+  return (
+    Object.keys(value).length === (merge ? 4 : 3) &&
+    typeof value.repository === "string" &&
+    /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\/[A-Za-z0-9._-]{1,100}$/u.test(value.repository) &&
+    positiveReviewCount(value.repositoryId) &&
+    (!merge || isMergeConfirmation(value.merge))
+  );
+}
+
 const REVIEW_EVENTS: ReadonlySet<unknown> = new Set(GITHUB_REVIEW_EVENTS);
 
 function positiveReviewCount(value: unknown): boolean {

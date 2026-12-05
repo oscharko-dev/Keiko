@@ -168,6 +168,34 @@ describe("GitHub write approval receipts in Chat", () => {
     expect(validateChatToolWriteApprovalView({ ...approval, operation }).ok).toBe(false);
   });
 
+  it("binds a GitHub change to its resolved repository and pins a merge to both revisions", () => {
+    const target = { repository: "fixture/project", repositoryId: 7 };
+    const merge = {
+      headSha: "a".repeat(40),
+      baseSha: "b".repeat(40),
+      baseRef: "dev",
+      number: 9,
+      strategy: "squash",
+    };
+    const write = (githubMutation: unknown): boolean =>
+      validateChatToolWriteApprovalView({ ...approval, operation: "github.write", githubMutation })
+        .ok;
+    expect(write({ ...target, operation: "github.create-issue" })).toBe(true);
+    expect(write({ ...target, operation: "github.merge-pull-request", merge })).toBe(true);
+    expect(write({ ...target, operation: "github.merge-pull-request" })).toBe(false);
+    expect(
+      write({
+        ...target,
+        operation: "github.merge-pull-request",
+        merge: { ...merge, headSha: "" },
+      }),
+    ).toBe(false);
+    expect(write({ ...target, operation: "github.create-issue", merge })).toBe(false);
+    expect(write({ ...target, operation: "github.unknown" })).toBe(false);
+    expect(write({ ...target, operation: "github.update-issue", repositoryId: 0 })).toBe(false);
+    expect(write(undefined)).toBe(false);
+  });
+
   it("admits a pre-claim withdrawal receipt only on a revoked GitHub action", () => {
     const view = { ...approval, operation: "github.submit-review", githubReview: REVIEW };
     const revoked = { ...view, state: "revoked", revokedBeforeClaim: true };
