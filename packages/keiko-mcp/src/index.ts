@@ -1,10 +1,12 @@
 export { createManagedMcpHost } from "./host.js";
 export {
   CONNECTOR_MCP_PROTOCOL_VERSIONS,
+  ConnectorDrainDeadlineError,
   serveConnectorStdio,
   executeConnectorMcpOperation,
   type ConnectorStdioTool,
 } from "./connector-stdio.js";
+export { CONNECTOR_TEMPLATE_REFRESH_MAX_MS } from "./connector-templates.js";
 export type { ConnectorConfirmation, ConnectorMcpInvocation } from "./connector-confirmation.js";
 export type {
   ConnectorTemplate,

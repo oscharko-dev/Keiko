@@ -25,6 +25,7 @@ export type ConnectorTemplates = (
   shutdown?: AbortSignal,
 ) => Promise<readonly ConnectorTemplate[]>;
 export type ConnectorTemplateFailure = "source-unavailable" | "credential-floor" | "aborted";
+export const CONNECTOR_TEMPLATE_REFRESH_MAX_MS = 120_000;
 type ReportTemplateFailure = (
   context: ServerContext,
   failure: ConnectorTemplateFailure,

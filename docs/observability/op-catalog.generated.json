@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "e54f7f398f2681624039e8413284b0ab06399f9166bcede197d122bcd7cb8b60",
+    "catalogDigest": "5a2a87d7ae8a5b08b86504b26778fcb43f571223434897eba80ff18475aed516",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -21660,6 +21660,17 @@
             "required": false,
             "values": ["source-unavailable", "credential-floor", "aborted"]
           },
+          "shutdownReason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["drain-deadline"]
+          },
+          "unsettledInvocations": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
           "causeChain": {
             "type": "string-array",
             "dataClass": "error-kind",
@@ -21744,8 +21755,8 @@
         "failureClasses": ["standalone-connector"],
         "proofIds": ["connector.standalone.lifecycle.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-mcp/src/activity.ts:123",
-        "emitterSites": ["packages/keiko-connector-mcp/src/activity.ts:210"]
+        "registrationSite": "packages/keiko-connector-mcp/src/activity.ts:125",
+        "emitterSites": ["packages/keiko-connector-mcp/src/activity.ts:219"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -56239,6 +56250,7 @@
         "requiredEvidenceClasses": [
           "closed-enum",
           "completeness-state",
+          "count",
           "digest",
           "error-kind",
           "loss-state"
@@ -121248,6 +121260,12 @@
                   "required": false
                 },
                 {
+                  "name": "shutdownReason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "startupReason",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -121270,11 +121288,18 @@
                   "type": "boolean",
                   "dataClass": "closed-enum",
                   "required": false
+                },
+                {
+                  "name": "unsettledInvocations",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
                 }
               ],
               "evidenceClasses": [
                 "closed-enum",
                 "completeness-state",
+                "count",
                 "digest",
                 "error-kind",
                 "loss-state"
@@ -128662,7 +128687,7 @@
     {
       "op": "connector.standalone.lifecycle",
       "category": "process",
-      "site": "packages/keiko-connector-mcp/src/activity.ts:126",
+      "site": "packages/keiko-connector-mcp/src/activity.ts:128",
       "package": "keiko-connector-mcp"
     },
     {

@@ -158,7 +158,12 @@ function dispatch(
   );
 }
 
-function execTool(name: string, effect: Effect, operations: Operations, keyed = false): Tool {
+function execTool(
+  name: string,
+  effect: Effect,
+  operations: Operations,
+  keyed = false,
+): ConnectorStdioTool<StandaloneInvocation> {
   const executor = tool(
     name,
     effect,
@@ -175,10 +180,15 @@ function execTool(name: string, effect: Effect, operations: Operations, keyed = 
     (args, context) => dispatch(operations, effect, args, context),
     true,
   );
+  const delegatedDurationMs = [...operations.values()]
+    .filter(({ risk }) => risk === effect)
+    .reduce((max, entry) => Math.max(max, entry.descriptor.bounds.maxDurationMs), 0);
   // The read executor can stage drafts. Its remote write admission still uses the operation risk.
-  return effect === "read"
-    ? { ...executor, annotations: { readOnlyHint: false, idempotentHint: false } }
-    : executor;
+  return {
+    ...executor,
+    delegatedDurationMs,
+    ...(effect === "read" ? { annotations: { readOnlyHint: false, idempotentHint: false } } : {}),
+  };
 }
 
 function registered(provider: Provider, writesEnabled: boolean): Operations {

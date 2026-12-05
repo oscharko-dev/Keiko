@@ -20824,6 +20824,17 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         values: ["source-unavailable", "credential-floor", "aborted"],
       },
+      shutdownReason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["drain-deadline"],
+      },
+      unsettledInvocations: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       causeChain: {
         type: "string-array",
         dataClass: "error-kind",

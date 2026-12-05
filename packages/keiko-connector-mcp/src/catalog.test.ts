@@ -17,6 +17,21 @@ function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value
   return { promise, resolve };
 }
 
+it("advertises the real delegated deadline to the stdio shutdown drain", () => {
+  const stage = jiraDraftStageDeclaration();
+  const provider = standaloneCatalog(
+    {
+      id: "jira",
+      tools: () => [{ ...stage, execute: vi.fn() }],
+    },
+    [],
+    false,
+  );
+  expect(provider.tools().find(({ name }) => name === "connector_execute_read")).toMatchObject({
+    delegatedDurationMs: stage.descriptor.bounds.maxDurationMs,
+  });
+});
+
 it.each([false, true])(
   "preserves Jira's staging deadline and argument budget (at cap: %s)",
   async (atCap) => {

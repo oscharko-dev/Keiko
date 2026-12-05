@@ -99,6 +99,8 @@ interface FailureEvidence {
   readonly causeChain: readonly string[];
   readonly startupReason?: StartupReason;
   readonly templateFailure?: ConnectorTemplateFailure;
+  readonly shutdownReason?: "drain-deadline";
+  readonly unsettledInvocations?: number;
 }
 
 export function connectorCauseChain(error: unknown): readonly string[] {
@@ -148,6 +150,13 @@ const STANDALONE = defineActivityLogOperation({
       required: false,
       values: TEMPLATE_FAILURES,
     },
+    shutdownReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["drain-deadline"],
+    },
+    unsettledInvocations: { type: "integer", dataClass: "count", required: false },
     causeChain: {
       type: "string-array",
       dataClass: "error-kind",
@@ -221,6 +230,7 @@ function failureKind(
   if (evidence !== undefined && "causeChain" in evidence) {
     if (evidence.startupReason !== undefined) return STARTUP_ERROR_KINDS[evidence.startupReason];
     if (evidence.templateFailure === "aborted") return "cancelled";
+    if (evidence.shutdownReason === "drain-deadline") return "timeout";
   }
   return "errorKind" in lifecycle ? lifecycle.errorKind : undefined;
 }

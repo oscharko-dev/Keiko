@@ -3,6 +3,7 @@ import process from "node:process";
 import { KEIKO_PRODUCT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
 import { SafeArtifactFileError } from "@oscharko-dev/keiko-security/fs-hardening";
 import {
+  ConnectorDrainDeadlineError,
   serveConnectorStdio,
   type ConnectorMcpInvocation,
   type ConnectorTemplates,
@@ -76,9 +77,29 @@ function reportShutdownFailure(
 ): void {
   recordStandalone(state.log, connector, randomUUID(), "stdio", "failed", {
     causeChain: connectorCauseChain(error),
+    ...(error instanceof ConnectorDrainDeadlineError
+      ? { shutdownReason: "drain-deadline", unsettledInvocations: error.unsettledInvocations }
+      : {}),
   });
   diagnostics("Shutdown was incomplete. Check the standalone state directory.");
   process.exitCode = 1;
+}
+
+async function closeConnector(
+  server: ReturnType<typeof serveConnectorStdio>,
+  state: ConnectorState,
+  connector: "jira" | "github",
+): Promise<void> {
+  let exceeded = false;
+  try {
+    await server.close();
+  } catch (error) {
+    exceeded = error instanceof ConnectorDrainDeadlineError;
+    reportShutdownFailure(connector, state, error);
+  } finally {
+    state.close();
+  }
+  if (exceeded) process.exit(1);
 }
 
 function closeWhenDone(
@@ -90,18 +111,10 @@ function closeWhenDone(
   const stop = (): void => {
     if (stopping) return;
     stopping = true;
-    void Promise.resolve()
-      .then(() => server.close())
-      .catch((error: unknown) => {
-        reportShutdownFailure(connector, state, error);
-      })
-      .finally(() => {
-        state.close();
-      })
-      .catch(() => {
-        diagnostics("Shutdown was incomplete. Check the standalone state directory.");
-        process.exitCode = 1;
-      });
+    void closeConnector(server, state, connector).catch(() => {
+      diagnostics("Shutdown was incomplete. Check the standalone state directory.");
+      process.exitCode = 1;
+    });
   };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);

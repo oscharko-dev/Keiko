@@ -5,7 +5,7 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
-import { serveConnectorStdio } from "@oscharko-dev/keiko-mcp";
+import { ConnectorDrainDeadlineError, serveConnectorStdio } from "@oscharko-dev/keiko-mcp";
 import { SafeArtifactFileError } from "@oscharko-dev/keiko-security/fs-hardening";
 import { afterEach, expect, it, vi, type Mock } from "vitest";
 import { runConnector, type ConnectorApplication } from "./application.js";
@@ -21,6 +21,7 @@ vi.mock("@oscharko-dev/keiko-mcp", { spy: true });
 vi.mock("./config.js", { spy: true });
 vi.mock("./state.js", { spy: true });
 const terminalStderr = vi.hoisted(() => vi.fn<(text: string) => void>());
+const terminalExit = vi.hoisted(() => vi.fn<(code: number) => void>());
 vi.mock("node:process", async () => {
   const { EventEmitter } = await import("node:events");
   return {
@@ -28,6 +29,7 @@ vi.mock("node:process", async () => {
       argv: ["node", "keiko-jira-mcp", "--config", "fixture.json"],
       stdin: new EventEmitter(),
       stderr: { write: terminalStderr },
+      exit: terminalExit,
       exitCode: 0,
     }),
   };
@@ -254,5 +256,48 @@ it("releases the state even when stdio shutdown fails", async () => {
     );
   } finally {
     if (state.db.isOpen) state.db.close();
+  }
+});
+
+it("persists one incomplete shutdown receipt and closes state before exiting", async () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "keiko-shutdown-observability-"));
+  const directory = join(root, "state");
+  const actual = await vi.importActual<typeof import("./state.js")>("./state.js");
+  const state = actual.openConnectorState(directory, "jira");
+  vi.stubEnv(KEY, SECRET);
+  vi.mocked(loadConfiguration).mockReturnValue({ ...CONFIG, stateDirectory: directory });
+  vi.mocked(openConnectorState).mockReturnValue(state);
+  const close = vi.fn(() => Promise.reject(new ConnectorDrainDeadlineError(3)));
+  vi.mocked(serveConnectorStdio).mockReturnValue({ close });
+  let openAtExit = true;
+  terminalExit.mockImplementationOnce(() => {
+    openAtExit = state.db.isOpen;
+  });
+  try {
+    await runConnector("jira", jiraConfig, () => APP);
+    process.stdin.emit("end");
+    process.emit("SIGTERM");
+    await setImmediate();
+    expect(close).toHaveBeenCalledOnce();
+    expect(terminalExit).toHaveBeenCalledExactlyOnceWith(1);
+    expect(openAtExit).toBe(false);
+    const records = persistedActivityLogLines(
+      readPersistedActivityLog(directory),
+      "connector.standalone.lifecycle",
+    ).filter((line) => line.includes('"shutdownReason"'));
+    expect(records).toHaveLength(1);
+    const [receipt] = records;
+    if (receipt === undefined) throw new Error("Missing incomplete shutdown receipt");
+    expect(expectActivityLogProof("connector.standalone.lifecycle.line", receipt)).toMatchObject({
+      phase: "stdio",
+      outcome: "failed",
+      errorKind: "timeout",
+      shutdownReason: "drain-deadline",
+      unsettledInvocations: 3,
+    });
+    expect(receipt).not.toContain(SECRET);
+  } finally {
+    state.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });

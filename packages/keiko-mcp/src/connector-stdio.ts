@@ -8,7 +8,10 @@ import {
 } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { deepFreeze } from "@oscharko-dev/keiko-contracts/runtime/deep-freeze";
-import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import {
+  TOOL_CATALOG_LIMITS,
+  type CatalogJsonObject,
+} from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
   ManagedMcpFailure,
   ManagedMcpLogPort,
@@ -28,6 +31,7 @@ import {
   type ConnectorConfirmation,
 } from "./connector-confirmation.js";
 import {
+  CONNECTOR_TEMPLATE_REFRESH_MAX_MS,
   registerConnectorTemplates,
   type ConnectorTemplateFailure,
   type ConnectorTemplates,
@@ -57,6 +61,16 @@ export interface ConnectorStdioTool<
 > extends ManagedMcpTool<Context> {
   /** The fixed executor's strictly declared metadata is separate from the operation's byte budget. */
   readonly argumentPayload?: "arguments";
+  /** The longest delegated operation deadline when the executor has no real effect of its own. */
+  readonly delegatedDurationMs?: number;
+}
+
+const SHUTDOWN_GRACE_MS = 5_000;
+
+export class ConnectorDrainDeadlineError extends Error {
+  public constructor(public readonly unsettledInvocations: number) {
+    super("The standalone MCP shutdown deadline elapsed");
+  }
 }
 
 interface StdioInvocation extends ConnectorMcpInvocation {
@@ -92,7 +106,7 @@ interface ConnectorRuntime {
   readonly writesEnabled: boolean;
   readonly sessionId: string;
   readonly protect: (content: string) => void;
-  readonly pendingProviderWork: Set<Promise<void>>;
+  readonly pendingProviderWork: Map<Promise<void>, string>;
   readonly templateShutdown: AbortController;
   closing: boolean;
 }
@@ -178,26 +192,72 @@ function waitForResult<T>(run: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-function trackProviderWork(runtime: ConnectorRuntime, run: Promise<unknown>): void {
+function trackProviderWork(
+  runtime: ConnectorRuntime,
+  invocation: string,
+  run: Promise<unknown>,
+): void {
   const settled = run.then(
     (): void => undefined,
     (): void => undefined,
   );
-  runtime.pendingProviderWork.add(settled);
+  runtime.pendingProviderWork.set(settled, invocation);
   void settled.then(() => {
     runtime.pendingProviderWork.delete(settled);
   });
 }
 
-async function closeWithProviderWork(
+async function drainAfterProtocol(
   close: () => Promise<void>,
   pending: ConnectorRuntime["pendingProviderWork"],
 ): Promise<void> {
   try {
     await close();
   } finally {
-    await Promise.all(pending);
+    await Promise.all(pending.keys());
   }
+}
+
+async function closeWithProviderWork(
+  close: () => Promise<void>,
+  pending: ConnectorRuntime["pendingProviderWork"],
+  waitMs: number,
+): Promise<void> {
+  const deadline = new AbortController();
+  const timer = setTimeout(() => {
+    deadline.abort();
+  }, waitMs);
+  try {
+    await waitForResult(drainAfterProtocol(close, pending), deadline.signal);
+  } catch (error) {
+    if (deadline.signal.aborted)
+      throw new ConnectorDrainDeadlineError(new Set(pending.values()).size);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function shutdownHandler(
+  close: () => Promise<void>,
+  runtime: ConnectorRuntime,
+  shutdownMs: number,
+): () => Promise<void> {
+  let closed: Promise<void> | undefined;
+  return () => {
+    runtime.closing = true;
+    runtime.templateShutdown.abort();
+    closed ??= closeWithProviderWork(close, runtime.pendingProviderWork, shutdownMs);
+    return closed;
+  };
+}
+
+function shutdownDeadlineMs(tools: readonly ConnectorStdioTool[], templates: boolean): number {
+  const longest = tools.reduce(
+    (max, tool) => Math.max(max, tool.delegatedDurationMs ?? tool.descriptor.bounds.maxDurationMs),
+    templates ? CONNECTOR_TEMPLATE_REFRESH_MAX_MS : 0,
+  );
+  return Math.min(TOOL_CATALOG_LIMITS.maxDurationMs, longest + SHUTDOWN_GRACE_MS);
 }
 
 /** A discovered operation must retain the same contract and limits as a directly listed tool. */
@@ -274,7 +334,7 @@ function invocationFor(
     ...scope,
     supportsConfirmation: call.supportsConfirmation === true,
     trackProviderWork: (work): void => {
-      trackProviderWork(runtime, work);
+      trackProviderWork(runtime, id, work);
     },
     toolDigest: () => digest,
     selectOperation: (canonicalId): void => {
@@ -334,7 +394,7 @@ async function execute(
     record(activity, context, "started");
     if (runtime.closing) throw new ManagedMcpError("aborted");
     const work = tool.execute(checked, context);
-    trackProviderWork(runtime, work);
+    trackProviderWork(runtime, context.invocationId, work);
     const result = await waitForResult(work, signal);
     const structuredContent = await waitForResult(capturedResult(tool, result), signal);
     signal.throwIfAborted();
@@ -401,7 +461,7 @@ function registerTemplates(
   const tracked: ConnectorTemplates = (signal): ReturnType<ConnectorTemplates> => {
     shutdown.throwIfAborted();
     const work = templates(signal, shutdown);
-    trackProviderWork(runtime, work);
+    trackProviderWork(runtime, randomUUID(), work);
     return work;
   };
   registerConnectorTemplates(
@@ -426,6 +486,7 @@ export function serveConnectorStdio(options: ConnectorStdioOptions): {
   close: () => Promise<void>;
 } {
   const tools = snapshot(options.provider);
+  const shutdownMs = shutdownDeadlineMs(tools, options.templates !== undefined);
   const activity = {
     log: options.log,
     toolCount: tools.length,
@@ -438,7 +499,7 @@ export function serveConnectorStdio(options: ConnectorStdioOptions): {
     sessionId: randomUUID(),
     writesEnabled: options.writesEnabled,
     protect: options.assertNoCredential ?? ((): undefined => undefined),
-    pendingProviderWork: new Set(),
+    pendingProviderWork: new Map(),
     templateShutdown: new AbortController(),
     closing: false,
   };
@@ -462,13 +523,5 @@ export function serveConnectorStdio(options: ConnectorStdioOptions): {
       onerror: options.onProtocolError,
     },
   );
-  let closed: Promise<void> | undefined;
-  return {
-    close: (): Promise<void> => {
-      runtime.closing = true;
-      runtime.templateShutdown.abort();
-      closed ??= closeWithProviderWork(() => handler.close(), runtime.pendingProviderWork);
-      return closed;
-    },
-  };
+  return { close: shutdownHandler(() => handler.close(), runtime, shutdownMs) };
 }

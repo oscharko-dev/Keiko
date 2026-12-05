@@ -8,7 +8,7 @@ import type {
   ToolDescriptor,
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { ManagedMcpTool } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
-import { serveConnectorStdio } from "./index.js";
+import { ConnectorDrainDeadlineError, serveConnectorStdio } from "./index.js";
 import type { ConnectorMcpInvocation } from "./connector-confirmation.js";
 import type { ConnectorTemplates } from "./connector-templates.js";
 
@@ -158,10 +158,13 @@ function fixture(
       input.end();
     },
     async close(): Promise<void> {
-      await server.close();
-      lines.close();
-      input.destroy();
-      output.destroy();
+      try {
+        await server.close();
+      } finally {
+        lines.close();
+        input.destroy();
+        output.destroy();
+      }
     },
   };
 }
@@ -372,6 +375,36 @@ it("waits for the write provider to settle before stdio shutdown completes", asy
   } finally {
     ready.resolve();
     await f.close();
+  }
+});
+
+it("stops the closed stdio host after the descriptor deadline and shutdown grace", async () => {
+  const started = deferred();
+  const held = deferred();
+  const f = fixture(true, async (): ReturnType<ToolHandler> => {
+    started.resolve();
+    await held.promise;
+    return { data: { key: "SYN-1" } };
+  });
+  try {
+    await negotiate(f, modern);
+    f.send("tools/call", WRITE, modern);
+    await started.promise;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const finished = vi.fn();
+    void f.close().then(finished, finished);
+    await vi.advanceTimersByTimeAsync(5_999);
+    expect(finished).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(finished).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ unsettledInvocations: 1 }),
+    );
+  } finally {
+    vi.useRealTimers();
+    held.resolve();
+    await f.close().catch((error: unknown) => {
+      expect(error).toBeInstanceOf(ConnectorDrainDeadlineError);
+    });
   }
 });
 

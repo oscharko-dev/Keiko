@@ -3971,6 +3971,7 @@
     "ConnectTimeoutError",
     "ConnectorCredentialMetadataMissingError",
     "ConnectorCredentialRetirementBusyError",
+    "ConnectorDrainDeadlineError",
     "ConsolidationJobError",
     "ConsolidationJobRegistryLimitError",
     "ContainerRunnerError",

@@ -5,7 +5,11 @@ import {
   type GitHubReviewTemplateCandidate,
   type GitHubTemplateSourceOptions,
 } from "@oscharko-dev/keiko-connectors/github-provider";
-import type { ConnectorTemplate, ConnectorTemplates } from "@oscharko-dev/keiko-mcp";
+import {
+  CONNECTOR_TEMPLATE_REFRESH_MAX_MS,
+  type ConnectorTemplate,
+  type ConnectorTemplates,
+} from "@oscharko-dev/keiko-mcp";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import type { ApplicationPorts } from "./application.js";
 import type { GitHubConfig } from "./config.js";
@@ -124,7 +128,7 @@ export function gitHubTemplateCatalog(
 
   const refresh = async (shutdown?: AbortSignal): Promise<readonly ConnectorTemplate[]> => {
     const id = randomUUID();
-    const timeout = AbortSignal.timeout(120_000);
+    const timeout = AbortSignal.timeout(CONNECTOR_TEMPLATE_REFRESH_MAX_MS);
     const signal = shutdown === undefined ? timeout : AbortSignal.any([shutdown, timeout]);
     const read = http.read({
       signal,
