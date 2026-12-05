@@ -12,6 +12,7 @@ import {
   scalingRatio,
 } from "../../../../tests/support/property-testing.js";
 import { requestedMerge } from "./chatEverydayWrites.js";
+import { requestsGitHubChange } from "./reviewIntent.js";
 import { writeTargetFor } from "./chatTurn.js";
 import type { ResolvedGitHubPod } from "./podRuntime.js";
 
@@ -104,6 +105,39 @@ it("refuses an ambiguous same-number mutation whichever allowed repository the m
     },
   });
   expect(refused).toBe(2 * propertySettings({ name }).runs);
+});
+it("offers the write dispatcher only for a person's change request in English and German", async () => {
+  const name = "bilingual read catalogs withhold the write dispatcher";
+  let reads = 0,
+    writes = 0;
+  await checkProperty({
+    name,
+    generate: (r) => ({
+      number: r.integer(1, 1_000_000),
+      verbs: r.pick([
+        ["Read", "Close", "Please ", " and then "],
+        ["Show", "Edit", "Could you ", " and "],
+        ["Lies", "Schließe", "Bitte ", " und dann "],
+        ["Zeige", "Aktualisiere", "Kannst du bitte ", " und "],
+      ] as const),
+      subject: r.pick(["PR", "issue"]),
+      upper: r.chance(0.5),
+    }),
+    property: ({ number, verbs: [read, write, polite, join], subject, upper }) => {
+      const target = subject + " #" + String(number);
+      const format = (command: string): string => (upper ? command.toUpperCase() : command);
+      expect(requestsGitHubChange(format(polite + read + " " + target))).toBe(false);
+      reads++;
+      expect(requestsGitHubChange(format(polite + write + " " + target))).toBe(true);
+      expect(requestsGitHubChange(format(read + " " + target + join + write + " " + target))).toBe(
+        true,
+      );
+      writes += 2;
+    },
+  });
+  const runs = propertySettings({ name }).runs;
+  expect(reads).toBe(runs);
+  expect(writes).toBe(2 * runs);
 });
 it.each([
   [

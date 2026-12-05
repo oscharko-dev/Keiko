@@ -1649,8 +1649,8 @@ describe("GitHub Pods on the ordinary Chat route", () => {
       ["jira", estimated.length],
       ["github", offer.filter(({ name }) => name.startsWith("github_")).length],
     ]);
-    expect(offer).toHaveLength(estimated.length + 8);
-    expect(offer.some(({ name }) => name === "github_write")).toBe(true);
+    expect(offer).toHaveLength(estimated.length + 7);
+    expect(offer.some(({ name }) => name === "github_write")).toBe(false);
     expect(offer.some(({ name }) => name === "github_stage_review")).toBe(true);
     expect(meter.tokens).toBeGreaterThan(0);
   });
@@ -2136,6 +2136,11 @@ it("publishes an everyday issue change from the ordinary Chat route only after i
   });
   const result = await send(f, "Close issue #7");
   expect(result.status).toBe(200);
+  const available = createGatewayToolCatalogBridge(
+    { ...firstCall(f), stream: false },
+    Date.now,
+  ).tools.map(({ name }) => name);
+  expect(available).toContain("github_write");
   expect(decision).toHaveBeenCalledOnce();
   const exchange = f.deps.store
     .listMessages(f.chatId)

@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { githubChatToolDefinitions } from "./chatCatalogRuntime.js";
 
 it("publishes the flat GitHub write fields to the model within the serialized catalog budget", () => {
-  const definitions = githubChatToolDefinitions();
+  const definitions = githubChatToolDefinitions(true);
   const write = definitions.find(({ name }) => name === "github_write");
   expect(Object.keys(write?.parameters.properties ?? {}).sort()).toEqual(
     [

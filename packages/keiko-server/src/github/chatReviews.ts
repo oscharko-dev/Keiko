@@ -56,6 +56,7 @@ import {
 import { gitHubReviewDrafts } from "./reviewDraftStore.js";
 import {
   requestedChatReplyComment,
+  requestsGitHubChange,
   requestedReplyComment,
   requestedReviewEvent,
 } from "./reviewIntent.js";
@@ -536,7 +537,9 @@ export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatR
     write: everydayWrite(options),
     publication: () => publicationAction(options, drafts),
     allows: (operation) =>
-      operation === "github.write" || allowsReviewOperation(options, drafts, operation),
+      operation === "github.write"
+        ? requestsGitHubChange(options.message.content)
+        : allowsReviewOperation(options, drafts, operation),
     guidance: (): string | undefined => {
       const current = drafts.latest();
       return current === undefined ? undefined : reviewGuidance(options, current);

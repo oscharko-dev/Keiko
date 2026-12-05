@@ -9,6 +9,29 @@ import {
 import { probeGatewayToolCalling } from "../../../packages/keiko-server/dist/gateway-tool-calling-probe.js";
 import { requireLab } from "./lab-session.mjs";
 
+import { githubReadOperations } from "@oscharko-dev/keiko-connectors/github-provider";
+
+const GITHUB_READ_TOOLS = new Set([
+  "github_discover",
+  "github_describe",
+  "github_read",
+  "github_stage_review",
+  "github_review_templates",
+  "github_review_summary",
+  ...githubReadOperations().map(({ tool }) => tool.replaceAll(/[.-]/gu, "_")),
+]);
+
+function verifyGitHubOffering(names, scenario) {
+  const wantsWrite = scenario.calls?.some(({ name }) => name === "github_write") === true;
+  for (const name of names) {
+    if (typeof name !== "string" || !/^github[._-]/u.test(name)) continue;
+    requireLab(
+      GITHUB_READ_TOOLS.has(name) || (wantsWrite && name === "github_write"),
+      "unexpected-github-write-offered",
+    );
+  }
+}
+
 export const BROWSER_MODEL_ID = "github-browser-scripted";
 
 async function parseRequest(req, credentials) {
@@ -58,6 +81,7 @@ function scriptedReply(body, scenarios, facts) {
   if (names.has("report_readiness") && completed === 0)
     return toolCall("report_readiness", { status: "ok" }, 0);
   if (scenario === undefined) return { role: "assistant", content: "Ready." };
+  verifyGitHubOffering(names, scenario);
   if (scenario.calls) {
     const call = scenario.calls[completed];
     if (!call) return { role: "assistant", content: scenario.reply };
@@ -69,15 +93,6 @@ function scriptedReply(body, scenarios, facts) {
   const operation = scenario.operations[completed];
   if (operation === undefined) return { role: "assistant", content: scenario.reply };
   requireLab(names.has("github_read"), "github-read-not-offered");
-  requireLab(
-    ![...names].some(
-      (name) =>
-        typeof name === "string" &&
-        name !== "github_write" &&
-        /^github_.*(?:write|create|update|delete|submit)/u.test(name),
-    ),
-    "unexpected-direct-github-write-offered",
-  );
   facts.push({ expected: scenario.id, completed, toolCount: names.size });
   return toolCall("github_read", operation, completed);
 }

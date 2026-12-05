@@ -393,10 +393,12 @@ const fileListBinding: GitHubFileListBinding<GitHubCatalogContext> = {
   },
 };
 
-export function githubChatToolDefinitions(): readonly ToolDefinition[] {
+export function githubChatToolDefinitions(includeWrite = false): readonly ToolDefinition[] {
   const declarations = githubChatDeclarations().filter(
     ({ name }) =>
-      name === "github.stage-review" || name === "github.write" || !GITHUB_REVIEW_WRITES.has(name),
+      name === "github.stage-review" ||
+      (includeWrite && name === "github.write") ||
+      !GITHUB_REVIEW_WRITES.has(name),
   );
   return managedCatalogToolDefinitions(
     declarations.map(({ name }) => route(name)),
