@@ -126,7 +126,10 @@ export function isGitHubPausedSearchPage(result: ToolResultEnvelope | undefined)
     result.toolRef?.canonicalId !== "keiko.github.read"
   )
     return false;
-  const value = result.data;
+  return isResumablePodSearch(result.data);
+}
+
+function isResumablePodSearch(value: unknown): boolean {
   if (!isRecord(value) || !POD_SEARCH_OPERATIONS.has(value.operation)) return false;
   return (
     value.reason === "search-window-limit" &&
@@ -134,6 +137,12 @@ export function isGitHubPausedSearchPage(result: ToolResultEnvelope | undefined)
     typeof value.nextCursor === "string" &&
     /^pod-[a-f0-9]{32}-\d{1,4}-[1-9]\d{0,2}$/u.test(value.nextCursor)
   );
+}
+
+/** Private identity used to recheck a confirmed GitHub creation without dispatching it twice. */
+export interface GitHubCreationReceipt {
+  readonly id: number;
+  readonly number: number;
 }
 
 export interface GitHubIssueRemovals {

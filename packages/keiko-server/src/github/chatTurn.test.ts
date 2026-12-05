@@ -1729,6 +1729,20 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     expect(tools.some(({ name }) => name === "jira_comment")).toBe(true);
   });
 
+  function savedSearchPage(f: Fixture): {
+    readonly page: NonNullable<ChatToolExchange["result"]>;
+    readonly cursor: string;
+  } {
+    const user = f.deps.store
+      .listMessages(f.chatId)
+      .filter(({ role }) => role === "user")
+      .at(-1);
+    const page = user?.toolTranscript?.exchanges[0]?.result;
+    const cursor = (page?.data as Record<string, unknown> | undefined)?.nextCursor;
+    if (page === undefined || typeof cursor !== "string") throw new Error("Missing scope cursor");
+    return { page, cursor };
+  }
+
   it.each([false, true])(
     "continues a Pod search with its stored query after a rate window pause (%s)",
     async (paused) => {
@@ -1754,11 +1768,7 @@ describe("GitHub Pods on the ordinary Chat route", () => {
         f.calls.length = 0;
       }
       await send(f, "Search code across both repositories");
-      const prior = f.deps.store.listMessages(f.chatId).findLast(({ role }) => role === "user");
-      const page = prior?.toolTranscript?.exchanges[0]?.result;
-      const cursor = (page?.data as Record<string, unknown> | undefined)?.nextCursor;
-      if (typeof cursor !== "string" || !page?.invocationId)
-        throw new Error("Missing scope cursor");
+      const { page, cursor } = savedSearchPage(f);
       expect(page.status).toBe(paused ? "failed" : "completed");
       if (paused) {
         expect(page.data).toMatchObject({
