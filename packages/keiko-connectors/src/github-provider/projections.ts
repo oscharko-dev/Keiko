@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import {
   type CatalogJsonObject,
   type CatalogJsonValue,
@@ -237,6 +238,7 @@ function contentItem(input: UpstreamObject, context: ProjectionContext): Catalog
     ...projected("text", text, undefined, context.budget),
     ...field("type", identity(input.type)),
     ...field("commit", identity(context.arguments.commit)),
+    ...field("blobSha", input.type === "file" && isGitObjectId(input.sha) ? input.sha : undefined),
     ...field("byteCount", integer(input.size)),
     ...field("patchState", input.type === "file" && text === undefined ? "omitted" : undefined),
   };
@@ -287,7 +289,7 @@ const PROJECTORS: Readonly<Partial<Record<GitHubReadTool, RowProjector>>> = {
   "github.search-code": (row, { budget }) => ({
     ...projected("name", row.name, undefined, budget, 512),
     ...pathFact(row.path, budget),
-    ...field("commit", identity(row.sha)),
+    ...field("blobSha", isGitObjectId(row.sha) ? row.sha : undefined),
     untrusted: true,
   }),
   "github.issue": issueItem,

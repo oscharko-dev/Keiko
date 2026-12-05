@@ -153,7 +153,7 @@ const READS = {
     ["page", "cursor"],
   ],
   "github.search-code": [
-    "Search code across the Pod or one named repository",
+    "Search code across the Pod or one repository. A hit identifies its blob. Read commit history or a branch for the commit required by github.content.",
     "/search/code",
     "contents:read",
     ["query"],
@@ -303,6 +303,7 @@ const TEXT_FIELDS = [
   "author",
   "authorAssociation",
   "commit",
+  "blobSha",
   "base",
   "head",
   "path",

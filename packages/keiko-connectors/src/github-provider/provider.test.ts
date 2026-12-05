@@ -19,6 +19,7 @@ import {
   GITHUB_READ_REFUSAL_RULES,
   GITHUB_READ_REFUSAL_SCHEMA,
 } from "./refusals.js";
+import { gitHubJsonObject } from "./reviewPull.js";
 import { createGitHubRepositoryListTool } from "./repositoryListing.js";
 import { githubPodReadOperations, type GitHubReadTool } from "./registry.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
@@ -414,7 +415,7 @@ const EVERYDAY_READS = [
     "github.search-code",
     { query: "literal" },
     { items: [{ name: "sample.ts", path: "src/sample.ts", sha: SHA, repository: { id: 33 } }] },
-    { name: "sample.ts", path: "src/sample.ts", commit: SHA },
+    { name: "sample.ts", path: "src/sample.ts", blobSha: SHA },
   ],
 ] as const satisfies readonly (readonly [
   GitHubReadTool,
@@ -526,13 +527,42 @@ describe("GitHub code search scope and native limits", () => {
     const result = await tool(f, "github.search-code").execute({ query: "sample" }, context);
     expect(result.data).toMatchObject({
       truncated: true,
-      items: [{ name: "file.txt", untrusted: true, commit: SHA }],
+      items: [{ name: "file.txt", untrusted: true, blobSha: SHA }],
     });
     expect(JSON.stringify(result.data)).not.toContain("raw snippet");
     expect(JSON.stringify(result.data)).not.toContain("arbitrary response");
     expect(JSON.stringify(result.data)).not.toContain(path);
   });
 
+  it("reads a search hit at an independently observed commit and identifies the same blob", async () => {
+    const f = fixture();
+    const blob = "e".repeat(40);
+    const path = "src/sample.ts";
+    f.request
+      .mockResolvedValueOnce(response(LIVE_IDENTITY))
+      .mockResolvedValueOnce(response({ items: [{ path, sha: blob, repository: { id: 33 } }] }))
+      .mockResolvedValueOnce(response([{ sha: SHA, commit: { message: "Synthetic commit" } }]))
+      .mockResolvedValueOnce(
+        response({ type: "file", path, sha: blob, encoding: "base64", content: "Zml4dHVyZQ==" }),
+      );
+    const search = await tool(f, "github.search-code").execute({ query: "sample" }, context);
+    const items = search.data.items;
+    const hit = gitHubJsonObject(Array.isArray(items) ? items[0] : undefined);
+    expect(hit).toMatchObject({ blobSha: blob, path });
+    expect(hit).not.toHaveProperty("commit");
+    const history = await tool(f, "github.commits").execute({}, context);
+    const commits = history.data.items;
+    const commit = gitHubJsonObject(Array.isArray(commits) ? commits[0] : undefined)?.commit;
+    if (typeof commit !== "string" || typeof hit?.path !== "string")
+      throw new Error("Missing GitHub target");
+    const contents = await tool(f, "github.content").execute({ path: hit.path, commit }, context);
+    expect(contents.data.items).toMatchObject([
+      { path, text: "fixture", blobSha: blob, commit: SHA },
+    ]);
+    const request = f.request.mock.calls.at(-1)?.[1];
+    expect(request?.kind === "rest" && request.query.get("ref")).toBe(SHA);
+    expect(commit).not.toBe(blob);
+  });
   it("preserves both native wait hints on an exhausted primary search quota", async () => {
     const f = fixture();
     f.request.mockResolvedValueOnce(response(LIVE_IDENTITY)).mockResolvedValueOnce({
