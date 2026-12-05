@@ -412,7 +412,7 @@ describe("every reserved Git operation stays refused behind shell expansion", ()
   });
 });
 
-describe("shell indirection can no longer reach Git (finding 6)", () => {
+describe("shell indirection can no longer reach Git", () => {
   it.each([
     // Split quoting, glob and brace words that the shell turns into the subcommand.
     ['git "pu""sh" origin HEAD'],
@@ -478,7 +478,7 @@ describe("shell indirection can no longer reach Git (finding 6)", () => {
     ['function g { /usr/bin/git "$@"; }; g push'],
     ['git() { command git "$@"; }; git push'],
     ["git -c alias.p=push p"],
-    // Moved from the "asks" table above: an alias definition is refused, not asked (finding 6).
+    // Moved from the "asks" table above: an alias definition is refused, not asked.
     ["git -c alias.x=!sh x"],
     ["git --config-env=alias.p=PUSHCFG p"],
     ["GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p"],

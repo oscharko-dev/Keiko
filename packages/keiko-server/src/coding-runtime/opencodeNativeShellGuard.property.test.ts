@@ -12,7 +12,7 @@ import {
 } from "./opencodeNativePolicy.js";
 
 /**
- * Finding 6: a reserved Git operation spelled so that the shell, not the classifier, builds the
+ * A reserved Git operation spelled so that the shell, not the classifier, builds the
  * word that runs is never an ordinary workspace command. Every obfuscation below leaves the
  * subcommand or the executable to the shell; the line must be refused in every mode, alone or
  * behind any chain of harmless commands.
