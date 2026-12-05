@@ -60,7 +60,13 @@ function steps(fixture) {
   return {
     change: [
       () => github("github_review-threads", { number: fixture.pull }),
-      () => ["read", { path: feedbackPath }],
+      (result) => {
+        requireLab(
+          fromToolResult(result, "threadId") === fixture.thread,
+          "feedback-thread-not-returned-by-connector",
+        );
+        return ["read", { path: feedbackPath }];
+      },
       () => [
         "edit",
         { path: feedbackPath, oldString: startText, newString: finalText, replaceAll: false },
