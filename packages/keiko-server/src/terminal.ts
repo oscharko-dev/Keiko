@@ -662,11 +662,30 @@ function validateFindOperands(ctx: OperandValidationContext, args: readonly stri
 }
 
 // A Git operand that names a filesystem location outside the working tree makes `git diff` compare
-// plain files (it then behaves as `--no-index`, in or outside a repository). Revisions, ranges and
-// `<rev>:<path>` never are absolute and never carry a `..` path segment, so only an operand that
-// does is treated as a path and must stay inside the selected project.
+// plain files (it then behaves as `--no-index`, in or outside a repository). Containment is decided
+// on the real path, never on the spelling: a symlink inside the project reaches outside under an
+// ordinary relative spelling. A candidate is therefore checked when it is absolute, carries a `..`
+// path segment, or exists on disk relative to the working directory (a dangling link counts). A
+// revision, range or `<rev>:<path>` that is no file is never a path and stays unchecked.
 function isFilesystemShapedGitOperand(operand: string): boolean {
   return isAbsolute(operand) || operand.split(/[\\/]/u).includes("..");
+}
+
+function gitOperandExistsOnDisk(ctx: OperandValidationContext, operand: string): boolean {
+  try {
+    return ctx.fs.exists(resolvePath(ctx.cwd, operand));
+  } catch {
+    return false;
+  }
+}
+
+// The path-like values one argument can carry: an operand is its own value; `--opt=<path>` and
+// `-X<path>` / `-X=<path>` carry theirs in the same token. A separate value token is an operand.
+function gitPathCandidates(arg: string, afterTerminator: boolean): readonly string[] {
+  if (!isFlag(arg, afterTerminator)) return [arg];
+  const equalsIndex = arg.indexOf("=");
+  const attached = equalsIndex === -1 ? [] : [arg.slice(equalsIndex + 1)];
+  return arg.startsWith("--") ? attached : [...attached, arg.slice(2)];
 }
 
 function validateGitOperands(ctx: OperandValidationContext, args: readonly string[]): void {
@@ -676,8 +695,12 @@ function validateGitOperands(ctx: OperandValidationContext, args: readonly strin
       afterTerminator = true;
       continue;
     }
-    if (isFlag(arg, afterTerminator)) continue;
-    if (isFilesystemShapedGitOperand(arg)) assertOperandInsideProject(ctx, arg);
+    for (const candidate of gitPathCandidates(arg, afterTerminator)) {
+      if (candidate.length === 0) continue;
+      if (isFilesystemShapedGitOperand(candidate) || gitOperandExistsOnDisk(ctx, candidate)) {
+        assertOperandInsideProject(ctx, candidate);
+      }
+    }
   }
 }
 

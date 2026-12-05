@@ -672,6 +672,111 @@ describe("TerminalExecutionManager — denials and validation", () => {
     }
   });
 
+  // Containment of a Git operand is decided on the real path, not on its spelling: a symlink inside
+  // the project that points outside makes `git diff lnk/a.txt lnk/b.txt` a plain comparison of two
+  // outside files (an implicit no-index diff when no repository encloses the project).
+  describe("git operands resolved through the real path", () => {
+    let outside: string;
+
+    beforeEach(() => {
+      outside = mkdtempSync(join(tmpdir(), "keiko-term-outside-"));
+      outsideRoots.push(outside);
+      writeFileSync(join(outside, "a.txt"), "secret-a\n", "utf8");
+      writeFileSync(join(outside, "b.txt"), "secret-b\n", "utf8");
+      symlinkSync(outside, join(workspaceRoot, "lnk"), "dir");
+      symlinkSync(join(outside, "a.txt"), join(workspaceRoot, "file-lnk.txt"));
+      symlinkSync(join(outside, "missing.txt"), join(workspaceRoot, "dangling.txt"));
+    });
+
+    async function refusedBeforeSpawn(args: readonly string[]): Promise<void> {
+      const spawn = vi.fn<SpawnFn>(makeSpawn());
+      const manager = makeManager(spawn);
+      await expect(
+        manager.execute({ projectId: workspaceRoot, command: "git", args: [...args] }),
+      ).rejects.toMatchObject({ code: "CWD_OUTSIDE_PROJECT" });
+      expect(spawn).not.toHaveBeenCalled();
+    }
+
+    it.each([
+      ["diff", "lnk/a.txt", "lnk/b.txt"],
+      ["diff", "--", "lnk/a.txt", "lnk/b.txt"],
+      ["diff", "file-lnk.txt", "lnk/b.txt"],
+      ["diff", "dangling.txt", "README.md"],
+      ["blame", "lnk/a.txt"],
+      ["log", "--", "lnk/a.txt"],
+      ["ls-files", "lnk"],
+      ["show", "HEAD", "--", "./lnk/a.txt"],
+    ])(
+      "refuses `git %s` when an existing operand resolves outside the project",
+      async (...args) => {
+        await refusedBeforeSpawn(args);
+      },
+    );
+
+    it.each([
+      ["diff", "--relative=lnk"],
+      ["diff", "--relative=lnk/a.txt"],
+      ["log", "--follow=file-lnk.txt"],
+      ["diff", "--relative=../outside"],
+      ["diff", "--relative=/abs/outside"],
+    ])(
+      "refuses `git %s`: a path attached to an option is checked like an operand",
+      async (...args) => {
+        await refusedBeforeSpawn(args);
+      },
+    );
+
+    it("refuses a path glued to a short option once it resolves outside the project", async () => {
+      await refusedBeforeSpawn(["log", "-Llnk/a.txt"]);
+      await refusedBeforeSpawn(["diff", "-U../outside"]);
+    });
+
+    it("still runs git with ordinary in-project operands, revisions and ranges", async () => {
+      mkdirSync(join(workspaceRoot, "src"));
+      writeFileSync(join(workspaceRoot, "src", "kept.txt"), "kept\n", "utf8");
+      symlinkSync(join(workspaceRoot, "src"), join(workspaceRoot, "inner-lnk"), "dir");
+      const allowed: readonly (readonly string[])[] = [
+        ["diff", "src/kept.txt"],
+        ["diff", "--", "src/kept.txt", "src"],
+        ["diff", "inner-lnk/kept.txt"],
+        ["log", "--oneline", "--", "src"],
+        ["log", "HEAD", "v1.0", "feature/x", "origin/main..HEAD", "main@{1}"],
+        ["show", "HEAD:src/kept.txt"],
+        ["diff", "--relative=src"],
+        ["diff", "--stat=120", "-U5", "HEAD~2...HEAD"],
+        ["log", "--format=%H", "-n", "3"],
+      ];
+      for (const args of allowed) {
+        const spawn = vi.fn<SpawnFn>(makeSpawn());
+        const manager = makeManager(spawn);
+        await manager.execute({ projectId: workspaceRoot, command: "git", args: [...args] });
+        expect(spawn).toHaveBeenCalledTimes(1);
+      }
+    });
+
+    it("does not refuse a revision for a denied-looking name that is no file in the project", async () => {
+      // The deny vocabulary applies to a path that exists on disk, never to a revision name.
+      const spawn = vi.fn<SpawnFn>(makeSpawn());
+      const manager = makeManager(spawn);
+      await manager.execute({
+        projectId: workspaceRoot,
+        command: "git",
+        args: ["log", "node_modules", ".env", "refs/heads/.git", "release/.aws"],
+      });
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses an existing operand the deny vocabulary names, by its real path", async () => {
+      writeFileSync(join(workspaceRoot, ".env"), "K=V\n", "utf8");
+      const spawn = vi.fn<SpawnFn>(makeSpawn());
+      const manager = makeManager(spawn);
+      await expect(
+        manager.execute({ projectId: workspaceRoot, command: "git", args: ["log", "--", ".env"] }),
+      ).rejects.toMatchObject({ code: "CWD_DENIED" });
+      expect(spawn).not.toHaveBeenCalled();
+    });
+  });
+
   it("rejects git -C / status even though the subcommand is otherwise read-only", async () => {
     const manager = makeManager();
     await expect(
