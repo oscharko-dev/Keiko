@@ -65,10 +65,10 @@ function normalizedMergeMethod(method: string | undefined): string | undefined {
 
 /** A command can name its repository and strategy in either order. Consume each qualifier once. */
 function mergeSuffix(text: string, input: GitHubEverydayWriteInput): boolean {
-  let suffix = text
-    .trim()
-    .toLowerCase()
-    .replace(/(?:^|\s+)(?:zusammen|bitte|please)$/u, "");
+  const words = text.trim().toLowerCase().split(/\s+/u);
+  const lastWord = words.at(-1);
+  if (lastWord === "zusammen" || lastWord === "bitte" || lastWord === "please") words.pop();
+  let suffix = words.join(" ");
   const slug = `${input.repository.owner}/${input.repository.name}`.toLowerCase();
   const location = MERGE_LOCATION.exec(suffix);
   if (location !== null) {
