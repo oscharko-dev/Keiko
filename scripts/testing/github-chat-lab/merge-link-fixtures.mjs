@@ -6,18 +6,24 @@ import { join } from "node:path";
 import { readLabJson, requireLab } from "./lab-session.mjs";
 import { expectGitHub } from "./lab-api.mjs";
 
-const PLAN = "release-2-4613-merge-link-fixtures.json";
 const MODES = ["governed-assist", "supervised-coding", "autonomous-delivery", "dual-link"];
 
+export function mergeFixtureSuffix(generation) {
+  if (generation === undefined) return "";
+  requireLab(/^[a-z0-9][a-z0-9-]{0,31}$/u.test(generation), "merge-fixture-generation-invalid");
+  return `-${generation}`;
+}
+
 /** Bind all fixture refs to a private per-session generation. Retries reuse their owned PR. */
-function fixturePrefix(session, repo) {
-  const path = join(session.directory, PLAN);
+function fixturePrefix(session, repo, generation) {
+  const planName = `release-2-4613-merge-link-fixtures${mergeFixtureSuffix(generation)}.json`;
+  const path = join(session.directory, planName);
   if (!existsSync(path))
     writeFileSync(path, JSON.stringify({ repositoryId: repo.id, id: randomUUID() }), {
       mode: 0o600,
       flag: "wx",
     });
-  const plan = readLabJson(session.directory, PLAN, "merge-fixture-generation-missing");
+  const plan = readLabJson(session.directory, planName, "merge-fixture-generation-missing");
   requireLab(
     plan.repositoryId === repo.id && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/u.test(plan.id),
     "merge-fixture-generation-mismatch",
@@ -63,9 +69,9 @@ async function fixtureChange(api, root, branch, stem) {
   );
 }
 
-export async function mergeLinkFixture(session, repo, api, mode) {
+export async function mergeLinkFixture(session, repo, api, mode, generation) {
   requireLab(MODES.includes(mode), "merge-fixture-mode-invalid");
-  const stem = `${fixturePrefix(session, repo)}-${mode}`;
+  const stem = `${fixturePrefix(session, repo, generation)}-${mode}`;
   const base = `${stem}-base`;
   const head = `${stem}-head`;
   const root = `/repos/${repo.full_name}`;

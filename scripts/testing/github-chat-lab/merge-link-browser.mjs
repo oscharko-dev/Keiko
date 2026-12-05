@@ -8,8 +8,9 @@ import { withResourceGuard } from "./resources.mjs";
 import { preflight } from "./preflight.mjs";
 import { expectGitHub } from "./lab-api.mjs";
 import { runLabCommand, browserFailure } from "./lab-cli.mjs";
-import { mergeLinkFixture } from "./merge-link-fixtures.mjs";
+import { mergeFixtureSuffix, mergeLinkFixture } from "./merge-link-fixtures.mjs";
 import { walkGitHubTurn, withGitHubLabBrowser } from "./everyday-browser-context.mjs";
+import { persistedTerminals } from "./everyday-browser-evidence.mjs";
 
 import { dualLinkWalk } from "./dual-link-browser.mjs";
 
@@ -29,9 +30,41 @@ async function nativePull(api, target) {
   return row;
 }
 
+async function verifyMerge(run, scenario, read, signal) {
+  const decline = { ...scenario, decline: true };
+  const refusedBefore = persistedTerminals(run.state, decline);
+  const completedBefore = persistedTerminals(run.state, scenario);
+  await walkGitHubTurn(run, decline, signal);
+  requireLab((await read()).merged === false, "declined-merge-changed-github");
+  requireLab(
+    persistedTerminals(run.state, decline) === refusedBefore + 1,
+    "merge-refusal-terminal-missing",
+  );
+  const result = await walkGitHubTurn(run, scenario, signal);
+  const after = await read();
+  requireLab(
+    after.state === "closed" &&
+      after.merged === true &&
+      /^[a-f0-9]{40}$/u.test(after.merge_commit_sha) &&
+      result.sha === after.merge_commit_sha &&
+      result.number === after.number,
+    "approved-merge-not-observed",
+  );
+  requireLab(
+    persistedTerminals(run.state, scenario) === completedBefore + 1,
+    "merge-completed-terminal-missing",
+  );
+}
+
 async function mergeWalk(options, access, mode, signal) {
   const api = access.reviewerApi;
-  const target = await mergeLinkFixture(options.session, access.repository, api, mode);
+  const target = await mergeLinkFixture(
+    options.session,
+    access.repository,
+    api,
+    mode,
+    options.generation,
+  );
   const read = () => nativePull(api, target);
   const live = await read();
   requireLab(live.state === "open" && live.merged === false, "merge-fixture-already-closed");
@@ -53,24 +86,28 @@ async function mergeWalk(options, access, mode, signal) {
         { name: "github_write", args: { operation: "github_merge_pull_request", ...fields } },
       ],
     });
-    await walkGitHubTurn(run, { ...scenario, decline: true }, signal);
-    requireLab((await read()).merged === false, "declined-merge-changed-github");
-    await walkGitHubTurn(run, scenario, signal);
-    const after = await read();
-    requireLab(
-      after.state === "closed" &&
-        after.merged === true &&
-        /^[a-f0-9]{40}$/u.test(after.merge_commit_sha),
-      "approved-merge-not-observed",
-    );
-    return { tool: "github.merge-pull-request", state: mode, passed: true, nativeStatus: 200 };
+    await verifyMerge(run, scenario, read, signal);
+    return {
+      tool: "github.merge-pull-request",
+      state: mode,
+      passed: true,
+      nativeStatus: 200,
+      persisted: true,
+    };
   });
 }
 
 async function main(args) {
-  const [githubDirectory, configPath, model, mode, jiraDirectory] = args;
+  const generationArg = args.at(-1);
+  const generation = generationArg?.startsWith("--generation=")
+    ? generationArg.slice("--generation=".length)
+    : undefined;
+  const suffix = mergeFixtureSuffix(generation);
+  const values = generation === undefined ? args : args.slice(0, -1);
+  const [githubDirectory, configPath, model, mode, jiraDirectory] = values;
   requireLab(
-    (args.length === 4 && MODES.includes(mode)) || (args.length === 5 && mode === "dual-link"),
+    (values.length === 4 && MODES.includes(mode)) ||
+      (values.length === 5 && mode === "dual-link" && generation === undefined),
     "usage-merge-browser-session-config-model-mode",
   );
   const modelFields = labModelEvidence(model, BROWSER_MODEL_ID);
@@ -78,7 +115,7 @@ async function main(args) {
   return withLabLock(session.directory, () =>
     withResourceGuard(async (signal) => {
       const access = await preflight(session, { signal });
-      const options = { session, configPath, model };
+      const options = { session, configPath, model, generation };
       const row =
         mode === "dual-link"
           ? await dualLinkWalk(options, access, jiraDirectory, signal)
@@ -90,7 +127,10 @@ async function main(args) {
         ...modelFields,
         cases: [row],
       });
-      privateJson(join(session.directory, `release-2-4613-merge-${mode}-evidence.json`), evidence);
+      privateJson(
+        join(session.directory, `release-2-4613-merge-${mode}-evidence${suffix}.json`),
+        evidence,
+      );
       return evidence;
     }),
   );
