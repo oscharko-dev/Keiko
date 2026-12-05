@@ -726,6 +726,28 @@ describe("TerminalExecutionManager — denials and validation", () => {
       },
     );
 
+    it("refuses an operand whose existence cannot be determined, before any spawn", async () => {
+      const fs = forwardWorkspaceFs(nodeWorkspaceFs);
+      const exists = fs.exists.bind(fs);
+      vi.spyOn(fs, "exists").mockImplementation((path) => {
+        if (path.endsWith("unreadable-name")) throw new Error("existence check failed");
+        return exists(path);
+      });
+      const spawn = vi.fn<SpawnFn>(makeSpawn());
+      const manager = makeManager(spawn, {
+        resolveWorkspaceRootAccess: () =>
+          grantedWorkspaceRootAccess({ kind: "ordinary", canonicalRoot: workspaceRoot, fs }),
+      });
+      await expect(
+        manager.execute({
+          projectId: workspaceRoot,
+          command: "git",
+          args: ["diff", "unreadable-name"],
+        }),
+      ).rejects.toMatchObject({ code: "COMMAND_DENIED" });
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
     it("refuses a path glued to a short option once it resolves outside the project", async () => {
       await refusedBeforeSpawn(["log", "-Llnk/a.txt"]);
       await refusedBeforeSpawn(["diff", "-U../outside"]);

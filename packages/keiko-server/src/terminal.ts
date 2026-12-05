@@ -671,11 +671,16 @@ function isFilesystemShapedGitOperand(operand: string): boolean {
   return isAbsolute(operand) || operand.split(/[\\/]/u).includes("..");
 }
 
+// An operand whose existence cannot be determined is refused: read as "no file" it would skip the
+// containment check it is asked for.
 function gitOperandExistsOnDisk(ctx: OperandValidationContext, operand: string): boolean {
   try {
     return ctx.fs.exists(resolvePath(ctx.cwd, operand));
   } catch {
-    return false;
+    throw new TerminalToolError(
+      "COMMAND_DENIED",
+      "Command operand could not be checked against the selected project.",
+    );
   }
 }
 
