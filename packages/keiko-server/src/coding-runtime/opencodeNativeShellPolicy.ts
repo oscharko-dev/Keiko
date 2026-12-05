@@ -1509,6 +1509,7 @@ function endPattern(source: Source, state: ListState): void {
 /** Reads one construct; false once the closing parenthesis of a `$(…)` or sub-shell is consumed. */
 function step(source: Source, state: ListState, closer: boolean): boolean {
   const char = charAt(source);
+  if (char === ")") finishWord(source, state);
   if (char === ")" && state.inPattern) {
     endPattern(source, state);
     return true;
@@ -1543,8 +1544,8 @@ function readList(source: Source, closer: boolean): void {
     const state = newListState();
     let open = true;
     while (open && source.pos < source.text.length) open = step(source, state, closer);
-    if ((open && closer) || state.caseDepth > 0 || state.casePhase !== "none") incomplete(source);
     finishCommand(source, state);
+    if ((open && closer) || state.caseDepth > 0 || state.casePhase !== "none") incomplete(source);
   }
   source.depth -= 1;
 }

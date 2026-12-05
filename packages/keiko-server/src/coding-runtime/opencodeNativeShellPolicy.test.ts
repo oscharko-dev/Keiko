@@ -850,6 +850,9 @@ describe("ordinary work is not refused as a reserved operation", () => {
     ["$(command -v node) x.js"],
     ["$(which python3) x.py"],
     ["`which node` x.js"],
+    ['case "$(uname)" in Darwin) echo mac;; Linux) echo linux;; esac'],
+    ['case "$x" in a) npm test;; b) npm run build;; esac'],
+    ["echo $(case $x in a) echo 1;; esac)"],
   ])("keeps %s as an ordinary command", (command) => {
     expect(effects([command]), command).toEqual(UNVETTED_EFFECTS);
   });
