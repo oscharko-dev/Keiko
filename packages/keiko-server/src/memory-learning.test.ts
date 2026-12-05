@@ -7,6 +7,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { CodingWorkbenchMode, NormalizedResponse } from "@oscharko-dev/keiko-contracts";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import type { MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
@@ -26,7 +27,9 @@ import {
   planLearningTurns,
 } from "./memory-learning.js";
 import type { PendingLearningMessage } from "./store/chatMemoryLearning.js";
-import { forgetStatementNotLearned } from "./memory-handlers.js";
+import { forgetStatementNotLearned, handleDeleteMemory } from "./memory-handlers.js";
+import { API_ROUTES, type RouteContext } from "./routes.js";
+import { mockRequest, mockResponse } from "./_support.js";
 import { learnStoredTurn } from "./memory-salience.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import {
@@ -235,6 +238,77 @@ function bodies(deps: UiHandlerDeps, chat: ChatFixture): readonly string[] {
     .sort();
 }
 
+function memoryRoute(id: string, operation: string, body: object): RouteContext {
+  return {
+    req: mockRequest({ body: JSON.stringify(body) }),
+    res: mockResponse().res,
+    params: { id },
+    url: new URL(`http://localhost/api/memory/${id}${operation}`),
+    correlationId: "memory-correction-test",
+  };
+}
+
+function replayLearnedTurn(
+  deps: UiHandlerDeps,
+  chat: ChatFixture,
+  turn: ReturnType<typeof writeTurn>,
+  content: string,
+): ReturnType<typeof learnStoredTurn> {
+  return learnStoredTurn(
+    deps,
+    {
+      request: { content, sourceMessageId: turn.userId, memory: { enabled: true } },
+      context: {
+        userId: "local-operator" as never,
+        workspaceId: chat.projectPath as never,
+        projectId: chat.projectPath as never,
+        conversationId: chat.chatId as never,
+      },
+      modelId: "gpt-test",
+      assistantText: "Noted.",
+      surface: "desktop",
+      correlationId: turn.assistantId,
+      parentCorrelationId: turn.assistantId,
+    },
+    new AbortController().signal,
+  );
+}
+
+it("forgets both wordings after correcting a learned fact through the window route", async () => {
+  const deps = makeDeps({ evidenceStore: createInMemoryEvidenceStore() });
+  const chat = makeChat(deps);
+  const original = "I write Atlas in Rust.";
+  const turn = writeTurn(deps, chat, original);
+  await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+  const [first] = learned(deps, chat);
+  if (first === undefined) throw new Error("Missing learned fact");
+  expect(first.body).toBe(original);
+  const correct = API_ROUTES.find(
+    ({ method, pattern }) => method === "POST" && pattern === "/api/memory/:id/correct",
+  );
+  expect(correct).toBeDefined();
+  if (correct === undefined) throw new Error("Missing correction route");
+  const reply = await correct.handler(
+    memoryRoute(first.id, "/correct", {
+      body: "I write Atlas in Swift.",
+      expectedUpdatedAt: first.updatedAt,
+    }),
+    deps,
+  );
+  expect(reply).toMatchObject({ status: 201, body: { correction: { status: "accepted" } } });
+  const [latest] = learned(deps, chat);
+  if (latest === undefined) throw new Error("Missing corrected fact");
+  expect(latest.id).not.toBe(first.id);
+  expect(vaultOf(deps).getMemory(first.id)?.status).toBe("superseded");
+  expect(
+    (await handleDeleteMemory(memoryRoute(latest.id, "", { acknowledged: true }), deps)).body,
+  ).toMatchObject({ count: 2 });
+  expect(vaultOf(deps).listTombstonesByScope(first.scope)).toHaveLength(2);
+  await replayLearnedTurn(deps, chat, turn, original);
+  writeTurn(deps, chat, original);
+  await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+  expect(bodies(deps, chat)).toEqual([]);
+});
 describe("planLearningTurns", () => {
   const row = (id: string, role: string, position: number): PendingLearningMessage => ({
     id,

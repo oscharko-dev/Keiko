@@ -157,11 +157,13 @@ function RecordContent({
 }
 
 export function MemoryDetail({
-  id,
+  id: requestedId,
   fetchMemoryImpl = fetchMemory,
   onBack,
 }: MemoryDetailProps): ReactNode {
   const t = useTranslate();
+  const [successor, setSuccessor] = useState<{ readonly original: string; readonly id: string }>();
+  const id = successor?.original === requestedId ? successor.id : requestedId;
   const [record, setRecord] = useState<MemoryRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [contentPending, setContentPending] = useState(false);
@@ -192,9 +194,12 @@ export function MemoryDetail({
   const handleRecordChange = useCallback(
     (updated: MemoryRecord | null): void => {
       if (updated === null) showRemovedRecord();
-      else if (removedIdRef.current !== id) setRecord(updated);
+      else if (removedIdRef.current !== id) {
+        if (updated.id !== id) setSuccessor({ original: requestedId, id: updated.id });
+        setRecord(updated);
+      }
     },
-    [id, showRemovedRecord],
+    [id, requestedId, showRemovedRecord],
   );
 
   // The forget/delete dialog tries to restore focus to its (now unmounted)

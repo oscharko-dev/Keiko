@@ -37,11 +37,12 @@ function unchangedSince(predecessor: MemoryRecord, seen: SeenFact): MemoryGraphP
   return { id: predecessor.id, expectedStatus: seen.status, expectedUpdatedAt: seen.updatedAt };
 }
 
-function replaceInOneTransaction(
+export function supersedeMemoryFact(
   vault: MemoryVaultStore,
   record: MemoryRecord,
   predecessor: MemoryRecord,
   seen: SeenFact,
+  reason = LEARNED_SUPERSESSION_REASON,
 ): LearnedSupersession {
   const nowMs = record.createdAt;
   const validity = supersededValidity(predecessor, nowMs);
@@ -56,7 +57,7 @@ function replaceInOneTransaction(
         id: predecessor.id,
         patch: {
           status: "superseded",
-          staleReason: LEARNED_SUPERSESSION_REASON,
+          staleReason: reason,
           ...(validity === null ? {} : { validity }),
         },
         nowMs,
@@ -72,7 +73,7 @@ function replaceInOneTransaction(
         toMemoryId: record.id,
         kind: "supersedes",
         createdAt: nowMs,
-        provenanceSummary: LEARNED_SUPERSESSION_REASON,
+        provenanceSummary: reason,
       },
     ],
   });
@@ -121,6 +122,6 @@ export function applyLearnedSupersession(
     return { record: vault.insertMemory(record), pendingApproval: false };
   }
   return record.status === "accepted"
-    ? replaceInOneTransaction(vault, record, predecessor, seen)
+    ? supersedeMemoryFact(vault, record, predecessor, seen)
     : proposeCorrection(vault, record, predecessor, seen);
 }

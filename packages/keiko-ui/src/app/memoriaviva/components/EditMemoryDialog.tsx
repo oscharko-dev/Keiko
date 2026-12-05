@@ -5,7 +5,7 @@ import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widge
 
 // Issue #211, #4214 — the form a person corrects what Keiko knows with. It edits the text only:
 // tags and sensitivity are Keiko's own bookkeeping and no longer a person's concern. Controlled:
-// the caller owns the record; this dialog calls editMemory and reports back.
+// the caller owns the record; this dialog saves a correction and reports its successor.
 //
 // WCAG: focus is trapped while open, first field receives focus on open, Escape closes.
 // focus-visible rings on all interactive elements. aria-modal on the dialog.
@@ -14,7 +14,7 @@ import { useCallback, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ChangeEvent, KeyboardEvent, ReactNode } from "react";
 import type { MemoryRecord } from "@oscharko-dev/keiko-contracts";
-import { editMemory } from "@/lib/memory-api";
+import { correctMemory } from "@/lib/memory-api";
 
 import { useDialogTabTrap } from "../../components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../../components/desktop/hooks/useModalInteractionLock";
@@ -25,7 +25,7 @@ interface EditMemoryDialogProps {
   readonly record: MemoryRecord;
   readonly onSave: (updated: MemoryRecord) => void;
   readonly onClose: () => void;
-  readonly editMemoryImpl?: typeof editMemory;
+  readonly correctMemoryImpl?: typeof correctMemory;
 }
 
 function bodyChanged(
@@ -40,7 +40,7 @@ export function EditMemoryDialog({
   record,
   onSave,
   onClose,
-  editMemoryImpl = editMemory,
+  correctMemoryImpl = correctMemory,
 }: EditMemoryDialogProps): ReactNode {
   const t = useTranslate();
   const [original] = useState(record);
@@ -98,7 +98,7 @@ export function EditMemoryDialog({
         trimmedBody === original.body.trim()
           ? record
           : (
-              await editMemoryImpl(record.id, {
+              await correctMemoryImpl(record.id, {
                 body: trimmedBody,
                 expectedUpdatedAt: record.updatedAt,
               })
@@ -110,7 +110,7 @@ export function EditMemoryDialog({
     } finally {
       setSaving(false);
     }
-  }, [contentChanged, body, original, record, editMemoryImpl, onSave, t]);
+  }, [contentChanged, body, original, record, correctMemoryImpl, onSave, t]);
 
   function saveErrorMessage(): string | null {
     return contentChanged ? t("memoria.dialog.editConflict") : error;

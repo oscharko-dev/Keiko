@@ -62,17 +62,22 @@ import {
   personMemoryTags,
   validateMemoryScope,
 } from "@oscharko-dev/keiko-contracts/runtime/memory";
-import type { UiHandlerDeps } from "./deps.js";
+import { currentAuditRedactString, type UiHandlerDeps } from "./deps.js";
 import type { ApiError, RouteContext, RouteResult } from "./routes.js";
 import { errorBody } from "./routes.js";
-import { assertMemoryAuditWritable } from "./memory-audit-handler.js";
+import { assertMemoryAuditWritable, recordMemoryAudit } from "./memory-audit-handler.js";
 import {
   MemoryCaptureProjectionReadError,
   projectMemoryCaptureDecisions,
   replayMemoryCaptureAuditLedger,
   type MemoryCaptureDecision,
 } from "./memory-capture-projection.js";
-import { embedMemoryText, refreshMemoryEmbeddingAfterBodyEdit } from "./memory-embedding.js";
+import {
+  embedAndStoreMemory,
+  embedMemoryText,
+  refreshMemoryEmbeddingAfterBodyEdit,
+} from "./memory-embedding.js";
+import { supersedeMemoryFact } from "./memory-learned-facts.js";
 import { memoryCapturePolicyForDeps } from "./memory-capture-policy.js";
 import { memoryTextSecretEgressRejectionReason } from "@oscharko-dev/keiko-memory-capture";
 import { readJsonRequestBodyOutcome, type JsonRequestBodyOutcome } from "./bounded-request-body.js";
@@ -1174,6 +1179,95 @@ export async function handleEditMemory(
       };
     }
     throw err;
+  }
+}
+
+function correctedRecord(existing: MemoryRecord, input: EditInput): MemoryRecord {
+  const nowMs = Math.max(Date.now(), existing.updatedAt + 1);
+  const successor = {
+    ...existing,
+    ...buildEditPatch(input, existing),
+    id: randomUUID() as MemoryId,
+    createdAt: nowMs,
+    updatedAt: nowMs,
+    validity: { validFrom: nowMs },
+  };
+  delete successor.payload;
+  delete successor.staleReason;
+  return successor;
+}
+
+async function commitMemoryCorrection(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  vault: MemoryVaultStore,
+  existing: MemoryRecord,
+  input: EditInput,
+): Promise<RouteResult> {
+  const reason = "The person corrected this memory.";
+  const candidate = correctedRecord(existing, input);
+  const { record } = supersedeMemoryFact(
+    vault,
+    candidate,
+    existing,
+    {
+      status: "accepted",
+      updatedAt: input.expectedUpdatedAt ?? existing.updatedAt,
+    },
+    reason,
+  );
+  logMemoryEditSettlement(ctx, 1, "updated");
+  recordMemoryAudit(
+    { evidenceStore: deps.evidenceStore, redactString: currentAuditRedactString(deps) },
+    {
+      schemaVersion: "1",
+      kind: "memory:superseded",
+      eventId: randomUUID(),
+      occurredAt: record.createdAt,
+      initiatorSurface: "memory-center",
+      summary: reason,
+      oldMemoryId: existing.id,
+      newMemoryId: record.id,
+      scope: record.scope,
+    },
+  );
+  await embedAndStoreMemory(deps, vault, record.id, record.body);
+  return {
+    status: 201,
+    body: { correction: redactMemory(deps, record), originalMemoryId: existing.id },
+  };
+}
+
+export async function handleCorrectMemory(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<RouteResult> {
+  const request = await readMemoryBodyRequest(ctx, deps);
+  if (isRouteResult(request)) return request;
+  const { vault, id, body } = request;
+  const input = parseEditInput(body);
+  if (isRouteResult(input)) return input;
+  const existing = vault.getMemory(id);
+  if (existing === undefined)
+    return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
+  if (!scopeAuthorized(existing.scope, authorizedMemoryScopes(deps, vault))) {
+    return forbiddenMemoryScopeResult();
+  }
+  if (typeof input.newBody !== "string" || input.newBody.trim() === existing.body.trim()) {
+    return { status: 400, body: errorBody("BAD_REQUEST", "Enter a new wording for this memory.") };
+  }
+  try {
+    return await commitMemoryCorrection(ctx, deps, vault, existing, input);
+  } catch (error) {
+    if (error instanceof MemoryStoragePreconditionError)
+      logMemoryEditSettlement(ctx, 1, "conflict");
+    return memoryMutationErrorBody(
+      deps,
+      handlerCorrelationId(ctx),
+      "memory.correct",
+      error,
+      "Failed to correct memory.",
+    );
   }
 }
 

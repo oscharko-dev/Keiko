@@ -172,6 +172,20 @@ export interface EditMemoryInput {
   readonly body?: string;
 }
 
+export async function correctMemory(
+  id: MemoryId,
+  input: EditMemoryInput & { readonly body: string },
+  fetchImpl = fetchJson<{ readonly correction: MemoryWindowRecord }>,
+): Promise<MemoryDetailResponse> {
+  const { correction } = await fetchImpl(`/api/memory/${encodeURIComponent(id)}/correct`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  reportMemoryWindowAction("entry corrected");
+  notifyMemoryVaultViewChange({ kind: "edited", ids: [id] });
+  return { memory: correction };
+}
+
 export async function editMemory(
   id: MemoryId,
   input: EditMemoryInput,
