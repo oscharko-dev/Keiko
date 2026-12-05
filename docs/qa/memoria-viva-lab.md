@@ -1258,8 +1258,9 @@ One row per measured run; raw results stay outside the repository. The corpus di
 `70097fbf6`.
 
 **The baseline of record is the row of 2026-11-21 at `bc57815cb` on the corpus `3bf4ca9da53e`** (owner
-decision of 2026-12-05). The two rows after it measure later product heads on the same corpus and are
-read against it. The rows of 2026-11-04 are the first baseline on a retired scenario set; no later
+decision of 2026-12-05). The later rows on the same corpus are read against it.
+The [MemoriaViva 2.1 comparison](memoria-viva-measurements.md#memoriaviva-21-capture-comparison)
+records the approval-free capture run and its per-class results. The rows of 2026-11-04 are the first baseline on a retired scenario set; no later
 row can be compared with them, and their raw results are lost.
 
 This row is the comparison point of the ledger, not the complete baseline procedure of
@@ -1280,6 +1281,7 @@ arm with memory on in Full access on one model pair. The three configurations, e
 | 2026-11-21 | bc57815cb    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 0.8955    | 0.9444 | 0.7042          | 0.9487     | 0.7059                 | 0                                                       |
 | 2026-11-21 | e0d1c5c9a    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 1         | 1      | 0.8779          | 0.9744     | 0.7647                 | 0                                                       |
 | 2026-12-05 | 5aa4cbd04    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 1         | 1      | 0.8826          | 0.9487     | 0.7647                 | 0                                                       |
+| 2026-12-05 | 876733cfd    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 0.9853    | 1      | 0.892           | 0.9744     | 0.7647                 | 0                                                       |
 
 <!-- memory-lab-ledger:end -->
 
