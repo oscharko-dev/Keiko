@@ -124,8 +124,13 @@ when the effective mode allows it. It can also purge tombstones that are older
 than the configured tombstone-retention threshold.
 
 An operator's retention policy deletes more than the paragraph above. It is off
-unless one of its variables is set, and both the route and the command apply
-it. With `KEIKO_MEMORY_RETENTION_MAX_AGE_DAYS`, a memory that was not changed
+unless one of its variables is set. The route, the command and the automatic
+maintenance pass of Chat apply it; that pass runs when memory is used in a chat
+turn, at most once every six hours, and is off with
+`KEIKO_MEMORY_AUTO_MAINTAIN=0`. A retention variable that is not a positive
+whole number fails the route with status 500 and the code
+`MEMORY_RETENTION_CONFIG_INVALID`; the automatic pass of Chat then skips only
+the retention step and still runs the rest of the maintenance. With `KEIKO_MEMORY_RETENTION_MAX_AGE_DAYS`, a memory that was not changed
 for that long is forgotten in every status, an accepted one and one kept as
 history included, also when its stated validity has not ended. With
 `KEIKO_MEMORY_RETENTION_MAX_RECORDS_PER_SCOPE`, the oldest memories of a scope
@@ -183,8 +188,9 @@ model gateway for memory-specific processing:
   call to another configured model with `KEIKO_MEMORY_SALIENCE_MODEL_ID`. This runs in a learning pass
   after the turn, never while the person waits (see
   [MemoriaViva learning passes](./memory/memoria-viva-learning-passes.md)). The call receives the person's text and the assistant's answer. Two
-  further inputs go with it. When the message leans on the one before it (a
-  pronoun or a bare correction, `mayResolvePreviousTurn`), the person's
+  further inputs go with it. When a clause of the message opens with a
+  thing-pronoun (Sie, Es, They, It) that may refer to the message before it
+  (`mayResolvePreviousTurn`), the person's
   preceding message of the same chat is added, if that turn also ran with
   memory on and the message passes the check described below. And up to eight facts Keiko already holds are added so the model
   can tell a correction from a new fact: the bodies of `accepted` and of still
