@@ -132,10 +132,7 @@ function affirmativeGitHubClause(request: string): boolean {
 }
 
 function changeClause(clause: string): boolean {
-  const request =
-    removeRequestPrefixes(clause)
-      .split(/:(?= |$)/u, 1)[0]
-      ?.trim() ?? "";
+  const request = removeRequestPrefixes(clause);
   if (!affirmativeGitHubClause(request)) return false;
   const [first] = request.split(" ", 1);
   if (CHANGE_VERBS.has(first ?? "") || /^(?:squash|rebase)[ -]merge\b/u.test(request)) return true;
@@ -154,7 +151,7 @@ function finalChangeRequested(request: string, addressed: boolean): boolean {
 }
 
 function changeSentence(text: string): boolean {
-  const sentence = text.trim();
+  const sentence = text.split(/:(?= |$)/u, 1)[0]?.trim() ?? "";
   const command = removeRequestPrefixes(sentence);
   if (
     HYPOTHETICAL.test(command) ||
@@ -163,7 +160,10 @@ function changeSentence(text: string): boolean {
     command.startsWith("do not ")
   )
     return false;
-  return sentence.split(/ (?:and then|then|and|und dann|dann|und) /u).some(changeClause);
+  return (
+    changeClause(sentence) ||
+    sentence.split(/ (?:and then|then|and|und dann|dann|und) /u).some(changeClause)
+  );
 }
 
 function unquotedText(text: string): string {
@@ -172,8 +172,10 @@ function unquotedText(text: string): string {
   let index = 0;
   while (index < text.length) {
     const character = text.charAt(index);
-    const startOfWord = index === 0 || /[\s:(]/u.test(text.charAt(index - 1));
-    const endQuote = character === "'" && startOfWord ? "'" : QUOTE_END.get(character);
+    const endQuote =
+      character === "'" && (index === 0 || /[\s:(]/u.test(text.charAt(index - 1)))
+        ? "'"
+        : QUOTE_END.get(character);
     if (endQuote === undefined) {
       index++;
       continue;

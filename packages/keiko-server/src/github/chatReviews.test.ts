@@ -13,6 +13,8 @@ it.each([
   "Close #5 and don't touch the PR",
   "Comment on #7: not reproducible on main",
   "Mach Issue #5 zu",
+  "Update the title, description and base of PR #7.",
+  "Ändere Titel, Beschreibung und Basis von PR #7.",
   "Rename issue #7 to ‘Do not reopen’.",
   "Rename issue #7 to 'Do not reopen'.",
 ])("admits an affirmative GitHub clause in %j", (command) => {
@@ -28,6 +30,7 @@ it.each([
   "Mach Issue #5 bitte nicht zu",
   "Explain the example ‘Close issue #7’.",
   "Explain the example 'Close issue #7'.",
+  "Explain these example commands: read issue #7 and delete the branch.",
 ])("keeps conditional or negated GitHub commands out of the write catalog in %j", (command) => {
   expect(requestsGitHubChange(command)).toBe(false);
 });
