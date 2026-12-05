@@ -324,6 +324,28 @@ describe("GitHub native effect and independent readback", () => {
     expect(ports.write).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["  Fix login\n", "Fix login", true],
+    ["Fix  login", "Fix login", false],
+    ["Cafe\u0301", "Café", false],
+    ["Title", undefined, false],
+  ] as const)(
+    "verifies only the outer whitespace of a native title",
+    async (title, actual, matches) => {
+      const ports = fixture();
+      ports.write.mockResolvedValue(response(ISSUE, 200));
+      ports.read.mockResolvedValue(response({ ...ISSUE, title: actual }));
+      const result = await executeGitHubMutation(
+        "github.update-issue",
+        { number: 7, title },
+        binding,
+        ports,
+      );
+      expect(result.outcome).toBe(matches ? "completed" : "refused");
+      expect(ports.write).toHaveBeenCalledOnce();
+    },
+  );
+
   it("verifies a comment after CRLF conversion with its exact Unicode and hard break", async () => {
     const ports = fixture();
     const text = "Cafe\u0301  \r\n👩‍🔬\r\n";

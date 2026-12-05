@@ -55,14 +55,22 @@ function matchesBody(expected: unknown, actual: unknown): boolean {
   );
 }
 
+function matchesTitle(expected: unknown, actual: unknown): boolean {
+  return (
+    typeof expected === "string" && typeof actual === "string" && expected.trim() === actual.trim()
+  );
+}
+
+function matchesMilestone(expected: unknown, actual: unknown): boolean {
+  if (expected === undefined) return true;
+  return expected === (actual === null ? null : gitHubJsonObject(actual)?.number);
+}
+
 function matchesIssue(row: Row, args: CatalogJsonObject): boolean {
-  if (!["title", "state"].every((key) => args[key] === undefined || row[key] === args[key]))
-    return false;
+  if (args.title !== undefined && !matchesTitle(args.title, row.title)) return false;
+  if (args.state !== undefined && row.state !== args.state) return false;
   if (args.body !== undefined && !matchesBody(args.body, row.body)) return false;
-  if (args.milestone !== undefined) {
-    const milestone = row.milestone === null ? null : gitHubJsonObject(row.milestone)?.number;
-    if (milestone !== args.milestone) return false;
-  }
+  if (!matchesMilestone(args.milestone, row.milestone)) return false;
   return (
     matchesNames(args.labels, row.labels, "name", "exact") &&
     matchesNames(args.assignees, row.assignees, "login", "exact")
