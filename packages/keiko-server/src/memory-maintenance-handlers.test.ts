@@ -438,13 +438,12 @@ describe("handleRunMaintenance", () => {
       memoryRetentionPolicy({
         KEIKO_MEMORY_RETENTION_MAX_AGE_DAYS: "30",
         KEIKO_MEMORY_RETENTION_MAX_RECORDS_PER_SCOPE: "5000",
-        KEIKO_MEMORY_RETENTION_EXPIRE_PROPOSALS_AFTER_DAYS: "14",
+        KEIKO_MEMORY_RETENTION_EXPIRE_PROPOSALS_AFTER_DAYS: "0",
         KEIKO_MEMORY_RETENTION_PURGE_FORGOTTEN_AFTER_DAYS: "365",
       }),
     ).toEqual({
       maxAgeMs: 30 * DAY,
       maxRecordsPerScope: 5000,
-      expireProposalsAfterMs: 14 * DAY,
       purgeForgottenAfterMs: 365 * DAY,
     });
   });

@@ -1189,7 +1189,10 @@ function buildMemoryReadOps(db: DatabaseSync, opts: ResolvedOptions): MemoryRead
       gateMemoryScope({ kind: "user", userId });
       return readStandingProfile(userId, options);
     },
-    getMemory: (id: MemoryId): MemoryRecord | undefined => getMemoryRow(db, id, opts.cipher),
+    getMemory: (id, scopes): MemoryRecord | undefined => {
+      for (const scope of scopes ?? []) gateMemoryScope(scope);
+      return getMemoryRow(db, id, opts.cipher, scopes);
+    },
     listMemoryScopes: (): readonly MemoryScope[] => listMemoryScopeRows(db),
     listMemoryCenterPage: (options): MemoryCenterPage => readMemoryCenterPage(db, opts, options),
     listMemoriesAcrossScopes: (

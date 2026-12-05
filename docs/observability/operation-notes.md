@@ -687,6 +687,17 @@ events. Refused prompts retain measured bounds, and generated/reused drafts shar
 records the previous and current personal settings after a successful write. Both operations carry
 only closed values.
 
+`memory.capture.decision` records the resulting capture or policy refusal without the wording. The
+closed refusal reasons include `operator-restriction`, `mode-restriction` and `unattested-recap`.
+`memory.vault.records.selected` records `metadataMatchCount` before paging, `selectedCount` for the
+result and `listDecodedCount` and `profileDecodedCount` for the bodies opened by each selection.
+`decodedCount` is their sum, including separately opened copies of a row. A `clear-preview` reads
+only metadata. The `review-queue` selection value remains readable in logs from older installations.
+
+MemoriaViva window mutation stages group start, failure when applicable, and settlement under one
+client correlation. Delete, clear, correct, pin and unpin report the elapsed time until the request
+settles. The stage evidence contains no entry text, identifier or search query.
+
 Expected Memory capability states and salience extraction/capture summaries use the registered
 `server.diagnostic.observation` timeline at info, without an error kind or automatic failure incident
 (#4247). Producers explicitly declare `diagnosticOutcome: "routine"`; unclassified diagnostics and

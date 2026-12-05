@@ -170,8 +170,16 @@ export function getMemoryRow(
   db: DatabaseSync,
   id: MemoryId,
   cipher: MemoryContentCipher,
+  scopes?: readonly MemoryScope[],
 ): MemoryRecord | undefined {
-  const row = cachedPrepare(db, SELECT_BY_ID_SQL).get(id) as unknown as MemoryRow | undefined;
+  const query = scopes === undefined ? undefined : buildScopesClause(scopes);
+  if (scopes !== undefined && query === undefined) return undefined;
+  const sql =
+    query === undefined
+      ? SELECT_BY_ID_SQL
+      : `${SELECT_BY_ID_SQL} AND ${query.clauses.join(" AND ")}`;
+  const row = cachedPrepare(db, sql).get(id, ...(query?.params ?? [])) as unknown as
+    MemoryRow | undefined;
   return row === undefined ? undefined : decodeMemoryRow(row, cipher);
 }
 

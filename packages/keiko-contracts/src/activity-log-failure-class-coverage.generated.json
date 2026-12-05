@@ -46085,6 +46085,24 @@
               "required": true
             },
             {
+              "name": "listDecodedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "metadataMatchCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "profileDecodedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "selectedCount",
               "type": "integer",
               "dataClass": "count",

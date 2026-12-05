@@ -380,10 +380,12 @@ const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
 const RETENTION_ENV_FIELDS = {
   maxAgeMs: ["KEIKO_MEMORY_RETENTION_MAX_AGE_DAYS", MILLIS_PER_DAY],
   maxRecordsPerScope: ["KEIKO_MEMORY_RETENTION_MAX_RECORDS_PER_SCOPE", 1],
-  expireProposalsAfterMs: ["KEIKO_MEMORY_RETENTION_EXPIRE_PROPOSALS_AFTER_DAYS", MILLIS_PER_DAY],
   purgeForgottenAfterMs: ["KEIKO_MEMORY_RETENTION_PURGE_FORGOTTEN_AFTER_DAYS", MILLIS_PER_DAY],
 } as const satisfies Readonly<
-  Record<keyof MemoryRetentionPolicy, readonly [envName: string, multiplier: number]>
+  Record<
+    Exclude<keyof MemoryRetentionPolicy, "expireProposalsAfterMs">,
+    readonly [envName: string, multiplier: number]
+  >
 >;
 
 function positiveIntegerEnv(env: EnvSource, name: string, multiplier: number): number | undefined {

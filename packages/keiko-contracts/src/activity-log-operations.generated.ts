@@ -42091,7 +42091,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["list", "review-queue"],
+        values: ["list", "review-queue", "clear-preview"],
       },
       decodedCount: {
         type: "integer",
@@ -42102,6 +42102,21 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: true,
+      },
+      metadataMatchCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      listDecodedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      profileDecodedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
     },
     causal: "correlation",

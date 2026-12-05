@@ -3284,6 +3284,80 @@ describe("the personal memory window (#4214)", () => {
       handleListMemories(makeCtx("/api/memory?view=personal" + suffix, {}), tombstoneDeps(vault)),
     );
   }
+  it("enforces memory grants on legacy list, search and detail before looking up chat titles", () => {
+    const vault = makeVault();
+    const unrestricted = makeDeps({ memoryVault: vault });
+    const projectPath = realpathSync(tmpdir());
+    unrestricted.store.createProject(projectPath, "Synthetic project");
+    const chat = unrestricted.store.createChat(
+      projectPath,
+      "Restricted source chat",
+      "fixture-model",
+    );
+    const row = makeMemory("restricted", "Scoped synthetic fact");
+    const hidden = vault.insertMemory({
+      ...row,
+      provenance: { ...row.provenance, sourceConversationId: chat.id as MemoryConversationId },
+    });
+    vault.insertMemory(makeMemory("visible", "Scoped synthetic preference", { scope: personal }));
+    const detail = makeCtx("/api/memory/restricted", {}, { id: hidden.id });
+    expect(asJson(handleGetMemory(detail, unrestricted)).memory).toMatchObject({
+      sourceChatTitle: chat.title,
+    });
+    const lookup = vi.spyOn(unrestricted.store, "findChatById");
+    const restricted: UiHandlerDeps = {
+      ...unrestricted,
+      memoryAuthorization: {
+        reviewerId: reviewerId("limited"),
+        authorizedScopes: () => [personal],
+      },
+    };
+    for (const suffix of ["", "?q=scoped", "?view=personal"]) {
+      const result = handleListMemories(makeCtx(`/api/memory${suffix}`, {}), restricted);
+      expect(JSON.stringify(result.body)).not.toContain(chat.title);
+      expect(asJson(result).total).toBeLessThanOrEqual(1);
+    }
+    expect(handleGetMemory(detail, restricted).status).toBe(404);
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [1000, 0],
+    [0, 1],
+  ])(
+    "counts actual list and profile body reads for %d unpinned and %d pinned entries",
+    (list, pinned) => {
+      const vault = makeVault();
+      for (let index = 0; index < list; index += 1) {
+        vault.insertMemory(
+          makeMemory(`list-${String(index)}`, "Synthetic fact", {
+            scope: personal,
+            type: "semantic-fact",
+          }),
+        );
+      }
+      if (pinned > 0)
+        vault.insertMemory(
+          makeMemory("pinned", "Synthetic pinned fact", { scope: personal, pinned: true }),
+        );
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "debug" }));
+      try {
+        expect(personalList(vault, "&limit=50").total).toBe(list);
+      } finally {
+        resetServerLogger();
+      }
+      const line = sink.events.find((event) => event.op === "memory.vault.records.selected");
+      const recordsRead = Math.min(50, list);
+      expect(line?.extra).toMatchObject({
+        metadataMatchCount: list,
+        decodedCount: recordsRead + pinned,
+        listDecodedCount: recordsRead,
+        profileDecodedCount: pinned,
+        selectedCount: recordsRead,
+      });
+    },
+  );
   it("uses the answer selector for the profile and pages everything else within the person's scope", () => {
     const vault = makeVault();
     vault.insertMemory(makeMemory("selected-profile", "Synthetic preference", { scope: personal }));

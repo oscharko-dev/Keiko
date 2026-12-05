@@ -233,7 +233,7 @@ export interface MemoryVaultStore {
   readonly updateMemory: (id: MemoryId, patch: MemoryUpdatePatch, nowMs: number) => MemoryRecord;
   readonly updateMemories: (updates: readonly MemoryBatchUpdate[]) => readonly MemoryRecord[];
   readonly applyGraphMutation: (mutation: MemoryGraphMutation) => MemoryGraphMutationResult;
-  readonly getMemory: (id: MemoryId) => MemoryRecord | undefined;
+  readonly getMemory: (id: MemoryId, scopes?: readonly MemoryScope[]) => MemoryRecord | undefined;
   readonly deleteMemory: (id: MemoryId, options: DeleteMemoryOptions) => void;
   readonly deleteMemories: (
     deletes: readonly MemoryBatchDelete[],

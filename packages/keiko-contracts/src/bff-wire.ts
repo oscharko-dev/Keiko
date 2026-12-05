@@ -1348,6 +1348,8 @@ export interface MemoryWindowClearPreviewWire {
   readonly revision: string;
 }
 
+export type MemoryJournalForgetterSurfaceWire = "memory-center" | "chat-statement";
+
 export interface ConversationStandingProfileWire {
   readonly entries: readonly ConversationStandingProfileEntryWire[];
   readonly tokens: number;

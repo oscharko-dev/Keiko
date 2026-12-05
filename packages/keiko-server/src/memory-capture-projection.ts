@@ -16,6 +16,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/memory";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { isPersonForgetterSurface } from "@oscharko-dev/keiko-memory-vault";
+import type { MemoryJournalForgetterSurfaceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { RejectionReason, SalienceDropReason } from "@oscharko-dev/keiko-memory-capture";
 import { auditRunIdFor, RUNID_PREFIX, verifyMemoryAuditHashChain } from "./memory-audit-handler.js";
 import { memoryScopeKey, sanitizeMemoryScope } from "./memory-scope-sanitizer.js";
@@ -99,6 +100,7 @@ export const CAPTURE_DECISION_REASONS: readonly MemoryCaptureDecisionReason[] = 
 
 export interface MemoryCaptureDecisionProvenance {
   readonly sourceSurface?: MemoryRecord["provenance"]["sourceSurface"];
+  readonly forgetterSurface?: MemoryJournalForgetterSurfaceWire;
   readonly initiatorSurface: MemoryAuditInitiatorSurface;
   readonly sourceKind: MemorySourceKind;
 }
@@ -314,7 +316,8 @@ function projectForgetEvent(
   ledgerOrder: number,
   allowedScopeKeys: ReadonlySet<string>,
 ): IndexedDecision | null {
-  if (!event.tombstoned || !isPersonForgetterSurface(event.forgetterSurface)) return null;
+  const { forgetterSurface } = event;
+  if (!event.tombstoned || !isPersonForgetterSurface(forgetterSurface)) return null;
   if (!allowedScopeKeys.has(auditScopeKey(event.scope))) return null;
   return {
     decision: {
@@ -324,6 +327,7 @@ function projectForgetEvent(
       provenance: {
         initiatorSurface: event.initiatorSurface,
         sourceKind: "explicit-user-instruction",
+        forgetterSurface,
       },
       occurredAt: event.occurredAt,
       reason: "forgotten-by-person",

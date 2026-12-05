@@ -47,7 +47,18 @@ export function standingProfileForUser(
   nowMs: number,
   caps: StandingProfileCaps = DEFAULT_STANDING_PROFILE_CAPS,
 ): StandingProfile {
-  if (caps.maxEntries === 0 || caps.maxTokens === 0) return EMPTY_STANDING_PROFILE;
+  return readStandingProfileForUser(vault, userId, nowMs, caps).profile;
+}
+
+export function readStandingProfileForUser(
+  vault: MemoryVaultStore,
+  userId: UserId,
+  nowMs: number,
+  caps: StandingProfileCaps = DEFAULT_STANDING_PROFILE_CAPS,
+): { readonly profile: StandingProfile; readonly decodedCount: number } {
+  if (caps.maxEntries === 0 || caps.maxTokens === 0) {
+    return { profile: EMPTY_STANDING_PROFILE, decodedCount: 0 };
+  }
   const ordered = vault.listStandingProfileCandidates(userId, {
     types: STANDING_PROFILE_TYPES,
     minConfidenceExclusive: DEFAULT_STALE_CONFIDENCE_THRESHOLD,
@@ -62,7 +73,7 @@ export function standingProfileForUser(
     profile = selectStandingProfile(candidates, nowMs, caps);
     if (profile.entries.length >= caps.maxEntries) break;
   }
-  return profile;
+  return { profile, decodedCount: candidates.length };
 }
 
 export function standingProfileWire(profile: StandingProfile): ConversationStandingProfileWire {

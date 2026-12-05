@@ -1,7 +1,7 @@
 import { MIGRATIONS } from "./schema.js";
 import { insertPreV17MemoryRow, TEST_CIPHER } from "./_support.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
@@ -483,6 +483,26 @@ describe("deleting a record inside a supersession lineage (#4223)", () => {
     expect(later(v, "a")).toEqual(["d"]);
     expect(later(v, "x")).toEqual([]);
     v.close();
+  });
+
+  it.each([32, 64, 128])("queries neighbours linearly when clearing all %d revisions", (length) => {
+    const vault = openVault(freshDir());
+    const ids = Array.from({ length }, (_, index) => `revision-${String(index)}`);
+    chain(vault, ids);
+    const statements = vi.spyOn(StatementSync.prototype, "all");
+    try {
+      expect(vault.deleteMemories(ids.map((id) => ({ id: id as MemoryId, options })))).toHaveLength(
+        length,
+      );
+      const neighbourQueries = statements.mock.contexts.filter((statement) =>
+        statement.sourceSQL.includes("AND kind = 'supersedes' ORDER BY created_at ASC"),
+      );
+      expect(neighbourQueries.length).toBeLessThanOrEqual(length * 2);
+      expect(vault.listMemoriesAcrossScopes(vault.listMemoryScopes())).toEqual([]);
+    } finally {
+      statements.mockRestore();
+      vault.close();
+    }
   });
 
   it("never bridges across a record of another scope", () => {

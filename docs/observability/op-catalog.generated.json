@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "9132e0073d54c362c9061640a5d44f2387e1aa41f53c31bb1f5e4fe151f9fb62",
+    "catalogDigest": "f760121184ab84447085a8e6213e8398aa057397813b8333a34cc893b3929332",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -42608,7 +42608,7 @@
         "proofIds": ["memory-vault.store.encryption-checkpoint-degraded.state"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-memory-vault/src/schema.ts:77",
-        "emitterSites": ["packages/keiko-memory-vault/src/schema.ts:532"]
+        "emitterSites": ["packages/keiko-memory-vault/src/schema.ts:535"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43027,8 +43027,8 @@
         "failureClasses": ["memory-edit-conflict"],
         "proofIds": ["memory.edit.settled.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/memory-handlers.ts:152",
-        "emitterSites": ["packages/keiko-server/src/memory-handlers.ts:182"]
+        "registrationSite": "packages/keiko-server/src/memory-handlers.ts:165",
+        "emitterSites": ["packages/keiko-server/src/memory-handlers.ts:195"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43736,7 +43736,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["list", "review-queue"]
+            "values": ["list", "review-queue", "clear-preview"]
           },
           "decodedCount": {
             "type": "integer",
@@ -43747,6 +43747,21 @@
             "type": "integer",
             "dataClass": "count",
             "required": true
+          },
+          "metadataMatchCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "listDecodedCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "profileDecodedCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
           }
         },
         "causal": "correlation",
@@ -43755,8 +43770,8 @@
         "failureClasses": ["memory-vault-selection"],
         "proofIds": ["memory.vault.records.selected.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/memory-handlers.ts:113",
-        "emitterSites": ["packages/keiko-server/src/memory-handlers.ts:144"]
+        "registrationSite": "packages/keiko-server/src/memory-handlers.ts:116",
+        "emitterSites": ["packages/keiko-server/src/memory-handlers.ts:157"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -115271,6 +115286,24 @@
                   "required": true
                 },
                 {
+                  "name": "listDecodedCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "metadataMatchCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "profileDecodedCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
                   "name": "selectedCount",
                   "type": "integer",
                   "dataClass": "count",
@@ -130229,7 +130262,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1956",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1931",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -130534,7 +130567,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-handlers.ts:223",
+      "site": "packages/keiko-server/src/memory-handlers.ts:236",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131009,7 +131042,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2337",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2312",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -131107,7 +131140,7 @@
     {
       "op": "chat.memory.auto-maintenance",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1485",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1483",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -134645,7 +134678,7 @@
     {
       "op": "memory.edit.settled",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-handlers.ts:155",
+      "site": "packages/keiko-server/src/memory-handlers.ts:168",
       "package": "keiko-server"
     },
     {
@@ -134731,7 +134764,7 @@
     {
       "op": "memory.maintenance.autonomy-mode",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-maintenance-handlers.ts:599",
+      "site": "packages/keiko-server/src/memory-maintenance-handlers.ts:601",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -134744,7 +134777,7 @@
     {
       "op": "memory.maintenance.retention-policy",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-maintenance-handlers.ts:618",
+      "site": "packages/keiko-server/src/memory-maintenance-handlers.ts:620",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -134791,7 +134824,7 @@
     {
       "op": "memory.vault.records.selected",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-handlers.ts:116",
+      "site": "packages/keiko-server/src/memory-handlers.ts:119",
       "package": "keiko-server"
     },
     {

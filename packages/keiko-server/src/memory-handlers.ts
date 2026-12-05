@@ -92,7 +92,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { getServerLogger } from "./observability/index.js";
 import { PRIVATE_MEMORY_SCOPE } from "./memory-conversation-context.js";
-import { standingProfileForUser } from "./memory-profile.js";
+import { readStandingProfileForUser } from "./memory-profile.js";
 import { earlierValues, hasStoredSuccessor } from "./memory-lineage.js";
 import { logExplicitMemoryForget } from "./memory-explicit-statement-log.js";
 
@@ -125,10 +125,13 @@ const MEMORY_VAULT_RECORDS_SELECTED = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["list", "review-queue"],
+      values: ["list", "review-queue", "clear-preview"],
     },
     decodedCount: { type: "integer", dataClass: "count", required: true },
     selectedCount: { type: "integer", dataClass: "count", required: true },
+    metadataMatchCount: { type: "integer", dataClass: "count", required: false },
+    listDecodedCount: { type: "integer", dataClass: "count", required: false },
+    profileDecodedCount: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -138,16 +141,23 @@ const MEMORY_VAULT_RECORDS_SELECTED = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+interface VaultSelectionCounts {
+  readonly metadataMatchCount: number;
+  readonly listDecodedCount: number;
+  readonly profileDecodedCount: number;
+  readonly selectedCount: number;
+}
+
 function logVaultRecordSelection(
   ctx: RouteContext,
-  decodedCount: number,
-  selectedCount: number,
+  selection: "list" | "clear-preview",
+  counts: VaultSelectionCounts,
 ): void {
   getServerLogger().debug(() =>
     activityLogEvent(
       MEMORY_VAULT_RECORDS_SELECTED,
       { correlationId: handlerCorrelationId(ctx) },
-      { selection: "list", decodedCount, selectedCount },
+      { selection, decodedCount: counts.listDecodedCount + counts.profileDecodedCount, ...counts },
     ),
   );
 }
@@ -713,6 +723,7 @@ function personalMemoryScopes(deps: UiHandlerDeps): readonly MemoryScope[] {
 interface MemoryWindowView {
   readonly scopes: readonly MemoryScope[];
   readonly profile: readonly PersonalMemoryProfileEntryWire[];
+  readonly profileDecodedCount: number;
 }
 
 function windowScopes(deps: UiHandlerDeps, vault: MemoryVaultStore): readonly MemoryScope[] {
@@ -763,12 +774,17 @@ function assertWindowClearRevision(
 
 function personalMemoryView(deps: UiHandlerDeps, vault: MemoryVaultStore): MemoryWindowView {
   const scopes = windowScopes(deps, vault);
-  const entries = scopeAuthorized(PRIVATE_MEMORY_SCOPE, scopes)
-    ? standingProfileForUser(vault, PRIVATE_MEMORY_SCOPE.userId, Date.now()).entries
-    : [];
+  const selected = scopeAuthorized(PRIVATE_MEMORY_SCOPE, scopes)
+    ? readStandingProfileForUser(vault, PRIVATE_MEMORY_SCOPE.userId, Date.now())
+    : undefined;
   return {
     scopes,
-    profile: entries.map(({ id, text, pinned }) => ({ memoryId: id, text, pinned })),
+    profile: (selected?.profile.entries ?? []).map(({ id, text, pinned }) => ({
+      memoryId: id,
+      text,
+      pinned,
+    })),
+    profileDecodedCount: selected?.decodedCount ?? 0,
   };
 }
 
@@ -795,8 +811,9 @@ function listWindowCandidates(
 function readMemoryListPage(
   vault: MemoryVaultStore,
   params: LegacyListParams,
+  scopes: readonly MemoryScope[] | undefined,
   view?: MemoryWindowView,
-): MemoryCenterPage & { readonly decodedCount: number } {
+): MemoryCenterPage & Pick<VaultSelectionCounts, "metadataMatchCount" | "listDecodedCount"> {
   const { query, limit, offset } = params;
   const scopeKinds = params.scopeKinds as readonly MemoryScopeKind[];
   const type = params.types as readonly MemoryType[];
@@ -811,25 +828,26 @@ function readMemoryListPage(
       sensitivity,
       limit,
       offset,
+      ...(scopes === undefined ? {} : { scopes }),
       ...(view === undefined
         ? {}
         : {
-            scopes: view.scopes,
             includeRecord: (record): boolean => windowRecord(record) && !profileIds.has(record.id),
           }),
     });
-    return { ...page, decodedCount: page.total };
+    return { ...page, metadataMatchCount: page.total, listDecodedCount: page.memories.length };
   }
   const filters = { scopeKinds, types: type, statuses: status, sensitivities: sensitivity };
   const candidates =
     view === undefined
-      ? listMemoryCandidates(vault, filters)
+      ? listMemoryCandidates(vault, filters, scopes)
       : listWindowCandidates(vault, filters, view.scopes);
   const matches = sortMemories(candidates.filter((record) => memoryMatchesQuery(record, query)));
   return {
     memories: matches.slice(offset, offset + limit),
     total: matches.length,
-    decodedCount: candidates.length,
+    metadataMatchCount: candidates.length,
+    listDecodedCount: candidates.length,
   };
 }
 
@@ -841,8 +859,14 @@ function handleLegacyMemories(
   personal: boolean,
 ): RouteResult {
   const view = personal ? personalMemoryView(deps, vault) : undefined;
-  const page = readMemoryListPage(vault, params, view);
-  logVaultRecordSelection(ctx, page.decodedCount, page.memories.length);
+  const scopes = view?.scopes ?? deps.memoryAuthorization?.authorizedScopes();
+  const page = readMemoryListPage(vault, params, scopes, view);
+  logVaultRecordSelection(ctx, "list", {
+    metadataMatchCount: page.metadataMatchCount,
+    listDecodedCount: page.listDecodedCount,
+    profileDecodedCount: view?.profileDecodedCount ?? 0,
+    selectedCount: page.memories.length,
+  });
   return {
     status: 200,
     body: {
@@ -865,7 +889,14 @@ export function handleListMemories(ctx: RouteContext, deps: UiHandlerDeps): Rout
   try {
     const personal = ctx.url.searchParams.get("view") === "personal";
     if (personal && ctx.url.searchParams.get("summary") === "clear") {
-      return { status: 200, body: windowClearPreview(deps, vault) };
+      const preview = windowClearPreview(deps, vault);
+      logVaultRecordSelection(ctx, "clear-preview", {
+        metadataMatchCount: preview.count,
+        listDecodedCount: 0,
+        profileDecodedCount: 0,
+        selectedCount: 0,
+      });
+      return { status: 200, body: preview };
     }
     if (params.kind === "recent") return handleRecentMemories(deps, vault, params, personal);
     return handleLegacyMemories(ctx, deps, vault, params, personal);
@@ -975,7 +1006,7 @@ export function handleGetMemory(ctx: RouteContext, deps: UiHandlerDeps): RouteRe
   }
 
   try {
-    const record = vault.getMemory(id as MemoryId);
+    const record = vault.getMemory(id as MemoryId, deps.memoryAuthorization?.authorizedScopes());
     if (record === undefined) {
       return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
     }

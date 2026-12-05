@@ -288,26 +288,27 @@ the system can still replay a pending forget. Turning memory off keeps existing 
 tombstones. The operator can inspect the resolved state and its deciding switch through
 `GET /api/memory/enablement` using an authorized app session.
 
-| Variable                                             | Effect                                                                                                                       | Default                                            |
-| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `KEIKO_MEMORY_DIR`                                   | Vault directory (absolute path)                                                                                              | `<KEIKO_STATE_DIR>/memory`, else `~/.keiko/memory` |
-| `KEIKO_MEMORY_KEY`                                   | Vault key, base64 of 32 bytes; wins over Keychain and key file                                                               | unset                                              |
-| `KEIKO_MEMORY`                                       | Deployment-wide recall and learning ceiling. `off` and invalid values disable both.                                          | unset (permits the existing opt-in)                |
-| `KEIKO_MEMORY_LEARNING_IDLE_MS`                      | Pause before a learning pass, 0 to 3,600,000; invalid is ignored                                                             | 15000                                              |
-| `KEIKO_MEMORY_SALIENCE_MODEL_ID`                     | Model that extracts facts                                                                                                    | the chat's selected model                          |
-| `KEIKO_MEMORY_FUSION`                                | `weighted-sum` replaces reciprocal rank fusion                                                                               | reciprocal rank fusion                             |
-| `KEIKO_MEMORY_EMBEDDING_CALIBRATION`                 | JSON object of per-model floors and thresholds                                                                               | built-in values                                    |
-| `KEIKO_MEMORY_AUTO_MAINTAIN`                         | `0` turns off the maintenance pass in the chat path                                                                          | on                                                 |
-| `KEIKO_MEMORY_SEMANTICIZATION`                       | `1` gives each type its own decay half-life ([ADR-0117](../adr/ADR-0117-type-aware-memory-decay-semanticization.md))         | off                                                |
-| `KEIKO_MEMORY_AUTO_LINK`                             | `1` links related memories when a fact is stored                                                                             | off                                                |
-| `KEIKO_MEMORY_RETENTION_MAX_AGE_DAYS`                | Forget records not updated for this many days                                                                                | unset                                              |
-| `KEIKO_MEMORY_RETENTION_MAX_RECORDS_PER_SCOPE`       | Keep at most this many unpinned records per scope                                                                            | unset                                              |
-| `KEIKO_MEMORY_RETENTION_EXPIRE_PROPOSALS_AFTER_DAYS` | Forget proposals older than this many days                                                                                   | unset                                              |
-| `KEIKO_MEMORY_RETENTION_PURGE_FORGOTTEN_AFTER_DAYS`  | Delete tombstones older than this many days                                                                                  | unset                                              |
-| `KEIKO_MEMORY_CONFLICT_ADVISORY`                     | `1` lets a model advise on consolidation items ([ADR-0120](../adr/ADR-0120-memoriaviva-conflict-advisory-model-boundary.md)) | off                                                |
-| `KEIKO_CODING_DEPLOYMENT_CEILING`                    | Sets the Memory ceiling as well as the Coding ceiling                                                                        | unset: memory ceiling Ask for approval             |
+| Variable                                            | Effect                                                                                                               | Default                                            |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `KEIKO_MEMORY_DIR`                                  | Vault directory (absolute path)                                                                                      | `<KEIKO_STATE_DIR>/memory`, else `~/.keiko/memory` |
+| `KEIKO_MEMORY_KEY`                                  | Vault key, base64 of 32 bytes; wins over Keychain and key file                                                       | unset                                              |
+| `KEIKO_MEMORY`                                      | Deployment-wide recall and learning ceiling. `off` and invalid values disable both.                                  | unset (permits the existing opt-in)                |
+| `KEIKO_MEMORY_LEARNING_IDLE_MS`                     | Pause before a learning pass, 0 to 3,600,000; invalid is ignored                                                     | 15000                                              |
+| `KEIKO_MEMORY_SALIENCE_MODEL_ID`                    | Model that extracts facts                                                                                            | the chat's selected model                          |
+| `KEIKO_MEMORY_FUSION`                               | `weighted-sum` replaces reciprocal rank fusion                                                                       | reciprocal rank fusion                             |
+| `KEIKO_MEMORY_EMBEDDING_CALIBRATION`                | JSON object of per-model floors and thresholds                                                                       | built-in values                                    |
+| `KEIKO_MEMORY_AUTO_MAINTAIN`                        | `0` turns off the maintenance pass in the chat path                                                                  | on                                                 |
+| `KEIKO_MEMORY_SEMANTICIZATION`                      | `1` gives each type its own decay half-life ([ADR-0117](../adr/ADR-0117-type-aware-memory-decay-semanticization.md)) | off                                                |
+| `KEIKO_MEMORY_AUTO_LINK`                            | `1` links related memories when a fact is stored                                                                     | off                                                |
+| `KEIKO_MEMORY_RETENTION_MAX_AGE_DAYS`               | Forget eligible records not updated for this many days                                                               | unset                                              |
+| `KEIKO_MEMORY_RETENTION_MAX_RECORDS_PER_SCOPE`      | Keep at most this many eligible records per scope                                                                    | unset                                              |
+| `KEIKO_MEMORY_RETENTION_PURGE_FORGOTTEN_AFTER_DAYS` | Delete tombstones older than this many days                                                                          | unset                                              |
+| `KEIKO_CODING_DEPLOYMENT_CEILING`                   | Sets the Memory ceiling as well as the Coding ceiling                                                                | unset: memory ceiling Ask for approval             |
 
-A malformed retention variable disables only the retention step of the pass in the chat path.
+Pinned memories and held proposals are outside the age rule and the per-scope limit. A person
+removes held proposals explicitly from MemoriaViva. Keiko ignores the legacy
+`KEIKO_MEMORY_RETENTION_EXPIRE_PROPOSALS_AFTER_DAYS` and `KEIKO_MEMORY_CONFLICT_ADVISORY` settings.
+A malformed active retention variable disables only the retention step of the pass in the chat path.
 `POST /api/memory/maintenance` answers 500 `MEMORY_RETENTION_CONFIG_INVALID` and runs no pass.
 
 ## Where to read more
@@ -335,5 +336,4 @@ These are in the plan (epic #4205) but do not exist in the code, so do not look 
 - a marker on every stored answer that drew on memory (the disclosure covers the latest answer);
 - export and import of memory;
 - episodes;
-- a consolidation pass that runs in idle time (consolidation runs only inside the maintenance pass
-  and the review flow).
+- a separate consolidation pass that runs in idle time.
