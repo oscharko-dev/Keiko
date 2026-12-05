@@ -764,6 +764,12 @@ recorded the native thread read, successful push with `sameBranch: true`, confir
 reply, and completed resolution. Body-free receipt SHA-256
 `b659161b3a01d19c5211868ef3ca1a0119c2d3ace5141cda6c495d503e36961d`.
 
+A later run on signed backend `293e52956` and static UI `c8128a4dd` repeated the journey.
+It checked the native reply's author and disclosure, and required the four typed terminals in
+the runner before reporting success. The QA runner SHA-256 was
+`e752a0aeef937f7290ae3a033bdf1a3226a5a1990455a47e676b25026f58966b`. Body-free receipt
+SHA-256 `bf5f92e6674ccc89f627a1bee1592206e84508b9fc391db5baca3d75d56b809c`.
+
 ## Release 2 developer work in Chat (#4613)
 
 Use the marked, two-identity lab generation and its companion repository. Pass the private session
@@ -797,6 +803,39 @@ The `smoke` group uses the same ordinary create command in each mode. Its receip
 selected mode and the observed number of decisions from the Chat transcript. Ask for approval
 and Supervised workspace each present a decision. Full access executes the exact request with
 zero additional decisions.
+
+### Standard writes across access modes — 2026-12-05
+
+The `smoke-rename` group ran on signed backend `293e52956b3b6478e836e096cb36186f733ba056`
+and the unchanged static UI built at `c8128a4dd3021f791d4f9e94ebcaa9b211d0ad60`. It checked
+the effective access mode through the Chat API after selection in the browser. Each mode used the
+same ordinary form of create and rename request. Each approved or direct write matched the same
+native issue and expected title. The QA runner SHA-256 was
+`28548d14f3e2b467181981127d74dcf95d519406123d74d4ac0475023205174b`.
+
+| Effective access mode | Create decisions | Rename decisions | Body-free receipt SHA-256                                          |
+| --------------------- | ---------------- | ---------------- | ------------------------------------------------------------------ |
+| Ask for approval      | 1                | 1                | `1bf5e94c67ef7e967832a8c288895fd5abd23a95ae99b15847be721087ad9e4c` |
+| Supervised workspace  | 1                | 1                | `0bdc1373d5b5fd0e7f8b9e55c9bbd174ac10cb7ec38da265f2400ec869397c8c` |
+| Full access           | 0                | 0                | `51dc0e54df96b6fbb55fe25d118562ff5280354538f88dfd36e417177af4265b` |
+
+### Pull requests, branch history and cross-repository search — 2026-12-05
+
+The pull request walk on signed backend `293e52956` with the same static UI verified draft
+creation, editing title, body and base in one operation, setting assignee and label, marking the
+draft ready, and creating a PR directly in ready state. Each of the five cases read its effects
+from GitHub and matched one persisted terminal. Body-free receipt SHA-256
+`f11fc5b2740ab5d1318d6fc8f57c971e9bb0c1fe9b983970c115c7a592fd75fc`.
+
+The signed `c8128a4dd` backend and UI passed all eight branches, commit history and comparison
+cases. GitHub returned 404 for the disposable slash-containing branch after approved deletion.
+Receipt SHA-256 `cc4a13118a3c49e75b3a81f1250767e9478cd5f1cb672049d19eb685b0501205`.
+The 13 search cases on the same build matched native issue, PR and code results across two Pod
+repositories, including the native file path and blob ID. The outside-PR request was refused
+with zero outbound GitHub requests. Receipt SHA-256
+`6a4060759caf8b1cc3fa8d898682f27c1cea49039b7f48491684dad13a8fe74f`.
+The five title, body and comment text cases also passed on `c8128a4dd`. Receipt SHA-256
+`da14357708c2f66a570413c6d680880fa952e1a3ee7ed790bf14b973dd434c80`.
 
 ### Issue creation, updates and removal previews — 2026-12-05
 
