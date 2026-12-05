@@ -97,9 +97,15 @@ async function closeConnector(
     exceeded = error instanceof ConnectorDrainDeadlineError;
     reportShutdownFailure(connector, state, error);
   } finally {
-    state.close();
+    try {
+      state.close();
+    } catch {
+      diagnostics("State cleanup was incomplete. Check the standalone state directory.");
+      process.exitCode = 1;
+    } finally {
+      if (exceeded) process.exit(1);
+    }
   }
-  if (exceeded) process.exit(1);
 }
 
 function closeWhenDone(

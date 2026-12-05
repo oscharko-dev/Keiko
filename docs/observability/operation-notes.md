@@ -1564,7 +1564,8 @@ The startup phase records the Jira unattended-write setting and uses a closed re
 failures. The template phase distinguishes source unavailability, credential-floor refusals
 and caller aborts by request correlation. Their cause chains carry only error classes.
 The stdio phase records `shutdownReason: drain-deadline` and the unsettled invocation count
-once when the shutdown ceiling expires. The state closes before the connector exits.
+once when the shutdown ceiling expires. The connector attempts state cleanup before exiting
+and reports a cleanup failure on stderr.
 Mutation records carry the action digest, journal transition and settled outcome. The
 standalone journal requires a durable Activity Log receipt for preparation and dispatch.
 An unavailable or filtered receipt rolls back the admission transaction before transport.

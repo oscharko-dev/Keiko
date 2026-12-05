@@ -259,45 +259,58 @@ it("releases the state even when stdio shutdown fails", async () => {
   }
 });
 
-it("persists one incomplete shutdown receipt and closes state before exiting", async () => {
-  const root = mkdtempSync(join(realpathSync(tmpdir()), "keiko-shutdown-observability-"));
-  const directory = join(root, "state");
-  const actual = await vi.importActual<typeof import("./state.js")>("./state.js");
-  const state = actual.openConnectorState(directory, "jira");
-  vi.stubEnv(KEY, SECRET);
-  vi.mocked(loadConfiguration).mockReturnValue({ ...CONFIG, stateDirectory: directory });
-  vi.mocked(openConnectorState).mockReturnValue(state);
-  const close = vi.fn(() => Promise.reject(new ConnectorDrainDeadlineError(3)));
-  vi.mocked(serveConnectorStdio).mockReturnValue({ close });
-  let openAtExit = true;
-  terminalExit.mockImplementationOnce(() => {
-    openAtExit = state.db.isOpen;
-  });
-  try {
-    await runConnector("jira", jiraConfig, () => APP);
-    process.stdin.emit("end");
-    process.emit("SIGTERM");
-    await setImmediate();
-    expect(close).toHaveBeenCalledOnce();
-    expect(terminalExit).toHaveBeenCalledExactlyOnceWith(1);
-    expect(openAtExit).toBe(false);
-    const records = persistedActivityLogLines(
-      readPersistedActivityLog(directory),
-      "connector.standalone.lifecycle",
-    ).filter((line) => line.includes('"shutdownReason"'));
-    expect(records).toHaveLength(1);
-    const [receipt] = records;
-    if (receipt === undefined) throw new Error("Missing incomplete shutdown receipt");
-    expect(expectActivityLogProof("connector.standalone.lifecycle.line", receipt)).toMatchObject({
-      phase: "stdio",
-      outcome: "failed",
-      errorKind: "timeout",
-      shutdownReason: "drain-deadline",
-      unsettledInvocations: 3,
+it.each([false, true])(
+  "exits after a drain deadline even if state cleanup fails (%s)",
+  async (cleanupFails) => {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), "keiko-shutdown-observability-"));
+    const directory = join(root, "state");
+    const actual = await vi.importActual<typeof import("./state.js")>("./state.js");
+    const state = actual.openConnectorState(directory, "jira");
+    vi.stubEnv(KEY, SECRET);
+    vi.mocked(loadConfiguration).mockReturnValue({ ...CONFIG, stateDirectory: directory });
+    const cleanup = vi.fn(() => {
+      state.close();
+      if (cleanupFails) throw new Error(SECRET);
     });
-    expect(receipt).not.toContain(SECRET);
-  } finally {
-    state.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+    vi.mocked(openConnectorState).mockReturnValue({ ...state, close: cleanup });
+    const close = vi.fn(() => Promise.reject(new ConnectorDrainDeadlineError(3)));
+    vi.mocked(serveConnectorStdio).mockReturnValue({ close });
+    let openAtExit = true;
+    terminalExit.mockImplementationOnce(() => {
+      openAtExit = state.db.isOpen;
+    });
+    try {
+      await runConnector("jira", jiraConfig, () => APP);
+      process.stdin.emit("end");
+      process.emit("SIGTERM");
+      await setImmediate();
+      expect(close).toHaveBeenCalledOnce();
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(terminalExit).toHaveBeenCalledExactlyOnceWith(1);
+      expect(openAtExit).toBe(false);
+      if (cleanupFails)
+        expect(terminalStderr).toHaveBeenCalledWith(
+          "Keiko connector: State cleanup was incomplete. Check the standalone state directory.\n",
+        );
+      const records = persistedActivityLogLines(
+        readPersistedActivityLog(directory),
+        "connector.standalone.lifecycle",
+      ).filter((line) => line.includes('"shutdownReason"'));
+      expect(records).toHaveLength(1);
+      const [receipt] = records;
+      if (receipt === undefined) throw new Error("Missing incomplete shutdown receipt");
+      expect(expectActivityLogProof("connector.standalone.lifecycle.line", receipt)).toMatchObject({
+        phase: "stdio",
+        outcome: "failed",
+        errorKind: "timeout",
+        shutdownReason: "drain-deadline",
+        unsettledInvocations: 3,
+      });
+      expect(receipt).not.toContain(SECRET);
+      expect(JSON.stringify(terminalStderr.mock.calls)).not.toContain(SECRET);
+    } finally {
+      state.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
