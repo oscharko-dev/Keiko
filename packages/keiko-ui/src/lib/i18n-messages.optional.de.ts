@@ -2900,6 +2900,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die GitHub-Verbindung oder ihre Berechtigungen haben sich geändert. Prüfe den aktuellen Stand auf GitHub und verbinde den Pod erneut.",
   "githubChange.accessDenied":
     "GitHub hat den Zugriff auf die Änderung verweigert. Prüfe die Repository-Berechtigungen des verbundenen Kontos.",
+  "githubChange.unsafeConnection":
+    "Keiko hat den Vorgang angehalten, weil die Verbindung oder die Antwort nicht sicher geprüft werden konnte. Prüfe die Verbindung des GitHub-Pods.",
+  "githubChange.apiUnavailable":
+    "Keiko konnte die Antwort der GitHub-API nicht prüfen. Prüfe den aktuellen Stand auf GitHub.",
+  "githubChange.turnBusy":
+    "Dieser Chat-Schritt kann keine weitere Änderung starten. Prüfe die ausstehende Aktion im Chat.",
+  "githubChange.repeatBlocked":
+    "Eine frühere Aktion steht im Konflikt mit dieser Anfrage. Prüfe ihr Ergebnis auf GitHub, bevor du eine weitere Anfrage stellst.",
+  "githubChange.interrupted":
+    "Die Aktion wurde unterbrochen. Prüfe den aktuellen Stand auf GitHub, bevor du sie erneut startest.",
   "githubChange.cannotVerify":
     "Keiko konnte die Änderung nicht verifizieren. Prüfe vor einem neuen Versuch den aktuellen Stand auf GitHub.",
   "githubChange.targetChanged":

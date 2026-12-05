@@ -7,6 +7,8 @@ import type {
   CanonicalToolId,
   CatalogJsonObject,
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { activityLogOperationSchema } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { GITHUB_WRITE_LABELS, gitHubResultView } from "./github-result-view";
 import { ApiError } from "@/lib/api-shared-primitives";
 import { addGitHubPodRepository, listGitHubPods } from "@/lib/github-pods-api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
@@ -278,6 +280,41 @@ it("shows a verified change only for the write dispatcher's completed readback",
   rendered.unmount();
   renderTranscript(read);
   expect(screen.queryByText("Change verified on GitHub for #3.")).toBeNull();
+});
+
+it("presents only the verified merge blockers in plain language", () => {
+  const refused = refusalExchange(
+    {
+      operation: "github.merge-pull-request",
+      outcome: "refused",
+      reason: "merge-blocked",
+      blockers: ["approvals-missing", "conflicts", "synthetic unknown blocker"],
+    },
+    "keiko.github.write" as CanonicalToolId,
+  );
+  renderTranscript({ ...refused, call: { ...call, name: "github_write" } });
+  expect(screen.getByText("Required approvals are missing.")).toBeVisible();
+  expect(screen.getByText("The branches have merge conflicts.")).toBeVisible();
+  expect(screen.queryByText("synthetic unknown blocker")).toBeNull();
+});
+
+it("gives every registered GitHub write refusal an explicit or shared read explanation", () => {
+  for (const operation of Object.keys(GITHUB_WRITE_LABELS)) {
+    const reasons = activityLogOperationSchema(operation)?.fields.reason?.values;
+    if (!reasons?.length) throw new Error(`Missing refusal vocabulary for ${operation}`);
+    for (const reason of reasons) {
+      const row = refusalExchange(
+        { operation, outcome: "refused", reason },
+        "keiko.github.write" as CanonicalToolId,
+      );
+      const hint = gitHubResultView({
+        ...row,
+        call: { ...call, name: "github_write" },
+      })?.refusalHint;
+      expect(hint, `${operation}: ${reason}`).toBeDefined();
+      expect(hint, `${operation}: ${reason}`).not.toBe("githubChange.cannotVerify");
+    }
+  }
 });
 
 const WRITE_REFUSAL_COPY = [

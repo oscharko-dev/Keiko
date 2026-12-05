@@ -2741,6 +2741,16 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The GitHub connection or its permissions changed. Check the current state on GitHub and reconnect the Pod.",
   "githubChange.accessDenied":
     "GitHub denied access to the requested change. Check the connected account’s repository permissions.",
+  "githubChange.unsafeConnection":
+    "Keiko stopped because it could not verify the connection or handle the response safely. Check the GitHub Pod connection.",
+  "githubChange.apiUnavailable":
+    "Keiko could not verify the response from the GitHub API. Check the current state on GitHub.",
+  "githubChange.turnBusy":
+    "This turn cannot start another change. Check the pending action in Chat.",
+  "githubChange.repeatBlocked":
+    "A previous action conflicts with this request. Check its result on GitHub before making another request.",
+  "githubChange.interrupted":
+    "The action was interrupted. Check the current state on GitHub before starting again.",
   "githubChange.cannotVerify":
     "Keiko could not verify the change. Check the current state on GitHub before trying again.",
   "githubChange.targetChanged":

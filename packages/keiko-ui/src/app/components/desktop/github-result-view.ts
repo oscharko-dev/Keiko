@@ -32,6 +32,22 @@ const READ_REFUSALS = new Map<string, WidgetMessageKey>([
 ]);
 
 const WRITE_REFUSALS = new Map<string, WidgetMessageKey>([
+  ["credential-reflected", "githubChange.unsafeConnection"],
+  ["redirect-refused", "githubChange.unsafeConnection"],
+  ["target-refused", "githubChange.unsafeConnection"],
+  ["tls-untrusted", "githubChange.unsafeConnection"],
+  ["not-github-api", "githubChange.apiUnavailable"],
+  ["unsupported-enterprise-server", "githubChange.apiUnavailable"],
+  ["unreachable", "githubChange.apiUnavailable"],
+  ["github-response-unavailable", "githubChange.apiUnavailable"],
+  ["transport", "githubChange.apiUnavailable"],
+  ["turn-blocked", "githubChange.turnBusy"],
+  ["turn-capacity", "githubChange.turnBusy"],
+  ["identity-conflict", "githubChange.repeatBlocked"],
+  ["reply-already-attempted", "githubChange.repeatBlocked"],
+  ["internal", "githubChange.interrupted"],
+  ["aborted", "githubChange.interrupted"],
+  ["unknown-operation", "githubChange.invalidRequest"],
   ["outcome-unknown", "githubChange.unknown"],
   ["merge-blocked", "githubChange.mergeBlocked"],
   ["confirmation-required", "githubChange.requireConfirmation"],
