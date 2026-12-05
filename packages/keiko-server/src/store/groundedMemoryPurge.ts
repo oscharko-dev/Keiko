@@ -33,6 +33,9 @@ const STORE_GROUNDED_MEMORY_PURGE_OPERATION = defineActivityLogOperation({
   },
   causal: "none",
   lifecycle: "end",
+  // The rows are clean either way; a checkpoint that did not complete leaves the old bytes in the
+  // write-ahead log, which an operator must be able to find.
+  diagnosticWhen: [{ field: "walCheckpoint", values: ["busy", "failed"] }],
   analyzerProjection: "capability",
   failureClasses: ["ui-store-migration"],
   proofIds: ["store.grounded-memory.purged.count"],
