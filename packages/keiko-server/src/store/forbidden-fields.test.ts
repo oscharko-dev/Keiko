@@ -847,6 +847,7 @@ describe("forbidden-fields — durable chat mutation metadata", () => {
       expect(columnNames(inspector, "chat_tool_github_receipts")).toEqual([
         "invocation_id",
         "native_effect_id",
+        "native_resource_number",
       ]);
       expect(inspector.prepare("PRAGMA foreign_key_list(chat_tool_github_receipts)").all()).toEqual(
         [
@@ -855,6 +856,7 @@ describe("forbidden-fields — durable chat mutation metadata", () => {
             from: "invocation_id",
             to: "invocation_id",
             on_delete: "CASCADE",
+            on_update: "CASCADE",
           }),
         ],
       );

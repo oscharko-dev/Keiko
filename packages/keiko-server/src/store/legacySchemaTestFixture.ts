@@ -35,6 +35,17 @@ interface VersionRollback {
 // `coding_runtime_snapshots` (no column added), so there is nothing to structurally undo at fixture
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
+  {
+    version: 92,
+    sql: `ALTER TABLE chat_tool_github_receipts RENAME TO chat_tool_github_receipts_new;
+      CREATE TABLE chat_tool_github_receipts (
+        invocation_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_tool_mutations(invocation_id) ON DELETE CASCADE,
+        native_effect_id INTEGER NOT NULL CHECK (native_effect_id BETWEEN 1 AND 9007199254740991)
+      ) STRICT;
+      INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id)
+        SELECT invocation_id, native_effect_id FROM chat_tool_github_receipts_new;
+      DROP TABLE chat_tool_github_receipts_new;`,
+  },
   // V91 removes the memory result from stored grounded answers (#4215); its one table records a
   // scrub of the store files that is still owed.
   { version: 91, sql: "DROP TABLE store_pending_scrubs;" },

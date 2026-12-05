@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import type {
@@ -1083,4 +1086,50 @@ it("retains an uncertain native effect across a fresh turn and Pod reconfigurati
   });
   expect(f.write).toHaveBeenCalledOnce();
   expect(consent).not.toHaveBeenCalled();
+});
+
+it("recovers an acknowledged issue creation by reading the native receipt after restart", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", "Create an issue", consent);
+  const input: GitHubEverydayWriteInput = {
+    ...ordinaryInput(),
+    operation: "github.create-issue",
+    arguments: { title: "Synthetic title" },
+  };
+  f.write.mockResolvedValue(native({ id: 473, number: 31 }, 201));
+  f.request.mockRejectedValueOnce(new Error("synthetic readback interruption"));
+  await expect(f.reviews.write?.(input, "first", f.signal, () => true)).resolves.toMatchObject({
+    data: { reason: "outcome-unknown" },
+  });
+  const dir = mkdtempSync(join(tmpdir(), "keiko-github-receipt-"));
+  const file = join(dir, "restart.sqlite");
+  try {
+    f.db.prepare("VACUUM INTO ?").run(file);
+    const store = buildUiStoreOverDatabase(new DatabaseSync(file));
+    try {
+      const reviews = createGitHubChatReviews({ ...f.options, deps: { ...f.options.deps, store } });
+      f.request.mockResolvedValueOnce(native({ id: 999, number: 31, title: "Synthetic title" }));
+      await expect(
+        reviews.write?.(input, "wrong-resource", f.signal, () => true),
+      ).resolves.toMatchObject({
+        data: { reason: "outcome-unknown" },
+      });
+      f.request.mockResolvedValueOnce(native({ id: 473, number: 31, title: "Synthetic title" }));
+      await expect(
+        reviews.write?.(input, "after-restart", f.signal, () => true),
+      ).resolves.toMatchObject({
+        data: { outcome: "completed", number: 31, id: 473 },
+      });
+      expect(f.request.mock.calls.at(-1)?.[1]).toMatchObject({
+        kind: "rest",
+        path: "/repositories/8/issues/31",
+      });
+      expect(f.write).toHaveBeenCalledOnce();
+      expect(consent).not.toHaveBeenCalled();
+    } finally {
+      store.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

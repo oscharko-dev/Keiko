@@ -7,6 +7,8 @@ import {
   previewGitHubBranchDeletion,
   type GitHubBranchDeletionPin,
   executeGitHubMutation,
+  gitHubCreationReceipt,
+  verifyGitHubCreationReceipt,
   executeGitHubMerge,
   previewGitHubMerge,
   previewGitHubIssueRemovals,
@@ -218,6 +220,8 @@ function transport(
         started = true;
         onDispatch?.(true);
         const response = await session.write(request, guard.current);
+        const creation = gitHubCreationReceipt(request, response);
+        if (creation) session.store.acknowledgeMcp(key, true, creation.id, creation.number);
         notDispatched = "notDispatched" in response && response.notDispatched;
         if (response.kind === "response") rejectedStatus = nativeRefusalStatus(response);
         if (notDispatched || rejectedStatus !== undefined) onDispatch?.(false);
@@ -287,7 +291,11 @@ function settle(
     session.store.settleManagedNonEffect(key, { kind: "not-dispatched" });
   else if (rejected !== undefined)
     session.store.settleManagedNonEffect(key, { kind: "rejected", status: rejected });
-  else if (result.isError === true) session.store.settle(key, "unknown");
+  else if (result.isError === true)
+    session.store.settle(
+      key,
+      session.store.gitHubCreationReceipt(key) ? "succeeded-unconfirmed" : "unknown",
+    );
   else {
     session.store.acknowledgeMcp(key, true);
     session.store.settle(key, "succeeded");
@@ -332,6 +340,33 @@ function previousEffect(session: ChatWriteSession, key: string): string | undefi
   return undefined;
 }
 
+async function reconcileCreation(
+  input: GitHubEverydayWriteInput,
+  session: ChatWriteSession,
+  key: string,
+  conflict: string,
+): Promise<ManagedMcpToolResult> {
+  if (conflict !== "outcome-unknown" || !session.journal.owns(key)) return refusal(input, conflict);
+  const receipt = session.store.gitHubCreationReceipt(key);
+  if (!receipt) return refusal(input, conflict);
+  try {
+    if (await verifyGitHubCreationReceipt(input, receipt, session.read)) {
+      session.store.acknowledgeManagedReadback(key, receipt);
+      return {
+        data: {
+          operation: input.operation,
+          outcome: "completed",
+          ...receipt,
+          repository: input.repository.owner + "/" + input.repository.name,
+        },
+      };
+    }
+  } catch (error) {
+    session.failureLog.record(error);
+  }
+  return refusal(input, "outcome-unknown");
+}
+
 export async function executeChatGitHubWrite(
   input: GitHubEverydayWriteInput,
   session: ChatWriteSession,
@@ -351,7 +386,7 @@ export async function executeChatGitHubWrite(
     }),
   );
   const conflict = previousEffect(session, key);
-  if (conflict !== undefined) return refusal(input, conflict);
+  if (conflict !== undefined) return reconcileCreation(input, session, key, conflict);
   const guard = await session.confirm(prepared.confirmation);
   if ("reason" in guard) return refusal(input, guard.reason);
   return dispatchConfirmed(input, prepared, session, key, guard);

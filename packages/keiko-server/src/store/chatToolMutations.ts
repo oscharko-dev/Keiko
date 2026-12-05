@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   GITHUB_EVERYDAY_WRITE_OPERATIONS,
+  type GitHubCreationReceipt,
   isGitHubEverydayWriteOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { ConnectorMutationOutcome } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -74,6 +75,25 @@ function assertGitHubNativeEffect(
     !supportsRetryableEffect(current) ||
     !Number.isSafeInteger(id) ||
     id < 1
+  )
+    throw journalConflict();
+}
+const CREATION_RECEIPTS = new Set([
+  "github.create-issue",
+  "github.create-pull-request",
+  "github.comment-issue",
+]);
+function assertGitHubResourceNumber(
+  record: ChatToolMutationRecord,
+  id: number | undefined,
+  number: number | undefined,
+): void {
+  if (number === undefined) return;
+  if (
+    id === undefined ||
+    !Number.isSafeInteger(number) ||
+    number < 1 ||
+    !CREATION_RECEIPTS.has(record.operation)
   )
     throw journalConflict();
 }
@@ -556,6 +576,29 @@ class MutationStore implements ChatToolMutationStore {
       .get(invocationId);
     return typeof row?.effectId === "number" ? row.effectId : undefined;
   }
+  gitHubCreationReceipt(invocationId: string): GitHubCreationReceipt | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT native_effect_id AS id, native_resource_number AS number FROM chat_tool_github_receipts WHERE invocation_id = ?",
+      )
+      .get(invocationId);
+    return typeof row?.id === "number" && typeof row.number === "number"
+      ? { id: row.id, number: row.number }
+      : undefined;
+  }
+  private assertCreationReceipt(invocationId: string, expected: GitHubCreationReceipt): void {
+    const current = this.gitHubCreationReceipt(invocationId);
+    if (current?.id !== expected.id || current.number !== expected.number) throw journalConflict();
+  }
+  private assertReplayReceipt(
+    invocationId: string,
+    id: number | undefined,
+    number: number | undefined,
+  ): void {
+    if (id === undefined) return;
+    if (number !== undefined) this.assertCreationReceipt(invocationId, { id, number });
+    else if (this.gitHubNativeEffectId(invocationId) !== id) throw journalConflict();
+  }
   beginDispatch(invocationId: string, guard: () => boolean): boolean {
     try {
       const record = durableWrite(this.db, (): ChatToolMutationRecord | undefined => {
@@ -610,28 +653,26 @@ class MutationStore implements ChatToolMutationStore {
     invocationId: string,
     success: boolean,
     gitHubNativeEffectId?: number,
+    nativeResourceNumber?: number,
   ): ChatToolMutationRecord {
     const protocolOutcome = success ? "success" : "error";
     const change = durableWrite(this.db, (): MutationChange => {
       const current = this.requireRecord(invocationId);
       if (current.sourceKind !== "configured-mcp") throw journalConflict();
       assertGitHubNativeEffect(current, success, gitHubNativeEffectId);
+      assertGitHubResourceNumber(current, gitHubNativeEffectId, nativeResourceNumber);
       if (current.protocolOutcome !== null) {
         if (current.protocolOutcome !== protocolOutcome) throw journalConflict();
-        if (
-          gitHubNativeEffectId !== undefined &&
-          this.gitHubNativeEffectId(invocationId) !== gitHubNativeEffectId
-        )
-          throw journalConflict();
+        this.assertReplayReceipt(invocationId, gitHubNativeEffectId, nativeResourceNumber);
         return { record: current, event: "replayed" };
       }
       if (current.phase !== "dispatched") throw journalConflict();
       if (gitHubNativeEffectId !== undefined) {
         this.db
           .prepare(
-            "INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id) VALUES (?, ?)",
+            "INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id, native_resource_number) VALUES (?, ?, ?)",
           )
-          .run(invocationId, gitHubNativeEffectId);
+          .run(invocationId, gitHubNativeEffectId, nativeResourceNumber ?? null);
       }
       this.db
         .prepare(
@@ -674,10 +715,11 @@ class MutationStore implements ChatToolMutationStore {
     recordChatToolMutation(this.log, record, "settled");
   }
   /** Reconcile an attempted managed write after the provider proves its exact effect. */
-  acknowledgeManagedReadback(invocationId: string): void {
+  acknowledgeManagedReadback(invocationId: string, receipt?: GitHubCreationReceipt): void {
     const change = durableWrite(this.db, (): MutationChange => {
       const prior = this.requireRecord(invocationId);
       if (!supportsRetryableEffect(prior) || prior.phase === "prepared") throw journalConflict();
+      if (receipt) this.assertCreationReceipt(invocationId, receipt);
       if (prior.outcome === "succeeded") return { record: prior, event: "replayed" };
       if (
         prior.phase === "settled" &&

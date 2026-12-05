@@ -683,6 +683,32 @@ function githubEffect(
   return { ...mcpIntent({ intent }), serverName: "keiko-github", toolName: operation, operation };
 }
 
+it("archives a verified creation with its receipt before the next explicitly approved attempt", () => {
+  const f = fixture();
+  const first = githubEffect(f.intent, "github.create-issue");
+  f.journal.prepareRetryableEffect(first);
+  expect(f.journal.beginDispatch(first.invocationId, () => true)).toBe(true);
+  f.journal.acknowledgeMcp(first.invocationId, true, 44, 8);
+  f.journal.acknowledgeManagedReadback(first.invocationId, { id: 44, number: 8 });
+  f.store.failChatTurn(f.intent.chatId, "synthetic-turn");
+  const next = githubEffect(intentFor(f.store, f.intent.chatId, "second-turn"), first.operation);
+  expect(f.journal.prepareRetryableEffect(next).kind).toBe("prepared");
+  expect(f.journal.gitHubCreationReceipt(next.invocationId)).toBeUndefined();
+  const row = f.db
+    .prepare("SELECT invocation_id AS id FROM chat_tool_mutations WHERE turn_ref=?")
+    .get(first.turnRef);
+  if (typeof row?.id !== "string") throw new Error("Missing archived attempt");
+  expect(f.journal.gitHubCreationReceipt(row.id)).toEqual({ id: 44, number: 8 });
+  expect(f.journal.beginDispatch(next.invocationId, () => true)).toBe(true);
+  f.journal.acknowledgeMcp(next.invocationId, true, 45, 9);
+  expect(() => {
+    f.journal.acknowledgeManagedReadback(next.invocationId, { id: 44, number: 8 });
+  }).toThrow("conflicts");
+  expect(f.journal.find(next.invocationId)?.phase).toBe("acknowledged");
+  f.journal.acknowledgeManagedReadback(next.invocationId, { id: 45, number: 9 });
+  expect(f.journal.find(next.invocationId)?.outcome).toBe("succeeded");
+});
+
 it.each(["rejected", "not-dispatched", "pending-reservation", "dispatched", "unknown"] as const)(
   "keeps a durable managed GitHub %s separate from a fresh human turn",
   (outcome) => {

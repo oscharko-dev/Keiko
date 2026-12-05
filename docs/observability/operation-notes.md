@@ -1639,10 +1639,13 @@ typed `github.*` event when it finishes. Reads include the hidden-content count 
 A rejected search page records `scopeMismatchCount` when result identities fail verification.
 For code search this counts every unverified repository ID on the bounded page. Issue, pull and
 review-queue searches record the first detected unverified hit and stop scheduling validation reads.
-Writes record the result of the confirmed action and independent readback. A refused operation
+Writes record the result of the authorized action and independent readback. A refused operation
 records its closed reason. Declines, expired approvals, scope exclusions and unmet merge or branch
 conditions stay informational. A technical fault carries the error class for its closed reason.
-An uncertain write records `outcome-unknown` and unknown completeness.
+An uncertain write records `outcome-unknown` and unknown completeness. For issue, pull request or
+comment creation, the mutation journal saves the native ID and number privately before readback.
+A retry in the owning Chat can use that receipt to verify the effect by reading GitHub. Both
+identifiers stay out of the Activity Log.
 The correlation joins the operation to the approval and transport. Arguments, identities, titles,
 comments, search terms and branch names are excluded from these events.
 
