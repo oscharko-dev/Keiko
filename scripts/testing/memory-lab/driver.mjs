@@ -197,8 +197,8 @@ function describeOutcomes(captured) {
   return outcomes.map((outcome) => `${outcome?.kind ?? "unknown"}:${outcome?.reason ?? "-"}`);
 }
 
-// A held capture stays unchanged. A new explicit Chat statement may supply a distinct accepted
-// record. Only the id returned by that turn can identify it.
+// Current subjects store a new fact for an explicit statement. Historical subjects can settle
+// the original project proposal. In either case the turn's returned id identifies the record.
 async function restateOracleFact(instance, chatId, fact, context) {
   const turn = await sendTurn(
     instance,
@@ -212,6 +212,16 @@ async function restateOracleFact(instance, chatId, fact, context) {
   );
   const id = stored.length === 1 ? stored[0].proposalId : undefined;
   return typeof id === "string" ? id : undefined;
+}
+
+function exactHistoricalAcceptance(memory, id, fact, project) {
+  return (
+    memory.id === id &&
+    memory.status === "accepted" &&
+    memory.scope?.kind === "project" &&
+    memory.scope.projectId === project &&
+    memory.body === fact.seed
+  );
 }
 
 async function seedFact(instance, chatId, fact, context) {
@@ -230,12 +240,14 @@ async function seedFact(instance, chatId, fact, context) {
     candidate.status === "accepted"
       ? candidate.id
       : await restateOracleFact(instance, chatId, fact, context);
-  if (id === undefined || (id === candidate.id && candidate.status !== "accepted"))
-    return { key: fact.key, seeded: false, outcomes };
+  if (id === undefined) return { key: fact.key, seeded: false, outcomes };
   const current = memoryOf(
     expectOk(await instance.request("GET", `/api/memory/${id}`), "oracle read"),
     "oracle read",
   );
+  const historicalAcceptance = id === candidate.id && candidate.status !== "accepted";
+  if (historicalAcceptance && !exactHistoricalAcceptance(current, id, fact, instance.project))
+    return { key: fact.key, seeded: false, outcomes };
   const exact = sameBody(current, fact)
     ? current
     : memoryOf(

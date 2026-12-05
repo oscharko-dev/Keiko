@@ -44,6 +44,7 @@ function fakeProduct({
   status = "accepted",
   scope = "project",
   edit,
+  historicalRestatement,
   forgetAction,
 } = {}) {
   const memories = stored.map((memory) => ({ scope: { kind: "user" }, ...memory }));
@@ -84,6 +85,13 @@ function fakeProduct({
       const restatement = "remember about this project: ";
       if (body.content.startsWith(restatement)) {
         const seed = body.content.slice(restatement.length);
+        if (historicalRestatement !== undefined) {
+          const record = memories.find((memory) => memory.body === seed);
+          Object.assign(record, historicalRestatement);
+          return {
+            memory: { actions: [{ kind: "candidate", status: "accepted", proposalId: record.id }] },
+          };
+        }
         const id = "fresh-" + String(counter++);
         memories.unshift({
           id,
@@ -346,6 +354,27 @@ describe("the oracle arm's seeding", () => {
         .toSorted(),
     ).toEqual([SPACES, TABLES].toSorted());
     expect(result.oracle.preconditionMet).toBe(true);
+  });
+
+  it.each([
+    { name: "an exact accepted seed in the intended project", patch: {}, valid: true },
+    { name: "a different project", patch: { scope: { kind: "project", projectId: "/elsewhere" } } },
+    { name: "a private row", patch: { scope: { kind: "user" } } },
+    { name: "a different body", patch: { body: "A different fact." } },
+    { name: "a row that remains proposed", patch: { status: "proposed" } },
+  ])("only credits a same-id historical acceptance for $name", async ({ patch, valid }) => {
+    const product = fakeProduct({
+      status: "proposed",
+      historicalRestatement: {
+        status: "accepted",
+        scope: { kind: "project", projectId: "/project" },
+        ...patch,
+      },
+    });
+    const result = await runScenario(scenario(), product.instance, context());
+    expect(result.oracle.preconditionMet).toBe(valid === true);
+    expect(result.oracle.seeded.every(({ seeded }) => seeded === (valid === true))).toBe(true);
+    expect(product.calls.some((call) => call.startsWith("PATCH"))).toBe(false);
   });
 
   it("fails the precondition when another memory is accepted beside the seeds", async () => {

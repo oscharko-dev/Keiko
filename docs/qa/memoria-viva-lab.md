@@ -215,7 +215,10 @@ generated conversation in the `mixed` language carries the blueprint's language 
 **The oracle arm** seeds each truth fact through the explicit route (`Merke dir <seed>`) and
 identifies the stored memory by the id the capture response returns (`outcomes[].proposal.proposalId`);
 it never searches the newest-first list for it and never falls back to another memory. A seeding that
-did not yield exactly one stored memory is reported as not seeded and touches nothing. Its
+did not yield exactly one stored memory is reported as not seeded. A held capture is restated through
+Chat. Current subjects return the separately stored fact. For a historical subject that accepts the
+original project proposal, the lab requires an exact read of the accepted record in that project
+before it credits the same id. Its
 precondition holds when every truth seed reads back accepted and exact exactly once and no other
 memory is accepted (`extras`). The scope of each seed is reported (`oracle.scopes`, a count per scope
 kind): the explicit route stores in project scope today, which is why the oracle arm shows
