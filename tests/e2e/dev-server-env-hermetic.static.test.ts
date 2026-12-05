@@ -12,8 +12,8 @@ import {
   devServerEnv,
   HERMETIC_DEAD_PROXY,
   HERMETIC_OUTBOUND_ENV,
-  modelMockWebServer,
 } from "./support/dev-server-env.js";
+import { modelMockWebServer } from "./support/model-mock-web-server.js";
 
 // Smoke journeys failed on an unrelated click whenever a Keiko release newer than the checkout
 // existed: the server's startup update preflight read the public npm registry, and the update

@@ -1,7 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { devServerEnv, modelMockWebServer } from "./support/dev-server-env.js";
+import { devServerEnv } from "./support/dev-server-env.js";
+import { modelMockWebServer } from "./support/model-mock-web-server.js";
 import { e2eStateDir } from "./support/e2e-state-dir.js";
 
 const root = process.cwd();

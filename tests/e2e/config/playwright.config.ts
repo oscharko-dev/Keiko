@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { join } from "node:path";
-import { devServerEnv, modelMockWebServer } from "../support/dev-server-env.js";
+import { devServerEnv } from "../support/dev-server-env.js";
+import { modelMockWebServer } from "../support/model-mock-web-server.js";
 import { e2eStateDir } from "../support/e2e-state-dir.js";
 import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "../support/file-history-2531.js";
 
