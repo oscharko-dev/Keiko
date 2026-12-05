@@ -29,9 +29,8 @@ Two prerequisites are not automatic:
 
 1. **npm CLI version.** Trusted publishing requires npm CLI `>= 11.5.1`. Since the governed
    toolchain moved to Node 24.18 / npm 11.16.0, the repository-wide `packageManager` and
-   `engines.npm` fields already satisfy that floor, and the publish job installs exactly that
-   governed version (`EXPECTED_PACKAGE_MANAGER`) rather than a separately maintained pin — the
-   two cannot drift apart again (amended 2026-08-10).
+   `engines.npm` fields already satisfy that floor, and the publish job runs exactly that
+   governed version, the npm bundled with the verified Node archive (amended 2026-12-05, D2).
 2. **npm dist-tag operations are out of scope for trusted publishing.** npm's own documentation is
    explicit that the OIDC-derived credential authorizes `npm publish` (and `npm stage publish`)
    only; `npm dist-tag add`, `npm deprecate`, `npm unpublish`, and other registry-mutating commands
@@ -54,25 +53,25 @@ the environment (or a local `.env`); leaving the env var unset in CI is precisel
 npm CLI to attempt the OIDC exchange instead of an anonymous request. No script change was needed
 for the publish call itself.
 
-### D2 — npm CLI is pinned to an exact `>= 11.5.1` version, scoped to the `publish` job only
+### D2 — The publish jobs run the bundled npm of the verified Node archive
 
-The `publish` job gains one step, immediately after `actions/setup-node` and before `npm ci`:
+Trusted publishing needs npm `>= 11.5.1`. The governed toolchain is Node 26.13.1 with its bundled
+npm 11.20.0 (`EXPECTED_EXACT_TOOLCHAINS` in `scripts/check-runtime-toolchain.mjs`), which satisfies
+that floor. Every job that holds publish authority (`id-token: write`) runs
+`node scripts/check-runtime-toolchain.mjs --exact` before its first npm command and never replaces
+npm afterwards.
 
-```yaml
-- name: Ensure npm supports OIDC trusted publishing
-  run: npm install --global npm@11.20.0
-```
-
-The pinned version is exactly the governed `EXPECTED_PACKAGE_MANAGER` from
-`scripts/check-runtime-toolchain.mjs` (`npm@11.20.0` as amended 2026-11-15, held in lockstep by
-`scripts/__tests__/release-workflow-npm-pin.test.mjs`): prepack re-verifies the executed npm
-against that same constant, so any other pin here kills every publish from the tag that freezes
-it — the original hand pin (`11.18.0`) did exactly that to the 0.3.1 CI publish. The exact pin
-still matches this repository's preference for reviewable pins over floating ranges rather than
-`npm@latest`, which would let an unreviewed npm major version land silently in the one job that
-talks to the public registry with write intent. The
-pin equals the repository-wide governed npm, so the publish job runs the same CLI every
-contributor and every other CI job already uses.
+Until 2026-12-05 the `publish` job of `release.yml` and the job of `coding-runtime-publish.yml`
+reinstalled npm after that check (`npm install --global npm@11.20.0`). When the step was added the
+bundled npm was older than the floor. Since the Node 26 baseline it installed the version that was
+already there, and it was a defect: the replacement came from the registry with no
+repository-owned digest and then ran with the OIDC authority of the job and, in `release.yml`,
+with the portable-release signing key. The step is removed, together with its two `adhoc-packages`
+acceptances in `.github/zizmor.yml`. `scripts/__tests__/release-workflow-npm-pin.test.mjs` refuses
+any step that makes a registry-served npm the npm of such a job, in every spelling it knows, and
+requires the exact toolchain check before the first npm command. If a newer npm than the bundled
+one is ever needed for publishing, the way is a new Node baseline, or an npm archive with a
+committed digest and size that is verified before it is unpacked and executed from that path only.
 
 ### D3 — Tokenless publish verification waits on the version endpoint before judging the dist-tag
 
