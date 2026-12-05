@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import { GITHUB_MERGE_READINESS_QUERY } from "./mergeReadiness.js";
 import { githubReadOperations, GITHUB_REVIEW_THREADS_QUERY } from "./registry.js";
-import { githubOperationRequest } from "./requests.js";
+import { gitHubReviewWriteWire, githubOperationRequest } from "./requests.js";
 
 interface Parameter {
   readonly name: string;
@@ -150,6 +151,55 @@ describe("GitHub registry against upstream API descriptions", () => {
           ),
         );
       }
+    },
+  );
+
+  it("sends the required users array when removing only teams", () => {
+    const wire = gitHubReviewWriteWire({
+      kind: "everyday",
+      repositoryId: repository.id,
+      tool: "github.remove-reviewers",
+      args: { number: 7, teamReviewers: ["engineers"] },
+    });
+    expect(wire?.method).toBe("DELETE");
+    expect(JSON.parse(wire?.body ?? "null")).toEqual({
+      reviewers: [],
+      team_reviewers: ["engineers"],
+    });
+  });
+
+  it.each(manifest.sources)("pins exactly the registry REST read routes for $id", (source) => {
+    const reads = new Set(
+      githubReadOperations()
+        .filter(({ method }) => method === "GET")
+        .map(({ identity }) => identity),
+    );
+    expect(new Set(Object.keys(source.connectorRequests))).toEqual(reads);
+  });
+
+  it("pins the merge-readiness document validated on all six deployment schemas", () => {
+    expect(sha256Hex(GITHUB_MERGE_READINESS_QUERY)).toBe(
+      "08281f9afdbd7b84ab00fb15ddf2d59dabf73313aa8cd597bdbeebb2c77f2a5c",
+    );
+  });
+
+  it.each([
+    ["github.mark-ready", "22b40b5c9cc4a40a09a9b8c5ff76231cd95a42bbef8b23551895ac67bb6ab0a6"],
+    ["github.resolve-thread", "1da2dd13915217df67aed3be5fbb5a77a52220b1ffe1ea6668ed3c4963594d33"],
+    ["github.reopen-thread", "36798b70ab8cbadbd3a1f0dd4b45b8925a74ca1c7c22d7ed607f70a35a3778d8"],
+  ] as const)(
+    "pins the validated %s mutation as sent by the production transport",
+    (tool, digest) => {
+      const wire = gitHubReviewWriteWire({
+        kind: "everyday",
+        tool,
+        repositoryId: repository.id,
+        nodeId: "PR_fixture",
+        args: { number: 7 },
+      });
+      expect(wire).toMatchObject({ method: "POST", path: "/graphql", graphql: true });
+      const body = JSON.parse(wire?.body ?? "null") as { readonly query: string };
+      expect(sha256Hex(body.query)).toBe(digest);
     },
   );
 

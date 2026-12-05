@@ -1,7 +1,9 @@
-import { isSafeGitRefName } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
+import {
+  isGitHubBranchName as gitHubBranchName,
+  type GitHubEverydayWriteOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+export { gitHubBranchName };
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-
-import type { GitHubEverydayWriteOperation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 
 export type GitHubMutationTool = Exclude<GitHubEverydayWriteOperation, "github.merge-pull-request">;
 
@@ -31,15 +33,6 @@ export interface GitHubWriteWire {
 
 export function nativeNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-
-export function gitHubBranchName(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    isSafeGitRefName(value) &&
-    value !== "HEAD" &&
-    !value.startsWith("refs/")
-  );
 }
 
 export function branchRefPath(branch: string): string {
@@ -141,6 +134,10 @@ function pullWrite(
   return jsonWrite("PATCH", pull, fields(args, ["title", "body", "base"]));
 }
 
+function hasReviewers(value: unknown): boolean {
+  return Array.isArray(value) && value.length > 0;
+}
+
 function reviewerPullWrite(
   tool: GitHubMutationTool,
   root: string,
@@ -148,18 +145,14 @@ function reviewerPullWrite(
 ): GitHubWriteWire | undefined {
   if (!nativeNumber(args.number)) return undefined;
   const pull = root + "/pulls/" + String(args.number);
-  const users = args.reviewers;
+  const removing = tool === "github.remove-reviewers";
+  const users = args.reviewers ?? (removing ? [] : undefined);
   const teams = args.teamReviewers;
-  if (!(Array.isArray(users) && users.length > 0) && !(Array.isArray(teams) && teams.length > 0))
-    return undefined;
-  return jsonWrite(
-    tool === "github.request-reviewers" ? "POST" : "DELETE",
-    pull + "/requested_reviewers",
-    {
-      ...(users === undefined ? {} : { reviewers: users }),
-      ...(teams === undefined ? {} : { team_reviewers: teams }),
-    },
-  );
+  if (!hasReviewers(users) && !hasReviewers(teams)) return undefined;
+  return jsonWrite(removing ? "DELETE" : "POST", pull + "/requested_reviewers", {
+    ...(users === undefined ? {} : { reviewers: users }),
+    ...(teams === undefined ? {} : { team_reviewers: teams }),
+  });
 }
 
 function branchWrite(

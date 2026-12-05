@@ -5,14 +5,22 @@ It covers GitHub.com, data-resident Enterprise Cloud and the four Enterprise Ser
 accepted by connection verification. Every description uses REST API version `2022-11-28`.
 
 Each source records its URL, SHA-256 digest, native path and operation counts, resource families,
-and the parameters of the connector's read routes. The normalized union indexes operations by HTTP
-method and templated path. The source keys on an operation identify the deployments that describe
-it. The provider registry controls executable operations and repository authority.
+and the parameters of the registered connector reads. The generator derives the exact REST read
+route set from the built provider registry. The managed repository picker is part of that read
+registry. Connection verification (`/meta` and `/user`) and the native repository lookup have
+their own `connectionRequests` section. The normalized union indexes each native operation by
+method and templated path on the deployments that describe it.
 
-Run `npm run check:github-api-inventory` to validate the tracked manifest offline. The provider's
-registry test checks the method, path and emitted parameters of each REST operation against all six
-snapshots. The account-wide repository list uses the managed registry and is callable only from
-Settings. Chat and Coding offer only Pod-scoped operations.
+For REST writes, the generator renders the registered operations with their minimal and full
+accepted arguments through the production wire builder. It also renders review publication and
+review replies through that builder. Each source records the native path parameters, whether a
+body is required, the native field names and required alternatives, the inline review-comment
+shape, and the fields Keiko emits. Every sample must satisfy every target description. The
+registry and wire tests compare these inventories in both directions. GraphQL documents are
+checked against the separate schema snapshots below.
+
+Run `npm run build:packages` and `npm run check:github-api-inventory` to validate the tracked
+manifest offline. The provider registry controls executable operations and repository authority.
 
 Download each source from its recorded URL to a private cache directory, using the filename in the
 URL. Check the recorded digests and rebuild the normalized inventory with the same command.
@@ -54,3 +62,19 @@ cache. Check their digests. Use a separate GraphQL.js installation to run
 `validate(buildSchema(schemaText), parse(GITHUB_REVIEW_THREADS_QUERY))` against each snapshot.
 Import the query from the built connector package and confirm that all six error arrays are empty
 before updating the pin.
+
+### Release 2 merge and review documents
+
+On 2026-12-05 GraphQL.js 16.12.0 parsed and validated the four production documents below
+against each of the six digest-verified SDL snapshots in the table above. All 24 validations
+returned an empty error array. The managed-provider registry test pins the document bytes.
+For the mutations, extract `query` from the JSON body returned by `gitHubReviewWriteWire` for
+a scoped `everyday` request with a node ID. The merge readiness query is exported from the
+GitHub provider as `GITHUB_MERGE_READINESS_QUERY`.
+
+| Production document   | SHA-256                                                            |
+| --------------------- | ------------------------------------------------------------------ |
+| Merge readiness       | `08281f9afdbd7b84ab00fb15ddf2d59dabf73313aa8cd597bdbeebb2c77f2a5c` |
+| Mark a PR ready       | `22b40b5c9cc4a40a09a9b8c5ff76231cd95a42bbef8b23551895ac67bb6ab0a6` |
+| Resolve review thread | `1da2dd13915217df67aed3be5fbb5a77a52220b1ffe1ea6668ed3c4963594d33` |
+| Reopen review thread  | `36798b70ab8cbadbd3a1f0dd4b45b8925a74ca1c7c22d7ed607f70a35a3778d8` |
