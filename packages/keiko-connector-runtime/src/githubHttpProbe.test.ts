@@ -92,6 +92,39 @@ it.each(["before", "after"] as const)(
 );
 
 describe("GitHub connector connection over governed HTTP", () => {
+  it.each([403, 429])(
+    "preserves code search quota headers without a second HTTP call after %d",
+    async (status) => {
+      const endpoints = githubConnectionEndpoints("https://github.com");
+      if (!endpoints) throw new Error("Missing GitHub target");
+      const headers = {
+        "retry-after": "11",
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": "100",
+      };
+      const fetchImpl = vi.fn<typeof fetch>(() =>
+        Promise.resolve(Response.json({ message: "quota" }, { status, headers })),
+      );
+      const result = await requestGatewayGitHubRead(
+        { fetchImpl, gatewayLog, resolveToken: () => TOKEN },
+        { endpoints, addressClass: "public" },
+        {
+          kind: "rest",
+          path: "/search/code",
+          accept: "json",
+          query: new URLSearchParams({ q: '"phrase" repo:fixture/allowed' }),
+        },
+      );
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(result.kind).toBe("response");
+      if (result.kind === "response") {
+        expect(result.status).toBe(status);
+        expect(result.headers.get("retry-after")).toBe("11");
+        expect(result.headers.get("x-ratelimit-reset")).toBe("100");
+      }
+    },
+  );
+
   it("proves a changed address class prevented the write before credentials were acquired", async () => {
     const endpoints = githubConnectionEndpoints("https://127.0.0.1");
     if (endpoints === undefined) throw new Error("Missing fixture target");

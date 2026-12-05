@@ -533,6 +533,26 @@ describe("GitHub code search scope and native limits", () => {
     expect(JSON.stringify(result.data)).not.toContain(path);
   });
 
+  it("preserves both native wait hints on an exhausted primary search quota", async () => {
+    const f = fixture();
+    f.request.mockResolvedValueOnce(response(LIVE_IDENTITY)).mockResolvedValueOnce({
+      kind: "response",
+      status: 403,
+      headers: new Headers({
+        "retry-after": "11",
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": "100",
+      }),
+      body: {},
+    });
+    const result = await tool(f, "github.search-code").execute({ query: "sample" }, context);
+    expect(result.data).toMatchObject({
+      reason: "primary-rate-limit",
+      resetAt: 100,
+      retryAfterSeconds: 11,
+    });
+    expect(f.request).toHaveBeenCalledTimes(2);
+  });
   it.each([403, 429])(
     "surfaces search quota HTTP %d and Retry-After without retrying",
     async (status) => {
@@ -568,6 +588,67 @@ describe("GitHub search across the active Pod", () => {
     return { ...f, scope, first };
   }
 
+  it("carries search quota across calls for one account and resumes after its time window", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = searchFixture();
+      const scope = createGitHubRepositoryScope(
+        Array.from({ length: 12 }, (_, i) => ({
+          id: i + 1,
+          owner: "fixture",
+          name: "repo" + String(i + 1),
+        })),
+        1,
+        2,
+      );
+      f.binding.mockReturnValue({ ...f.first, scope });
+      let searches = 0;
+      f.request.mockImplementation((_binding, request) => {
+        if (request.kind !== "rest") throw new Error("Unexpected graph read");
+        if (request.path === "/search/code") {
+          searches++;
+          return Promise.resolve(response({ items: [] }));
+        }
+        const id = Number(request.path.split("/").at(-1));
+        return Promise.resolve(response({ id, full_name: "fixture/repo" + String(id) }));
+      });
+      const run = tool(f, "github.search-code");
+      let cursor: string | undefined;
+      const next = async (): Promise<Awaited<ReturnType<typeof run.execute>>> => {
+        const result = await run.execute(
+          { query: "nohits", ...(cursor === undefined ? {} : { cursor }) },
+          { ...context, invocationId: "call-" + String(searches) },
+        );
+        if (typeof result.data.nextCursor === "string") cursor = result.data.nextCursor;
+        return result;
+      };
+      expect((await next()).data).toMatchObject({ searchedRepositories: 3, totalRepositories: 12 });
+      expect((await next()).data).toMatchObject({ searchedRepositories: 6, totalRepositories: 12 });
+      expect((await next()).data).toMatchObject({
+        reason: "search-window-limit",
+        searchedRepositories: 8,
+        totalRepositories: 12,
+        retryAfterSeconds: 60,
+      });
+      const before = f.request.mock.calls.length;
+      expect((await next()).isError).toBe(true);
+      expect(f.request.mock.calls).toHaveLength(before);
+      expect(searches).toBe(8);
+      vi.advanceTimersByTime(60_000);
+      expect((await next()).data).toMatchObject({
+        searchedRepositories: 11,
+        totalRepositories: 12,
+      });
+      expect((await next()).data).toMatchObject({
+        searchedRepositories: 12,
+        totalRepositories: 12,
+        truncated: false,
+      });
+      expect(searches).toBe(12);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("finds content in a second repository when the default repository has no results", async () => {
     const f = searchFixture();
     f.request

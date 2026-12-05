@@ -24,6 +24,7 @@ import {
   type GitHubListSnapshot,
 } from "./fileListSnapshot.js";
 import { githubChangedFileRevisions, projectGitHubOperation } from "./projections.js";
+import { createGitHubSearchWindow } from "./searchWindow.js";
 import { searchGitHubPod } from "./podSearch.js";
 import { fitGitHubResult } from "./resultFit.js";
 import {
@@ -186,10 +187,10 @@ function observedRemoteFailure(
     return refusal("github-diff-unavailable", { nativeRefused: true });
   const failure = githubResponseFailure(response);
   if (failure === undefined) return undefined;
-  if (failure.reason === "primary-rate-limit" && failure.resetAt !== undefined)
-    return refusal(failure.reason, { resetAt: failure.resetAt });
-  if (failure.reason === "secondary-rate-limit" && failure.retryAfterSeconds !== undefined)
-    return refusal(failure.reason, { retryAfterSeconds: failure.retryAfterSeconds });
+  if (failure.reason === "primary-rate-limit" || failure.reason === "secondary-rate-limit") {
+    const { status: _status, reason, ...hints } = failure;
+    return refusal(reason, hints);
+  }
   return refusal(failure.reason);
 }
 
@@ -578,6 +579,7 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   input: CatalogJsonObject,
   context: Context,
   requestEffect: GitHubRequestEffect,
+  quota: ReturnType<typeof createGitHubSearchWindow>,
 ): Promise<ManagedMcpToolResult> {
   const args = selectedArguments(options, operation, input, context);
   if (args === undefined || !validGitHubSearch(operation.tool, args.query))
@@ -587,8 +589,16 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   const read = (
     repository: GitHubRepository,
     parameters: CatalogJsonObject,
-  ): Promise<ManagedMcpToolResult> =>
-    dispatch({ options, binding, repository, context, requestEffect }, operation, parameters);
+  ): Promise<ManagedMcpToolResult> => {
+    const wait = operation.tool.startsWith("github.search-") ? quota(binding) : undefined;
+    if (wait !== undefined)
+      return Promise.resolve(refusal("search-window-limit", { retryAfterSeconds: wait }));
+    return dispatch(
+      { options, binding, repository, context, requestEffect },
+      operation,
+      parameters,
+    );
+  };
   if (
     operation.tool.startsWith("github.search-") &&
     (args.cursor !== undefined ||
@@ -656,12 +666,13 @@ export async function observeRead<Result extends ManagedMcpToolResult>(
 export function createGitHubReadProvider<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
 ): ManagedMcpProvider<Context> {
+  const quota = createGitHubSearchWindow();
   const reads = githubPodReadOperations().map((operation) =>
     Object.freeze({
       ...operation.declaration,
       execute(args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> {
         return observeRead(options.activity, operation.tool, context, (requestEffect) =>
-          execute(options, operation, args, context, requestEffect),
+          execute(options, operation, args, context, requestEffect, quota),
         );
       },
     }),

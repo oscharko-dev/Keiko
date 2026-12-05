@@ -37,23 +37,46 @@ function startPosition(args: CatalogJsonObject, fingerprint: string): Position |
   return start !== undefined && start.page <= 100 ? start : undefined;
 }
 
-function withCursor(
+function cursorFor(position: Position, fingerprint: string): string {
+  return `pod-${fingerprint}-${String(position.index)}-${String(position.page)}`;
+}
+
+function podPage(
   result: ManagedMcpToolResult,
-  next: Position,
-  fingerprint: string,
+  progress: { searchedRepositories: number; totalRepositories: number },
   maxBytes: number,
+  nextCursor?: string,
 ): ManagedMcpToolResult {
   const { items, nextPage: _page, ...rest } = result.data;
   if (!Array.isArray(items)) return githubReadRefusal("github-response-unavailable");
-  const nextCursor = `pod-${fingerprint}-${String(next.index)}-${String(next.page)}`;
+  const continuation = nextCursor === undefined ? {} : { truncated: true, nextCursor };
   const fitted = fitGitHubResult(
-    { ...rest, truncated: true, nextCursor },
+    { ...rest, ...progress, ...continuation },
     items as readonly CatalogJsonObject[],
     maxBytes,
   );
   return fitted === undefined
     ? githubReadRefusal("github-response-unavailable", { truncated: true })
     : { data: fitted };
+}
+
+function searchRefusal(
+  result: ManagedMcpToolResult,
+  current: Position,
+  fingerprint: string,
+  total: number,
+): ManagedMcpToolResult {
+  if (result.data.reason !== "search-window-limit") return result;
+  return {
+    ...result,
+    data: {
+      ...result.data,
+      searchedRepositories: current.index,
+      totalRepositories: total,
+      truncated: true,
+      nextCursor: cursorFor(current, fingerprint),
+    },
+  };
 }
 
 /** A page belongs to a single immutable repository. Skip empty repositories and retain a
@@ -78,18 +101,16 @@ export async function searchGitHubPod(
     if (!repository) break;
     const page = index === start.index ? start.page : 1;
     const result = await read(repository, { query, page });
-    if (result.isError === true) return result;
+    if (result.isError === true)
+      return searchRefusal(result, { index, page }, fingerprint, members.length);
     const { nextPage } = result.data;
     const next =
       typeof nextPage === "number" ? { index, page: nextPage } : { index: index + 1, page: 1 };
-    if (next.index === members.length) return result;
+    const progress = { searchedRepositories: index + 1, totalRepositories: members.length };
+    const limit = operation.declaration.descriptor.bounds.maxResultBytes;
+    if (next.index === members.length) return podPage(result, progress, limit);
     if (offerNextPage(result.data, index - start.index + 1))
-      return withCursor(
-        result,
-        next,
-        fingerprint,
-        operation.declaration.descriptor.bounds.maxResultBytes,
-      );
+      return podPage(result, progress, limit, cursorFor(next, fingerprint));
   }
   return githubReadRefusal("invalid-arguments");
 }

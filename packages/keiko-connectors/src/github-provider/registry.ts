@@ -374,6 +374,8 @@ export const GITHUB_READ_RESULT = {
     incompleteReason: { type: "string", enum: ["compare-file-cap", "search-incomplete"] },
     nativeRefused: { type: "boolean" },
     hiddenContentCount: { type: "integer", minimum: 0 },
+    searchedRepositories: { type: "integer", minimum: 0 },
+    totalRepositories: { type: "integer", minimum: 1 },
     retryAfterSeconds: { type: "integer", minimum: 0 },
     resetAt: { type: "integer", minimum: 0 },
   },
