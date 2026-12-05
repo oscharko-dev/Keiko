@@ -2248,7 +2248,8 @@ it("routes creation of a draft pull request from slash-qualified branches throug
   if (!registry) throw new Error("Missing Chat approval owner");
   const decision = vi.spyOn(registry, "waitForChatWriteApproval").mockImplementation(async (id) => {
     const entry = registry.getChatWriteApproval(id);
-    if (!entry) throw new Error("Missing pending draft pull request approval");
+    if (entry?.approval.kind !== "mcp-chat-write")
+      throw new Error("Missing pending draft pull request approval");
     expect(entry.approval.githubMutation?.operation).toBe(operation);
     expect(f.github).not.toHaveBeenCalled();
     await Promise.resolve();

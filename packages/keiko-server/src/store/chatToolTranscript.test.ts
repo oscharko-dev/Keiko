@@ -1824,12 +1824,13 @@ describe("persisted connector operation approval contracts", () => {
         expiresAt: 2000,
       };
       f.store.updateChatToolTranscript(f.id, { kind: "started", call }, "github-proof");
-      const save = (): void =>
+      const save = (): void => {
         f.store.updateChatToolTranscript(
           f.id,
           { kind: "write-approval", callId: call.id, approval: proof },
           "github-proof",
         );
+      };
       if (!accepts) {
         expect(save).toThrow("Tool approval identity conflict");
         return;

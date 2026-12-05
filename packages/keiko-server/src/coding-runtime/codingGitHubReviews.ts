@@ -475,7 +475,6 @@ function resolveThread(
   )
     return Promise.resolve({ isError: true, data: REFUSED });
   return executeChatGitHubWrite(input, {
-    configurationDigest: sha256Hex(canonicalise(options.binding)),
     recordError: ports.failureLog.record,
     text: "",
     journal: ports.journal,
