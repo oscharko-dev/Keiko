@@ -18,13 +18,16 @@ import {
 import type { ChatToolMutationStore } from "../store/chatToolMutationTypes.js";
 
 type Guard = Pick<GitHubReviewSubmitPorts, "current" | "consume">;
-type Transport = Pick<GitHubReviewSubmitPorts, "read" | "write" | "current">;
+type Transport = Pick<GitHubReviewSubmitPorts, "read" | "write" | "current"> & {
+  readonly requireThreadReply?: boolean;
+};
 interface Prepared {
   readonly confirmation: GitHubMutationConfirmation;
   readonly branch?: GitHubBranchDeletionPin;
   readonly pin?: GitHubMergePin;
 }
 interface ChatWriteSession {
+  readonly requireThreadReply?: boolean;
   readonly recordError: (error: unknown) => void;
   readonly text: string;
   readonly journal: GitHubReviewJournal;
@@ -207,6 +210,7 @@ function transport(
     ports: {
       current: guard.current,
       read: session.read,
+      requireThreadReply: session.requireThreadReply === true,
       write: async (request): ReturnType<Transport["write"]> => {
         if (started || session.journal.begin(key, guard.consume) !== undefined)
           return { kind: "cancelled", notDispatched: true };

@@ -29,11 +29,12 @@ import { verifiedMutation, repositoryRead } from "./everydayReadback.js";
 export type { GitHubMutationTool } from "./everydayWire.js";
 
 type Ports = Pick<GitHubReviewSubmitPorts, "current" | "write" | "read"> & {
+  readonly requireThreadReply?: boolean;
   readonly approvedBranch?: GitHubBranchDeletionPin | undefined;
 };
 interface Refusal {
   readonly outcome: "refused";
-  readonly reason: GitHubReviewSubmitFailure | GitHubBranchDeletionRefusal;
+  readonly reason: GitHubReviewSubmitFailure | GitHubBranchDeletionRefusal | "page-limit";
 }
 type Result =
   Refusal | { readonly outcome: "completed"; readonly number?: number; readonly id?: number };
@@ -47,6 +48,7 @@ async function mutationRequest(
   args: CatalogJsonObject,
   repository: GitHubRepository,
   read: Ports["read"],
+  requireThreadReply: boolean,
 ): Promise<GitHubEverydayWrite | Refusal> {
   const request = { kind: "everyday" as const, tool, args, repositoryId: repository.id };
   if (!gitHubGraphMutation(tool)) return request;
@@ -56,7 +58,7 @@ async function mutationRequest(
   const thread = await readScopedThread(read, repository, args.number, args.threadId);
   if ("reason" in thread) return refused(thread.reason);
   const resolving = tool === "github.resolve-thread";
-  if (thread.resolved === resolving || (resolving && !thread.hasReply))
+  if (thread.resolved === resolving || (resolving && requireThreadReply && !thread.hasReply))
     return refused("invalid-arguments");
   return { ...request, nodeId: thread.id };
 }
@@ -113,7 +115,13 @@ export async function executeGitHubMutation(
   const read: Ports["read"] = (query) =>
     ports.current() ? ports.read(query) : Promise.resolve({ kind: "stale-connection" });
   if (!ports.current()) return refused("approval-stale");
-  const request = await mutationRequest(tool, args, repository, read);
+  const request = await mutationRequest(
+    tool,
+    args,
+    repository,
+    read,
+    ports.requireThreadReply === true,
+  );
   if ("outcome" in request) return request;
   if (everydayWriteWire(request) === undefined) return refused("invalid-arguments");
   if (tool === "github.delete-branch") {

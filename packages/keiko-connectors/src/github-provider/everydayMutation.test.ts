@@ -104,6 +104,26 @@ function threads(resolved: boolean, count = 2, id = THREAD_ID): unknown {
   };
 }
 
+function threadPage(page: number, rows: number): unknown {
+  return {
+    data: {
+      node: {
+        databaseId: 17,
+        pullRequest: {
+          reviewThreads: {
+            nodes: Array.from({ length: rows }, (_, index) => ({
+              id: "unrelated-" + String(index),
+              isResolved: false,
+              comments: { totalCount: 1 },
+            })),
+            pageInfo: { endCursor: String(page), hasNextPage: page < 11 },
+          },
+        },
+      },
+    },
+  };
+}
+
 interface NativeCase {
   readonly tool: Parameters<typeof executeGitHubMutation>[0];
   readonly args: Parameters<typeof executeGitHubMutation>[1];
@@ -412,9 +432,29 @@ describe("GitHub native effect and independent readback", () => {
     expect(ports.write).not.toHaveBeenCalled();
     expect(ports.read).not.toHaveBeenCalled();
   });
-  it.each([threads(false, 1), threads(false, 2, "different")])(
-    "refuses an unanswered or foreign thread without sending a mutation",
-    async (result) => {
+  it("allows an explicitly approved Chat resolution of a scoped one-comment thread", async () => {
+    const ports = fixture();
+    for (const body of [IDENTITY, threads(false, 1), IDENTITY, threads(true, 1)])
+      ports.read.mockResolvedValueOnce(response(body));
+    ports.write.mockResolvedValue(
+      response({ data: { resolveReviewThread: { thread: { id: THREAD_ID, isResolved: true } } } }),
+    );
+    const result = await executeGitHubMutation(
+      "github.resolve-thread",
+      { number: 8, threadId: THREAD_ID },
+      binding,
+      ports,
+    );
+    expect(result.outcome).toBe("completed");
+    expect(ports.write).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { result: threads(false, 1), requireThreadReply: true },
+    { result: threads(false, 2, "different"), requireThreadReply: false },
+  ])(
+    "refuses an unanswered Coding thread or a foreign Chat thread without dispatch",
+    async ({ result, requireThreadReply }) => {
       const ports = fixture();
       ports.read.mockResolvedValueOnce(response(IDENTITY)).mockResolvedValueOnce(response(result));
       expect(
@@ -422,12 +462,62 @@ describe("GitHub native effect and independent readback", () => {
           "github.resolve-thread",
           { number: 8, threadId: THREAD_ID },
           binding,
-          ports,
+          { ...ports, requireThreadReply },
         ),
       ).toMatchObject({ outcome: "refused" });
       expect(ports.write).not.toHaveBeenCalled();
     },
   );
+
+  it.each(["preflight", "readback"] as const)(
+    "bounds native thread %s even with fresh cursors",
+    async (phase) => {
+      const ports = fixture();
+      if (phase === "readback") {
+        ports.read
+          .mockResolvedValueOnce(response(IDENTITY))
+          .mockResolvedValueOnce(response(threads(false)));
+        ports.write.mockResolvedValue(
+          response({
+            data: { resolveReviewThread: { thread: { id: THREAD_ID, isResolved: true } } },
+          }),
+        );
+      }
+      ports.read.mockResolvedValueOnce(response(IDENTITY));
+      for (let page = 1; page <= 11; page++) {
+        ports.read.mockResolvedValueOnce(response(threadPage(page, 1)));
+      }
+      const result = await executeGitHubMutation(
+        "github.resolve-thread",
+        { number: 8, threadId: THREAD_ID },
+        binding,
+        ports,
+      );
+      expect(result).toEqual({
+        outcome: "refused",
+        reason: phase === "preflight" ? "page-limit" : "outcome-unknown",
+      });
+      expect(ports.read).toHaveBeenCalledTimes(phase === "preflight" ? 11 : 13);
+      expect(ports.write).toHaveBeenCalledTimes(phase === "preflight" ? 0 : 1);
+    },
+  );
+
+  it.each([0, 41])("rejects a malformed %s-row thread page before dispatch", async (count) => {
+    const ports = fixture();
+    ports.read
+      .mockResolvedValueOnce(response(IDENTITY))
+      .mockResolvedValueOnce(response(threadPage(1, count)));
+    const result = await executeGitHubMutation(
+      "github.resolve-thread",
+      { number: 8, threadId: THREAD_ID },
+      binding,
+      ports,
+    );
+    expect(result).toEqual({ outcome: "refused", reason: "github-response-unavailable" });
+    expect(ports.read).toHaveBeenCalledTimes(2);
+    expect(ports.write).not.toHaveBeenCalled();
+  });
+
   it.each(["../private", "refs/tags/example", "owner:other", "HEAD"])(
     "refuses an invalid branch target %s",
     async (branch) => {

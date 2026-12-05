@@ -475,6 +475,7 @@ function resolveThread(
   )
     return Promise.resolve({ isError: true, data: REFUSED });
   return executeChatGitHubWrite(input, {
+    requireThreadReply: true,
     recordError: ports.failureLog.record,
     text: "",
     journal: ports.journal,

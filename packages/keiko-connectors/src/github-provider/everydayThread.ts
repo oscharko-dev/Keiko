@@ -1,7 +1,13 @@
 import type { GitHubReadRefusal } from "./refusals.js";
-import { readGitHubRepositoryNodeId, gitHubReviewThreadRows } from "./reviewFactsReads.js";
+import {
+  MAX_SOURCE_PAGES,
+  readGitHubRepositoryNodeId,
+  gitHubReviewThreadRows,
+} from "./reviewFactsReads.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
+
+const THREAD_PAGE_SIZE = 40;
 
 interface Thread {
   readonly id: string;
@@ -9,7 +15,7 @@ interface Thread {
   readonly hasReply: boolean;
 }
 interface Refusal {
-  readonly reason: GitHubReadRefusal;
+  readonly reason: GitHubReadRefusal | "page-limit";
 }
 
 function findThread(rows: readonly unknown[], threadId: string): Thread | undefined {
@@ -34,21 +40,24 @@ export async function readScopedThread(
   if (typeof node !== "string") return node;
   let cursor: string | null = null;
   const seen = new Set<string>();
-  for (;;) {
+  for (let pageIndex = 0; pageIndex < MAX_SOURCE_PAGES; pageIndex++) {
     const response = gitHubReviewReadReply(
       await read({
         kind: "review-threads",
-        variables: { repository: node, number, first: 40, cursor },
+        variables: { repository: node, number, first: THREAD_PAGE_SIZE, cursor },
       }),
     );
     if ("reason" in response) return response;
     const page = gitHubReviewThreadRows(response.body, repository.id);
-    if (!page) return { reason: "github-response-unavailable" };
+    if (!page || page.rows.length > THREAD_PAGE_SIZE)
+      return { reason: "github-response-unavailable" };
     const thread = findThread(page.rows, threadId);
     if (thread) return thread;
     if (page.next === null) return { reason: "invalid-arguments" };
-    if (seen.has(page.next)) return { reason: "github-response-unavailable" };
+    if (page.rows.length === 0 || seen.has(page.next))
+      return { reason: "github-response-unavailable" };
     seen.add(page.next);
     cursor = page.next;
   }
+  return { reason: "page-limit" };
 }

@@ -478,6 +478,50 @@ it("publishes the confirmed draft even when the template checker finds an empty 
   ]);
 });
 
+it("asks a person before resolving a scoped Chat thread with one comment", async () => {
+  const operation = "github.resolve-thread";
+  const threadId = "PRRT_fixture";
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("governed-assist", "Resolve this thread on PR #7", consent);
+  consent.mockImplementation((view) => {
+    expect(view).toMatchObject({ kind: "mcp-chat-write", githubMutation: { operation } });
+    expect(f.write).not.toHaveBeenCalled();
+    expect(
+      f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST).ok,
+    ).toBe(true);
+    return Promise.resolve();
+  });
+  const resultPage = (isResolved: boolean): unknown => ({
+    data: {
+      node: {
+        databaseId: 8,
+        pullRequest: {
+          reviewThreads: {
+            nodes: [{ id: threadId, isResolved, comments: { totalCount: 1 } }],
+            pageInfo: { hasNextPage: false },
+          },
+        },
+      },
+    },
+  });
+  const repo = { id: 8, full_name: "fixture/review", node_id: "R_8" };
+  for (const body of [repo, resultPage(false), repo, resultPage(true)])
+    f.request.mockResolvedValueOnce(native(body));
+  f.write.mockResolvedValue(
+    native({ data: { resolveReviewThread: { thread: { id: threadId, isResolved: true } } } }),
+  );
+  await expect(
+    f.reviews.write?.(
+      { ...ordinaryInput(), operation, arguments: { number: 7, threadId } },
+      "resolve",
+      f.signal,
+      () => true,
+    ),
+  ).resolves.toMatchObject({ data: { operation, outcome: "completed" } });
+  expect(consent).toHaveBeenCalledOnce();
+  expect(f.write).toHaveBeenCalledOnce();
+});
+
 function ordinaryInput(): GitHubEverydayWriteInput {
   return {
     binding: POD.binding,
@@ -698,13 +742,15 @@ it.each(["throw-write", "throw-readback", "native-rejection"] as const)(
       f.write.mockResolvedValue(native({ id: 8, number: 7 }));
       f.request.mockRejectedValue(new Error("synthetic readback failure"));
     }
+    const onDispatch = vi.fn<(possible: boolean) => void>();
     const invoke = (): Promise<ManagedMcpToolResult> | undefined =>
-      f.reviews.write?.(ordinaryInput(), "exact-intent", f.signal, () => true);
+      f.reviews.write?.({ ...ordinaryInput(), onDispatch }, "exact-intent", f.signal, () => true);
     const unknown = failure !== "native-rejection";
     await expect(invoke()).resolves.toMatchObject({
       isError: true,
       data: { reason: unknown ? "outcome-unknown" : "access-forbidden" },
     });
+    expect(onDispatch.mock.calls).toEqual(unknown ? [[true]] : [[true], [false]]);
     expect(f.db.prepare("SELECT phase, outcome FROM chat_tool_mutations").all()).toEqual([
       { phase: "settled", outcome: unknown ? "unknown" : "rejected" },
     ]);
