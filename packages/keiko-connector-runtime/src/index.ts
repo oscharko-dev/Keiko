@@ -1,6 +1,7 @@
 export * from "./canonicalUriSegment.js";
 export {
   requestGatewayGitHubRead,
+  requestGatewayGitHubWrite,
   verifyGatewayGitHubConnection,
   type GitHubGatewayHttpOptions,
   type GitHubTargetAdmission,

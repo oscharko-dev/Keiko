@@ -1,0 +1,411 @@
+import type { GitHubReviewLanguage } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import { compareGitHubText, projectGitHubAuthoredText } from "./authoredText.js";
+import type { GitHubReadRefusal } from "./refusals.js";
+import type { GitHubReadBinding } from "./provider.js";
+import { gitHubReviewCodeSpan } from "./reviewProse.js";
+import {
+  fetchFactPages,
+  fetchThreadFacts,
+  type FactReadFailure,
+  type FactRow,
+  type NativeRows,
+} from "./reviewFactsReads.js";
+import {
+  gitHubJsonObject,
+  readGitHubReviewPull,
+  sameGitHubReviewBase,
+  type GitHubReviewPull,
+  type GitHubReviewRead,
+} from "./reviewPull.js";
+
+type CheckState = "passed" | "failed" | "pending" | "skipped" | "unknown";
+type CheckCounts = Readonly<Record<CheckState, number>>;
+
+export interface GitHubReviewEvidenceLink {
+  readonly id: string;
+  readonly label: string;
+  readonly href: string;
+}
+
+export interface GitHubReviewFacts {
+  readonly url: string;
+  readonly head: string;
+  readonly fileCount: number;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly areas: readonly { readonly name: string; readonly files: number }[] | null;
+  readonly checkCounts: CheckCounts | null;
+  readonly threads: { readonly open: number; readonly resolved: number } | null;
+  readonly decisions: { readonly approved: number; readonly changesRequested: number } | null;
+  readonly evidence: readonly GitHubReviewEvidenceLink[];
+  readonly gaps: GitHubReviewFactGaps;
+  readonly partial?: readonly ReviewPartialCount[];
+}
+
+type ReviewSource = "files" | "runs" | "statuses" | "reviews" | "threads";
+interface ReviewPartialCount {
+  readonly source: ReviewSource;
+  readonly readCount: number;
+}
+
+export type GitHubReviewFactGaps = Readonly<
+  Partial<Record<ReviewSource, FactReadFailure["reason"]>>
+>;
+
+type FactResult<T> = T | FactReadFailure;
+
+function available<T extends object>(result: FactResult<T>): T | undefined {
+  return "reason" in result ? undefined : result;
+}
+
+function gap<T extends object>(result: FactResult<T>): FactReadFailure["reason"] | undefined {
+  return "reason" in result ? result.reason : undefined;
+}
+
+function cleanLabel(value: string): string {
+  return projectGitHubAuthoredText(value, undefined, 256).text.replaceAll(/\s/gu, " ");
+}
+
+function fileEvidence(
+  files: NativeRows | undefined,
+  count: number,
+  url: string,
+): Pick<GitHubReviewFacts, "areas" | "evidence"> {
+  if (files?.all.length !== count) return { areas: null, evidence: [] };
+  const counts = new Map<string, number>();
+  const evidence: GitHubReviewEvidenceLink[] = [];
+  for (const { filename } of files.all) {
+    if (typeof filename !== "string" || files.confidential(filename))
+      return { areas: null, evidence: [] };
+    const slash = filename.indexOf("/");
+    const name = slash < 0 ? "" : cleanLabel(filename.slice(0, slash));
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+    const hash = sha256Hex(filename);
+    evidence.push({
+      id: `file-${hash}`,
+      label: cleanLabel(filename),
+      href: `${url}/files#diff-${hash}`,
+    });
+  }
+  const areas = [...counts].map(([name, count]) => ({ name, files: count }));
+  areas.sort((left, right) => compareAreas(left.name, right.name));
+  return { areas, evidence };
+}
+
+function compareAreas(left: string, right: string): number {
+  if (left === "") return 1;
+  if (right === "") return -1;
+  return compareGitHubText(left, right);
+}
+
+const CONCLUSIONS = new Map<unknown, CheckState>([
+  ["success", "passed"],
+  ["failure", "failed"],
+  ["timed_out", "failed"],
+  ["cancelled", "failed"],
+  ["action_required", "failed"],
+  ["startup_failure", "failed"],
+  ["error", "failed"],
+  ["neutral", "skipped"],
+  ["skipped", "skipped"],
+  ["stale", "failed"],
+  ["pending", "pending"],
+  ["queued", "pending"],
+  ["in_progress", "pending"],
+  ["requested", "pending"],
+  ["waiting", "pending"],
+]);
+
+function checkState(row: FactRow, kind: "run" | "status"): CheckState {
+  const runState = row.status === "completed" ? row.conclusion : row.status;
+  const state = kind === "status" ? row.state : runState;
+  return CONCLUSIONS.get(state) ?? "unknown";
+}
+
+type NativeCheckSource = "run" | "status";
+
+interface CheckEntry {
+  readonly state: CheckState;
+  readonly link?: GitHubReviewEvidenceLink;
+  readonly identity?: string;
+}
+
+function sharedCheckIdentity(row: FactRow, kind: NativeCheckSource): string | undefined {
+  const name = kind === "run" ? row.name : row.context;
+  const target = kind === "run" ? row.details_url : row.target_url;
+  if (typeof name !== "string" || name.length === 0 || typeof target !== "string") return undefined;
+  // The APIs have no shared native ID. An exact label and HTTPS target identify a check that a
+  // provider publishes through both APIs. A label shared by unrelated targets means two checks.
+  if (!target.startsWith("https://") || target.length > 2048) return undefined;
+  return JSON.stringify([name, target]);
+}
+
+function checkEntries(
+  rows: NativeRows,
+  url: string,
+  kind: NativeCheckSource,
+): readonly CheckEntry[] {
+  return rows.all.map((row) => {
+    const name = kind === "run" ? row.name : row.context;
+    const label = typeof name === "string" && !rows.confidential(name) ? cleanLabel(name) : "";
+    const identity = sharedCheckIdentity(row, kind);
+    const entry = { state: checkState(row, kind), ...(identity === undefined ? {} : { identity }) };
+    if (label === "" || typeof row.id !== "number" || !Number.isSafeInteger(row.id) || row.id < 1)
+      return entry;
+    const id = String(row.id);
+    return {
+      ...entry,
+      link: {
+        id: `${kind}-${id}`,
+        label,
+        href: kind === "run" ? `${url}/checks?check_run_id=${id}` : `${url}/checks`,
+      },
+    };
+  });
+}
+
+function checkEvidence(
+  runs: NativeRows | undefined,
+  statuses: NativeRows | undefined,
+  url: string,
+): Pick<GitHubReviewFacts, "checkCounts" | "evidence"> {
+  if (runs === undefined || statuses === undefined) return { checkCounts: null, evidence: [] };
+  const runEntries = checkEntries(runs, url, "run");
+  const runIdentities = new Set(runEntries.map(({ identity }) => identity));
+  const distinctStatuses = checkEntries(statuses, url, "status").filter(
+    ({ identity }) => identity === undefined || !runIdentities.has(identity),
+  );
+  const checks = [...runEntries, ...distinctStatuses];
+  const checkCounts = { passed: 0, failed: 0, pending: 0, skipped: 0, unknown: 0 };
+  for (const check of checks) checkCounts[check.state] += 1;
+  return {
+    checkCounts,
+    evidence: checks.flatMap(({ link }) => (link === undefined ? [] : [link])),
+  };
+}
+
+function decisions(reviews: NativeRows | undefined, head: string): GitHubReviewFacts["decisions"] {
+  if (reviews === undefined) return null;
+  const byPerson = new Map<number, "APPROVED" | "CHANGES_REQUESTED">();
+  for (const row of reviews.all) {
+    const user = gitHubJsonObject(row.user)?.id;
+    if (row.commit_id !== head || typeof user !== "number") continue;
+    if (row.state === "APPROVED" || row.state === "CHANGES_REQUESTED")
+      byPerson.set(user, row.state);
+  }
+  const approved = [...byPerson.values()].filter((state) => state === "APPROVED").length;
+  return { approved, changesRequested: byPerson.size - approved };
+}
+
+function threadCounts(states: readonly boolean[] | undefined): GitHubReviewFacts["threads"] {
+  if (states === undefined) return null;
+  const resolved = states.filter(Boolean).length;
+  return { open: states.length - resolved, resolved };
+}
+
+export async function readGitHubReviewFacts(
+  read: GitHubReviewRead,
+  binding: GitHubReadBinding,
+  pull: GitHubReviewPull,
+): Promise<GitHubReviewFacts | { readonly reason: GitHubReadRefusal }> {
+  const files = await fetchFactPages(read, pull, "github.pull-request-files");
+  const runs = await fetchFactPages(read, pull, "github.check-runs", "check_runs");
+  const statuses = await fetchFactPages(read, pull, "github.commit-status", "statuses");
+  const reviews = await fetchFactPages(read, pull, "github.reviews");
+  const threads = await fetchThreadFacts(read, pull);
+  const after = await readGitHubReviewPull(read, pull.repository, pull.number);
+  if ("reason" in after) return after;
+  if (pull.snapshot.head !== after.snapshot.head || !sameGitHubReviewBase(pull, after))
+    return { reason: "pull-request-changed" };
+  const url = `${binding.endpoints.webUrl}/${pull.repository.owner}/${pull.repository.name}/pull/${String(pull.number)}`;
+  const changes = fileEvidence(available(files), pull.files, url);
+  const checks = checkEvidence(available(runs), available(statuses), url);
+  const gaps = gapFields({
+    files: changes.areas === null ? (gap(files) ?? "github-response-unavailable") : undefined,
+    runs: gap(runs),
+    statuses: gap(statuses),
+    reviews: gap(reviews),
+    threads: gap(threads),
+  });
+  const partial = partialCounts({ files, runs, statuses, reviews, threads });
+  return {
+    url,
+    head: pull.snapshot.head,
+    fileCount: pull.files,
+    additions: pull.additions,
+    deletions: pull.deletions,
+    areas: changes.areas,
+    checkCounts: checks.checkCounts,
+    threads: threadCounts(available(threads)?.all),
+    decisions: decisions(available(reviews), pull.snapshot.head),
+    evidence: [...changes.evidence, ...checks.evidence].sort((a, b) =>
+      compareGitHubText(a.id, b.id),
+    ),
+    gaps,
+    ...(partial.length === 0 ? {} : { partial }),
+  };
+}
+
+function partialCounts(
+  sources: Readonly<Record<ReviewSource, object | FactReadFailure>>,
+): readonly ReviewPartialCount[] {
+  const keys: readonly ReviewSource[] = ["files", "runs", "statuses", "reviews", "threads"];
+  return keys.flatMap((source) => {
+    const result = sources[source];
+    return "readCount" in result && typeof result.readCount === "number"
+      ? [{ source, readCount: result.readCount }]
+      : [];
+  });
+}
+
+function gapFields(
+  gaps: Readonly<Record<keyof GitHubReviewFactGaps, FactReadFailure["reason"] | undefined>>,
+): GitHubReviewFactGaps {
+  return Object.fromEntries(Object.entries(gaps).filter((entry) => entry[1] !== undefined));
+}
+
+const COPY = {
+  en: {
+    files: "Changed files",
+    additions: "Lines added",
+    deletions: "Lines removed",
+    areas: "Files by folder",
+    root: "repository root",
+    moreAreas: "more folders",
+    failed: "Checks are failing",
+    pending: "Checks are still running",
+    passed: "Checks are green",
+    skipped: "Checks were skipped or neutral",
+    none: "GitHub reports no checks",
+    unknown: "Check result unavailable",
+    passedCount: "passed",
+    failedCount: "failed",
+    pendingCount: "pending",
+    skippedCount: "skipped or neutral",
+    unknownCount: "unknown",
+    threads: "Review conversations",
+    open: "open",
+    resolved: "resolved",
+    approvals: "Approvals on this revision",
+    changeRequests: "Requests for changes on this revision",
+    decisions: "Review decisions",
+    unavailable: "unavailable",
+    read: "Keiko read",
+    atLeast: "At least",
+    moreRows: "GitHub has additional results",
+    sources: {
+      files: "file entries",
+      runs: "check runs",
+      statuses: "statuses",
+      reviews: "reviews",
+      threads: "threads",
+    },
+  },
+  de: {
+    files: "Geänderte Dateien",
+    additions: "Hinzugefügte Zeilen",
+    deletions: "Entfernte Zeilen",
+    areas: "Dateien pro Ordner",
+    root: "Repository-Stamm",
+    moreAreas: "weitere Ordner",
+    failed: "Prüfungen sind fehlgeschlagen",
+    pending: "Prüfungen laufen noch",
+    passed: "Prüfungen sind grün",
+    skipped: "Prüfungen wurden übersprungen oder waren neutral",
+    none: "GitHub meldet keine Prüfungen",
+    unknown: "Prüfergebnis fehlt",
+    passedCount: "bestanden",
+    failedCount: "fehlgeschlagen",
+    pendingCount: "ausstehend",
+    skippedCount: "übersprungen oder neutral",
+    unknownCount: "unbekannt",
+    threads: "Review-Diskussionen",
+    open: "offen",
+    resolved: "gelöst",
+    approvals: "Freigaben für diesen Stand",
+    changeRequests: "Änderungswünsche für diesen Stand",
+    decisions: "Review-Entscheidungen",
+    unavailable: "nicht verfügbar",
+    read: "Keiko hat",
+    atLeast: "Mindestens",
+    moreRows: "GitHub hat weitere Ergebnisse",
+    sources: {
+      files: "Dateieinträge gelesen",
+      runs: "Prüfläufe gelesen",
+      statuses: "Statusmeldungen gelesen",
+      reviews: "Reviews gelesen",
+      threads: "Diskussionen gelesen",
+    },
+  },
+} as const;
+
+type Copy = (typeof COPY)[GitHubReviewLanguage];
+const CHECK_STATE_PRIORITY = ["failed", "pending", "unknown", "passed", "skipped"] as const;
+const DEFAULT_AREA_PAGE = Object.freeze({ offset: 0, size: 50 });
+
+function lowerBoundText(partial: readonly ReviewPartialCount[], copy: Copy): string {
+  return partial
+    .map(({ source, readCount }) => `${copy.atLeast} ${String(readCount)} ${copy.sources[source]}`)
+    .join(". ");
+}
+
+function checksText(counts: CheckCounts | null, copy: Copy): string {
+  if (counts === null) return copy.unknown;
+  if (Object.values(counts).every((count) => count === 0)) return copy.none;
+  const state = copy[CHECK_STATE_PRIORITY.find((key) => counts[key] > 0) ?? "skipped"];
+  return `${state} (${String(counts.passed)} ${copy.passedCount}, ${String(counts.failed)} ${copy.failedCount}, ${String(counts.pending)} ${copy.pendingCount}, ${String(counts.skipped)} ${copy.skippedCount}, ${String(counts.unknown)} ${copy.unknownCount})`;
+}
+
+export function renderGitHubReviewFacts(
+  facts: GitHubReviewFacts,
+  language: GitHubReviewLanguage,
+  areaPage: { readonly offset: number; readonly size: number } = DEFAULT_AREA_PAGE,
+): string {
+  const copy = COPY[language];
+  const partial = facts.partial ?? [];
+  const threads = facts.threads;
+  const threadText =
+    threads === null
+      ? copy.unavailable
+      : `${String(threads.open)} ${copy.open}, ${String(threads.resolved)} ${copy.resolved}`;
+  const choices = facts.decisions;
+  const partsOfChecks = partial.filter(({ source }) => source === "runs" || source === "statuses");
+  const partsOfThreads = partial.filter(({ source }) => source === "threads");
+  return [
+    `${copy.files}: ${String(facts.fileCount)}. ${copy.additions}: ${String(facts.additions)}. ${copy.deletions}: ${String(facts.deletions)}.`,
+    `${copy.areas}: ${areasText(facts.areas, areaPage, copy)}.`,
+    factLine(checksText(facts.checkCounts, copy), partsOfChecks, copy),
+    factLine(`${copy.threads}: ${threadText}`, partsOfThreads, copy),
+    choices === null
+      ? `${copy.decisions}: ${copy.unavailable}.`
+      : `${copy.approvals}: ${String(choices.approved)}. ${copy.changeRequests}: ${String(choices.changesRequested)}.`,
+    ...partial
+      .filter(({ source }) => source === "files" || source === "reviews")
+      .map(
+        ({ source, readCount }) =>
+          `${copy.read} ${String(readCount)} ${copy.sources[source]}. ${copy.moreRows}.`,
+      ),
+  ].join("\n");
+}
+
+function factLine(text: string, partial: readonly ReviewPartialCount[], copy: Copy): string {
+  return partial.length === 0
+    ? `${text}.`
+    : `${text}. ${lowerBoundText(partial, copy)}. ${copy.moreRows}.`;
+}
+
+function areasText(
+  areas: GitHubReviewFacts["areas"],
+  page: { readonly offset: number; readonly size: number },
+  copy: Copy,
+): string {
+  if (areas === null) return copy.unavailable;
+  const visible = areas.slice(page.offset, page.offset + page.size);
+  const labels = visible.map(
+    ({ name, files }) => `${name === "" ? copy.root : gitHubReviewCodeSpan(name)} ${String(files)}`,
+  );
+  const omitted = areas.length - visible.length;
+  if (omitted > 0) labels.push(`+${String(omitted)} ${copy.moreAreas}`);
+  return labels.join(", ");
+}

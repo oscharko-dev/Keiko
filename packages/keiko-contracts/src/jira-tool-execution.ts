@@ -646,7 +646,7 @@ export const JIRA_MUTATION_OUTCOMES = [
   "succeeded-unconfirmed",
   "unknown",
 ] as const;
-export type JiraMutationOutcome = (typeof JIRA_MUTATION_OUTCOMES)[number];
+export type ConnectorMutationOutcome = (typeof JIRA_MUTATION_OUTCOMES)[number];
 
 /** Pending means no authoritative final outcome is available, including orphaned records after
  * restart. It neither asserts an active executor nor permits takeover or another dispatch. */

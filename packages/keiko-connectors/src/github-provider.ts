@@ -1,3 +1,4 @@
+export { GITHUB_READ_REFUSAL_REASONS } from "./github-provider/refusals.js";
 export {
   createGitHubReadProvider,
   type GitHubHttpReadResult,
@@ -11,10 +12,62 @@ export {
   githubPodReadOperations,
   MAX_GITHUB_REPOSITORY_PAGE,
   GITHUB_REVIEW_THREADS_QUERY,
+  githubReviewThreadAnchorOperation,
   type GitHubReadOperation,
   type GitHubReadTool,
 } from "./github-provider/registry.js";
-export { type GitHubOperationRequest } from "./github-provider/requests.js";
+export {
+  gitHubReviewWriteWire,
+  type GitHubOperationRequest,
+  type GitHubReviewWriteRequest,
+} from "./github-provider/requests.js";
+export {
+  GITHUB_REVIEW_TEMPLATES,
+  type GitHubTemplateSourceOptions,
+} from "./github-provider/reviewTemplateTool.js";
+export {
+  GITHUB_REVIEW_SUMMARY,
+  type GitHubReviewFactsObservation,
+} from "./github-provider/reviewSummaryTool.js";
+export {
+  GITHUB_REVIEW_WORKFLOW,
+  GITHUB_STAGE_REVIEW,
+  GITHUB_SUBMIT_REVIEW,
+  GITHUB_REPLY_TO_REVIEW_COMMENT,
+  gitHubReviewReplyFromAccess,
+  gitHubReviewWorkflowMessage,
+  gitHubReviewEvent,
+  type GitHubReviewToolSession,
+} from "./github-provider/reviewTools.js";
+export {
+  gitHubReviewEffectKey,
+  publishGitHubReview,
+  validateGitHubReviewPublication,
+} from "./github-provider/reviewSubmit.js";
+export {
+  gitHubReplyConfirmation,
+  gitHubReviewReplyBodyDigest,
+  gitHubReviewReplyTargetKey,
+  publishGitHubReviewReply,
+  readGitHubReviewReplyTarget,
+  validateGitHubReviewReplyPublication,
+} from "./github-provider/reviewReply.js";
+export {
+  checkGitHubReviewJournal,
+  gitHubReviewConfirmation,
+  type GitHubReviewDraft,
+  type GitHubReviewSubmitFailure,
+  type GitHubReviewJournal,
+  type GitHubReviewJournalRefusal,
+  type GitHubReviewSubmitPorts,
+  type GitHubReviewSubmitResult,
+  type GitHubReviewWriteResult,
+} from "./github-provider/reviewPublication.js";
+export { resolveGitHubReviewAccess } from "./github-provider/reviewPull.js";
+export {
+  type GitHubPersonalTemplate,
+  type GitHubTemplateObservation,
+} from "./github-provider/reviewTemplates.js";
 export {
   createGitHubRepositoryScope,
   githubRepositorySlug,

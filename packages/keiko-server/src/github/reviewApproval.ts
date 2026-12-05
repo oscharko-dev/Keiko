@@ -1,0 +1,77 @@
+import type {
+  ChatToolWriteApprovalView,
+  EditorAgentGovernedAuthorityReference,
+} from "@oscharko-dev/keiko-contracts";
+import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type {
+  ChatToolWriteActionIdentity,
+  ChatWriteApprovalEntry,
+} from "../atlassian/chatWriteApprovalState.js";
+import {
+  chatWriteApprovalTiming,
+  createChatWriteApprovalOwner,
+  type ChatWriteFacts,
+} from "../chat-tool-approvals.js";
+import type { UiHandlerDeps } from "../deps.js";
+import { createGitHubChatAuthority } from "./chatAuthority.js";
+import { gitHubReplyRequiresConfirmation } from "./reviewIntent.js";
+
+type Current = ReturnType<ReturnType<typeof createGitHubChatAuthority>["resolve"]>;
+type Envelope = Extract<Current, { ok: true }>["envelope"];
+
+export interface GitHubReviewWriteIdentity extends ChatToolWriteActionIdentity {
+  readonly githubReview: GitHubReviewConfirmation;
+}
+
+function pending(
+  facts: ChatWriteFacts<Envelope>,
+  authority: EditorAgentGovernedAuthorityReference,
+  action: GitHubReviewWriteIdentity,
+  now: number,
+): ChatWriteApprovalEntry {
+  const { subject } = facts.envelope;
+  return {
+    subject,
+    authority,
+    approvalProofDigest: null,
+    approval: {
+      kind: "mcp-chat-write",
+      chatId: subject.chatId,
+      configurationDigest: subject.configurationDigest,
+      ...action,
+      ...chatWriteApprovalTiming(facts, now),
+    },
+  };
+}
+
+const owner = createChatWriteApprovalOwner<UiHandlerDeps, Envelope, GitHubReviewWriteIdentity>({
+  resolve: (deps, chatId, reference, now, correlation) =>
+    createGitHubChatAuthority(deps.diagnostics, correlation).resolve(
+      deps,
+      chatId,
+      reference,
+      now,
+      correlation,
+    ),
+  readCurrent: () => false,
+  matchesEntry: ({ subject, approval }) =>
+    subject.kind === "github-pod" &&
+    approval.kind === "mcp-chat-write" &&
+    approval.githubReview !== undefined,
+  policy: (entry, envelope) => {
+    if (!envelope.connectorScopes.includes("source-control.write")) return "denied";
+    return entry.approval.operation === "github.reply-to-review-comment" &&
+      !gitHubReplyRequiresConfirmation(envelope.effectiveMode)
+      ? "allowed"
+      : "review-required";
+  },
+  pending,
+});
+
+export const isCurrentGitHubReviewApproval = owner.isCurrent;
+export const requestGitHubReviewApproval = owner.request;
+
+export type GitHubWaitForConsent = (
+  approval: ChatToolWriteApprovalView,
+  signal: AbortSignal,
+) => Promise<void>;

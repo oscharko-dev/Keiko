@@ -12,8 +12,12 @@ import {
 } from "@oscharko-dev/keiko-connectors";
 import {
   GITHUB_REVIEW_THREADS_QUERY,
+  githubReviewThreadAnchorOperation,
+  gitHubReviewWriteWire,
   type GitHubHttpReadResult,
   type GitHubOperationRequest,
+  type GitHubReviewWriteRequest,
+  type GitHubReviewWriteResult,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import {
   ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
@@ -52,6 +56,24 @@ const RESPONSE_HEADERS = [
   "x-ratelimit-reset",
 ] as const;
 
+const GITHUB_WRITE_DISPATCH = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "github.transport.write",
+  category: "http",
+  owner: "keiko-connector-runtime",
+  emitter: "githubHttpProbe.recordGitHubWriteDispatch",
+  fields: {
+    phase: { type: "string", dataClass: "closed-enum", required: true, values: ["dispatch"] },
+  },
+  causal: "correlation",
+  lifecycle: "start",
+  analyzerProjection: "timeline",
+  failureClasses: ["github-transport"],
+  proofIds: ["github.transport.write.body-free"],
+  releaseImpact: "minor",
+});
+
 const GITHUB_TRANSPORT_FAILURE = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -60,12 +82,23 @@ const GITHUB_TRANSPORT_FAILURE = defineActivityLogOperation({
   owner: "keiko-connector-runtime",
   emitter: "githubHttpProbe.recordGitHubTransportFailure",
   fields: {
-    phase: { type: "string", dataClass: "closed-enum", required: true, values: ["read", "verify"] },
+    phase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["read", "verify", "write"],
+    },
     reason: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["invalid-or-expired-token", "target-refused", "tls-untrusted", "unreachable"],
+      values: [
+        "invalid-or-expired-token",
+        "target-refused",
+        "tls-untrusted",
+        "unreachable",
+        "credential-in-body",
+      ],
     },
   },
   causal: "correlation",
@@ -102,9 +135,11 @@ interface GitHubWireRequest {
   readonly sendCredential: boolean;
   readonly maxResponseBytes: number;
   readonly body?: string;
+  readonly write?: true;
 }
 
 class InvalidGitHubToken extends Error {}
+class GitHubCredentialInBody extends Error {}
 
 function probeHeaders(response: Response): Headers {
   const headers = new Headers();
@@ -158,6 +193,7 @@ async function dispatch(
   target: GitHubTargetAdmission,
   request: GitHubWireRequest,
   signal: AbortSignal,
+  headersPrepared?: () => void,
 ): Promise<{ response: Response; token: string | undefined }> {
   let token: string | undefined;
   const response = await fetchGovernedConnector(request.url, {
@@ -168,8 +204,16 @@ async function dispatch(
         token = options.resolveToken();
         if (token === undefined) throw new GitHubConnectionCustodyError("changed");
         if (!isSafeConnectorToken(token)) throw new InvalidGitHubToken();
+        if (
+          request.write === true &&
+          request.body !== undefined &&
+          reflectedCredential(request.body, new Headers(), token)
+        )
+          throw new GitHubCredentialInBody();
         headers.set("Authorization", `Bearer ${token}`);
       }
+      if (request.write === true) recordGitHubWriteDispatch(options);
+      headersPrepared?.();
       return headers;
     },
     ...(request.body === undefined ? {} : { body: request.body, singleAttempt: true }),
@@ -224,20 +268,29 @@ function gatewayProbe(
 
 const READ_MAX_BYTES = 1_000_000;
 
+function graphWire(
+  request: Exclude<GitHubOperationRequest, { kind: "rest" }>,
+  target: GitHubTargetAdmission,
+): GitHubWireRequest | undefined {
+  const anchor = githubReviewThreadAnchorOperation;
+  if (request.kind === "review-thread-anchors" && request.contractDigest !== anchor.contractDigest)
+    return undefined;
+  const query = request.kind === "review-threads" ? GITHUB_REVIEW_THREADS_QUERY : anchor.document;
+  return {
+    url: target.endpoints.graphqlUrl,
+    method: "POST",
+    accept: "json",
+    sendCredential: true,
+    maxResponseBytes: READ_MAX_BYTES,
+    body: JSON.stringify({ query, variables: request.variables }),
+  };
+}
+
 function operationWire(
   request: GitHubOperationRequest,
   target: GitHubTargetAdmission,
 ): GitHubWireRequest | undefined {
-  if (request.kind === "review-threads") {
-    return {
-      url: target.endpoints.graphqlUrl,
-      method: "POST",
-      accept: "json",
-      sendCredential: true,
-      maxResponseBytes: READ_MAX_BYTES,
-      body: JSON.stringify({ query: GITHUB_REVIEW_THREADS_QUERY, variables: request.variables }),
-    };
-  }
+  if (request.kind !== "rest") return graphWire(request, target);
   if (
     !request.path.startsWith("/") ||
     request.path.startsWith("//") ||
@@ -340,39 +393,104 @@ export async function requestGatewayGitHubRead(
   if (!targetCurrent(target)) return { kind: "transport-failure", reason: "target-refused" };
   const request = operationWire(operation, target);
   if (request === undefined) return { kind: "transport-failure", reason: "target-refused" };
+  return requestGitHubOperation(options, target, request, "read");
+}
+
+/** Sends only a typed review operation prepared by the provider after confirmation. */
+export function requestGatewayGitHubWrite(
+  options: GitHubGatewayHttpOptions,
+  target: GitHubTargetAdmission,
+  operation: GitHubReviewWriteRequest,
+): Promise<GitHubReviewWriteResult> {
+  const native = gitHubReviewWriteWire(operation);
+  if (!targetCurrent(target) || native === undefined)
+    return Promise.resolve({
+      kind: "transport-failure",
+      reason: "target-refused",
+      notDispatched: true,
+    });
+  return requestGitHubOperation(
+    options,
+    target,
+    {
+      url: `${target.endpoints.restUrl}${native.path}`,
+      method: "POST",
+      accept: "json",
+      sendCredential: true,
+      maxResponseBytes: READ_MAX_BYTES,
+      body: native.body,
+      write: true,
+    },
+    "write",
+  );
+}
+
+function requestGitHubOperation(
+  options: GitHubGatewayHttpOptions,
+  target: GitHubTargetAdmission,
+  request: GitHubWireRequest,
+  phase: "read",
+): Promise<GitHubHttpReadResult>;
+function requestGitHubOperation(
+  options: GitHubGatewayHttpOptions,
+  target: GitHubTargetAdmission,
+  request: GitHubWireRequest,
+  phase: "write",
+): Promise<GitHubReviewWriteResult>;
+async function requestGitHubOperation(
+  options: GitHubGatewayHttpOptions,
+  target: GitHubTargetAdmission,
+  request: GitHubWireRequest,
+  phase: "read" | "write",
+): Promise<GitHubReviewWriteResult> {
   const timeout = AbortSignal.timeout(30_000);
   const signal =
     options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]);
+  const dispatchState = { mayHaveDispatched: false };
   try {
-    const { response, token } = await dispatch(options, target, request, signal);
+    const { response, token } = await dispatch(options, target, request, signal, () => {
+      dispatchState.mayHaveDispatched = true;
+    });
     const result = await readOperationResponse(response, token, request);
     options.signal?.throwIfAborted();
     return result;
   } catch (error) {
-    return recordGitHubReadFailure(options, error);
+    const notDispatched = phase === "write" && !dispatchState.mayHaveDispatched;
+    if (notDispatched && options.signal?.aborted === true)
+      return { kind: "cancelled", notDispatched: true };
+    return recordGitHubOperationFailure(options, error, phase, notDispatched);
   }
 }
 
-function recordGitHubReadFailure(
+function recordGitHubOperationFailure(
   options: GitHubGatewayHttpOptions,
   error: unknown,
-): GitHubHttpReadResult {
+  phase: "read" | "write",
+  notDispatched: boolean,
+): GitHubReviewWriteResult {
   options.signal?.throwIfAborted();
+  const evidence = notDispatched ? { notDispatched: true as const } : {};
   if (error instanceof GitHubConnectionCustodyError) {
     if (error.code === "changed" || error.code === "authorization-changed")
-      return { kind: "stale-connection" };
+      return { kind: "stale-connection", ...evidence };
     throw error;
   }
-  if (error instanceof GitHubConnectionStorageError) throw error;
+  if (error instanceof GitHubConnectionStorageError) {
+    if (notDispatched) return { kind: "storage-unavailable", error, notDispatched: true };
+    throw error;
+  }
   const reason = gatewayFailureReason(error);
-  recordGitHubTransportFailure(options, "read", reason);
+  recordGitHubTransportFailure(options, phase, reason);
+  if (reason === "credential-in-body")
+    return { kind: "transport-failure", reason: "credential-reflected", ...evidence };
   if (reason === "invalid-or-expired-token")
-    return { kind: "response", status: 401, headers: new Headers(), body: undefined };
-  return { kind: "transport-failure", reason };
+    return { kind: "response", status: 401, headers: new Headers(), body: undefined, ...evidence };
+  return { kind: "transport-failure", reason, ...evidence };
 }
 
 function gatewayFailureReason(error: unknown): TransportFailure {
   if (error instanceof InvalidGitHubToken) return "invalid-or-expired-token";
+  if (error instanceof GitHubCredentialInBody) return "credential-in-body";
   if (error instanceof OutboundHttpEgressError && error.code === "PROXY_BLOCKED_BY_POLICY")
     return "target-refused";
   return isConnectorTlsFailure(error) ? "tls-untrusted" : "unreachable";
@@ -391,6 +509,19 @@ function recordGitHubTransportFailure(
         correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
       },
       { phase, reason },
+    ),
+  );
+}
+
+function recordGitHubWriteDispatch(options: GitHubGatewayHttpOptions): void {
+  options.gatewayLog().write(
+    activityLogEvent(
+      GITHUB_WRITE_DISPATCH,
+      {
+        correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
+        level: "info",
+      },
+      { phase: "dispatch" },
     ),
   );
 }
@@ -428,13 +559,23 @@ export async function verifyGatewayGitHubConnection(
     return verification.status === "verified" ? { ...verification, target } : verification;
   } catch (error) {
     options.signal?.throwIfAborted();
-    if (
-      error instanceof GitHubConnectionCustodyError ||
-      error instanceof GitHubConnectionStorageError
-    )
-      throw error;
-    const reason = gatewayFailureReason(error);
-    recordGitHubTransportFailure(options, "verify", reason);
-    return { status: "failed", reason };
+    return recordGatewayVerificationFailure(options, error);
   }
+}
+
+function recordGatewayVerificationFailure(
+  options: GitHubGatewayVerificationOptions,
+  error: unknown,
+): GitHubVerifiedCandidate {
+  if (
+    error instanceof GitHubConnectionCustodyError ||
+    error instanceof GitHubConnectionStorageError
+  )
+    throw error;
+  const reason = gatewayFailureReason(error);
+  recordGitHubTransportFailure(options, "verify", reason);
+  return {
+    status: "failed",
+    reason: reason === "credential-in-body" ? "credential-reflected" : reason,
+  };
 }

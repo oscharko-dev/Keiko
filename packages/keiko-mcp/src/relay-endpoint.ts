@@ -55,6 +55,7 @@ interface RelayCall {
   readonly name: string;
   readonly argumentsValue: CatalogJsonObject;
   readonly mutation: boolean;
+  readonly localWrite: boolean;
   readonly signal: AbortSignal;
   readonly sessionId: unknown;
 }
@@ -204,7 +205,12 @@ function relayCallFailure(
   primaryError: unknown,
 ): RelayToolFailure {
   const failure = (cause: unknown): RelayToolFailure =>
-    new RelayToolFailure(failureText(reason, effect, input.mutation), reason, effect, cause);
+    new RelayToolFailure(
+      failureText(reason, effect, input.mutation || input.localWrite),
+      reason,
+      effect,
+      cause,
+    );
   if (
     input.mutation ||
     input.connection.localProvider !== "jira" ||
@@ -362,7 +368,10 @@ function relayServer(
           active,
           name: tool.name,
           argumentsValue: args,
-          mutation: allowed.get(tool.name) === "write",
+          // GitHub's local host owns exact native approval and the durable GitHub effect key.
+          // It consumes those at the GitHub request boundary, after local preflight and readback.
+          mutation: allowed.get(tool.name) === "write" && connection.localProvider !== "github",
+          localWrite: allowed.get(tool.name) === "write" && connection.localProvider === "github",
           signal: sdkContext.mcpReq.signal,
           sessionId: sdkContext.mcpReq._meta?.["ai.opencode/sessionID"],
         });

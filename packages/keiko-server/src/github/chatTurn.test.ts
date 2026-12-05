@@ -81,6 +81,12 @@ interface FixtureOptions {
   readonly githubReply?: (request: URL) => Response | undefined;
   readonly actions?: readonly ModelAction[];
   readonly followUp?: ModelAction;
+  readonly finalText?: string;
+  readonly jiraProjects?: readonly {
+    readonly id: string;
+    readonly key: string;
+    readonly name: string;
+  }[];
   readonly afterFirstOffer?: () => Promise<void>;
 }
 
@@ -162,7 +168,10 @@ function scriptedModel(calls: GatewayCallRequest[], options: FixtureOptions): Mo
       if (calls.length === 1) await options.afterFirstOffer?.();
       return {
         modelId: MODEL,
-        content: toolCalls.length === 0 ? "Finished the requested observation." : "",
+        content:
+          toolCalls.length === 0
+            ? (options.finalText ?? "Finished the requested observation.")
+            : "",
         finishReason: toolCalls.length === 0 ? "stop" : "tool_calls",
         toolCalls,
         structuredOutput: null,
@@ -247,8 +256,13 @@ function jiraMetadata(ownerDigest: string): AtlassianCredentialMetadata {
   };
 }
 
-function installJira(deps: UiHandlerDeps, ownerDigest: string): Mock<() => void> {
+function installJira(
+  deps: UiHandlerDeps,
+  ownerDigest: string,
+  projects: FixtureOptions["jiraProjects"] = [],
+): Mock<() => void> {
   const jira = vi.fn<() => void>();
+  const bodyText = JSON.stringify(projects);
   const credentials = deps.atlassianConnectorCredentials;
   if (credentials === undefined) throw new Error("Missing Jira credential composition");
   vi.spyOn(credentials.custody, "list").mockReturnValue([jiraMetadata(ownerDigest)]);
@@ -262,8 +276,8 @@ function installJira(deps: UiHandlerDeps, ownerDigest: string): Mock<() => void>
         return Promise.resolve({
           kind: "response",
           status: 200,
-          bodyText: "[]",
-          bodyBytes: 2,
+          bodyText,
+          bodyBytes: Buffer.byteLength(bodyText),
           truncated: false,
         });
       },
@@ -422,7 +436,10 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   const ownerDigest = jiraChatActorDigest(deps);
   if (ownerDigest === undefined) throw new Error("Missing synthetic Pod owner");
   const gitHub = await installGitHub(deps, root, ownerDigest, log, options);
-  const jira = options.jira === true ? installJira(deps, ownerDigest) : vi.fn<() => void>();
+  const jira =
+    options.jira === true
+      ? installJira(deps, ownerDigest, options.jiraProjects)
+      : vi.fn<() => void>();
   deps.store.createProject(root);
   const chat = deps.store.createChat(root, "Synthetic GitHub Chat", MODEL);
   deps.store.updateChat(
@@ -446,6 +463,7 @@ function send(
   f: Fixture,
   content: string,
   clientTurnId = "github-chat-human-turn",
+  requestOptions: Readonly<Record<string, unknown>> = {},
 ): ReturnType<typeof handleSendDesktopChat> {
   return handleSendDesktopChat(
     {
@@ -456,6 +474,7 @@ function send(
           modelId: MODEL,
           content,
           clientTurnId,
+          ...requestOptions,
           memory: { enabled: false, budgetTokens: 0, mode: "governed-assist", context: {} },
         }),
       }),
@@ -467,6 +486,277 @@ function send(
     f.deps,
   );
 }
+
+const SUMMARY_CHECK_LINK =
+  "https://github.com/fixture-organization/primary/pull/7/checks?check_run_id=42";
+const SUMMARY_READ = {
+  name: "github_read",
+  arguments: { operation: "github_review_summary", number: 7 },
+};
+
+function reviewSummaryReply({ pathname }: URL): Response | undefined {
+  if (pathname.endsWith("/pulls/7")) {
+    return Response.json({
+      number: 7,
+      title: "Synthetic review summary",
+      state: "open",
+      head: { sha: LISTED_HEAD },
+      base: { sha: LISTED_BASE, ref: "main" },
+      user: { id: 21 },
+      changed_files: 1,
+      additions: 2,
+      deletions: 1,
+    });
+  }
+  if (pathname.endsWith("/files")) return Response.json([{ filename: "src/deploy.ts" }]);
+  if (pathname.endsWith("/check-runs")) {
+    return Response.json({
+      check_runs: [
+        { id: 42, name: "Deployment readiness", status: "completed", conclusion: "failure" },
+      ],
+    });
+  }
+  if (pathname.endsWith("/status")) return Response.json({ statuses: [] });
+  if (pathname.endsWith("/reviews")) return Response.json([]);
+  if (pathname.endsWith("/graphql")) {
+    return Response.json({
+      data: {
+        node: {
+          databaseId: REPOSITORY.id,
+          pullRequest: {
+            reviewThreads: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+          },
+        },
+      },
+    });
+  }
+  return undefined;
+}
+
+function risksForSummary(
+  risks: readonly { readonly text: string; readonly evidence: readonly string[] }[],
+): ModelAction {
+  return { ...SUMMARY_READ, arguments: { ...SUMMARY_READ.arguments, risks } };
+}
+
+function savedAnswer(f: Fixture): string | undefined {
+  return f.deps.store.listMessages(f.chatId).find(({ role }) => role === "assistant")?.content;
+}
+
+it("keeps the original uncited explanation separate from the summary and staged review", async () => {
+  const prose = "Risk: a rollback may require manual intervention in src/deploy.ts.";
+  const f = await fixture({
+    actions: [SUMMARY_READ],
+    githubReply: (request) =>
+      request.pathname.includes("/contents/")
+        ? new Response(null, { status: 404 })
+        : reviewSummaryReply(request),
+    followUp: {
+      name: "github_stage_review",
+      arguments: {
+        number: 7,
+        summary: "The deployment setup changed.",
+        risks: [{ text: prose, evidence: [] }],
+      },
+    },
+    finalText: prose,
+  });
+  const result = await send(f, "Explain pull request #7 and prepare a review draft.");
+  expect(result.status).toBe(200);
+  expect(savedAnswer(f)).toBe(prose);
+  const exchanges = f.deps.store
+    .listMessages(f.chatId)
+    .flatMap(({ toolTranscript }) => toolTranscript?.exchanges ?? []);
+  const summary = exchanges.find(
+    ({ result }) => result?.toolRef?.canonicalId === "keiko.github.read",
+  );
+  expect(summary?.result?.data).toMatchObject({
+    operation: "github.review-summary",
+    outcome: "succeeded",
+  });
+  expect(summary?.result?.data).toHaveProperty("evidence", expect.any(Array));
+  expect(summary?.result?.data).not.toHaveProperty("riskStatements");
+  const draft = lastNativeResult(f)?.data;
+  expect(draft).toMatchObject({
+    operation: "github.stage-review",
+    outcome: "staged",
+    omittedRisks: 1,
+  });
+  expect(draft).toHaveProperty("body", expect.stringContaining("The deployment setup changed."));
+  expect(draft).not.toHaveProperty("body", expect.stringContaining(prose));
+});
+
+it("omits a Chat card risk without evidence and a file risk with only a check citation", async () => {
+  const misbound = "A rollback may need manual work in src/deploy.ts.";
+  const f = await fixture({
+    actions: [SUMMARY_READ],
+    githubReply: reviewSummaryReply,
+    followUp: risksForSummary([
+      { text: misbound, evidence: ["run-42"] },
+      { text: "The rollback process may need manual work.", evidence: [] },
+    ]),
+  });
+  const result = await send(f, "Explain the risks of pull request #7", "unlinked-file-risk");
+  expect(result.status).toBe(200);
+  expect(lastNativeResult(f)?.data).toMatchObject({
+    operation: "github.review-summary",
+    outcome: "succeeded",
+    factSourcesMissing: 0,
+    riskStatements: [],
+    omittedRisks: 2,
+  });
+  const event = f.activity.events.find(
+    ({ op, extra }) => op === "github.review.facts" && extra?.omittedRiskCount === 2,
+  );
+  if (event === undefined) throw new Error("Missing GitHub summary assessment activity");
+  const receipt = formatActivityLogProofLine(event);
+  expect(expectActivityLogProof("github.review.facts.body-free", receipt)).toMatchObject({
+    correlationId: CORRELATION,
+    riskCount: 0,
+    omittedRiskCount: 2,
+  });
+  expect(receipt).not.toContain("src/deploy.ts");
+});
+
+it("validates a bracketed Next.js path against its native file evidence before escaping", async () => {
+  const path = "src/app/[id]/page.tsx";
+  const evidence = "file-3be49e5614e32daa5a878cf5a43f07bce4774fb3d72201ac3f60d73cc52f1111";
+  const text = "The change in " + path + " needs a routing check.";
+  const f = await fixture({
+    actions: [SUMMARY_READ],
+    githubReply: (request) =>
+      request.pathname.endsWith("/files")
+        ? Response.json([{ filename: path }])
+        : reviewSummaryReply(request),
+    followUp: risksForSummary([
+      { text, evidence: ["run-42"] },
+      { text, evidence: [evidence] },
+    ]),
+  });
+  expect((await send(f, "Explain pull request #7 and its risks.")).status).toBe(200);
+  expect(lastNativeResult(f)?.data).toMatchObject({
+    riskStatements: [
+      {
+        text,
+        links: [
+          {
+            id: evidence,
+            label: path,
+            href:
+              "https://github.com/fixture-organization/primary/pull/7/files#diff-" +
+              evidence.slice(5),
+          },
+        ],
+      },
+    ],
+    omittedRisks: 1,
+  });
+});
+
+it("keeps the person's three-part question in prose while the card supplies the verified checks", async () => {
+  const answer =
+    "The deployment setup changed. The summary card covers risks. GitHub reports no checks.";
+  const f = await fixture({
+    actions: [SUMMARY_READ],
+    githubReply: (request) =>
+      request.pathname.endsWith("/check-runs")
+        ? Response.json({ check_runs: [] })
+        : reviewSummaryReply(request),
+    finalText: answer,
+  });
+  const result = await send(
+    f,
+    "Explain pull request #7. What changes, what could go wrong, and did checks pass?",
+    "three-part-summary",
+    { uiLanguage: "en" },
+  );
+  expect(result.status).toBe(200);
+  expect(savedAnswer(f)).toBe(answer);
+  expect(f.calls).toHaveLength(2);
+  expect(lastNativeResult(f)?.data).toHaveProperty(
+    "factBlock",
+    expect.stringContaining("GitHub reports no checks."),
+  );
+  const guidance = f.calls
+    .flatMap(({ messages }) => messages)
+    .filter(({ role }) => role === "system")
+    .map(({ content }) => content)
+    .join("\n");
+  expect(guidance).toContain("Answer in German by default");
+  expect(guidance).toContain(
+    "Write the plain-language Chat summary in English, the selected Chat language.",
+  );
+  expect(guidance).toContain(
+    "Write the review summary, all authored sections, risks, findings, and inline comments in the selected template's language.",
+  );
+});
+
+it("preserves the independent Jira and MCP prose in a turn with a linked GitHub assessment", async () => {
+  const answer =
+    "There is one Jira project in scope. The configured status is Synthetic third source response.";
+  const f = await fixture({
+    jira: true,
+    jiraProjects: [{ id: "100", key: "SYN", name: "Synthetic project" }],
+    actions: [
+      SUMMARY_READ,
+      { name: "jira_projects", arguments: {} },
+      { name: CONFIGURED_READ, arguments: {} },
+    ],
+    githubReply: reviewSummaryReply,
+    followUp: risksForSummary([{ text: "Check the deployment.", evidence: ["run-42"] }]),
+    finalText: answer,
+  });
+  const mcp = installConfiguredRead(f.deps);
+  const result = await send(
+    f,
+    "Explain pull request #7, count Jira projects, and read the configured status.",
+  );
+  expect(result.status).toBe(200);
+  expect(f.jira).toHaveBeenCalledOnce();
+  expect(mcp).toHaveBeenCalledOnce();
+  expect(savedAnswer(f)).toBe(answer);
+  expect(lastNativeResult(f)?.data).toMatchObject({
+    riskStatements: [{ text: "Check the deployment.", links: [{ href: SUMMARY_CHECK_LINK }] }],
+    omittedRisks: 0,
+  });
+});
+
+it("answers a German approval request without a draft before any model or GitHub call", async () => {
+  const f = await fixture();
+  const result = await send(f, "Gib frei", "missing-review-draft", { uiLanguage: "de" });
+  expect(result.status).toBe(200);
+  expect(result.body).toHaveProperty(
+    "messages",
+    expect.arrayContaining([
+      expect.objectContaining({
+        role: "assistant",
+        content: "Es gibt noch keinen Review-Entwurf. Soll ich einen vorbereiten?",
+      }),
+    ]),
+  );
+  expect(f.calls).toHaveLength(0);
+  expect(f.github).not.toHaveBeenCalled();
+});
+
+it("refuses a stale draft-card choice without applying it to any other draft", async () => {
+  const f = await fixture({ autonomous: true });
+  const result = await send(f, "Approve the pull request", "stale-review-draft", {
+    githubReviewPublication: { draftId: "stale-draft", digest: "a".repeat(64), event: "APPROVE" },
+  });
+  expect(result.status).toBe(200);
+  expect(result.body).toHaveProperty(
+    "messages",
+    expect.arrayContaining([
+      expect.objectContaining({
+        role: "assistant",
+        content:
+          "This review draft is no longer available. Would you like me to prepare a new one?",
+      }),
+    ]),
+  );
+  expect(f.calls).toHaveLength(0);
+  expect(f.github).not.toHaveBeenCalled();
+});
 
 const REVIEWED_COMMIT = "8ca91d7a5af11dab2867b202d833462869e71a11";
 // Reads address the repository by its immutable ID; only admission still names it by slug.
@@ -1359,7 +1649,8 @@ describe("GitHub Pods on the ordinary Chat route", () => {
       ["jira", estimated.length],
       ["github", offer.filter(({ name }) => name.startsWith("github_")).length],
     ]);
-    expect(offer).toHaveLength(estimated.length + 6);
+    expect(offer).toHaveLength(estimated.length + 7);
+    expect(offer.some(({ name }) => name === "github_stage_review")).toBe(true);
     expect(meter.tokens).toBeGreaterThan(0);
   });
 

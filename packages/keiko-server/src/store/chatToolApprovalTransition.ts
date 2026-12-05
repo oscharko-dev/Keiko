@@ -18,13 +18,28 @@ const APPROVAL_STATES: Readonly<
   revoked: new Set(["revoked"]),
 };
 
-/** Everything an approval is, except the two members a transition may legitimately change. */
+/** Immutable approval identity, excluding the lifecycle state and authorized decision evidence. */
 function approvalIdentity(view: ChatToolWriteApprovalView): string {
   return canonicalise(
     Object.fromEntries(
-      Object.entries(view).filter(([key]) => key !== "state" && key !== "excludedItemRefs"),
+      Object.entries(view).filter(
+        ([key]) => key !== "state" && key !== "excludedItemRefs" && key !== "revokedBeforeClaim",
+      ),
     ),
   );
+}
+
+function hasRevocationReceipt(view: ChatToolWriteApprovalView): boolean {
+  return view.kind === "mcp-chat-write" && view.revokedBeforeClaim === true;
+}
+
+function admitsRevocationReceipt(
+  previous: ChatToolWriteApprovalView,
+  next: ChatToolWriteApprovalView,
+): boolean {
+  const before = hasRevocationReceipt(previous);
+  const after = hasRevocationReceipt(next);
+  return before === after || (after && previous.state === "pending" && next.state === "revoked");
 }
 
 function exclusionsOf(view: ChatToolWriteApprovalView): readonly string[] {
@@ -69,12 +84,12 @@ function exclusionsAdmitted(
   );
 }
 
-/** A first save is always the pending request: no decision, so no deselection yet. */
+/** Decision evidence needs an observed transition from the original pending request. */
 export function admitsFirstApproval(next: ChatToolWriteApprovalView): boolean {
-  return exclusionsOf(next).length === 0;
+  return exclusionsOf(next).length === 0 && !hasRevocationReceipt(next);
 }
 
-/** Same action, a permitted state move, and no exclusion change except the approving one. */
+/** Same action, a permitted state move, and decision evidence consistent with that move. */
 export function admitsApprovalTransition(
   previous: ChatToolWriteApprovalView,
   next: ChatToolWriteApprovalView,
@@ -83,6 +98,7 @@ export function admitsApprovalTransition(
   return (
     approvalIdentity(previous) === approvalIdentity(next) &&
     APPROVAL_STATES[previous.state].has(next.state) &&
-    exclusionsAdmitted(previous, next, call)
+    exclusionsAdmitted(previous, next, call) &&
+    admitsRevocationReceipt(previous, next)
   );
 }

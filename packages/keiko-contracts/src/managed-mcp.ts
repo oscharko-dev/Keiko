@@ -24,7 +24,7 @@ export interface ManagedMcpInvocationContext {
         readonly toolName: string;
         readonly argumentsValue: CatalogJsonObject;
         /** Composed by Keiko's local connection adapter, never protocol metadata. */
-        readonly localProvider?: "jira";
+        readonly localProvider?: "jira" | "github";
       }) => ManagedMcpMutationInvocation | undefined)
     | undefined;
   /** Local Jira read-result retention; no mutation permit or journal acknowledgement. */
@@ -159,7 +159,7 @@ export interface ExternalMcpTool {
 }
 export interface ExternalMcpConnection {
   /** Server-owned adapter identity; an external server named Jira cannot set this marker. */
-  readonly localProvider?: "jira";
+  readonly localProvider?: "jira" | "github";
   /** Server-owned local catalog reads only; never populated from external MCP metadata. */
   readonly localMetadataTools?: readonly ("jira.discover" | "jira.describe")[];
   /** Aborts on connection closure or schema drift; it never authorizes reconnect/replay. */

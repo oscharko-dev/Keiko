@@ -10,6 +10,7 @@ import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import type { RouteDefinition, RouteResult } from "../routes.js";
 import { isCurrentMcpChatWriteApproval } from "../mcp/mcpChatWriteApproval.js";
 import { isCurrentJiraChatWriteApproval } from "./jiraChatWriteApproval.js";
+import { isCurrentGitHubReviewApproval } from "../github/reviewApproval.js";
 import {
   projectChatWriteApproval,
   recordWriteApproval,
@@ -23,10 +24,13 @@ const OWNER: ChatConsentRouteOwner<ChatWriteApprovalEntry, ChatToolWriteApproval
     return projectChatWriteApproval(entry);
   },
   retained: (registry, id, correlation) => registry.getChatWriteApproval(id, correlation),
-  isCurrent: (deps, entry, nowIso, correlationId) =>
-    entry.subject.kind === "configured-mcp"
-      ? isCurrentMcpChatWriteApproval(deps, entry, nowIso, correlationId)
-      : isCurrentJiraChatWriteApproval(deps, entry, nowIso, correlationId),
+  isCurrent: (deps, entry, nowIso, correlationId): boolean => {
+    if (entry.subject.kind === "github-pod")
+      return isCurrentGitHubReviewApproval(deps, entry, nowIso, correlationId);
+    if (entry.subject.kind === "configured-mcp")
+      return isCurrentMcpChatWriteApproval(deps, entry, nowIso, correlationId);
+    return isCurrentJiraChatWriteApproval(deps, entry, nowIso, correlationId);
+  },
   matchesDecision: (entry, value) => entry.approval.actionDigest === value.actionDigest,
   validate: validateChatToolWriteApprovalDecision,
 };

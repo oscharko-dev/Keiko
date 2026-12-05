@@ -1258,6 +1258,64 @@ connector policy class without adding a Workbench action kind.
 | 21 | `jira.draft-stage` | Jira | `connector-access` | `issue-tracker.read` | low | review-required | review-required | allowed |
 | 22 | `assign-issue` | Jira | `connector-write` | `issue-tracker.write` | medium | review-required | review-required | allowed |
 
+GitHub Pod review operations use the current Pod grant and accepted repository scope (#4607–#4609).
+The operator can read templates, read facts, and stage a local draft in any mode. GitHub never
+receives a staged draft until its exact publication is confirmed.
+
+| Operation | Scope | Risk | Ask for approval | Supervised workspace | Full access |
+| --- | --- | --- | --- | --- | --- |
+| Read templates or review facts | `source-control.read` | low | allowed | allowed | allowed |
+| Stage a local review draft | `source-control.read` | low | allowed | allowed | allowed |
+| Submit a staged review | `source-control.write` | high | review-required | review-required | review-required |
+| Reply to a review comment | `source-control.write` | medium | review-required | review-required | allowed |
+
+The exact submission confirmation binds the operation, repository identity, pull request, review
+kind, head commit, base branch and commit, and digest of the normalized body and inline comments. Chat and Workbench use
+their existing approval channels. A draft can be composed and checked without publishing it.
+Template guidance is advisory and comes from a selected default-branch revision, a scoped
+organization template repository, or the user's Markdown skills. Each committed source accepts up
+to 50 eligible Markdown files in its configured folder and up to 24,000 bytes per template.
+A malformed higher-priority source yields a closed template refusal and untemplated provenance.
+The Chat host uses the selected UI locale for the fact block. It renders a model-proposed change
+or risk statement only after every cited evidence ID resolves to an unambiguous file or check from
+the current turn's summary results. An unsupported explanation can receive one tool-free
+correction. The fact card remains usable when the model supplies no linked explanation, and the
+host can report a verified check failure when the result includes a link for every counted check.
+Choosing a verdict from the draft card sends the bound choice and preserves files staged in the
+composer for the next message. A pending approval withdrawn before it was claimed proves
+that the attempt sent no publication.
+
+The published review carries the visible Keiko disclosure. At dispatch, the journal stores the
+exact effect identity. Keiko
+records the native ID from GitHub's creation acknowledgement through the built-in managed
+protocol identity before reading back the effect. A dependent local table preserves receipts by
+invocation without changing the existing Jira journal records. It
+verifies that review by account, head, event, normalized body and inline anchors. Without the
+acknowledged ID, a matching review can belong to another client. The outcome stays uncertain and
+the original write stays read-only. Replies apply the same receipt rule and verify the parent,
+account and normalized text.
+An exact reply effect binds the GitHub account, target and normalized body across Chats and turns.
+The journal also reserves one reply per target in a turn. An exact approval binds a digest of the
+entire parent comment while displaying a bounded excerpt. Verified readback settles the original
+attempt. A review or reply that already reached dispatch can be read back without a new approval
+card. If authority ends before dispatch is possible, the journal retains the definite non-effect
+and a fresh turn can request approval after authority is restored.
+Full access requires an explicit standalone command naming the parent comment when a reply proceeds
+without an approval card. A verified native publication retains its receipt if local settlement fails.
+
+The template format limits section structure and rejects raw HTML blocks that can suppress later
+headings. The checker reads published Markdown up to the native body limit with a GFM parser and
+recomputes findings from visible text. Opaque raw HTML does not establish section content. The review confirmation carries up to 512 inline comments to bound anchor
+verification and preview size. Keiko reports its own limit before creating a draft. Publication
+preflight and readback follow native pagination. Summary reads can return a partial result and
+state how many entries they read.
+
+A result card can continue an offered review page from a bounded read-only snapshot. The Chat
+host resolves the card against its stored exchange and binds the continuation to the current
+Pod revision and pull request. A changed scope, changed pull request or expired snapshot requires
+a fresh read. The confirmation shows control and invisible characters by code point and
+computes its digest over the original normalized text.
+
 The shared action vocabulary and registered outcome event include all twenty-two rows. The managed
 tools map to this same table: `jira.create` → `create-issue`, `jira.edit` → `update-issue-fields`,
 `jira.assign` → `assign-issue`, `jira.comment` → `add-issue-comment`, and `jira.transition` →

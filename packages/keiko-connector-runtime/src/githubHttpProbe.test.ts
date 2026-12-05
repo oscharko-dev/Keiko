@@ -7,8 +7,10 @@ import {
   GitHubConnectionStorageError,
   githubConnectionEndpoints,
 } from "@oscharko-dev/keiko-connectors";
+import { githubReviewThreadAnchorOperation } from "@oscharko-dev/keiko-connectors/github-provider";
 import {
   requestGatewayGitHubRead,
+  requestGatewayGitHubWrite,
   verifyGatewayGitHubConnection,
   type GitHubGatewayHttpOptions,
 } from "./githubHttpProbe.js";
@@ -16,7 +18,201 @@ import {
 const TOKEN = "synthetic-connection-token-only";
 const gatewayLog = (): { write: () => void } => ({ write: () => undefined });
 
+it("records a body-free release to GitHub only after the credential floor admits the write", async () => {
+  const endpoints = githubConnectionEndpoints("https://github.com");
+  if (endpoints === undefined) throw new Error("Missing GitHub target");
+  const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
+  const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ id: 1 })));
+  const options: GitHubGatewayHttpOptions = {
+    fetchImpl,
+    gatewayLog: () => ({ write }),
+    resolveToken: () => TOKEN,
+  };
+  const target = { endpoints, addressClass: "public" } as const;
+  const draft = { kind: "reply-review-comment", repositoryId: 8, number: 2, comment: 44 } as const;
+  await expect(
+    requestGatewayGitHubWrite(options, target, { ...draft, body: TOKEN }),
+  ).resolves.toMatchObject({
+    notDispatched: true,
+  });
+  expect(write.mock.calls.some(([event]) => event.op === "github.transport.write")).toBe(false);
+  const body = "Synthetic reply";
+  await expect(
+    requestGatewayGitHubWrite(options, target, { ...draft, body }),
+  ).resolves.toMatchObject({
+    kind: "response",
+  });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  const event = write.mock.calls.find(([entry]) => entry.op === "github.transport.write")?.[0];
+  if (event === undefined) throw new Error("Write dispatch was not recorded");
+  const line = formatActivityLogProofLine(event);
+  expect(expectActivityLogProof("github.transport.write.body-free", line)).toMatchObject({
+    phase: "dispatch",
+  });
+  expect(line).not.toContain(body);
+  expect(line).not.toContain(TOKEN);
+});
+
+it.each(["before", "after"] as const)(
+  "distinguishes cancellation %s a GitHub write can dispatch",
+  async (timing) => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing fixture target");
+    const controller = new AbortController();
+    const cancellation = new DOMException("Test stopped the request.", "AbortError");
+    const resolveToken = vi.fn(() => TOKEN);
+    const fetchImpl = vi.fn<typeof fetch>(() => {
+      controller.abort(cancellation);
+      return Promise.reject(cancellation);
+    });
+    const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
+    const pending = requestGatewayGitHubWrite(
+      { fetchImpl, resolveToken, signal: controller.signal, gatewayLog: () => ({ write }) },
+      { endpoints, addressClass: "public" },
+      { kind: "reply-review-comment", repositoryId: 8, number: 2, comment: 44, body: "Fixture" },
+    );
+    if (timing === "before") {
+      queueMicrotask(() => {
+        controller.abort(cancellation);
+      });
+      await expect(pending).resolves.toEqual({ kind: "cancelled", notDispatched: true });
+      expect(resolveToken).not.toHaveBeenCalled();
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(write.mock.calls.some(([event]) => event.op === "github.transport.write")).toBe(false);
+    } else {
+      await expect(pending).rejects.toBe(cancellation);
+      expect(resolveToken).toHaveBeenCalledOnce();
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(write.mock.calls.some(([event]) => event.op === "github.transport.write")).toBe(true);
+    }
+  },
+);
+
 describe("GitHub connector connection over governed HTTP", () => {
+  it("proves a changed address class prevented the write before credentials were acquired", async () => {
+    const endpoints = githubConnectionEndpoints("https://127.0.0.1");
+    if (endpoints === undefined) throw new Error("Missing fixture target");
+    const resolveToken = vi.fn(() => TOKEN);
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(
+      requestGatewayGitHubWrite(
+        { fetchImpl, gatewayLog, resolveToken },
+        { endpoints, addressClass: "public" },
+        { kind: "reply-review-comment", repositoryId: 8, number: 2, comment: 44, body: "Fixture" },
+      ),
+    ).resolves.toMatchObject({ kind: "transport-failure", notDispatched: true });
+    expect(resolveToken).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("leaves a transport failure after a possible write dispatch unverified", async () => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing fixture target");
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.reject(new Error("Synthetic lost reply")));
+    await expect(
+      requestGatewayGitHubWrite(
+        { fetchImpl, gatewayLog, resolveToken: () => TOKEN },
+        { endpoints, addressClass: "public" },
+        { kind: "reply-review-comment", repositoryId: 8, number: 2, comment: 44, body: "Fixture" },
+      ),
+    ).resolves.toEqual({ kind: "transport-failure", reason: "unreachable" });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a locally invalid credential distinguishable from a native 401", async () => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing fixture target");
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(
+      requestGatewayGitHubWrite(
+        { fetchImpl, gatewayLog, resolveToken: () => "not a valid credential" },
+        { endpoints, addressClass: "public" },
+        { kind: "reply-review-comment", repositoryId: 8, number: 2, comment: 44, body: "Fixture" },
+      ),
+    ).resolves.toMatchObject({ kind: "response", status: 401, notDispatched: true });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("keeps the local storage fault and non-dispatch proof when credential materialization fails", async () => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing fixture target");
+    const fault = new GitHubConnectionStorageError("read", "permission-denied", new Error(TOKEN));
+    const fetchImpl = vi.fn<typeof fetch>();
+    const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
+    await expect(
+      requestGatewayGitHubWrite(
+        {
+          fetchImpl,
+          gatewayLog: () => ({ write }),
+          resolveToken: () => {
+            throw fault;
+          },
+        },
+        { endpoints, addressClass: "public" },
+        { kind: "reply-review-comment", repositoryId: 8, number: 2, comment: 44, body: "Fixture" },
+      ),
+    ).resolves.toEqual({ kind: "storage-unavailable", error: fault, notDispatched: true });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(write.mock.calls.some(([event]) => event.op === "github.transport.write")).toBe(false);
+  });
+
+  it("reports a byte-truncated review comment page and preserves a smaller native page", async () => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing fixture target");
+    const fetchImpl = vi.fn<typeof fetch>((input) => {
+      const url = input instanceof Request ? input.url : input;
+      const size = Number(new URL(url).searchParams.get("per_page"));
+      const comments = Array.from({ length: size }, (_, index) => ({
+        id: index + 1,
+        body: "Review evidence ".repeat(730),
+      }));
+      return Promise.resolve(Response.json(comments));
+    });
+    const transport = { fetchImpl, gatewayLog, resolveToken: (): string => TOKEN };
+    const target = { endpoints, addressClass: "public" } as const;
+    const page = (size: string): ReturnType<typeof requestGatewayGitHubRead> =>
+      requestGatewayGitHubRead(transport, target, {
+        kind: "rest",
+        path: "/repositories/8/pulls/2/reviews/42/comments",
+        accept: "json",
+        query: new URLSearchParams({ per_page: size, page: "1" }),
+      });
+    await expect(page("100")).resolves.toMatchObject({ kind: "response", truncated: true });
+    const small = await page("50");
+    expect(small).toMatchObject({ kind: "response", truncated: false });
+    if (small.kind !== "response") throw new Error("Expected a complete native page");
+    expect(small.body).toHaveLength(50);
+  });
+
+  it("sends only the registered readback document through the GraphQL transport", async () => {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (endpoints === undefined) throw new Error("Missing GitHub target");
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({})));
+    const resolveToken = vi.fn(() => TOKEN);
+    const options = { fetchImpl, gatewayLog, resolveToken };
+    const target = { endpoints, addressClass: "public" } as const;
+    const variables = { repository: "fixture-node", number: 2, last: 50, cursor: null };
+    const operation = { kind: "review-thread-anchors", variables } as const;
+
+    await expect(
+      requestGatewayGitHubRead(options, target, { ...operation, contractDigest: "0".repeat(64) }),
+    ).resolves.toMatchObject({ reason: "target-refused" });
+    expect(resolveToken).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    const { contractDigest, document } = githubReviewThreadAnchorOperation;
+    await expect(
+      requestGatewayGitHubRead(options, target, { ...operation, contractDigest }),
+    ).resolves.toMatchObject({ kind: "response" });
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+      endpoints.graphqlUrl,
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ query: document, variables }),
+      }),
+    );
+  });
+
   it("refuses a stale read before dispatch without inventing a GitHub 401", async () => {
     const endpoints = githubConnectionEndpoints("https://github.com");
     if (endpoints === undefined) throw new Error("Missing fixture target");

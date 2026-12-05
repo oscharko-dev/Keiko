@@ -2465,7 +2465,145 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.repositoryByNameFailed": "The repository could not be checked. Try again.",
   "githubPods.defaultRepository": "Default repository",
   "githubPods.templateSource": "Review template source",
-  "githubPods.defaultTemplate": "Default repository's template folder",
+  "githubPods.defaultTemplate": "Reviewed repository, then personal templates",
+  "githubPods.templateDirectory": "Review template folder",
+  "githubPods.templateDirectoryHint": "The default folder is .github/review-templates.",
+  "githubPods.templateDirectoryInvalid": "Enter a folder path relative to the repository root.",
+  "githubReview.summary": "Pull request summary",
+  "githubReview.templates": "Review templates",
+  "githubReview.openPullRequest": "Open pull request on GitHub",
+  "githubReview.noTemplate": "The review can continue without a template.",
+  "githubReview.templateErrors": "Templates with validation errors",
+  "githubReview.templateDiagnosticsShortened": "Some template validation errors were omitted.",
+  "githubReview.factsMissing": "GitHub could not supply some review facts.",
+  "githubReview.sourceRepository": "Pull request repository",
+  "githubReview.sourceOrganization": "Organization template repository",
+  "githubReview.sourcePersonal": "Personal templates",
+  "githubReview.templateUnavailable": "Keiko could not read the template source.",
+  "githubReview.pageExpired": "Open a new summary or template list to continue from GitHub.",
+  "githubReview.templateRetry":
+    "Try reading the template source again or choose to proceed without a template.",
+  "githubReview.templateListShortened":
+    "Showing {shown} of {total} templates. If you know the name, ask for that template directly.",
+  "githubReview.templateListIncomplete":
+    "Some template details were omitted. If you know the name, ask for that template directly.",
+  "githubReview.confirmBeforePublishing": "Confirm the exact review in Keiko before publication.",
+  "githubReview.publicationDeclined":
+    "The review was declined. Keiko did not publish anything on GitHub.",
+  "githubReview.confirmAgain": "Open the current draft and request confirmation again.",
+  "githubReview.permissionToPublish":
+    "This GitHub connection cannot write pull requests. Check the GitHub Pod's permissions and verify the connection.",
+  "githubReview.providerRejected":
+    "Check that the pull request is open and that your GitHub account can review it. Then open the draft again.",
+  "githubReview.pendingReview":
+    "You already have a pending review on GitHub. Finish or discard it there before retrying.",
+  "githubReview.ownReview":
+    "You can comment on your own pull request. GitHub only accepts approvals or requests for changes from other people.",
+  "githubReview.closedPull": "Reopen the pull request on GitHub before publishing a review.",
+  "githubReview.adjustInlineAnchor":
+    "An inline comment is outside the current diff. Update its file or line and stage the review again.",
+  "githubReview.movedHead":
+    "The pull request changed. Leave it as is, or read the new revision and prepare a fresh draft.",
+  "githubReview.alreadyPublished":
+    "This text is already on the pull request. Open GitHub to verify it.",
+  "githubReview.turnBlocked":
+    "Check whether the previous action reached GitHub before asking Keiko to publish again.",
+  "githubReview.turnCapacity": "Start a new Chat message to prepare the next review.",
+  "githubReview.storageUnavailable":
+    "Keiko could not save the action safely. Check local storage before retrying.",
+  "githubReview.needsSummary": "Add a short summary of the change before staging the review.",
+  "githubReview.lineBreaks":
+    "Some line breaks could not be read. Ask Keiko to prepare the draft again.",
+  "githubReview.shorterDraft": "Shorten the review text and stage it again.",
+  "githubReview.adjustDraft":
+    "Open the current draft and check the pull request and review details.",
+  "githubReview.replyTargetUnavailable": "Choose a top-level review comment on this pull request.",
+  "githubReview.inlineLimit":
+    "Keiko can verify and show up to {maximum} inline comments in one review. Split the draft into smaller reviews.",
+  "githubReview.refusedNextStep":
+    "Open the draft or pull request to check what changed before trying again.",
+  "githubReview.draft": "Staged GitHub review",
+  "githubReview.published": "GitHub review published",
+  "githubReview.revisionChangedAfterApproval": "The pull request revision changed after approval.",
+  "githubReview.publishedRevisionUnverified":
+    "Keiko could not verify the pull request's current revision.",
+  "githubReview.localReceiptUnavailable":
+    "GitHub confirmed the publication. Keiko could not update its local record.",
+  "githubReview.refused": "GitHub review action refused",
+  "githubReview.verifiedPrevious": "Earlier GitHub review verified",
+  "githubReview.verifiedPreviousReply": "Earlier GitHub reply verified",
+  "githubReview.replyPublished": "GitHub reply published",
+  "githubReview.confirm": "Publish this review?",
+  "githubReview.confirmReply": "Publish this reply?",
+  "githubReview.approvalExpiredState": "Confirmation expired.",
+  "githubReview.approvalRevokedState": "Confirmation withdrawn.",
+  "githubReview.approvalExpired":
+    "The approval expired before a decision. Keiko did not publish anything on GitHub.",
+  "githubReview.approvalRevoked":
+    "Keiko did not publish anything on GitHub. To try again, choose a verdict on the draft card.",
+  "githubReview.publicationOutcomeUnknown":
+    "Keiko could not verify the outcome. This draft stays locked. Check the pull request on GitHub. If nothing arrived, you can prepare a new draft.",
+  "githubReview.approvalOutcomeUnknown":
+    "Keiko could not verify the outcome. Check the pull request on GitHub before trying again.",
+  "githubReview.comment": "Comment only",
+  "githubReview.approve": "Approve the pull request",
+  "githubReview.requestChanges": "Request changes",
+  "githubReview.reply": "Reply to a comment by {author}",
+  "githubReview.head": "Reviewed commit",
+  "githubReview.commentOnly": "Comment only (no approval)",
+  "githubReview.exactText": "Exact text",
+  "githubReview.details": "Review details",
+  "githubReview.provenanceTemplate": "Review template",
+  "githubReview.provenanceRevision": "Template revision",
+  "githubReview.provenanceValidation": "Template validation",
+  "githubReview.provenanceDisclosure": "Disclosure",
+  "githubReview.provenanceNone": "None",
+  "githubReview.preparedByKeiko": "Prepared with Keiko",
+  "githubReview.fileComments": "File comments: {count}",
+  "githubReview.consequenceReview":
+    "After you confirm, this review appears on GitHub under your account.",
+  "githubReview.consequenceReply":
+    "After you confirm, this reply appears on GitHub under your account.",
+  "githubReview.summaryRisks": "Verified risks",
+  "githubReview.summaryNoRisks": "No risk with linked evidence was named.",
+  "githubReview.summaryOmittedRisks":
+    "Keiko left out risk statements without verifiable links ({count}).",
+  "githubReview.notPublished": "Not published",
+  "githubReview.publishReview": "Publish review",
+  "githubReview.publishReply": "Publish reply",
+  "githubReview.declinePublication": "Do not publish",
+  "githubReview.approvalWaiting": "Waiting for your decision.",
+  "githubReview.approvalAccepted": "Decision received. Preparing to publish.",
+  "githubReview.approvalSending": "Decision received. Sending to GitHub.",
+  "githubReview.approvalNotPublished": "You chose to leave this unpublished.",
+  "githubReview.approvalUnavailable":
+    "Keiko could not open this confirmation. Open the draft again.",
+  "githubReview.approvalWorking": "Checking your decision…",
+  "githubReview.publishStartFailed":
+    "Keiko could not open the confirmation. Try again from this draft.",
+  "githubReview.publicationVerified": "Publication verified on GitHub.",
+  "githubReview.matchFoundUnconfirmed":
+    "The outcome is unclear. The same text is on GitHub. Open the pull request to check it.",
+  "githubReview.templateProblem":
+    "Keiko could not use this template. You can continue with a review without a template.",
+  "githubReview.preview": "Rendered preview",
+  "githubReview.text": "Review text",
+  "githubReview.replyExcerpt": "Original comment excerpt",
+  "githubReview.replyExcerptShortened": "The original comment is shortened here.",
+  "githubReview.hiddenCharacters":
+    "The text contains {count} hidden characters. They are marked below as ‹U+…›.",
+  "githubReview.digest": "Content digest",
+  "githubReview.inline": "Comment on line {line} in {path} ({side})",
+  "githubReview.left": "previous version",
+  "githubReview.right": "new version",
+  "githubReview.findings": "Template checklist",
+  "githubReview.omittedUntemplatedSections":
+    "Sections left out because the draft has no matching template: {count}",
+  "githubReview.omittedTemplatedDetails": "Freeform details omitted from the templated draft",
+  "githubReview.omittedUnknownSections":
+    "Sections left out because they do not match the template: {count}",
+  "githubReview.omittedDuplicateSections": "Repeated sections left out: {count}",
+  "githubReview.openPublished": "Open on GitHub",
   "githubPods.empty": "No GitHub Pods yet.",
   "githubPods.loadFailed": "GitHub Pods could not be loaded.",
   "githubPods.retry": "Retry",
@@ -2514,6 +2652,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Remove this GitHub Pod? Connected Chats are disconnected. The token is removed with it when no other Pod uses it.",
   "githubPods.removeUnusedConnection": "Remove unused connection",
   "githubPods.loading": "Loading…",
+  "githubResults.viewResult": "View GitHub result",
+  "githubResults.catalogChecking": "Checking available GitHub actions",
+  "githubResults.catalogChecked": "Keiko checked the available GitHub actions",
   "githubResults.read": "Read GitHub",
   "githubResults.pullRequest": "GitHub pull request",
   "githubResults.pullRequests": "GitHub pull requests",

@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { JiraMutationOutcome } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import type { ConnectorMutationOutcome } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  GITHUB_REPLY_TO_REVIEW_COMMENT,
+  GITHUB_SUBMIT_REVIEW,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { UiStoreError } from "./errors.js";
@@ -20,9 +24,11 @@ import type {
   ChatToolMutationMetrics,
   ChatToolMutationRecord,
   ChatToolMutationPreparation,
+  ManagedEffectRefusal,
   ChatToolMutationLocalRefusal,
   ChatToolMutationSettleEvidence,
   ChatToolMutationStore,
+  McpChatToolMutationIntent,
 } from "./chatToolMutationTypes.js";
 const COLUMNS = `invocation_id AS invocationId, chat_id AS chatId, user_message_id AS userMessageId,
   turn_ref AS turnRef, actor_id AS actorId, pod_id AS podId, binding_generation AS bindingGeneration,
@@ -50,6 +56,23 @@ function consumerColumns(intent: ChatToolMutationIntent): readonly (string | nul
       ];
 }
 class GuardDenied extends Error {}
+
+function assertGitHubNativeEffect(
+  current: ChatToolMutationRecord,
+  success: boolean,
+  id: number | undefined,
+): void {
+  if (id === undefined) return;
+  if (
+    !success ||
+    current.sourceKind !== "configured-mcp" ||
+    current.serverName !== "keiko-github" ||
+    !supportsRetryableEffect(current) ||
+    !Number.isSafeInteger(id) ||
+    id < 1
+  )
+    throw journalConflict();
+}
 interface MutationChange {
   readonly record: ChatToolMutationRecord;
   readonly event: "response" | "settled" | "replayed";
@@ -272,6 +295,80 @@ function retryableAttachment(
     sameMutationIdentity(prior, intent)
   );
 }
+
+/** Only registered providers able to prove a non-effect can reuse an effect key in another turn. */
+const RETRYABLE_MANAGED_EFFECTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["keiko-github", new Set([GITHUB_SUBMIT_REVIEW, GITHUB_REPLY_TO_REVIEW_COMMENT])],
+]);
+
+function supportsRetryableEffect(source: ChatToolMutationIntent | ChatToolMutationRecord): boolean {
+  return (
+    source.sourceKind === "configured-mcp" &&
+    source.toolName === source.operation &&
+    RETRYABLE_MANAGED_EFFECTS.get(source.serverName)?.has(source.operation) === true
+  );
+}
+
+function canReprepareNonEffect(
+  prior: ChatToolMutationRecord,
+  next: ChatToolMutationIntent,
+): boolean {
+  return (
+    supportsRetryableEffect(prior) &&
+    prior.operation === next.operation &&
+    prior.actionDigest === next.actionDigest &&
+    (prior.chatId !== next.chatId || prior.turnRef !== next.turnRef) &&
+    (prior.phase === "prepared" ||
+      prior.outcome === "rejected" ||
+      prior.outcome === "not-dispatched")
+  );
+}
+
+function effectConflict(
+  prior: ChatToolMutationRecord | undefined,
+  intent: McpChatToolMutationIntent,
+): ManagedEffectRefusal | undefined {
+  if (!supportsRetryableEffect(intent)) return "identity-conflict";
+  if (prior === undefined) return undefined;
+  const sameTurn = prior.chatId === intent.chatId && prior.turnRef === intent.turnRef;
+  const compatible = sameTurn
+    ? prior.phase === "prepared" && sameMutationIdentity(prior, intent)
+    : canReprepareNonEffect(prior, intent);
+  return compatible ? undefined : "identity-conflict";
+}
+
+function competingTurnEffect(
+  record: ChatToolMutationRecord | undefined,
+  intent: McpChatToolMutationIntent,
+): ManagedEffectRefusal | undefined {
+  if (record === undefined || record.invocationId === intent.invocationId) return undefined;
+  if (record.outcome === "rejected") return "turn-effect-rejected";
+  if (record.outcome === "not-dispatched") return "turn-effect-not-dispatched";
+  return "turn-effect-conflict";
+}
+
+function holdsTurnReservation(
+  record: ChatToolMutationRecord | undefined,
+  intent: ChatToolMutationIntent,
+): boolean {
+  return (
+    record?.phase === "prepared" &&
+    record.chatId === intent.chatId &&
+    record.turnRef === intent.turnRef
+  );
+}
+
+function sameTurnPreparation(
+  record: ChatToolMutationRecord,
+  intent: ChatToolMutationIntent,
+  durableEffect: boolean,
+): boolean {
+  return (
+    (!durableEffect || record.invocationId === intent.invocationId) &&
+    sameMutationIdentity(record, intent)
+  );
+}
+
 /** One SQLite commit precedes every possible external effect; nested savepoints are insufficient. */
 class MutationStore implements ChatToolMutationStore {
   constructor(
@@ -320,17 +417,39 @@ class MutationStore implements ChatToolMutationStore {
     return record;
   }
   prepare(intent: ChatToolMutationIntent): ChatToolMutationPreparation {
+    return this.prepareIntent(intent, false);
+  }
+  checkRetryableEffect(intent: McpChatToolMutationIntent): ManagedEffectRefusal | undefined {
+    const prior = this.find(intent.invocationId);
+    const conflict =
+      effectConflict(prior, intent) ?? competingTurnEffect(this.findTurnEffect(intent), intent);
+    if (conflict !== undefined) return conflict;
+    if (holdsTurnReservation(prior, intent))
+      return turnBarrier(this.db, intent) === undefined ? undefined : "turn-blocked";
+    const refusal = blockedTurn(this.db, intent);
+    if (refusal?.kind !== "blocked") return undefined;
+    return refusal.reason === "capacity" ? "turn-capacity" : "turn-blocked";
+  }
+  prepareRetryableEffect(intent: McpChatToolMutationIntent): ChatToolMutationPreparation {
+    if (!supportsRetryableEffect(intent)) throw journalConflict();
+    return this.prepareIntent(intent, true);
+  }
+  private findTurnEffect(intent: ChatToolMutationIntent): ChatToolMutationRecord | undefined {
+    return rowRecord(
+      this.db
+        .prepare(`SELECT ${COLUMNS} FROM chat_tool_mutations WHERE ${TURN} AND action_digest = ?`)
+        .get(intent.chatId, intent.turnRef, intent.actionDigest),
+    );
+  }
+  private prepareIntent(
+    intent: ChatToolMutationIntent,
+    retryAcrossTurns: boolean,
+  ): ChatToolMutationPreparation {
     validateMutationIntent(intent);
     const result = durableWrite(this.db, (): ChatToolMutationPreparation => {
-      const prior = rowRecord(
-        this.db
-          .prepare(
-            `SELECT ${COLUMNS} FROM chat_tool_mutations WHERE chat_id = ? AND turn_ref = ? AND action_digest = ?`,
-          )
-          .get(intent.chatId, intent.turnRef, intent.actionDigest),
-      );
+      const prior = this.findTurnEffect(intent);
       if (prior !== undefined && !retryableAttachment(prior, intent)) {
-        if (!sameMutationIdentity(prior, intent)) throw journalConflict();
+        if (!sameTurnPreparation(prior, intent, retryAcrossTurns)) throw journalConflict();
         return { kind: "replayed", record: prior };
       }
       // Reading this exact durable outcome grants no new effect, including after turn recovery.
@@ -340,13 +459,33 @@ class MutationStore implements ChatToolMutationStore {
       const blocked = blockedTurn(this.db, intent);
       if (blocked !== undefined) return blocked;
       const existingInvocation = this.find(intent.invocationId);
-      if (existingInvocation !== undefined) throw journalConflict();
+      if (existingInvocation !== undefined) {
+        if (!retryAcrossTurns || !canReprepareNonEffect(existingInvocation, intent))
+          throw journalConflict();
+        this.archiveNonEffectAttempt(existingInvocation);
+      }
       const createdAt = timestamp(this.now);
       this.insertPrepared(intent, createdAt);
       return { kind: "prepared", record: this.requireRecord(intent.invocationId) };
     });
     if (result.kind !== "blocked") recordChatToolMutation(this.log, result.record, result.kind);
     return result;
+  }
+  /** Keep the historical attempt and free the effect id for a fresh human turn. */
+  private archiveNonEffectAttempt(record: ChatToolMutationRecord): void {
+    const archivedId = createHash("sha256")
+      .update(JSON.stringify([record.invocationId, record.chatId, record.turnRef]))
+      .digest("hex");
+    this.db
+      .prepare(
+        "UPDATE chat_tool_mutations SET invocation_id = ?, phase = 'settled', outcome = ?, updated_at = ? WHERE invocation_id = ?",
+      )
+      .run(
+        archivedId,
+        record.outcome ?? "not-dispatched",
+        timestamp(this.now, record.updatedAt),
+        record.invocationId,
+      );
   }
   /**
    * A refused or never-sent attachment left no remote effect, and the model is told to request it
@@ -390,6 +529,14 @@ class MutationStore implements ChatToolMutationStore {
         ...consumerColumns(intent),
         intent.batchDigest ?? null,
       );
+  }
+  gitHubNativeEffectId(invocationId: string): number | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT native_effect_id AS effectId FROM chat_tool_github_receipts WHERE invocation_id = ?",
+      )
+      .get(invocationId);
+    return typeof row?.effectId === "number" ? row.effectId : undefined;
   }
   beginDispatch(invocationId: string, guard: () => boolean): boolean {
     try {
@@ -441,16 +588,33 @@ class MutationStore implements ChatToolMutationStore {
     recordChatToolMutation(this.log, change.record, change.event);
     return change.record;
   }
-  acknowledgeMcp(invocationId: string, success: boolean): ChatToolMutationRecord {
+  acknowledgeMcp(
+    invocationId: string,
+    success: boolean,
+    gitHubNativeEffectId?: number,
+  ): ChatToolMutationRecord {
     const protocolOutcome = success ? "success" : "error";
     const change = durableWrite(this.db, (): MutationChange => {
       const current = this.requireRecord(invocationId);
       if (current.sourceKind !== "configured-mcp") throw journalConflict();
+      assertGitHubNativeEffect(current, success, gitHubNativeEffectId);
       if (current.protocolOutcome !== null) {
         if (current.protocolOutcome !== protocolOutcome) throw journalConflict();
+        if (
+          gitHubNativeEffectId !== undefined &&
+          this.gitHubNativeEffectId(invocationId) !== gitHubNativeEffectId
+        )
+          throw journalConflict();
         return { record: current, event: "replayed" };
       }
       if (current.phase !== "dispatched") throw journalConflict();
+      if (gitHubNativeEffectId !== undefined) {
+        this.db
+          .prepare(
+            "INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id) VALUES (?, ?)",
+          )
+          .run(invocationId, gitHubNativeEffectId);
+      }
       this.db
         .prepare(
           "UPDATE chat_tool_mutations SET phase = ?, protocol_outcome = ?, updated_at = ? WHERE invocation_id = ?",
@@ -466,9 +630,55 @@ class MutationStore implements ChatToolMutationStore {
     recordChatToolMutation(this.log, change.record, change.event);
     return change.record;
   }
+  /** Requires definitive non-effect evidence from the managed transport. */
+  settleManagedNonEffect(
+    invocationId: string,
+    evidence: Parameters<ChatToolMutationStore["settleManagedNonEffect"]>[1],
+  ): void {
+    if (evidence.kind === "rejected" && !definitiveNativeRefusalStatus(evidence.status))
+      throw journalConflict();
+    const record = durableWrite(this.db, (): ChatToolMutationRecord => {
+      const current = this.requireRecord(invocationId);
+      if (
+        current.sourceKind !== "configured-mcp" ||
+        !supportsRetryableEffect(current) ||
+        current.phase !== "dispatched" ||
+        current.protocolOutcome !== null
+      )
+        throw journalConflict();
+      this.db
+        .prepare(
+          "UPDATE chat_tool_mutations SET phase = 'settled', outcome = ?, updated_at = ? WHERE invocation_id = ?",
+        )
+        .run(evidence.kind, timestamp(this.now, current.updatedAt), invocationId);
+      return this.requireRecord(invocationId);
+    });
+    recordChatToolMutation(this.log, record, "settled");
+  }
+  /** Reconcile an attempted managed write after the provider proves its exact effect. */
+  acknowledgeManagedReadback(invocationId: string): void {
+    const change = durableWrite(this.db, (): MutationChange => {
+      const prior = this.requireRecord(invocationId);
+      if (!supportsRetryableEffect(prior) || prior.phase === "prepared") throw journalConflict();
+      if (prior.outcome === "succeeded") return { record: prior, event: "replayed" };
+      if (
+        prior.phase === "settled" &&
+        prior.outcome !== "unknown" &&
+        prior.outcome !== "succeeded-unconfirmed"
+      )
+        throw journalConflict();
+      this.db
+        .prepare(
+          "UPDATE chat_tool_mutations SET phase = 'settled', outcome = 'succeeded', protocol_outcome = 'success', updated_at = ? WHERE invocation_id = ?",
+        )
+        .run(timestamp(this.now, prior.updatedAt), invocationId);
+      return { record: this.requireRecord(invocationId), event: "settled" };
+    });
+    recordChatToolMutation(this.log, change.record, change.event);
+  }
   settle(
     invocationId: string,
-    outcome: JiraMutationOutcome,
+    outcome: ConnectorMutationOutcome,
     links?: ChatToolMutationLinkCounts,
     evidence?: ChatToolMutationSettleEvidence,
     refusal?: ChatToolMutationLocalRefusal,
@@ -496,6 +706,10 @@ class MutationStore implements ChatToolMutationStore {
     );
     return change.record;
   }
+}
+
+function definitiveNativeRefusalStatus(status: number): boolean {
+  return Number.isInteger(status) && status >= 400 && status < 500 && status !== 408;
 }
 
 function guardApproved(result: unknown): boolean {

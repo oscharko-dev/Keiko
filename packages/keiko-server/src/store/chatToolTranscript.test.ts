@@ -5,6 +5,7 @@ import {
 import { jiraChatWriteAction } from "../atlassian/jiraChatCatalogWrite.js";
 import { jiraOperationActionDigest } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { mcpChatWriteAction } from "../mcp/mcpChatCatalogAdmission.js";
+import { gitHubReviewApprovalDigest } from "../github/reviewApprovalDigest.js";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ChatToolMutationIntent } from "./chatToolMutationTypes.js";
 import {
@@ -619,6 +620,67 @@ function saveApproval(f: ReturnType<typeof fixture>, view: ChatToolWriteApproval
     { kind: "write-approval", callId: mutationCall.id, approval: view },
     "write-transcript",
   );
+}
+
+type GitHubApprovalView = Extract<
+  NonNullable<ChatToolExchange["approval"]>,
+  { kind: "mcp-chat-write" }
+>;
+
+function gitHubApprovalFixture(): {
+  readonly proof: GitHubApprovalView & {
+    readonly githubReview: NonNullable<GitHubApprovalView["githubReview"]>;
+  };
+  readonly save: (view: GitHubApprovalView) => void;
+  readonly observed: () => ChatToolExchange["approval"];
+} {
+  const f = fixture();
+  const operation = "github.submit-review";
+  const call = {
+    id: "github-review-call",
+    name: "github_submit_review",
+    arguments: { draftId: "staged-review", digest: "b".repeat(64), event: "COMMENT" },
+  };
+  const githubReview = {
+    repository: "synthetic/sample",
+    repositoryId: 7,
+    number: 12,
+    head: "c".repeat(40),
+    event: "COMMENT" as const,
+    body: "Synthetic staged review",
+    comments: [],
+    digest: call.arguments.digest,
+  };
+  const proof = {
+    kind: "mcp-chat-write" as const,
+    approvalId: "github-approval",
+    chatId: f.chatId,
+    configurationDigest: "a".repeat(64),
+    invocationId: sha256Hex(canonicalise({ messageId: f.id, callId: call.id })),
+    operation,
+    actionDigest: gitHubReviewApprovalDigest(
+      operation,
+      sha256Hex(canonicalise(call.arguments)),
+      githubReview,
+    ),
+    state: "pending" as const,
+    requestedAt: 1000,
+    expiresAt: 2000,
+    githubReview,
+  };
+  f.store.updateChatToolTranscript(f.id, { kind: "started", call }, "github-proof");
+  return {
+    proof,
+    save: (view): void => {
+      f.store.updateChatToolTranscript(
+        f.id,
+        { kind: "write-approval", callId: call.id, approval: view },
+        "github-proof",
+      );
+    },
+    observed: (): ChatToolExchange["approval"] =>
+      f.store.findMessageById(f.id)?.toolTranscript?.exchanges[0]?.approval,
+  };
 }
 
 describe("durable Chat mutation projections", () => {
@@ -1346,7 +1408,7 @@ function contractApproval(f: ReturnType<typeof fixture>): {
   return { approval: { ...view, actionDigest: intent.actionDigest }, operationBinding };
 }
 
-describe("persisted Jira operation approval contracts", () => {
+describe("persisted connector operation approval contracts", () => {
   it("captures a read with its schema snapshot and refuses write metadata or an effect claim", () => {
     const f = fixture();
     const contract = jiraOperationForTool("jira.projects");
@@ -1719,6 +1781,54 @@ describe("persisted Jira operation approval contracts", () => {
         "mcp-proof",
       );
     }).toThrow("Tool approval identity conflict");
+  });
+
+  it("retains the exact GitHub confirmation on the original tool call", () => {
+    const { proof, save, observed } = gitHubApprovalFixture();
+    const changed = {
+      ...proof,
+      githubReview: { ...proof.githubReview, body: "Changed synthetic review" },
+    };
+    expect(() => {
+      save(changed);
+    }).toThrow("Tool approval identity conflict");
+    save(proof);
+    expect(observed()).toEqual(proof);
+  });
+
+  it("persists the no-write receipt when a pending GitHub confirmation is withdrawn", () => {
+    const { proof, save, observed } = gitHubApprovalFixture();
+    const revoked = { ...proof, state: "revoked", revokedBeforeClaim: true } as const;
+    save(proof);
+    save(revoked);
+    save(revoked);
+    expect(() => {
+      save({ ...proof, state: "revoked" });
+    }).toThrow("Tool approval identity conflict");
+    expect(observed()).toEqual(revoked);
+  });
+
+  it.each(["approved", "claimed"] as const)(
+    "refuses a no-write receipt after a GitHub confirmation was %s",
+    (state) => {
+      const { proof, save, observed } = gitHubApprovalFixture();
+      save(proof);
+      save({ ...proof, state });
+      expect(() => {
+        save({ ...proof, state: "revoked", revokedBeforeClaim: true });
+      }).toThrow("Tool approval identity conflict");
+      const revoked = { ...proof, state: "revoked" } as const;
+      save(revoked);
+      expect(observed()).toEqual(revoked);
+    },
+  );
+
+  it("refuses a GitHub no-write receipt without a recorded request", () => {
+    const { proof, save, observed } = gitHubApprovalFixture();
+    expect(() => {
+      save({ ...proof, state: "revoked", revokedBeforeClaim: true });
+    }).toThrow("Tool approval identity conflict");
+    expect(observed()).toBeUndefined();
   });
 
   it("saves a current contract-bound approval and keeps its binding private across state transitions", () => {

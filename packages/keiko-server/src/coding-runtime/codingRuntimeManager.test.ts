@@ -1,3 +1,4 @@
+import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
 import type { SidecarPermissionEvent } from "./codingSidecarEventParser.js";
 import { analyzeLogText } from "@oscharko-dev/keiko-activity-log/reader";
 import {
@@ -8,6 +9,8 @@ import {
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { decideOpenCodeNativePolicy } from "./opencodeNativePolicy.js";
+import { mcpToolAction } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { DraftDeliveryFixture } from "../gitDelivery/draftDeliveryServiceTestSupport.js";
 import { createHash } from "node:crypto";
 import {
@@ -6800,3 +6803,103 @@ it.each(["governed-assist", "supervised-coding"] as const)(
     });
   },
 );
+
+const REVIEW_MODES = ["governed-assist", "supervised-coding", "autonomous-delivery"] as const;
+const REVIEW_PREVIEW: GitHubReviewConfirmation = {
+  repository: "synthetic/sample",
+  repositoryId: 7,
+  number: 7,
+  head: "a".repeat(40),
+  event: "COMMENT",
+  body: "Synthetic text shown to the operator.",
+  digest: "b".repeat(64),
+  comments: [],
+};
+
+function nativeGitHubReviewAsk(
+  mode: (typeof REVIEW_MODES)[number],
+  workspaceRoot: string,
+): SidecarPermissionEvent {
+  const serverName = "keiko-github";
+  const toolName = "github.submit-review";
+  const permission = mcpToolAction(serverName, toolName);
+  const decision = decideOpenCodeNativePolicy({
+    mode,
+    workspaceRoot,
+    nowMs: Date.parse("2026-07-07T13:00:00.000Z"),
+    mcp: {
+      actions: new Map([
+        [
+          permission,
+          {
+            risk: "write",
+            remote: true,
+            managed: true,
+            mutation: { serverName, toolName, configurationDigest: "c".repeat(64) },
+          },
+        ],
+      ]),
+      servers: new Map(),
+    },
+    request: {
+      runId: "run-1991",
+      sessionID: "ses_fixture",
+      permission,
+      resources: ["synthetic/sample#7"],
+      agent: "build",
+    },
+  });
+  expect(decision.effect).toBe("ask");
+  if (decision.effect !== "ask" || decision.event.nativeAction === undefined)
+    throw new Error("Expected a native review ask");
+  return {
+    ...decision.event,
+    approvalDigest: gitHubNativeReviewDigest(REVIEW_PREVIEW),
+    nativeAction: { ...decision.event.nativeAction, githubReview: REVIEW_PREVIEW },
+  };
+}
+
+it.each(REVIEW_MODES)("holds GitHub review publication for exact approval in %s", async (mode) => {
+  const fixture = createManagedFixture();
+  const harness = createSpawnHarness();
+  const events: CodingWorkbenchRuntimeEvent[] = [];
+  let ask: ((event: SidecarPermissionEvent) => void) | undefined;
+  const manager = createTestCodingRuntimeManager({
+    supervisor: testSupervisor(harness.spawn),
+    processEnv: {},
+    nowIso: () => "2026-07-07T13:00:00.000Z",
+    onRuntimeEvent: (event) => {
+      events.push(event);
+    },
+    openCodeLifecycleAdapter: {
+      handshake: (input) => {
+        ask = input.onPermission;
+        return Promise.resolve({ ok: true });
+      },
+    },
+  });
+  await manager.start({
+    ...governedAssistRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+    requestedMode: mode,
+    effectiveMode: mode,
+  });
+  if (ask === undefined) throw new Error("Native permission channel did not open");
+  const exact = nativeGitHubReviewAsk(mode, fixture.workspaceRoot);
+  ask({ ...exact, operatorStopped: true, requestId: "stopped-review" });
+  expect(events).toContainEqual(expect.objectContaining({ failureCode: "operator-stopped" }));
+  expect(manager.pendingApprovalReview("run-1991", "stopped-review")).toBeUndefined();
+  ask({ ...exact, approvalDigest: "d".repeat(64) });
+  expect(manager.pendingApprovalReview("run-1991", exact.requestId)).toBeUndefined();
+  ask(exact);
+  expect(events.filter(({ kind }) => kind === "permission-requested")).toHaveLength(1);
+  expect(manager.pendingApprovalReview("run-1991", exact.requestId)).toMatchObject({
+    nativeAction: { githubReview: REVIEW_PREVIEW },
+  });
+  expect(JSON.stringify(events)).not.toContain(REVIEW_PREVIEW.body);
+  const stopping = manager.stop("run-1991");
+  ask({ ...exact, requestId: "late-ask-after-stop" });
+  expect(events.filter(({ kind }) => kind === "permission-requested")).toHaveLength(1);
+  expect(manager.pendingApprovalReview("run-1991", "late-ask-after-stop")).toBeUndefined();
+  harness.children[0]?.exit(0);
+  await expect(stopping).resolves.toMatchObject({ ok: true, status: "stopped" });
+});

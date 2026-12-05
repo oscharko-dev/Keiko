@@ -1,3 +1,4 @@
+import type { GitHubReviewLanguage } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
   ManagedMcpInvocationContext,
@@ -45,11 +46,23 @@ import {
   type GitHubRepository,
   type GitHubRepositoryScope,
 } from "./repositoryScope.js";
+import {
+  createGitHubReviewTemplateTool,
+  type GitHubTemplateSourceOptions,
+} from "./reviewTemplateTool.js";
+import {
+  createGitHubReviewSummaryTool,
+  type GitHubReviewFactsObservation,
+} from "./reviewSummaryTool.js";
+import type { GitHubReviewReadTool } from "./reviewPull.js";
+import { createGitHubReviewWorkflowTools, type GitHubReviewToolSession } from "./reviewTools.js";
+import { createGitHubReviewTurnState } from "./reviewTurnState.js";
 
-export type GitHubHttpReadResult =
+export type GitHubHttpReadResult = (
   | Exclude<GitHubProbeResult, GitHubProbeResponse>
   | { readonly kind: "stale-connection" }
-  | GitHubReadResponse;
+  | GitHubReadResponse
+) & { readonly notDispatched?: true };
 
 /**
  * A read response. The transport keeps the credential; `exposesCredential` lets the projection ask
@@ -65,6 +78,8 @@ export interface GitHubReadBinding {
   readonly endpoints: GitHubConnectionEndpoints;
   readonly scope: GitHubRepositoryScope;
   readonly accountId: number;
+  /** Host identity of the Pod revision that owns saved review pages. */
+  readonly reviewScope?: string;
 }
 
 export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationContext> {
@@ -78,7 +93,7 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   readonly selectArguments?: (
     requested: CatalogJsonObject,
     context: Context,
-    operation: GitHubReadTool,
+    operation: GitHubReadTool | GitHubReviewReadTool,
   ) => CatalogJsonObject | null;
   /** Binds the pages of one changed-file list to each other; see `GitHubFileListBinding`. */
   readonly fileList?: GitHubFileListBinding<Context>;
@@ -90,6 +105,13 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
     context: Context,
   ) => Promise<GitHubHttpReadResult>;
   readonly activity: GitHubReadActivity;
+  readonly reviewTemplates?: (context: Context) => GitHubTemplateSourceOptions;
+  readonly reviewLanguage?: (context: Context) => GitHubReviewLanguage;
+  readonly recordReviewFacts?: (correlationId: string, facts: GitHubReviewFactsObservation) => void;
+  readonly reviewSnapshotOwner?: (context: Context) => object | undefined;
+  /** Resolved by the host from an earlier result card belonging to this chat. */
+  readonly reviewPageReference?: (context: Context) => string | undefined;
+  readonly reviewSession?: (context: Context) => GitHubReviewToolSession | undefined;
 }
 
 type GitHubReadFailure =
@@ -565,17 +587,23 @@ export async function observeRead<Result extends ManagedMcpToolResult>(
 export function createGitHubReadProvider<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
 ): ManagedMcpProvider<Context> {
-  const tools = Object.freeze(
-    githubPodReadOperations().map((operation) =>
-      Object.freeze({
-        ...operation.declaration,
-        execute(args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> {
-          return observeRead(options.activity, operation.tool, context, (requestEffect) =>
-            execute(options, operation, args, context, requestEffect),
-          );
-        },
-      }),
-    ),
+  const reads = githubPodReadOperations().map((operation) =>
+    Object.freeze({
+      ...operation.declaration,
+      execute(args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> {
+        return observeRead(options.activity, operation.tool, context, (requestEffect) =>
+          execute(options, operation, args, context, requestEffect),
+        );
+      },
+    }),
   );
+  const turn = createGitHubReviewTurnState();
+  const review =
+    options.reviewTemplates === undefined ? [] : [createGitHubReviewTemplateTool(options, turn)];
+  const summary =
+    options.recordReviewFacts === undefined ? [] : [createGitHubReviewSummaryTool(options, turn)];
+  const workflows =
+    options.reviewSession === undefined ? [] : createGitHubReviewWorkflowTools(options, turn);
+  const tools = Object.freeze([...reads, ...review, ...summary, ...workflows]);
   return Object.freeze({ id: "github", tools: () => tools });
 }

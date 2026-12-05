@@ -17,6 +17,7 @@ import {
   type GitHubPodRuntime,
 } from "../../packages/keiko-server/src/github/podRuntime.js";
 import { createGitHubConnectionRuntime } from "../../packages/keiko-server/src/github/wiring.js";
+import type { UiStore } from "../../packages/keiko-server/src/store/index.js";
 import { createBufferedServerLogSink } from "./buffered-server-log.js";
 
 export const CODING_GITHUB_POD_FIXTURE_CREDENTIAL = "synthetic-held-only-by-connector";
@@ -90,6 +91,7 @@ function createFixtureStateDirectory(registerCleanup: FixtureCleanupRegistrar): 
 export async function createCodingGitHubPodFixture(
   correlationId: string,
   registerCleanup: FixtureCleanupRegistrar,
+  store?: UiStore,
 ): Promise<CodingGitHubPodFixture> {
   const stateDir = createFixtureStateDirectory(registerCleanup);
   const sink = createBufferedServerLogSink();
@@ -123,7 +125,7 @@ export async function createCodingGitHubPodFixture(
   const pods = createGitHubPodRuntime({ configPath, connections });
   const view = await seedFixturePod(pods, { id, generation }, context);
   const native = createCodingGitHubPods(sink);
-  native.attach({ githubPods: pods, githubConnections: connections, serverPrincipal });
+  native.attach({ githubPods: pods, githubConnections: connections, serverPrincipal, store });
   registerCleanup(() => native.close());
   fetchImpl.mockClear();
   return {

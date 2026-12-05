@@ -1,5 +1,181 @@
+import { isRecord } from "./contract-validation-primitives.js";
+export { MARKDOWN_TEMPLATE_PARSE_ERROR_CODES } from "./markdown-template-format.js";
+
+export {
+  GITHUB_REVIEW_LANGUAGES,
+  GITHUB_REVIEW_TEMPLATE_DIRECTORY,
+  GITHUB_REVIEW_TEMPLATE_BYTES_MAX,
+  GITHUB_REVIEW_TEMPLATE_MARKER,
+  describeGitHubTemplateParseErrors,
+  isGitHubReviewTemplateDocument,
+  isGitHubReviewTemplateDirectory,
+  mentionsGitHubReviewTemplateMarker,
+  normalizeGitHubReviewHeading,
+  parseGitHubReviewTemplate,
+  readMarkdownH2Sections,
+  type GitHubReviewLanguage,
+  type GitHubReviewTemplate,
+  type GitHubReviewTemplateParseResult,
+  type GitHubReviewTemplateSection,
+  type GitHubTemplateParseError,
+} from "./github-review-template.js";
+
 export type GitHubDeployment = "github-com" | "enterprise-cloud" | "enterprise-server";
 export const MAX_GITHUB_POD_REPOSITORIES = 50;
+
+export const GITHUB_REVIEW_EVENTS = ["COMMENT", "APPROVE", "REQUEST_CHANGES"] as const;
+export type GitHubReviewEvent = (typeof GITHUB_REVIEW_EVENTS)[number];
+/** The explicit verdict chosen on a staged draft card. The server still requires confirmation. */
+export interface GitHubReviewPublicationChoice {
+  readonly draftId: string;
+  readonly digest: string;
+  readonly event: GitHubReviewEvent;
+}
+
+export function isGitHubReviewPublicationChoice(
+  value: unknown,
+): value is GitHubReviewPublicationChoice {
+  if (!isRecord(value) || Object.keys(value).length !== 3) return false;
+  const { draftId, digest, event } = value;
+  return (
+    typeof draftId === "string" &&
+    /^[A-Za-z0-9_-]{1,64}$/u.test(draftId) &&
+    typeof digest === "string" &&
+    /^[a-f0-9]{64}$/u.test(digest) &&
+    REVIEW_EVENTS.has(event)
+  );
+}
+
+export const GITHUB_REVIEW_BODY_MAX = 65_536;
+/** Bounds per-anchor diff verification and the exact confirmation document. */
+export const GITHUB_REVIEW_INLINE_MAX = 512;
+
+export interface GitHubReviewInlineComment {
+  readonly path: string;
+  readonly line: number;
+  readonly side: "LEFT" | "RIGHT";
+  readonly body: string;
+}
+
+export interface GitHubReviewReplyTarget {
+  readonly id: number;
+  readonly author: string;
+  readonly path: string;
+  readonly line: number | null;
+  readonly excerpt: string;
+  readonly excerptTruncated?: true;
+  readonly bodyDigest?: string;
+}
+
+export interface GitHubReviewBase {
+  readonly sha: string;
+  readonly ref: string;
+}
+
+export interface GitHubReviewConfirmation {
+  readonly repository: string;
+  readonly repositoryId: number;
+  readonly number: number;
+  readonly head: string;
+  readonly base?: GitHubReviewBase;
+  readonly event: GitHubReviewEvent;
+  readonly body: string;
+  readonly comments: readonly GitHubReviewInlineComment[];
+  readonly digest: string;
+  readonly replyTo?: GitHubReviewReplyTarget;
+}
+
+const REVIEW_EVENTS: ReadonlySet<unknown> = new Set(GITHUB_REVIEW_EVENTS);
+
+function positiveReviewCount(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function reviewTextFits(value: unknown, limit: number): boolean {
+  return typeof value === "string" && value.length > 0 && value.length <= limit;
+}
+
+export function isGitHubReviewBody(value: unknown): value is string {
+  if (typeof value !== "string" || !reviewTextFits(value, GITHUB_REVIEW_BODY_MAX * 2)) return false;
+  return (
+    value.length <= GITHUB_REVIEW_BODY_MAX || Array.from(value).length <= GITHUB_REVIEW_BODY_MAX
+  );
+}
+
+function validReviewReplyTarget(value: unknown): boolean {
+  if (!isRecord(value) || !validReplyExcerptShape(value)) return false;
+  return (
+    positiveReviewCount(value.id) &&
+    reviewTextFits(value.author, 128) &&
+    reviewTextFits(value.path, 1024) &&
+    (value.line === null || positiveReviewCount(value.line))
+  );
+}
+
+function validReplyExcerptShape(value: Record<string, unknown>): boolean {
+  const keys = Object.keys(value).length;
+  const truncated = value.excerptTruncated;
+  const digest = value.bodyDigest;
+  return (
+    keys === 5 + Number(truncated !== undefined) + Number(digest !== undefined) &&
+    (truncated === undefined || truncated === true) &&
+    (digest === undefined || (typeof digest === "string" && /^[a-f0-9]{64}$/u.test(digest))) &&
+    typeof value.excerpt === "string" &&
+    value.excerpt.length <= 640
+  );
+}
+
+function validInlineComment(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 4 &&
+    reviewTextFits(value.path, 1024) &&
+    positiveReviewCount(value.line) &&
+    (value.side === "LEFT" || value.side === "RIGHT") &&
+    isGitHubReviewBody(value.body)
+  );
+}
+
+function reviewTargetValid(value: Record<string, unknown>): boolean {
+  return (
+    (value.replyTo === undefined ||
+      (value.event === "COMMENT" && validReviewReplyTarget(value.replyTo))) &&
+    typeof value.repository === "string" &&
+    /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\/[A-Za-z0-9._-]{1,100}$/u.test(value.repository) &&
+    positiveReviewCount(value.repositoryId) &&
+    positiveReviewCount(value.number) &&
+    typeof value.head === "string" &&
+    /^[a-f0-9]{40}$/u.test(value.head) &&
+    REVIEW_EVENTS.has(value.event)
+  );
+}
+
+function reviewBaseValid(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (isRecord(value) &&
+      Object.keys(value).length === 2 &&
+      typeof value.sha === "string" &&
+      /^[a-f0-9]{40}$/u.test(value.sha) &&
+      reviewTextFits(value.ref, 1024))
+  );
+}
+
+export function isGitHubReviewConfirmation(value: unknown): value is GitHubReviewConfirmation {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length ===
+      8 + Number(value.replyTo !== undefined) + Number(value.base !== undefined) &&
+    reviewTargetValid(value) &&
+    reviewBaseValid(value.base) &&
+    isGitHubReviewBody(value.body) &&
+    typeof value.digest === "string" &&
+    /^[a-f0-9]{64}$/u.test(value.digest) &&
+    Array.isArray(value.comments) &&
+    value.comments.length <= GITHUB_REVIEW_INLINE_MAX &&
+    value.comments.every(validInlineComment)
+  );
+}
 
 export const GITHUB_CONNECTION_FAILURE_REASONS = [
   "access-forbidden",
@@ -107,9 +283,10 @@ export interface GitHubPodRepository extends GitHubRepositoryIdentity {
   };
 }
 
-export type GitHubPodTemplateSource =
+export type GitHubPodTemplateSource = { readonly directory?: string } & (
   | { readonly kind: "repository" }
-  | { readonly kind: "organization-repository"; readonly repositoryId: number };
+  | { readonly kind: "organization-repository"; readonly repositoryId: number }
+);
 
 export interface GitHubPodSelection {
   readonly connection: GitHubConnectionIdentity;

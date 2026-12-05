@@ -1,4 +1,8 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import type {
+  GitHubReviewEvent,
+  GitHubReviewInlineComment,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   GITHUB_REPOSITORY_PAGE_SIZE,
   type GitHubReadOperation,
@@ -6,14 +10,63 @@ import {
 } from "./registry.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 
+export interface GitHubRestReadRequest {
+  readonly kind: "rest";
+  readonly path: string;
+  readonly query: URLSearchParams;
+  readonly accept: "json" | "diff";
+}
+
 export type GitHubOperationRequest =
+  | GitHubRestReadRequest
+  | { readonly kind: "review-threads"; readonly variables: CatalogJsonObject }
   | {
-      readonly kind: "rest";
-      readonly path: string;
-      readonly query: URLSearchParams;
-      readonly accept: "json" | "diff";
+      readonly kind: "review-thread-anchors";
+      readonly contractDigest: string;
+      readonly variables: CatalogJsonObject;
+    };
+
+export type GitHubReviewWriteRequest = {
+  readonly repositoryId: number;
+  readonly number: number;
+} & (
+  | {
+      readonly kind: "create-review";
+      readonly head: string;
+      readonly event: GitHubReviewEvent;
+      readonly body: string;
+      readonly comments: readonly GitHubReviewInlineComment[];
     }
-  | { readonly kind: "review-threads"; readonly variables: CatalogJsonObject };
+  | { readonly kind: "reply-review-comment"; readonly comment: number; readonly body: string }
+);
+
+function reviewNumber(value: number): boolean {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+export function gitHubReviewWriteWire(
+  operation: GitHubReviewWriteRequest,
+): { readonly path: string; readonly body: string } | undefined {
+  if (!reviewNumber(operation.repositoryId) || !reviewNumber(operation.number)) return undefined;
+  const pull = `/repositories/${String(operation.repositoryId)}/pulls/${String(operation.number)}`;
+  if (operation.kind === "reply-review-comment") {
+    if (!reviewNumber(operation.comment)) return undefined;
+    return {
+      path: `${pull}/comments/${String(operation.comment)}/replies`,
+      body: JSON.stringify({ body: operation.body }),
+    };
+  }
+  if (!/^[a-f0-9]{40}$/u.test(operation.head)) return undefined;
+  return {
+    path: `${pull}/reviews`,
+    body: JSON.stringify({
+      body: operation.body,
+      commit_id: operation.head,
+      event: operation.event,
+      comments: operation.comments,
+    }),
+  };
+}
 
 /** How many items one page of a paged read asks GitHub for. */
 export const GITHUB_READ_PAGE_SIZE = 20;
@@ -138,6 +191,31 @@ export function githubRepositoryIdentityRequest(
     kind: "rest",
     path: `/repositories/${String(repository.id)}`,
     query: new URLSearchParams(),
+    accept: "json",
+  };
+}
+
+/** GitHub's commit list with no ref starts at the repository's default branch. */
+export function githubDefaultCommitRequest(repository: GitHubRepository): GitHubRestReadRequest {
+  return {
+    kind: "rest",
+    path: `/repositories/${String(repository.id)}/commits`,
+    query: new URLSearchParams({ per_page: "1" }),
+    accept: "json",
+  };
+}
+
+export function githubContentRequest(
+  repository: GitHubRepository,
+  path: string,
+  commit: string,
+): GitHubRestReadRequest | undefined {
+  const file = encodedFilePath(path);
+  if (file === undefined) return undefined;
+  return {
+    kind: "rest",
+    path: `/repositories/${String(repository.id)}/contents/${file}`,
+    query: new URLSearchParams({ ref: commit }),
     accept: "json",
   };
 }

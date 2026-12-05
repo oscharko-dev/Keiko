@@ -108,7 +108,7 @@ type TurnDeps = JiraChatAuthorityDeps &
     | "atlassianActionApprovalRegistry"
     | "diagnostics"
     | "atlassianConnectorCredentials"
-    | "jiraDraftStore"
+    | "connectorDraftStore"
     | "activityLog"
   >;
 type Accepted = Extract<ReturnType<typeof mintAcceptedJiraChatAuthority>, { ok: true }>;
@@ -208,7 +208,7 @@ function holdOpenDraft(
   action: JiraChatCatalogAction,
   context: JiraChatCatalogContext,
 ): HeldJiraDraft | undefined {
-  const store = options.deps.jiraDraftStore;
+  const store = options.deps.connectorDraftStore;
   const args = proposedWriteArguments(access, action);
   if (action.tool !== "jira.draft" || store === undefined || args === undefined) return undefined;
   const resolved = chatDraftArguments(store, context.chatId, args);
@@ -227,7 +227,7 @@ function isStagedItems(items: unknown): items is readonly StagedJiraDraftItem[] 
 
 function holdInlineItems(
   options: JiraChatTurnOptions,
-  store: NonNullable<UiHandlerDeps["jiraDraftStore"]>,
+  store: NonNullable<UiHandlerDeps["connectorDraftStore"]>,
   items: unknown,
   context: JiraChatCatalogContext,
 ): HeldJiraDraft | undefined {
@@ -296,7 +296,11 @@ export function createJiraChatTurnReviewPorts(
     draftItemRefs: (action): readonly string[] | undefined => {
       const args = proposedWriteArguments(access, action);
       if (args === undefined || !access.reviewableWrite(action)) return undefined;
-      const draft = chatDraftArguments(options.deps.jiraDraftStore, options.message.chatId, args);
+      const draft = chatDraftArguments(
+        options.deps.connectorDraftStore,
+        options.message.chatId,
+        args,
+      );
       return draft.ok ? parseJiraDraft(draft.arguments)?.items.map((item) => item.ref) : undefined;
     },
   };
@@ -501,7 +505,7 @@ export function jiraSourcePreparationForTurn(
   return createJiraChatSourcePreparation({
     chatId: options.message.chatId,
     correlationId: context.correlationId,
-    draftStore: options.deps.jiraDraftStore,
+    draftStore: options.deps.connectorDraftStore,
     openTrace: () =>
       options.openTrace?.(context) ?? {
         resolve: () => ({ ok: false, reason: "unavailable", problems: [] }),
@@ -617,7 +621,7 @@ function jiraSelectionPorts(
   const { deps, message, correlationId } = options;
   return {
     guidance: jiraTurnGuidance(
-      deps.jiraDraftStore,
+      deps.connectorDraftStore,
       message.chatId,
       deps.activityLog,
       correlationId,
@@ -746,7 +750,7 @@ export function observeJiraChatMutation(
   );
   if (operation === "jira.draft") {
     // A draft is never dispatched itself; its items' journal records are its outcome (#4178).
-    const draft = chatDraftArguments(deps.jiraDraftStore, message.chatId, call.arguments);
+    const draft = chatDraftArguments(deps.connectorDraftStore, message.chatId, call.arguments);
     const observed = draft.ok
       ? observedJiraDraftOutcome(deps.store.chatToolMutations, expected, draft.arguments)
       : undefined;

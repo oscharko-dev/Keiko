@@ -1,5 +1,10 @@
 import { Script } from "node:vm";
 import { describe, expect, it } from "vitest";
+import {
+  CODING_GITHUB_SERVER_NAME,
+  GITHUB_NATIVE_CALL_FIELD,
+  GITHUB_NATIVE_WRITE_ACTIONS,
+} from "./codingGitHubNativeCall.js";
 
 import {
   createGeneratedOpenCodeNativePolicyPlugin,
@@ -140,6 +145,55 @@ async function pluginHarness(
 function event(resources: unknown): PermissionEvent {
   return { sessionID: "ses_plugin", action: "edit", resources, effect: "allow" };
 }
+
+it("binds GitHub writes to the native producer call without changing the approval input", async () => {
+  const [action] = GITHUB_NATIVE_WRITE_ACTIONS;
+  if (action === undefined) throw new Error("Missing GitHub native write action");
+  const harness = await pluginHarness(
+    "supervised-coding",
+    { effect: "allow" },
+    {
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({
+        mcp: { servers: { [CODING_GITHUB_SERVER_NAME]: {} } },
+      }),
+    },
+  );
+  const { sessionID, messageID, id } = {
+    sessionID: "ses_native",
+    messageID: "msg_native",
+    id: "call_native",
+  };
+  const args = { draftId: "draft", digest: "b".repeat(64), event: "COMMENT" };
+  const input = { ...args, [GITHUB_NATIVE_CALL_FIELD]: { callId: "model-supplied" } };
+  await harness.evaluate({
+    action,
+    sessionID,
+    resources: [],
+    effect: "ask",
+    source: { type: "tool", messageID, id },
+    metadata: { input },
+  });
+  expect(input).toEqual({
+    ...args,
+    [GITHUB_NATIVE_CALL_FIELD]: { sessionId: sessionID, messageId: messageID, callId: id },
+  });
+  expect(harness.requests[0]).toMatchObject({
+    mcpInput: args,
+    source: { type: "tool", messageID, id },
+  });
+  expect(harness.requests[0]?.mcpInput).toEqual(args);
+
+  const withoutSource = { ...args, [GITHUB_NATIVE_CALL_FIELD]: { callId: "model-supplied" } };
+  await harness.evaluate({
+    action,
+    sessionID,
+    resources: [],
+    effect: "ask",
+    metadata: { input: withoutSource },
+  });
+  expect(withoutSource).toEqual(args);
+  expect(harness.requests[1]?.mcpInput).toEqual(args);
+});
 
 describe("generated native policy plugin resource bounds (#3897)", () => {
   it("forwards a complete in-bounds resource list unchanged", async () => {

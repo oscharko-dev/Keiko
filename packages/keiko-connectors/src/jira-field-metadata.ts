@@ -1,3 +1,4 @@
+import { ESCAPED_LINE_BREAKS } from "./connector-document-validation.js";
 import {
   JIRA_FIELD_ID_PATTERN,
   readJiraDescriptionSections,
@@ -419,7 +420,6 @@ function optionValue(
     ? cascadingValue(field, value)
     : reference(field, value, false, deployment);
 }
-const ESCAPED_LINE_BREAKS = String.raw`The text contains escaped line breaks (\n) and no real line break; send real line breaks instead.`;
 const LIST_LINE = /^[ \t]*(?:[*+-]|\d{1,3}\.)[ \t]+\S/mu;
 /**
  * Multi-line document structure whose every line break arrived as the two characters `\n` (#4178).

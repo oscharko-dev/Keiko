@@ -1,8 +1,21 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { CODING_JIRA_SERVER_NAME } from "./codingJiraPodBinding.js";
+import { CODING_GITHUB_SERVER_NAME } from "./codingGitHubPodMcp.js";
+import type {
+  CodingGitHubReviewAdmission,
+  CodingGitHubReviewProof,
+} from "./codingGitHubReviews.js";
+import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
+import {
+  GITHUB_REPLY_TO_REVIEW_COMMENT,
+  GITHUB_SUBMIT_REVIEW,
+  gitHubReviewWorkflowMessage,
+  type GitHubReviewSubmitFailure,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import {
   bindNativeMcpHumanTurn,
   type NativeMcpMutationJournal,
+  type NativeMcpMutationSource,
 } from "./opencodeNativeMcpMutationJournal.js";
 import {
   answerNativeWebSearch,
@@ -653,6 +666,7 @@ export interface OpenCodeRuntimeCompositionInput {
    * Native profile only, a run with a bound Jira Pod (#4359): the plain facts of a managed Jira
    * write the human is asked about, so the card reads like Chat's approval of the same write.
    */
+  readonly githubWriteReview?: CodingGitHubReviewAdmission | undefined;
   readonly jiraWriteReview?:
     | ((call: {
         readonly tool: string;
@@ -1132,15 +1146,12 @@ function compositionToolBridgeDeps(
     renderedResults: renderedResultLog(input),
     resolveWorkspaceRootAccess: input.resolveWorkspaceRootAccess,
     activityLog: input.activityLog ?? processServerLogSink(),
-    ...(input.nativeWorktrees === undefined ? {} : { nativeWorktrees: input.nativeWorktrees }),
-    ...(input.externalReadRoots === undefined
-      ? {}
-      : { externalReadRoots: input.externalReadRoots }),
-    ...(input.nativeWebSearch === undefined ? {} : { nativeWebSearch: input.nativeWebSearch }),
-    ...(input.jiraWritePreflight === undefined
-      ? {}
-      : { jiraWritePreflight: input.jiraWritePreflight }),
-    ...(input.jiraWriteReview === undefined ? {} : { jiraWriteReview: input.jiraWriteReview }),
+    nativeWorktrees: input.nativeWorktrees,
+    externalReadRoots: input.externalReadRoots,
+    nativeWebSearch: input.nativeWebSearch,
+    jiraWritePreflight: input.jiraWritePreflight,
+    jiraWriteReview: input.jiraWriteReview,
+    githubWriteReview: input.githubWriteReview,
   };
 }
 
@@ -4135,6 +4146,7 @@ interface ToolBridgeExecutionDeps {
   readonly nativeWebSearch?: NativeWebSearch | undefined;
   readonly jiraWritePreflight?: OpenCodeRuntimeCompositionInput["jiraWritePreflight"];
   readonly jiraWriteReview?: OpenCodeRuntimeCompositionInput["jiraWriteReview"];
+  readonly githubWriteReview?: OpenCodeRuntimeCompositionInput["githubWriteReview"];
 }
 
 /** Where a delivered tool result's model-facing rendering is recorded (#3873). */
@@ -4756,9 +4768,9 @@ function nativePolicyResult(
 ): OpenCodeToolBridgeResponse {
   const { outcome } = settled;
   if (outcome === "allowed" || outcome === "approved") return nativePolicyResponse("allow");
+  if (settled.refusal !== undefined) return nativePolicyResponse("deny", settled.refusal);
   if (outcome === "authority-refused" || outcome === "cancelled")
     return nativePolicyResponse("deny", nativeAuthorityRefusalMessage(settled.authority?.reason));
-  if (settled.refusal !== undefined) return nativePolicyResponse("deny", settled.refusal);
   if (decision.effect === "deny") return nativePolicyResponse("deny", decision.message);
   return nativePolicyResponse(
     "deny",
@@ -4777,30 +4789,73 @@ function nativePolicyResult(
 function prepareNativeMcpMutation(
   run: PreparedRun,
   request: OpenCodeNativePolicyRequest,
-  journal: NativeMcpMutationJournal | undefined,
+  deps: Pick<ToolBridgeExecutionDeps, "mcpMutations" | "githubWriteReview">,
+  proof: CodingGitHubReviewProof | undefined,
 ): boolean {
   const mutation = run.mcp?.actions.get(request.permission)?.mutation;
-  if (mutation !== undefined) {
-    if (
-      run.nativeMutationTurnBound !== true ||
-      journal === undefined ||
-      request.source === undefined ||
-      request.mcpInput === undefined ||
-      request.mcpActionDigest === undefined
-    )
-      return false;
-    const prepared = journal.prepare({
-      ...mutation,
-      runId: run.runId,
-      sessionId: request.sessionID,
-      messageId: request.source.messageID,
-      callId: request.source.id,
-      argumentsValue: request.mcpInput,
-      mcpActionDigest: request.mcpActionDigest,
-    });
-    return prepared.kind !== "blocked" && prepared.record.phase === "prepared";
-  }
-  return true;
+  if (mutation?.serverName === CODING_GITHUB_SERVER_NAME)
+    return authorizeNativeGitHubWrite(
+      run,
+      request,
+      mutation.toolName,
+      deps.githubWriteReview,
+      proof,
+    );
+  return (
+    mutation === undefined || prepareExternalMcpMutation(run, request, mutation, deps.mcpMutations)
+  );
+}
+
+function prepareExternalMcpMutation(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  mutation: NativeMcpMutationSource,
+  journal: NativeMcpMutationJournal | undefined,
+): boolean {
+  if (
+    run.nativeMutationTurnBound !== true ||
+    request.source === undefined ||
+    request.mcpInput === undefined ||
+    request.mcpActionDigest === undefined ||
+    journal === undefined
+  )
+    return false;
+  const prepared = journal.prepare({
+    ...mutation,
+    runId: run.runId,
+    sessionId: request.sessionID,
+    messageId: request.source.messageID,
+    callId: request.source.id,
+    argumentsValue: request.mcpInput,
+    mcpActionDigest: request.mcpActionDigest,
+  });
+  return prepared.kind !== "blocked" && prepared.record.phase === "prepared";
+}
+
+function authorizeNativeGitHubWrite(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  toolName: string,
+  review: CodingGitHubReviewAdmission | undefined,
+  proof: CodingGitHubReviewProof | undefined,
+): boolean {
+  if (
+    run.nativeMutationTurnBound !== true ||
+    request.source === undefined ||
+    request.mcpInput === undefined ||
+    review === undefined
+  )
+    return false;
+  const args = jsonArguments(request.mcpInput);
+  if (args === undefined) return false;
+  return review.authorize({
+    toolName,
+    args,
+    sessionId: request.sessionID,
+    messageId: request.source.messageID,
+    callId: request.source.id,
+    proof,
+  });
 }
 
 function hasRequiredMcpIdentity(
@@ -4839,7 +4894,7 @@ async function settleNativePolicyOutcome(
   const carried = decided.approvalCarried === true ? { approvalCarried: true as const } : {};
   if (!admission.ok)
     return { outcome: "authority-refused", authority: { reason: admission.reason }, ...carried };
-  if (!prepareNativeMcpMutation(run, request, deps.mcpMutations))
+  if (!prepareNativeMcpMutation(run, request, deps, decided.githubReviewProof))
     return { outcome: "authority-refused", ...carried };
   noteAdmittedEditTargets(run, request);
   noteAdmittedEditEvidence(run, request, decision.classification, { deps, sessionRelation });
@@ -4947,6 +5002,54 @@ export function withJiraWriteReview(
   };
 }
 
+type Ask = Extract<OpenCodeNativePolicyDecision, { readonly effect: "ask" }>;
+type ReviewedAsk =
+  | { readonly decision: Ask; readonly proof?: CodingGitHubReviewProof }
+  | { readonly reason: GitHubReviewSubmitFailure };
+
+function githubWriteAsk(
+  decision: Ask,
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  deps: ToolBridgeExecutionDeps,
+  signal: AbortSignal | undefined,
+): Promise<ReviewedAsk> {
+  const tool = run.mcp?.actions.get(request.permission)?.mutation;
+  if (
+    tool?.serverName !== CODING_GITHUB_SERVER_NAME ||
+    (tool.toolName !== GITHUB_SUBMIT_REVIEW && tool.toolName !== GITHUB_REPLY_TO_REVIEW_COMMENT)
+  )
+    return Promise.resolve({ decision: withJiraWriteReview(decision, run, request, deps) });
+  return exactGitHubWriteAsk(decision, tool.toolName, request, deps.githubWriteReview, signal);
+}
+
+async function exactGitHubWriteAsk(
+  decision: Ask,
+  tool: string,
+  request: OpenCodeNativePolicyRequest,
+  owner: CodingGitHubReviewAdmission | undefined,
+  signal: AbortSignal | undefined,
+): Promise<ReviewedAsk> {
+  const args = request.mcpInput === undefined ? undefined : jsonArguments(request.mcpInput);
+  const nativeAction = decision.event.nativeAction;
+  if (args === undefined || nativeAction === undefined || owner === undefined)
+    return { reason: "confirmation-required" };
+  const preview = await owner.preview(tool, args, signal);
+  if ("reason" in preview) return preview;
+  const digest = gitHubNativeReviewDigest(preview.confirmation);
+  return {
+    proof: { digest, turnRef: preview.turnRef },
+    decision: {
+      ...decision,
+      event: {
+        ...decision.event,
+        approvalDigest: digest,
+        nativeAction: { ...nativeAction, githubReview: preview.confirmation },
+      },
+    },
+  };
+}
+
 /**
  * The runtime's decoded MCP arguments as plain JSON. They were parsed from the request body, so
  * the copy cannot fail; a value that is not an object is left unchecked.
@@ -4980,17 +5083,20 @@ async function humanDecidedOutcome(
   const carried = carriedExternalApproval(run, request, decision);
   if (carried !== undefined) return carriedOutcome(carried, decision, context.recheck);
   let outcome: OpenCodeNativePolicyOutcome = "allowed";
-  if (decision.effect === "ask")
-    outcome = await nativePolicyHumanDecision(
-      run,
-      withJiraWriteReview(decision, run, request, deps),
-      signal,
-      deps,
-      context.approvals,
-    );
+  let githubReviewProof: CodingGitHubReviewProof | undefined;
+  if (decision.effect === "ask") {
+    const ask = await githubWriteAsk(decision, run, request, deps, signal);
+    if ("reason" in ask)
+      return {
+        outcome: "authority-refused",
+        refusal: gitHubReviewWorkflowMessage(ask.reason),
+      };
+    githubReviewProof = ask.proof;
+    outcome = await nativePolicyHumanDecision(run, ask.decision, signal, deps, context.approvals);
+  }
   noteDeniedVerification(deps, request, outcome);
   if (outcome !== "allowed" && outcome !== "approved") return { outcome };
-  return staleAfterHumanDecision(decision, context.recheck) ?? { outcome };
+  return staleAfterHumanDecision(decision, context.recheck) ?? { outcome, githubReviewProof };
 }
 
 /**
@@ -5250,6 +5356,7 @@ function recordNativeStepChanged(
 }
 
 interface NativePolicySettlement {
+  readonly githubReviewProof?: CodingGitHubReviewProof | undefined;
   readonly outcome: OpenCodeNativePolicyOutcome;
   readonly authority?: OpenCodeNativeAuthorityEvidence;
   /** The model-facing reason of a refusal found after the human's decision (a re-check). */

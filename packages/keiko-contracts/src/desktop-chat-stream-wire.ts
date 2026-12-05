@@ -75,9 +75,9 @@ function isDesktopChatWriteApprovalData(data: unknown): boolean {
     isChatToolCallView(data.call) &&
     isChatToolWriteApprovalView(data.approval) &&
     data.call.name ===
-      (data.approval.kind === "jira-chat-write"
-        ? foldToolOperationName(data.approval.operation)
-        : data.approval.operation.replaceAll(".", "_"))
+      (data.approval.kind === "mcp-chat-write" && data.approval.githubReview === undefined
+        ? data.approval.operation.replaceAll(".", "_")
+        : foldToolOperationName(data.approval.operation))
   );
 }
 

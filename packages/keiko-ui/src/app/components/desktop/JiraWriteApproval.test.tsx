@@ -410,6 +410,167 @@ it("reviews a configured MCP action and its arguments through the existing appro
   expect(await axe(container)).toHaveNoViolations();
 });
 
+const gitHubApproval = {
+  kind: "mcp-chat-write",
+  approvalId: "github-approval",
+  chatId: "chat-1",
+  configurationDigest: "a".repeat(64),
+  invocationId: "github-call",
+  operation: "github.submit-review",
+  actionDigest: "b".repeat(64),
+  requestedAt: 0,
+  expiresAt: 1,
+  state: "pending",
+  githubReview: {
+    repository: "fixture/project",
+    repositoryId: 7,
+    number: 33,
+    head: "a".repeat(40),
+    digest: "b".repeat(64),
+    event: "COMMENT",
+    body: "Synthetic review",
+    comments: [],
+  },
+} as const satisfies ChatToolWriteApprovalView;
+
+it.each([
+  ["pending", "The approval expired before a decision. Keiko did not publish anything on GitHub."],
+  [
+    "revoked",
+    "Keiko could not verify the outcome. Check the pull request on GitHub before trying again.",
+  ],
+] as const)("shows GitHub safety copy for a terminal %s approval", (state, hint) => {
+  render(
+    <JiraWriteApproval approval={{ ...gitHubApproval, state }} call={call} turnState="cancelled" />,
+  );
+  expect(screen.getByText(hint)).toBeVisible();
+  expect(screen.queryByText(/changed in Jira/u)).toBeNull();
+});
+
+it("shows a verified pre-claim revocation with a way to retry from the GitHub draft", () => {
+  render(
+    <JiraWriteApproval
+      approval={{ ...gitHubApproval, state: "revoked", revokedBeforeClaim: true as const }}
+      call={{ ...call, name: "github_submit_review" }}
+      turnState="cancelled"
+    />,
+  );
+  expect(
+    screen.getByText(
+      "Keiko did not publish anything on GitHub. To try again, choose a verdict on the draft card.",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/could not verify the outcome/u)).toBeNull();
+});
+
+it("labels exact confirmation text and exposes hidden characters without changing the approval", async () => {
+  const review = {
+    ...gitHubApproval.githubReview,
+    base: { sha: "c".repeat(40), ref: "release" },
+    body: "Read \u202e this",
+    comments: [{ path: "README.md", side: "RIGHT" as const, line: 5, body: "Here\u200b" }],
+  };
+  const { container } = render(
+    <JiraWriteApproval
+      approval={{ ...gitHubApproval, githubReview: review }}
+      call={call}
+      turnState="cancelled"
+    />,
+  );
+  expect(screen.queryByText("a".repeat(7))).toBeNull();
+  expect(screen.getByText("a".repeat(40))).not.toBeVisible();
+  expect(screen.getByText("Base branch")).not.toBeVisible();
+  const user = userEvent.setup();
+  await user.click(screen.getByText("Review details", { selector: "summary" }));
+  expect(screen.getByText("Base branch")).toBeVisible();
+  expect(screen.getByText("c".repeat(40)).parentElement).toHaveTextContent("release");
+  await user.click(screen.getByText("Exact text", { selector: "summary" }));
+  expect(screen.getByLabelText("Review text")).toHaveTextContent("Read ‹U+202E› this");
+  expect(screen.getByLabelText("Comment on line 5 in README.md (new version)")).toHaveTextContent(
+    "Here‹U+200B›",
+  );
+  expect(screen.getAllByText(/The text contains 1 hidden characters/u)).toHaveLength(2);
+  expect(container).not.toHaveTextContent(/[\u202e\u200b]/u);
+  expect(review.body).toContain("\u202e");
+  expect(await axe(container)).toHaveNoViolations();
+});
+
+it.each([
+  ["Review veröffentlichen", "{Enter}", "approve"],
+  ["Nicht veröffentlichen", " ", "reject"],
+] as const)(
+  "allows the German GitHub confirmation decision %s by keyboard",
+  async (label, key, decision) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const now = Date.now();
+    const approval = { ...gitHubApproval, requestedAt: now, expiresAt: now + 60000 };
+    const observe = vi.fn().mockResolvedValue(approval);
+    const decide = vi
+      .fn()
+      .mockResolvedValue({ ...approval, state: decision === "approve" ? "approved" : "rejected" });
+    const user = userEvent.setup();
+    try {
+      const { container } = render(
+        <I18nProvider>
+          <JiraWriteApproval
+            approval={approval}
+            call={call}
+            turnState="pending"
+            observe={observe}
+            decide={decide}
+          />
+        </I18nProvider>,
+      );
+      const button = await screen.findByRole("button", { name: label });
+      await waitFor(() => expect(button).toBeEnabled());
+      expect(screen.getByRole("heading", { name: "Review veröffentlichen?" })).toBeVisible();
+      expect(screen.getByText("Nur kommentieren (keine Freigabe)")).toBeVisible();
+      expect(
+        screen.getByText(
+          "Nach der Bestätigung erscheint das Review auf GitHub unter deinem Konto.",
+        ),
+      ).toBeVisible();
+      for (let step = 0; step < 12 && document.activeElement !== button; step += 1)
+        await user.tab();
+      expect(button).toHaveFocus();
+      await user.keyboard(key);
+      expect(decide).toHaveBeenCalledExactlyOnceWith(approval, decision);
+      expect(await axe(container)).toHaveNoViolations();
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  },
+);
+
+it("shows a long review first and expands only the first three of ten file comments", () => {
+  const review = {
+    ...gitHubApproval.githubReview,
+    body: Array.from({ length: 60 }, (_, index) => `Review paragraph ${String(index + 1)}.`).join(
+      "\n\n",
+    ),
+    comments: Array.from({ length: 10 }, (_, index) => ({
+      path: "src/fixture.ts",
+      side: "RIGHT" as const,
+      line: index + 1,
+      body: `Comment ${String(index + 1)}.`,
+    })),
+  };
+  const { container } = render(
+    <JiraWriteApproval
+      approval={{ ...gitHubApproval, githubReview: review }}
+      call={call}
+      turnState="cancelled"
+    />,
+  );
+  expect(screen.getByText("Review paragraph 60.")).toBeVisible();
+  expect(screen.getByText("File comments: 10")).toBeVisible();
+  expect(container.querySelectorAll("details[open]")).toHaveLength(3);
+  expect(
+    screen.getByText("Comment on line 10 in src/fixture.ts (new version)", { selector: "summary" }),
+  ).toBeVisible();
+  expect(screen.getByLabelText("Review text")).not.toBeVisible();
+});
+
 describe("Jira backlog draft approval (#4178)", () => {
   const draftCall = {
     id: "draft-call",

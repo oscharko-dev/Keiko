@@ -1,0 +1,164 @@
+import { githubResponseFailure } from "../github-connection-verification.js";
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
+import { githubPullSnapshot, type GitHubListSnapshot } from "./fileListSnapshot.js";
+import type {
+  GitHubHttpReadResult,
+  GitHubReadBinding,
+  GitHubReadProviderOptions,
+} from "./provider.js";
+import type { GitHubReadRefusal } from "./refusals.js";
+import { githubPullVerificationRequest, type GitHubOperationRequest } from "./requests.js";
+import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
+import type { GitHubTemplateSubject } from "./reviewTemplates.js";
+
+export type GitHubReviewRead = (request: GitHubOperationRequest) => Promise<GitHubHttpReadResult>;
+export type GitHubReviewReadTool =
+  | "github.review-templates"
+  | "github.review-summary"
+  | "github.stage-review"
+  | "github.reply-to-review-comment";
+
+export interface GitHubReviewPull extends GitHubTemplateSubject {
+  readonly number: number;
+  readonly snapshot: GitHubListSnapshot;
+  readonly authorId: number;
+  readonly state: "open" | "closed";
+  readonly merged: boolean;
+  readonly files: number;
+  readonly additions: number;
+  readonly deletions: number;
+}
+
+export function gitHubJsonObject(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Readonly<Record<string, unknown>>)
+    : undefined;
+}
+
+type GitHubReviewReadReply =
+  Extract<GitHubHttpReadResult, { kind: "response" }> | { readonly reason: GitHubReadRefusal };
+
+export function gitHubReviewReadReply(response: GitHubHttpReadResult): GitHubReviewReadReply {
+  if (response.kind === "stale-connection") return { reason: "connection-changed" };
+  const failure = githubResponseFailure(response);
+  if (failure !== undefined) return { reason: failure.reason };
+  return response.kind !== "response" || response.truncated === true
+    ? { reason: "github-response-unavailable" }
+    : response;
+}
+
+function gitHubCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function parsePull(
+  body: unknown,
+  repository: GitHubRepository,
+  number: number,
+): GitHubReviewPull | undefined {
+  const row = gitHubJsonObject(body);
+  const snapshot = githubPullSnapshot(body);
+  if (row?.number !== number || snapshot === undefined) return undefined;
+  const metadata = pullMetadata(row);
+  const counts = pullCounts(row);
+  if (metadata === undefined || counts === undefined) return undefined;
+  return {
+    repository,
+    number,
+    snapshot,
+    ...metadata,
+    ...counts,
+  };
+}
+
+function pullMetadata(
+  row: Readonly<Record<string, unknown>>,
+): Pick<GitHubReviewPull, "branch" | "authorId" | "state" | "merged" | "labels"> | undefined {
+  const branch = gitHubJsonObject(row.base)?.ref;
+  const authorId = gitHubCount(gitHubJsonObject(row.user)?.id);
+  const { state } = row;
+  if (
+    typeof branch !== "string" ||
+    branch.length === 0 ||
+    branch.length > 1024 ||
+    authorId === undefined ||
+    (state !== "open" && state !== "closed")
+  )
+    return undefined;
+  return { branch, authorId, state, merged: row.merged === true, labels: pullLabels(row.labels) };
+}
+
+export function sameGitHubReviewBase(left: GitHubReviewPull, right: GitHubReviewPull): boolean {
+  return left.snapshot.base === right.snapshot.base && left.branch === right.branch;
+}
+
+function pullCounts(
+  row: Readonly<Record<string, unknown>> | undefined,
+): Pick<GitHubReviewPull, "files" | "additions" | "deletions"> | undefined {
+  const files = gitHubCount(row?.changed_files);
+  const additions = gitHubCount(row?.additions);
+  const deletions = gitHubCount(row?.deletions);
+  return files === undefined || additions === undefined || deletions === undefined
+    ? undefined
+    : { files, additions, deletions };
+}
+
+function pullLabels(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((label: unknown) => {
+    const name = gitHubJsonObject(label)?.name;
+    return typeof name === "string" ? [name] : [];
+  });
+}
+
+export async function readGitHubReviewPull(
+  read: GitHubReviewRead,
+  repository: GitHubRepository,
+  number: number,
+): Promise<GitHubReviewPull | { readonly reason: GitHubReadRefusal }> {
+  const response = gitHubReviewReadReply(
+    await read(githubPullVerificationRequest(repository, number)),
+  );
+  if ("reason" in response) return response;
+  const pull = parsePull(response.body, repository, number);
+  if (pull === undefined) return { reason: "github-response-unavailable" };
+  return response.exposesCredential?.(pull.branch) === true ||
+    redactCredentialShapes(pull.branch, [], true) !== pull.branch
+    ? { reason: "credential-reflected" }
+    : pull;
+}
+
+export interface GitHubReviewAccess {
+  readonly binding: GitHubReadBinding;
+  readonly read: GitHubReviewRead;
+  readonly pull: GitHubReviewPull;
+  readonly args: CatalogJsonObject;
+}
+
+export async function resolveGitHubReviewAccess<Context extends ManagedMcpInvocationContext>(
+  options: Pick<GitHubReadProviderOptions<Context>, "binding" | "selectArguments" | "request">,
+  operation: GitHubReviewReadTool,
+  requested: CatalogJsonObject,
+  context: Context,
+): Promise<GitHubReviewAccess | { readonly reason: GitHubReadRefusal }> {
+  const binding = options.binding(context);
+  if (binding === undefined) return { reason: "connector-scope-missing" };
+  const selected = options.selectArguments?.(requested, context, operation);
+  if (selected === null) return { reason: "invalid-arguments" };
+  const args = selected ?? requested;
+  const { number } = args;
+  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1)
+    return { reason: "invalid-arguments" };
+  const target = resolveGitHubRepository(binding.scope, args.repository);
+  if (target === undefined) return { reason: "repository-outside-scope" };
+  const read: GitHubReviewRead = (query) => {
+    context.signal.throwIfAborted();
+    return context.beforeEffect()
+      ? options.request(binding, query, context)
+      : Promise.resolve({ kind: "stale-connection" });
+  };
+  const pull = await readGitHubReviewPull(read, target, number);
+  return "reason" in pull ? pull : { args, binding, pull, read };
+}

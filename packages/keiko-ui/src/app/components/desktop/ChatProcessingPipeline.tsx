@@ -81,6 +81,7 @@ function groupCompletedSteps(steps: readonly ChatProcessingStep[]): readonly Pre
     if (
       previous !== undefined &&
       step.toolName !== undefined &&
+      step.githubResult === undefined &&
       step.toolName === previous.step.toolName &&
       step.state === "done" &&
       previous.step.state === "done" &&
@@ -98,6 +99,20 @@ function compactStepIndices(groups: readonly PresentedStep[]): ReadonlySet<numbe
   for (let index = Math.max(0, groups.length - 4); index < groups.length; index += 1)
     visible.add(index);
   return visible;
+}
+
+function GitHubCatalogDetails({
+  data,
+}: {
+  readonly data: NonNullable<ChatProcessingStep["githubResult"]>;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <details>
+      <summary>{t("githubResults.viewResult")}</summary>
+      <pre className={styles.cmpToolDetails}>{JSON.stringify(data, undefined, 2)}</pre>
+    </details>
+  );
 }
 
 function ProcessingStep({ step, index, count }: PresentedStep): ReactNode {
@@ -121,6 +136,7 @@ function ProcessingStep({ step, index, count }: PresentedStep): ReactNode {
       <span className={styles.cmpCopy}>
         <span>{t("chat.processing.numberedStep", { step: index + 1, label })}</span>
         <small className={styles.cmpState}>{state}</small>
+        {step.githubResult === undefined ? null : <GitHubCatalogDetails data={step.githubResult} />}
       </span>
     </li>
   );

@@ -14,7 +14,7 @@ import {
   migrateWorkspaceRootObjectIdentities,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 87;
+export const SCHEMA_VERSION = 90;
 
 interface Migration {
   readonly version: number;
@@ -3683,6 +3683,35 @@ export const MIGRATIONS: readonly Migration[] = [
           jira_state_json = json_remove(jira_state_json, '$.github')
       WHERE CASE WHEN json_valid(jira_state_json)
         THEN json_type(jira_state_json, '$.github') = 'object' ELSE FALSE END;`,
+  },
+  {
+    version: 88,
+    // Historical fingerprint used by earlier GitHub review preview builds.
+    sql: `ALTER TABLE chat_tool_mutations ADD COLUMN github_review_history_fingerprint TEXT
+      CHECK (github_review_history_fingerprint IS NULL OR
+        (length(github_review_history_fingerprint) BETWEEN 66 AND 81 AND github_review_history_fingerprint NOT GLOB '*[^0-9a-f:]*'));`,
+  },
+  {
+    version: 89,
+    // A native creation acknowledgement binds the exact receipt to its dispatch. A history
+    // fingerprint cannot establish which client made a concurrent write.
+    sql: `ALTER TABLE chat_tool_mutations DROP COLUMN github_review_history_fingerprint;
+      ALTER TABLE chat_tool_mutations ADD COLUMN github_native_effect_id INTEGER
+        CHECK (github_native_effect_id IS NULL OR github_native_effect_id BETWEEN 1 AND 9007199254740991);`,
+  },
+  {
+    version: 90,
+    // Keep provider-specific receipt data with the owning invocation and preserve the shared
+    // journal shape. Retain acknowledgements already saved by V89 installations.
+    sql: `CREATE TABLE chat_tool_github_receipts (
+      invocation_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_tool_mutations(invocation_id) ON DELETE CASCADE,
+      native_effect_id INTEGER NOT NULL CHECK (native_effect_id BETWEEN 1 AND 9007199254740991)
+    ) STRICT;
+    INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id)
+      SELECT invocation_id, github_native_effect_id FROM chat_tool_mutations
+      WHERE github_native_effect_id IS NOT NULL AND source_kind = 'configured-mcp'
+        AND server_name = 'keiko-github' AND protocol_outcome = 'success';
+    ALTER TABLE chat_tool_mutations DROP COLUMN github_native_effect_id;`,
   },
 ];
 

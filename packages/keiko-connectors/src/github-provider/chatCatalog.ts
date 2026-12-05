@@ -17,14 +17,44 @@ import {
   githubPodReadOperations,
   type GitHubReadTool,
 } from "./registry.js";
+import {
+  GITHUB_REVIEW_TEMPLATES,
+  GITHUB_REVIEW_TEMPLATE_DECLARATION,
+  GITHUB_TEMPLATE_NAME_INPUT,
+  GITHUB_TEMPLATE_RESULT_FIELDS,
+  GITHUB_TEMPLATE_RULES,
+} from "./reviewTemplateTool.js";
+import {
+  GITHUB_REVIEW_LANGUAGE_INPUT,
+  GITHUB_REVIEW_SUMMARY,
+  GITHUB_REVIEW_SUMMARY_DECLARATION,
+  GITHUB_REVIEW_SUMMARY_FIELDS,
+  GITHUB_REVIEW_PAGE_REFUSAL,
+} from "./reviewSummaryTool.js";
+import { GITHUB_REVIEW_RISKS_INPUT } from "./reviewBody.js";
+import { GITHUB_REVIEW_WORKFLOW } from "./reviewTools.js";
 
 const BASE: readonly GitHubReadTool[] = [
   "github.pull-requests",
   "github.review-queue",
   "github.pull-request",
 ];
-const OPERATIONS = githubPodReadOperations();
-const BASE_OPERATIONS = BASE.flatMap((name) => OPERATIONS.filter(({ tool }) => tool === name));
+const OPERATIONS = [
+  ...githubPodReadOperations(),
+  {
+    tool: GITHUB_REVIEW_TEMPLATES,
+    identity: GITHUB_REVIEW_TEMPLATES,
+    declaration: GITHUB_REVIEW_TEMPLATE_DECLARATION,
+  },
+  {
+    tool: GITHUB_REVIEW_SUMMARY,
+    identity: GITHUB_REVIEW_SUMMARY,
+    declaration: GITHUB_REVIEW_SUMMARY_DECLARATION,
+  },
+];
+const BASE_OPERATIONS = BASE.flatMap((name) =>
+  githubPodReadOperations().filter(({ tool }) => tool === name),
+);
 const OPERATION = { type: "string", maxLength: 100 } as const;
 
 function object(
@@ -89,7 +119,7 @@ function declaration(
 
 const DISCOVER = declaration(
   "github.discover",
-  "Find GitHub reads for diffs, files, commits, checks, statuses, reviews and conversations.",
+  "Find GitHub reads for files, diffs, checks, reviews, review templates and review summaries.",
   object({}),
   DISCOVERY_RESULT,
 );
@@ -108,14 +138,50 @@ const READ = declaration(
       repository: GITHUB_READ_REPOSITORY,
       ...GITHUB_READ_INPUT_FIELDS,
       page: GITHUB_READ_ANY_PAGE,
+      template: GITHUB_TEMPLATE_NAME_INPUT,
+      language: GITHUB_REVIEW_LANGUAGE_INPUT,
+      risks: GITHUB_REVIEW_RISKS_INPUT,
     },
     ["operation"],
   ),
-  GITHUB_READ_RESULT,
+  object(
+    {
+      ...GITHUB_READ_RESULT.properties,
+      ...GITHUB_TEMPLATE_RESULT_FIELDS,
+      ...GITHUB_REVIEW_SUMMARY_FIELDS,
+      operation: {
+        type: "string",
+        enum: [
+          ...GITHUB_READ_RESULT.properties.operation.enum,
+          GITHUB_REVIEW_TEMPLATES,
+          GITHUB_REVIEW_SUMMARY,
+        ],
+      },
+      reason: {
+        type: "string",
+        enum: [...GITHUB_READ_REFUSAL_SCHEMA.reason.enum, GITHUB_REVIEW_PAGE_REFUSAL.reason],
+      },
+      rule: {
+        type: "string",
+        enum: [
+          ...GITHUB_READ_REFUSAL_SCHEMA.rule.enum,
+          ...GITHUB_TEMPLATE_RULES,
+          GITHUB_REVIEW_PAGE_REFUSAL.rule,
+        ],
+      },
+    },
+    GITHUB_READ_RESULT.required,
+  ),
 );
 
 export function githubChatDeclarations(): readonly ManagedMcpToolDeclaration[] {
-  return [...BASE_OPERATIONS.map(({ declaration }) => declaration), DISCOVER, DESCRIBE, READ];
+  return [
+    ...BASE_OPERATIONS.map(({ declaration }) => declaration),
+    DISCOVER,
+    DESCRIBE,
+    READ,
+    ...GITHUB_REVIEW_WORKFLOW,
+  ];
 }
 
 function discover(): ManagedMcpToolResult {
@@ -190,6 +256,10 @@ export function createGitHubChatProvider<Context extends ManagedMcpInvocationCon
       execute: (args, context) => projectCatalog(context, () => describe(args.operation)),
     },
     { ...READ, execute: (args, context) => read(tools, args, context) },
+    ...GITHUB_REVIEW_WORKFLOW.flatMap(({ name }) => {
+      const tool = tools.get(name);
+      return tool === undefined ? [] : [tool];
+    }),
   ];
   return { id: provider.id, tools: () => curated };
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { KNOWLEDGE_TOOL_IDENTITIES } from "@oscharko-dev/keiko-contracts/runtime/knowledge-turn-coverage";
 import { createToolRef } from "@oscharko-dev/keiko-tool-catalog";
-import { isCanonicalKnowledgeExchange } from "./jira-tool-presentation";
+import { isCanonicalKnowledgeExchange, jiraToolLabel } from "./jira-tool-presentation";
 
 function exchange(name: string, canonicalId: string, version: number): ChatToolExchange {
   return {
@@ -33,4 +33,11 @@ describe("canonical Knowledge exchange presentation follows the contracts table"
       ).toBe(false);
     }
   });
+});
+
+it.each([
+  ["keiko.github.submit.review", "githubReview.publishReview"],
+  ["keiko.github.reply.to.review.comment", "githubReview.publishReply"],
+] as const)("labels the canonical GitHub publication %s as a write", (identity, label) => {
+  expect(jiraToolLabel(exchange("projected_alias", identity, 1))).toBe(label);
 });

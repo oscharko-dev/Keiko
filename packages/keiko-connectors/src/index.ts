@@ -437,7 +437,9 @@ export {
 export { createJiraReportTemplateChecker } from "./jira-report-template-checker.js";
 export { createJiraReportStore, type JiraReportStore } from "./jira-report-store.js";
 export {
+  createConnectorDraftStore,
   createJiraDraftStore,
+  type ConnectorDraftStore,
   type JiraDraftSourceBinding,
   type JiraDraftStore,
   type StagedJiraDraft,

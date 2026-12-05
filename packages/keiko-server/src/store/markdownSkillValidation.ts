@@ -10,6 +10,12 @@ import {
   mentionsJiraIssueTemplateMarker,
   parseJiraIssueTemplate,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import {
+  describeGitHubTemplateParseErrors,
+  isGitHubReviewTemplateDocument,
+  mentionsGitHubReviewTemplateMarker,
+  parseGitHubReviewTemplate,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { invalidRequest, UiStoreError } from "./errors.js";
 
 export interface ValidatedMarkdownSkill {
@@ -95,6 +101,28 @@ function assertValidJiraTemplate(body: string): JiraIssueTemplate | undefined {
   return parsed.template;
 }
 
+function githubTemplateName(body: string): string | undefined {
+  if (!isGitHubReviewTemplateDocument(body)) {
+    if (mentionsGitHubReviewTemplateMarker(body)) {
+      throw invalidRequest(
+        "GitHub review template marker without a valid front matter: start the file with ---.",
+        { reason: "template-marker-misplaced" },
+      );
+    }
+    return undefined;
+  }
+  const parsed = parseGitHubReviewTemplate(body);
+  if (parsed.ok) return parsed.template.name;
+  const first = parsed.errors[0];
+  throw invalidRequest(
+    `GitHub review template is invalid: ${describeGitHubTemplateParseErrors(parsed.errors)}.`,
+    {
+      reason: `template-${first?.code ?? "not-a-template"}`,
+      ...(first?.line === undefined ? {} : { line: first.line }),
+    },
+  );
+}
+
 export function validateMarkdownSkillUpload(input: MarkdownSkillUpload): ValidatedMarkdownSkill {
   validateFileName(input.fileName);
   if (input.contentBase64.length > Math.ceil(MARKDOWN_SKILL_LIMITS.importBytes / 3) * 4) {
@@ -116,7 +144,7 @@ export function validateMarkdownSkillUpload(input: MarkdownSkillUpload): Validat
   // A template without a heading is named for what it governs, not for the file it was saved as.
   const fallback =
     template === undefined
-      ? input.fileName.slice(0, -3)
+      ? (githubTemplateName(body) ?? input.fileName.slice(0, -3))
       : `${template.project} · ${template.issueType}`;
   const name = boundedDisplayName(heading ?? fallback);
   return { name, body, digest: markdownSkillDigest(body), byteCount: Buffer.byteLength(body) };

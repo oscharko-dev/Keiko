@@ -3,6 +3,7 @@ import { useEffect, type ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatDraft, ChatDraftUpdate } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { MAX_DESKTOP_CHAT_INPUT_CHARS } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { CanonicalToolId } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { MemoryDetail } from "@/app/memoriaviva/components/MemoryDetail";
 import { forgetMemory } from "@/lib/memory-session-api";
 import { EN_MESSAGES } from "@/lib/i18n-messages.en";
@@ -10,6 +11,8 @@ import { replaceGroundingScopeList } from "@/lib/chat-grounding-mutation";
 import type { updateChatConnectedScopes } from "@/lib/api";
 import { ConnectedScopePill } from "../ConnectedScopePill";
 import { ChatWindow } from "../ChatWindow";
+import { GitHubReviewCard } from "../GitHubReviewCard";
+import { gitHubResultView } from "../github-result-view";
 import { ChatSessionProvider } from "../context/ChatSessionContext";
 import { toUserErrorNotice } from "../format-error";
 import type {
@@ -3836,6 +3839,40 @@ describe("grounded post-answer refresh scope acknowledgement ownership", () => {
   );
 });
 
+const GITHUB_VERDICT_DRAFT = { draftId: "review-draft", digest: "a".repeat(64) };
+
+function renderGitHubDraftChoice(session: ChatSessionApi): void {
+  const view = gitHubResultView({
+    call: { id: "github-draft-call", name: "github_stage_review", arguments: {} },
+    result: {
+      schemaVersion: 1,
+      invocationId: "github-draft-result",
+      toolRef: {
+        canonicalId: "keiko.github.stage.review" as CanonicalToolId,
+        contractVersion: 1,
+      },
+      projectionDigest: null,
+      effectStarted: false,
+      metrics: { inputBytes: 1, outputBytes: 1, resultCount: 1, durationMs: 1 },
+      status: "completed",
+      reason: "none",
+      page: { truncated: false, reason: "none", cursor: null },
+      data: {
+        operation: "github.stage-review",
+        outcome: "staged",
+        body: "Review draft.",
+        ...GITHUB_VERDICT_DRAFT,
+      },
+    },
+  });
+  if (view?.review === undefined) throw new Error("Missing GitHub draft projection");
+  render(
+    <ChatSessionProvider value={session}>
+      <GitHubReviewCard view={view} review={view.review} currentGitHubPodId="fixture-pod" />
+    </ChatSessionProvider>,
+  );
+}
+
 describe("useChatSession sendMessage — grounded attachment guard", () => {
   // Helper: bootstrap the hook with a grounded chat and a model that accepts documents.
   async function setupGroundedSession(
@@ -3902,6 +3939,34 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
       expect(await result.current.draftPersistence?.prepareClose()).toBe(true);
     });
     expect(result.current.draft).toBe("");
+  });
+
+  it("admits a GitHub verdict in grounded Chat while keeping the next message's attachment", async () => {
+    const { result } = await setupGroundedSession();
+    vi.mocked(askGrounded).mockResolvedValueOnce({
+      assistantMessageId: "grounded-verdict-answer",
+      citations: [],
+    } as unknown as Awaited<ReturnType<typeof askGrounded>>);
+    await act(async () => {
+      expect(
+        await result.current.addPendingAttachment(
+          new File(["Next question notes."], "for-next-turn.txt", { type: "text/plain" }),
+        ),
+      ).toEqual({ ok: true });
+    });
+    renderGitHubDraftChoice(result.current);
+    fireEvent.click(await screen.findByRole("button", { name: "Comment only" }));
+    await waitFor(() => expect(result.current.sendStatus).toBe("completed"));
+
+    expect(askGrounded).toHaveBeenCalledOnce();
+    expect(vi.mocked(askGrounded).mock.calls[0]?.[0].githubReviewPublication).toEqual({
+      ...GITHUB_VERDICT_DRAFT,
+      event: "COMMENT",
+    });
+    expect(result.current.pendingAttachments.map(({ name }) => name)).toEqual([
+      "for-next-turn.txt",
+    ]);
+    expect(result.current.error).toBeUndefined();
   });
 
   it("treats git-change scopes as grounded when attachments are staged", async () => {
@@ -4626,6 +4691,38 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     await waitFor(() => expect(rendered.result.current.loading).toBe(false));
     return rendered;
   }
+
+  it("keeps the composer's pending file for the next message after choosing a GitHub verdict", async () => {
+    const { result } = await setupUngroundedAttachmentSession();
+    await act(async () => {
+      expect(
+        await result.current.addPendingAttachment(
+          new File(["Next question notes."], "for-next-turn.txt", { type: "text/plain" }),
+        ),
+      ).toEqual({ ok: true });
+    });
+    act(() => result.current.setDraft("Use the attached context."));
+    renderGitHubDraftChoice(result.current);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Comment only" }));
+    await waitFor(() => expect(result.current.sendStatus).toBe("completed"));
+    const verdict = vi.mocked(sendDesktopChat).mock.calls[0]?.[0];
+    expect(verdict?.githubReviewPublication).toEqual({ ...GITHUB_VERDICT_DRAFT, event: "COMMENT" });
+    expect(verdict?.attachments).toBeUndefined();
+    expect(verdict?.documentContext).toBeUndefined();
+    expect(result.current.pendingAttachments.map(({ name }) => name)).toEqual([
+      "for-next-turn.txt",
+    ]);
+    expect(result.current.draft).toBe("Use the attached context.");
+
+    await act(async () => {
+      await result.current.sendMessage();
+    });
+    const composer = vi.mocked(sendDesktopChat).mock.calls[1]?.[0];
+    expect(composer?.attachments?.map(({ name }) => name)).toEqual(["for-next-turn.txt"]);
+    expect(composer?.documentContext?.map(({ text }) => text)).toEqual(["Next question notes."]);
+    expect(result.current.pendingAttachments).toHaveLength(0);
+  });
 
   it("sends image and document attachment descriptors on the ungrounded path", async () => {
     const { result } = await setupUngroundedAttachmentSession();

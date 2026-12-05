@@ -161,14 +161,14 @@ function addReference(refs: string[], value: unknown): void {
  * draft (inline or staged) each name their own project, every other write may carry one `projectId`.
  */
 export function jiraApprovalProjectReferences(
-  deps: Pick<UiHandlerDeps, "jiraDraftStore">,
+  deps: Pick<UiHandlerDeps, "connectorDraftStore">,
   chatId: string,
   tool: string,
   args: Readonly<Record<string, unknown>>,
 ): readonly string[] {
   const refs: string[] = [];
   if (tool === "jira.draft") {
-    const resolved = chatDraftArguments(deps.jiraDraftStore, chatId, args);
+    const resolved = chatDraftArguments(deps.connectorDraftStore, chatId, args);
     for (const item of resolved.ok ? (parseJiraDraft(resolved.arguments)?.items ?? []) : [])
       addReference(refs, item.projectId);
   } else {
@@ -179,14 +179,14 @@ export function jiraApprovalProjectReferences(
 
 /** The issue type ids a write carries (a create's, or each draft item's), the ones a card must name. */
 export function jiraApprovalIssueTypeReferences(
-  deps: Pick<UiHandlerDeps, "jiraDraftStore">,
+  deps: Pick<UiHandlerDeps, "connectorDraftStore">,
   chatId: string,
   tool: string,
   args: Readonly<Record<string, unknown>>,
 ): readonly string[] {
   const ids: unknown[] = [];
   if (tool === "jira.draft") {
-    const resolved = chatDraftArguments(deps.jiraDraftStore, chatId, args);
+    const resolved = chatDraftArguments(deps.connectorDraftStore, chatId, args);
     for (const item of resolved.ok ? (parseJiraDraft(resolved.arguments)?.items ?? []) : [])
       ids.push(item.issueTypeId);
   } else {

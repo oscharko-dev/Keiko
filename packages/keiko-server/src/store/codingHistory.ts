@@ -149,6 +149,7 @@ export interface CodingHistoryStore {
   ) =>
     | { readonly chatId: string; readonly userMessageId: string; readonly turnRef: string }
     | undefined;
+  readonly currentNativeUserText: (runId: string) => string | undefined;
   /** Private run/turn-bound access; generic Chat methods remain unable to reach Coding rows. */
   readonly nativeToolTranscript: (
     runId: string,
@@ -810,6 +811,17 @@ function nativeTurn(db: DatabaseSync, runId: string): ReturnType<CodingHistorySt
     : undefined;
 }
 
+function currentNativeUserText(db: DatabaseSync, runId: string): string | undefined {
+  const row = db
+    .prepare(
+      `SELECT message.content FROM coding_history_runs run
+    JOIN chat_messages message ON message.id=run.active_user_message_id AND message.chat_id=run.chat_id
+    WHERE run.run_id=? AND run.active_native_turn_ref IS NOT NULL AND message.role='user'`,
+    )
+    .get(runId);
+  return typeof row?.content === "string" ? row.content : undefined;
+}
+
 function bindNativeTurn(
   db: DatabaseSync,
   store: UiStore,
@@ -989,6 +1001,7 @@ export function createCodingHistoryStore(
     bindNativeTurn: (runId, nativeMessageId, text) =>
       bindNativeTurn(db, store, now, runId, nativeMessageId, text),
     nativeTurn: (runId) => nativeTurn(db, runId),
+    currentNativeUserText: (runId) => currentNativeUserText(db, runId),
     nativeToolTranscript: (runId, expected) => nativeToolTranscript(db, store, runId, expected),
     bindRun: (id, runId): void => {
       bindRun(db, store, id, runId, now);

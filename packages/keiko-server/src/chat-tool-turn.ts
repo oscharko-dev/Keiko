@@ -177,7 +177,8 @@ import {
   bindWithGitHub,
   withoutWritesAfterGitHub,
 } from "./github/chatCatalogComposition.js";
-import { GITHUB_CHAT_GUIDANCE } from "./github/chatCatalogRuntime.js";
+import { gitHubChatGuidance } from "./github/chatCatalogRuntime.js";
+import type { GitHubPublicationAction } from "./github/chatReviews.js";
 
 const TOOL_TURN_RULES =
   "When the user requests an operation supported by an offered tool, invoke the matching tool. If the Chat's mode requires an action approval, Keiko presents the approval control and waits for the decision before the effect; asking for permission in prose does not replace it. Invoke modifying tools only when the user has actually requested that change. Server authority, mode, approval and budget checks remain binding.";
@@ -186,8 +187,15 @@ const TOOL_TURN_INSTRUCTION: GatewayMessage = {
   content: TOOL_TURN_RULES,
 };
 
-function chatToolInstructions(primary: string | undefined, github: boolean): GatewayMessage {
-  const guidance = [primary, github ? GITHUB_CHAT_GUIDANCE : undefined]
+function chatToolInstructions(
+  primary: string | undefined,
+  github: ChatToolTurnOptions<ToolConsumerContext>["deps"]["chatGitHubSupplement"],
+): GatewayMessage {
+  const guidance = [
+    primary,
+    github === undefined ? undefined : gitHubChatGuidance(github.reviewLanguage),
+    github?.active()?.context.reviews?.guidance(),
+  ]
     .filter((entry) => entry !== undefined)
     .join(" ");
   return guidance.length === 0
@@ -335,6 +343,10 @@ export interface ChatToolTurnOptions<Context extends ToolConsumerContext> {
   readonly budget: ChatToolAuthorityEnvelope["budget"];
   /** Rules shared by every offered tool of a source, said once instead of in each description. */
   readonly guidance?: string;
+  readonly githubPublication?: () => GitHubPublicationAction | undefined;
+  readonly setGitHubReviewConsent?: NonNullable<
+    UiHandlerDeps["chatGitHubSupplement"]
+  >["setReviewConsent"];
   readonly bind: ChatCatalogBind<Context>;
   /** Source adapters commit derived write data before approval or dispatch, inside this turn. */
   readonly prepareInvocation?: (
@@ -587,7 +599,9 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
       this.managed.catalog,
       this.managed.projection.profile,
     );
-    this.instruction = chatToolInstructions(options.guidance, github !== undefined);
+    this.instruction = chatToolInstructions(options.guidance, github);
+    const setReviewConsent = options.setGitHubReviewConsent ?? github?.setReviewConsent;
+    setReviewConsent?.((approval, signal) => this.waitForWriteConsent(approval, signal));
     this.context = {
       ...options.context,
       signal: AbortSignal.any([options.context.signal, this.abortController.signal]),
@@ -1908,6 +1922,65 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     });
   }
 
+  private async runGitHubPublication(
+    request: GatewayCallRequest,
+  ): Promise<NormalizedResponse | undefined> {
+    const { options } = this;
+    const action =
+      options.githubPublication?.() ??
+      options.deps.chatGitHubSupplement?.active()?.context.reviews?.publication?.();
+    if (action === undefined) return undefined;
+    const content =
+      action.kind === "message" ? action.content : await this.dispatchGitHubPublication(action);
+    return {
+      modelId: request.modelId,
+      content,
+      finishReason: "stop",
+      toolCalls: [],
+      structuredOutput: null,
+      usage: {
+        requestId: randomUUID(),
+        promptTokens: 0,
+        completionTokens: 0,
+        latencyMs: 0,
+        costClass: "low",
+      },
+    };
+  }
+
+  private async dispatchGitHubPublication({
+    choice,
+    language,
+  }: Extract<GitHubPublicationAction, { readonly kind: "submit" }>): Promise<string> {
+    const { projection } = this.managed;
+    const tool = projection.tools.find(
+      ({ toolRef }) => toolRef.canonicalId === "keiko.github.submit.review",
+    );
+    if (tool === undefined || this.counters.toolCalls >= this.limits.maxToolCalls)
+      return language === "de"
+        ? "Die Veröffentlichung ist gerade nicht verfügbar. Öffne den Entwurf erneut."
+        : "Publishing is unavailable right now. Open the draft again.";
+    const args = { ...choice };
+    await this.dispatch(
+      {
+        id: `runtime-github-review-${randomUUID()}`,
+        name: tool.alias,
+        arguments: args,
+        invocation: {
+          kind: "bound",
+          toolRef: tool.toolRef,
+          projectionDigest: projection.projectionDigest,
+          offerId: this.binder.offerTool(tool.toolRef).offerId,
+          arguments: args,
+        },
+      },
+      "runtime",
+    );
+    return language === "de"
+      ? "Das Ergebnis steht auf der Review-Karte."
+      : "The review card shows the result.";
+  }
+
   private async runRounds(
     model: ModelPort,
     request: GatewayCallRequest,
@@ -1916,6 +1989,8 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     retryFollows?: (error: unknown) => boolean,
   ): Promise<NormalizedResponse> {
     this.requireRoundAdmission(request.modelId, signal);
+    const publication = await this.runGitHubPublication(request);
+    if (publication !== undefined) return publication;
     this.inventoryPreparation ??= this.prepareKnowledgeInventory().catch((error: unknown) => {
       this.inventoryPreparation = undefined;
       throw error;

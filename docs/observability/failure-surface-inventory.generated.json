@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "d0e7115bf50fefb68e6bcec91fe69704631b86b34c5e63ae23361fe168ddc2bf"
+    "catalogDigest": "ed63955fcfb8beb0aa204f5776288f5c423956f51bd94d4079c2e99a1baf6534"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 752,
-    "proofCount": 778,
-    "resolvedProofCount": 778,
-    "failureClassCount": 425,
+    "operationCount": 756,
+    "proofCount": 782,
+    "resolvedProofCount": 782,
+    "failureClassCount": 427,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -161,7 +161,11 @@
         "github.connection.activity",
         "github.operation.read",
         "github.pod.activity",
+        "github.review.facts",
+        "github.review.template",
+        "github.review.workflow",
         "github.transport.failed",
+        "github.transport.write",
         "http.request.body.cancelled",
         "http.request.body.failed",
         "http.request.body.received",
@@ -979,6 +983,8 @@
     "activity-log-sink": ["memory-knowledge.loss", "runtime-packages.loss"],
     "activity-log-sink-failure": ["model-gateway.loss"],
     "github-operation-read": ["bff.dependency-failure"],
+    "github-review-template": ["bff.dependency-failure"],
+    "github-review-workflow": ["bff.dependency-failure"],
     "github-pod-lifecycle": ["bff.dependency-failure"],
     "github-connection-custody": ["bff.dependency-failure"],
     "github-transport": ["bff.dependency-failure"],
@@ -2838,7 +2844,20 @@
       "packages/keiko-server/src/github/podRoutes.test.ts",
       "packages/keiko-server/src/github/podSupportAnalysis.test.ts"
     ],
+    "github.review.facts.body-free": [
+      "packages/keiko-server/src/github/chatCatalogRuntime.test.ts",
+      "packages/keiko-server/src/github/chatTurn.test.ts"
+    ],
+    "github.review.template.body-free": [
+      "packages/keiko-server/src/github/chatCatalogRuntime.test.ts"
+    ],
+    "github.review.workflow.body-free": [
+      "packages/keiko-server/src/github/chatCatalogRuntime.test.ts"
+    ],
     "github.transport.failed.body-free": [
+      "packages/keiko-connector-runtime/src/githubHttpProbe.test.ts"
+    ],
+    "github.transport.write.body-free": [
       "packages/keiko-connector-runtime/src/githubHttpProbe.test.ts"
     ],
     "harness.context.compacted.line": [

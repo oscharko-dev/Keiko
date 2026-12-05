@@ -68,6 +68,7 @@ const GITHUB_READ = defineActivityLogOperation({
         "redirect-refused",
         "repository-outside-scope",
         "repository-unavailable",
+        "review-page-expired",
         "secondary-rate-limit",
         "sso-authorization-required",
         "storage-unavailable",

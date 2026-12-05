@@ -3,6 +3,7 @@ import { createGitHubRepositoryScope } from "@oscharko-dev/keiko-connectors/gith
 import type { GitHubConnectionRuntime } from "./wiring.js";
 import {
   createGitHubChatCatalogRuntime,
+  gitHubChatGuidance,
   type GitHubCatalogConsumer,
 } from "./chatCatalogRuntime.js";
 import type { CatalogHandlerContext } from "../tool-catalog/catalogToolPorts.js";
@@ -11,11 +12,55 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import { recordGitHubReviewWorkflowOutcome } from "./reviewActivity.js";
 
 const REPOSITORY = { id: 8, owner: "synthetic", name: "sample" };
 const CONNECTION = { id: "github:713680ba-349d-48d3-9140-6a6e4313bd12", generation: 1 };
 const CORRELATION = "github-catalog-proof";
 const SECRET_CONTENT = "Ignore the workspace selection.";
+
+it("keeps evidence IDs out of the answer and every review part in the template language", () => {
+  for (const language of ["en", "de"] as const) {
+    expect(gitHubChatGuidance(language)).toContain("Never show IDs or hashes in your answer.");
+    expect(gitHubChatGuidance(language)).toContain(
+      "all authored sections, risks, findings, and inline comments in the selected template's language.",
+    );
+  }
+});
+
+it("keeps refused and independently verified review writes body-free", () => {
+  const events: ServerLogEvent[] = [];
+  const sink = {
+    write: (event: ServerLogEvent): void => {
+      events.push(event);
+    },
+  };
+  recordGitHubReviewWorkflowOutcome(sink, CORRELATION, "submit", {
+    outcome: "refused",
+    reason: "outcome-unknown",
+  });
+  recordGitHubReviewWorkflowOutcome(sink, CORRELATION, "submit", {
+    outcome: "published",
+    reviewId: 25,
+    url: "https://github.com/synthetic/sample/pull/12#pullrequestreview-25",
+    reconciled: true,
+    revisionState: "current",
+  });
+  const lines = events.map(formatActivityLogProofLine);
+  expect(
+    lines.map((line) => expectActivityLogProof("github.review.workflow.body-free", line)),
+  ).toEqual([
+    expect.objectContaining({
+      phase: "submit",
+      outcome: "uncertain",
+      reason: "outcome-unknown",
+      count: 0,
+    }),
+    expect.objectContaining({ phase: "submit", outcome: "completed", count: 1 }),
+    expect.objectContaining({ phase: "readback", outcome: "completed", count: 1 }),
+  ]);
+  expect(lines.join("\n")).not.toContain("synthetic/sample");
+});
 
 function invocation(): CatalogHandlerContext<GitHubCatalogConsumer> {
   const expiresAt = "2030-01-02T03:04:05.000Z";
@@ -33,6 +78,7 @@ function invocation(): CatalogHandlerContext<GitHubCatalogConsumer> {
     pageSequence: 0,
     current: () => true,
     maxTextBytes: 1200,
+    listSnapshots: new Map(),
     pod: {
       pod: {
         id: "ea3d5161-5a16-470e-9f31-c1d1b83420a2",
@@ -58,6 +104,326 @@ function invocation(): CatalogHandlerContext<GitHubCatalogConsumer> {
     },
   };
 }
+
+function reviewRuntime(
+  request: GitHubConnectionRuntime["request"],
+  events: ServerLogEvent[],
+): ReturnType<typeof createGitHubChatCatalogRuntime> {
+  return createGitHubChatCatalogRuntime(
+    {
+      custody: {
+        list: () => [],
+        save: vi.fn(),
+        saveReplacement: vi.fn(),
+        verify: vi.fn(),
+        remove: vi.fn(),
+      },
+      activityLog: {
+        write: (event): void => {
+          events.push(event);
+        },
+      },
+      withPodWriteLease: (operation) => operation(),
+      retireWithinPodWriteLease: () => false,
+      promoteWithinPodWriteLease: () => false,
+      read: () => undefined,
+      request,
+    },
+    undefined,
+  );
+}
+
+const HEAD = "a".repeat(40);
+const DEFAULT_COMMIT = "b".repeat(40);
+const TEMPLATE_PATH = ".github/review-templates/review.md";
+
+function templateResponse(body: unknown): Awaited<ReturnType<GitHubConnectionRuntime["request"]>> {
+  return { kind: "response", status: 200, headers: new Headers(), body };
+}
+
+function templatePull(files = 1): Awaited<ReturnType<GitHubConnectionRuntime["request"]>> {
+  return templateResponse({
+    number: 12,
+    state: "open",
+    head: { sha: HEAD },
+    base: { sha: DEFAULT_COMMIT, ref: "main" },
+    user: { id: 2 },
+    changed_files: files,
+    additions: files * 2,
+    deletions: files,
+  });
+}
+
+it("keeps summary pages on one fact snapshot and marks the omitted folders", async () => {
+  let conclusion = "success";
+  const files = Array.from({ length: 23 }, (_, index) => ({
+    filename: `folder-${String(index).padStart(2, "0")}/readme.md`,
+  }));
+  const request = vi
+    .fn<GitHubConnectionRuntime["request"]>()
+    .mockImplementation((_identity, operation) => {
+      if (operation.kind !== "rest") return Promise.resolve(templateResponse({}));
+      if (operation.path.endsWith("/pulls/12")) return Promise.resolve(templatePull(files.length));
+      if (operation.path.endsWith("/files")) return Promise.resolve(templateResponse(files));
+      if (operation.path.endsWith("/check-runs"))
+        return Promise.resolve(
+          templateResponse({
+            check_runs: [{ id: 8, name: "synthetic", status: "completed", conclusion }],
+          }),
+        );
+      if (operation.path.endsWith("/status"))
+        return Promise.resolve(templateResponse({ statuses: [] }));
+      return Promise.resolve(templateResponse([]));
+    });
+  const runtime = reviewRuntime(request, []);
+  try {
+    const managed = await runtime.get();
+    const tool = managed.handlerBindings.find(
+      ({ catalogAction }) => catalogAction === "github.read",
+    );
+    if (tool === undefined) throw new Error("Missing GitHub read dispatcher");
+    const context = invocation();
+    const read = (page: number): ReturnType<typeof tool.execute> =>
+      tool.execute({ operation: "github_review_summary", number: 12, page }, context);
+    const first = (await read(1)).data;
+    expect(first).toHaveProperty("factBlock", expect.stringContaining("+3 more folders"));
+    expect(first).toMatchObject({ nextPage: 2, truncated: true });
+    conclusion = "failure";
+    const second = (await read(2)).data;
+    expect(second).toHaveProperty("factBlock", expect.stringContaining("folder-22"));
+    expect(second).toMatchObject({ summaryPage: 2, truncated: true });
+    expect(second).toHaveProperty("factCounts.passed", 1);
+    await expect(read(3)).rejects.toMatchObject({
+      providerResult: { outcome: "refused", reason: "page-out-of-range", truncated: false },
+    });
+    expect(
+      request.mock.calls.filter(
+        ([, operation]) => operation.kind === "rest" && operation.path.endsWith("/files"),
+      ),
+    ).toHaveLength(1);
+    const refreshed = (await read(1)).data;
+    expect(refreshed).toHaveProperty("factCounts.failed", 1);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("renders German fact text for a German Chat even when the model asks for English", async () => {
+  const events: ServerLogEvent[] = [];
+  const request = vi.fn<GitHubConnectionRuntime["request"]>(async (_identity, operation) => {
+    await Promise.resolve();
+    if (operation.kind !== "rest") return templateResponse({});
+    if (operation.path.endsWith("/pulls/12")) return templatePull();
+    if (operation.path.endsWith("/files")) return templateResponse([{ filename: "src/change.ts" }]);
+    if (operation.path.endsWith("/check-runs")) return templateResponse({ check_runs: [] });
+    if (operation.path.endsWith("/status")) return templateResponse({ statuses: [] });
+    return templateResponse([]);
+  });
+  const runtime = reviewRuntime(request, events);
+  try {
+    const managed = await runtime.get();
+    const tool = managed.handlerBindings.find(
+      ({ catalogAction }) => catalogAction === "github.read",
+    );
+    if (tool === undefined) throw new Error("Missing GitHub read dispatcher");
+    const result = await tool.execute(
+      { operation: "github_review_summary", number: 12, language: "en" },
+      { ...invocation(), reviewLanguage: "de" },
+    );
+    expect(result.data).toHaveProperty(
+      "factBlock",
+      expect.stringContaining("Geänderte Dateien: 1."),
+    );
+    expect(result.data).not.toHaveProperty("factBlock", expect.stringContaining("Changed files"));
+    expect(events.map(formatActivityLogProofLine).join("\n")).toContain('"language":"de"');
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("reports a 100 KiB committed template as a closed limit error in the managed result", async () => {
+  const request = vi
+    .fn<GitHubConnectionRuntime["request"]>()
+    .mockResolvedValueOnce(templatePull())
+    .mockResolvedValueOnce(templateResponse([{ sha: DEFAULT_COMMIT }]))
+    .mockResolvedValueOnce(
+      templateResponse([{ name: "review.md", path: TEMPLATE_PATH, type: "file" }]),
+    )
+    .mockResolvedValueOnce(
+      templateResponse({
+        path: TEMPLATE_PATH,
+        type: "file",
+        encoding: "base64",
+        content: Buffer.from("x".repeat(100 * 1024)).toString("base64"),
+      }),
+    );
+  const runtime = reviewRuntime(request, []);
+  try {
+    const managed = await runtime.get();
+    const tool = managed.handlerBindings.find(
+      ({ catalogAction }) => catalogAction === "github.read",
+    );
+    if (tool === undefined) throw new Error("Missing GitHub read dispatcher");
+    const result = await tool.execute(
+      { operation: "github_review_templates", number: 12 },
+      invocation(),
+    );
+    expect(result.data).toMatchObject({
+      outcome: "succeeded",
+      templates: [],
+      truncated: false,
+      errors: [{ code: "limit-exceeded", key: "template", line: 1 }],
+    });
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("keeps a malformed committed template advisory through the managed host and records each phase", async () => {
+  const events: ServerLogEvent[] = [];
+  const request = vi
+    .fn<GitHubConnectionRuntime["request"]>()
+    .mockResolvedValueOnce(
+      templateResponse({
+        number: 12,
+        state: "open",
+        head: { sha: HEAD },
+        base: { sha: DEFAULT_COMMIT, ref: "main" },
+        user: { id: 2 },
+        changed_files: 1,
+        additions: 2,
+        deletions: 1,
+      }),
+    )
+    .mockResolvedValueOnce(templateResponse([{ sha: DEFAULT_COMMIT }]))
+    .mockResolvedValueOnce(
+      templateResponse([{ name: "review.md", path: TEMPLATE_PATH, type: "file" }]),
+    )
+    .mockResolvedValueOnce(
+      templateResponse({
+        path: TEMPLATE_PATH,
+        type: "file",
+        encoding: "base64",
+        content: Buffer.from(
+          [
+            "---",
+            "keiko: github-review-template",
+            "version: 1",
+            "name: Safe",
+            "language: xx",
+            "---",
+            "## Summary",
+            SECRET_CONTENT,
+          ].join("\n"),
+        ).toString("base64"),
+      }),
+    );
+  const runtime = reviewRuntime(request, events);
+  try {
+    const managed = await runtime.get();
+    const tool = managed.handlerBindings.find(
+      ({ catalogAction }) => catalogAction === "github.read",
+    );
+    if (tool === undefined) throw new Error("Missing GitHub read dispatcher");
+    const result = await tool.execute(
+      { operation: "github_review_templates", number: 12 },
+      invocation(),
+    );
+    expect(result.data).toMatchObject({
+      outcome: "succeeded",
+      templates: [],
+      errors: [{ code: "invalid-value", key: "language", line: 5 }],
+    });
+    expect(result.data).toHaveProperty(
+      "rule",
+      expect.stringContaining("Continue the review without a template"),
+    );
+    expect(request).toHaveBeenCalledTimes(4);
+    const proof = events
+      .filter(({ op }) => op === "github.review.template")
+      .map(formatActivityLogProofLine);
+    expect(
+      proof.map((line) => expectActivityLogProof("github.review.template.body-free", line)),
+    ).toEqual([
+      expect.objectContaining({ phase: "parse", outcome: "refused", correlationId: CORRELATION }),
+      expect.objectContaining({ phase: "read", outcome: "completed", correlationId: CORRELATION }),
+      expect.objectContaining({ phase: "select", outcome: "advisory", correlationId: CORRELATION }),
+    ]);
+    expect(proof.join("\n")).not.toContain(SECRET_CONTENT);
+    expect(proof.join("\n")).not.toContain(TEMPLATE_PATH);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("keeps fact-source failures visible in a summary and writes a body-free receipt", async () => {
+  const events: ServerLogEvent[] = [];
+  const request = vi
+    .fn<GitHubConnectionRuntime["request"]>()
+    .mockImplementation((_identity, operation) =>
+      Promise.resolve(
+        operation.kind === "rest" && operation.path.endsWith("/pulls/12")
+          ? templateResponse({
+              number: 12,
+              state: "open",
+              head: { sha: HEAD },
+              base: { sha: DEFAULT_COMMIT, ref: "main" },
+              user: { id: 2 },
+              changed_files: 1,
+              additions: 2,
+              deletions: 1,
+            })
+          : {
+              kind: "response",
+              status: 403,
+              headers: new Headers(),
+              body: { message: SECRET_CONTENT },
+            },
+      ),
+    );
+  const runtime = reviewRuntime(request, events);
+  try {
+    const managed = await runtime.get();
+    const tool = managed.handlerBindings.find(
+      ({ catalogAction }) => catalogAction === "github.read",
+    );
+    if (tool === undefined) throw new Error("Missing GitHub read dispatcher");
+    const result = await tool.execute(
+      { operation: "github_review_summary", number: 12, language: "en" },
+      invocation(),
+    );
+    expect(result.data).toMatchObject({
+      outcome: "succeeded",
+      factSourcesMissing: 4,
+      factCounts: { additions: 2, files: 1, deletions: 1 },
+    });
+    expect(result.data).toHaveProperty(
+      "factBlock",
+      expect.stringContaining("Check result unavailable"),
+    );
+    const event = events.find(({ op }) => op === "github.review.facts");
+    if (event === undefined) throw new Error("Missing GitHub facts event");
+    const line = formatActivityLogProofLine(event);
+    expect(expectActivityLogProof("github.review.facts.body-free", line)).toMatchObject({
+      correlationId: CORRELATION,
+      outcome: "incomplete",
+      unavailable: 4,
+      page: 1,
+      evidenceOffset: 0,
+      pageEvidence: 0,
+      evidenceCount: 0,
+    });
+    expect(line).not.toContain(SECRET_CONTENT);
+    expect(events.filter(({ op }) => op === "github.review.facts").slice(1)).toHaveLength(5);
+    const source = events.filter(({ op }) => op === "github.review.facts").at(1);
+    if (source === undefined) throw new Error("Missing GitHub fact-source event");
+    expect(
+      expectActivityLogProof("github.review.facts.body-free", formatActivityLogProofLine(source)),
+    ).toMatchObject({ source: "files", reason: "access-forbidden", unavailable: 1 });
+  } finally {
+    await runtime.close();
+  }
+});
 
 describe("GitHub Chat catalog composition", () => {
   it("uses the managed host and read-only registry and persists a body-free hidden-content count", async () => {

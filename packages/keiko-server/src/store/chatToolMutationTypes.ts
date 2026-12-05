@@ -1,8 +1,8 @@
+import type { ConnectorMutationOutcome } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   AtlassianConnectorWriteFailureReason,
   JiraFieldValidationFailure,
   JiraMutationOperation,
-  JiraMutationOutcome,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 /** Actual private producer identities; no tool arguments or results are persisted. */
 export interface CodingToolMutationConsumer {
@@ -52,7 +52,7 @@ export type ChatToolMutationIntent = JiraChatToolMutationIntent | McpChatToolMut
 interface MutationObservation {
   readonly userMessageId: string | null;
   readonly phase: "prepared" | "dispatched" | "acknowledged" | "settled";
-  readonly outcome: JiraMutationOutcome | null;
+  readonly outcome: ConnectorMutationOutcome | null;
   readonly httpStatus: number | null;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -67,6 +67,13 @@ export type ChatToolMutationRecord = MutationObservation &
 export type ChatToolMutationPreparation =
   | { readonly kind: "prepared" | "replayed"; readonly record: ChatToolMutationRecord }
   | { readonly kind: "blocked"; readonly reason: "unknown-effect" | "in-flight" | "capacity" };
+export type ManagedEffectRefusal =
+  | "turn-blocked"
+  | "turn-capacity"
+  | "turn-effect-conflict"
+  | "turn-effect-rejected"
+  | "turn-effect-not-dispatched"
+  | "identity-conflict";
 /**
  * Body-free counts of the issue links one write asked for (#4176): requested, present afterwards,
  * and not present. They describe the settled write on the Activity Log and are never persisted.
@@ -101,12 +108,29 @@ export interface ChatToolMutationLocalRefusal {
 export interface ChatToolMutationStore {
   readonly find: (invocationId: string) => ChatToolMutationRecord | undefined;
   readonly prepare: (intent: ChatToolMutationIntent) => ChatToolMutationPreparation;
+  readonly checkRetryableEffect: (
+    intent: McpChatToolMutationIntent,
+  ) => ManagedEffectRefusal | undefined;
+  readonly prepareRetryableEffect: (
+    intent: McpChatToolMutationIntent,
+  ) => ChatToolMutationPreparation;
+  readonly settleManagedNonEffect: (
+    invocationId: string,
+    evidence:
+      { readonly kind: "rejected"; readonly status: number } | { readonly kind: "not-dispatched" },
+  ) => void;
+  readonly acknowledgeManagedReadback: (invocationId: string) => void;
+  readonly gitHubNativeEffectId: (invocationId: string) => number | undefined;
   readonly beginDispatch: (invocationId: string, guard: () => boolean) => boolean;
   readonly acknowledge: (invocationId: string, httpStatus: number) => ChatToolMutationRecord;
-  readonly acknowledgeMcp: (invocationId: string, success: boolean) => ChatToolMutationRecord;
+  readonly acknowledgeMcp: (
+    invocationId: string,
+    success: boolean,
+    gitHubNativeEffectId?: number,
+  ) => ChatToolMutationRecord;
   readonly settle: (
     invocationId: string,
-    outcome: JiraMutationOutcome,
+    outcome: ConnectorMutationOutcome,
     links?: ChatToolMutationLinkCounts,
     evidence?: ChatToolMutationSettleEvidence,
     refusal?: ChatToolMutationLocalRefusal,

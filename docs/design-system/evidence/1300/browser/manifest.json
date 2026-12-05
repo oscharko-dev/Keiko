@@ -65,7 +65,7 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "cc12d974da64c1e1753f74d091229c050fcb70857b3edb85be874f2b3a84265d"
+      "sha256": "47ca5b2b514c397a27581318e2200bef055a4b41f9f283fb0db9be0981097a1b"
     },
     {
       "path": "package.json",
@@ -121,7 +121,7 @@
     }
   ],
   "postCssSha256": "e31a8d37d6c8d6c7cc163d348bbed5056b8952e23cbf3adb8f32e584e8b697d6",
-  "renderedCssBundleSha256": "6c885833f37914faf1628e21528f8a09dbfd08f86f5e716d25c2d4db41199a99",
+  "renderedCssBundleSha256": "262f814cb5508499c952a95e217c4d0a5d47385a005d345d671680069de888b6",
   "appPath": "packages/keiko-ui/out",
   "route": "/",
   "shotCount": 108,

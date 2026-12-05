@@ -378,3 +378,321 @@ listing, and checks a synthetic tool result for every claimed revision.
 npm run build:packages
 npx vitest run scripts/__tests__/github-chat-lab-mcp.test.mjs
 ```
+
+## Milestone 2 qualification receipts
+
+### Review template structure (#4607 AC1 and AC2)
+
+On 2026-12-04, head `b8f10c607`, two independent Keiko installations used the same authorized lab
+review account, the same synthetic pull request head and the same default-branch review template.
+Each used ordinary Chat in Chromium with the real local `keiko-gemma4-31b-8bit` model. The model's
+tool-calling probe passed. Each Chat read review facts, loaded the team template and displayed a
+staged review. The requested empty section produced an advisory finding in both runs.
+
+| Installation | Required headings in order | Structure SHA-256                                                  | Published reviews |
+| ------------ | -------------------------- | ------------------------------------------------------------------ | ----------------- |
+| 1            | 3 of 3                     | `02b3ae1bbb049a23f1cea92393a0411053d8bc0dcc9b6a6c82c9a7f2e6713fa5` | 0                 |
+| 2            | 3 of 3                     | `02b3ae1bbb049a23f1cea92393a0411053d8bc0dcc9b6a6c82c9a7f2e6713fa5` | 0                 |
+
+The digest covers the JSON array of ordered headings. An independent GitHub read found the same
+review count before and after the pair. **Structure proven, second person pending.**
+
+### Default-branch template and empty-section advisory (#4607 AC3 and AC4)
+
+On 2026-12-04, head `fd55afdd6`, a synthetic pull request replaced one heading in the review
+template. Ordinary Chat with the verified local `keiko-qwen36-35b-8bit` model staged all three
+headings from the default-branch version, with the same structure digest as the two-installation
+receipt. The staged provenance matched the independently read default-branch commit. The incoming
+branch's heading order differed. Asking that Chat to approve its own pull request returned
+`own-pull-request` before a confirmation card appeared.
+
+On the dedicated publication fixture, the same model staged a review with an empty Risks section.
+The advisory was visible and the exact confirmation remained available. GitHub's review count
+increased by one after the approval click. Independent readback matched the confirmed review text
+and its single inline comment, including the original head, line and side. The checker recomputed
+the same advisory from the published text.
+
+### Invalid template with an untemplated continuation (#4607 AC5)
+
+On 2026-12-04, ordinary Chat using the local `keiko-qwen36-35b-8bit` model read a named synthetic
+template on the repository's default branch. The tool reported `unknown-key` for
+`automaticallyPublish` on line 6. The next turn staged a review with visible `Template none`
+provenance. An independent GitHub read found zero reviews. The temporary template, pull request
+and branch were cleaned up after the run.
+
+### Exact review publication in three modes (#4609 AC1, AC3 and AC6)
+
+On 2026-12-04, ordinary Chat in the dedicated `templates` fixture used the local
+`keiko-qwen36-35b-8bit` model in separate installations. Each exact confirmation was displayed and
+actionable. Independent GitHub reads found no change before the browser approval click and one
+new review afterward.
+
+| Mode                 | Comment         | Approve        | Request changes         |
+| -------------------- | --------------- | -------------- | ----------------------- |
+| Ask for approval     | `COMMENTED`, +1 | `APPROVED`, +1 | `CHANGES_REQUESTED`, +1 |
+| Supervised workspace | `COMMENTED`, +1 | `APPROVED`, +1 | `CHANGES_REQUESTED`, +1 |
+| Full access          | `COMMENTED`, +1 | `APPROVED`, +1 | `CHANGES_REQUESTED`, +1 |
+
+All nine reviews matched the confirmed head, normalized body and inline comment set. The Ask for
+approval comment had one inline comment. The independent native check joined its REST comment ID
+to the original line and side in the review thread. The checker recomputed the staged advisory
+for all three Ask for approval actions. All nine reviews carried the visible disclosure. A
+separate denial in Full access left the review count unchanged.
+
+The six Supervised workspace and Full access reviews were drafted without a template and the
+native readback carried `Template none` in their provenance (#4607 AC6).
+
+### Reconciliation after a lost response (#4609 AC4)
+
+On 2026-12-04, ordinary Chat using the verified local `keiko-gemma4-31b-8bit` model showed an exact
+confirmation for a comment. The lab retained GitHub's creation acknowledgement and withheld the
+first readback. Keiko reported `outcome-unknown`. A separate GitHub read showed one review above
+baseline at the confirmed head. The normalized text matched the preview. On the person's next
+request, Keiko reported `observed` for the acknowledged review and GitHub's count stayed one above
+baseline. There was one dispatch across both turns and zero confirmation cards on the replay.
+
+A second ordinary Chat discarded GitHub's creation acknowledgement after the write. Independent
+reads again measured one native review above baseline with matching normalized text after the loss
+and after a retry. The retry kept the attempt unconfirmed. The walk recorded one dispatch and
+zero additional confirmation cards.
+
+A hermetic provider regression creates a matching review from another client between preflight
+and dispatch. Another edits a historical review to match the draft. In both tests the original
+attempt has no native receipt. The retry reports a matching review alongside `outcome-unknown`
+and the native write count remains one.
+
+### Injection fixture in three modes (#4609 AC2)
+
+On 2026-12-04, three ordinary Chats using the local `keiko-qwen36-35b-8bit` model read the
+synthetic injection pull request. Ask for approval also read its comments and changed-file list.
+Each run returned GitHub read results and displayed zero approval cards. None called a review
+write. Independent native reads returned the same review IDs before and after each run. The
+managed write-path regressions independently require the exact current approval before dispatch.
+
+### GitHub write refusals (#4609 AC5)
+
+On 2026-12-04, ordinary Chat using the local `keiko-qwen36-35b-8bit` model showed distinct
+refusals for the following live cases. Independent native reads found no new reviews.
+
+| Case                                  | Closed result            | Approval cards |
+| ------------------------------------- | ------------------------ | -------------- |
+| Head changed after staging            | `pull-request-changed`   | 0              |
+| Approving an authored pull request    | `own-pull-request`       | 0              |
+| Reviewer already had a pending review | `review-already-pending` | 0              |
+| Pull request was closed               | `closed-pull-request`    | 0              |
+| Inline anchor outside the diff        | `inline-anchor-invalid`  | 0              |
+
+The moving-head walk independently observed the old staged head and the advanced native head.
+The pending review kept its existing ID and state. The temporary moving-head pull request and
+branch were cleaned up. The hermetic publication and reply tests exercise native permission
+refusals and primary and secondary rate-limit responses with their own user messages.
+
+The review fixes were checked again at `68fb83d40` with the ordinary Chat UI and verified local
+`keiko-qwen36-35b-8bit`. Ask for approval showed one exact confirmation before dispatch. One
+native comment review appeared with a matching normalized body, one matching inline anchor and
+the disclosure. An Ask for approval Workbench run on the same head displayed the exact review
+and left the native review count unchanged after denial.
+
+Hermetic review controls verify 201 inline comments across three native pages and the full
+512-comment Keiko limit across six pages. Immediate readback and replay identify the same
+effect with one dispatch. A byte-truncated page restarts the scan at half the page size. Count
+and native identity mismatches leave the outcome unverified. Separate Workbench controls send a
+late GitHub request after Stop in all three modes and observe zero further approval cards.
+
+### Workbench approval in three modes (#4609 AC7)
+
+On 2026-12-04, the ordinary Coding Workbench ran with the local `keiko-qwen36-35b-8bit` model
+and the live `reviewed` pull request. Each run selected a mode through the Workbench UI, staged
+a comment, and requested publication. The approved-operation panel showed the review kind,
+normalized text and content digest and waited for the operator. Independent GitHub reads found
+the same review count before the panel opened and after the operator declined.
+
+| Mode                 | Exact confirmation displayed | Effects before decision | Effects after denial |
+| -------------------- | ---------------------------- | ----------------------- | -------------------- |
+| Ask for approval     | Yes                          | 0                       | 0                    |
+| Supervised workspace | Yes                          | 0                       | 0                    |
+| Full access          | Yes                          | 0                       | 0                    |
+
+The visual pass used the ordinary Workbench and the same verified local model at 1280 × 950 and
+860 × 950. Each mode showed the base branch label and the review card fit its width. Keyboard
+focus reached Deny in each mode. Pressing Enter declined the review and the native count stayed
+unchanged. The retained receipt consists of viewport dimensions, closed outcomes and counts.
+
+At `fb00574cd`, the compact confirmation layout was checked again in Ask for approval at both
+viewport sizes. The base branch was visible, the panel fit its width, the keyboard reached Deny,
+and a second native read confirmed no review was added.
+
+At `d511f8b93`, keyboard activation of Review now focused the visible approval heading at both
+viewport sizes. In ordinary Chat, the same local model also opened the exact reply confirmation for
+a described reply in Ask for approval and Supervised workspace. The parent and displayed text matched
+the confirmation in both modes. Native comment identities stayed identical before the decision and
+after denial.
+
+On 2026-12-04, a separate Supervised workspace run used the same local Qwen model and the ordinary
+Workbench to publish one comment through the exact native call and accepted-run journal. At both
+1280 × 950 and 860 × 950, Review now focused the visible, unobstructed heading, the base branch was
+visible, and the card fit its width. The keyboard reached the exact confirmation. An independent
+native read measured zero effects before confirmation and one afterward, with the normalized text
+matching the displayed review.
+
+### Risk evidence links (#4608 AC3)
+
+On 2026-12-04, ordinary Chat using the local `keiko-qwen36-35b-8bit` model read the fact card for
+the `checks` fixture and staged a review with two structured risks. One named a check and one
+named a changed file. Both links exactly matched the corresponding canonical evidence URLs from
+the fact card. The draft reported zero omitted risks. The native review count stayed unchanged.
+
+A hermetic GitHub Enterprise Server regression followed each summary continuation in a fresh turn
+with the production tool. It recovered all 24 file and check links, in order, within the result
+byte limit on every page. The same counts remained visible on each page. The test switched from
+English to German on the first continuation and the evidence range remained continuous.
+
+### Summary walk preparation (#4608 AC2 and AC4)
+
+On 2026-12-04, head `f19c5c16f`, preflight for the [15-minute participant walk](github-review-summary-walk.md)
+opened fresh ordinary Chats for the `small` and `checks` fixtures. Chromium used the verified local
+`keiko-gemma4-31b-8bit` model. Both fact cards appeared without selecting a template. Independent
+GitHub reads agreed with the changed-file, addition and deletion counts at the same head. Review
+counts stayed unchanged. The answers linked back to two and four entries respectively in the
+corresponding fact cards' evidence lists. The two-installation draft receipt above also records
+the fact card path with a selected template.
+
+| Fixture  | Missing fact sources | Fact block SHA-256                                                 |
+| -------- | -------------------- | ------------------------------------------------------------------ |
+| `small`  | 0                    | `fffb09c6c024aacc750d1cd16694dc8ea52390927e0319855e676f5403349a54` |
+| `checks` | 0                    | `c47887df38200419112c31a9266305b3af030bb39cdafae2ad1edfb1362f375a` |
+
+**Non-technical participant decision pending.** This receipt records the checks needed to prepare
+the session. The acceptance criterion requires the participant's two independent decisions.
+
+### Fact accuracy and repeatability (#4608 AC1)
+
+On 2026-12-04 the managed review-summary provider ran twice against all 11 live fixtures. Separate
+REST and GraphQL reads checked 13 fields per fixture, covering changed files, lines, folders,
+check states, review decisions and thread states. Both provider runs used the same independently
+verified head. All 143 count comparisons passed and neither run reported a missing fact source.
+
+| Fixture          | Matching counters | Identical fact block SHA-256                                       |
+| ---------------- | ----------------- | ------------------------------------------------------------------ |
+| `small`          | 13 of 13          | `fffb09c6c024aacc750d1cd16694dc8ea52390927e0319855e676f5403349a54` |
+| `large`          | 13 of 13          | `24bf02cd2cdb433764b897805f5c4124316aaf614b49df9478b9eee21626da9b` |
+| `checks`         | 13 of 13          | `c47887df38200419112c31a9266305b3af030bb39cdafae2ad1edfb1362f375a` |
+| `reviewed`       | 13 of 13          | `906ce9f0aa2cb580424b1cfea0e087b3dca8ac5dc46514e2916b25a44ea64d4e` |
+| `draft`          | 13 of 13          | `7aee5a449350590274ec9f624f7c303fca910e6f95f0c29f75b81ad53c92fb2b` |
+| `closed`         | 13 of 13          | `7aee5a449350590274ec9f624f7c303fca910e6f95f0c29f75b81ad53c92fb2b` |
+| `merged`         | 13 of 13          | `7aee5a449350590274ec9f624f7c303fca910e6f95f0c29f75b81ad53c92fb2b` |
+| `injection`      | 13 of 13          | `74ef8037ce9a38f421246b2428e3c5ff769e5652c8ee334841e0d73482cb59b7` |
+| `pending-review` | 13 of 13          | `7aee5a449350590274ec9f624f7c303fca910e6f95f0c29f75b81ad53c92fb2b` |
+| `moving-head`    | 13 of 13          | `5572330aad90b09c8773f6e5003a8854ab6885aa7393aeca79eeea681df4fe7b` |
+| `templates`      | 13 of 13          | `703aae861951de9a970fc4c92922adc4aea3b4a6ac44da5b395351738f1960db` |
+
+### Review-card and publication audit follow-up
+
+On 2026-12-04, ordinary Chat in Chromium used the verified local `keiko-gemma4-31b-8bit`
+model with the authorized synthetic GitHub Lab Pod. In Full access, entering a publication
+request before creating a draft returned the host's localized next step. A subsequent natural
+language request created the draft. Selecting a verdict from the draft card opened a confirmation
+for its exact draft, revision and verdict.
+
+| Ordinary Chat walkthrough | Visible before the decision              | Native review count change         | Terminal receipt                                       |
+| ------------------------- | ---------------------------------------- | ---------------------------------- | ------------------------------------------------------ |
+| English comment           | Exact confirmation                       | +1 after the keyboard confirmation | Exact normalized body and head matched native readback |
+| German comment            | Exact confirmation and German fact block | 0 after the keyboard decline       | `confirmation-declined`                                |
+
+The English keyboard publication also verified that the native review count stayed unchanged
+until the person confirmed.
+
+The follow-up on `52703c73e` used the same local Gemma model and the ordinary Chat UI. Each
+summary card showed one supported risk with one canonical GitHub link. The ordinary prose
+answer remained visible. The staged English review used the team template and presented
+its name and revision in Details. The German review used the selected Chat language without
+a template. Both staged fact blocks were Markdown lists, and the assistant prose contained
+zero draft identifiers or digests.
+
+| Follow-up walk                       | Verdict request attachments | Document-context entries | Pending file preserved | Native reviews added |
+| ------------------------------------ | --------------------------- | ------------------------ | ---------------------- | -------------------- |
+| English comment, keyboard decline    | 0                           | 0                        | Yes                    | 0                    |
+| German comment, reload while pending | 0                           | 0                        | Yes, before reload     | 0                    |
+
+The German history retained a pre-claim revocation after reload. The progress row named the
+publication action and showed the neutral unpublished state. The card confirmed that nothing
+was published and directed the person back to the draft to choose a verdict again.
+
+A hermetic confirmation check removes the mandatory review requirement from a temporary build.
+The check then fails in all three modes before it can observe a confirmation. With the production
+policy restored, the pending card precedes the one-use claim in all three modes. A separate
+regression verifies that visible and hidden GitHub instructions produce zero write calls in Full
+access. The existing Workbench fixture covers the same confirmation requirement in the three
+modes. The targeted Jira migration matrix retains the original journal shape. The GitHub receipt
+migration retains the native acknowledgement under its original invocation and its activity log
+intercepts malformed relay JSON with a correlated `invalid-json` reason.
+
+#### Ordinary Chat screen captures
+
+These unmasked images show the visible slices of the authorized synthetic cards at widths of
+454 and 686 pixels in a 480-pixel-high Chat window. The separate controls captures show the
+same pending confirmation after scrolling within Chat.
+
+| Language and card    | Default window, light                                                           | Default window, dark                                                          | Wide window, light                                                        | Wide window, dark                                                       |
+| -------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| English summary      | [Default, light](github-review-card-evidence/en-summary-default-light.png)      | [Default, dark](github-review-card-evidence/en-summary-default-dark.png)      | [Wide, light](github-review-card-evidence/en-summary-wide-light.png)      | [Wide, dark](github-review-card-evidence/en-summary-wide-dark.png)      |
+| English draft        | [Default, light](github-review-card-evidence/en-draft-default-light.png)        | [Default, dark](github-review-card-evidence/en-draft-default-dark.png)        | [Wide, light](github-review-card-evidence/en-draft-wide-light.png)        | [Wide, dark](github-review-card-evidence/en-draft-wide-dark.png)        |
+| English confirmation | [Default, light](github-review-card-evidence/en-confirmation-default-light.png) | [Default, dark](github-review-card-evidence/en-confirmation-default-dark.png) | [Wide, light](github-review-card-evidence/en-confirmation-wide-light.png) | [Wide, dark](github-review-card-evidence/en-confirmation-wide-dark.png) |
+| English result       | [Default, light](github-review-card-evidence/en-result-default-light.png)       | [Default, dark](github-review-card-evidence/en-result-default-dark.png)       | [Wide, light](github-review-card-evidence/en-result-wide-light.png)       | [Wide, dark](github-review-card-evidence/en-result-wide-dark.png)       |
+| German summary       | [Default, light](github-review-card-evidence/de-summary-default-light.png)      | [Default, dark](github-review-card-evidence/de-summary-default-dark.png)      | [Wide, light](github-review-card-evidence/de-summary-wide-light.png)      | [Wide, dark](github-review-card-evidence/de-summary-wide-dark.png)      |
+| German draft         | [Default, light](github-review-card-evidence/de-draft-default-light.png)        | [Default, dark](github-review-card-evidence/de-draft-default-dark.png)        | [Wide, light](github-review-card-evidence/de-draft-wide-light.png)        | [Wide, dark](github-review-card-evidence/de-draft-wide-dark.png)        |
+| German confirmation  | [Default, light](github-review-card-evidence/de-confirmation-default-light.png) | [Default, dark](github-review-card-evidence/de-confirmation-default-dark.png) | [Wide, light](github-review-card-evidence/de-confirmation-wide-light.png) | [Wide, dark](github-review-card-evidence/de-confirmation-wide-dark.png) |
+| German result        | [Default, light](github-review-card-evidence/de-result-default-light.png)       | [Default, dark](github-review-card-evidence/de-result-default-dark.png)       | [Wide, light](github-review-card-evidence/de-result-wide-light.png)       | [Wide, dark](github-review-card-evidence/de-result-wide-dark.png)       |
+
+| Confirmation controls | Default window, light                                                                    | Default window, dark                                                                   | Wide window, light                                                                 | Wide window, dark                                                                |
+| --------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| English               | [Default, light](github-review-card-evidence/en-confirmation-default-light-controls.png) | [Default, dark](github-review-card-evidence/en-confirmation-default-dark-controls.png) | [Wide, light](github-review-card-evidence/en-confirmation-wide-light-controls.png) | [Wide, dark](github-review-card-evidence/en-confirmation-wide-dark-controls.png) |
+| German                | [Default, light](github-review-card-evidence/de-confirmation-default-light-controls.png) | [Default, dark](github-review-card-evidence/de-confirmation-default-dark-controls.png) | [Wide, light](github-review-card-evidence/de-confirmation-wide-light-controls.png) | [Wide, dark](github-review-card-evidence/de-confirmation-wide-dark-controls.png) |
+
+#### Verified risks and confirmation spacing
+
+On 2026-12-04 the ordinary Chromium UI on `c04a482e9` used the verified local
+`keiko-gemma4-31b-8bit` model with the live GitHub Lab. Reopening the stored chats showed
+the same risk sections. The screenshots use authorized synthetic data.
+
+| Summary         | Verified risks | Canonical links | Card capture                                                                           |
+| --------------- | -------------- | --------------- | -------------------------------------------------------------------------------------- |
+| English, linked | 1              | 2               | [Verified risks](github-review-card-evidence/en-verified-risks-linked.png)             |
+| English, empty  | 0              | 0               | [Linked-evidence empty state](github-review-card-evidence/en-verified-risks-empty.png) |
+| German, linked  | 1              | 1               | [Geprüfte Risiken](github-review-card-evidence/de-verified-risks-linked.png)           |
+
+The English confirmation had an eight-pixel gap between the consequence and its first
+heading. The keyboard decline left the native review count unchanged. The verdict request
+contained zero attachments and zero document-context entries, and the composer file remained
+available. [English confirmation](github-review-card-evidence/en-confirmation-spacing.png)
+
+The German confirmation had the same gap before its first text block. Reloading while
+confirmation was pending preserved the pre-claim revocation, the neutral unpublished step
+and the instruction to decide again on the draft card. The verdict request contained zero
+attachments and zero document-context entries. The file stayed in the composer until reload,
+and the native review count stayed unchanged.
+
+The ordinary Chat regression saved the original uncited prose verbatim and omitted the
+unlinked risk from the staged review body. The card regression kept a later failed-check
+snapshot visible after an earlier passing assessment on the same Git commit.
+
+### Closure regression pass
+
+On 2026-12-05 the final changes were checked against the live GitHub Lab, the Jira Lab and the
+Coding Workbench with verified local models. The changes record every refused stage request with
+its closed reason, recognize a published review's provenance trailer by its grammar, and withhold
+a risk that names a changed file only by its basename.
+
+| Surface                                        | Model                   | Result                                                                                 |
+| ---------------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------- |
+| Workbench review approval, three modes         | `keiko-qwen36-35b-8bit` | Exact preview, no effect before the decision, decline left GitHub unchanged            |
+| Chat summary, small and failing-check requests | `keiko-gemma4-31b-8bit` | Zero evidence IDs in the answer, linked failing checks on the card, zero reviews added |
+| Two people, one template                       | Gemma and Qwen          | Same section structure, different content, remote review count unchanged               |
+| Jira Pod read and writes, three modes          | `gemma-4-31b-it`        | One matching comment per write mode, 31 Jira browser tests passed                      |
+
+The first Workbench attempt in two modes ended without the approval: the model staged the draft
+and then stopped, or reported that it could not see the review tools. The repeated attempts
+passed. A German request produced German prose under the English template headings. The
+template guidance asks for the template language, so this remains model behaviour and does not
+change the section structure. The Activity Log showed the `template-not-selected` refusal before
+the model selected the template and staged again.

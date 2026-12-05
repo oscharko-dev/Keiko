@@ -11,6 +11,7 @@ import { ApiError } from "@/lib/api-shared-primitives";
 import { addGitHubPodRepository, listGitHubPods } from "@/lib/github-pods-api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
+import { GitHubReviewConfirmation } from "./GitHubReviewConfirmation";
 import { JiraChatTools } from "./JiraChatTools";
 
 vi.mock("@/lib/github-pods-api", async (original) => ({
@@ -234,6 +235,492 @@ function renderTranscript(
     </I18nProvider>,
   );
 }
+
+const FOLDER_WITH_BACKTICK = "src/version`_draft_";
+const FOLDER_CODE_SPAN = "``" + FOLDER_WITH_BACKTICK + "``";
+
+it("keeps a GitHub folder name literal in the review summary", () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.review-summary",
+      repository: "fixture/project",
+      number: 33,
+      outcome: "succeeded",
+      factBlock: `Folders: ${FOLDER_CODE_SPAN}`,
+    }),
+  );
+  const card = screen.getByRole("region", { name: "Pull request summary" });
+  expect(within(card).getByText(FOLDER_WITH_BACKTICK, { selector: "code" })).toBeVisible();
+  const risks = within(card).getByRole("region", { name: "Verified risks" });
+  expect(within(risks).getByText("No risk with linked evidence was named.")).toBeVisible();
+});
+
+it("links each GitHub file and check named by the summary evidence to its canonical target", async () => {
+  const user = userEvent.setup();
+  const pull = "https://github.com/fixture/project/pull/33";
+  const hash = "a".repeat(64);
+  const file = `${pull}/files#diff-${hash}`;
+  const check = `${pull}/checks?check_run_id=14`;
+  renderTranscript(
+    readExchange({
+      operation: "github.review-summary",
+      repository: "fixture/project",
+      number: 33,
+      summaryUrl: pull,
+      outcome: "succeeded",
+      factBlock: "Checks are failing.",
+      evidence: [
+        { id: `file-${hash}`, label: "src/review.ts", href: file },
+        { id: "run-14", label: "Browser checks", href: check },
+        {
+          id: "run-15",
+          label: "Unrelated check",
+          href: "https://example.invalid/checks?check_run_id=15",
+        },
+      ],
+    }),
+  );
+  const card = screen.getByRole("region", { name: "Pull request summary" });
+  const details = within(card).getByText("Sources", { selector: "summary" });
+  details.focus();
+  await user.keyboard("{Enter}");
+  expect(within(card).getByRole("link", { name: /src\/review.ts/u })).toHaveAttribute("href", file);
+  expect(within(card).getByRole("link", { name: /Browser checks/u })).toHaveAttribute(
+    "href",
+    check,
+  );
+  expect(within(card).queryByRole("link", { name: /Unrelated check/u })).toBeNull();
+});
+
+it("replaces the first fact card with the annotated summary for the same revision", () => {
+  const pull = "https://github.com/fixture/project/pull/33";
+  const data = {
+    operation: "github.review-summary",
+    repository: "fixture/project",
+    number: 33,
+    revision: "a".repeat(40),
+    summaryPage: 1,
+    summaryUrl: pull,
+    outcome: "succeeded",
+    factBlock: "GitHub reports no checks.",
+  };
+  const first = readExchange(data);
+  const annotation = readExchange({
+    ...data,
+    riskStatements: [
+      {
+        text: "Routing needs a closer look.",
+        links: [
+          {
+            id: "file-" + "c".repeat(64),
+            label: "src/app/[id]/page.tsx",
+            href: pull + "/files#diff-" + "c".repeat(64),
+          },
+        ],
+      },
+    ],
+    omittedRisks: 1,
+  });
+  render(
+    <I18nProvider>
+      <JiraChatTools
+        transcript={{
+          schemaVersion: 1,
+          exchanges: [
+            first,
+            { ...annotation, call: { ...annotation.call, id: "risk-annotation" } },
+          ],
+        }}
+        turnState="completed"
+      />
+    </I18nProvider>,
+  );
+  const summary = screen.getByRole("region", { name: "Pull request summary" });
+  expect(within(summary).getByText("GitHub reports no checks.")).toBeVisible();
+  const risks = within(summary).getByRole("region", { name: "Verified risks" });
+  expect(within(risks).getByText("Routing needs a closer look.")).toBeVisible();
+  expect(within(risks).getByRole("link", { name: /src\/app\/\[id\]\/page\.tsx/u })).toHaveAttribute(
+    "href",
+    pull + "/files#diff-" + "c".repeat(64),
+  );
+  expect(
+    within(risks).getByText("Keiko left out risk statements without verifiable links (1)."),
+  ).toBeVisible();
+  expect(within(risks).queryByText("No risk with linked evidence was named.")).toBeNull();
+});
+
+it("keeps a later fact read visible after an annotation for the same revision", () => {
+  const data = {
+    operation: "github.review-summary",
+    repository: "fixture/project",
+    number: 33,
+    revision: "a".repeat(40),
+    summaryPage: 1,
+    summaryUrl: "https://github.com/fixture/project/pull/33",
+    outcome: "succeeded",
+  };
+  const annotation = readExchange({
+    ...data,
+    factBlock: "All checks passed.",
+    riskStatements: [],
+    omittedRisks: 0,
+  });
+  const refresh = readExchange({ ...data, factBlock: "A deployment check failed." });
+  render(
+    <I18nProvider>
+      <JiraChatTools
+        transcript={{
+          schemaVersion: 1,
+          exchanges: [annotation, { ...refresh, call: { ...refresh.call, id: "latest-facts" } }],
+        }}
+        turnState="completed"
+      />
+    </I18nProvider>,
+  );
+  expect(screen.getAllByRole("region", { name: "Pull request summary" })).toHaveLength(2);
+  expect(screen.getByText("All checks passed.")).toBeVisible();
+  expect(screen.getByText("A deployment check failed.")).toBeVisible();
+});
+
+it("shows the same literal folder name in the confirmation preview", () => {
+  render(
+    <I18nProvider>
+      <GitHubReviewConfirmation
+        review={{
+          repository: "fixture/project",
+          repositoryId: 1,
+          number: 33,
+          head: "a".repeat(40),
+          digest: "b".repeat(64),
+          event: "COMMENT",
+          body: `See ${FOLDER_CODE_SPAN}`,
+          comments: [],
+        }}
+      />
+    </I18nProvider>,
+  );
+  expect(screen.getByText(FOLDER_WITH_BACKTICK, { selector: "code" })).toBeVisible();
+});
+
+it("keeps unavailable template sources visible and offers a retry", () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.review-templates",
+      repository: "fixture/project",
+      number: 33,
+      outcome: "succeeded",
+      templates: [],
+      unavailable: ["primary-rate-limit"],
+      truncated: false,
+      templateCount: 0,
+    }),
+  );
+  expect(screen.getByText(/Try reading the template source again/u)).toBeVisible();
+  expect(screen.getByText(/GitHub has limited requests/u)).toBeVisible();
+  expect(screen.queryByText(/can continue without a template/u)).toBeNull();
+});
+
+it("keeps capped template diagnostics visible without a continuation control", () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.review-templates",
+      repository: "fixture/project",
+      number: 33,
+      outcome: "succeeded",
+      templates: [],
+      errors: [{ code: "unknown-key", key: "invalid", line: 6 }],
+      diagnosticsTruncated: true,
+      truncated: false,
+      templateCount: 0,
+    }),
+    POD_ID,
+  );
+  expect(screen.getByText("Some template validation errors were omitted.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();
+});
+
+const EXAMPLE_PULL_URL = "https://github.com/fixture/project/pull/33";
+const DRAFT_BINDING = { draftId: "fixture-draft", digest: "a".repeat(64) };
+
+it.each([
+  ["en", "View GitHub result", "Keiko checked the available GitHub actions"],
+  ["de", "GitHub-Ergebnis anzeigen", "Keiko hat die verfügbaren GitHub-Aktionen geprüft"],
+] as const)(
+  "shows discovery as a GitHub progress line in %s",
+  async (locale, details, progress) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    try {
+      await loadLocaleMessages(locale);
+      await loadOptionalWidgetMessages(locale);
+      const exchange = {
+        ...readExchange({ operation: "github.pull-request" }),
+        call: {
+          id: "github-describe-fixture",
+          name: "fixture_projected_alias",
+          arguments: { operation: "github_review_templates" },
+        },
+      };
+      const envelope = exchange.result;
+      if (envelope?.status !== "completed") throw new Error("Missing GitHub catalogue envelope");
+      renderTranscript({
+        ...exchange,
+        result: {
+          ...envelope,
+          toolRef: { ...identity.toolRef, canonicalId: "keiko.github.describe" as CanonicalToolId },
+          data: { description: "Synthetic catalogue metadata" },
+        },
+      });
+      expect(await screen.findByText(new RegExp(progress, "u"))).toBeVisible();
+      expect(screen.queryByText(/View Jira result|Jira-Ergebnis anzeigen/u)).toBeNull();
+      expect(screen.getByText(/Synthetic catalogue metadata/u)).not.toBeVisible();
+      await userEvent.click(screen.getByText(details, { selector: "summary" }));
+      expect(screen.getByText(/Synthetic catalogue metadata/u)).toBeVisible();
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  },
+);
+
+it("gives an uncertain matching review one explanation and a link to the pull request", () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.submit-review",
+      outcome: "refused",
+      reason: "outcome-unknown",
+      matchingEffectObserved: true,
+      url: EXAMPLE_PULL_URL,
+    }),
+  );
+  expect(
+    screen.getByText(
+      "The outcome is unclear. The same text is on GitHub. Open the pull request to check it.",
+    ),
+  ).toHaveAttribute("aria-live", "polite");
+  expect(screen.getByRole("link", { name: /Open pull request/u })).toHaveAttribute(
+    "href",
+    EXAMPLE_PULL_URL,
+  );
+  expect(screen.queryByText("Publication verified on GitHub.")).toBeNull();
+});
+
+it("shows provenance as a labelled disclosure on the staged review", async () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.stage-review",
+      outcome: "staged",
+      body:
+        "A synthetic preview.\n\nReview provenance | Template revision checklist v1" +
+        " | Template revision " +
+        "b".repeat(40) +
+        " | Head " +
+        "a".repeat(40) +
+        " | Check conforms | Prepared with Keiko",
+      ...DRAFT_BINDING,
+    }),
+    POD_ID,
+  );
+  expect(screen.getByText("Review template")).not.toBeVisible();
+  expect(screen.getByText("a".repeat(40))).not.toBeVisible();
+  await userEvent.click(screen.getByText("Review details", { selector: "summary" }));
+  expect(screen.getByText("Review template")).toBeVisible();
+  expect(screen.getByText("revision checklist v1")).toBeVisible();
+  expect(screen.getByText("Template revision")).toBeVisible();
+  expect(screen.getByText("b".repeat(40))).toBeVisible();
+  expect(screen.queryByText(/Review provenance \|/u)).toBeNull();
+});
+
+it.each([
+  ["Comment only", "COMMENT"],
+  ["Approve the pull request", "APPROVE"],
+  ["Request changes", "REQUEST_CHANGES"],
+] as const)(
+  "sends the exact draft when the person chooses %s from the card",
+  async (label, event) => {
+    sendMessage.mockResolvedValueOnce({ status: "completed" });
+    renderTranscript(
+      readExchange({
+        operation: "github.stage-review",
+        outcome: "staged",
+        body: "Review draft.",
+        ...DRAFT_BINDING,
+      }),
+      POD_ID,
+    );
+    await userEvent.click(screen.getByRole("button", { name: label }));
+    expect(sendMessage).toHaveBeenLastCalledWith({
+      text: label,
+      githubReviewPublication: { ...DRAFT_BINDING, event },
+      reportOutcome: true,
+    });
+    expect(screen.queryByText(DRAFT_BINDING.digest)).toBeNull();
+  },
+);
+
+it.each([
+  {
+    operation: "github.review-summary",
+    outcome: "succeeded",
+    factBlock: "Changed files: 1.",
+    summaryUrl: EXAMPLE_PULL_URL,
+    number: 33,
+    repository: "fixture/project",
+  },
+  {
+    operation: "github.stage-review",
+    outcome: "staged",
+    body: "## Summary\n\nProposed change.",
+    ...DRAFT_BINDING,
+  },
+  {
+    operation: "github.submit-review",
+    outcome: "published",
+    url: EXAMPLE_PULL_URL + "#pullrequestreview-34",
+  },
+  {
+    operation: "github.submit-review",
+    outcome: "refused",
+    reason: "outcome-unknown",
+    url: EXAMPLE_PULL_URL,
+  },
+] as const)("keeps the GitHub $outcome card accessible", async (data) => {
+  const { container } = renderTranscript(readExchange(data), POD_ID);
+  expect(await axe(container)).toHaveNoViolations();
+});
+
+it.each([
+  [
+    "en",
+    "The pull request revision changed after approval.",
+    "GitHub confirmed the publication. Keiko could not update its local record.",
+    "Open on GitHub",
+  ],
+  [
+    "de",
+    "Der Pull Request hat sich seit der Freigabe geändert.",
+    "GitHub hat die Veröffentlichung bestätigt. Keiko konnte den lokalen Beleg nicht aktualisieren.",
+    "Auf GitHub öffnen",
+  ],
+] as const)(
+  "keeps the verified publication and secondary notices in %s",
+  async (locale, title, notice, link) => {
+    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    renderTranscript(
+      readExchange({
+        operation: "github.submit-review",
+        repository: "fixture/project",
+        number: 33,
+        outcome: "observed",
+        revisionState: "superseded",
+        journalStatus: "unavailable",
+        reviewId: 7,
+        url: "https://github.com/fixture/project/pull/33#pullrequestreview-7",
+      }),
+    );
+    expect(await screen.findByText(title)).toBeVisible();
+    expect(screen.getByText(notice)).toBeVisible();
+    expect(screen.getByRole("link", { name: new RegExp(link, "u") })).toHaveAttribute(
+      "href",
+      expect.stringContaining("#pullrequestreview-7"),
+    );
+  },
+);
+
+it.each([
+  ["en", "Earlier GitHub reply verified", "Open on GitHub"],
+  ["de", "Frühere GitHub-Antwort verifiziert", "Auf GitHub öffnen"],
+] as const)(
+  "names a verified earlier reply on the card and in Chat in %s",
+  async (locale, title, link) => {
+    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const exchange = {
+      call: { ...call, name: "github_reply_to_review_comment" },
+      result: {
+        ...identity,
+        toolRef: {
+          ...identity.toolRef,
+          canonicalId: "keiko.github.reply.to.review.comment" as CanonicalToolId,
+        },
+        status: "completed",
+        reason: "none",
+        page: { truncated: false, reason: "none", cursor: null },
+        data: {
+          operation: "github.reply-to-review-comment",
+          repository: "fixture/project",
+          number: 33,
+          outcome: "observed",
+          url: "https://github.com/fixture/project/pull/33#discussion_r7",
+        },
+      },
+    } satisfies ChatToolExchange;
+    renderTranscript(exchange);
+    expect(await screen.findByRole("heading", { name: title })).toBeVisible();
+    expect(screen.getByLabelText(new RegExp(title, "u"), { selector: "li" })).toBeVisible();
+    expect(screen.getByRole("link", { name: new RegExp(link, "u") })).toHaveAttribute(
+      "href",
+      "https://github.com/fixture/project/pull/33#discussion_r7",
+    );
+  },
+);
+
+it("names template sources and distinguishes an omitted item from a further page", async () => {
+  const first = {
+    operation: "github.review-templates",
+    repository: "fixture/project",
+    number: 33,
+    outcome: "succeeded",
+    templates: [{ name: "Team convention", source: "organization-repository" }],
+    templateCount: 2,
+    truncated: true,
+  };
+  const shortened = renderTranscript(readExchange(first), POD_ID);
+  expect(screen.getByText(/Team convention/u)).toHaveTextContent(
+    "Organization template repository",
+  );
+  expect(screen.getByText(/Showing 1 of 2 templates/u)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();
+  shortened.unmount();
+  sendMessage.mockResolvedValue({ status: "completed" });
+  renderTranscript(
+    readExchange({ ...first, nextPage: 2, pageReference: "fixture-continuation" }),
+    POD_ID,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Show more GitHub results" }));
+  expect(sendMessage).toHaveBeenCalledWith(
+    expect.objectContaining({
+      text: expect.stringContaining("[github-continue:synthetic-result:page=2]"),
+    }),
+  );
+  expect(screen.queryByText(/Showing 1 of 2 templates/u)).toBeNull();
+});
+
+it.each([
+  ["en", "confirmation-required", "Confirm the exact review in Keiko before publication."],
+  ["de", "confirmation-required", "Bestätige vor der Veröffentlichung das genaue Review in Keiko."],
+  ["en", "template-not-selected", "Try reading the template source again"],
+  ["de", "template-not-selected", "Versuche erneut, die Vorlagen zu laden"],
+  ["en", "pull-request-changed", "The pull request changed."],
+  ["de", "pull-request-changed", "Der Pull Request hat sich geändert."],
+  ["en", "review-rejected", "Check that the pull request is open"],
+  ["de", "review-rejected", "Prüfe, ob der Pull Request offen ist"],
+] as const)(
+  "shows closed review reason %s/%s in the reader's language",
+  async (locale, reason, label) => {
+    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    renderTranscript(
+      refusalExchange({
+        operation: "github.submit-review",
+        outcome: "refused",
+        reason,
+        message: "Synthetic model-only instructions",
+      }),
+    );
+    expect(await screen.findByText(label, { exact: false })).toBeVisible();
+    expect(screen.queryByText("Synthetic model-only instructions")).toBeNull();
+  },
+);
 
 describe("GitHub tool receipts in Chat history", () => {
   it.each([

@@ -11,7 +11,42 @@ type LocalRefusal =
   | "github-response-unavailable"
   | "pull-request-changed"
   | "repository-outside-scope"
+  | "review-page-expired"
   | "unknown-operation";
+
+type SupportedReadRefusal =
+  GitHubConnectionFailureReason | GitHubRepositoryPageRefusal | LocalRefusal;
+
+// Runtime catalog and Activity Log share one closed vocabulary. The rules below verify that
+// the list also covers every native and local refusal accepted by the read provider.
+export const GITHUB_READ_REFUSAL_REASONS = [
+  "access-forbidden",
+  "authorization-changed",
+  "connection-changed",
+  "connector-scope-missing",
+  "credential-reflected",
+  "github-diff-unavailable",
+  "github-response-unavailable",
+  "invalid-arguments",
+  "invalid-or-expired-token",
+  "missing-permission",
+  "not-github-api",
+  "pull-request-changed",
+  "primary-rate-limit",
+  "redirect-refused",
+  "repository-outside-scope",
+  "repository-unavailable",
+  "review-page-expired",
+  "secondary-rate-limit",
+  "sso-authorization-required",
+  "target-refused",
+  "tls-untrusted",
+  "unknown-operation",
+  "unreachable",
+  "unsupported-enterprise-server",
+] as const satisfies readonly SupportedReadRefusal[];
+
+export type GitHubReadRefusal = (typeof GITHUB_READ_REFUSAL_REASONS)[number];
 
 export const GITHUB_READ_REFUSAL_RULES = {
   "access-forbidden": "Use a connection whose token is allowed to perform this read.",
@@ -38,6 +73,7 @@ export const GITHUB_READ_REFUSAL_RULES = {
   "repository-outside-scope":
     "Only bound Pod repositories can be read. The person can add an allowed repository.",
   "repository-unavailable": "Use a repository that is available to this connection.",
+  "review-page-expired": "Open a new summary or template list to continue from GitHub.",
   "secondary-rate-limit":
     "Wait at least retryAfterSeconds when present. Otherwise report the rate limit.",
   "sso-authorization-required": "Ask the person to authorize the token for organization SSO.",
@@ -46,9 +82,7 @@ export const GITHUB_READ_REFUSAL_RULES = {
   "unknown-operation": "Choose a read listed by GitHub discovery.",
   unreachable: "Report the unavailable GitHub API. Do not invent a result.",
   "unsupported-enterprise-server": "Use a supported GitHub Enterprise Server release.",
-} as const satisfies Readonly<
-  Record<GitHubConnectionFailureReason | GitHubRepositoryPageRefusal | LocalRefusal, string>
->;
+} as const satisfies Readonly<Record<GitHubReadRefusal, string>>;
 
 /**
  * What a successful read that is not everything asks of the model. Without it the model sees only
@@ -58,9 +92,8 @@ export const GITHUB_READ_REFUSAL_RULES = {
 export const GITHUB_READ_INCOMPLETE_RULE =
   "This is only one part of the result. Say in the answer that you read only this part and that the rest was left out. Do not describe items you did not read. Read a further page only when the question needs it.";
 
-export type GitHubReadRefusal = keyof typeof GITHUB_READ_REFUSAL_RULES;
 export const GITHUB_READ_REFUSAL_SCHEMA = {
-  reason: { type: "string", enum: Object.keys(GITHUB_READ_REFUSAL_RULES) },
+  reason: { type: "string", enum: GITHUB_READ_REFUSAL_REASONS },
   rule: {
     type: "string",
     enum: [...Object.values(GITHUB_READ_REFUSAL_RULES), GITHUB_READ_INCOMPLETE_RULE],

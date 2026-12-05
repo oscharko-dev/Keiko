@@ -71,6 +71,19 @@ ghost text, agent prompts) is proven by
   it proves; the `Issue #1300` vitest block pins the proofs against the product CSS and independently rejects
   a browser manifest whose LF-normalized capture-source digest differs from the checked-in harness.
 
+## Review template parser dependency refresh
+
+The four producers were rerun on 2026-12-04 after the root dependency manifest changed for the
+review template parser's independent Markdown tests. Component and editor fidelity retained 427
+and 160 passing probes respectively. All 108 running-app captures and 14 editor reference captures
+were produced. The seven accessibility modes reported zero serious or critical findings and zero
+unresolved incomplete findings.
+
+The four producers ran again on 2026-12-04 from `771b840fc` after `marked` became a production
+dependency. Component and editor fidelity passed with zero gated differences. All 108 running-app
+and 14 editor reference captures completed. The seven accessibility modes reported zero violations
+and zero unresolved incomplete findings.
+
 ## Artifact index
 
 | File                                                                                         | What                                                                                              |
@@ -667,6 +680,11 @@ against `dev` was checked: every changed line is a `version` field or an interna
 input digests were updated in the four proofs; the other digests, captures, the rendered CSS digest,
 the measurements, the tolerances and the accessibility records are unchanged, and no producer was
 rerun.
+
+PR #4629 uses the same exception when merging this release into the GitHub connector integration.
+The three declared manifests differ from its measured Linux run only in internal version fields and
+specifiers. The shared source hash generator updated those three input digests in all four proofs.
+The proofs retain the captures and verification results from that Linux run.
 
 ## Release 1.5.14 input metadata — 2026-12-01
 

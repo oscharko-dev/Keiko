@@ -9,6 +9,7 @@ export interface GitHubPodScope {
   readonly repositories: readonly GitHubRepositoryIdentity[];
   readonly defaultId: number | undefined;
   readonly templateId: number | undefined;
+  readonly templateDirectory?: string | undefined;
 }
 
 /** The template repository stays only while it belongs to the default repository's owner. */

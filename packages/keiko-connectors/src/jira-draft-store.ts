@@ -22,7 +22,7 @@ export interface JiraDraftSourceBinding {
 export interface StagedJiraDraft {
   readonly id: string;
   readonly owner: string;
-  /** The Jira instance and credential the draft was started with; never the credential. */
+  /** The starting connection's identity and credential generation; never the credential. */
   readonly fingerprint: string;
   readonly items: readonly StagedJiraDraftItem[];
   /** Private source revisions; never accepted from model arguments or emitted as tool data. */
@@ -43,7 +43,7 @@ export type JiraDraftAppend =
         "draft-not-found" | "connection-changed" | "duplicate-ref" | "too-large" | "invalid-input";
     };
 
-export interface JiraDraftStore {
+export interface ConnectorDraftStore {
   /** Appends one validated page; a refused page changes nothing. */
   readonly append: (
     owner: string,
@@ -62,7 +62,7 @@ export interface JiraDraftStore {
    */
   readonly latest: (owner: string) => StagedJiraDraft | undefined;
   /**
-   * Records that every item of this exact draft revision is settled in Jira. The draft stays
+   * Records that every item of this exact draft revision is settled at its provider. The draft stays
    * readable, so a retry still reconciles it, but it is no longer the owner's open draft; a page
    * appended later makes a new revision that is open again.
    */
@@ -270,7 +270,15 @@ function connectionBinding(): Pick<JiraDraftStore, "connectionOf" | "bindConnect
   };
 }
 
-export function createJiraDraftStore(options: JiraDraftStoreOptions = {}): JiraDraftStore {
+function renewDraft(drafts: Drafts, draft: StagedJiraDraft, now: number): StagedJiraDraft {
+  const renewed = Object.freeze({ ...draft, lastUsedAt: now });
+  drafts.set(draft.id, renewed);
+  return renewed;
+}
+
+export function createConnectorDraftStore(
+  options: JiraDraftStoreOptions = {},
+): ConnectorDraftStore {
   const now = options.now ?? Date.now;
   const newId = options.newId ?? randomUUID;
   const idleTtlMs = options.idleTtlMs ?? JIRA_DRAFT_IDLE_TTL_MS;
@@ -305,10 +313,7 @@ export function createJiraDraftStore(options: JiraDraftStoreOptions = {}): JiraD
     },
     get: (id, owner): StagedJiraDraft | undefined => {
       const draft = peek(id, owner);
-      if (draft === undefined) return undefined;
-      const renewed: StagedJiraDraft = Object.freeze({ ...draft, lastUsedAt: now() });
-      drafts.set(id, renewed);
-      return renewed;
+      return draft === undefined ? undefined : renewDraft(drafts, draft, now());
     },
     peek,
     latest: (owner): StagedJiraDraft | undefined =>
@@ -320,3 +325,6 @@ export function createJiraDraftStore(options: JiraDraftStoreOptions = {}): JiraD
     ...connectionBinding(),
   };
 }
+
+export { createConnectorDraftStore as createJiraDraftStore };
+export type JiraDraftStore = ConnectorDraftStore;

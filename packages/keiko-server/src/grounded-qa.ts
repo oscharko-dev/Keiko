@@ -1,3 +1,4 @@
+import { githubChatReviewRequest, type GitHubChatReviewRequest } from "./github/reviewIntent.js";
 import { browserChatMessages } from "./chat-message-projection.js";
 import { withToolResultsAsSource } from "./chat-tool-turn-ending.js";
 import {
@@ -512,7 +513,7 @@ export function groundedRetrievalContinuityFields(
   };
 }
 
-export interface AskInput extends GroundedRetrievalContinuityInput {
+export interface AskInput extends GroundedRetrievalContinuityInput, GitHubChatReviewRequest {
   readonly retrievalContent?: string | undefined;
   readonly chatId: string;
   readonly content: string;
@@ -557,9 +558,17 @@ function parseGroundedExtras(
 ): ParseResult<
   Pick<
     AskInput,
-    "clientTurnId" | "expectedGroundingScopeIdentity" | "expectedSkillSelectionRevision" | "memory"
+    | "clientTurnId"
+    | "expectedGroundingScopeIdentity"
+    | "expectedSkillSelectionRevision"
+    | "memory"
+    | "uiLanguage"
+    | "githubReviewPublication"
   >
 > {
+  const review = githubChatReviewRequest(obj);
+  if (review === undefined)
+    return { kind: "err", result: badRequest("Invalid GitHub review choice.") };
   const expectedSkillSelectionRevision = parseExpectedSkillSelectionRevision(
     obj.expectedSkillSelectionRevision,
   );
@@ -579,6 +588,7 @@ function parseGroundedExtras(
     kind: "ok",
     value: {
       ...(memory === undefined ? {} : { memory }),
+      ...review,
       ...(expectedSkillSelectionRevision === undefined ? {} : { expectedSkillSelectionRevision }),
       ...(clientTurnId === undefined ? {} : { clientTurnId }),
       ...(expectedGroundingScopeIdentity === undefined ? {} : { expectedGroundingScopeIdentity }),
@@ -2368,6 +2378,10 @@ function groundedTurnIdentityContent(
   }
   return canonicalChatTurnIdentityContent({
     routeKind: "grounded",
+    ...(input.uiLanguage === "de" ? { uiLanguage: "de" } : {}),
+    ...(input.githubReviewPublication === undefined
+      ? {}
+      : { githubReviewPublication: input.githubReviewPublication }),
     ...(input.expectedSkillSelectionRevision === undefined
       ? {}
       : { expectedSkillSelectionRevision: input.expectedSkillSelectionRevision }),
@@ -3643,6 +3657,8 @@ async function admitGroundedJiraTurn(
       admitted.signal,
       admitted.correlationId,
       {
+        uiLanguage: admitted.input.uiLanguage,
+        githubReviewPublication: admitted.input.githubReviewPublication,
         connectedFolder: () =>
           admitConnectedFolderToolSource(
             admitted.chat,
@@ -3896,6 +3912,8 @@ export async function runMixedGroundedChat(
       chatId: chat.id,
       content: request.content,
       modelId: request.modelId,
+      uiLanguage: request.uiLanguage,
+      githubReviewPublication: request.githubReviewPublication,
       clientTurnId: request.clientTurnId,
       memory: request.memory,
       expectedGroundingScopeIdentity: request.expectedGroundingScopeIdentity,

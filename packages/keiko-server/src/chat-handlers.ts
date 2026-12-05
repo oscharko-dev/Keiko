@@ -1,3 +1,4 @@
+import { githubChatReviewRequest } from "./github/reviewIntent.js";
 import { chatAuthenticationInterruption } from "./chat-authentication-interruption.js";
 import { browserChatMessages } from "./chat-message-projection.js";
 import {
@@ -886,27 +887,22 @@ export function parseClientTurnId(value: unknown): string | RouteResult | undefi
   return asParsedOrRouteResult<string>(value);
 }
 
-// eslint-disable-next-line complexity
-function sendRequestFromBody(body: Record<string, unknown>): SendDesktopChatRequest | RouteResult {
-  const chatId = typeof body.chatId === "string" ? body.chatId : "";
-  const projectPath = typeof body.projectPath === "string" ? body.projectPath : "";
-  if (chatId.length === 0 || projectPath.length === 0) {
-    return { status: 400, body: errorBody("BAD_REQUEST", "chatId and projectPath are required.") };
-  }
-  const content = typeof body.content === "string" ? body.content.trim() : "";
-  if (
-    content.length === 0 ||
-    content.length > MAX_DESKTOP_CHAT_INPUT_CHARS ||
-    Buffer.byteLength(content, "utf8") > MAX_DESKTOP_CHAT_INPUT_BYTES
-  ) {
-    return {
-      status: 400,
-      body: errorBody(
-        "BAD_REQUEST",
-        `content must be between 1 and ${String(MAX_DESKTOP_CHAT_INPUT_BYTES)} UTF-8 bytes.`,
-      ),
-    };
-  }
+function sendRequestExtras(
+  body: Record<string, unknown>,
+):
+  | Pick<
+      SendDesktopChatRequest,
+      | "memory"
+      | "expectedSkillSelectionRevision"
+      | "expectedGroundingScopeIdentity"
+      | "clientTurnId"
+      | "uiLanguage"
+      | "githubReviewPublication"
+    >
+  | RouteResult {
+  const review = githubChatReviewRequest(body);
+  if (review === undefined)
+    return { status: 400, body: errorBody("BAD_REQUEST", "Invalid GitHub review choice.") };
   const expectedSkillSelectionRevision = parseExpectedSkillSelectionRevision(
     body.expectedSkillSelectionRevision,
   );
@@ -920,6 +916,43 @@ function sendRequestFromBody(body: Record<string, unknown>): SendDesktopChatRequ
   );
   if (isRouteResult(expectedGroundingScopeIdentity)) return expectedGroundingScopeIdentity;
   return {
+    ...review,
+    memory,
+    ...(expectedSkillSelectionRevision === undefined ? {} : { expectedSkillSelectionRevision }),
+    ...(clientTurnId === undefined ? {} : { clientTurnId }),
+    ...(expectedGroundingScopeIdentity === undefined ? {} : { expectedGroundingScopeIdentity }),
+  };
+}
+
+function sendContent(input: unknown): string | RouteResult {
+  const content = typeof input === "string" ? input.trim() : "";
+  if (
+    content.length === 0 ||
+    content.length > MAX_DESKTOP_CHAT_INPUT_CHARS ||
+    Buffer.byteLength(content, "utf8") > MAX_DESKTOP_CHAT_INPUT_BYTES
+  ) {
+    return {
+      status: 400,
+      body: errorBody(
+        "BAD_REQUEST",
+        `content must be between 1 and ${String(MAX_DESKTOP_CHAT_INPUT_BYTES)} UTF-8 bytes.`,
+      ),
+    };
+  }
+  return content;
+}
+
+function sendRequestFromBody(body: Record<string, unknown>): SendDesktopChatRequest | RouteResult {
+  const chatId = typeof body.chatId === "string" ? body.chatId : "";
+  const projectPath = typeof body.projectPath === "string" ? body.projectPath : "";
+  if (chatId.length === 0 || projectPath.length === 0) {
+    return { status: 400, body: errorBody("BAD_REQUEST", "chatId and projectPath are required.") };
+  }
+  const content = sendContent(body.content);
+  if (isRouteResult(content)) return content;
+  const extras = sendRequestExtras(body);
+  if (isRouteResult(extras)) return extras;
+  return {
     chatId,
     projectPath,
     content,
@@ -930,11 +963,8 @@ function sendRequestFromBody(body: Record<string, unknown>): SendDesktopChatRequ
       body.attachmentIntent === CONVERSATION_IMAGE_DELIVERY_INTENT
         ? CONVERSATION_IMAGE_DELIVERY_INTENT
         : undefined,
-    memory,
     discussionMode: parseDiscussionMode(body.discussionMode),
-    ...(expectedSkillSelectionRevision === undefined ? {} : { expectedSkillSelectionRevision }),
-    ...(clientTurnId === undefined ? {} : { clientTurnId }),
-    ...(expectedGroundingScopeIdentity === undefined ? {} : { expectedGroundingScopeIdentity }),
+    ...extras,
   };
 }
 
@@ -1110,6 +1140,10 @@ function desktopChatTurnIdentityContent(
     documentContext: request.documentContext,
     attachments: request.attachments,
     discussionMode: request.discussionMode ?? null,
+    ...(request.uiLanguage === "de" ? { uiLanguage: "de" } : {}),
+    ...(request.githubReviewPublication === undefined
+      ? {}
+      : { githubReviewPublication: request.githubReviewPublication }),
   });
 }
 
@@ -2977,6 +3011,7 @@ async function prepareBufferedToolTurn(
       admitted.userMessage,
       signal,
       correlationId,
+      prepared.request,
     );
   } catch (error) {
     settleFailedChatPromptPreparation(deps, prepared, admitted, error, signal);

@@ -1054,3 +1054,33 @@ clean export of `e984b9daa` on 2026-12-04: all nine updater Chromium cases passe
 the three producer records were refreshed and pass `npm run check:update-ui-evidence`, the
 fourteen captures were kept, and the editor bundle evidence recorded there passes
 `npm run check:editor-release-evidence`.
+
+## GitHub review workflow labels — 2026-12-04 (#4629)
+
+The original nine Chromium cases passed in 1.7 minutes in an isolated Linux arm64 checkout of
+`43bbeac9d` with Node 26.13.1 and Liberation fonts. The three updater records bind the English and
+German catalogs from that run, and the freshness check passed. The same build passed Editor B1,
+B2 and B3 with a byte-identical committed editor bundle record.
+
+The next review changes to the English and German notices were measured from `771b840fc`. The same
+Linux arm64 image passed the nine Chromium cases in 1.7 minutes and the updater freshness check. The
+editor bundle passed B1, B2 and B3 with 424 files and the same measurement fingerprint.
+
+The localized review receipts changed again during review of #4629. The original nine Chromium
+cases passed in 1.6 minutes in Linux arm64 with Node 26.13.1. The three updater records bind the
+revised catalogs and pass the freshness gate. The Editor bundle record remained byte-identical.
+
+The English and German verified-reply labels were added during the review. The original nine
+Chromium cases passed in 1.3 minutes on macOS arm64 with the approved Node 26.13.1 release,
+including real BFF outage recovery. The three updater records bind the revised catalogs. The
+committed captures remain from the earlier Linux run.
+
+The audit follow-up added English and German wording for the publication decision and the review
+receipt. The complete nine-case producer passed in 1.6 minutes on Linux arm64 with Node 26.13.1,
+including real BFF outage recovery. The updater freshness and editor release checks passed. The
+three producer records bind the revised catalogs, and the published captures retain their renderer.
+
+The final label pass renamed the GitHub review details summary in English and German. The complete
+nine-case producer passed on Linux arm64 with Node 26.13.1, including real BFF outage recovery.
+The three producer records bind the revised catalogs and pass the freshness gate; the published
+captures are kept from the earlier run.

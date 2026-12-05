@@ -1564,7 +1564,7 @@ revoked authorization, a storage problem or an internal fault. Its correlation j
 transport and redacted diagnostic records. It carries no GitHub account, target URL, repository,
 credential reference, token or upstream response body.
 
-`github.transport.failed` records the closed `read` or `verify` phase and reason when the governed
+`github.transport.failed` records the closed `read`, `verify` or `write` phase and reason when the governed
 GitHub transport converts an exception into a connector outcome. Its correlation joins any
 gateway attempt, including when DNS admission or response projection fails outside the request.
 It carries no error message, upstream response, credential or endpoint.
@@ -1610,6 +1610,59 @@ under the same correlation before the page, reported another head or base, or th
 continuation belongs to could not be named. The correlation joins the request, provider and
 transport records without retaining the repository name, pull request number, author text or
 credential.
+
+`github.review.template` records the phase of a template operation, its source tier, a closed
+outcome, the read refusal or parse error code, and the count of paths, parse findings or matches.
+The selection phase records `template-not-selected` when a draft requests a named template that
+the current review session has yet to read. Events share the review's correlation. They contain
+no heading, instruction, filename, branch, repository, credential or review text.
+
+`github.review.facts` records whether the review summary was complete, incomplete, or refused.
+`unavailable` counts missing fact groups. The result event records the page number, evidence offset,
+links on the page, total link count, and the closed fact-block language. Chat supplies its UI language
+to the managed provider. A page may carry fewer than twenty entries to fit the result
+budget. The next page starts at the first unread entry. An incomplete result also records a closed refusal for
+each affected source (`files`, `runs`, `statuses`, `reviews` or `threads`). These events share a
+correlation and carry no fact values, file or check names, links, or review text.
+An expired summary snapshot or a legacy template continuation uses the closed
+`review-page-expired` reason. The continuation reference stays out of the Activity Log.
+
+The `github.review.facts` event also records the number of accepted and withheld risk statements
+when the summary card receives an assessment. The same scope and revision bind the risk links
+to the facts already read in the turn. The event carries no prose, evidence labels, IDs, or links.
+
+`github.review.workflow` records when Keiko stages or recalls a draft, runs its advisory template
+check, receives confirmation, submits a review or reply, and verifies the published text. The
+phase identifies the count. Staging counts omitted inputs. Refusals and uncertain outcomes carry
+the closed reason, and successful readbacks distinguish a reconciled effect. Every refused stage
+request records its closed reason (for example `empty-summary`, `escaped-line-breaks`, `too-long`,
+`template-not-selected`, `inline-anchor-invalid` or `keiko-limit`) and the supplied inline comment
+count. A blocked
+turn, capacity limit, or action identity conflict has a distinct refusal. A Workbench call with
+arguments that match a live grant and a missing or mismatched native identity records
+`confirmation-conflict` before provider dispatch. Readback records an advisory when the head or
+base revision changed or the current revision cannot be verified. The native creation receipt
+records a `response` event on the mutation journal before readback. The associated native ID is
+retained locally by that mutation invocation in the GitHub receipt table and stays out of the
+Activity Log. A missing receipt leaves
+the journal outcome `unknown`. A receipt without exact readback leaves the journal outcome
+`succeeded-unconfirmed`. Both use `outcome-unknown` in the review workflow. Exact readback settles
+the existing mutation row under its original effect identity. When GitHub omits an inline comment's
+line or side from the REST review, readback joins
+its native comment ID to the original anchor in the pull request's review threads. The fallback
+requests anchor metadata only. Native comment pages are bounded by the confirmed count. A
+byte-truncated page restarts the scan with a smaller page size before exact readback can settle.
+Cancellation or a refusal during outbound admission records `not-dispatched` in the mutation
+journal when the transport can prove the request stayed local. Once the write may have been sent,
+its outcome remains uncertain until readback settles it.
+When the Workbench GitHub relay cannot decode its request, `coding-runtime.mcp-relay`
+records a correlated `invalid-json` refusal. The managed MCP SDK supplies the protocol parse error.
+The ledger contains the closed reason and method.
+Connection metadata and credential storage faults before release keep their body-free diagnostic
+and settle the mutation as `not-dispatched`.
+`github.transport.write` marks the release of a request after its
+authority and credential check. These events carry no body, inline text, repository, account, endpoint, credential, or
+approval preview.
 
 `atlassian.credential.cleanup` records a failed vault rollback and the recovery of orphaned
 credential entries. Refusals carry a closed error kind. Recovery records the affected count

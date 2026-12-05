@@ -33,7 +33,7 @@ import {
   classifyAttachmentMime,
   MAX_ATTACHMENT_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
-import { useTranslate } from "@/lib/i18n";
+import { useLocale, useTranslate } from "@/lib/i18n";
 import { isSvgFile, SVG_TEXT_MIME } from "../composer/svgAttachment";
 import {
   clearChatScopeTransitions,
@@ -934,7 +934,10 @@ export type ChatSessionApi = UseChatSessionResult;
 // decouples the send from the async draft state. The field is content-only (the committed transcript,
 // already equal to what a typed message carries) — it adds NO audio and NO new wire field, preserving
 // exact context equivalence with the typed path.
+type GitHubReviewPublication = Parameters<typeof sendDesktopChat>[0]["githubReviewPublication"];
+
 interface SendMessageOptions {
+  readonly githubReviewPublication?: GitHubReviewPublication;
   // When present, this text is sent instead of the current draft. Trimmed and empty-guarded identically
   // to the draft path. The user's independent typed draft is preserved across a spoken turn.
   readonly text?: string;
@@ -982,6 +985,7 @@ interface CanonicalChatProjectTarget {
 }
 
 interface UngroundedSendRequest {
+  readonly githubReviewPublication?: GitHubReviewPublication;
   readonly retainPendingApproval: boolean;
   readonly expectedSkillSelectionRevision?: number | null | undefined;
   readonly chat: Chat;
@@ -1004,6 +1008,7 @@ function desktopChatInputForUngrounded(
     request;
   return {
     chatId: chat.id,
+    githubReviewPublication: request.githubReviewPublication,
     expectedSkillSelectionRevision: request.expectedSkillSelectionRevision,
     projectPath: project.path,
     content,
@@ -1022,6 +1027,7 @@ function desktopChatInputForUngrounded(
 }
 
 interface SendAttemptRequest {
+  readonly githubReviewPublication?: GitHubReviewPublication;
   readonly expectedSkillSelectionRevision?: number | null | undefined;
   readonly chat: Chat;
   readonly project: CanonicalChatProjectTarget;
@@ -1030,6 +1036,7 @@ interface SendAttemptRequest {
   readonly modelId: string;
   readonly signal: AbortSignal;
   readonly canonicalTarget: CanonicalVoiceSendTarget | undefined;
+  readonly attachmentSnapshot: readonly PendingAttachment[];
   readonly forceBuffered: boolean;
   readonly clientTurnId: string | undefined;
   readonly correlationId?: string;
@@ -1037,6 +1044,7 @@ interface SendAttemptRequest {
 
 interface GroundedSendRequest extends Pick<
   SendAttemptRequest,
+  | "githubReviewPublication"
   | "chat"
   | "content"
   | "optimisticId"
@@ -3354,6 +3362,15 @@ async function refreshScopeRefusedChat(
   }
 }
 
+/** Card actions carry only their typed choice and leave the composer's files staged. */
+function attachmentsForSend(
+  options: SendMessageOptions | undefined,
+  pending: readonly PendingAttachment[],
+): readonly PendingAttachment[] {
+  if (options?.githubReviewPublication !== undefined) return [];
+  return options?.canonicalVoiceTarget?.attachments ?? pending;
+}
+
 function clearsComposerDraft(options: SendMessageOptions | undefined): boolean {
   return options?.text === undefined || options.clearDraftOnAdmission === true;
 }
@@ -3591,6 +3608,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   // resolves the translator once and passes it down. Outside an I18nProvider this falls back to the
   // shipped English catalog rather than throwing, which keeps the pure-function tests provider-free.
   const t = useTranslate();
+  const uiLanguage = useLocale();
   const autoCreate = options.autoCreate ?? true;
   const loadMemoryAutonomyModeImpl = options.loadMemoryAutonomyModeImpl ?? loadMemoryAutonomyMode;
   const [state, setState] = useState<SessionState>(INITIAL_STATE);
@@ -4862,6 +4880,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       });
       const requestBody = {
         chatId: chat.id,
+        uiLanguage,
+        githubReviewPublication: request.githubReviewPublication,
         expectedSkillSelectionRevision: request.expectedSkillSelectionRevision,
         projectPath: project.path,
         content,
@@ -4909,7 +4929,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         );
       });
     },
-    [buildStreamHandlers, removeTempMessage],
+    [buildStreamHandlers, removeTempMessage, uiLanguage],
   );
 
   // Issue #152 Layer 3 — non-streaming fallback path (canStream=false or
@@ -4959,7 +4979,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         updateOwnedSendStatus(signal, "contacting");
         // Issue #148 — byte-bounded document context on the request body.
         const result = await sendDesktopChat(
-          desktopChatInputForUngrounded(request),
+          { ...desktopChatInputForUngrounded(request), uiLanguage },
           signal,
           request.correlationId,
           ...pendingLeaseOptOut(request.retainPendingApproval),
@@ -4997,7 +5017,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         stopConsentWatch();
       }
     },
-    [updateOwnedSendStatus, watchBufferedConsent],
+    [uiLanguage, updateOwnedSendStatus, watchBufferedConsent],
   );
 
   const sendUngrounded = useCallback(
@@ -5042,6 +5062,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       correlationId,
       expectedSkillSelectionRevision,
       retainPendingApproval,
+      githubReviewPublication,
     }: GroundedSendRequest): Promise<SendAttemptOutcome> => {
       // Copilot PR #258 finding: clear the previous answer at the START of a new send so a
       // stale citation block doesn't briefly flash next to the new question.
@@ -5057,6 +5078,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         const result = await askGrounded(
           {
             chatId: chat.id,
+            uiLanguage,
+            githubReviewPublication,
             content,
             modelId,
             memory,
@@ -5128,18 +5151,17 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         stopConsentWatch();
       }
     },
-    [canonicalVoiceProjectionRef, updateOwnedSendStatus, watchBufferedConsent],
+    [canonicalVoiceProjectionRef, uiLanguage, updateOwnedSendStatus, watchBufferedConsent],
   );
 
   const executeSendAttempt = useCallback(
     async (request: SendAttemptRequest): Promise<SendAttemptExecution> => {
-      const { chat, canonicalTarget, signal } = request;
+      const { chat, canonicalTarget, signal, attachmentSnapshot: staged } = request;
       const grounded = hasGroundingScope(chat);
       // #2843 — the ONLY route without an attachment channel is the grounded one: it derives context
       // from the repository / Knowledge Pod scope instead. A spoken turn is not a second reason to
       // drop supplemental context; ADR-0154 D1/D5 require it to carry the same context a typed turn
       // would, and the queue-captured snapshot binds exactly the files staged at handoff.
-      const staged = canonicalTarget?.attachments ?? pendingAttachments;
       const documentBundle = grounded
         ? { entries: [] as readonly ConversationDocumentContextWire[], disclosures: [] }
         : await buildDocumentContext(staged, signal);
@@ -5156,34 +5178,27 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // part of it. Unconditional on purpose: whichever caller arrives here with staged files,
       // the user is told rather than silently ignored.
       if (grounded && staged.length > 0) setError(GROUNDED_ATTACHMENT_DROPPED_NOTICE);
-      if (hasGroundedRouteScope(chat)) {
-        const terminal = await sendGrounded({
-          retainPendingApproval: canonicalTarget === undefined,
-          chat,
-          expectedSkillSelectionRevision: request.expectedSkillSelectionRevision,
-          content: request.content,
-          optimisticId: request.optimisticId,
-          modelId: request.modelId,
-          signal,
-          memory,
-          clientTurnId: request.clientTurnId,
-          correlationId: request.correlationId,
-        });
-        return { terminal, disclosures: documentBundle.disclosures, consumedAttachmentIds };
-      }
-      const ungroundedRequest: UngroundedSendRequest = {
+      const delivery = {
         retainPendingApproval: canonicalTarget === undefined,
+        githubReviewPublication: request.githubReviewPublication,
         chat,
         expectedSkillSelectionRevision: request.expectedSkillSelectionRevision,
-        project: request.project,
         content: request.content,
         optimisticId: request.optimisticId,
         modelId: request.modelId,
         signal,
-        documentContext: documentBundle.entries,
-        attachments,
         memory,
         clientTurnId: request.clientTurnId,
+      };
+      if (hasGroundedRouteScope(chat)) {
+        const terminal = await sendGrounded({ ...delivery, correlationId: request.correlationId });
+        return { terminal, disclosures: documentBundle.disclosures, consumedAttachmentIds };
+      }
+      const ungroundedRequest: UngroundedSendRequest = {
+        ...delivery,
+        project: request.project,
+        documentContext: documentBundle.entries,
+        attachments,
         ...(request.correlationId === undefined ? {} : { correlationId: request.correlationId }),
       };
       const terminal =
@@ -5196,7 +5211,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       buildAttachmentDescriptors,
       buildDocumentContext,
       buildMemoryRequest,
-      pendingAttachments,
       sendGrounded,
       sendUngrounded,
       sendUngroundedBuffered,
@@ -5536,6 +5550,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   const sendMessage = useCallback(
     async (options?: SendMessageOptions): Promise<SendMessageOutcome> => {
+      const attachmentSnapshot = attachmentsForSend(options, pendingAttachments);
       const admission = admitCurrentSource(
         resolveSendMessageAdmission({
           options,
@@ -5544,7 +5559,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           selectedModel: state.selectedModel,
           models: state.models,
           selectionUnavailable,
-          pendingAttachmentCount: pendingAttachments.length,
+          pendingAttachmentCount: attachmentSnapshot.length,
           sendInFlight: isInFlight(sendStatusRef.current),
         }),
       );
@@ -5604,7 +5619,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           modelId,
           signal: controller.signal,
           canonicalTarget,
+          attachmentSnapshot,
           forceBuffered: options?.forceBuffered === true,
+          githubReviewPublication: options?.githubReviewPublication,
           expectedSkillSelectionRevision,
           clientTurnId,
           ...(options?.correlationId === undefined ? {} : { correlationId: options.correlationId }),

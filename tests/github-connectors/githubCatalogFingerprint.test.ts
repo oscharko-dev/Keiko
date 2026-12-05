@@ -2,10 +2,11 @@ import { expect, it } from "vitest";
 import {
   githubChatDeclarations,
   githubReadOperations,
+  githubReviewThreadAnchorOperation,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { codingGitHubServerDefinition } from "../../packages/keiko-server/src/coding-runtime/codingGitHubPodMcp.js";
-import { GITHUB_CHAT_GUIDANCE } from "../../packages/keiko-server/src/github/chatCatalogRuntime.js";
+import { gitHubChatGuidance } from "../../packages/keiko-server/src/github/chatCatalogRuntime.js";
 
 it("preserves the complete GitHub read catalog and the declarations offered in Chat and Coding", () => {
   const operations = githubReadOperations().map(({ declaration, ...operation }) => {
@@ -24,6 +25,11 @@ it("preserves the complete GitHub read catalog and the declarations offered in C
   const fingerprint = sha256Hex(
     canonicalise({
       operations,
+      internalReadback: {
+        tool: githubReviewThreadAnchorOperation.tool,
+        identity: githubReviewThreadAnchorOperation.identity,
+        digest: githubReviewThreadAnchorOperation.contractDigest,
+      },
       chat,
       base: chat
         .filter(({ name }) => operations.some(({ tool }) => tool === name))
@@ -33,8 +39,8 @@ it("preserves the complete GitHub read catalog and the declarations offered in C
         description: coding.description,
         tools: Object.entries(coding.tools),
       },
-      guidance: GITHUB_CHAT_GUIDANCE,
+      guidance: { en: gitHubChatGuidance("en"), de: gitHubChatGuidance("de") },
     }),
   );
-  expect(fingerprint).toBe("2c7d0fb78a541df01ab032c5e87ed685a3b4e59cdfae18484792f8ee9ba033e2");
+  expect(fingerprint).toBe("96e68322ed1b6f60b85c93fc06e5f205b3fe6d66df6852c391f35ee69c8f98bd");
 });

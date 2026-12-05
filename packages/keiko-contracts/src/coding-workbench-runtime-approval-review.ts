@@ -16,6 +16,7 @@ import {
 import { CODING_WORKBENCH_RUNTIME_API_ID_MAX_CHARS } from "./coding-workbench-runtime-api.js";
 import { isPortableWorkspaceRelativePath } from "./workspace-contract-primitives.js";
 import { isMcpToolActionName } from "./mcp-servers.js";
+import { isGitHubReviewConfirmation, type GitHubReviewConfirmation } from "./github-connectors.js";
 
 /**
  * The governed edit changeset cap (ADR-0125 D3, `EDITOR_AGENT_CHANGESET_MAX_FILES`). The runtime
@@ -67,6 +68,8 @@ export interface CodingWorkbenchNativeActionReview {
    * instead of naming a native action. MODEL-SELECTED, display only, like `resources`.
    */
   readonly jira?: CodingWorkbenchNativeJiraWriteReview;
+  /** Exact staged review provided by the managed GitHub Pod; authenticated approval channel only. */
+  readonly githubReview?: GitHubReviewConfirmation;
 }
 
 /** What Jira itself called the ids of a call, from reads this run already made: [id, name]. */
@@ -305,8 +308,11 @@ function validateNativeActionReview(pending: Record<string, unknown>, errors: st
     errors.push("nativeAction must be an object");
     return;
   }
-  errors.push(...exactKeys(value, ["permission", "resources", "jira"], "nativeAction"));
+  errors.push(
+    ...exactKeys(value, ["permission", "resources", "jira", "githubReview"], "nativeAction"),
+  );
   if (value.jira !== undefined) validateNativeJiraReview(value.jira, errors);
+  validateNativeGitHubReview(value, errors);
   if (!isMcpToolActionName(value.permission))
     validateSafeId(value.permission, "nativeAction.permission", errors, 64);
   if (!validNativeResources(value.resources))
@@ -319,6 +325,12 @@ function validateNativeActionReview(pending: Record<string, unknown>, errors: st
   }
   // Edit asks also carry their contained paths; other native actions carry none.
   if (pending.paths.length > 0) validateReviewPaths(pending.paths, errors);
+}
+
+function validateNativeGitHubReview(value: Record<string, unknown>, errors: string[]): void {
+  if (value.githubReview === undefined) return;
+  if (!isGitHubReviewConfirmation(value.githubReview) || value.jira !== undefined)
+    errors.push("nativeAction.githubReview must be an exact GitHub review preview");
 }
 
 function validateGitBranchReview(pending: Record<string, unknown>, errors: string[]): void {

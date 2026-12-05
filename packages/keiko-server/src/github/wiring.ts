@@ -5,6 +5,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   requestGatewayGitHubRead,
+  requestGatewayGitHubWrite,
   verifyGatewayGitHubConnection,
   type GitHubGatewayHttpOptions,
 } from "@oscharko-dev/keiko-connector-runtime";
@@ -20,6 +21,8 @@ import {
 import type {
   GitHubHttpReadResult,
   GitHubOperationRequest,
+  GitHubReviewWriteRequest,
+  GitHubReviewWriteResult,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
 import {
@@ -62,6 +65,11 @@ export interface GitHubConnectionRuntime {
     operation: GitHubOperationRequest,
     context: ReadContext,
   ) => Promise<GitHubHttpReadResult>;
+  readonly write?: (
+    identity: Identity,
+    operation: GitHubReviewWriteRequest,
+    context: ReadContext,
+  ) => Promise<GitHubReviewWriteResult>;
 }
 
 interface GitHubRuntimeOptions extends OpenConnectorCredentialVaultOptions {
@@ -146,6 +154,40 @@ function createConnectionRequest(
   };
 }
 
+function createConnectionWrite(
+  options: GitHubRuntimeOptions,
+  execution: GitHubConnectionExecution,
+): NonNullable<GitHubConnectionRuntime["write"]> {
+  return async (identity, operation, context): Promise<GitHubReviewWriteResult> => {
+    let connection: ReturnType<GitHubConnectionExecution["read"]>;
+    try {
+      connection = execution.read(identity);
+    } catch (error) {
+      if (error instanceof GitHubConnectionStorageError)
+        return { kind: "storage-unavailable", error, notDispatched: true };
+      throw error;
+    }
+    if (connection === undefined || !context.current())
+      return { kind: "stale-connection", notDispatched: true };
+    const endpoints = githubConnectionEndpoints(connection.view.baseUrl);
+    if (endpoints === undefined)
+      return { kind: "transport-failure", reason: "target-refused", notDispatched: true };
+    return requestGatewayGitHubWrite(
+      gatewayOptions(
+        options,
+        () =>
+          context.current()
+            ? execution.resolveForExecution(identity, context.correlationId)
+            : undefined,
+        context.signal,
+        context.correlationId,
+      ),
+      { endpoints, addressClass: connection.addressClass },
+      operation,
+    );
+  };
+}
+
 // A retirement intent is written before the metadata it protects, so a journal that cannot be
 // written fails the request as connection storage, like the metadata write it precedes.
 function retirementJournal(
@@ -209,6 +251,7 @@ export function createGitHubConnectionRuntime(
     retireWithinPodWriteLease: execution.retireWithinLease,
     promoteWithinPodWriteLease: execution.promoteWithinLease,
     request: createConnectionRequest(options, execution),
+    write: createConnectionWrite(options, execution),
   };
 }
 

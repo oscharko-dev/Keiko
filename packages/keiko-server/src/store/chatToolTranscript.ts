@@ -4,17 +4,17 @@ import {
   type JiraOperationBinding,
 } from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
+import { gitHubReviewApprovalDigest } from "../github/reviewApprovalDigest.js";
 import type { DatabaseSync } from "node:sqlite";
-import type {
-  ChatClaimNotice,
-  ChatToolBatchProgress,
-  ChatToolContextElision,
-  ChatToolExchange,
-  ChatToolTranscript,
-  ChatToolTurnEnd,
-  ChatToolTurnEndReason,
-} from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
+  type ChatClaimNotice,
+  type ChatToolBatchProgress,
+  type ChatToolContextElision,
+  type ChatToolExchange,
+  type ChatToolTranscript,
+  type ChatToolTurnEnd,
+  type ChatToolTurnEndReason,
+  type ConnectorMutationOutcome,
   CHAT_TOOL_BATCH_TOOL_NAME,
   isChatClaimNotice,
   isChatToolBatchProgress,
@@ -35,7 +35,6 @@ import {
   JIRA_MUTATION_OUTCOMES,
   JIRA_MUTATION_OPERATIONS,
   JIRA_MANAGED_READ_TOOLS,
-  type JiraMutationOutcome,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type {
   ToolDescriptor,
@@ -69,7 +68,7 @@ export type ChatToolTranscriptUpdate =
       readonly nativeArgumentsDigest?: string;
       readonly result: ToolResultEnvelope;
       readonly binding: ToolResultValidationBinding;
-      readonly mutationOutcome?: JiraMutationOutcome;
+      readonly mutationOutcome?: ConnectorMutationOutcome;
     }
   | {
       readonly kind: "started";
@@ -84,7 +83,7 @@ export type ChatToolTranscriptUpdate =
       readonly callId: string;
       readonly result: ToolResultEnvelope;
       readonly binding?: ToolResultValidationBinding;
-      readonly mutationOutcome?: JiraMutationOutcome;
+      readonly mutationOutcome?: ConnectorMutationOutcome;
       readonly draftProgress?: Readonly<Record<string, unknown>>;
     }
   | {
@@ -344,6 +343,8 @@ function approvalActionDigest(
   sourceDigest?: string,
   humanInputRevision?: string,
 ): string {
+  if (approval.kind === "mcp-chat-write" && approval.githubReview !== undefined)
+    return gitHubReviewApprovalDigest(approval.operation, argumentsDigest, approval.githubReview);
   return approval.kind === "jira-chat-write"
     ? jiraOperationActionDigest(
         approval.operation,
