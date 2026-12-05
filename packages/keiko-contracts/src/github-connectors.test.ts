@@ -232,6 +232,10 @@ describe("GitHub write approval receipts in Chat", () => {
     ).toBe(false);
   });
 
+  it("rejects a missing native mutation preview", () => {
+    expect(isGitHubMutationConfirmation(undefined)).toBe(false);
+  });
+
   it("rejects the generic GitHub dispatcher and an unknown GitHub preview", () => {
     expect(validateChatToolWriteApprovalView({ ...approval, operation: "github.write" }).ok).toBe(
       false,
@@ -293,6 +297,7 @@ describe("GitHub connector approval targets", () => {
     strategy: "merge-commit",
   };
   it.each([
+    ["empty head", { headSha: "" }],
     ["short head", { headSha: "a".repeat(39) }],
     ["long head", { headSha: "a".repeat(41) }],
     ["uppercase head", { headSha: "A".repeat(40) }],
@@ -317,9 +322,12 @@ describe("GitHub connector approval targets", () => {
     ).toBe(false);
   });
 
-  it.each([1.5, Number.MAX_SAFE_INTEGER + 1, "7"])("rejects repository ID %s", (repositoryId) => {
-    expect(
-      isGitHubMutationConfirmation({ ...change, repository: "fixture/project", repositoryId }),
-    ).toBe(false);
-  });
+  it.each([-1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1, "7"])(
+    "rejects repository ID %s",
+    (repositoryId) => {
+      expect(
+        isGitHubMutationConfirmation({ ...change, repository: "fixture/project", repositoryId }),
+      ).toBe(false);
+    },
+  );
 });
