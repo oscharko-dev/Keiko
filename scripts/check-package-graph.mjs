@@ -46,6 +46,18 @@ const ALLOWED_WORKSPACE_DEPENDENCIES = new Map([
       "@oscharko-dev/keiko-model-gateway",
     ],
   ],
+  [
+    "@oscharko-dev/keiko-connector-mcp",
+    [
+      "@oscharko-dev/keiko-activity-log",
+      "@oscharko-dev/keiko-connector-runtime",
+      "@oscharko-dev/keiko-connectors",
+      "@oscharko-dev/keiko-contracts",
+      "@oscharko-dev/keiko-mcp",
+      "@oscharko-dev/keiko-security",
+      "@oscharko-dev/keiko-tool-catalog",
+    ],
+  ],
   ["@oscharko-dev/keiko-mcp", ["@oscharko-dev/keiko-contracts", "@oscharko-dev/keiko-security"]],
   ["@oscharko-dev/keiko-contracts", []],
   [

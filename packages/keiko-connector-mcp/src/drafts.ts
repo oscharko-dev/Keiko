@@ -41,6 +41,32 @@ function records(db: DatabaseSync): ConnectorDraftRecords {
   };
 }
 
+function atomic<Args extends unknown[], Result>(
+  db: DatabaseSync,
+  operation: (...args: Args) => Result,
+): (...args: Args) => Result {
+  return (...args): Result => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = operation(...args);
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      if (db.isTransaction) db.exec("ROLLBACK");
+      throw error;
+    }
+  };
+}
+
 export function persistedDrafts(db: DatabaseSync): ConnectorDraftStore {
-  return createConnectorDraftStore({ records: records(db) });
+  const drafts = createConnectorDraftStore({ records: records(db) });
+  // Reads can sweep expired records or renew a draft. Serialize them with appends across clients.
+  return {
+    ...drafts,
+    append: atomic(db, drafts.append),
+    get: atomic(db, drafts.get),
+    peek: atomic(db, drafts.peek),
+    latest: atomic(db, drafts.latest),
+    complete: atomic(db, drafts.complete),
+  };
 }

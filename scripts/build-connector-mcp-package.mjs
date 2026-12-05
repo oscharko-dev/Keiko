@@ -17,13 +17,18 @@ import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const output = join(root, "dist", "standalone-mcp");
+const output = join(root, ".keiko", "standalone-mcp");
 const workspace = join(root, "packages");
 const entryDirectory = join(workspace, "keiko-connector-mcp", "dist");
 const entries = { "keiko-jira-mcp": "jira.js", "keiko-github-mcp": "github.js" };
 const internal = "@oscharko-dev/keiko-";
 const forbiddenModule = /(?:^|\/)keiko-(?:server|ui|cli|editor)(?:\/|$)/u;
-const forbiddenDependency = /^(?:openai|@anthropic-ai\/|@ai-sdk\/|@openrouter\/|@google\/genai)/u;
+const allowedDependencies = new Set([
+  "@modelcontextprotocol/server",
+  "ajv",
+  "ajv-formats",
+  "marked",
+]);
 
 async function manifest(path) {
   return JSON.parse(await readFile(join(path, "package.json"), "utf8"));
@@ -47,7 +52,7 @@ function emittedDependencies(chunks) {
     for (const specifier of [...chunk.imports, ...chunk.dynamicImports]) {
       if (isBuiltin(specifier) || generated.has(specifier.replace(/^\.\//u, ""))) continue;
       const name = packageName(specifier);
-      if (name.startsWith(internal) || /^[./]/u.test(name) || forbiddenDependency.test(name))
+      if (!allowedDependencies.has(name))
         throw new Error(`The connector bundle has a forbidden import: ${specifier}`);
       imports.add(name);
     }
@@ -119,13 +124,17 @@ export async function buildConnectorPackage(destination = output) {
       repository: rootManifest.repository,
       engines: rootManifest.engines,
       bin: Object.fromEntries(Object.keys(entries).map((name) => [name, `./${name}.mjs`])),
-      files: ["*.mjs", "README.md", "LICENSE"],
+      files: ["*.mjs", "README.md", "LICENSE", "NOTICE", "TRADEMARKS.md"],
       dependencies,
       publishConfig: { access: "public" },
     };
     await writeFile(join(staging, "package.json"), `${JSON.stringify(published, null, 2)}\n`);
     await copyFile(join(root, "docs", "standalone-connector-mcp.md"), join(staging, "README.md"));
-    await copyFile(join(root, "LICENSE"), join(staging, "LICENSE"));
+    await Promise.all(
+      ["LICENSE", "NOTICE", "TRADEMARKS.md"].map((name) =>
+        copyFile(join(root, name), join(staging, name)),
+      ),
+    );
     const npm = hostNpmInvocation(resolveHostExecutable("npm"));
     const packed = execFileSync(
       npm.command,

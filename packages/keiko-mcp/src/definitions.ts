@@ -79,7 +79,11 @@ function admittedInputSchema(schema: CatalogJsonObject): boolean {
   );
 }
 
-const ANNOTATION_HINT_KEYS: ReadonlySet<string> = new Set(["openWorldHint", "idempotentHint"]);
+const ANNOTATION_HINT_KEYS: ReadonlySet<string> = new Set([
+  "openWorldHint",
+  "idempotentHint",
+  "readOnlyHint",
+]);
 function validMetadata(
   tool: Pick<ManagedMcpTool<ManagedMcpInvocationContext>, "title" | "annotations">,
 ): boolean {
@@ -100,7 +104,10 @@ function validHints(hints: unknown): boolean {
       hints !== null &&
       !Array.isArray(hints) &&
       Object.entries(hints).every(
-        ([key, value]) => ANNOTATION_HINT_KEYS.has(key) && typeof value === "boolean",
+        ([key, value]) =>
+          ANNOTATION_HINT_KEYS.has(key) &&
+          typeof value === "boolean" &&
+          (key !== "readOnlyHint" || !value),
       ))
   );
 }
@@ -131,7 +138,7 @@ export function toolDefinition<Context extends ManagedMcpInvocationContext>(
 
 function protocolAnnotations(tool: ManagedMcpToolDeclaration): NonNullable<Tool["annotations"]> {
   return {
-    readOnlyHint: tool.risk === "read",
+    readOnlyHint: tool.annotations?.readOnlyHint ?? tool.risk === "read",
     idempotentHint: tool.annotations?.idempotentHint ?? tool.risk === "read",
     destructiveHint: tool.risk === "write",
     openWorldHint: tool.annotations?.openWorldHint ?? true,

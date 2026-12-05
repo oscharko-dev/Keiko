@@ -367,7 +367,7 @@ node scripts/testing/github-chat-lab/mcp-client.mjs \
 ```
 
 The client supports the managed protocol revision `2026-07-28` and the legacy revisions
-`2025-11-25`, `2025-06-18` and `2025-03-26`. Modern discovery uses `server/discover` with
+`2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` and `2024-10-07`. Modern discovery uses `server/discover` with
 per-request metadata. Legacy discovery uses `initialize` and verifies the returned revision before
 sending `notifications/initialized`.
 
@@ -378,6 +378,47 @@ listing, and checks a synthetic tool result for every claimed revision.
 npm run build:packages
 npx vitest run scripts/__tests__/github-chat-lab-mcp.test.mjs
 ```
+
+## Milestone 3 standalone qualification
+
+On 2026-12-05, the tarball from `246b6e79f` was installed independently of Keiko.
+The scripted client negotiated all six revisions, listed the default tool profiles and read
+the exact synthetic Jira issue and GitHub pull request in each revision.
+The standard Jira and GitHub catalogs each advertised four tools and used 6,924 and 7,571
+serialized bytes respectively. Jira search succeeded through a separate discover, describe,
+and digest-bound execute sequence.
+
+| Platform and runtime                     | MCP client           | Jira list and read | GitHub list and read |
+| ---------------------------------------- | -------------------- | ------------------ | -------------------- |
+| macOS arm64, Node 26.13.1                | MCP Inspector 2.18.0 | Pass               | Pass                 |
+| macOS arm64, Node 26.13.1                | MCP Tools 0.7.1      | Pass               | Pass                 |
+| Windows 11 ARM64 guest, Node 26.13.1 x64 | MCP Inspector 2.18.0 | Pass               | Pass                 |
+| Windows 11 ARM64 guest, Node 26.13.1 x64 | MCP Tools 0.7.1      | Pass               | Pass                 |
+
+The Windows runs exercise x64 code under emulation in the documented
+[#4374 guest](windows-vm-cross-test-machine.md). MCP Inspector and MCP Tools use independent
+client implementations. The package was installed with npm lifecycle scripts disabled on both
+platforms. The [package smoke test](../../scripts/__tests__/standalone-mcp-package.test.mjs)
+checks the pack list, manifest and approved runtime dependency set.
+
+The live GitHub review profile selected one template from the repository default branch
+and staged a draft with three headings. The heading structure SHA-256 was
+`2e9327c9a1a96e8ecbcc4baa59a5428b112efbbfa20031c0877a7a136b5430d0`. The run made zero
+publications. The hermetic provider test compares the exact confirmation request to the
+staged target and body, declines when confirmation is unavailable, and confirms a single
+native effect and receipt under retry. A person-confirmed live submission and the direct
+comparison to a Keiko review of the same target remain open.
+
+### Person-confirmed review
+
+In the private lab, open two client sessions against the same synthetic pull request and
+default-branch template. Stage a draft in ordinary Keiko Chat and stage a draft through the
+standalone server. Compare the ordered template headings, deterministic fact block and
+provenance line. In a separate standalone write profile, open the exact draft confirmation
+using an MCP client with form elicitation. The reviewer checks the target, head, kind and text
+and accepts once. Independently query GitHub's review endpoint. Record the outcome,
+heading count and structural digest, confirmation result, and native effect count. Keep the
+drafts, credentials and native response bodies in the private lab.
 
 ## Milestone 2 qualification receipts
 

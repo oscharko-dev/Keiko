@@ -1,4 +1,6 @@
+import type { Readable, Writable } from "node:stream";
 import {
+  ProtocolErrorCode,
   isInitializeRequest,
   isJSONRPCRequest,
   isJSONRPCResultResponse,
@@ -11,6 +13,13 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 export class ConnectorStdioTransport extends StdioServerTransport {
   #offered: { readonly id: RequestId; readonly form: boolean } | undefined;
   #forms: boolean | undefined;
+
+  public constructor(
+    private readonly protect: (text: string) => void,
+    streams?: { readonly input: Readable; readonly output: Writable },
+  ) {
+    super(streams?.input, streams?.output);
+  }
 
   public get legacyForms(): boolean | undefined {
     return this.#forms;
@@ -35,13 +44,37 @@ export class ConnectorStdioTransport extends StdioServerTransport {
   }
 
   public override send(message: JSONRPCMessage): Promise<void> {
+    const frame = this.#checkedFrame(message);
     const offer = this.#offered;
-    if (offer !== undefined && isJSONRPCResultResponse(message) && message.id === offer.id) {
-      const { protocolVersion } = message.result;
+    if (offer !== undefined && isJSONRPCResultResponse(frame) && frame.id === offer.id) {
+      const { protocolVersion } = frame.result;
       this.#forms =
         offer.form && (protocolVersion === "2025-11-25" || protocolVersion === "2025-06-18");
       this.#offered = undefined;
     }
-    return super.send(message);
+    return super.send(frame);
+  }
+
+  #checkedFrame(message: JSONRPCMessage): JSONRPCMessage {
+    let id: RequestId | undefined;
+    try {
+      if ("id" in message && message.id !== undefined) {
+        this.protect(JSON.stringify(message.id));
+        id = message.id;
+      }
+      this.protect(JSON.stringify(message));
+      return message;
+    } catch {
+      const reportProtocolError = this.onerror;
+      reportProtocolError?.(new Error("The connector refused a credential-bearing MCP frame"));
+      return {
+        jsonrpc: "2.0",
+        ...(id === undefined ? {} : { id }),
+        error: {
+          code: ProtocolErrorCode.InternalError,
+          message: "The connector refused private protocol content.",
+        },
+      };
+    }
   }
 }

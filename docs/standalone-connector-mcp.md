@@ -8,7 +8,8 @@ GitHub connects to GitHub.com, Enterprise Cloud with data residency, or Enterpri
 
 Use the Node version required by the package. Once published, install it with
 `npm install --global @oscharko-dev/keiko-mcp-connectors`. During qualification, install the
-local tarball built by `npm run package:standalone-mcp`. The two commands are `keiko-jira-mcp`
+local tarball built by `npm run package:standalone-mcp` under `.keiko/standalone-mcp`.
+The two commands are `keiko-jira-mcp`
 and `keiko-github-mcp`. On Windows, use the installed command shim or configure the client to
 start `node` with the absolute path to the matching installed `.mjs` entry.
 

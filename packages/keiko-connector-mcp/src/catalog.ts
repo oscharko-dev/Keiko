@@ -129,7 +129,7 @@ function dispatch(
 }
 
 function execTool(name: string, effect: Effect, operations: Operations): Tool {
-  return tool(
+  const executor = tool(
     name,
     effect,
     `Execute one described ${effect} by its operation identity, contract digest and typed arguments.`,
@@ -140,6 +140,10 @@ function execTool(name: string, effect: Effect, operations: Operations): Tool {
     ]),
     (args, context) => dispatch(operations, effect, args, context),
   );
+  // The read executor can stage drafts. Its remote write admission still uses the operation risk.
+  return effect === "read"
+    ? { ...executor, annotations: { readOnlyHint: false, idempotentHint: false } }
+    : executor;
 }
 
 function registered(provider: Provider, writesEnabled: boolean): Operations {

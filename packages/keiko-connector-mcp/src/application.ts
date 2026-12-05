@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { KEIKO_PRODUCT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
+import { SafeArtifactFileError } from "@oscharko-dev/keiko-security/fs-hardening";
 import {
   serveConnectorStdio,
   type ConnectorMcpInvocation,
@@ -30,6 +31,13 @@ export interface ApplicationPorts {
 
 function diagnostics(message: string): void {
   process.stderr.write(`Keiko connector: ${message}\n`);
+}
+
+function startupGuidance(error: unknown): string {
+  if (error instanceof InputError) return error.guidance;
+  if (error instanceof SafeArtifactFileError && error.kind === "permission-unsafe")
+    return "Limit the configuration and credential files to their owner and try again.";
+  return "Startup failed. Check the configuration and access to its local files.";
 }
 
 function closeWhenDone(
@@ -91,11 +99,7 @@ export async function runConnector<Config extends Configuration>(
       recordStandalone(state.log, connector, startup, "startup", "failed");
       state.close();
     }
-    diagnostics(
-      error instanceof InputError
-        ? error.guidance
-        : "Startup failed. Check the configuration and access to its local files.",
-    );
+    diagnostics(startupGuidance(error));
     process.exitCode = 1;
   }
 }

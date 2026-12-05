@@ -100,12 +100,29 @@ it("reuses Jira reads and template admission, and preserves a lost create across
   const app = (): ConnectorApplication =>
     composeJira(config, { state, credential }, remote.fetchImpl);
   try {
-    const tools = app().provider.tools();
+    const application = app();
+    expect(await application.templates(new AbortController().signal)).toMatchObject([
+      { markdown: RULE, identity: expect.stringMatching(/^[a-f0-9]{64}$/u) as unknown },
+    ]);
+    const tools = application.provider.tools();
     const read = tools.find(({ name }) => name === "jira_issue");
+    const discover = tools.find(({ name }) => name === "connector_discover");
     const describe = tools.find(({ name }) => name === "connector_describe");
     const write = tools.find(({ name }) => name === "connector_execute_write");
     expect(await read?.execute({ issueKey: "SYN-1" }, context())).toMatchObject({
       data: { items: [{ key: "SYN-1", summary: SYNTHETIC_ISSUE.fields.summary }] },
+    });
+    expect(await discover?.execute({ query: "search" }, context())).toMatchObject({
+      data: {
+        operations: expect.arrayContaining([
+          {
+            tool: "jira_search",
+            effect: "read",
+            operation: "keiko.jira.search",
+            contractDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) as unknown,
+          },
+        ]) as unknown,
+      },
     });
     const description = await describe?.execute({ operation: "keiko.jira.create" }, context());
     const digest = description?.data.contractDigest;

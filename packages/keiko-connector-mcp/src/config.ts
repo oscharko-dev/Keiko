@@ -221,6 +221,14 @@ export function loadConfiguration<T>(
     throw new InputError(
       "Start the connector with --config and an absolute path to the owner-private JSON file.",
     );
-  const value: unknown = JSON.parse(readPrivateFile(configFile, 65_536));
+  const contents = readPrivateFile(configFile, 65_536);
+  let value: unknown;
+  try {
+    value = JSON.parse(contents);
+  } catch (error) {
+    if (error instanceof SyntaxError)
+      throw new InputError("Provide valid JSON in the connector configuration file.");
+    throw error;
+  }
   return parse(value, dirname(configFile));
 }

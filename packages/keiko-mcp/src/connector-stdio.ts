@@ -354,13 +354,13 @@ export function serveConnectorStdio(options: ConnectorStdioOptions): {
     registrySha256: sha256Hex(definitionIdentity(tools.map(toolDefinition))),
   };
   const confirmations = createConnectorConfirmations();
-  const transport = new ConnectorStdioTransport(options.streams?.input, options.streams?.output);
   const runtime = {
     activity,
     confirmations,
     writesEnabled: options.writesEnabled,
     protect: options.assertNoCredential ?? ((): undefined => undefined),
   };
+  const transport = new ConnectorStdioTransport(runtime.protect, options.streams);
   return serveStdio(
     ({ era }): McpServer => {
       const server = new McpServer(options.server, {

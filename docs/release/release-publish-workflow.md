@@ -7,7 +7,7 @@ This repository has a dedicated, human-authorized release workflow at
 
 The Jira and GitHub stdio servers have a separate npm distribution,
 `@oscharko-dev/keiko-mcp-connectors`. Build the qualification tarball with
-`npm run package:standalone-mcp`. The output under `dist/standalone-mcp` contains both
+`npm run package:standalone-mcp`. The output under `.keiko/standalone-mcp` contains both
 entry points and their install instructions. The build neither starts Keiko nor publishes
 the package. The release owner decides how to bootstrap its first npm publication.
 See the [installation and configuration guide](../standalone-connector-mcp.md).

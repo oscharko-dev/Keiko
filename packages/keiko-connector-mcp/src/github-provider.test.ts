@@ -55,7 +55,7 @@ function fixtureBody(path: string): unknown {
     ["/status", { statuses: [] }],
     ["/files", []],
     ["/comments", []],
-    ["/8", { id: 8, full_name: "team/project", node_id: "SYN_NODE" }],
+    ["/8", { id: 8, full_name: "team/project", node_id: "SYN_NODE", default_branch: "main" }],
   ]);
   for (const [suffix, body] of responses) if (path.endsWith(suffix)) return body;
   if (path.endsWith("/review.md")) {
@@ -189,6 +189,9 @@ it("keeps the review profile scoped and ignores embedded requests to publish", a
     expect(await read?.execute({ number: 2 }, call(noConfirmation))).toMatchObject({
       data: { items: [{ number: 2, title: PULL.title }] },
     });
+    expect(await app.templates(new AbortController().signal)).toMatchObject([
+      { title: "Team Review", identity: expect.stringMatching(/^[a-f0-9]{64}$/u) as unknown },
+    ]);
     expect(tools.map(({ name }) => name)).not.toContain("connector_execute_write");
     expect(f.fixtureRemote.deliveries).toEqual([]);
   } finally {

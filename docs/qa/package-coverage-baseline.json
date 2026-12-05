@@ -31,14 +31,14 @@
     },
     "keiko-connector-mcp": {
       "files": 17,
-      "uncoveredFiles": 4,
-      "uncoveredLines": 173,
-      "totalLines": 467,
+      "uncoveredFiles": 3,
+      "uncoveredLines": 125,
+      "totalLines": 497,
       "coverage": {
-        "lines": 62.96,
-        "statements": 61.96,
-        "branches": 55.1,
-        "functions": 70.86
+        "lines": 74.85,
+        "statements": 73.25,
+        "branches": 64.69,
+        "functions": 80.5
       }
     },
     "keiko-connector-runtime": {

@@ -16,18 +16,15 @@ interface Custody {
   readonly assertNoCredential: (text: string) => void;
 }
 
-function assertWindowsPrivacy(file: string, descriptor: number, log: SecurityLogSink): void {
+function assertCredentialPrivacy(file: string, descriptor: number, log: SecurityLogSink): void {
+  // The safe file opener enforces Unix ownership and permissions.
   if (process.platform !== "win32") return;
+  const stat = fstatSync(descriptor, { bigint: true });
   const inspection = inspectWindowsOwnerPrivateFiles([file], { securityLogSink: log });
   const facts = inspection.files[0];
   if (
     facts === undefined ||
-    windowsOwnerPrivateVerdict(
-      facts,
-      inspection.principal,
-      fstatSync(descriptor, { bigint: true }),
-      "none",
-    ).kind !== "owner-private"
+    windowsOwnerPrivateVerdict(facts, inspection.principal, stat, "none").kind !== "owner-private"
   )
     throw new InputError("Limit access to the credential file to its owner and try again.");
 }
@@ -41,7 +38,7 @@ function readReference(ref: CredentialReference, log: SecurityLogSink): string |
     }
     case "file":
       return readPrivateFile(ref.path, 4096, (descriptor) => {
-        assertWindowsPrivacy(ref.path, descriptor, log);
+        assertCredentialPrivacy(ref.path, descriptor, log);
       }).trim();
     case "keychain": {
       const read = readMacosKeychainSecret(ref.service, ref.account, { sink: log });

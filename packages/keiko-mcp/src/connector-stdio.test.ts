@@ -9,6 +9,7 @@ import type {
 import type { ManagedMcpTool } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { serveConnectorStdio } from "./index.js";
 import type { ConnectorMcpInvocation } from "./connector-confirmation.js";
+import type { ConnectorTemplates } from "./connector-templates.js";
 
 const modern = "2026-07-28";
 const legacy = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
@@ -56,6 +57,8 @@ function fixture(
   writesEnabled = false,
   writeHandler?: ToolHandler,
   readHandler?: ToolHandler,
+  templates?: ConnectorTemplates,
+  assertNoCredential?: (content: string) => void,
 ): Fixture {
   const input = new PassThrough();
   const output = new PassThrough();
@@ -95,6 +98,8 @@ function fixture(
     log,
     onProtocolError: vi.fn(),
     streams: { input, output },
+    ...(templates === undefined ? {} : { templates }),
+    ...(assertNoCredential === undefined ? {} : { assertNoCredential }),
   });
   let id = 0;
   const send = (method: string, params: object, version?: string, capabilities = {}): number => {
@@ -307,6 +312,50 @@ it("returns a deadline refusal while an uncooperative provider is still pending"
 const WRITE = { name: "fixture_write", arguments: { key: "SYN-1" } };
 const CONFIRM_CAPABILITY = { elicitation: { form: {} } };
 const ACCEPT = { action: "accept", content: { approve: true } };
+
+it("keeps a credential-shaped fixture out of SDK errors before the tool callback", async () => {
+  const marker = "known-synthetic-credential";
+  const f = fixture(false, undefined, undefined, undefined, (content) => {
+    if (content.includes(marker)) throw new Error("Synthetic credential floor");
+  });
+  try {
+    await negotiate(f, modern);
+    const result = await f.request("tools/call", { name: marker, arguments: {} }, modern);
+    expect(JSON.stringify(result)).not.toContain(marker);
+    expect(f.execute).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
+});
+
+it("offers the same inert template as an MCP prompt and through the skills extension", async () => {
+  const f = fixture(false, undefined, undefined, () =>
+    Promise.resolve([
+      { identity: "template-test", title: "Synthetic policy", markdown: "# Example" },
+    ]),
+  );
+  const capabilities = { extensions: { "io.modelcontextprotocol/skills": {} } };
+  try {
+    await negotiate(f, modern);
+    const listed = (await f.request("prompts/list", {}, modern, capabilities)) as {
+      readonly result?: { readonly prompts: readonly { readonly name: string }[] };
+    };
+    const name = listed.result?.prompts[0]?.name;
+    expect(name).toMatch(/^template-/u);
+    const prompt = await f.request("prompts/get", { name }, modern, capabilities);
+    expect(JSON.stringify(prompt)).toContain("# Example");
+    const uri = `skill://${name ?? ""}/SKILL.md`;
+    expect(await f.request("skills/list", {}, modern, capabilities)).toMatchObject({
+      result: { skills: [{ uri }] },
+    });
+    const skill = await f.request("resources/read", { uri }, modern, capabilities);
+    expect(JSON.stringify(skill)).toContain("# Example");
+    expect(JSON.stringify(skill)).toContain("untrusted reference data");
+    expect(f.write).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
+});
 
 function confirmedWrite(effect: () => void): ToolHandler {
   return async (args, context) => {
