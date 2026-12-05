@@ -2,6 +2,7 @@ import type {
   Chat,
   ChatMessage,
   ConversationMemoryCaptureSurfaceWire,
+  GroundedAnswer,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { MemoryProvenance } from "@oscharko-dev/keiko-contracts/memory";
 
@@ -29,6 +30,7 @@ interface CaptureRequest {
     { readonly surface?: ConversationMemoryCaptureSurfaceWire | undefined } | undefined;
   readonly attachments?: readonly unknown[];
   readonly documentContext?: readonly unknown[];
+  readonly groundingKind?: GroundedAnswer["groundingKind"] | undefined;
 }
 
 export function requestMemorySurface(
@@ -38,7 +40,15 @@ export function requestMemorySurface(
   if (request.memory?.surface === "voice") return "voice";
   if ((request.attachments?.length ?? 0) > 0 || (request.documentContext?.length ?? 0) > 0)
     return "attachment";
-  return bound ?? "plain";
+  return groundedMemorySurface(request.groundingKind) ?? bound ?? "plain";
+}
+
+function groundedMemorySurface(
+  grounding: GroundedAnswer["groundingKind"] | undefined,
+): SourceSurface | undefined {
+  if (grounding === "connected-context") return "connected-folder";
+  if (grounding === "local-knowledge") return "knowledge-pod";
+  return grounding;
 }
 
 function messageSurface(message: ChatMessage | undefined): SourceSurface | undefined {
@@ -65,9 +75,8 @@ export function storedMemorySurface(
   if (surface === "voice") return "voice";
   const user = messageSurface(store.findMessageById(turn.user.id));
   if (user !== undefined) return user;
-  const grounding = store.findMessageById(turn.correlationId)?.groundedAnswer?.groundingKind;
-  if (grounding === "connected-context") return "connected-folder";
-  if (grounding === "local-knowledge") return "knowledge-pod";
   // An older desktop mark can also be an image or a Git comparison. Its type is unknown.
-  return grounding;
+  return groundedMemorySurface(
+    store.findMessageById(turn.correlationId)?.groundedAnswer?.groundingKind,
+  );
 }

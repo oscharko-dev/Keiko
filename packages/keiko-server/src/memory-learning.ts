@@ -12,7 +12,10 @@ import {
 } from "./memory-source-surface.js";
 import { randomUUID } from "node:crypto";
 import type { ConversationId, ProjectId, WorkspaceId } from "@oscharko-dev/keiko-contracts/memory";
-import type { ConversationMemoryRequestWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type {
+  ConversationMemoryRequestWire,
+  GroundedAnswer,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 
 import type { UiHandlerDeps } from "./deps.js";
 import type { UiStore } from "./store/index.js";
@@ -179,6 +182,7 @@ interface CommittedMemoryTurn {
   readonly sourceMessageId?: string | undefined;
   readonly attachments?: readonly unknown[];
   readonly documentContext?: readonly unknown[];
+  readonly groundingKind?: GroundedAnswer["groundingKind"] | undefined;
 }
 
 /** Uses the admitted binding and committed user message to mark a turn for a later pass. */

@@ -127,7 +127,7 @@ import {
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type { MemoryId } from "@oscharko-dev/keiko-contracts/memory";
-import { disposeMemoryLearningRuntime } from "./memory-learning.js";
+import { disposeMemoryLearningRuntime, memoryLearningRuntime } from "./memory-learning.js";
 import type { MemoryUserId } from "@oscharko-dev/keiko-contracts";
 import {
   defaultServerDiagnosticSink,
@@ -5148,6 +5148,94 @@ describe("handleGroundedAsk", () => {
     expect(answer.uncertainty).toEqual([]);
     expect(answer.omittedCount).toBe(0);
   });
+
+  async function bindPodWithUnavailableFolder(chatId: string): Promise<void> {
+    const knowledge = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    try {
+      const { capsuleId } = await seedCapsuleWithVectors(knowledge, {
+        capsuleId: "cap-memory-origin",
+        text: "violet binders contain field notes",
+      });
+      updateCapsuleState(knowledge, capsuleId, "ready");
+      store.updateChat(chatId, {
+        localKnowledgeScope: { kind: "capsule", capsuleId, connectedAtMs: NOW },
+        connectedScope: {
+          kind: "directory",
+          root: join(tmp, "missing-folder"),
+          relativePaths: ["src"],
+          connectedAtMs: NOW,
+        },
+      });
+    } finally {
+      knowledge.close();
+    }
+  }
+
+  it.each(["immediate", "deferred"] as const)(
+    "records the Pod-only grounding fallback for %s memory after a bound folder is skipped",
+    async (capture) => {
+      const project = store.createProject(tmp, "Demo");
+      const chat = store.createChat(project.path, "Knowledge fallback", CHAT_MODEL);
+      await bindPodWithUnavailableFolder(chat.id);
+      const fact = "I keep my field notes in violet binders.";
+      const answered = fakeModel("The binder notes are indexed [1].", []);
+      const extracted = fakeModel(
+        JSON.stringify([{ about: "self", body: fact, evidence: fact, type: "fact" }]),
+        [],
+      );
+      const model: ModelPort = {
+        call: (request) =>
+          (request.messages[0]?.content.includes("You extract few durable facts")
+            ? extracted
+            : answered
+          ).call(request),
+      };
+      const vault = createMemoryVault({
+        memoryDir: join(tmp, "grounding-origin-vault"),
+        redactString: (value) => value,
+      });
+      const runtime = deps(
+        model,
+        { KEIKO_MEMORY_LEARNING_IDLE_MS: "600000" },
+        {
+          memoryVault: vault,
+          uiDbPath: join(tmp, "keiko-ui.db"),
+          localKnowledgeEmbeddingRequest: scriptedAdapter().request,
+        },
+      );
+      try {
+        const result = await handleGroundedAsk(
+          ctx(
+            JSON.stringify({
+              chatId: chat.id,
+              clientTurnId: `fallback-${capture}`,
+              content: capture === "immediate" ? `Remember that ${fact}` : fact,
+              memory: { enabled: true, context: {} },
+            }),
+          ),
+          runtime,
+        );
+        expect(result.status).toBe(200);
+        expect(result.body).toMatchObject({ groundingKind: "local-knowledge" });
+        if (capture === "deferred") {
+          expect(vault.listMemoryScopes()).toEqual([]);
+          store.updateChat(chat.id, { localKnowledgeScopes: [], connectedScopes: [] });
+          await memoryLearningRuntime(runtime).runPass("inactivity", undefined);
+        }
+        const memories = vault.listMemoriesAcrossScopes(vault.listMemoryScopes());
+        expect(memories).toEqual([
+          expect.objectContaining({
+            provenance: expect.objectContaining({ sourceSurface: "knowledge-pod" }),
+          }),
+        ]);
+      } finally {
+        disposeMemoryLearningRuntime(runtime);
+        vault.close();
+      }
+    },
+  );
 
   it("routes grounded asks through the local knowledge scope when a capsule is selected", async () => {
     const project = store.createProject(tmp, "demo");

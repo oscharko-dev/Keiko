@@ -3854,7 +3854,7 @@ function runGroundedPostCommitMemorySideEffects(
   if (prepared.memoryContext === undefined) return;
   runPostCommitCanonicalTurnMemorySideEffects(
     deps,
-    groundedCanonicalMemoryRequest(prepared, answer.content),
+    groundedCanonicalMemoryRequest(prepared, answer),
     prepared.memoryContext,
     answer.memory,
     answer.content,
@@ -3968,17 +3968,18 @@ function recordGroundedMemoryFailure(
 
 function groundedCanonicalMemoryRequest(
   prepared: PreparedGroundedAsk,
-  assistantContent: string,
+  answer: GroundedAnswer,
 ): CanonicalTurnMemoryRequest {
   return {
     chatId: prepared.chat.id,
     projectPath: prepared.chat.projectPath,
     messages: [
       { role: "user", content: groundedSpokenContent(prepared) },
-      { role: "assistant", content: assistantContent },
+      { role: "assistant", content: answer.content },
     ],
     modelId: prepared.input.modelId,
     memory: prepared.input.memory,
+    groundingKind: answer.groundingKind,
     ...(prepared.userMessage === undefined ? {} : { sourceMessageId: prepared.userMessage.id }),
     ...(prepared.input.clientTurnId === undefined
       ? {}
@@ -4007,7 +4008,7 @@ async function attachGroundedMemory(
       deps,
       groundedCanonicalMemoryRequest(
         { ...prepared, chat, input: { ...prepared.input, memory: memoryRequest } },
-        result.body.content,
+        result.body,
       ),
       memoryPreparation.context,
       {

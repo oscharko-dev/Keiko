@@ -4277,6 +4277,7 @@ export interface CanonicalTurnMemoryRequest {
   readonly messages: readonly CanonicalTurnMemoryMessage[];
   readonly modelId: string | undefined;
   readonly memory: ParsedConversationMemoryRequest | undefined;
+  readonly groundingKind?: NonNullable<ChatMessage["groundedAnswer"]>["groundingKind"] | undefined;
   // The stored id of the request's one user message, when the caller committed it.
   readonly sourceMessageId?: string | undefined;
 }
