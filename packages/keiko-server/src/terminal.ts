@@ -661,6 +661,26 @@ function validateFindOperands(ctx: OperandValidationContext, args: readonly stri
   }
 }
 
+// A Git operand that names a filesystem location outside the working tree makes `git diff` compare
+// plain files (it then behaves as `--no-index`, in or outside a repository). Revisions, ranges and
+// `<rev>:<path>` never are absolute and never carry a `..` path segment, so only an operand that
+// does is treated as a path and must stay inside the selected project.
+function isFilesystemShapedGitOperand(operand: string): boolean {
+  return isAbsolute(operand) || operand.split(/[\\/]/u).includes("..");
+}
+
+function validateGitOperands(ctx: OperandValidationContext, args: readonly string[]): void {
+  let afterTerminator = false;
+  for (const arg of args) {
+    if (!afterTerminator && isOptionTerminator(arg)) {
+      afterTerminator = true;
+      continue;
+    }
+    if (isFlag(arg, afterTerminator)) continue;
+    if (isFilesystemShapedGitOperand(arg)) assertOperandInsideProject(ctx, arg);
+  }
+}
+
 function validateCommandOperands(
   projectRoot: string,
   cwd: string,
@@ -688,6 +708,9 @@ function validateCommandOperands(
       break;
     case "find":
       validateFindOperands(ctx, input.args);
+      break;
+    case "git":
+      validateGitOperands(ctx, input.args);
       break;
     default:
       break;

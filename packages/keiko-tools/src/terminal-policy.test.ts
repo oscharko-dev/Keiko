@@ -528,7 +528,7 @@ describe("AC5 — governed Git delivery boundary (ADR-0058)", () => {
   });
 });
 
-// ─── Git long-option abbreviation (finding 8) ────────────────────────────────────────────────────
+// ─── Git long-option abbreviation ────────────────────────────────────────────────────────────────
 // Git's parse_options() accepts any unambiguous PREFIX of a long option (`git blame --cont=<file>`
 // is `--contents=<file>`). A forbidden option is therefore only refused when every prefix of it is.
 // The option set below is DERIVED from the production rule, never restated by hand.
@@ -540,8 +540,10 @@ const GIT_FORBIDDEN_LONG: readonly string[] = (GIT_RULE?.denyFlags ?? []).filter
 );
 
 // Git resolves an exact option name before any prefix match, so `--text` (`-a`) is a legitimate
-// option, not an abbreviation of `--textconv`; it is the one prefix the policy deliberately allows.
-const EXACT_GIT_OPTIONS = new Set(["--text"]);
+// option of the diff family, not an abbreviation of `--textconv`, and `--ignore-rev` is blame's own
+// option, not an abbreviation of `--ignore-revs-file`. The sweep below skips both spellings; the
+// tests after it pin the subcommands each one is allowed for.
+const EXACT_GIT_OPTIONS = new Set(["--text", "--ignore-rev"]);
 
 // Every prefix of `flag` that is at least `--` plus one character, up to the full spelling.
 function longPrefixes(flag: string): readonly string[] {
@@ -555,7 +557,7 @@ function spellings(flag: string): readonly (readonly string[])[] {
   return [[flag], [`${flag}=/outside/value`], [flag, "/outside/value"]];
 }
 
-describe("isTerminalCommandAllowed — git long-option abbreviations (finding 8)", () => {
+describe("isTerminalCommandAllowed — git long-option abbreviations", () => {
   it("derives a non-trivial option set and subcommand set from the production rule", () => {
     expect(GIT_SUBCOMMANDS.length).toBeGreaterThanOrEqual(11);
     expect(GIT_FORBIDDEN_LONG).toEqual(
@@ -591,6 +593,46 @@ describe("isTerminalCommandAllowed — git long-option abbreviations (finding 8)
     for (const args of refused) {
       expect(isTerminalCommandAllowed("git", args).allowed).toBe(false);
     }
+  });
+
+  it.each([
+    ["cat-file", "--text", "HEAD:a"],
+    ["blame", "--text", "a"],
+    ["ls-files", "--text"],
+    ["diff", "--ignore-rev", "HEAD"],
+    ["log", "--ignore-rev=HEAD"],
+  ] as const)(
+    "refuses git %s %s: the exact option belongs to another subcommand, so here it abbreviates",
+    (...args) => {
+      expect(isTerminalCommandAllowed("git", args).allowed).toBe(false);
+    },
+  );
+
+  it.each([
+    ["blame", "--ignore-revs-file=/outside/revs", "a"],
+    ["blame", "--ignore-revs-file", "/outside/revs", "a"],
+    ["blame", "--ignore-revs-f=/outside/revs", "a"],
+    ["blame", "-S", "/outside/revs", "a"],
+    ["blame", "-S/outside/revs", "a"],
+    ["diff", "-O/outside/order"],
+    ["diff", "-O", "/outside/order"],
+    ["log", "--orderfile=/outside/order"],
+    ["show", "--orderf", "/outside/order"],
+    ["status", "--pathspec-from-file=/outside/list"],
+  ] as const)("refuses git %s %s: the option makes git read a caller-named file", (...args) => {
+    expect(isTerminalCommandAllowed("git", args).allowed).toBe(false);
+  });
+
+  it.each([
+    ["blame", "--ignore-rev", "HEAD~1", "a"],
+    ["blame", "--ignore-rev=HEAD~1", "a"],
+    ["log", "-S", "needle"],
+    ["log", "-Sneedle"],
+    ["diff", "-S", "needle"],
+    ["show", "--text"],
+    ["log", "--text"],
+  ] as const)("still allows git %s %s", (...args) => {
+    expect(isTerminalCommandAllowed("git", args).allowed).toBe(true);
   });
 
   it("names the forbidden option an abbreviation expands to", () => {

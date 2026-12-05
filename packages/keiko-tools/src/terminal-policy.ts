@@ -83,6 +83,9 @@ export const TERMINAL_COMMAND_RULES: readonly CommandRule[] = Object.freeze([
       "--output",
       "--no-index",
       "--contents",
+      "--ignore-revs-file",
+      "--orderfile",
+      "--pathspec-from-file",
     ]),
   },
 ]);
@@ -160,6 +163,11 @@ const GIT_UNSAFE_FLAGS: ReadonlySet<string> = new Set([
   "--output",
   "--no-index",
   "--contents",
+  // Options that make git read a file named by the caller, which may lie outside the project; a
+  // malformed file is echoed in git's error text.
+  "--ignore-revs-file",
+  "--orderfile",
+  "--pathspec-from-file",
 ]);
 
 // Every git subcommand parses its options with git's parse_options(), which accepts any
@@ -170,18 +178,35 @@ const GIT_UNSAFE_FLAGS: ReadonlySet<string> = new Set([
 // whether or not this git build would resolve it (ambiguity is an error in git; refusing is safe).
 // The only carve-out is an exact git option that merely begins like a forbidden one: git resolves an
 // exact name before any prefix match, so `--text` (`-a`) is not an abbreviation of `--textconv`.
+// The carve-out holds only for the subcommands that own that exact option: `git cat-file` has no
+// `--text`, so there the same spelling IS an abbreviation of `--textconv`.
 const GIT_FORBIDDEN_LONG_FLAGS: readonly string[] = Object.freeze(
   [...GIT_GLOBAL_DENY_FLAGS, ...GIT_UNSAFE_FLAGS].filter((f) => f.startsWith("--")),
 );
-const GIT_EXACT_SAFE_LONG_FLAGS: ReadonlySet<string> = new Set(["--text"]);
+const GIT_EXACT_SAFE_LONG_FLAGS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["--text", new Set(["diff", "log", "show"])],
+  ["--ignore-rev", new Set(["blame"])],
+]);
+
+function isExactSafeGitLongFlag(flag: string, subcommand: string | undefined): boolean {
+  return subcommand !== undefined && GIT_EXACT_SAFE_LONG_FLAGS.get(flag)?.has(subcommand) === true;
+}
 
 // Returns the forbidden long flag `flag` is, or abbreviates, or undefined. `--` alone is the
 // end-of-options marker, not an abbreviation of anything.
-function forbiddenGitLongFlag(flag: string): string | undefined {
-  if (!flag.startsWith("--") || flag.length <= 2 || GIT_EXACT_SAFE_LONG_FLAGS.has(flag)) {
+function forbiddenGitLongFlag(flag: string, subcommand: string | undefined): string | undefined {
+  if (!flag.startsWith("--") || flag.length <= 2 || isExactSafeGitLongFlag(flag, subcommand)) {
     return undefined;
   }
   return GIT_FORBIDDEN_LONG_FLAGS.find((forbidden) => forbidden.startsWith(flag));
+}
+
+// Short options that make git read a caller-named file: the diff family's `-O<orderfile>` and
+// blame's `-S <revs-file>` (in the diff family `-S` is the harmless pickaxe).
+function fileReadingGitShortFlag(arg: string, subcommand: string | undefined): string | undefined {
+  if (arg.startsWith("-O")) return "-O";
+  if (subcommand === "blame" && arg.startsWith("-S")) return "-S";
+  return undefined;
 }
 
 export interface TerminalCommandDecision {
@@ -325,7 +350,7 @@ function checkGitRemote(argsAfterRemote: readonly string[]): TerminalCommandDeci
   return { allowed: true };
 }
 
-function deniedGitFlag(arg: string): string | undefined {
+function deniedGitFlag(arg: string, subcommand: string | undefined): string | undefined {
   const flag = arg.includes("=") ? arg.slice(0, arg.indexOf("=")) : arg;
   // A5 — Deny global config/env-injection and cwd-shifting flags before resolving the subcommand.
   if (
@@ -338,16 +363,18 @@ function deniedGitFlag(arg: string): string | undefined {
   if (GIT_UNSAFE_FLAGS.has(flag)) {
     return `git: denied unsafe flag ${flag}`;
   }
-  const expandsTo = forbiddenGitLongFlag(flag);
+  const expandsTo = forbiddenGitLongFlag(flag, subcommand);
   if (expandsTo !== undefined) {
     return `git: denied flag ${flag} (abbreviation of ${expandsTo})`;
   }
-  return undefined;
+  const fileReading = fileReadingGitShortFlag(arg, subcommand);
+  return fileReading === undefined ? undefined : `git: denied file-reading flag ${fileReading}`;
 }
 
 function checkGitFlags(args: readonly string[]): TerminalCommandDecision {
+  const subcommand = gitSubcommand(args);
   for (const arg of args) {
-    const reason = deniedGitFlag(arg);
+    const reason = deniedGitFlag(arg, subcommand);
     if (reason !== undefined) return denied(reason);
   }
   return { allowed: true };

@@ -7,7 +7,7 @@ import {
 } from "../../../tests/support/property-testing.js";
 import { TERMINAL_COMMAND_RULES, isTerminalCommandAllowed } from "./terminal-policy.js";
 
-// Seeded property of the git long-option rule (finding 8): git's parse_options() accepts any
+// Seeded property of the git long-option rule: git's parse_options() accepts any
 // unambiguous prefix of a long option, so any prefix of a forbidden long option must be refused for
 // every allowed subcommand and every argument form, while allowed options keep passing.
 
@@ -37,6 +37,8 @@ const ALLOWED_OPTIONS: readonly string[] = [
   "--output-indicator-new=+",
 ];
 
+const EXACT_OPTIONS: ReadonlySet<string> = new Set(["--text", "--ignore-rev"]);
+
 interface Case {
   readonly subcommand: string;
   readonly option: string;
@@ -54,8 +56,9 @@ function forbiddenCase(random: Random): Case {
   const prefix = flag.slice(0, random.integer(3, flag.length));
   return {
     subcommand: random.pick(SUBCOMMANDS),
-    // `--text` is an exact git option (-a), resolved before any prefix match: the one allowed prefix.
-    option: prefix === "--text" ? flag : prefix,
+    // An exact git option resolves before any prefix match, so these two spellings are options of
+    // their own for some subcommands; the unit tests pin where each is allowed.
+    option: EXACT_OPTIONS.has(prefix) ? flag : prefix,
     form: random.integer(0, 2),
     before: benign(random),
     after: benign(random),

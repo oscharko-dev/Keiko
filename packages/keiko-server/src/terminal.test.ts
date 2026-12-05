@@ -629,6 +629,49 @@ describe("TerminalExecutionManager — denials and validation", () => {
     ).rejects.toMatchObject({ code: "CWD_DENIED" });
   });
 
+  it("refuses git operands that name files outside the selected project before any spawn", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "keiko-term-outside-"));
+    outsideRoots.push(outside);
+    const first = join(outside, "a.txt");
+    const second = join(outside, "b.txt");
+    writeFileSync(first, "secret-a\n", "utf8");
+    writeFileSync(second, "secret-b\n", "utf8");
+    const refused: readonly (readonly string[])[] = [
+      // Two outside paths make `git diff` a plain file comparison without `--no-index`.
+      ["diff", first, second],
+      ["diff", "--", first, second],
+      ["diff", "README.md", first],
+      ["diff", "../../outside-a", "../../outside-b"],
+      ["blame", first],
+    ];
+    for (const args of refused) {
+      const spawn = vi.fn<SpawnFn>(makeSpawn());
+      const manager = makeManager(spawn);
+      await expect(
+        manager.execute({ projectId: workspaceRoot, command: "git", args: [...args] }),
+      ).rejects.toMatchObject({ code: "CWD_OUTSIDE_PROJECT" });
+      expect(spawn).not.toHaveBeenCalled();
+    }
+  });
+
+  it("still runs git with revisions, ranges and in-project paths as operands", async () => {
+    writeFileSync(join(workspaceRoot, "kept.txt"), "kept\n", "utf8");
+    const allowed: readonly (readonly string[])[] = [
+      ["diff", "HEAD~1..HEAD"],
+      ["diff", "main...feature", "--", "kept.txt"],
+      ["log", "--oneline", "origin/main..HEAD"],
+      ["show", "HEAD:kept.txt"],
+      ["diff", join(workspaceRoot, "kept.txt")],
+      ["blame", "./kept.txt"],
+    ];
+    for (const args of allowed) {
+      const spawn = vi.fn<SpawnFn>(makeSpawn());
+      const manager = makeManager(spawn);
+      await manager.execute({ projectId: workspaceRoot, command: "git", args: [...args] });
+      expect(spawn).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("rejects git -C / status even though the subcommand is otherwise read-only", async () => {
     const manager = makeManager();
     await expect(
