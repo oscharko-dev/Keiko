@@ -84,11 +84,26 @@ MemoriaViva exposes separate lifecycle controls:
   connected folder keeps no copy of the memories that were sent for it. The live
   response carries them for the disclosure of the latest answer; the chat store
   does not. Versions before this rule stored that copy with the answer; the
-  store removes it from every existing row when it is upgraded
-  (`store.grounded-memory.purged` reports the count) and overwrites the freed
-  bytes in the database file. A row whose stored answer is not valid JSON is
-  left as it is. The person's own message and the answer's text stay in the chat
-  history until the chat is deleted.
+  store removes it from every existing row when it is upgraded. A stored answer
+  that is not valid JSON cannot be cleaned in place, so that answer record is
+  cleared as a whole. The person's own message and the answer's text stay in
+  the chat history until the chat is deleted.
+  `store.grounded-memory.purged` reports the upgrade: `purgedCount`,
+  `clearedInvalidCount` and `walCheckpoint`. The bytes this removal frees in the
+  database file are overwritten, and once the upgrade has committed the
+  write-ahead log is truncated. `walCheckpoint` says how that ended:
+  `complete`, `not-needed`, `busy` (another reader held the store) or `failed`.
+  After `busy` or `failed` the old bytes can still be in the log file until a
+  later checkpoint replaces them. The upgrade does not reach copies outside the
+  rows it rewrites: free pages left by earlier writes, a backup of the store
+  made before the upgrade, and a `.corrupt.<timestamp>` copy that Keiko set
+  aside from a damaged store. Removing those is a step for the operator.
+- **A repeated request** for an answer over a connected source (the same
+  request sent again after a lost response) is answered from the chat store, so
+  it carries no memory result: the review prompts for proposed memories and the
+  notices about a forgotten or refused memory of that turn are not shown a
+  second time. The proposals themselves stay in the vault and in the review
+  list of the Memory window.
 - **Tombstone retention** purges expired tombstones through the local vault port
   when a tombstone-retention threshold is configured.
 
