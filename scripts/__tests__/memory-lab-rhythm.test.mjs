@@ -576,6 +576,22 @@ describe("memory lab judgement refusals", () => {
     ).toThrow(/not a sealed holdout run/u);
   });
 
+  it.each([["Holdout"], ["hold-out"], [""], [undefined]])(
+    "refuses a pair whose part is %j, instead of reading it as development",
+    (part) => {
+      root = mkdtempSync(join(tmpdir(), "memory-lab-refuse-"));
+      const pair = {
+        model: "gemma",
+        part,
+        baseline: writeRun(root, "base", { ...before }),
+        candidate: writeRun(root, "cand", { ...before, precision: 0.9 }),
+      };
+      expect(() => judgeProgress([pair])).toThrow(
+        /refusing to judge gemma: the part must be "development" or "holdout"/u,
+      );
+    },
+  );
+
   it("asks for no seal on the development part", () => {
     root = mkdtempSync(join(tmpdir(), "memory-lab-refuse-"));
     const judgement = judgeProgress([
