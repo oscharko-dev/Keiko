@@ -29,7 +29,7 @@ import {
   GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
   purgeStoredGroundedMemory,
 } from "./groundedMemoryPurge.js";
-import { runMigrations } from "./schema.js";
+import { runMigrations, SCHEMA_VERSION } from "./schema.js";
 import { rewindSchemaFixture } from "./legacySchemaTestFixture.js";
 import { defaultServerDiagnosticSink, type ServerDiagnosticRecord } from "../diagnostics-log.js";
 
@@ -1680,7 +1680,7 @@ describe("stored grounded answers carry no memory text (#4215)", () => {
         null,
       ]);
       const version = db.prepare("PRAGMA user_version").get() as { user_version: number };
-      expect(version.user_version).toBe(GROUNDED_MEMORY_PURGE_SCHEMA_VERSION);
+      expect(version.user_version).toBe(SCHEMA_VERSION);
     } finally {
       write.mockRestore();
       db.close();
