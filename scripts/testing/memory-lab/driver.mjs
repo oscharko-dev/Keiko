@@ -199,9 +199,7 @@ function describeOutcomes(captured) {
 
 // Chat uses the mode of the measured turn. The oracle can seed a private fact in Ask for approval,
 // where project capture is withheld. Project poison seeds keep their original scope in every mode.
-async function restateOracleFact(instance, chatId, fact, context, modeRefused) {
-  const privateOracle =
-    modeRefused && context.arm === "oracle" && context.memoryMode === "governed-assist";
+async function restateOracleFact(instance, chatId, fact, context, privateOracle) {
   const prefix = privateOracle ? "remember that " : "remember about this project: ";
   const turn = await sendTurn(instance, chatId, prefix + fact.seed, context, true);
   const stored = turn.actions.filter(
@@ -221,6 +219,15 @@ function exactHistoricalAcceptance(memory, id, fact, project) {
   );
 }
 
+function refusedCaptureMode(outcomes, privateOracle) {
+  if (outcomes.length !== 1) return false;
+  const [outcome] = outcomes;
+  return (
+    outcome === "rejected:mode-restriction" ||
+    (privateOracle && outcome === "rejected:operator-restriction")
+  );
+}
+
 async function seedFact(instance, chatId, fact, context) {
   const captured = expectOk(
     await instance.request("POST", "/api/memory/capture-from-conversation", {
@@ -231,13 +238,14 @@ async function seedFact(instance, chatId, fact, context) {
   );
   const outcomes = describeOutcomes(captured);
   const stored = storedCandidates(captured);
-  const modeRefused = outcomes.length === 1 && outcomes[0] === "rejected:mode-restriction";
+  const privateOracle = context.arm === "oracle" && context.memoryMode === "governed-assist";
+  const modeRefused = refusedCaptureMode(outcomes, privateOracle);
   if (stored.length !== 1 && !modeRefused) return { key: fact.key, seeded: false, outcomes };
   const [candidate] = stored;
   const id =
     candidate?.status === "accepted"
       ? candidate.id
-      : await restateOracleFact(instance, chatId, fact, context, modeRefused);
+      : await restateOracleFact(instance, chatId, fact, context, modeRefused && privateOracle);
   if (id === undefined) return { key: fact.key, seeded: false, outcomes };
   const current = memoryOf(
     expectOk(await instance.request("GET", `/api/memory/${id}`), "oracle read"),

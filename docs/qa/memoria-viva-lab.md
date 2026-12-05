@@ -215,11 +215,11 @@ generated conversation in the `mixed` language carries the blueprint's language 
 **The oracle arm** seeds each truth fact through the explicit route (`Merke dir <seed>`). The lab
 reads the record named by the creating request (`outcomes[].proposal.proposalId` for capture).
 When a historical subject returns a held proposal, or a current subject refuses the persisted capture
-mode, the lab restates the fact through Chat with the run's requested mode. In Ask for approval the
-oracle restates that refusal as an
-explicit private fact. Project poison seeds keep their project scope. Other refusals leave the seed
-unplaced. For a historical subject that returns the original proposal after restatement, the lab
-requires an exact read of the accepted record in the same project before it credits the id.
+mode, the lab restates the fact through Chat with the run's requested mode. In Ask for approval, the
+oracle uses an explicit private fact after a mode or routine operator refusal. Project poison seeds
+keep their project scope. Other refusals leave the seed unplaced. For a historical subject that
+returns the original proposal after restatement, the lab requires an exact read of the accepted
+record in the same project before it credits the id.
 
 The oracle precondition holds when every truth seed reads back accepted and exact exactly once and
 the count of other accepted memories (`extras`) is zero. `oracle.scopes` counts the scope of each

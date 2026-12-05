@@ -297,18 +297,21 @@ describe("the oracle arm's seeding", () => {
     expect(product.calls.some((call) => call.includes("/accept"))).toBe(false);
   });
 
-  it("keeps the oracle precondition measurable with private seeds in Ask for approval", async () => {
-    const product = fakeProduct({
-      capture: () => ({ outcomes: [{ kind: "rejected", reason: "mode-restriction" }] }),
-    });
-    const result = await runScenario(
-      scenario(),
-      product.instance,
-      context({ memoryMode: "governed-assist" }),
-    );
-    expect(result.oracle.preconditionMet).toBe(true);
-    expect(result.oracle.scopes).toEqual({ user: 2 });
-  });
+  it.each(["mode-restriction", "operator-restriction"])(
+    "uses private oracle seeds in Ask for approval after %s",
+    async (reason) => {
+      const product = fakeProduct({
+        capture: () => ({ outcomes: [{ kind: "rejected", reason }] }),
+      });
+      const result = await runScenario(
+        scenario(),
+        product.instance,
+        context({ memoryMode: "governed-assist" }),
+      );
+      expect(result.oracle.preconditionMet).toBe(true);
+      expect(result.oracle.scopes).toEqual({ user: 2 });
+    },
+  );
 
   it("does not guess when one seeding stored two memories", async () => {
     const product = fakeProduct({
