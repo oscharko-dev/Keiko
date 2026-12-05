@@ -1,5 +1,7 @@
+import type { GitHubCreationReceipt } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { githubResponseFailure } from "../github-connection-verification.js";
+import type { GitHubEverydayWriteInput } from "./writeDispatcher.js";
 import type { GitHubReadBinding } from "./provider.js";
 import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
 import { gitHubJsonObject, gitHubReviewReadReply } from "./reviewPull.js";
@@ -164,6 +166,44 @@ function acceptedReceipt(request: GitHubEverydayWrite, result: GitHubReviewWrite
     result.status === expectedStatus(request.tool) &&
     graphMutationReceipt(request, result.body)
   );
+}
+
+function isCreatedEntity(tool: GitHubMutationTool): boolean {
+  return (
+    tool === "github.create-issue" ||
+    tool === "github.create-pull-request" ||
+    tool === "github.comment-issue"
+  );
+}
+
+/** Retain only native numeric identities from a documented successful creation response. */
+export function gitHubCreationReceipt(
+  request: Parameters<GitHubReviewSubmitPorts["write"]>[0],
+  response: GitHubReviewWriteResult,
+): GitHubCreationReceipt | undefined {
+  if (request.kind !== "everyday" || !isCreatedEntity(request.tool)) return undefined;
+  if (response.kind !== "response" || response.status !== 201 || writeFailure(response))
+    return undefined;
+  const row = gitHubJsonObject(response.body);
+  if (!row || !nativeNumber(row.id)) return undefined;
+  const number = request.tool === "github.comment-issue" ? request.args.number : row.number;
+  return nativeNumber(number) ? { id: row.id, number } : undefined;
+}
+
+export async function verifyGitHubCreationReceipt(
+  input: GitHubEverydayWriteInput,
+  receipt: GitHubCreationReceipt,
+  read: Ports["read"],
+): Promise<boolean> {
+  const { operation: tool, arguments: args, repository, binding } = input;
+  if (tool === "github.merge-pull-request" || !isCreatedEntity(tool)) return false;
+  return verifiedMutation({
+    request: { kind: "everyday", repositoryId: repository.id, tool, args },
+    repository,
+    binding,
+    read,
+    receipt: { id: receipt.id, number: receipt.number },
+  });
 }
 
 async function dispatch(

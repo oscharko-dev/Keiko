@@ -2,7 +2,11 @@ import { describe, expect, it, vi, type Mock } from "vitest";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
 import { gitHubReviewWriteWire } from "./requests.js";
 import { previewGitHubBranchDeletion, type GitHubBranchDeletionPin } from "./branchDeletion.js";
-import { executeGitHubMutation } from "./everydayMutation.js";
+import {
+  executeGitHubMutation,
+  gitHubCreationReceipt,
+  verifyGitHubCreationReceipt,
+} from "./everydayMutation.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
 import type { GitHubReviewSubmitPorts } from "./reviewPublication.js";
 
@@ -56,6 +60,52 @@ describe("confirmed GitHub mutations", () => {
     expect(ports.read).toHaveBeenCalledWith(
       expect.objectContaining({ path: "/repositories/17/issues/7" }),
     );
+  });
+});
+
+describe("private receipts for a confirmed GitHub creation", () => {
+  const request = {
+    kind: "everyday",
+    repositoryId: repository.id,
+    tool: "github.create-pull-request",
+    args: { title: "Synthetic title" },
+  } as const;
+
+  it("uses the native pull or issue number and the approved parent for a comment", () => {
+    const accepted = response({ id: 155, number: 31, body: "private" }, 201);
+    for (const tool of ["github.create-pull-request", "github.create-issue"] as const) {
+      expect(gitHubCreationReceipt({ ...request, tool }, accepted)).toEqual({
+        id: 155,
+        number: 31,
+      });
+    }
+    const comment = { ...request, tool: "github.comment-issue", args: { number: 8 } } as const;
+    expect(gitHubCreationReceipt(comment, accepted)).toEqual({ id: 155, number: 8 });
+    expect(
+      gitHubCreationReceipt({ ...request, tool: "github.update-issue" }, accepted),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    response({ number: 4, id: -1 }, 201),
+    response({ number: 0, id: 1 }, 201),
+    response({ number: 4, id: 1 }, 409),
+    { ...response({ number: 4, id: 1 }, 201), truncated: true },
+  ])("ignores a malformed or unconfirmed creation receipt", (result) => {
+    expect(gitHubCreationReceipt(request, result)).toBeUndefined();
+  });
+
+  it("refuses reconciliation for unrelated writes before a read", async () => {
+    const { read } = fixture();
+    const input = {
+      operation: "github.merge-pull-request" as const,
+      arguments: {},
+      argumentsDigest: "a".repeat(64),
+      repository,
+      binding,
+    };
+    expect(await verifyGitHubCreationReceipt(input, { id: 1, number: 1 }, read)).toBe(false);
+    expect(read).not.toHaveBeenCalled();
   });
 });
 

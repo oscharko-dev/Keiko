@@ -95,7 +95,11 @@ export {
   type GitHubEverydayWriteInput,
 } from "./github-provider/writeDispatcher.js";
 export { previewGitHubIssueRemovals } from "./github-provider/issueRemovals.js";
-export { executeGitHubMutation } from "./github-provider/everydayMutation.js";
+export {
+  executeGitHubMutation,
+  gitHubCreationReceipt,
+  verifyGitHubCreationReceipt,
+} from "./github-provider/everydayMutation.js";
 export {
   executeGitHubMerge,
   previewGitHubMerge,
