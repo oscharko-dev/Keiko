@@ -41,7 +41,9 @@ const VARIABLE: readonly Spelling[] = [
 ];
 const INDIRECT: readonly Spelling[] = [
   (op): string => `eval git $(echo ${op})`,
-  (op): string => `sh -c "g=git; $g ${op}"`,
+  // Single quotes: the child shell expands `$g` after its own assignment (probed with
+  // `sh -c 'g=echo; $g ran'`). In double quotes the parent would expand it first.
+  (op): string => `sh -c 'g=git; $g ${op}'`,
   (op): string => `bash -c 'git \${X:-${op}}'`,
   (op): string => `bash <<< 'g=git; $g ${op}'`,
   (op): string => `sh <<EOF\ngit $(echo ${op})\nEOF`,
@@ -94,6 +96,20 @@ const CHAINS: readonly string[] = [
   "{ ",
 ];
 
+/** Whether the text ends at the delimiter line of a here-document it opened. */
+const ENDS_AT_HEREDOC_DELIMITER = /(?:^|\s)<<-?(\w+)\n[\s\S]*\n\1$/u;
+
+/**
+ * What closes the chain, placed after the command. A here-document ends only at a line that holds
+ * nothing but its delimiter, so after one the closer starts a new line.
+ */
+function closeChain(command: string, chain: string): string {
+  const closer = chain.startsWith("if") ? "; fi" : chain.startsWith("for") ? "; done" : "";
+  const tail = chain === "( " ? " )" : chain === "{ " ? "; }" : closer;
+  if (tail === "" || !ENDS_AT_HEREDOC_DELIMITER.test(command)) return `${command}${tail}`;
+  return `${command}\n${tail.replace(/^;? /u, "")}`;
+}
+
 function effectOf(mode: string, command: string): string {
   const request: OpenCodeNativePolicyRequest = {
     runId: "run-property-1",
@@ -136,9 +152,7 @@ describe("reserved Git behind shell expansion (property)", () => {
         const spellings = FAMILIES[family];
         const build = spellings[spelling];
         if (build === undefined) throw new Error("spelling index out of range");
-        const closer = chain.startsWith("if") ? "; fi" : chain.startsWith("for") ? "; done" : "";
-        const tail = chain === "( " ? " )" : chain === "{ " ? "; }" : closer;
-        const command = `${chain}${build(operation)}${tail}`;
+        const command = `${chain}${closeChain(build(operation), chain)}`;
         expect(effectOf(mode, command), command).toBe("deny:delivery-reserved");
         reached[family] += 1;
         if (chain !== "") reached.chained += 1;

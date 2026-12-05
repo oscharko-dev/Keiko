@@ -394,7 +394,8 @@ describe("every reserved Git operation stays refused behind shell expansion", ()
     ["executable by default expansion", (op: string): string => `\${GIT:-git} ${op}`],
     ["executable by substitution", (op: string): string => `$(command -v git) ${op}`],
     ["eval of an assembled word", (op: string): string => `eval git $(echo ${op})`],
-    ["sh -c with a variable", (op: string): string => `sh -c "g=git; $g ${op}"`],
+    // Single quotes: the child shell expands `$g` after its own assignment.
+    ["sh -c with a variable", (op: string): string => `sh -c 'g=git; $g ${op}'`],
     ["here-string to a shell", (op: string): string => `bash <<< 'git ${op} origin HEAD'`],
     [
       "line continuation",
@@ -465,6 +466,16 @@ describe("shell indirection can no longer reach Git", () => {
     ["echo 'git push' | sh"],
     ["printf 'git reset --hard' | bash"],
     ["bash < script.sh"],
+    // The last redirection of standard input is the one the shell reads (probed against bash):
+    // a here-string or a file after a here-document replaces its body as the script.
+    ["bash <<'DOC' <<< 'git push'\necho ok\nDOC"],
+    ["bash <<'DOC' < script.sh\necho ok\nDOC"],
+    ["bash <<< 'echo ok' <<'DOC'\ngit push\nDOC"],
+    ["bash 3<<< 'git push' <&3"],
+    // A here-document on another descriptor is not the script; what the shell reads is unknown.
+    ["bash 3<<'DOC'\necho ok\nDOC"],
+    // An unquoted here-document is expanded also when a later redirection feeds the shell.
+    ["bash <<DOC <<< 'echo ok'\n$(git push)\nDOC"],
     ["source <(echo git push)"],
     [". /dev/stdin <<< 'git push'"],
     // Aliases, functions and Git's own aliases defined on the same line.
@@ -871,6 +882,10 @@ describe("ordinary work is not refused as a reserved operation", () => {
     ["GIT_EDITOR=true git status"],
     ["GIT_EDITOR=: git status"],
     ["export GIT_PAGER=cat; git log -3"],
+    // The here-string is what the shell runs; the quoted here-document before it is never read.
+    ["bash <<'DOC' <<< 'echo ok'\n$TASK\nDOC"],
+    ["bash <<< 'echo skipped' <<'DOC'\necho ok\nDOC"],
+    ["cat 3<<'DOC' <<< 'ok'\nnotes\nDOC"],
   ])("keeps %s as an ordinary command", (command) => {
     expect(effects([command]), command).toEqual(UNVETTED_EFFECTS);
   });

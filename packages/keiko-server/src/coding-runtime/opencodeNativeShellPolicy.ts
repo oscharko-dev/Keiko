@@ -980,6 +980,8 @@ interface MutableCommand {
   words: ShellWord[];
   definition: boolean;
   stdin: string | undefined;
+  /** How many redirections of standard input the command has had so far; the last one wins. */
+  stdinSources: number;
 }
 
 interface WordBuilder {
@@ -999,6 +1001,8 @@ interface Heredoc {
   readonly delimiter: string;
   readonly quoted: boolean;
   readonly strip: boolean;
+  /** Its place among the command's redirections of standard input; undefined for another descriptor. */
+  readonly stdinOrder: number | undefined;
 }
 
 interface Shared {
@@ -1021,6 +1025,8 @@ interface ListState {
   command: MutableCommand;
   word: WordBuilder;
   capture: Capture;
+  /** Whether the redirection being captured replaces standard input. */
+  captureFeedsStdin: boolean;
   /** Open `case` statements of this list; their patterns end at a `)` that closes no list. */
   caseDepth: number;
   casePhase: CasePhase;
@@ -1059,7 +1065,7 @@ const REDIRECTIONS: readonly (readonly [string, Capture])[] = [
 ];
 
 function newCommand(): MutableCommand {
-  return { words: [], definition: false, stdin: undefined };
+  return { words: [], definition: false, stdin: undefined, stdinSources: 0 };
 }
 
 function newWord(): WordBuilder {
@@ -1321,18 +1327,37 @@ function pushWord(state: ListState, word: ShellWord): void {
   } else state.command.words.push(word);
 }
 
+/**
+ * Records a redirection that replaces standard input. The shell applies redirections in source
+ * order, so the last one is what the command reads: its text is known only for a static
+ * here-string, and for a here-document once its body is read (`readHeredocs`). A file, a
+ * duplicated descriptor or a dynamic here-string leaves it unknown.
+ */
+function claimStdin(command: MutableCommand, text: string | undefined): number {
+  command.stdinSources += 1;
+  command.stdin = text;
+  return command.stdinSources;
+}
+
 function absorb(source: Source, state: ListState, word: ShellWord, quoted: boolean): void {
-  const capture = state.capture;
+  const { capture, captureFeedsStdin: feeds, command } = state;
   state.capture = "none";
-  if (capture === "none") pushWord(state, word);
-  else if (capture === "here-string") state.command.stdin = word.dynamic ? undefined : word.text;
-  else if (capture !== "target")
-    source.pending.push({
-      command: state.command,
-      delimiter: word.text,
-      quoted,
-      strip: capture === "heredoc-strip",
-    });
+  if (capture === "none") {
+    pushWord(state, word);
+    return;
+  }
+  if (capture === "target" || capture === "here-string") {
+    const known = capture === "here-string" && !word.dynamic;
+    if (feeds) claimStdin(command, known ? word.text : undefined);
+    return;
+  }
+  source.pending.push({
+    command,
+    delimiter: word.text,
+    quoted,
+    strip: capture === "heredoc-strip",
+    stdinOrder: feeds ? claimStdin(command, undefined) : undefined,
+  });
 }
 
 function finishCommand(source: Source, state: ListState): void {
@@ -1363,7 +1388,7 @@ function heredocBody(source: Source, heredoc: Heredoc): string {
 function readHeredocs(source: Source): void {
   for (const heredoc of source.pending.splice(0)) {
     const body = heredocBody(source, heredoc);
-    heredoc.command.stdin = body;
+    if (heredoc.stdinOrder === heredoc.command.stdinSources) heredoc.command.stdin = body;
     if (heredoc.quoted) continue;
     readDouble(
       { text: body, pos: 0, depth: source.depth, shared: source.shared, pending: [] },
@@ -1379,6 +1404,17 @@ function newline(source: Source, state: ListState): void {
   readHeredocs(source);
 }
 
+/** The descriptor a redirection operator is glued to (`2>`), which is no word of the command. */
+function takeDescriptor(source: Source, state: ListState): number | undefined {
+  const { word } = state;
+  if (word.started && !word.quoted && DESCRIPTOR.test(word.text)) {
+    state.word = newWord();
+    return Number(word.text);
+  }
+  finishWord(source, state);
+  return undefined;
+}
+
 function redirection(source: Source, state: ListState): void {
   const next = charAt(source, 1);
   if (next === "(") {
@@ -1387,11 +1423,11 @@ function redirection(source: Source, state: ListState): void {
     markDynamic(state.word, "<(", false);
     return;
   }
-  if (state.word.started && !state.word.quoted && DESCRIPTOR.test(state.word.text))
-    state.word = newWord();
-  else finishWord(source, state);
+  const descriptor = takeDescriptor(source, state);
   const matched = REDIRECTIONS.find(([operator]) => source.text.startsWith(operator, source.pos));
   state.capture = matched?.[1] ?? "target";
+  // An input operator without a descriptor, or any operator on descriptor 0.
+  state.captureFeedsStdin = descriptor === undefined ? charAt(source) === "<" : descriptor === 0;
   source.pos += matched?.[0].length ?? 1;
 }
 
@@ -1549,6 +1585,7 @@ function newListState(): ListState {
     command: newCommand(),
     word: newWord(),
     capture: "none",
+    captureFeedsStdin: false,
     caseDepth: 0,
     casePhase: "none",
     inPattern: false,
