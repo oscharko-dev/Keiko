@@ -30,7 +30,7 @@ export function githubChatSubjectDigest(
 export function recordGitHubChatSourceError(
   diagnostics: ServerDiagnosticSink | undefined,
   correlationId: string,
-  stage: "prepare" | "authority",
+  stage: "prepare" | "authority" | "write",
   error: unknown,
 ): void {
   emitServerDiagnostic(

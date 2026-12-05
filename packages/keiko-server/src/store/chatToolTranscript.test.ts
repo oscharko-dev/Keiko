@@ -5,7 +5,10 @@ import {
 import { jiraChatWriteAction } from "../atlassian/jiraChatCatalogWrite.js";
 import { jiraOperationActionDigest } from "@oscharko-dev/keiko-connectors/jira-provider";
 import { mcpChatWriteAction } from "../mcp/mcpChatCatalogAdmission.js";
-import { gitHubReviewApprovalDigest } from "../github/reviewApprovalDigest.js";
+import {
+  gitHubMutationApprovalDigest,
+  gitHubReviewApprovalDigest,
+} from "../github/reviewApprovalDigest.js";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ChatToolMutationIntent } from "./chatToolMutationTypes.js";
 import {
@@ -1782,6 +1785,60 @@ describe("persisted connector operation approval contracts", () => {
       );
     }).toThrow("Tool approval identity conflict");
   });
+
+  it.each([
+    ["github_write", "github.update-issue", true],
+    ["github_write", "github_update_issue", true],
+    ["github_write", "github.create-issue", false],
+    ["github_write", "github_update-issue", false],
+    ["github_update_issue", "github.update-issue", false],
+  ] as const)(
+    "binds the everyday confirmation to its exact dispatcher and operation",
+    (name, requested, accepts) => {
+      const f = fixture();
+      const operation = "github.update-issue";
+      const call = {
+        id: "github-write-call",
+        name,
+        arguments: { operation: requested, number: 7, state: "closed" },
+      };
+      const githubMutation = {
+        operation,
+        repository: "fixture/selected",
+        repositoryId: 7,
+      } as const;
+      const proof: GitHubApprovalView = {
+        kind: "mcp-chat-write",
+        approvalId: "github-write-approval",
+        chatId: f.chatId,
+        configurationDigest: "a".repeat(64),
+        invocationId: sha256Hex(canonicalise({ messageId: f.id, callId: call.id })),
+        operation,
+        githubMutation,
+        actionDigest: gitHubMutationApprovalDigest(
+          sha256Hex(canonicalise(call.arguments)),
+          githubMutation,
+        ),
+        state: "pending",
+        requestedAt: 1000,
+        expiresAt: 2000,
+      };
+      f.store.updateChatToolTranscript(f.id, { kind: "started", call }, "github-proof");
+      const save = (): void => {
+        f.store.updateChatToolTranscript(
+          f.id,
+          { kind: "write-approval", callId: call.id, approval: proof },
+          "github-proof",
+        );
+      };
+      if (!accepts) {
+        expect(save).toThrow("Tool approval identity conflict");
+        return;
+      }
+      save();
+      expect(f.store.findMessageById(f.id)?.toolTranscript?.exchanges[0]?.approval).toEqual(proof);
+    },
+  );
 
   it("retains the exact GitHub confirmation on the original tool call", () => {
     const { proof, save, observed } = gitHubApprovalFixture();

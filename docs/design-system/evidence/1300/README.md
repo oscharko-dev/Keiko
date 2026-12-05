@@ -758,3 +758,13 @@ requests, missing selectors, crashes, visible error notices or unavailable works
 The editor captured all 14 reference pages, and the seven accessibility modes reported zero
 serious or critical violations and zero unresolved incomplete findings. The checked-in PNGs
 retain their original capture provenance. The generated JSON records the new run.
+
+## minimatch 11.0.10 lockfile rerun — 2026-12-05
+
+PR #4638 raises the root minimatch override to 11.0.10 (GHSA-3924-r96c-gp9w), a non-version change
+of `package.json` and `package-lock.json`. All four original producers passed in the Linux gates
+container (Node 26.13.1, npm 11.20.0) on a copy that carries the real commit `6a77482a4`.
+Component and editor fidelity passed 427 and 160 probes with zero gated differences. The browser
+replay captured all 108 scenarios, the editor all 14 reference pages, and the seven accessibility
+modes reported zero serious or critical violations and zero unresolved incomplete findings. The
+checked-in PNGs retain their original capture provenance. The generated JSON records the new run.

@@ -61,6 +61,11 @@ state is signed, bound to the exact invocation and consumed once. Legacy clients
 elicitation when their negotiated revision and capabilities support it. The connector sees the
 answer supplied by the client. Whether a client displayed it to a person is outside the protocol.
 
+The enabled GitHub write profile discovers issue, pull request, reviewer, branch and review-thread
+changes from the shared provider registry. Each change uses the same protocol confirmation,
+durable journal and independent GitHub readback. Keiko Chat owns explicit merge requests because
+it can verify a current human-authored merge instruction and present the ADR-0087 preview.
+
 GitHub loads the team template from the default branch and applies the same template selection,
 facts, checker, provenance, readback and uncertainty rules used by Keiko. An unsupported client
 can read and stage the same text and the person can publish it directly in GitHub.

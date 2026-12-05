@@ -278,7 +278,7 @@
     "minimatch@3.1.5": {
       "brace-expansion": "1.1.21"
     },
-    "minimatch@^10": "11.0.8",
+    "minimatch@^10": "11.0.10",
     "glob@^13": "14.0.6",
     "get-tsconfig": "4.14.2",
     "postcss": "8.5.33",

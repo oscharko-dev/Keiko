@@ -71,6 +71,153 @@ describe("Jira Chat write approvals", () => {
     expect(screen.queryByText("Jira change confirmed")).toBeNull();
     expect(await axe(container)).toHaveNoViolations();
   });
+  it("presents the bound GitHub merge strategy, base and head before the person decides", async () => {
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-1",
+      approvalId: "approval-1",
+      operation: "github.merge-pull-request",
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      githubMutation: {
+        operation: "github.merge-pull-request",
+        repository: "fixture/project",
+        repositoryId: 9,
+        merge: {
+          number: 3,
+          strategy: "squash",
+          baseRef: "dev",
+          baseSha: "b".repeat(40),
+          headSha: "d".repeat(40),
+        },
+      },
+    };
+    const decide = vi.fn().mockResolvedValue({ ...view, state: "approved" });
+    render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-1", name: "github_write", arguments: { number: 3, strategy: "squash" } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={decide}
+      />,
+    );
+    await ready();
+    const details = screen.getByRole("group", { name: "Proposed action details" });
+    for (const value of [
+      "Source commit",
+      "Target commit",
+      "Merge strategy",
+      "fixture/project",
+      "squash",
+      "dev",
+      "d".repeat(40),
+      "b".repeat(40),
+    ])
+      expect(details).toHaveTextContent(value);
+    expect(screen.getByText("Merge pull request")).toBeVisible();
+    expect(decide).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Approve this action" }));
+    expect(decide).toHaveBeenCalledExactlyOnceWith(view, "approve");
+  });
+  it("shows how deleting the pinned branch affects open pull requests before a decision", async () => {
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-1",
+      approvalId: "approval-1",
+      operation: "github.delete-branch",
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      githubMutation: {
+        operation: "github.delete-branch",
+        repository: "fixture/review",
+        repositoryId: 8,
+        branchDeletion: { openPullCount: 12, headSha: "a".repeat(40) },
+      },
+    };
+    const decide = vi.fn();
+    render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-1", name: "github_write", arguments: { branch: "team/work" } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={decide}
+      />,
+    );
+    await ready();
+    const details = screen.getByRole("group", { name: "Proposed action details" });
+    for (const value of [
+      "Open pull requests using this branch as their source",
+      "deleting it can close them",
+      "12",
+      "team/work",
+      "a".repeat(40),
+    ])
+      expect(details).toHaveTextContent(value);
+    expect(decide).not.toHaveBeenCalled();
+  });
+  it("names the labels, assignees and milestone that a GitHub update removes", async () => {
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-1",
+      approvalId: "approval-1",
+      operation: "github.update-issue",
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      githubMutation: {
+        operation: "github.update-issue",
+        repository: "fixture/project",
+        repositoryId: 9,
+        issueRemovals: {
+          removedLabels: ["needs-triage", "P1"],
+          removedAssignees: ["former-assignee"],
+          removedMilestone: 27,
+          removedMilestoneTitle: "Winter",
+        },
+      },
+    };
+    render(
+      <JiraWriteApproval
+        approval={view}
+        call={{
+          id: "call-1",
+          name: "github_write",
+          arguments: { number: 3, labels: ["bug"], assignees: [], milestone: null },
+        }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={vi.fn()}
+      />,
+    );
+    await ready();
+    const details = screen.getByRole("group", { name: "Proposed action details" });
+    for (const text of [
+      "Labels to remove",
+      "needs-triage",
+      "P1",
+      "Assignees to remove",
+      "former-assignee",
+      "Milestone to remove",
+      "Winter",
+      "27",
+      "bug",
+    ])
+      expect(details).toHaveTextContent(text);
+  });
+
   it("keeps a failed decision unavailable until a state-only refresh and never retries the POST", async () => {
     const diagnostic = vi.spyOn(diagnostics, "reportClientDiagnostic");
     const view = approval();

@@ -26,7 +26,7 @@ const NEVER_DISPATCHED: ReadonlySet<string> = new Set(["rejected"]);
 function gitHubReviewRevokedBeforeClaim(approval: ChatToolWriteApprovalView | undefined): boolean {
   return (
     approval?.kind === "mcp-chat-write" &&
-    approval.githubReview !== undefined &&
+    (approval.githubReview !== undefined || approval.githubMutation !== undefined) &&
     approval.state === "revoked" &&
     approval.revokedBeforeClaim === true
   );
@@ -63,7 +63,7 @@ function githubConfirmationNeverSent(
   return (
     gitHubReviewRevokedBeforeClaim(approval) ||
     (approval.kind === "mcp-chat-write" &&
-      approval.githubReview !== undefined &&
+      (approval.githubReview !== undefined || approval.githubMutation !== undefined) &&
       refusedGitHubConfirmation(result))
   );
 }

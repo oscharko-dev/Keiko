@@ -267,6 +267,24 @@ function preparedBody(init: PreparedRequestInit): string {
   return body;
 }
 
+// Node does not frame a DELETE body by default. Without a length, the peer receives an empty
+// request even though ClientRequest.end was given the approved JSON bytes.
+function nodeBodyHeaders(
+  method: string | undefined,
+  headers: Record<string, string>,
+  body: string | Uint8Array | undefined,
+): Record<string, string> {
+  if (
+    method?.toUpperCase() === "DELETE" &&
+    body !== undefined &&
+    !Object.hasOwn(headers, "transfer-encoding") &&
+    !Object.hasOwn(headers, "content-length")
+  ) {
+    headers["content-length"] = String(Buffer.byteLength(body));
+  }
+  return headers;
+}
+
 async function preparedWire(init: PreparedRequestInit): Promise<{
   readonly headers: Record<string, string>;
   readonly body: Awaited<ReturnType<typeof bodyToWire>>;
@@ -274,11 +292,11 @@ async function preparedWire(init: PreparedRequestInit): Promise<{
   // Preserve static-body validation before credential materialization for every existing caller.
   if (init.prepareBody === undefined) {
     const body = await bodyToWire(init.body);
-    return { body, headers: dispatchHeaderRecord(init) };
+    return { body, headers: nodeBodyHeaders(init.method, dispatchHeaderRecord(init), body) };
   }
   const headers = dispatchHeaderRecord(init);
   const body = await bodyToWire(preparedBody(init));
-  return { body, headers };
+  return { body, headers: nodeBodyHeaders(init.method, headers, body) };
 }
 
 export type OutboundHttpEgressErrorCode =
@@ -1424,7 +1442,7 @@ function httpsTunnelResponse(
         hostname: target.hostname,
         port: Number(targetPort(target)),
         path: `${target.pathname}${target.search}`,
-        headers,
+        headers: nodeBodyHeaders(init.method, headers, body),
         signal: init.signal ?? undefined,
         createConnection: () => socket,
       },

@@ -29,7 +29,7 @@ type FactRead = Extract<
 >;
 const OPERATIONS = new Map(githubReadOperations().map((entry) => [entry.tool, entry]));
 const MAX_FILE_PAGES = 30;
-const MAX_SOURCE_PAGES = 10;
+export const MAX_SOURCE_PAGES = 10;
 
 export type FactReadFailure =
   | { readonly reason: GitHubReadRefusal }
@@ -137,10 +137,10 @@ export async function* gitHubPublicationPages(
   }
 }
 
-async function threadRepositoryId(
+export async function readGitHubRepositoryNodeId(
   read: GitHubReviewRead,
   pull: Pick<GitHubReviewPull, "repository">,
-): Promise<string | FactReadFailure> {
+): Promise<string | { readonly reason: GitHubReadRefusal }> {
   const response = gitHubReviewReadReply(
     await read(githubRepositoryIdentityRequest(pull.repository)),
   );
@@ -170,28 +170,33 @@ function threadCursor(info: FactRow | undefined): string | null | undefined {
     : undefined;
 }
 
+export function gitHubReviewThreadRows(
+  body: unknown,
+  repositoryId: number,
+): { readonly rows: readonly FactRow[]; readonly next: string | null } | undefined {
+  const connection = gitHubJsonObject(verifiedThreadPull(body, repositoryId)?.reviewThreads);
+  const next = threadCursor(gitHubJsonObject(connection?.pageInfo));
+  const rows = factRows(connection?.nodes);
+  return next === undefined || rows === undefined ? undefined : { next, rows };
+}
+
 function threadPage(
   body: unknown,
   repositoryId: number,
-):
-  | {
-      readonly threads: readonly boolean[];
-      readonly next: string | null;
-    }
-  | undefined {
-  const connection = gitHubJsonObject(verifiedThreadPull(body, repositoryId)?.reviewThreads);
-  const next = threadCursor(gitHubJsonObject(connection?.pageInfo));
-  const threads = factRows(connection?.nodes)?.map((row) => row.isResolved);
-  return next !== undefined && threads?.every((state) => typeof state === "boolean") === true
-    ? { next, threads }
+): { readonly threads: readonly boolean[]; readonly next: string | null } | undefined {
+  const page = gitHubReviewThreadRows(body, repositoryId);
+  if (!page) return undefined;
+  const threads = page.rows.map((row) => row.isResolved);
+  return threads.every((state) => typeof state === "boolean")
+    ? { next: page.next, threads }
     : undefined;
 }
 
 export async function fetchThreadFacts(
   read: GitHubReviewRead,
-  pull: GitHubReviewPull,
+  pull: Pick<GitHubReviewPull, "repository" | "number">,
 ): Promise<{ readonly all: readonly boolean[] } | FactReadFailure> {
-  const node = await threadRepositoryId(read, pull);
+  const node = await readGitHubRepositoryNodeId(read, pull);
   if (typeof node !== "string") return node;
   const operation = OPERATIONS.get("github.review-threads");
   if (operation === undefined) return BAD_RESPONSE;
@@ -285,7 +290,7 @@ export async function fetchGitHubReviewAnchors(
   pull: Pick<GitHubReviewPull, "repository" | "number">,
   wanted: ReadonlyMap<number, string>,
 ): Promise<ReadonlyMap<number, GitHubInlineAnchor> | undefined> {
-  const node = await threadRepositoryId(read, pull);
+  const node = await readGitHubRepositoryNodeId(read, pull);
   if (typeof node !== "string") return undefined;
   const found = new Map<number, GitHubInlineAnchor>();
   const cursors = new Set<string>();

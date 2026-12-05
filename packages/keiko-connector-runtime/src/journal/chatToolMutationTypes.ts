@@ -1,3 +1,4 @@
+import type { GitHubCreationReceipt } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { ConnectorMutationOutcome } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   AtlassianConnectorWriteFailureReason,
@@ -119,7 +120,11 @@ export interface ChatToolMutationStore {
     evidence:
       { readonly kind: "rejected"; readonly status: number } | { readonly kind: "not-dispatched" },
   ) => void;
-  readonly acknowledgeManagedReadback: (invocationId: string) => void;
+  readonly acknowledgeManagedReadback: (
+    invocationId: string,
+    receipt?: GitHubCreationReceipt,
+  ) => void;
+  readonly gitHubCreationReceipt: (invocationId: string) => GitHubCreationReceipt | undefined;
   readonly gitHubNativeEffectId: (invocationId: string) => number | undefined;
   readonly beginDispatch: (invocationId: string, guard: () => boolean) => boolean;
   readonly acknowledge: (invocationId: string, httpStatus: number) => ChatToolMutationRecord;
@@ -127,6 +132,7 @@ export interface ChatToolMutationStore {
     invocationId: string,
     success: boolean,
     gitHubNativeEffectId?: number,
+    nativeResourceNumber?: number,
   ) => ChatToolMutationRecord;
   readonly settle: (
     invocationId: string,

@@ -11,6 +11,7 @@ type LocalRefusal =
   | "github-response-unavailable"
   | "pull-request-changed"
   | "repository-outside-scope"
+  | "search-window-limit"
   | "review-page-expired"
   | "unknown-operation";
 
@@ -37,6 +38,7 @@ export const GITHUB_READ_REFUSAL_REASONS = [
   "repository-outside-scope",
   "repository-unavailable",
   "review-page-expired",
+  "search-window-limit",
   "secondary-rate-limit",
   "sso-authorization-required",
   "target-refused",
@@ -74,6 +76,8 @@ export const GITHUB_READ_REFUSAL_RULES = {
     "Only bound Pod repositories can be read. The person can add an allowed repository.",
   "repository-unavailable": "Use a repository that is available to this connection.",
   "review-page-expired": "Open a new summary or template list to continue from GitHub.",
+  "search-window-limit":
+    "Report the partial search and wait retryAfterSeconds before continuing the search cursor.",
   "secondary-rate-limit":
     "Wait at least retryAfterSeconds when present. Otherwise report the rate limit.",
   "sso-authorization-required": "Ask the person to authorize the token for organization SSO.",

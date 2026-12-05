@@ -2655,6 +2655,116 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.viewResult": "View GitHub result",
   "githubResults.catalogChecking": "Checking available GitHub actions",
   "githubResults.catalogChecked": "Keiko checked the available GitHub actions",
+  "githubChange.field.repository": "Repository",
+  "githubChange.field.number": "Issue or pull request number",
+  "githubChange.field.title": "Title",
+  "githubChange.field.body": "Text",
+  "githubChange.field.state": "State",
+  "githubChange.field.removedLabels": "Labels to remove",
+  "githubChange.field.removedAssignees": "Assignees to remove",
+  "githubChange.field.removedMilestoneTitle": "Milestone title",
+  "githubChange.removalSensitive":
+    "A label, assignee name, or milestone title may contain a credential. Review the removal on GitHub.",
+  "githubChange.field.removedMilestone": "Milestone to remove",
+  "githubChange.field.labels": "Labels",
+  "githubChange.field.assignees": "Assignees",
+  "githubChange.field.reviewers": "Reviewers",
+  "githubChange.field.teamReviewers": "Team reviewers",
+  "githubChange.field.milestone": "Milestone",
+  "githubChange.field.branch": "Branch",
+  "githubChange.field.head": "Source revision or branch",
+  "githubChange.field.base": "Target branch",
+  "githubChange.field.draft": "Draft",
+  "githubChange.field.commit": "Commit",
+  "githubChange.field.threadId": "Review thread ID",
+  "githubChange.field.strategy": "Merge strategy",
+  "githubChange.field.baseRef": "Target branch",
+  "githubChange.field.openPullCount":
+    "Open pull requests using this branch as their source (deleting it can close them)",
+  "githubChange.incompletePreflight":
+    "GitHub returned more pages than Keiko can verify. The change needs a complete check.",
+  "githubChange.branchDefault": "The default branch cannot be deleted.",
+  "githubChange.branchProtected": "This branch is protected and cannot be deleted.",
+  "githubChange.branchOpenBase":
+    "An open pull request targets this branch. Retarget or close it before deleting the branch.",
+  "githubChange.branchChanged":
+    "The branch or its open pull requests changed. Review the current impact before deleting it.",
+  "githubChange.field.baseSha": "Target commit",
+  "githubChange.field.headSha": "Source commit",
+  "githubChange.blocker.checks-failing": "Required checks have not passed.",
+  "githubChange.blocker.approvals-missing": "Required approvals are missing.",
+  "githubChange.blocker.conflicts": "The branches have merge conflicts.",
+  "githubChange.blocker.branch-protection": "Branch protection prevents this merge.",
+  "githubChange.blocker.merge-queue-position": "The repository requires its merge queue.",
+  "githubChange.blocker.provider-policy": "A repository rule prevents this merge.",
+  "githubChange.blocker.pr-not-open": "The pull request is closed.",
+  "githubChange.blocker.pr-already-merged": "The pull request is already merged.",
+  "githubChange.blocker.draft-pr": "The pull request is still a draft.",
+  "githubChange.blocker.strategy-unavailable": "The chosen merge strategy is unavailable.",
+  "githubChange.blocker.readiness-unknown": "GitHub could not verify merge readiness.",
+  "githubChange.blocker.provider-error": "GitHub could not verify the repository policy.",
+  "githubChange.create-issue": "Create issue",
+  "githubChange.update-issue": "Update issue or pull request",
+  "githubChange.comment-issue": "Add a comment",
+  "githubChange.create-pull-request": "Create pull request",
+  "githubChange.update-pull-request": "Update pull request",
+  "githubChange.mark-ready": "Mark pull request ready for review",
+  "githubChange.request-reviewers": "Request reviewers",
+  "githubChange.remove-reviewers": "Remove reviewers",
+  "githubChange.create-branch": "Create remote branch",
+  "githubChange.delete-branch": "Delete remote branch",
+  "githubChange.resolve-thread": "Resolve review thread",
+  "githubChange.reopen-thread": "Reopen review thread",
+  "githubChange.merge-pull-request": "Merge pull request",
+  "githubChange.issue": "GitHub issue",
+  "githubChange.search-issues": "GitHub issue search",
+  "githubChange.search-pulls": "GitHub pull request search",
+  "githubChange.search-code": "GitHub code search",
+  "githubChange.branches": "GitHub branches",
+  "githubChange.commits": "GitHub commit history",
+  "githubChange.confirm": "Confirm GitHub change",
+  "githubChange.noChange": "This change was not sent to GitHub.",
+  "githubChange.change": "Change on GitHub",
+  "githubChange.verified": "Change verified on GitHub.",
+  "githubChange.verifiedNumber": "Change verified on GitHub for #{number}.",
+  "githubChange.approvalInvalid":
+    "The approval is no longer valid. Review the change again before sending it.",
+  "githubChange.confirmationUnavailable":
+    "Keiko could not obtain confirmation. The change was not sent to GitHub.",
+  "githubChange.invalidRequest":
+    "Keiko did not send the change. Check the repository, target and requested values.",
+  "githubChange.nativeRejection":
+    "GitHub rejected the change. Check the repository rules and current state before trying again.",
+  "githubChange.storageUnavailable":
+    "Keiko could not verify the local record of this change. Check GitHub before trying again.",
+  "githubChange.connectionChanged":
+    "The GitHub connection or its permissions changed. Check the current state on GitHub and reconnect the Pod.",
+  "githubChange.accessDenied":
+    "GitHub denied access to the requested change. Check the connected account’s repository permissions.",
+  "githubChange.unsafeConnection":
+    "Keiko stopped because it could not verify the connection or handle the response safely. Check the GitHub Pod connection.",
+  "githubChange.apiUnavailable":
+    "Keiko could not verify the response from the GitHub API. Check the current state on GitHub.",
+  "githubChange.turnBusy":
+    "This turn cannot start another change. Check the pending action in Chat.",
+  "githubChange.repeatBlocked":
+    "A previous action conflicts with this request. Check its result on GitHub before making another request.",
+  "githubChange.interrupted":
+    "The action was interrupted. Check the current state on GitHub before starting again.",
+  "githubChange.cannotVerify":
+    "Keiko could not verify the change. Check the current state on GitHub before trying again.",
+  "githubChange.targetChanged":
+    "The pull request changed after the preview. Keiko did not send the merge. Review the current revisions and request it again.",
+  "githubChange.unknown":
+    "GitHub did not confirm the outcome. Check the target before trying again.",
+  "githubChange.mergeBlocked":
+    "Merge blocked by the current pull request checks or branch requirements.",
+  "githubChange.declined": "The change was declined.",
+  "githubChange.requireConfirmation":
+    "Request this change explicitly in Chat to review it before sending.",
+  "githubChange.labels": "Labels: {value}",
+  "githubChange.assignees": "Assignees: {value}",
+  "githubChange.milestone": "Milestone: {value}",
   "githubResults.read": "Read GitHub",
   "githubResults.pullRequest": "GitHub pull request",
   "githubResults.pullRequests": "GitHub pull requests",
@@ -2747,6 +2857,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.nativeRefused": "GitHub omitted some file content or patches.",
   "githubResults.hidden": "Hidden content removed: {count}",
   "githubResults.empty": "No results.",
+  "githubResults.searchCoverage": "Searched {searched} of {total} repositories.",
+  "githubResults.searchWait": "Wait {seconds} seconds before continuing this search.",
+  "githubResults.searchWindow":
+    "The local search window is full. Wait before continuing this search.",
   "githubResults.searchIncomplete":
     "GitHub could not finish the search. This list may be incomplete. Ask again or narrow the request.",
   "githubResults.compareFileCap":

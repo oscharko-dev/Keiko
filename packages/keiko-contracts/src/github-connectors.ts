@@ -1,3 +1,5 @@
+import type { ToolResultEnvelope } from "./governed-tool-catalog.js";
+import { isSafeGitRefName } from "./git-repository.js";
 import { isRecord } from "./contract-validation-primitives.js";
 export { MARKDOWN_TEMPLATE_PARSE_ERROR_CODES } from "./markdown-template-format.js";
 
@@ -85,6 +87,175 @@ export interface GitHubReviewConfirmation {
   readonly replyTo?: GitHubReviewReplyTarget;
 }
 
+export const GITHUB_EVERYDAY_WRITE_OPERATIONS = [
+  "github.create-issue",
+  "github.update-issue",
+  "github.comment-issue",
+  "github.create-pull-request",
+  "github.update-pull-request",
+  "github.mark-ready",
+  "github.request-reviewers",
+  "github.remove-reviewers",
+  "github.create-branch",
+  "github.delete-branch",
+  "github.resolve-thread",
+  "github.reopen-thread",
+  "github.merge-pull-request",
+] as const;
+export type GitHubEverydayWriteOperation = (typeof GITHUB_EVERYDAY_WRITE_OPERATIONS)[number];
+
+/** GitHub atomically checks headSha during dispatch. The host re-reads baseRef, baseSha and
+ * readiness immediately before merging, and verifies the native merged PR and commit afterward. */
+export interface GitHubMergeConfirmation {
+  readonly number: number;
+  readonly headSha: string;
+  readonly baseSha: string;
+  readonly baseRef: string;
+  readonly strategy: "merge-commit" | "squash" | "rebase";
+}
+const POD_SEARCH_OPERATIONS: ReadonlySet<unknown> = new Set([
+  "github.search-issues",
+  "github.search-pulls",
+  "github.search-code",
+]);
+/** The sole failed GitHub read with a resumable cursor. The provider rechecks the fingerprint against the current Pod and saved query. */
+export function isGitHubPausedSearchPage(result: ToolResultEnvelope | undefined): boolean {
+  if (
+    result?.status !== "failed" ||
+    result.reason !== "provider-reported-error" ||
+    result.toolRef?.canonicalId !== "keiko.github.read"
+  )
+    return false;
+  return isResumablePodSearch(result.data);
+}
+
+function isResumablePodSearch(value: unknown): boolean {
+  if (!isRecord(value) || !POD_SEARCH_OPERATIONS.has(value.operation)) return false;
+  return (
+    value.reason === "search-window-limit" &&
+    value.truncated === true &&
+    typeof value.nextCursor === "string" &&
+    /^pod-[a-f0-9]{32}-\d{1,4}-[1-9]\d{0,2}$/u.test(value.nextCursor)
+  );
+}
+
+/** Private identity used to recheck a confirmed GitHub creation without dispatching it twice. */
+export interface GitHubCreationReceipt {
+  readonly id: number;
+  readonly number: number;
+}
+
+export interface GitHubIssueRemovals {
+  readonly removedLabels?: readonly string[];
+  readonly removedAssignees?: readonly string[];
+  readonly removedMilestone?: number;
+  readonly removedMilestoneTitle?: string;
+}
+
+function removedNames(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length <= 1000 &&
+    value.every((name: unknown) => typeof name === "string" && reviewTextFits(name, 100))
+  );
+}
+
+export function isGitHubIssueRemovals(value: unknown): value is GitHubIssueRemovals {
+  if (!isRecord(value)) return false;
+  if (value.removedMilestoneTitle !== undefined && !positiveReviewCount(value.removedMilestone))
+    return false;
+  return Object.entries(value).every(([key, field]) => {
+    if (key === "removedMilestoneTitle") return reviewTextFits(field, 100);
+    if (key === "removedMilestone") return positiveReviewCount(field);
+    return (key === "removedLabels" || key === "removedAssignees") && removedNames(field);
+  });
+}
+
+/** The transcript carries the exact action arguments. This preview adds the server-resolved target. */
+export interface GitHubMutationConfirmation {
+  readonly operation: GitHubEverydayWriteOperation;
+  readonly repository: string;
+  readonly repositoryId: number;
+  readonly merge?: GitHubMergeConfirmation;
+  readonly branchDeletion?: { readonly headSha: string; readonly openPullCount: number };
+  readonly issueRemovals?: GitHubIssueRemovals;
+}
+
+const WRITE_OPERATIONS: ReadonlySet<unknown> = new Set(GITHUB_EVERYDAY_WRITE_OPERATIONS);
+const MERGE_STRATEGIES: ReadonlySet<unknown> = new Set(["merge-commit", "squash", "rebase"]);
+
+/** Connector deployments include enterprise-managed owners containing an underscore. */
+export function isGitHubConnectorRepositorySlug(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > 164) return false;
+  const match = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\/([A-Za-z0-9._-]{1,100})$/u.exec(value);
+  const name = match?.[1];
+  return (
+    name !== undefined && name !== "." && name !== ".." && !name.toLowerCase().endsWith(".git")
+  );
+}
+
+export function isGitHubBranchName(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value !== "HEAD" &&
+    !value.startsWith("refs/") &&
+    isSafeGitRefName(value)
+  );
+}
+
+export function isGitHubEverydayWriteOperation(
+  value: unknown,
+): value is GitHubEverydayWriteOperation {
+  return WRITE_OPERATIONS.has(value);
+}
+
+function isMergeConfirmation(value: unknown): boolean {
+  if (!isRecord(value) || Object.keys(value).length !== 5) return false;
+  return (
+    positiveReviewCount(value.number) &&
+    typeof value.headSha === "string" &&
+    /^[a-f0-9]{40}$/u.test(value.headSha) &&
+    typeof value.baseSha === "string" &&
+    /^[a-f0-9]{40}$/u.test(value.baseSha) &&
+    isGitHubBranchName(value.baseRef) &&
+    MERGE_STRATEGIES.has(value.strategy)
+  );
+}
+
+function isBranchDeletionConfirmation(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 2 &&
+    typeof value.headSha === "string" &&
+    /^[a-f0-9]{40}$/u.test(value.headSha) &&
+    typeof value.openPullCount === "number" &&
+    Number.isSafeInteger(value.openPullCount) &&
+    value.openPullCount >= 0
+  );
+}
+function validIssueRemovalPreview(value: Record<string, unknown>): boolean {
+  return (
+    value.issueRemovals === undefined ||
+    (value.operation === "github.update-issue" && isGitHubIssueRemovals(value.issueRemovals))
+  );
+}
+
+export function isGitHubMutationConfirmation(value: unknown): value is GitHubMutationConfirmation {
+  if (!isRecord(value) || !isGitHubEverydayWriteOperation(value.operation)) return false;
+  if (
+    !isGitHubConnectorRepositorySlug(value.repository) ||
+    !positiveReviewCount(value.repositoryId)
+  )
+    return false;
+  if (!validIssueRemovalPreview(value)) return false;
+  const count = Object.keys(value).length;
+  if (value.operation === "github.merge-pull-request")
+    return count === 4 && isMergeConfirmation(value.merge);
+  if (value.operation === "github.delete-branch")
+    return count === 4 && isBranchDeletionConfirmation(value.branchDeletion);
+  return count === 3 + Number(value.issueRemovals !== undefined);
+}
+
 const REVIEW_EVENTS: ReadonlySet<unknown> = new Set(GITHUB_REVIEW_EVENTS);
 
 function positiveReviewCount(value: unknown): boolean {
@@ -140,8 +311,7 @@ function reviewTargetValid(value: Record<string, unknown>): boolean {
   return (
     (value.replyTo === undefined ||
       (value.event === "COMMENT" && validReviewReplyTarget(value.replyTo))) &&
-    typeof value.repository === "string" &&
-    /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\/[A-Za-z0-9._-]{1,100}$/u.test(value.repository) &&
+    isGitHubConnectorRepositorySlug(value.repository) &&
     positiveReviewCount(value.repositoryId) &&
     positiveReviewCount(value.number) &&
     typeof value.head === "string" &&
@@ -197,6 +367,7 @@ export type GitHubConnectionFailureReason = (typeof GITHUB_CONNECTION_FAILURE_RE
 export const GITHUB_REPOSITORY_PERMISSIONS = [
   "checks",
   "contents",
+  "issues",
   "metadata",
   "pull_requests",
   "statuses",
@@ -219,7 +390,12 @@ export type GitHubConnectionVerificationFailure =
       readonly reason: "missing-permission";
       readonly permissions: readonly GitHubRepositoryPermission[];
     }
-  | { readonly status: "failed"; readonly reason: "primary-rate-limit"; readonly resetAt?: number }
+  | {
+      readonly status: "failed";
+      readonly reason: "primary-rate-limit";
+      readonly resetAt?: number;
+      readonly retryAfterSeconds?: number;
+    }
   | {
       readonly status: "failed";
       readonly reason: "secondary-rate-limit";

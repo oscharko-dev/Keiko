@@ -4,6 +4,7 @@ import {
   checkGitHubReviewJournal,
   createGitHubReviewDrafts,
   gitHubReplyConfirmation,
+  gitHubMutationApprovalDigest,
   gitHubReviewApprovalDigest,
   gitHubReviewConfirmation,
   gitHubReviewEffectKey,
@@ -13,13 +14,21 @@ import {
   publishGitHubReviewReply,
   validateGitHubReviewPublication,
   validateGitHubReviewReplyPublication,
+  type GitHubReadProviderOptions,
   type GitHubReviewSubmitFailure,
   type GitHubReviewSubmitPorts,
   type GitHubReviewSubmitResult,
   type GitHubReviewToolSession,
 } from "@oscharko-dev/keiko-connectors/github-provider";
-import { gitHubReviewJournal } from "@oscharko-dev/keiko-connector-runtime/journal";
-import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  executeConfirmedGitHubWrite,
+  gitHubReviewJournal,
+  type ChatToolMutationStore,
+} from "@oscharko-dev/keiko-connector-runtime/journal";
+import type {
+  GitHubEverydayWriteOperation,
+  GitHubReviewConfirmation,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { ConnectorMcpInvocation } from "@oscharko-dev/keiko-mcp";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import type { ApplicationPorts } from "./application.js";
@@ -29,7 +38,11 @@ import { recordStandalone } from "./activity.js";
 import { persistedDrafts } from "./drafts.js";
 
 type WriteGuard = Pick<GitHubReviewSubmitPorts, "current" | "consume">;
-type Operation = typeof GITHUB_SUBMIT_REVIEW | typeof GITHUB_REPLY_TO_REVIEW_COMMENT;
+type Operation =
+  | typeof GITHUB_SUBMIT_REVIEW
+  | typeof GITHUB_REPLY_TO_REVIEW_COMMENT
+  | GitHubEverydayWriteOperation;
+type Everyday = NonNullable<GitHubReadProviderOptions<ConnectorMcpInvocation>["everydayWrite"]>;
 type Drafts = ReturnType<typeof createGitHubReviewDrafts>;
 type Transport = (operation: Operation, guard: WriteGuard) => GitHubReviewSubmitPorts;
 
@@ -68,10 +81,19 @@ async function reviewGuard(
   argumentsDigest: string,
   review: GitHubReviewConfirmation,
 ): Promise<WriteGuard | { readonly reason: GitHubReviewSubmitFailure }> {
-  const decision = await context.confirm({
-    digest: gitHubReviewApprovalDigest(operation, argumentsDigest, review),
-    message: confirmationText(review),
-  });
+  return confirmationGuard(
+    context,
+    gitHubReviewApprovalDigest(operation, argumentsDigest, review),
+    confirmationText(review),
+  );
+}
+
+async function confirmationGuard(
+  context: ConnectorMcpInvocation,
+  digest: string,
+  message: string,
+): Promise<WriteGuard | { readonly reason: GitHubReviewSubmitFailure }> {
+  const decision = await context.confirm({ digest, message });
   switch (decision.decision) {
     case "accepted":
       return decision;
@@ -143,19 +165,58 @@ function reply(
   };
 }
 
-export function gitHubReviews(
+function everydayWrite(
+  app: ApplicationPorts,
+  http: GitHubHttp,
+  store: ChatToolMutationStore,
+  portFor: (context: ConnectorMcpInvocation) => Transport,
+): Everyday {
+  return (input, context) => {
+    if (context.supportsConfirmation === false)
+      return Promise.resolve({
+        isError: true,
+        data: { outcome: "refused", reason: "confirmation-unavailable" },
+      });
+    const ports = portFor(context)(input.operation, {
+      current: context.beforeEffect,
+      consume: () => false,
+    });
+    return executeConfirmedGitHubWrite(input, {
+      store,
+      journal: ports.journal,
+      read: ports.read,
+      failureLog: ports.failureLog,
+      write: (query, current) => http.write(context, current)(query),
+      confirm: (preview) => {
+        const message = JSON.stringify({ change: preview, arguments: input.arguments }, null, 2);
+        app.credential.assertNoCredential(message);
+        return confirmationGuard(
+          context,
+          gitHubMutationApprovalDigest(input.argumentsDigest, preview),
+          message,
+        );
+      },
+    });
+  };
+}
+
+export function gitHubPublications(
   config: GitHubConfig,
   app: ApplicationPorts,
   http: GitHubHttp,
-): (context: ConnectorMcpInvocation) => GitHubReviewToolSession {
+): {
+  readonly reviewSession: (context: ConnectorMcpInvocation) => GitHubReviewToolSession;
+  readonly everydayWrite: Everyday;
+} {
   const options = { instance: config.url, actor: http.binding.accountId };
   const actor = sha256Hex(canonicalise(options));
   const binding = sha256Hex(canonicalise([options, config.scope]));
   const { state, credential } = app;
   const drafts = createGitHubReviewDrafts(persistedDrafts(state.db), actor, binding);
   const shared = state.journal((row) => config.writesEnabled && row.chatId === actor);
-  return (context) => {
-    const transport: Transport = (operation, guard) => ({
+  const transport =
+    (context: ConnectorMcpInvocation): Transport =>
+    (operation, guard) => ({
       ...guard,
       read: http.read(context),
       write: http.write(context, guard.current),
@@ -176,13 +237,15 @@ export function gitHubReviews(
         },
       },
     });
-    return {
+  return {
+    everydayWrite: everydayWrite(app, http, shared, transport),
+    reviewSession: (context): GitHubReviewToolSession => ({
       stage: (review): ReturnType<Drafts["stage"]> => {
         credential.assertNoCredential(JSON.stringify(review));
         return drafts.stage(review);
       },
-      submit: submit(context, drafts, transport),
-      reply: reply(context, transport),
-    };
+      submit: submit(context, drafts, transport(context)),
+      reply: reply(context, transport(context)),
+    }),
   };
 }

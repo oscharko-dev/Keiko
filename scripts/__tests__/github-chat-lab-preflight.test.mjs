@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { preflight } from "../testing/github-chat-lab/preflight.mjs";
 import { labApi } from "../testing/github-chat-lab/lab-api.mjs";
 import { verifySampleJourney } from "../testing/github-chat-lab/journey.mjs";
-import { assertHeadroom } from "../testing/github-chat-lab/resources.mjs";
+import { assertHeadroom, withResourceGuard } from "../testing/github-chat-lab/resources.mjs";
+import { LabError } from "../testing/github-chat-lab/lab-session.mjs";
 import { fixtureBranch, fixtureTitle } from "../testing/github-chat-lab/fixtures.mjs";
 import { labRepositoryName } from "../testing/github-chat-lab/lab-session.mjs";
 
@@ -171,6 +172,21 @@ describe("GitHub lab sample uses actual independently observed fixture state", (
     await expect(
       verifySampleJourney({ reader, repository: REPO, generation, run }),
     ).rejects.toMatchObject({ code: "sample-readback-mismatch" });
+  });
+
+  it("reports a ceiling crossed during the journey as the resource refusal", async () => {
+    const samples = [{ cpuFraction: 0.5, memoryFraction: 0.5 }];
+    const sample = () => samples.shift() ?? { cpuFraction: 0.95, memoryFraction: 0.5 };
+    // The journey waits only for the guard; its own abort error is what an adapter would throw.
+    const untilAborted = (signal) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () =>
+          reject(new globalThis.DOMException("aborted", "AbortError")),
+        );
+      });
+    const journey = withResourceGuard(untilAborted, { sample, pollMs: 1 });
+    await expect(journey).rejects.toBeInstanceOf(LabError);
+    await expect(journey).rejects.toMatchObject({ code: "host-cpu-limit-exceeded" });
   });
 
   it("enforces the resource ceiling at admission", () => {

@@ -1,4 +1,6 @@
+import { createJiraPullLinkSequence, verifyJiraLinkPull } from "../github/jiraPullLinkSequence.js";
 import { mintChatSourceWithGitHub } from "../github/chatSourceRegistration.js";
+import { planJiraPullLink, jiraPullLinkGuidance } from "../github/jiraPullLink.js";
 import { mixedJiraCatalog } from "../github/mixedJiraCatalog.js";
 import { createJiraChatHumanInput } from "./jiraChatHumanInput.js";
 import { createJiraPrivateLifetime } from "./httpPrivateIdentity.js";
@@ -53,6 +55,7 @@ import type { UiHandlerDeps } from "../deps.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { requireDispatch } from "../tool-catalog/catalogToolErrors.js";
 import {
+  currentJiraChatCredential,
   mintAcceptedJiraChatAuthority,
   prepareAcceptedJiraChatAuthority,
   reserveCurrentJiraChatAuthority,
@@ -102,6 +105,7 @@ type TurnDeps = JiraChatAuthorityDeps &
   JiraChatAttachmentDeps &
   Pick<
     UiHandlerDeps,
+    | "githubConnections"
     | "jiraChatCatalog"
     | "chatGitHubSupplement"
     | "gatewayConfig"
@@ -531,6 +535,7 @@ type JiraConsentPorts = Pick<
 >;
 
 function jiraCatalogBinder(
+  links: ReturnType<typeof planJiraPullLink>,
   options: JiraChatTurnOptions,
   sourcePreparation: JiraChatSourcePreparation,
   consumerPort: ReturnType<typeof createJiraChatCatalogConsumerPort>,
@@ -547,6 +552,7 @@ function jiraCatalogBinder(
         invocationRegistry,
         consumerPort,
         admission: createJiraChatCatalogAdmission({
+          reciprocalLink: links?.kind === "links",
           deps: options.deps,
           context: () => current,
           now: Date.now,
@@ -561,6 +567,7 @@ function jiraCatalogBinder(
 }
 
 function jiraInvocationPorts(
+  links: ReturnType<typeof createJiraPullLinkSequence>,
   source: JiraChatSourcePreparation,
   humanInput: ReturnType<typeof createJiraChatHumanInput>,
   lifetime: ReturnType<typeof createJiraPrivateLifetime>,
@@ -574,6 +581,7 @@ function jiraInvocationPorts(
       actionId,
       ports,
     ): Promise<{ readonly sourceDigest?: string } | undefined> => {
+      requireDispatch(await links.allows(call), "denied", "authority-invalid");
       const prepared = await source.prepareInvocation(call, actionId);
       await humanInput.prepare(call, actionId, ports);
       return prepared;
@@ -614,18 +622,56 @@ export function prepareJiraTurn(options: JiraChatTurnOptions): JiraTurnPreparati
   return { context, humanInput, privateLifetime, sourcePreparation, consumerPort };
 }
 
+function jiraPullLinkPlan(options: JiraChatTurnOptions): ReturnType<typeof planJiraPullLink> {
+  const github = options.deps.chatGitHubSupplement;
+  const context = github?.active()?.context;
+  if (!context) return undefined;
+  const jira = currentJiraChatCredential(options.deps, options.message.chatId);
+  if (!jira) return undefined;
+  const binding = context.pod.binding;
+  return planJiraPullLink({
+    text: options.message.content,
+    jiraBase: jira.baseUrl,
+    githubBase: binding.endpoints.webUrl,
+    scope: binding.scope,
+    target: context.explicitPull,
+    retained: github.retainsObservations(),
+  });
+}
+
+function linkSequence(
+  options: JiraChatTurnOptions,
+  links: ReturnType<typeof planJiraPullLink>,
+): ReturnType<typeof createJiraPullLinkSequence> {
+  return createJiraPullLinkSequence(links, async (plan) => {
+    const source = options.deps.chatGitHubSupplement?.active()?.context;
+    const runtime = options.deps.githubConnections;
+    if (!source?.current() || !runtime) return false;
+    const live = (): boolean => source.current() && !options.signal.aborted;
+    const read = await verifyJiraLinkPull(plan, (query) =>
+      runtime.request(source.pod.pod.connection, query, {
+        signal: options.signal,
+        correlationId: options.correlationId,
+        current: live,
+      }),
+    );
+    return read && live();
+  });
+}
+
 function jiraSelectionPorts(
+  links: ReturnType<typeof planJiraPullLink>,
   options: JiraChatTurnOptions,
   bind: (selected: ManagedProviderCatalog<JiraChatCatalogConsumer>) => JiraTurnBind,
 ): Pick<ChatToolTurnOptions<JiraChatCatalogContext>, "guidance" | "selectTools"> {
   const { deps, message, correlationId } = options;
   return {
-    guidance: jiraTurnGuidance(
-      deps.connectorDraftStore,
-      message.chatId,
-      deps.activityLog,
-      correlationId,
-    ),
+    guidance: [
+      jiraTurnGuidance(deps.connectorDraftStore, message.chatId, deps.activityLog, correlationId),
+      jiraPullLinkGuidance(links),
+    ]
+      .filter(Boolean)
+      .join(" "),
     selectTools: async (
       identities,
     ): ReturnType<NonNullable<ChatToolTurnOptions<JiraChatCatalogContext>["selectTools"]>> => {
@@ -644,13 +690,17 @@ function jiraSelectionPorts(
 }
 
 export class JiraChatToolTurn extends ChatToolTurn<JiraChatCatalogContext> {
+  private readonly links: ReturnType<typeof createJiraPullLinkSequence>;
   private readonly sourcePreparation: JiraChatSourcePreparation;
   private readonly humanInput: ReturnType<typeof createJiraChatHumanInput>;
   public constructor(private readonly jiraOptions: JiraChatTurnOptions) {
     const { authority, deps, managed, correlationId, message } = jiraOptions;
     const { context, humanInput, privateLifetime, sourcePreparation, consumerPort } =
       prepareJiraTurn(jiraOptions);
+    const links = jiraPullLinkPlan(jiraOptions);
+    const sequence = linkSequence(jiraOptions, links);
     const bind = jiraCatalogBinder(
+      links,
       jiraOptions,
       sourcePreparation,
       consumerPort,
@@ -667,10 +717,11 @@ export class JiraChatToolTurn extends ChatToolTurn<JiraChatCatalogContext> {
       context,
       correlationId,
       budget: authority.envelope.budget,
-      ...jiraSelectionPorts(jiraOptions, bind),
+      ...jiraSelectionPorts(links, jiraOptions, bind),
       bind: bind(managed),
-      ...jiraInvocationPorts(sourcePreparation, humanInput, privateLifetime),
+      ...jiraInvocationPorts(sequence, sourcePreparation, humanInput, privateLifetime),
     });
+    this.links = sequence;
     this.sourcePreparation = sourcePreparation;
     this.humanInput = humanInput;
   }
@@ -683,7 +734,7 @@ export class JiraChatToolTurn extends ChatToolTurn<JiraChatCatalogContext> {
     identity: string,
     result: ToolResultEnvelope,
   ): JiraMutationOutcome | undefined {
-    return observeJiraChatMutation(
+    const outcome = observeJiraChatMutation(
       this.jiraOptions,
       call,
       identity,
@@ -691,6 +742,17 @@ export class JiraChatToolTurn extends ChatToolTurn<JiraChatCatalogContext> {
       this.sourcePreparation.sourceDigestFor(identity, sha256Hex(canonicalise(call.arguments))),
       this.humanInput.revisionFor(identity, sha256Hex(canonicalise(call.arguments))),
     );
+    if (
+      call.name === "jira_remote_links" &&
+      result.toolRef?.canonicalId ===
+        jiraOperationForTool("jira.remote-links")?.declaration.descriptor.toolRef.canonicalId
+    )
+      this.links.observeJiraLinks(
+        call.arguments.issueIdOrKey,
+        result.status === "completed" ? result.data : null,
+      );
+    if (call.name === "jira_upsert_remote_link") this.links.jiraSettled(outcome === "succeeded");
+    return outcome;
   }
 }
 

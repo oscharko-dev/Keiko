@@ -165,6 +165,7 @@ const WORKFLOW = defineActivityLogOperation({
         "missing-permission",
         "not-github-api",
         "primary-rate-limit",
+        "search-window-limit",
         "secondary-rate-limit",
         "own-pull-request",
         "closed-pull-request",

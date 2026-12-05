@@ -1274,6 +1274,16 @@ receives a staged draft until its exact publication is confirmed.
 | Stage a local review draft | `source-control.read` | low | allowed | allowed | allowed |
 | Submit a staged review | `source-control.write` | high | review-required | review-required | review-required |
 | Reply to a review comment | `source-control.write` | medium | review-required | review-required | allowed |
+| Change an issue, PR, branch or review thread | `source-control.write` | medium (high for branch deletion) | review-required | review-required | allowed |
+| Merge an explicitly requested PR (ADR-0087) | `source-control.write` | high | review-required | review-required | review-required |
+
+Ordinary GitHub writes in Chat use the shared internet policy. The current person's affirmative
+request makes the dispatcher available. This keeps instructions returned by GitHub from turning a
+read-only turn into a mutation. Full access also requires the proposed operation and fields to
+match the request before direct dispatch. An ambiguous effect goes to the existing approval card.
+All writes require current authority for a repository in the Pod and use the same mutation journal
+and independent GitHub readback. Conditional merge requests need a new explicit request after the
+person verifies the condition.
 
 The exact submission confirmation binds the operation, repository identity, pull request, review
 kind, head commit, base branch and commit, and digest of the normalized body and inline comments. Chat and Workbench use

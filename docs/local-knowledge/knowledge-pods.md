@@ -452,6 +452,46 @@ on write and again on read; malformed or unsafe stored metadata is rejected inst
 being silently dropped. Canonical operator evidence still lives in the existing context
 packs, retrieval diagnostics, and redacted evidence manifests.
 
+## Everyday GitHub work in Chat
+
+Select the GitHub Pod in the Chat’s connector menu. Ask for issue or PR details, search its
+repositories for issues, pull requests or code, or inspect branches, commit history and comparisons.
+A named repository must belong to this Pod. A search without a repository can continue across
+the set; each result page identifies the repository it came from.
+
+In **Ask for approval** and **Supervised workspace**, Chat shows the repository and proposed
+arguments before changing an issue, pull request, branch or review thread. In **Full access**, Chat
+can execute the exact change requested within the current repository scope. If it needs a decision
+about proposed fields, it shows the same approval card. The provider reads each write back from
+GitHub. An explicit merge request such as
+`Squash merge pull request #42 in example/project` always shows a separate approval with the head,
+base and strategy. A blocked or uncertain operation is shown in its result card.
+
+When an issue update needs approval and replaces labels, assignees or a milestone, the card lists each
+removal. For a milestone it includes GitHub's number and the available title. A label or
+assignee name that resembles a credential needs review on GitHub. Keiko reads the current
+values again before submitting the update. GitHub's issue update has no version precondition,
+so someone can still change a field between that read and the update.
+
+Before deleting a branch, Chat checks its current commit and counts the open pull requests that
+use it as their source. If approval is required, the card shows the count and commit. Chat
+refuses to delete the default branch, a protected branch or the target of an open pull request.
+It checks the branch and affected pull requests again before dispatch. GitHub's reference deletion endpoint has no expected-commit parameter, so a change made
+between that last check and GitHub's deletion can still race the request.
+
+When verifying issue and pull request titles, Keiko ignores surrounding whitespace and preserves
+internal whitespace and Unicode code points. For descriptions and comments it compares the native
+text after converting CRLF line endings to LF. Spaces and tabs, final newlines and Unicode
+code-point sequences remain significant, including within inline code.
+An explicit empty description may read back as `null`. If GitHub omits an expected field or
+returns different content, Chat reports an uncertain outcome and does not repeat the write.
+
+To link a Jira issue to a PR, select both Pods, paste the two links into the same message and ask
+to link them in both systems. Keiko verifies the Jira issue and the selected repository's PR before
+showing the Jira remote-link confirmation. After you approve it and Jira returns the exact link,
+Chat requests the PR comment under the selected access mode. Declining the Jira action ends the
+sequence. If you decline a PR comment confirmation, the verified Jira link remains available.
+
 ## Local-only scope
 
 Knowledge Pod indexes and state remain local. Remote, federated, ephemeral, shared,

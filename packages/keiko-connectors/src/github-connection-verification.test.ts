@@ -162,6 +162,12 @@ describe("GitHub failure interpretation", () => {
         permissions: ["checks", "contents", "pull_requests"],
       },
     ],
+    [
+      403,
+      {},
+      { "x-accepted-github-permissions": "issues=write" },
+      { status: "failed", reason: "missing-permission", permissions: ["issues"] },
+    ],
     [404, {}, {}, { status: "failed", reason: "repository-unavailable" }],
     [410, { message: "private" }, {}, { status: "failed", reason: "repository-unavailable" }],
     [451, { message: "private" }, {}, { status: "failed", reason: "repository-unavailable" }],

@@ -89,6 +89,7 @@ const DRAFT_DELIVERY_OPERATION = defineActivityLogOperation({
     recoveryId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
     headSha: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     baseSha: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    sameBranch: { type: "boolean", dataClass: "closed-enum", required: false },
     remoteDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     issueBindingDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     issueIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
@@ -147,6 +148,7 @@ export interface DraftDeliveryActivityFields {
   readonly recoveryId?: string;
   readonly headSha?: string;
   readonly baseSha?: string;
+  readonly sameBranch?: boolean;
   readonly remoteDigest?: string;
   readonly issueBindingDigest?: string;
   readonly issueIdDigest?: string;
@@ -223,6 +225,7 @@ export function draftChanged(
     recoveryId: record.binding.recoveryId,
     headSha: record.binding.headSha,
     baseSha: record.binding.baseSha,
+    sameBranch: record.binding.baseRef === record.binding.headRef,
     remoteDigest: record.binding.remoteDigest,
     ...issueActivityFields(record.binding),
     verifiedCommitProposalId: record.binding.verifiedCommitProposalId,

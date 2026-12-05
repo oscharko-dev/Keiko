@@ -5,6 +5,7 @@ import {
   readGitBaseState,
   gitCommitMessageDigest,
   gitHeadStateObjectId,
+  isGitZeroObjectId,
   sameGitHeadState,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { readVerifiedRepositoryIdentity } from "./verifiedRepositoryIdentity.js";
@@ -20,6 +21,13 @@ import {
   type VerifiedCommitFacts,
   type VerifiedCommitRunContext,
 } from "./verifiedCommitTypes.js";
+
+/** An initial commit has no parent. Every other governed commit must have exactly the recorded parent. */
+export function hasVerifiedCommitParent(parents: readonly string[], expected: string): boolean {
+  return isGitZeroObjectId(expected)
+    ? parents.length === 0
+    : parents.length === 1 && parents[0] === expected;
+}
 
 function cleanCandidate(context: VerifiedCommitRunContext, raw: VerifiedRawRead): boolean {
   return (

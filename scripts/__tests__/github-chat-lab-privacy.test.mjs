@@ -4,8 +4,11 @@ import { describe, expect, it } from "vitest";
 import {
   activityLogNamesGitHubHost,
   checkedLabEvidence,
+  labModelEvidence,
   checkedLabGuide,
 } from "../testing/github-chat-lab/lab-evidence.mjs";
+
+import { countGitHubTerminals } from "../testing/github-chat-lab/everyday-browser-evidence.mjs";
 
 const REPO = "example-team/synthetic-lab-project";
 const PROFILE = "/Users/synthetic/Private QA/browser-profile";
@@ -64,6 +67,17 @@ const RECEIPTS = [
     cardsPersisted: true,
     passed: true,
   },
+  {
+    operation: "github-everyday-browser",
+    fixture: "searches",
+    model: "scripted",
+    modelDigest: "a".repeat(64),
+    passed: true,
+    preflightComplete: true,
+    cases: [
+      { tool: "github.pull-request", fixture: "outside-pod", outsideRequests: 0, passed: true },
+    ],
+  },
   { revision: "2025-11-25", toolCount: 1, passed: true },
   { passed: false, code: "invalid-probe" },
   {
@@ -75,6 +89,29 @@ const RECEIPTS = [
 ];
 
 describe("private GitHub lab receipts", () => {
+  it("counts only persisted complete terminals of the expected operation and outcome", () => {
+    const meta = { completeness: "complete", loss: "none", outcome: "completed" };
+    const op = "github.create-issue";
+    const legacy = { ...meta, op: "github.operation.read", operation: "github.pull-request" };
+    const lines = [
+      { ...meta, op },
+      { ...meta, op, outcome: "refused" },
+      { ...meta, op, completeness: "unknown" },
+      { ...meta, op, loss: "unavailable" },
+      { ...meta, op: "github.update-issue" },
+      { ...legacy, operation: op },
+      { ...legacy, operation: "github.search-code" },
+      legacy,
+    ]
+      .map((row) => JSON.stringify(row))
+      .join("\n");
+    expect(() => countGitHubTerminals("invalid log record", op, "completed")).toThrow();
+    expect(countGitHubTerminals(lines, op, "completed")).toBe(1);
+    expect(countGitHubTerminals(lines, op, "refused")).toBe(1);
+    expect(countGitHubTerminals(lines, "github.search-code", "completed")).toBe(0);
+    expect(countGitHubTerminals(lines, "github.pull-request", "completed")).toBe(1);
+  });
+
   it.each(RECEIPTS)(
     "admits body-free evidence for case %# and rejects private values",
     (receipt) => {
@@ -90,6 +127,27 @@ describe("private GitHub lab receipts", () => {
     },
   );
 
+  it.each([
+    ["lab-double", "scripted"],
+    ["keiko-gemma4-31b-8bit", "keiko-gemma4-31b-8bit"],
+    ["private-model-name", "verified-local"],
+    ["scripted", "verified-local"],
+  ])("closes the configured model %s before running the browser", (name, label) => {
+    expect(labModelEvidence(name, "lab-double")).toEqual({
+      model: label,
+      modelDigest: expect.stringMatching(/^[0-9a-f]{64}$/u),
+    });
+  });
+
+  it("rejects configured model names outside the closed evidence vocabulary", () => {
+    expect(() => checkedLabEvidence({ model: "private-model", passed: true })).toThrow(
+      "unsafe-lab-evidence",
+    );
+    expect(() => checkedLabEvidence({ model: "verified-local", modelDigest: TOKEN })).toThrow(
+      "unsafe-lab-evidence",
+    );
+  });
+
   it("refuses an unsafe nested fact even when the receipt describes a passed result", () => {
     expect(() =>
       checkedLabEvidence({
@@ -97,6 +155,17 @@ describe("private GitHub lab receipts", () => {
         cases: [{ tool: "github.pull-request", state: "verified", itemCount: 1, body: TOKEN }],
       }),
     ).toThrow("unsafe-lab-evidence");
+  });
+
+  it("retains the selected mode and observed decision counts as body-free evidence", () => {
+    const receipt = {
+      operation: "github-everyday-browser",
+      state: "supervised-coding",
+      cases: [{ tool: "github.create-issue", decisionCount: 1, passed: true }],
+    };
+    expect(checkedLabEvidence(receipt)).toBe(receipt);
+    expect(() => checkedLabEvidence({ decisionCount: -1 })).toThrow("unsafe-lab-evidence");
+    expect(() => checkedLabEvidence({ decisionCount: TOKEN })).toThrow("unsafe-lab-evidence");
   });
 });
 

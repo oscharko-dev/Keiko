@@ -1,10 +1,15 @@
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import type {
+  ManagedMcpInvocationContext,
+  ManagedMcpToolResult,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import {
   GITHUB_REPLY_TO_REVIEW_COMMENT,
   GITHUB_SUBMIT_REVIEW,
   checkGitHubReviewJournal,
+  type GitHubEverydayWriteInput,
+  resolveGitHubRepository,
   gitHubReplyConfirmation,
   gitHubReviewConfirmation,
   gitHubReviewEffectKey,
@@ -35,6 +40,7 @@ import {
 } from "../github/reviewActivity.js";
 import { gitHubReviewDrafts } from "../github/reviewDraftStore.js";
 import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
+import { executeChatGitHubWrite } from "../github/chatEverydayWrites.js";
 import { requestedReplyComment } from "../github/reviewIntent.js";
 import { gitHubReviewJournal } from "../github/reviewJournal.js";
 import type { GitHubConnectionRuntime } from "../github/wiring.js";
@@ -56,7 +62,12 @@ export interface CodingGitHubReviewProof {
   readonly turnRef: string;
 }
 
+interface ThreadPreview {
+  readonly proof: CodingGitHubReviewProof;
+  readonly resources: readonly string[];
+}
 export interface CodingGitHubReviewAdmission {
+  readonly previewThread?: (args: CatalogJsonObject) => ThreadPreview | undefined;
   readonly preview: (
     tool: string,
     args: CatalogJsonObject,
@@ -179,7 +190,7 @@ function codingReviewJournal(
     }),
     failureLog: {
       record: (error): void => {
-        recordGitHubChatSourceError(undefined, runId, "authority", error);
+        recordGitHubChatSourceError(undefined, runId, "write", error);
       },
     },
   };
@@ -412,7 +423,75 @@ async function previewNativeReview(
   return { confirmation, turnRef: turn.turnRef };
 }
 
+function isPullNumber(value: unknown): value is number {
+  return (
+    typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 2147483647
+  );
+}
+
+function previewThread(options: Options, args: CatalogJsonObject): ThreadPreview | undefined {
+  const binding = options.current();
+  const turn = currentTurn(options);
+  if (!binding || !turn || !nativeWriteLive(options)) return undefined;
+  const repo = resolveGitHubRepository(binding.scope, args.repository);
+  const number = args.number;
+  const thread = args.threadId;
+  if (!repo || !isPullNumber(number)) return undefined;
+  if (typeof thread !== "string" || !/^[A-Za-z0-9_+=/-]{1,256}$/u.test(thread)) return undefined;
+  if (!Object.keys(args).every((key) => ["repository", "number", "threadId"].includes(key)))
+    return undefined;
+  const digest = sha256Hex(
+    canonicalise({
+      tool: "github.resolve-thread",
+      args,
+      repositoryId: repo.id,
+      binding: options.binding,
+    }),
+  );
+  return {
+    proof: { digest, turnRef: turn.turnRef },
+    resources: [
+      "github.resolve-thread",
+      repo.owner + "/" + repo.name + "#" + String(number),
+      thread,
+    ],
+  };
+}
+
+function resolveThread(
+  options: Options,
+  input: GitHubEverydayWriteInput,
+  context: CodingGitHubManagedContext,
+): Promise<ManagedMcpToolResult> {
+  const preview = previewThread(options, input.arguments);
+  const ports = journalFor(options, context, "github.resolve-thread");
+  const store = options.store.chatToolMutations;
+  if (
+    !ports ||
+    !preview ||
+    !store ||
+    preview.proof.digest !== context.githubWrite?.reviewedDigest ||
+    input.operation !== "github.resolve-thread"
+  )
+    return Promise.resolve({ isError: true, data: REFUSED });
+  return executeChatGitHubWrite(input, {
+    requireThreadReply: true,
+    failureLog: ports.failureLog,
+    text: "",
+    journal: ports.journal,
+    store,
+    read: ports.read,
+    write: (query) => ports.write(query),
+    confirm: () => Promise.resolve(ports),
+  });
+}
+
 export function createCodingGitHubReviews(options: Options): CodingGitHubReviewAdmission & {
+  readonly previewThread: (args: CatalogJsonObject) => ThreadPreview | undefined;
+  readonly resolveThread: (
+    input: GitHubEverydayWriteInput,
+    context: CodingGitHubManagedContext,
+  ) => Promise<ManagedMcpToolResult>;
   readonly consume: (
     tool: string,
     args: CatalogJsonObject,
@@ -428,6 +507,8 @@ export function createCodingGitHubReviews(options: Options): CodingGitHubReviewA
   );
   const grants = new Map<string, WriteGrant>();
   return {
+    resolveThread: (input, context) => resolveThread(options, input, context),
+    previewThread: (args) => previewThread(options, args),
     preview: (tool, args, signal = new AbortController().signal) =>
       previewNativeReview(options, drafts, tool, args, signal),
     authorize: (request) => authorize(options, grants, request, drafts),
@@ -542,6 +623,11 @@ function confirmedTool(
   request: CodingGitHubNativeWrite,
   drafts: ReturnType<typeof gitHubReviewDrafts>,
 ): boolean {
+  if (request.toolName === "github.resolve-thread")
+    return (
+      request.proof !== undefined &&
+      previewThread(options, request.args)?.proof.digest === request.proof.digest
+    );
   if (request.toolName === GITHUB_REPLY_TO_REVIEW_COMMENT)
     return replyAllowed(options, request.args.comment, request.proof === undefined);
   if (request.toolName !== GITHUB_SUBMIT_REVIEW) return false;

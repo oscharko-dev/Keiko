@@ -53,10 +53,6 @@ CREATE TABLE chat_tool_mutations (
 ) STRICT;
 CREATE UNIQUE INDEX chat_tool_mutations_active ON chat_tool_mutations(chat_id, turn_ref)
   WHERE phase IN ('dispatched','acknowledged');
-CREATE TABLE chat_tool_github_receipts (
-  invocation_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_tool_mutations(invocation_id) ON DELETE CASCADE,
-  native_effect_id INTEGER NOT NULL CHECK (native_effect_id BETWEEN 1 AND 9007199254740991)
-) STRICT;
 CREATE INDEX chat_tool_mutations_standalone_action ON chat_tool_mutations(chat_id, action_digest);
 CREATE INDEX chat_tool_mutations_jira_effect ON chat_tool_mutations(chat_id, operation, jira_effect_digest);
 `;
@@ -66,8 +62,15 @@ CREATE TABLE connector_drafts (
   last_used_at INTEGER NOT NULL, digest TEXT NOT NULL, draft TEXT NOT NULL,
   completed_digest TEXT
 ) STRICT;
-PRAGMA user_version=3;
 `;
+const GITHUB_RECEIPTS = `
+CREATE TABLE chat_tool_github_receipts (
+  invocation_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_tool_mutations(invocation_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  native_effect_id INTEGER NOT NULL CHECK (native_effect_id BETWEEN 1 AND 9007199254740991),
+  native_resource_number INTEGER CHECK (native_resource_number IS NULL OR native_resource_number BETWEEN 1 AND 9007199254740991)
+) STRICT;
+`;
+
 export interface ConnectorState {
   readonly db: DatabaseSync;
   readonly log: ServerLogSink;
@@ -99,9 +102,16 @@ function initialize(db: DatabaseSync): void {
   db.exec("PRAGMA busy_timeout=2500; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON");
   connectorTransaction(db, () => {
     const version = db.prepare("PRAGMA user_version").get()?.user_version;
-    if (version === 0) db.exec(SCHEMA + DRAFT_SCHEMA);
-    else if (version !== 3)
-      throw new InputError("The standalone state database uses an unsupported version.");
+    if (version === 4) return;
+    if (version === 0) db.exec(SCHEMA + DRAFT_SCHEMA + GITHUB_RECEIPTS);
+    else if (version === 3) {
+      db.exec(`ALTER TABLE chat_tool_github_receipts RENAME TO chat_tool_github_receipts_v3;
+        ${GITHUB_RECEIPTS}
+        INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id)
+          SELECT invocation_id, native_effect_id FROM chat_tool_github_receipts_v3;
+        DROP TABLE chat_tool_github_receipts_v3;`);
+    } else throw new InputError("The standalone state database uses an unsupported version.");
+    db.exec("PRAGMA user_version=4");
   });
 }
 

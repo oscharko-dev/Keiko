@@ -1,0 +1,185 @@
+import { expect, it } from "vitest";
+import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
+import {
+  createGitHubRepositoryScope,
+  githubWriteOperations,
+  type GitHubEverydayWriteInput,
+} from "@oscharko-dev/keiko-connectors/github-provider";
+import { validateToolArguments } from "@oscharko-dev/keiko-tool-catalog";
+import { exactGitHubWriteEffect } from "./chatWriteEffect.js";
+import { requestsGitHubChange } from "./reviewIntent.js";
+
+type Operation = GitHubEverydayWriteInput["operation"];
+type Fields = GitHubEverydayWriteInput["arguments"];
+const first = { id: 1, owner: "team", name: "first" };
+const second = { id: 2, owner: "team", name: "second" };
+const endpoints = githubConnectionEndpoints("https://github.com");
+if (endpoints === undefined) throw new Error("Missing fixture endpoints");
+const binding = {
+  endpoints,
+  scope: createGitHubRepositoryScope([first, second], 1, 1),
+  accountId: 7,
+};
+const commit = "a".repeat(40);
+
+function write(operation: Operation, args: Fields): GitHubEverydayWriteInput {
+  return {
+    operation,
+    arguments: args,
+    repository: first,
+    binding,
+    argumentsDigest: "a".repeat(64),
+  };
+}
+
+it.each<[Operation, string, Fields, Fields]>([
+  [
+    "github.create-pull-request",
+    'Open a draft PR from topic into dev titled "Read me"',
+    { title: "Read me", head: "topic", base: "dev", draft: true },
+    { draft: false },
+  ],
+  [
+    "github.create-pull-request",
+    'Open a PR from topic into dev titled "Read me"',
+    { title: "Read me", head: "topic", base: "dev", draft: false },
+    { draft: true },
+  ],
+  [
+    "github.update-pull-request",
+    "Change the base of PR #7 to main",
+    { number: 7, base: "main" },
+    { base: "dev" },
+  ],
+  [
+    "github.update-pull-request",
+    "Rename pull request #7 to ‘Read me’.",
+    { number: 7, title: "Read me" },
+    { body: "edited" },
+  ],
+  [
+    "github.update-issue",
+    'Set the description of issue #7 to "Details"',
+    { number: 7, body: "Details" },
+    { state: "closed" },
+  ],
+  [
+    "github.update-issue",
+    "Set the labels on issue #7 to bug, tests",
+    { number: 7, labels: ["bug", "tests"] },
+    { labels: ["bug, tests"] },
+  ],
+  [
+    "github.update-issue",
+    "Replace the assignees on PR #7 with alice",
+    { number: 7, assignees: ["alice"] },
+    { assignees: ["bob"] },
+  ],
+  [
+    "github.update-issue",
+    "Clear the milestone on issue #7",
+    { number: 7, milestone: null },
+    { milestone: 4 },
+  ],
+  [
+    "github.comment-issue",
+    "Comment on issue #7: The tests pass.",
+    { number: 7, body: "The tests pass." },
+    { body: "The tests pass" },
+  ],
+  [
+    "github.comment-issue",
+    'Comment on PR #7: "The tests pass."',
+    { number: 7, body: "The tests pass." },
+    { body: '"The tests pass."' },
+  ],
+  [
+    "github.request-reviewers",
+    "Request review from @alice on PR #7",
+    { number: 7, reviewers: ["alice"] },
+    { reviewers: ["alice", "bob"] },
+  ],
+  [
+    "github.remove-reviewers",
+    "Remove reviewer alice on PR #7",
+    { number: 7, reviewers: ["alice"] },
+    { teamReviewers: ["alice"] },
+  ],
+  [
+    "github.create-branch",
+    "Create branch team/work at " + commit,
+    { branch: "team/work", commit },
+    { branch: "team/Work" },
+  ],
+  [
+    "github.delete-branch",
+    "Delete branch `team/work`",
+    { branch: "team/work" },
+    { branch: "team/other" },
+  ],
+  ["github.mark-ready", "Mark pull request #7 ready for review", { number: 7 }, { number: 8 }],
+  [
+    "github.resolve-thread",
+    "Resolve review thread PRRT_fixture on PR #7",
+    { number: 7, threadId: "PRRT_fixture" },
+    { threadId: "PRRT_other" },
+  ],
+  [
+    "github.reopen-thread",
+    "Reopen review thread PRRT_fixture on PR #7",
+    { number: 7, threadId: "PRRT_fixture" },
+    { number: 8 },
+  ],
+])("matches only the requested effect and fields for %s", (operation, text, fields, altered) => {
+  expect(requestsGitHubChange(text)).toBe(true);
+  expect(exactGitHubWriteEffect(text, write(operation, fields))).toBe(true);
+  expect(exactGitHubWriteEffect(text, write(operation, { ...fields, ...altered }))).toBe(false);
+});
+
+it("keeps descriptive and underspecified effects subject to a decision", () => {
+  expect(
+    exactGitHubWriteEffect(
+      "Add the bug label to issue #7",
+      write("github.update-issue", { number: 7, labels: ["bug"] }),
+    ),
+  ).toBe(false);
+  const update = {
+    ...write("github.update-issue", { number: 7, title: "Example" }),
+    repository: second,
+  };
+  expect(exactGitHubWriteEffect('Rename issue #7 to "Example"', update)).toBe(false);
+  expect(exactGitHubWriteEffect('Rename issue #7 to "Example" in team/second', update)).toBe(true);
+});
+
+it("binds a comment's repository before its exact body", () => {
+  const body = "The tests pass in team/first. See #8.";
+  const fields = { number: 7, body };
+  const defaultWrite = write("github.comment-issue", fields);
+  const selectedWrite = {
+    ...defaultWrite,
+    repository: second,
+    arguments: { ...fields, repository: "team/second" },
+  };
+  const command = `Comment on issue #7 in TEAM/second: ${body}`;
+  expect(exactGitHubWriteEffect(command, selectedWrite)).toBe(true);
+  expect(exactGitHubWriteEffect(command, defaultWrite)).toBe(false);
+  expect(exactGitHubWriteEffect(`Comment on issue #7: ${body}`, defaultWrite)).toBe(true);
+  expect(exactGitHubWriteEffect(`Comment on issue #7: ${body}`, selectedWrite)).toBe(false);
+  expect(
+    exactGitHubWriteEffect(command, {
+      ...selectedWrite,
+      arguments: { ...fields, body: "Changed." },
+    }),
+  ).toBe(false);
+});
+
+it("matches explicit fields after capture by the production catalog", () => {
+  const operation = "github.update-issue";
+  const definition = githubWriteOperations.find(({ tool }) => tool === operation);
+  if (definition === undefined) throw new Error("Missing issue change definition");
+  const fields = { number: 7, title: "Read me" };
+  const captured = validateToolArguments(fields, definition.declaration.descriptor) as Fields;
+  const request = `Apply GitHub operation ${operation} with ${JSON.stringify(fields)}`;
+  expect(Object.getPrototypeOf(captured)).toBeNull();
+  expect(exactGitHubWriteEffect(request, write(operation, captured))).toBe(true);
+});
