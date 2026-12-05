@@ -124,13 +124,17 @@ when the effective mode allows it. It can also purge tombstones that are older
 than the configured tombstone-retention threshold.
 
 An operator's retention policy deletes more than the paragraph above. It is off
-unless one of its variables is set. The route, the command and the automatic
-maintenance pass of Chat apply it; that pass runs when memory is used in a chat
-turn, at most once every six hours, and is off with
-`KEIKO_MEMORY_AUTO_MAINTAIN=0`. A retention variable that is not a positive
-whole number fails the route with status 500 and the code
-`MEMORY_RETENTION_CONFIG_INVALID`; the automatic pass of Chat then skips only
-the retention step and still runs the rest of the maintenance. With `KEIKO_MEMORY_RETENTION_MAX_AGE_DAYS`, a memory that was not changed
+unless one of its variables is set; an empty or blank value counts as not set.
+The route, the command and the automatic maintenance pass of Chat apply it;
+that pass runs when memory is used in a chat turn, at most once every six hours
+per server process (a restart starts the interval anew), and is off with
+`KEIKO_MEMORY_AUTO_MAINTAIN=0`. A retention variable set to anything other
+than a positive safe integer (a whole number from 1 to 2^53 − 1), or to a
+number of days that is no longer one after conversion to milliseconds, is
+invalid: the route fails with status 500 and the code
+`MEMORY_RETENTION_CONFIG_INVALID`, the command stops with exit code 1 and names
+the variable, and the automatic pass of Chat skips only the retention step and
+still runs the rest of the maintenance. With `KEIKO_MEMORY_RETENTION_MAX_AGE_DAYS`, a memory that was not changed
 for that long is forgotten in every status, an accepted one and one kept as
 history included, also when its stated validity has not ended. With
 `KEIKO_MEMORY_RETENTION_MAX_RECORDS_PER_SCOPE`, the oldest memories of a scope
