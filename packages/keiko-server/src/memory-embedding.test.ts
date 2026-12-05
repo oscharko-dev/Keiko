@@ -698,7 +698,7 @@ describe("insertSalienceMemoryWithNoveltyGate (#204, O-F1)", () => {
     expect(readBodies).not.toHaveBeenCalled();
     expect(readMetadata.mock.calls.map(([, options]) => options?.status)).toEqual([
       ["rejected"],
-      ["accepted", "proposed"],
+      ["accepted"],
     ]);
     for (const [scope, options] of readMetadata.mock.calls) {
       expect(scope).toEqual(canonical.scope);
@@ -918,9 +918,7 @@ describe("insertSalienceMemoryWithNoveltyGate (#204, O-F1)", () => {
     },
   );
 
-  it("merges into a live PROPOSED near-duplicate instead of queueing a second review item", async () => {
-    // The dedup corpus is live records, not accepted-only: a proposal already occupies the review
-    // queue, so a re-capture of the same fact reinforces it rather than asking the operator twice.
+  it("keeps a legacy proposal untouched when a fresh fact is a semantic near-duplicate", async () => {
     const deps = makeDeps();
     const vault = makeVault();
     const canonical: MemoryRecord = {
@@ -928,12 +926,16 @@ describe("insertSalienceMemoryWithNoveltyGate (#204, O-F1)", () => {
       status: "proposed",
     };
     await insertSalienceMemoryWithNoveltyGate(deps, vault, canonical);
+    const saved = vault.getMemory(canonical.id);
+    expect(saved).toMatchObject({ status: "proposed" });
+    expect(vault.getEmbedding(canonical.id)).toBeDefined();
 
     const dup = makeRecord("postgres is the database the user works with", "id-dup");
     const result = await insertSalienceMemoryWithNoveltyGate(deps, vault, dup);
-    expect(result).toEqual({ kind: "merged", mergedInto: canonical.id });
-    expect(vault.getMemory(dup.id)).toBeUndefined();
-    expect(vault.getMemory(canonical.id)?.status).toBe("proposed");
+    expectInserted(result, dup.id);
+    expect(vault.getMemory(dup.id)?.status).toBe("accepted");
+    expect(vault.getMemory(canonical.id)).toEqual(saved);
+    expect(vault.getAccessStats([canonical.id]).get(canonical.id)?.accessCount ?? 0).toBe(0);
   });
 
   it("does not merge into superseded memories during the semantic novelty check", async () => {

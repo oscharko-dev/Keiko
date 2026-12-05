@@ -411,21 +411,22 @@ describe("a changed fact replaces the older one", () => {
     expect(liveBodies(vault, ctx)).toHaveLength(2);
   });
 
-  it("keeps a proposal under an operator restriction and stores a later clear statement separately", async () => {
+  it("refuses a restricted fact and stores only the later eligible statement", async () => {
     const vault = makeVault();
     const ctx = context();
-    await say(
+    const refused = await say(
       vault,
       ctx,
       "I use PostgreSQL 14",
       [stated("I use PostgreSQL 14")],
       "governed-assist",
     );
-    const [older] = recordsWith(vault, ctx, "proposed");
-    if (older === undefined) throw new Error("Missing proposal");
+    expect(refused).toEqual([{ kind: "rejected", reason: "operator-restriction" }]);
+    expect(vault.listMemoriesAcrossScopes(vault.listMemoryScopes())).toEqual([]);
     await say(vault, ctx, "I use PostgreSQL 16", [stated("I use PostgreSQL 16")]);
-    expect(vault.getMemory(older.id)).toEqual(older);
-    expect(liveBodies(vault, ctx)).toEqual(["I use PostgreSQL 16"]);
+    expect(vault.listMemoriesAcrossScopes(vault.listMemoryScopes())).toMatchObject([
+      { body: "I use PostgreSQL 16", status: "accepted" },
+    ]);
   });
 
   it("lets a newer clear statement win over an older learned fact", async () => {
@@ -764,10 +765,12 @@ describe("what stays out of the way of a learned fact", () => {
     ]);
   });
 
-  it("leaves a thin fact with no subject waiting for approval when supervised", async () => {
+  it("accepts a thin fact at its actual confidence without replacing an earlier subject", async () => {
     const vault = makeVault();
     const ctx = context();
     await say(vault, ctx, "Ich bevorzuge Tabellen", [stated("Ich bevorzuge Tabellen")]);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
     const change = "Ab jetzt lieber Listen in allen langen Berichten";
     await say(
       vault,
@@ -777,10 +780,16 @@ describe("what stays out of the way of a learned fact", () => {
       "supervised-coding",
     );
 
-    const [waiting] = recordsWith(vault, ctx, "proposed");
-    expect(waiting?.body).toBe(change);
-    expect(waiting?.provenance.confidence).toBe(0.4);
+    const accepted = recordsWith(vault, ctx, "accepted");
+    expect(accepted).toHaveLength(2);
+    expect(accepted.find((record) => record.body === change)?.provenance.confidence).toBe(0.4);
     expect(liveBodies(vault, ctx)).toContain("Ich bevorzuge Tabellen");
+    expect(recordsWith(vault, ctx, "proposed")).toEqual([]);
+    const relation = sink.events.find((event) => event.op === "memory.learn.relation");
+    if (relation === undefined) throw new Error("expected evidence for the independent record");
+    expect(
+      expectActivityLogProof("memory.learn.relation.line", formatActivityLogProofLine(relation)),
+    ).toMatchObject({ label: "update", decision: "new" });
   });
 
   it("does not replace what the person stated clearly or what lies outside their scope", async () => {

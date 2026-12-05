@@ -137,6 +137,9 @@ what clears them.
 Every capture entry point settles a candidate before insertion. After content, scope and operator
 checks, governance admits a fresh source-checked fact with current validity as `accepted`.
 Confidence stays on the record and still governs ranking and retention through effective strength.
+Replacing a learned value also requires the governance strength floor used for promotion before
+the review queue was retired. A source-checked statement below that floor can stand on its own
+at its original confidence while the earlier value stays in force.
 A refusal writes no record and can be counted without the body. The decision never applies to a
 proposal already in the vault.
 

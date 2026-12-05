@@ -4,7 +4,11 @@
 import { randomUUID } from "node:crypto";
 
 import type { MemoryEdgeId, MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
-import { supersededValidity } from "@oscharko-dev/keiko-memory-governance";
+import {
+  effectiveStrength,
+  MEMORY_MAINTENANCE_DEFAULTS,
+  supersededValidity,
+} from "@oscharko-dev/keiko-memory-governance";
 import { standingProfileSuccession } from "@oscharko-dev/keiko-memory-retrieval";
 import type { MemoryGraphPrecondition, MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 
@@ -79,7 +83,8 @@ export function supersedeMemoryFact(
   return { record: inserted, superseded, edgeId };
 }
 
-// A fact the learner never saw has no state to check against, so nothing is replaced for it.
+// Replacing a known fact needs the same strength it needed before the review queue was retired.
+// We can keep a weaker statement independently at its original confidence.
 export function applyLearnedSupersession(
   vault: MemoryVaultStore,
   record: MemoryRecord,
@@ -87,7 +92,12 @@ export function applyLearnedSupersession(
   seen: SeenFact | undefined,
 ): LearnedSupersession {
   const predecessor = vault.getMemory(predecessorId);
-  if (seen === undefined || !isReplaceable(predecessor)) {
+  const strength = effectiveStrength(record, undefined, record.createdAt);
+  if (
+    seen === undefined ||
+    !isReplaceable(predecessor) ||
+    strength < MEMORY_MAINTENANCE_DEFAULTS.promoteStrength
+  ) {
     return { record: vault.insertMemory(record) };
   }
   return supersedeMemoryFact(vault, record, predecessor, seen);
