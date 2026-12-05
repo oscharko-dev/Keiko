@@ -303,9 +303,7 @@ export function createChatMemoryLearningStore(db: DatabaseSync): ChatMemoryLearn
   };
   return {
     markMessage: (messageId, mark) => markLearningSource(db, messageId, mark),
-    suppressPendingLearning: () => {
-      suppressPendingLearning(db);
-    },
+    suppressPendingLearning: suppressPendingLearning.bind(undefined, db),
     readPosition: (chatId) => readPosition(db, chatId),
     listPending: (chatId, limit): readonly PendingLearningMessage[] => {
       assertLimit(limit);
