@@ -543,7 +543,7 @@ describe("keiko-contracts package surface", () => {
     expect(mod.MEMORY_AUDIT_INITIATOR_SURFACES).toContain("memory-center");
     expect(mod.MEMORY_UPDATE_FIELDS).toContain("body");
     expect(mod.MEMORY_STRUCTURED_PAYLOAD_KINDS).toContain("string-list");
-    expect(mod.MEMORY_STATUS_TRANSITIONS.proposed).toContain("accepted");
+    expect(mod.MEMORY_STATUS_TRANSITIONS.proposed).toEqual(["forgotten"]);
     expect(typeof mod.checkStatusTransition).toBe("function");
     expect(typeof mod.validateMemoryRecord).toBe("function");
     expect(typeof mod.validateMemoryProposal).toBe("function");
