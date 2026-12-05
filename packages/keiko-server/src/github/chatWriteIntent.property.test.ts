@@ -124,3 +124,34 @@ it.each([
   expect(scaling.measurable).toBe(true);
   expect(scalingRatio(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
 });
+
+it("refuses unpaired references to two Pod repositories for numbered and unnumbered writes", () => {
+  for (const repository of repositories) {
+    const input = merge(7, "squash", repository);
+    const issue = {
+      ...input,
+      operation: "github.comment-issue" as const,
+      arguments: { number: 7, body: "Reviewed" },
+    };
+    expect(
+      writeTargetFor(
+        "Comment on #7. The failure appears in team/first and in other/second.",
+        pod,
+      )(issue),
+    ).toBe(false);
+    const branch = {
+      ...input,
+      operation: "github.create-branch" as const,
+      arguments: { branch: "new" },
+    };
+    expect(
+      writeTargetFor(
+        "Create a branch. The failure appears in team/first and in other/second.",
+        pod,
+      )(branch),
+    ).toBe(false);
+    expect(writeTargetFor("Comment on #7. The issue is in team/first.", pod)(issue)).toBe(
+      repository.id === repositories[0].id,
+    );
+  }
+});

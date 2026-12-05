@@ -324,7 +324,8 @@ export function writeTargetFor(
     const slug = `${input.repository.owner}/${input.repository.name}`.toLowerCase();
     if (mentioned === undefined) return false;
     const number = input.arguments.number;
-    if (typeof number !== "number") return mentioned.size === 0 || mentioned.has(slug);
+    if (typeof number !== "number")
+      return mentioned.size === 0 || singleWriteTarget(mentioned, slug);
     if (named.size > 0 && !named.has(number)) return false;
     const paired = repositoriesPairedWith(prose, candidates, number);
     if (paired.ambiguous) return false;
@@ -333,7 +334,8 @@ export function writeTargetFor(
       ...links.filter((link) => link.number === number).map(({ repository }) => repository),
     ]);
     if (targets.size > 0) return singleWriteTarget(targets, slug);
-    if (mentioned.size > 0) return mentioned.has(slug);
+    // One repository named in prose selects it explicitly when no number is paired.
+    if (mentioned.size > 0) return singleWriteTarget(mentioned, slug);
     return named.size === 0 || input.repository.id === pod.pod.defaultRepositoryId;
   };
 }
