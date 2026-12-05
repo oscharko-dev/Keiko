@@ -15,8 +15,6 @@ type MemoryWindowAction =
   | "journal opened"
   | "entry opened"
   | "clear requested"
-  | "enabled by person"
-  | "disabled by person"
   | "clear cancelled";
 
 /** Records the completed interaction. The event has no memory or chat identifier or text. */

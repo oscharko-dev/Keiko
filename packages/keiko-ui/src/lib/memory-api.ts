@@ -24,15 +24,13 @@ export function fetchMemoryEnablement(signal: AbortSignal): Promise<MemoryEnable
   return bffFetchJson<MemoryEnablementWire>("/api/memory/enablement", { signal });
 }
 
-export async function writeMemoryEnablement(
+export function writeMemoryEnablement(
   update: UpdateMemoryEnablementWire,
 ): Promise<MemoryEnablementWire> {
-  const state = await bffFetchJson<MemoryEnablementWire>("/api/memory/enablement", {
+  return bffFetchJson<MemoryEnablementWire>("/api/memory/enablement", {
     method: "PUT",
     body: JSON.stringify(update),
   });
-  reportMemoryWindowAction(state.person ? "enabled by person" : "disabled by person");
-  return state;
 }
 
 // ---------------------------------------------------------------------------
