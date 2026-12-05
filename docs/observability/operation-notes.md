@@ -1617,7 +1617,9 @@ A rejected search page records `scopeMismatchCount` when result identities fail 
 For code search this counts every unverified repository ID on the bounded page. Issue, pull and
 review-queue searches record the first detected unverified hit and stop scheduling validation reads.
 Writes record the result of the confirmed action and independent readback. A refused operation
-records its closed reason. An uncertain write records `outcome-unknown` and unknown completeness.
+records its closed reason. Declines, expired approvals, scope exclusions and unmet merge or branch
+conditions stay informational. A technical fault carries the error class for its closed reason.
+An uncertain write records `outcome-unknown` and unknown completeness.
 The correlation joins the operation to the approval and transport. Arguments, identities, titles,
 comments, search terms and branch names are excluded from these events.
 

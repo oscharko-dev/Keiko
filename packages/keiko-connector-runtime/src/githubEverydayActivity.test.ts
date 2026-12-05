@@ -1,3 +1,4 @@
+import { analyzeLogText } from "@oscharko-dev/keiko-activity-log/reader";
 import { expect, it, vi } from "vitest";
 import {
   createGitHubReadProvider,
@@ -157,4 +158,66 @@ it("persists the mismatch count without file or repository identities", () => {
     outcome: "refused",
     scopeMismatchCount: 2,
   });
+});
+
+it.each([
+  "confirmation-declined",
+  "merge-blocked",
+  "approval-expired",
+  "repository-outside-scope",
+  "turn-capacity",
+])("keeps %s in the support timeline as an ordinary decision", (reason) => {
+  const write = vi.fn<(event: object) => void>();
+  recordEverydayGitHubWrite(
+    { write },
+    context.correlationId,
+    "github.merge-pull-request",
+    "refused",
+    reason,
+  );
+  const event = write.mock.calls[0]?.[0];
+  if (!event) throw new Error("Missing GitHub decision");
+  const line = formatActivityLogProofLine(event);
+  expect(JSON.parse(line)).toMatchObject({ level: "info", reason, outcome: "refused" });
+  expect(JSON.parse(line)).not.toHaveProperty("errorKind");
+  const result = analyzeLogText(line);
+  expect(result.timelines[0]?.errorKinds).toEqual([]);
+});
+it.each([
+  ["unreachable", "unavailable"],
+  ["tls-untrusted", "unsafe-target"],
+  ["invalid-or-expired-token", "permission-denied"],
+  ["repository-unavailable", "unavailable"],
+  ["unexpected-provider-text", "internal"],
+])("classifies the technical failure %s without propagating provider text", (reason, kind) => {
+  const write = vi.fn<(event: object) => void>();
+  recordEverydayGitHubWrite(
+    { write },
+    context.correlationId,
+    "github.create-issue",
+    "refused",
+    reason,
+  );
+  const event = write.mock.calls[0]?.[0];
+  if (!event) throw new Error("Missing GitHub failure");
+  const line = formatActivityLogProofLine(event);
+  expect(JSON.parse(line)).toMatchObject({ level: "warn", errorKind: kind });
+  expect(line).not.toContain("unexpected-provider-text");
+});
+it("preserves successful outcomes and their closed projection facts", () => {
+  const write = vi.fn<(event: object) => void>();
+  recordEverydayGitHubWrite({ write }, context.correlationId, "github.create-issue", "completed");
+  recordEverydayGitHubRead({ write }, context.correlationId, "github.search-code", {
+    outcome: "completed",
+    hiddenContentCount: 2,
+    trimmed: true,
+  });
+  const persisted = write.mock.calls.map(
+    ([event]) => JSON.parse(formatActivityLogProofLine(event)) as Record<string, unknown>,
+  );
+  expect(persisted).toMatchObject([
+    { level: "info", outcome: "completed" },
+    { level: "info", outcome: "completed", hiddenContentCount: 2, trimmed: true },
+  ]);
+  expect(persisted.every((row) => row.errorKind === undefined)).toBe(true);
 });

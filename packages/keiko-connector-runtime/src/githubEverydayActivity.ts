@@ -28,10 +28,44 @@ const REASONS = [
   "review-rejected",
   "merge-rejected",
   "merge-blocked",
+  "branch-default",
+  "branch-protected",
+  "branch-open-base",
+  "branch-changed",
   "outcome-unknown",
   "transport",
   "aborted",
   "internal",
+] as const;
+const TECHNICAL_REASONS = [
+  "access-forbidden",
+  "connection-changed",
+  "credential-reflected",
+  "github-diff-unavailable",
+  "github-response-unavailable",
+  "invalid-arguments",
+  "invalid-or-expired-token",
+  "missing-permission",
+  "not-github-api",
+  "primary-rate-limit",
+  "redirect-refused",
+  "repository-unavailable",
+  "secondary-rate-limit",
+  "sso-authorization-required",
+  "target-refused",
+  "tls-untrusted",
+  "unknown-operation",
+  "unreachable",
+  "unsupported-enterprise-server",
+  "confirmation-unavailable",
+  "confirmation-conflict",
+  "storage-unavailable",
+  "identity-conflict",
+  "review-rejected",
+  "merge-rejected",
+  "outcome-unknown",
+  "internal",
+  "transport",
 ] as const;
 const TERMINAL_FIELDS = {
   outcome: {
@@ -56,7 +90,7 @@ const TERMINAL = {
   failureClasses: ["github-everyday-operation"],
   releaseImpact: "minor",
   fields: TERMINAL_FIELDS,
-  diagnosticWhen: [{ field: "outcome", values: ["refused", "uncertain"] }],
+  diagnosticWhen: [{ field: "reason", values: TECHNICAL_REASONS }],
 } as const;
 const BRANCHES = defineActivityLogOperation({
   ...TERMINAL,
@@ -218,45 +252,65 @@ const WRITE = {
     activityLogEvent(MERGE_PULL_REQUEST, envelope, facts),
 } as const;
 
-const ERROR_KIND: Readonly<Record<string, ActivityLogErrorKind>> = {
-  "invalid-arguments": "invalid-request",
-  "unknown-operation": "invalid-request",
-  "repository-outside-scope": "authority-denied",
-  "connector-scope-missing": "authority-denied",
-  "authorization-changed": "authority-denied",
-  "confirmation-required": "authority-denied",
-  "confirmation-declined": "permission-denied",
-  "approval-stale": "conflict",
-  "approval-expired": "timeout",
-  "confirmation-conflict": "conflict",
-  "connection-changed": "conflict",
-  "merge-blocked": "conflict",
-  "merge-rejected": "conflict",
-  "primary-rate-limit": "rate-limited",
-  "secondary-rate-limit": "rate-limited",
+type TechnicalReason = (typeof TECHNICAL_REASONS)[number];
+// Both lists are exhaustive. Adding an outcome requires choosing its support-log semantics.
+const ERROR_KIND: Readonly<
+  Record<TechnicalReason, ActivityLogErrorKind> & Record<Exclude<Reason, TechnicalReason>, null>
+> = {
   "access-forbidden": "permission-denied",
+  "connection-changed": "conflict",
+  "credential-reflected": "unsafe-target",
+  "github-diff-unavailable": "read-failed",
+  "github-response-unavailable": "unavailable",
+  "invalid-arguments": "invalid-request",
+  "invalid-or-expired-token": "permission-denied",
   "missing-permission": "permission-denied",
+  "not-github-api": "unsafe-target",
+  "primary-rate-limit": "rate-limited",
+  "redirect-refused": "unsafe-target",
+  "repository-unavailable": "unavailable",
+  "secondary-rate-limit": "rate-limited",
+  "sso-authorization-required": "permission-denied",
+  "target-refused": "unsafe-target",
+  "tls-untrusted": "unsafe-target",
+  "unknown-operation": "invalid-request",
+  unreachable: "unavailable",
+  "unsupported-enterprise-server": "publish-unsupported",
+  "confirmation-unavailable": "unavailable",
+  "confirmation-conflict": "conflict",
   "storage-unavailable": "durability-failed",
+  "identity-conflict": "conflict",
+  "review-rejected": "write-failed",
+  "merge-rejected": "write-failed",
   "outcome-unknown": "unknown",
-  aborted: "cancelled",
+  internal: "internal",
   transport: "unavailable",
+  "approval-expired": null,
+  "approval-stale": null,
+  "authorization-changed": null,
+  "connector-scope-missing": null,
+  "pull-request-changed": null,
+  "repository-outside-scope": null,
+  "review-page-expired": null,
+  "confirmation-required": null,
+  "confirmation-declined": null,
+  "turn-blocked": null,
+  "turn-capacity": null,
+  "search-window-limit": null,
+  "reply-already-attempted": null,
+  "merge-blocked": null,
+  "branch-default": null,
+  "branch-protected": null,
+  "branch-open-base": null,
+  "branch-changed": null,
+  aborted: null,
 };
 
-function envelope(
-  correlationId: string,
-  outcome: Outcome,
-  reason?: string,
-): ActivityLogEventEnvelope {
-  return outcome === "completed"
+function envelope(correlationId: string, reason: Reason | undefined): ActivityLogEventEnvelope {
+  const errorKind = reason === undefined ? null : ERROR_KIND[reason];
+  return errorKind === null
     ? { correlationId, level: "info" }
-    : {
-        correlationId,
-        level: "warn",
-        errorKind:
-          reason !== undefined && Object.hasOwn(ERROR_KIND, reason)
-            ? ERROR_KIND[reason]
-            : "internal",
-      };
+    : { correlationId, level: "warn", errorKind };
 }
 
 export function recordEverydayGitHubWrite(
@@ -266,12 +320,13 @@ export function recordEverydayGitHubWrite(
   outcome: Outcome,
   reason?: string,
 ): void {
+  const failure = outcome === "completed" ? undefined : safeReason(reason) ? reason : "internal";
   const facts: Facts = {
     outcome,
-    ...(reason === undefined ? {} : { reason: safeReason(reason) ? reason : "internal" }),
+    ...(failure === undefined ? {} : { reason: failure }),
     ...(outcome === "uncertain" ? { completeness: "unknown" } : {}),
   };
-  log?.write(WRITE[operation](envelope(correlationId, outcome, reason), facts));
+  log?.write(WRITE[operation](envelope(correlationId, failure), facts));
 }
 
 export function isEverydayGitHubRead(name: GitHubReadTool): name is keyof typeof READ {
@@ -284,5 +339,5 @@ export function recordEverydayGitHubRead(
   observation: GitHubReadObservation,
 ): void {
   const reason = observation.outcome === "refused" ? observation.reason : undefined;
-  log?.write(READ[operation](envelope(correlationId, observation.outcome, reason), observation));
+  log?.write(READ[operation](envelope(correlationId, reason), observation));
 }

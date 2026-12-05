@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "90415d6b68e1102bf706dc261b62752b72c4e1d93e515bad5f3f313482d0ddac",
+    "catalogDigest": "08b4507922238b33d0b2b02d24814098c11fe30d217f134d58694540b11e4791",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36110,6 +36110,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -36131,6 +36132,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -36150,14 +36155,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.branches",
         "proofIds": ["github.branches.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:61",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:182"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:95",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:216"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36209,6 +36243,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -36230,6 +36265,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -36249,14 +36288,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.comment-issue",
         "proofIds": ["github.comment-issue.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:66",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:198"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:100",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:232"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36308,6 +36376,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -36329,6 +36398,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -36348,14 +36421,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.commits",
         "proofIds": ["github.commits.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:71",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:184"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:105",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:218"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36488,6 +36590,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -36509,6 +36612,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -36528,14 +36635,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.create-branch",
         "proofIds": ["github.create-branch.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:76",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:210"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:110",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:244"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36587,6 +36723,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -36608,6 +36745,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -36627,14 +36768,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.create-issue",
         "proofIds": ["github.create-issue.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:81",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:194"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:115",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:228"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36686,6 +36856,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -36707,6 +36878,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -36726,14 +36901,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.create-pull-request",
         "proofIds": ["github.create-pull-request.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:86",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:200"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:120",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:234"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36785,6 +36989,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -36806,6 +37011,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -36825,14 +37034,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.delete-branch",
         "proofIds": ["github.delete-branch.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:91",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:212"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:125",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:246"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36884,6 +37122,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -36905,6 +37144,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -36924,14 +37167,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.issue",
         "proofIds": ["github.issue.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:96",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:180"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:130",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:214"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36983,6 +37255,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -37004,6 +37277,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -37023,14 +37300,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.mark-ready",
         "proofIds": ["github.mark-ready.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:101",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:204"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:135",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:238"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37082,6 +37388,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -37103,6 +37410,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -37122,14 +37433,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.merge-pull-request",
         "proofIds": ["github.merge-pull-request.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:106",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:218"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:140",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:252"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37202,6 +37542,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "storage-unavailable",
@@ -37242,7 +37583,7 @@
         "proofIds": ["github.operation.read.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/readActivity.ts:15",
-        "emitterSites": ["packages/keiko-server/src/github/readActivity.ts:113"]
+        "emitterSites": ["packages/keiko-server/src/github/readActivity.ts:114"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37395,6 +37736,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -37416,6 +37758,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -37435,14 +37781,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.remove-reviewers",
         "proofIds": ["github.remove-reviewers.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:111",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:208"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:145",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:242"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37494,6 +37869,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -37515,6 +37891,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -37534,14 +37914,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.reopen-thread",
         "proofIds": ["github.reopen-thread.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:116",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:216"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:150",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:250"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37593,6 +38002,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -37614,6 +38024,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -37633,14 +38047,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.request-reviewers",
         "proofIds": ["github.request-reviewers.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:121",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:206"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:155",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:240"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37692,6 +38135,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -37713,6 +38157,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -37732,14 +38180,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.resolve-thread",
         "proofIds": ["github.resolve-thread.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:126",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:214"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:160",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:248"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37834,6 +38311,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -37861,8 +38339,8 @@
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:69",
         "emitterSites": [
-          "packages/keiko-server/src/github/reviewActivity.ts:337",
-          "packages/keiko-server/src/github/reviewActivity.ts:360"
+          "packages/keiko-server/src/github/reviewActivity.ts:338",
+          "packages/keiko-server/src/github/reviewActivity.ts:361"
         ]
       },
       {
@@ -37928,6 +38406,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -37962,7 +38441,7 @@
         "proofIds": ["github.review.template.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:22",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:380"]
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:381"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38036,6 +38515,7 @@
               "missing-permission",
               "not-github-api",
               "primary-rate-limit",
+              "search-window-limit",
               "secondary-rate-limit",
               "own-pull-request",
               "closed-pull-request",
@@ -38081,7 +38561,7 @@
         "proofIds": ["github.review.workflow.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:118",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:224"]
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:225"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38133,6 +38613,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -38154,6 +38635,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -38178,14 +38663,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.search-code",
         "proofIds": ["github.search-code.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:138",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:190"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:172",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:224"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38237,6 +38751,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -38258,6 +38773,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -38282,14 +38801,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.search-issues",
         "proofIds": ["github.search-issues.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:143",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:186"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:177",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:220"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38341,6 +38889,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -38362,6 +38911,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -38386,14 +38939,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.search-pulls",
         "proofIds": ["github.search-pulls.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:148",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:188"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:182",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:222"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38438,8 +39020,8 @@
         "failureClasses": ["github-transport"],
         "proofIds": ["github.transport.failed.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:78",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:517"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:79",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:519"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38472,8 +39054,8 @@
         "failureClasses": ["github-transport"],
         "proofIds": ["github.transport.write.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:60",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:530"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:61",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:532"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38525,6 +39107,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -38546,6 +39129,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -38565,14 +39152,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.update-issue",
         "proofIds": ["github.update-issue.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:153",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:196"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:187",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:230"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38624,6 +39240,7 @@
               "repository-outside-scope",
               "repository-unavailable",
               "review-page-expired",
+              "search-window-limit",
               "secondary-rate-limit",
               "sso-authorization-required",
               "target-refused",
@@ -38645,6 +39262,10 @@
               "review-rejected",
               "merge-rejected",
               "merge-blocked",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
               "outcome-unknown",
               "transport",
               "aborted",
@@ -38664,14 +39285,43 @@
         },
         "diagnosticWhen": [
           {
-            "field": "outcome",
-            "values": ["refused", "uncertain"]
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
           }
         ],
         "op": "github.update-pull-request",
         "proofIds": ["github.update-pull-request.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:158",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:202"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:192",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:236"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -131318,127 +131968,127 @@
     {
       "op": "github.branches",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:63",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:97",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.comment-issue",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:68",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:102",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.commits",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:73",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:107",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.create-branch",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:78",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:112",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.create-issue",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:83",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:117",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.create-pull-request",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:88",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:122",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.delete-branch",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:93",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:127",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.issue",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:98",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:132",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.mark-ready",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:103",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:137",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.merge-pull-request",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:108",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:142",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.remove-reviewers",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:113",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:147",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.reopen-thread",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:118",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:152",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.request-reviewers",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:123",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:157",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.resolve-thread",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:128",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:162",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.search-code",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:140",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:174",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.search-issues",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:145",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:179",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.search-pulls",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:150",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:184",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.transport.failed",
       "category": "http",
-      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:81",
+      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:82",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.transport.write",
       "category": "http",
-      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:63",
+      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:64",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.update-issue",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:155",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:189",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.update-pull-request",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:160",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:194",
       "package": "keiko-connector-runtime"
     },
     {
