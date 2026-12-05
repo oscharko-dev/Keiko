@@ -43,14 +43,14 @@ If memory is on for the chat, the server reads every message for explicit statem
 `keiko-memory-capture/src/capture.ts`). It tries five extractors in this order: forget, update,
 correction, remember and a narrow identity statement ("my name is …").
 
-A clear "Merke dir" / "remember" or "Vergiss das" / "forget" acts at once, in every mode
-(`intent-explicit.ts`, `memory-explicit-statements.ts`). In Chat, a "remember" lands in the `user`
-scope unless it names one, as in "for this project:"; then it lands in the named scope, or is
-refused when the chat has no such project or workspace. Chat sets that default itself
+A clear private "Merke dir" / "remember" can take effect in every mode while memory is enabled
+(`intent-explicit.ts`, `memory-explicit-statements.ts`). In Chat, "remember" defaults to the `user`
+scope. An instruction that names a project or workspace uses the named scope and its mode rule
+when that scope exists. Chat supplies the private default
 (`rememberScopeKind: "user"` in `chat-handlers.ts` and `memory-learning-forget.ts`). Without it the
 capture library picks the most specific scope of the context, project first
-(`scope-inference.ts`). A forget goes through the one forget
-implementation in `memory-handlers.ts`.
+(`scope-inference.ts`). "Vergiss das" / "forget" goes through the governed forget path in
+`memory-handlers.ts` and remains available while memory is disabled.
 
 A "remember" while memory is off stores nothing, and the answer is told so
 (`CONVERSATION_REMEMBER_MEMORY_OFF_NOTICE` in `conversation-prompt.ts`).
@@ -70,7 +70,7 @@ For each marked turn the learner model receives the person's message and the ass
 context. Two more inputs go with them under conditions: the person's immediately preceding message,
 when that message was written with memory on and the current one opens with a pronoun that points
 back to it (`mayResolvePreviousTurn`); and the bodies of up to 8 stored facts most similar to the
-message, taken from `accepted` and `proposed` records with sensitivity `public`
+message, taken from `accepted` records with sensitivity `public`
 (`gatherKnownFacts`, `MAX_KNOWN_FACTS_SHOWN`). The learner can be a different configured model than
 the chat's.
 
@@ -109,14 +109,12 @@ path also drops statements about other people and personal identifiers by determ
 person the keyword list does not name, a customer number that no operator configured, and a health
 statement in words the list does not hold are stored. The findings are recorded on #4206.
 
-A fact that passes is accepted at once when it is a `user`-scope fact, or when it comes from the
-person's own "remember" (`memoryCaptureAutoAcceptEligible`, `memoryExplicitStatementEligible`).
-The record must also reach the governance promotion strength (confidence 0.45,
-`promoteEligibleMemoryRecord`). A fact in any other scope, such as a `project` fact, is accepted at
-once only when the effective mode is Supervised workspace or Full access. Otherwise it is stored as
-`proposed` and appears under “Not used.” An operator who sets the Memory ceiling to Ask for
-approval explicitly (`memoryOperatorRestrictsAcceptance`) keeps every learned fact as `proposed`;
-the person's own "remember" is still accepted.
+A fresh private fact that passes the content and validity checks can be accepted in every mode
+(`admitFreshMemoryCapture`). A fact in a non-private scope needs Supervised workspace or Full access.
+An operator who explicitly sets the Memory ceiling to Ask for approval withholds routine capture.
+A person's explicit private request can still be accepted. A refusal is counted without its body
+and leaves no record. New capture retains the original confidence. Replacing an earlier learned
+fact still requires the governance strength floor (`applyLearnedSupersession`).
 
 The effective mode is the mode the person chose, limited by the Memory ceiling. In the standard composition the ceiling is the configured one (the `codingRuntimeDeploymentCeiling`
 option and `KEIKO_CODING_DEPLOYMENT_CEILING`; the narrower wins, an invalid value means Ask for
@@ -147,20 +145,20 @@ Every record has a status. The allowed moves are in `MEMORY_STATUS_TRANSITIONS`.
 
 | Status       | Meaning                                                  | Recalled?                |
 | ------------ | -------------------------------------------------------- | ------------------------ |
-| `proposed`   | Captured, waiting for a decision                         | No                       |
+| `proposed`   | Historical proposal kept until the person deletes it     | No                       |
 | `accepted`   | In force                                                 | Yes                      |
 | `rejected`   | The person declined a proposal; kept as a refusal record | No                       |
 | `superseded` | Replaced by a newer fact; kept as history                | Only as an earlier value |
 | `archived`   | Faded or archived; can return to `accepted`              | No                       |
 | `conflicted` | Flagged against another record; waits for review         | No                       |
-| `expired`    | A faint proposal that went unreviewed                    | No                       |
+| `expired`    | Historical record past its validity period               | No                       |
 | `forgotten`  | Terminal                                                 | No                       |
 
 A newer fact that replaces an older one inserts the new record, marks the old one `superseded`,
 closes its validity window and adds a `supersedes` edge, all in one transaction
-(`memory-learned-facts.ts`). The old record stays as history. Only a learned `user`-scope fact is
-replaced this way (the rule in step 3); if the mode needs approval, the new fact waits as a
-correction and the old fact stays in force.
+(`memory-learned-facts.ts`). Unattended learning can replace a learned `user`-scope fact (step 3).
+The window's **Correct** action also writes a successor and keeps the selected record as history.
+Deleting the successor writes tombstones for its earlier wordings as well.
 
 Forgetting deletes the record from the vault. What remains there is a tombstone: a keyed hash of
 the body and, when the record had one, the record's existing embedding, sealed (`tombstones.ts`,
@@ -200,7 +198,8 @@ in their original scopes until a person deletes them.
 `buildMemoryResult` in `chat-handlers.ts` builds the memory for one answer:
 
 - **Standing profile.** A small set of the person's own `user`-scope facts, chosen without a model
-  (`selectStandingProfile`): at most 8 entries and 200 tokens. It is sent with every answer.
+  (`selectStandingProfile`): at most 8 entries and 200 tokens. A chat with a smaller budget can
+  receive fewer entries.
 - **Recall.** `retrieveMemoryContext` (`keiko-memory-retrieval/src/retrieve.ts`) reads up to 500
   records from each of the workspace, project, user and global scopes, keeps `accepted` records
   that are valid and above the stale-confidence threshold, and applies the strict relevance floor:
@@ -268,9 +267,9 @@ including the minimum semantic score of the embedding model.
   its original scope and offers Delete. “Delete everything” confirms once and clears private
   memories and held proposals across the window.
 - New learning records a closed source surface on the pending Chat mark and the resulting vault
-  provenance. The window shows that surface in plain words, a capture date, the source Chat title
-  when available, and the person's evidence on request. Older records with missing provenance
-  show that the source was unrecorded.
+  provenance. The window shows that surface in plain words, a capture date, and the source Chat
+  title when available within the granted memory scope. The person can open their evidence. Older
+  records with missing provenance show that the source was unrecorded.
 
 ## Configuration
 

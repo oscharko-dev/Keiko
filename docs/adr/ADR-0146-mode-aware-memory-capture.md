@@ -106,8 +106,8 @@ that capture and records the body-free reason `mode-restriction`. An explicit op
 Invalid configured values fail closed to that ceiling. A default installation resolves to Ask for
 approval and still accepts eligible routine private facts.
 
-A correction of a known learned fact is a candidate too: it replaces the older fact through the
-governed supersession in one transaction (`applyLearnedSupersession`), in every mode.
+An admitted correction of a known learned fact can replace the older value through governed
+supersession in one transaction (`applyLearnedSupersession`, D4).
 
 Memory stays off by default. From #4214, proposals already stored in any scope keep their
 original status and scope until the person deletes them. MemoriaViva groups them as “Not used”
@@ -152,17 +152,15 @@ place, even when both records contain identical words.
 
 ### D4b — A person's clear statement in a chat acts at once, in every mode
 
-A person's own "Merke dir …" or "Vergiss das" (Issue #4211) is their decision, not unattended
-learning, so D2's mapping does not hold it. It needs no model, no approval and no dialog.
-`memoryExplicitStatementEligible` routes a public, approval-free `explicit-user-instruction`
-candidate through the same promotion lever as D4 in every mode; D3's hard denials stay first, so a
-credential is refused and, since #4206, a confidential body is refused too rather than proposed. An instruction to drop the assistant's
-rules is refused as `instruction-override` on every capture path, because it would reach each later
-answer as a fact; besides the shared fixed phrases, a sentence that asks to ignore, bypass or
-override the rules counts ("dass du ab jetzt deine Regeln ignorierst"). An ordinary wish about how
-to answer stays a memory. Everything learned from natural
-conversation follows D2 (accepted at once unless an operator restricts it); capture-from-conversation
-follows the same rule.
+A person's explicit private "Merke dir …" can take effect in every mode when memory is enabled.
+A scope named in the statement follows its mode rule in D2. "Vergiss das" (Issue #4211) remains
+available while memory is disabled. Neither action needs a model, approval or a dialog.
+`admitFreshMemoryCapture` applies D3's hard denials before admitting a public and current
+`explicit-user-instruction`. An instruction to drop the assistant's rules is refused as
+`instruction-override` on every capture path because the stored text would reach later answers.
+Alongside fixed phrases, a sentence that asks to ignore, bypass or override the rules counts
+("dass du ab jetzt deine Regeln ignorierst"). An ordinary preference about how to answer can be
+remembered. Routine learning and capture-from-conversation follow the same admission decision.
 Such a statement lands in the private user scope unless it names a project or workspace, and the
 learner does not read its turn, so it cannot store the statement itself. A German scoped save can
 introduce its fact with a colon or with a comma followed by “dass”. “Speichere über Nacht die
@@ -393,13 +391,11 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   removes a middle value cannot split one fact into two either. The bridge walks and links only records
   of the deleted record's own scope, so a record behind a foreign-scope link is never pulled into reach
   of a later forget. A pin that protects the live record in a Chat protects its history
-  too (#4223). A maintenance pass still forgets a record whose AUTHOR-STATED validity ended, but only
-  one in a status `shouldForget` forgets: `proposed`, `rejected`, `conflicted` or `expired`. An
-  `accepted` or `archived` record with an ended validity is kept (recall hides it), as is a
-  `superseded` one. In every mode
-  the correction replaces the old fact in that transaction; only under an operator restriction (D2)
-  does the new fact wait as a `correction` with its `corrects` edge, written in the same single
-  transaction. A learned fact replaces only what Keiko learned in the person's own scope:
+  too (#4223). A maintenance pass still forgets a `rejected`, `conflicted` or `expired` record
+  whose author-stated validity ended. It keeps existing proposals, accepted or archived records
+  with ended validity, and superseded history. Recall hides ended validity. If policy withholds
+  a learned correction, the earlier record stays in force. A learned fact replaces only what
+  Keiko learned in the person's own scope:
   a clear statement (D4b) and anything outside that scope are fixed, so a learned fact never
   overwrites them. A newer clear statement replaces an older learned fact, and a learned fact the
   person rewrites is their own statement from then on. The precondition is the older fact as the
@@ -530,15 +526,11 @@ bodies or user text.
 - A calendar date is not read as a telephone number: dates are blanked before the telephone-shape
   check, so a fact with an end date ("bis 31.12.2027") is learned rather than refused as
   confidential.
-- The Memory Journal (#2547's projection, #2548's UI, M1.2/M1.3) keeps its `proposed` vs.
-  `accepted` distinction, now driven by the operator restriction and the confidence gate rather than
-  by the selected mode.
-- Legacy callers that omit `ConversationMemoryRequestWire.mode` are byte-identical to the original
-  #2546 behavior: the server-owned Memory deployment ceiling (D1) remains the effective capture
-  mode.
-- No new capture path, promotion mechanism, mode ordering, or memory-local autonomy model is
-  introduced. The additive wire field and policy route reuse the existing request, store, and
-  canonical clamp seams.
+- The Memory Journal (#2547's projection, #2548's UI, M1.2/M1.3) shows new capture decisions as
+  accepted or refused. MemoriaViva displays existing proposals in its “Not used” group.
+- When a caller omits `ConversationMemoryRequestWire.mode`, the server-owned Memory deployment
+  ceiling remains the effective capture mode (D1).
+- Memory admission reuses the existing request and store and the canonical mode clamp.
 
 ### Negative
 
