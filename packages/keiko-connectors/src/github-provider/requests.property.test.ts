@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { checkProperty, propertySettings } from "../../../../tests/support/property-testing.js";
-import { validGitHubSearch } from "./requests.js";
+import { GITHUB_SEARCH_QUERY_MAX, validGitHubSearch } from "./requests.js";
 const tools = ["github.search-issues", "github.search-pulls", "github.search-code"] as const;
 it("accepts plain search terms and rejects a qualifier, quotation mark or escape at any position", async () => {
   const name = "repository-bounded search accepts literal terms and refuses native query syntax";
@@ -20,7 +20,9 @@ it("accepts plain search terms and rejects a qualifier, quotation mark or escape
       const position = offset % (body.length + 1);
       for (const tool of tools) {
         expect(validGitHubSearch(tool, body)).toBe(true);
-        expect(validGitHubSearch(tool, "e\u0301" + body)).toBe(body.length + 2 <= 200);
+        expect(validGitHubSearch(tool, "e\u0301" + body)).toBe(
+          body.length + 2 <= GITHUB_SEARCH_QUERY_MAX,
+        );
         accepted++;
         for (const forbidden of [":", '"', "\\", "：", "\r", "\n", "\t", "\u0000"]) {
           expect(

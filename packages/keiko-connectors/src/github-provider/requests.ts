@@ -189,12 +189,14 @@ export function githubSearchTool(tool: GitHubReadTool): boolean {
   return tool === "github.review-queue" || tool.startsWith("github.search-");
 }
 
+export const GITHUB_SEARCH_QUERY_MAX = 200;
+
 /** Treat the human's phrase as literal text. Only the provider supplies search qualifiers. */
 export function validGitHubSearch(tool: GitHubReadTool, query: unknown): boolean {
   if (!tool.startsWith("github.search-")) return true;
   return (
     typeof query === "string" &&
-    query.length <= 200 &&
+    query.length <= GITHUB_SEARCH_QUERY_MAX &&
     /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._/#()+-]*$/u.test(query)
   );
 }
