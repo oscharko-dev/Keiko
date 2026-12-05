@@ -2403,7 +2403,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
 - **A native run delivers through Keiko's delivery tools, never the shell (#3897, T12).**
   Standalone OpenCode commits and pushes through its shell. Keiko owns delivery (signed commits,
   bounded refs, ADR-0135; merge is never model-visible, ADR-0087; ADR-0138 D3), so the shell policy
-  refuses Git writes and `gh pr`, `repo`, `release` and `api` in every mode, and its refusal names
+  refuses Git writes and `gh pr`, `repo`, `release`, `api`, `workflow`, `auth` and `alias` in every mode, and its refusal names
   the way to deliver (`OPENCODE_NATIVE_DELIVERY_REFUSAL_MESSAGE`; the native guidance names the same
   tools). The native profile therefore registers exactly one group of Keiko tools, through the
   generated `keiko.native-delivery` plugin (`keiko_native_delivery.ts`): `keiko_git_status`,
