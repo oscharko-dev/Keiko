@@ -696,3 +696,67 @@ passed. A German request produced German prose under the English template headin
 template guidance asks for the template language, so this remains model behaviour and does not
 change the section structure. The Activity Log showed the `template-not-selected` refusal before
 the model selected the template and staged again.
+
+## Release 2 everyday work in Chat
+
+Build the current product and use a verified local tool-calling model from an existing private
+lab configuration. The runner creates a fresh product state under the marked GitHub lab
+directory, opens ordinary Chromium Chat and attaches a GitHub Pod using the reviewer's
+connection. Set `LOCAL_MODEL_CONFIG` to that private configuration and `LOCAL_MODEL_ID` to the
+verified model's configured ID.
+
+```bash
+node scripts/testing/github-chat-lab/everyday-browser.mjs "$LAB_DIRECTORY" "$LOCAL_MODEL_CONFIG" "$LOCAL_MODEL_ID" all
+```
+
+For a repeatable full matrix, use the existing scripted model driver with the same ordinary UI,
+product transports, decisions and native repository. In this mode the second argument is unused.
+The private receipt records the driver type and a digest of its model ID.
+
+```bash
+node scripts/testing/github-chat-lab/everyday-browser.mjs "$LAB_DIRECTORY" --scripted github-browser-scripted all
+```
+
+A single group can replace `all`. Each confirmed write requires the displayed repository and
+exact proposed fields to match the synthetic request before the runner chooses a decision.
+It checks each result against separate native GitHub calls. The branch and pull groups use
+disposable refs and the reviews group resolves only a thread with an existing reply.
+
+| Group      | Ordinary Chat actions and independent checks                                                                                                                                                                                                |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `issues`   | Decline a create and verify absence on both sides of the decision. Create, read, comment, edit, assign, label, set a milestone, close and reopen an issue.                                                                                  |
+| `branches` | Create and delete a branch pinned to a Git commit. Verify branches, commit history and the native commit comparison.                                                                                                                        |
+| `pulls`    | Open a draft PR, change its title, description and base, set its assignee and label, and mark it ready.                                                                                                                                     |
+| `reviews`  | Request and remove a reviewer, read the review thread and resolve and reopen it.                                                                                                                                                            |
+| `searches` | Compare issue, pull and code searches to native results. Verify zero GitHub requests for an outside pull. Add its marked repository with the person-facing Pod action, then follow a search across both repositories without selecting one. |
+
+Each completed case is recorded in `everyday-evidence.json` in the run's private state
+directory. A partial receipt lists only the independently verified cases. The final receipt
+marks the selected group passed after all its cases finish. The session lock and host resource
+guard also apply to these walks.
+
+## Release 2 developer work in Chat (#4613)
+
+Use the marked, two-identity lab generation and its companion repository. Pass the private session
+directory, a verified Chat configuration file and the tool-capable model ID to the browser walkers.
+They open the normal Chat composer and its approval controls. The issue, PR and branch fixtures
+need the active lab principal’s Issues, Pull requests and Contents write permissions. The merge
+walk also reads repository rules and check results.
+
+```sh
+node scripts/testing/github-chat-lab/everyday-browser.mjs "$session" "$config" "$model" issues
+node scripts/testing/github-chat-lab/everyday-browser.mjs "$session" "$config" "$model" searches
+node scripts/testing/github-chat-lab/everyday-browser.mjs "$session" "$config" "$model" branches
+node scripts/testing/github-chat-lab/everyday-browser.mjs "$session" "$config" "$model" pulls
+node scripts/testing/github-chat-lab/everyday-browser.mjs "$session" "$config" "$model" reviews
+node scripts/testing/github-chat-lab/merge-link-browser.mjs "$session" "$config" "$model" governed-assist
+node scripts/testing/github-chat-lab/merge-link-browser.mjs "$session" "$config" "$model" supervised-coding
+node scripts/testing/github-chat-lab/merge-link-browser.mjs "$session" "$config" "$model" autonomous-delivery
+node scripts/testing/github-chat-lab/merge-link-browser.mjs "$session" "$config" "$model" dual-link "$jira_session"
+```
+
+The merge walk declines once, checks that the PR remains open, approves the same explicit
+request, and verifies the merged commit in GitHub. The dual-Pod walk checks both the Jira remote
+link and the GitHub PR comment. The scope test counts outbound GitHub requests during the refused
+turn and checks the observer against a permitted read. Each case records its result only after
+independent readback succeeds.

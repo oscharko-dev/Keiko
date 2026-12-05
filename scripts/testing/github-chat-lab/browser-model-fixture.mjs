@@ -11,7 +11,7 @@ import { requireLab } from "./lab-session.mjs";
 
 export const BROWSER_MODEL_ID = "github-browser-scripted";
 
-async function parseRequest(req, token) {
+async function parseRequest(req, credentials) {
   const segments = [];
   let length = 0;
   for await (const segment of req) {
@@ -20,10 +20,15 @@ async function parseRequest(req, token) {
     segments.push(segment);
   }
   const text = Buffer.concat(segments).toString("utf8");
-  const credentialInHeaders = Object.values(req.headers).some(
-    (value) => typeof value === "string" && value.includes(token),
-  );
-  requireLab(!text.includes(token) && !credentialInHeaders, "browser-model-credential-disclosure");
+  for (const token of credentials) {
+    const credentialInHeaders = Object.values(req.headers).some(
+      (value) => typeof value === "string" && value.includes(token),
+    );
+    requireLab(
+      !text.includes(token) && !credentialInHeaders,
+      "browser-model-credential-disclosure",
+    );
+  }
   return JSON.parse(text);
 }
 
@@ -53,15 +58,25 @@ function scriptedReply(body, scenarios, facts) {
   if (names.has("report_readiness") && completed === 0)
     return toolCall("report_readiness", { status: "ok" }, 0);
   if (scenario === undefined) return { role: "assistant", content: "Ready." };
+  if (scenario.calls) {
+    const call = scenario.calls[completed];
+    if (!call) return { role: "assistant", content: scenario.reply };
+    requireLab(names.has(call.name), "scenario-tool-not-offered");
+    const args = typeof call.args === "function" ? call.args({ messages, body }) : call.args;
+    facts.push({ expected: scenario.id, completed, toolCount: names.size });
+    return toolCall(call.name, args, completed);
+  }
   const operation = scenario.operations[completed];
   if (operation === undefined) return { role: "assistant", content: scenario.reply };
   requireLab(names.has("github_read"), "github-read-not-offered");
   requireLab(
     ![...names].some(
       (name) =>
-        typeof name === "string" && /^github_.*(?:write|create|update|delete|submit)/u.test(name),
+        typeof name === "string" &&
+        name !== "github_write" &&
+        /^github_.*(?:write|create|update|delete|submit)/u.test(name),
     ),
-    "github-write-offered",
+    "unexpected-direct-github-write-offered",
   );
   facts.push({ expected: scenario.id, completed, toolCount: names.size });
   return toolCall("github_read", operation, completed);
@@ -107,7 +122,7 @@ async function reply(req, res, scenarios, token, observations) {
     res.end();
     return;
   }
-  const body = await parseRequest(req, token);
+  const body = await parseRequest(req, Array.isArray(token) ? token : [token]);
   const message = scriptedReply(body, scenarios, observations.calls);
   sendCompletion(res, body, message);
 }
