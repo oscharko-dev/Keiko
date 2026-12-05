@@ -8,10 +8,12 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
+import { useState, type ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { MemoryListContent } from "./MemoryList";
 import { ApiError } from "@/lib/api";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
+import { notifyMemoryVaultViewChange } from "@/lib/memory-vault-view-changes";
 import { deferred } from "./__tests__/test-support";
 import {
   deleteMemory,
@@ -312,7 +314,7 @@ describe("MemoryListContent — loading state", () => {
     });
 
     expect(load).toHaveBeenCalledTimes(3);
-    expect(screen.getByText(retained.body)).toBeInTheDocument();
+    expect(screen.queryByText(retained.body)).not.toBeInTheDocument();
     expect(screen.queryByText(forgotten.body)).not.toBeInTheDocument();
     await act(async () => original.resolve(makeListResponse([forgotten, retained])));
     expect(screen.queryByText(forgotten.body)).not.toBeInTheDocument();
@@ -335,25 +337,19 @@ describe("MemoryListContent — loading state", () => {
       .mockImplementationOnce(
         () =>
           new Promise((resolve) => {
-            resolveSecond = () => {
+            resolveSecond = (): void => {
               resolve(makeListResponse([makeRecord({ body: "Stable memory" })]));
             };
           }),
       );
-    const { rerender } = renderDefaultList(fetchImpl);
+    renderDefaultList(fetchImpl);
     await waitFor(() => {
       expect(screen.getByText("Stable memory")).toBeInTheDocument();
     });
 
-    // A new query triggers a reload.
-    rerender(
-      <MemoryListContent
-        query="stable"
-        onQueryChange={vi.fn()}
-        fetchMemoriesImpl={fetchImpl}
-        showWorkspaceBackLink
-      />,
-    );
+    act(() => {
+      notifyMemoryVaultViewChange({ kind: "updated", ids: ["new revision"] });
+    });
 
     // The old list stays rendered while the refetch is in flight (uiux-fix F035).
     expect(screen.getByText("Stable memory")).toBeInTheDocument();
@@ -785,6 +781,31 @@ describe("MemoryListContent — more than one page", () => {
     Array.from({ length: count }, (_, index) =>
       makeRecord({ id: makeMemoryId(index + 1), body: `Entry ${(index + 1).toString()}` }),
     );
+
+  it("hides obsolete actions and starts a different search with fifty rows", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl } = serverWith(many(60));
+    function SearchableList(): ReactElement {
+      const [query, setQuery] = useState("");
+      return (
+        <MemoryListContent query={query} onQueryChange={setQuery} fetchMemoriesImpl={fetchImpl} />
+      );
+    }
+    render(<SearchableList />);
+    await screen.findByText("Entry 50");
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByText("Entry 60");
+    await user.type(screen.getByRole("searchbox", { name: "Search" }), "Entry 3");
+    expect(screen.queryByRole("button", { name: "Delete: Entry 60" })).toBeNull();
+    await waitFor(() => {
+      expect(fetchImpl).toHaveBeenLastCalledWith({
+        query: "Entry 3",
+        status: ["accepted", "proposed"],
+        limit: 50,
+        offset: 0,
+      });
+    });
+  });
 
   it("shows 50, says how many of how many, and loads the next page with focus on its first row", async () => {
     const user = userEvent.setup();

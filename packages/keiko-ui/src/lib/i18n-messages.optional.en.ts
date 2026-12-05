@@ -5047,7 +5047,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.nothingToDelete": "There are no memories or unused proposals to delete.",
   "memoria.deletedAll": "The memories and unused proposals have been deleted.",
   "memoria.deleteRecord": "Delete",
-  "memoria.filters": "Memory filters",
+  "memoria.searchRegion": "Search memories",
   "memoria.search": "Search",
   "memoria.searchPlaceholder": "Search memories",
   "memoria.noMemoriesFound": "No memories found",

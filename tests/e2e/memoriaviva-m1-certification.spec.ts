@@ -655,6 +655,65 @@ test("unused proposals in five scopes can be deleted without changing an accepte
   expect(remaining.filter((id) => id.startsWith("legacy-proposal-"))).toEqual([]);
 });
 
+test("keeps Search and Delete everything visible in a 610 × 430 window with eight profile entries", async ({
+  page,
+}) => {
+  const frame = {
+    id: "compact-memory",
+    type: "memoria",
+    x: 40,
+    y: 44,
+    w: 610,
+    h: 430,
+    z: 10,
+    cfg: {},
+    max: false,
+  };
+  await page.addInitScript(
+    ({ argument, storageKeys }) => {
+      localStorage.setItem(storageKeys.workspace, JSON.stringify([argument]));
+      localStorage.removeItem(storageKeys.connections);
+    },
+    await workspaceStorageArgs(page, frame),
+  );
+  await page.route(/\/api\/memory\?view=personal&status=/u, async (route) => {
+    await route.fulfill({
+      json: {
+        profile: Array.from({ length: 8 }, (_, index) => ({
+          memoryId: `profile-${String(index)}`,
+          text: `Standing preference ${String(index + 1)} for the compact-window fixture.`,
+          pinned: true,
+        })),
+        memories: [],
+        total: 0,
+        limit: 50,
+        offset: 0,
+      },
+    });
+  });
+
+  await page.goto("/");
+  const shell = page.locator('[data-window-id="compact-memory"]');
+  const window = page.getByRole("region", { name: "MemoriaViva", exact: true });
+  const profile = window.getByRole("region", { name: "What Keiko knows about you" });
+  await expect(profile.getByRole("button", { name: /^Standing preference/u })).toHaveCount(8);
+  const box = await shell.boundingBox();
+  expect(box?.width).toBe(610);
+  expect(box?.height).toBe(430);
+  await expect(window.getByRole("searchbox", { name: "Search" })).toBeInViewport({
+    ratio: 1,
+    timeout: 5000,
+  });
+  await expect(window.getByRole("button", { name: "Delete everything" })).toBeInViewport({
+    ratio: 1,
+  });
+  await profile.getByRole("button", { name: /^Standing preference 8/u }).scrollIntoViewIfNeeded();
+  await expect(window.getByRole("searchbox", { name: "Search" })).toBeInViewport({ ratio: 1 });
+  await expect(window.getByRole("button", { name: "Delete everything" })).toBeInViewport({
+    ratio: 1,
+  });
+});
+
 test("the personal switch survives reopening and blocks capture while Chat remains opted in", async ({
   page,
   request,

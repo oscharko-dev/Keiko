@@ -5308,7 +5308,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.nothingToDelete": "Es gibt keine Erinnerungen oder ungenutzten Vorschläge zum Löschen.",
   "memoria.deletedAll": "Die Erinnerungen und ungenutzten Vorschläge wurden gelöscht.",
   "memoria.deleteRecord": "Löschen",
-  "memoria.filters": "Erinnerungsfilter",
+  "memoria.searchRegion": "Erinnerungen suchen",
   "memoria.search": "Suchen",
   "memoria.searchPlaceholder": "Erinnerungen suchen",
   "memoria.noMemoriesFound": "Keine Erinnerungen gefunden",

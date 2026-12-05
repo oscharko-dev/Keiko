@@ -15,11 +15,12 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 interface MemorySearchProps {
   readonly query: string;
   readonly onChange: (next: string) => void;
+  readonly onDraftChange?: ((next: string) => void) | undefined;
 }
 
 export const MEMORY_QUERY_DEBOUNCE_MS = 250;
 
-export function MemorySearch({ query, onChange }: MemorySearchProps): ReactNode {
+export function MemorySearch({ query, onChange, onDraftChange }: MemorySearchProps): ReactNode {
   const t = useTranslate();
   // Local, immediate text state so typing stays responsive while the downstream onChange (which
   // triggers the fetch) is debounced.
@@ -38,6 +39,7 @@ export function MemorySearch({ query, onChange }: MemorySearchProps): ReactNode 
   const handleChange = useCallback(
     (value: string): void => {
       setDraft(value);
+      onDraftChange?.(value);
       clearTimer();
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
@@ -45,13 +47,13 @@ export function MemorySearch({ query, onChange }: MemorySearchProps): ReactNode 
         onChangeRef.current(value);
       }, MEMORY_QUERY_DEBOUNCE_MS);
     },
-    [clearTimer],
+    [clearTimer, onDraftChange],
   );
 
   useEffect(() => clearTimer, [clearTimer]);
 
   return (
-    <section className="mc-filters" aria-label={t("memoria.filters")}>
+    <section className="mc-filters" aria-label={t("memoria.searchRegion")}>
       <label className="mc-filter-search">
         <span className="mc-filter-label">{t("memoria.search")}</span>
         <input

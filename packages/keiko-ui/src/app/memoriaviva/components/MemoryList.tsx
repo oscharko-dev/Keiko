@@ -45,6 +45,7 @@ import { MemoryProfile } from "./MemoryProfile";
 import { DeleteAllMemories } from "./DeleteAllMemories";
 import { MemoryEvidence } from "./MemoryEvidence";
 import { MemorySearch } from "./MemorySearch";
+import styles from "./MemoryList.module.css";
 
 // What Keiko knows and what it holds back unused. Superseded, archived, forgotten and rejected
 // records are history, not knowledge.
@@ -299,7 +300,7 @@ function MemoryRows({
           <MemoryRow
             key={record.id}
             record={record}
-            busy={props.busyId === record.id}
+            busy={props.busyId !== null}
             onOpenDetail={props.onOpenDetail}
             onDelete={props.onDelete}
             registerRow={props.registerRow}
@@ -451,6 +452,7 @@ function useVaultViewSync(
 type ProfileEntries = readonly PersonalMemoryProfileEntryWire[];
 
 interface PagedMemories {
+  readonly loadedQuery: string;
   readonly profile: ProfileEntries;
   readonly memories: readonly MemoryRecord[];
   readonly total: number;
@@ -526,6 +528,7 @@ function useNextPage(deps: NextPageDeps): (onLoaded: (firstNewId: string) => voi
 }
 
 interface PageSetters {
+  readonly appliedQuery: RefObject<string>;
   readonly setProfile: Dispatch<SetStateAction<ProfileEntries>>;
   readonly setMemories: Dispatch<SetStateAction<readonly MemoryRecord[]>>;
   readonly setTotal: Dispatch<SetStateAction<number>>;
@@ -565,7 +568,8 @@ function useFirstPageLoader(
   requestSeqRef: RefObject<number>,
   setters: PageSetters,
 ): (filters: MemoryListFilters) => Promise<void> {
-  const { setProfile, setMemories, setTotal, setLoading, setLoadingMore, setError } = setters;
+  const { appliedQuery, setProfile, setMemories, setTotal, setLoading, setLoadingMore, setError } =
+    setters;
   return useCallback(
     async (filters: MemoryListFilters): Promise<void> => {
       const seq = (requestSeqRef.current += 1);
@@ -579,6 +583,7 @@ function useFirstPageLoader(
           () => seq === requestSeqRef.current,
         );
         if (seq !== requestSeqRef.current) return;
+        appliedQuery.current = filters.query ?? "";
         setProfile(res.profile ?? []);
         setMemories(res.memories);
         setTotal(res.total);
@@ -590,6 +595,7 @@ function useFirstPageLoader(
       }
     },
     [
+      appliedQuery,
       fetchMemoriesImpl,
       t,
       setProfile,
@@ -615,11 +621,13 @@ function usePagedMemories(
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const appliedQuery = useRef(query);
   const loadedRef = useRef(0);
   loadedRef.current = memories.length;
 
   const requestSeqRef = useRef(0);
   const load = useFirstPageLoader(fetchMemoriesImpl, t, requestSeqRef, {
+    appliedQuery,
     setProfile,
     setMemories,
     setTotal,
@@ -632,7 +640,7 @@ function usePagedMemories(
     void load({
       query,
       status: statuses,
-      limit: Math.max(PAGE_SIZE, loadedRef.current),
+      limit: appliedQuery.current === query ? Math.max(PAGE_SIZE, loadedRef.current) : PAGE_SIZE,
       offset: 0,
     });
   }, [load, query, statuses]);
@@ -651,8 +659,8 @@ function usePagedMemories(
 
   useEffect(reload, [reload]);
   useVaultViewSync(setMemories, setProfile, reload, t);
-  const page = { memories, total, loading, loadingMore, error, reload, loadMore };
-  return { ...page, profile: error === null ? profile : [] };
+  const page = { profile, memories, total, loading, loadingMore, error };
+  return { ...page, loadedQuery: appliedQuery.current, reload, loadMore };
 }
 
 // Deleting is direct: no confirmation. The neighbour that takes focus is chosen before the row is
@@ -695,7 +703,8 @@ function useRowDelete(
 }
 
 interface MemoryEntriesProps {
-  readonly onQueryChange?: (next: string) => void;
+  readonly showProfile?: boolean;
+  readonly searchPending?: boolean;
   readonly query: string;
   readonly statuses: readonly MemoryStatus[];
   readonly fetchMemoriesImpl: typeof fetchMemories;
@@ -790,7 +799,7 @@ function MemoryEntriesPane({
   readonly onMore: () => void;
 }): ReactNode {
   return (
-    <section ref={listRef} aria-label={label} aria-busy={body.loading} className="mc-list-scroll">
+    <section ref={listRef} aria-label={label} aria-busy={body.loading}>
       <MemoryListBody {...body} />
       {body.memories.length < total && !body.loading && (
         <ShowMore countText={countText} busy={loadingMore} onMore={onMore} t={body.t} />
@@ -799,9 +808,27 @@ function MemoryEntriesPane({
   );
 }
 
+function visibleMemoryPage(
+  data: PagedMemories,
+  query: string,
+  searchPending: boolean,
+): PagedMemories {
+  if (searchPending || data.loadedQuery !== query) {
+    return { ...data, memories: [], profile: [], total: 0, loading: data.error === null };
+  }
+  return data.error === null ? data : { ...data, profile: [] };
+}
+
 // One paged list of entries with its count line, delete and "Show more".
 function MemoryEntries(props: MemoryEntriesProps): ReactNode {
-  const { query, statuses, onQueryChange, onOpenDetail, label } = props;
+  const {
+    query,
+    statuses,
+    onOpenDetail,
+    label,
+    searchPending = false,
+    showProfile = false,
+  } = props;
   const { fetchMemoriesImpl, deleteMemoryImpl, fallbackRef } = props;
   const t = useTranslate();
   const data = usePagedMemories(query, statuses, fetchMemoriesImpl, t);
@@ -809,29 +836,24 @@ function MemoryEntries(props: MemoryEntriesProps): ReactNode {
   const { busyId, deleteError, onDelete } = useRowDelete(data.memories, deleteMemoryImpl, focus, t);
   const listRef = useRef<HTMLElement | null>(null);
   useReloadWhenShownAgain(listRef, data.reload);
-  const showingProfile = onQueryChange !== undefined && query.trim() === "";
-  const profileCount = showingProfile ? data.profile.length : 0;
-  const countText = memoryCountLabel(data.memories.length, data.total, profileCount, t);
+  const page = visibleMemoryPage(data, query, searchPending);
+  const profile = showProfile && query.trim() === "" ? page.profile : [];
+  const countText = memoryCountLabel(page.memories.length, page.total, profile.length, t);
 
   return (
     <>
-      {onQueryChange !== undefined && (
-        <>
-          {showingProfile && <MemoryProfile entries={data.profile} onOpenDetail={onOpenDetail} />}
-          <MemorySearch query={query} onChange={onQueryChange} />
-        </>
-      )}
+      {profile.length > 0 && <MemoryProfile entries={profile} onOpenDetail={onOpenDetail} />}
       <EntriesStatus
-        countText={data.loading || data.error !== null ? null : countText}
+        countText={page.loading || page.error !== null ? null : countText}
         deleteError={deleteError}
       />
       <MemoryEntriesPane
-        {...data}
+        {...page}
         listRef={listRef}
         label={label}
         countText={countText}
         hasQuery={query.trim().length > 0}
-        showEmpty={!showingProfile || data.profile.length === 0}
+        showEmpty={profile.length === 0}
         busyId={busyId}
         onOpenDetail={onOpenDetail}
         onDelete={onDelete}
@@ -935,6 +957,8 @@ export function MemoryListContent({
 }: MemoryListContentProps): ReactNode {
   const t = useTranslate();
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const [searchPending, setSearchPending] = useState(false);
+  const entries = { query, searchPending, fetchMemoriesImpl, deleteMemoryImpl, onOpenDetail };
   return (
     <>
       <MemoryListHeader
@@ -944,22 +968,24 @@ export function MemoryListContent({
         memoryControl={memoryControl}
         t={t}
       />
-      <MemoryEntries
-        onQueryChange={onQueryChange}
+      <MemorySearch
         query={query}
-        statuses={LISTED_STATUSES}
-        fetchMemoriesImpl={fetchMemoriesImpl}
-        deleteMemoryImpl={deleteMemoryImpl}
-        onOpenDetail={onOpenDetail}
-        fallbackRef={headingRef}
-        label={t("memoria.memoryRecords")}
+        onDraftChange={(draft) => setSearchPending(draft.trim() !== query.trim())}
+        onChange={(next) => {
+          setSearchPending(false);
+          onQueryChange(next);
+        }}
       />
-      <EarlierEntries
-        query={query}
-        fetchMemoriesImpl={fetchMemoriesImpl}
-        deleteMemoryImpl={deleteMemoryImpl}
-        onOpenDetail={onOpenDetail}
-      />
+      <div className={styles.entries}>
+        <MemoryEntries
+          {...entries}
+          statuses={LISTED_STATUSES}
+          showProfile
+          fallbackRef={headingRef}
+          label={t("memoria.memoryRecords")}
+        />
+        <EarlierEntries {...entries} />
+      </div>
       <DeleteAllMemories />
     </>
   );

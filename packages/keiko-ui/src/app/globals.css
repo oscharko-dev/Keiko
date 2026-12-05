@@ -11664,12 +11664,6 @@ html[data-keiko-gateway-setup-open="true"] {
   color: var(--text-primary);
   font: inherit;
 }
-.memoria-window .mc-list-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding-right: 2px;
-}
 .memoria-window .lk-empty {
   min-height: 142px;
   padding: 28px 18px;
@@ -12791,11 +12785,6 @@ html[data-keiko-gateway-setup-open="true"] {
 
 .mc-earlier {
   flex: none;
-}
-
-.mc-earlier .mc-list-scroll {
-  flex: none;
-  max-height: 40vh;
 }
 
 .mc-row-learned,
