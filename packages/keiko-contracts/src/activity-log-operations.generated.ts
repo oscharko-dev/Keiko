@@ -31850,6 +31850,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         maxLength: 64,
       },
+      sameBranch: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       remoteDigest: {
         type: "string",
         dataClass: "digest",

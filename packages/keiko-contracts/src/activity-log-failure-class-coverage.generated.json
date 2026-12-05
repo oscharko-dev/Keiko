@@ -37436,6 +37436,12 @@
               "required": false
             },
             {
+              "name": "sameBranch",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "verifiedCommitProposalId",
               "type": "string",
               "dataClass": "opaque-id",
