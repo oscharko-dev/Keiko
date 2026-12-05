@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import * as windows from "@oscharko-dev/keiko-security/windows-owner-private";
-import { gitHubConfig, jiraConfig, loadConfiguration } from "./config.js";
+import { gitHubConfig, jiraConfig, loadConfiguration, readPrivateFile } from "./config.js";
 import { connectorCredential } from "./credential.js";
 
 vi.mock("node:os", { spy: true });
@@ -103,6 +103,41 @@ it("requires both explicit write settings and refuses credentials in the configu
   });
 });
 
+it("admits relative TLS and keychain settings without falling back from an invalid profile", () => {
+  inDirectory((base) => {
+    const ref = { kind: "keychain", service: "Keiko lab fixture", account: "test-account" };
+    expect(jiraConfig({ ...BASE, credential: ref, caBundle: "tls/ca.pem" }, base)).toMatchObject({
+      credential: ref,
+      caBundle: join(base, "tls", "ca.pem"),
+      writesEnabled: false,
+    });
+    expect(() => jiraConfig({ ...BASE, profile: "review" }, base)).toThrow(/read profile/u);
+    expect(() => jiraConfig({ ...BASE, writesEnabled: "true" }, base)).toThrow(/Boolean/u);
+    expect(() => jiraConfig({ ...BASE, url: "http://jira.example.test" }, base)).toThrow(
+      /canonical Jira/u,
+    );
+    expect(() => jiraConfig({ ...BASE, stateDirectory: "" }, base)).toThrow(/valid local path/u);
+    expect(() => jiraConfig([], base)).toThrow(/JSON object/u);
+    expect(() => loadConfiguration(["--config", "relative.json"], jiraConfig)).toThrow(
+      /absolute path/u,
+    );
+  });
+});
+
+it("rejects oversized configuration and credential files before decoding them", () => {
+  const platform = vi.spyOn(os, "platform").mockReturnValue("darwin");
+  try {
+    inDirectory((base) => {
+      const path = join(base, "oversized");
+      writeFileSync(path, "x".repeat(65_537), { mode: 0o600 });
+      expect(() => loadConfiguration(["--config", path], jiraConfig)).toThrow(/size limit/u);
+      expect(() => readPrivateFile(path, 4096, "credential")).toThrow(/size limit/u);
+    });
+  } finally {
+    platform.mockRestore();
+  }
+});
+
 it("admits only a configured repository for organization templates", () => {
   inDirectory((base) => {
     const config = {
@@ -113,6 +148,15 @@ it("admits only a configured repository for organization templates", () => {
       language: "de",
     };
     expect(gitHubConfig(config, base)).toMatchObject({ language: "de", writesEnabled: false });
+    expect(gitHubConfig({ ...config, organizationTemplateRepositoryId: 8 }, base)).toMatchObject({
+      organizationTemplateRepositoryId: 8,
+    });
+    expect(() => gitHubConfig({ ...config, defaultRepositoryId: "8" }, base)).toThrow(
+      /scoped repositories/u,
+    );
+    expect(() => gitHubConfig({ ...config, repositories: [{ id: 8, owner: "" }] }, base)).toThrow(
+      /owner and name/u,
+    );
     expect(() => gitHubConfig({ ...config, organizationTemplateRepositoryId: 9 }, base)).toThrow(
       /configured scope/u,
     );

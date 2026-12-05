@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "1af4eb6f0486e2f5046af55adc3fcb73a9f60790c6a9685128fd5c288526b00f",
+    "catalogDigest": "761f8a5f3424d389734ab3d015ac950d8ed11542daab2911d82989ca1849dda0",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -21631,6 +21631,7 @@
               "credential-floor",
               "operation",
               "mutation",
+              "reconciliation",
               "template"
             ]
           },
@@ -21685,8 +21686,8 @@
         "failureClasses": ["standalone-connector"],
         "proofIds": ["connector.standalone.lifecycle.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-mcp/src/activity.ts:64",
-        "emitterSites": ["packages/keiko-connector-mcp/src/activity.ts:125"]
+        "registrationSite": "packages/keiko-connector-mcp/src/activity.ts:68",
+        "emitterSites": ["packages/keiko-connector-mcp/src/activity.ts:126"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -128555,7 +128556,7 @@
     {
       "op": "connector.standalone.lifecycle",
       "category": "process",
-      "site": "packages/keiko-connector-mcp/src/activity.ts:67",
+      "site": "packages/keiko-connector-mcp/src/activity.ts:71",
       "package": "keiko-connector-mcp"
     },
     {

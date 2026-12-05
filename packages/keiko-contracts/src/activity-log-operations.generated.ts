@@ -20795,6 +20795,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "credential-floor",
           "operation",
           "mutation",
+          "reconciliation",
           "template",
         ],
       },

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import process from "node:process";
 import { KEIKO_PRODUCT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
 import { SafeArtifactFileError } from "@oscharko-dev/keiko-security/fs-hardening";
 import {

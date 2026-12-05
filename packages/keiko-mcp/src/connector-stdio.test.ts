@@ -40,6 +40,7 @@ interface Fixture {
   readonly execute: Mock<ToolHandler>;
   readonly write: Mock<ToolHandler>;
   readonly log: { readonly write: Mock };
+  readonly protocolFailure: Mock;
   request(
     method: string,
     params: object,
@@ -76,6 +77,7 @@ function fixture(
       }),
   );
   const log = { write: vi.fn() };
+  const protocolFailure = vi.fn();
   const server = serveConnectorStdio({
     server: { name: "fixture", version: "1" },
     instructions: "Only operate on the configured instance.",
@@ -96,7 +98,7 @@ function fixture(
       ],
     },
     log,
-    onProtocolError: vi.fn(),
+    onProtocolError: protocolFailure,
     streams: { input, output },
     ...(templates === undefined ? {} : { templates }),
     ...(assertNoCredential === undefined ? {} : { assertNoCredential }),
@@ -127,6 +129,7 @@ function fixture(
     execute,
     write,
     log,
+    protocolFailure,
     send,
     next,
     reply: (requestId, result): void => {
@@ -357,6 +360,29 @@ it("offers the same inert template as an MCP prompt and through the skills exten
   }
 });
 
+it("reports an unavailable template source and rejects unknown prompts", async () => {
+  const load = vi.fn<ConnectorTemplates>();
+  const f = fixture(false, undefined, undefined, load);
+  try {
+    await negotiate(f, modern);
+    load.mockRejectedValueOnce(new Error("Synthetic template source details"));
+    expect(await f.request("prompts/list", {}, modern)).toMatchObject({
+      error: {
+        code: -32602,
+        message: expect.stringContaining("Template sources are unavailable") as unknown,
+      },
+    });
+    expect(f.protocolFailure).toHaveBeenCalledOnce();
+    load.mockResolvedValueOnce([]);
+    expect(await f.request("prompts/get", { name: "unknown-template" }, modern)).toMatchObject({
+      error: { code: -32602, message: "Choose a template returned by prompts/list." },
+    });
+    expect(f.write).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
+});
+
 function confirmedWrite(effect: () => void): ToolHandler {
   return async (args, context) => {
     const key = args.key;
@@ -414,6 +440,34 @@ it("binds a modern confirmation to exact arguments and permits a single dispatch
       result: { isError: true },
     });
     expect(effect).toHaveBeenCalledOnce();
+  } finally {
+    await f.close();
+  }
+});
+
+it("retires a declined modern confirmation even if the same state is later accepted", async () => {
+  const effect = vi.fn();
+  const f = fixture(true, confirmedWrite(effect));
+  try {
+    const first = await f.request("tools/call", WRITE, modern, CONFIRM_CAPABILITY);
+    const resume = { ...WRITE, requestState: echoedState(first) };
+    expect(
+      await f.request(
+        "tools/call",
+        { ...resume, inputResponses: { confirm: { action: "decline" } } },
+        modern,
+        CONFIRM_CAPABILITY,
+      ),
+    ).toMatchObject({ result: { isError: true } });
+    expect(
+      await f.request(
+        "tools/call",
+        { ...resume, inputResponses: { confirm: ACCEPT } },
+        modern,
+        CONFIRM_CAPABILITY,
+      ),
+    ).toMatchObject({ result: { isError: true } });
+    expect(effect).not.toHaveBeenCalled();
   } finally {
     await f.close();
   }

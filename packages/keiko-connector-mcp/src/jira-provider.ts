@@ -31,7 +31,7 @@ import type { ApplicationPorts, ConnectorApplication } from "./application.js";
 import { recordStandalone, type TargetFailure } from "./activity.js";
 import { standaloneCatalog, type StandaloneInvocation } from "./catalog.js";
 import { persistedDrafts } from "./drafts.js";
-import { jiraEffectGuard } from "./jira-effects.js";
+import { EarlierJiraEffect, findUnsettledJiraEffect, jiraEffectGuard } from "./jira-effects.js";
 import { jiraHttp } from "./jira-http.js";
 import { jiraTemplates } from "./jira-templates.js";
 
@@ -93,22 +93,6 @@ function approval(decision: ConnectorConfirmation): (() => boolean) | undefined 
 }
 
 type Context = ReturnType<typeof jiraConnections>;
-function jiraJournal(
-  config: JiraConfig,
-  state: ApplicationPorts["state"],
-  identity: string,
-): ReturnType<ApplicationPorts["state"]["journal"]> {
-  const unsettled = state.db.prepare(
-    `SELECT 1 FROM chat_tool_mutations WHERE chat_id=? AND action_digest=? AND invocation_id<>?
-      AND (phase <> 'settled' OR outcome IN ('unknown','succeeded-unconfirmed')) LIMIT 1`,
-  );
-  return state.journal(
-    (intent) =>
-      config.writesEnabled &&
-      intent.chatId === identity &&
-      unsettled.get(identity, intent.actionDigest, intent.invocationId) === undefined,
-  );
-}
 
 function journaledJira(
   config: JiraConfig,
@@ -136,7 +120,9 @@ function journaledJira(
       return jiraMutationToolResult("pending", "unavailable");
     }
     try {
-      const journal = jiraJournal(config, ports.state, actor);
+      const journal = ports.state.journal(
+        (intent) => config.writesEnabled && intent.chatId === actor,
+      );
       return await executeJiraWrite(
         { ports, journal, connection },
         mutationIntent(actor, context.writeKey, call),
@@ -155,30 +141,41 @@ interface JiraWrite {
   readonly connection: Context;
 }
 
-async function executeJiraWrite(
+function jiraExecution(
   { ports, journal, connection }: JiraWrite,
   intent: JiraChatToolMutationIntent,
-  config: JiraConfig,
-  [operation, args, context, execute]: ExecuteArguments,
-): ReturnType<Executor> {
+  [, , context, execute]: ExecuteArguments,
+): Omit<JiraMutationExecution, "beforeMutation"> {
   const {
     state: { log },
   } = ports;
-  const base: Omit<JiraMutationExecution, "beforeMutation"> = {
+  return {
     journal,
     intent,
     reportUnsettledOutcome: true,
     beforeEffect: context.beforeEffect,
     httpPortFactory: (lifecycle) => connection.http(context, lifecycle),
     execute: (http) => execute(http),
-    recordFailure: (id) => {
+    recordFailure: (id): void => {
       recordStandalone(log, "jira", id, "mutation", "failed");
     },
-    recordAttempt: (id, _operation, attempt) => {
+    recordAttempt: (id, _operation, attempt): void => {
       if (!attempt.ok) recordStandalone(log, "jira", id, "mutation", "refused");
     },
   };
+}
+
+async function executeJiraWrite(
+  write: JiraWrite,
+  intent: JiraChatToolMutationIntent,
+  config: JiraConfig,
+  call: ExecuteArguments,
+): ReturnType<Executor> {
+  const { ports, journal, connection } = write;
+  const [operation, args, context] = call;
+  const base = jiraExecution(write, intent, call);
   const previous = priorJiraIntent(ports.state, journal, intent, base.recordFailure);
+  if (typeof previous !== "string") refuseEarlierEffect(ports.state, intent, previous);
   if (previous === "unavailable") return jiraMutationToolResult("pending", "unavailable");
   if (previous === "conflict") return jiraMutationToolResult("not-dispatched", "conflict");
   if (previous === "replay")
@@ -190,9 +187,7 @@ async function executeJiraWrite(
     connection.resolve(context),
   );
   if (!checked.ok) return jiraAttemptToolResult("rejected", checked);
-  const decision = await context.confirm(
-    jiraConfirmation(config, connection, [operation, args, context, execute], intent),
-  );
+  const decision = await context.confirm(jiraConfirmation(config, connection, call, intent));
   const beforeMutation = approval(decision);
   if (beforeMutation === undefined) return jiraMutationToolResult("not-dispatched", "cancelled");
   const effect = jiraEffectGuard(ports.state.db, intent);
@@ -201,7 +196,18 @@ async function executeJiraWrite(
     beforeMutation,
     beforePrimaryDispatch: effect.admit,
   });
-  return effect.blocked() ? jiraMutationToolResult("pending", "unavailable") : result;
+  const earlier = effect.blocker();
+  if (earlier !== undefined) refuseEarlierEffect(ports.state, intent, { actionDigest: earlier });
+  return result;
+}
+
+function refuseEarlierEffect(
+  state: ApplicationPorts["state"],
+  intent: JiraChatToolMutationIntent,
+  effect: { readonly actionDigest: string },
+): never {
+  recordStandalone(state.log, "jira", intent.correlationId, "mutation", "refused", effect);
+  throw new EarlierJiraEffect(effect.actionDigest);
 }
 
 function jiraConfirmation(
@@ -222,7 +228,7 @@ function priorJiraIntent(
   journal: NonNullable<JiraMutationExecution["journal"]>,
   intent: JiraChatToolMutationIntent,
   recordFailure: JiraMutationExecution["recordFailure"],
-): "fresh" | "replay" | "conflict" | "unavailable" {
+): "fresh" | "replay" | "conflict" | "unavailable" | { readonly actionDigest: string } {
   try {
     const existing = journal.find(intent.invocationId);
     if (existing !== undefined && existing.actionDigest !== intent.actionDigest) return "conflict";
@@ -235,7 +241,9 @@ function priorJiraIntent(
       .get(intent.chatId, intent.actionDigest);
     if (typeof abandoned?.id === "string")
       journal.settle(abandoned.id, "not-dispatched", undefined, undefined, { reason: "cancelled" });
-    return existing === undefined ? "fresh" : "replay";
+    if (existing !== undefined) return "replay";
+    const actionDigest = findUnsettledJiraEffect(state.db, intent);
+    return actionDigest === undefined ? "fresh" : { actionDigest };
   } catch (error) {
     recordFailure(intent.correlationId, error);
     return "unavailable";

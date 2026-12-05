@@ -1565,6 +1565,9 @@ standalone journal requires a durable Activity Log receipt for preparation and d
 An unavailable or filtered receipt rolls back the admission transaction before transport.
 Journal rejection is recorded as `refused`, and an unsent attempt as `not-dispatched`.
 Jira identity admission adds a closed `targetFailure` when the account could not be verified.
+When an earlier Jira effect blocks a new write, the refusal carries that action's digest.
+A `reconciliation` record with `ready` and the earlier action digest records the local
+operator's verification that Jira applied no effect. It is durable before the fence is released.
 The correlation identifier joins these lines to the shared transport and MCP host diagnostics.
 Standalone `mcp.managed.lifecycle` calls include the digest of the registered operation. The
 executor records the selected operation's digest at completion or refusal.

@@ -30,7 +30,7 @@
       }
     },
     "keiko-connector-mcp": {
-      "files": 18,
+      "files": 19,
       "uncoveredFiles": 3,
       "uncoveredLines": 118,
       "totalLines": 595,

@@ -107,10 +107,21 @@ When a write result is uncertain, check the native record in Jira or GitHub. The
 survives restarts and blocks another attempt at the same uncertain effect, even when two
 different Jira arguments produce the same primary request. If Jira account verification or
 journal access is unavailable, the result stays `pending`. Retry with the original key once
-access returns. Older standalone state retains recorded outcomes. An unresolved legacy write
-also pauses fresh calls to the same Jira operation for that account when its native request
-digest is unavailable. A Jira attempt reported as `not-dispatched` was never sent. Use a
-fresh key for a new attempt once the reported problem is resolved.
+access returns. `not-dispatched` with `earlier-effect-unsettled` means the current call never
+reached Jira and identifies the earlier action by `actionDigest`.
+
+If you independently verify in Jira that the earlier action had no effect, run the Jira entry
+point from your own terminal with the same owner-private configuration and state:
+
+```sh
+keiko-jira-mcp --config /absolute/path/to/jira.json --record-no-effect ACTION_DIGEST
+```
+
+Replace `ACTION_DIGEST` with the full digest from the refusal and type it again at the prompt.
+This records your verification for that one action in the journal and the Activity Log. The
+original write key still returns its recorded outcome. Use a fresh key for a new write. If Jira
+did apply the effect or you cannot verify what happened, leave the original action in place
+and reconcile in Jira.
 
 The server uses stdout for MCP frames and stderr for short diagnostics. Its standalone
 state holds the drafts, the mutation journal and the body-free Activity Log. Protect the

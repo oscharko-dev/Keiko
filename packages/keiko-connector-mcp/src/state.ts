@@ -42,6 +42,8 @@ CREATE TABLE chat_tool_mutations (
   consumer_kind TEXT NOT NULL CHECK (consumer_kind = 'chat'),
   coding_run_id TEXT, native_session_id TEXT, native_message_id TEXT, native_call_id TEXT,
   native_arguments_digest TEXT, native_mcp_action_digest TEXT, batch_digest TEXT,
+  jira_effect_digest TEXT CHECK (jira_effect_digest IS NULL OR length(jira_effect_digest) = 64),
+  jira_no_effect_confirmed_at INTEGER CHECK (jira_no_effect_confirmed_at > 0),
   UNIQUE(chat_id, turn_ref, action_digest),
   CHECK ((phase = 'settled') = (outcome IS NOT NULL)),
   CHECK ((source_kind = 'jira' AND pod_id IS NOT NULL AND binding_generation > 0 AND authentication_generation > 0
@@ -56,6 +58,7 @@ CREATE TABLE chat_tool_github_receipts (
   native_effect_id INTEGER NOT NULL CHECK (native_effect_id BETWEEN 1 AND 9007199254740991)
 ) STRICT;
 CREATE INDEX chat_tool_mutations_standalone_action ON chat_tool_mutations(chat_id, action_digest);
+CREATE INDEX chat_tool_mutations_jira_effect ON chat_tool_mutations(chat_id, operation, jira_effect_digest);
 `;
 const DRAFT_SCHEMA = `
 CREATE TABLE connector_drafts (
@@ -63,11 +66,6 @@ CREATE TABLE connector_drafts (
   last_used_at INTEGER NOT NULL, digest TEXT NOT NULL, draft TEXT NOT NULL,
   completed_digest TEXT
 ) STRICT;
-`;
-const JIRA_EFFECT_SCHEMA = `
-ALTER TABLE chat_tool_mutations ADD COLUMN jira_effect_digest TEXT
-  CHECK (jira_effect_digest IS NULL OR length(jira_effect_digest) = 64);
-CREATE INDEX chat_tool_mutations_jira_effect ON chat_tool_mutations(chat_id, operation, jira_effect_digest);
 PRAGMA user_version=3;
 `;
 export interface ConnectorState {
@@ -100,8 +98,7 @@ function initialize(db: DatabaseSync): void {
   db.exec("PRAGMA busy_timeout=2500; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON");
   connectorTransaction(db, () => {
     const version = db.prepare("PRAGMA user_version").get()?.user_version;
-    if (version === 0) db.exec(SCHEMA + DRAFT_SCHEMA + JIRA_EFFECT_SCHEMA);
-    else if (version === 2) db.exec(JIRA_EFFECT_SCHEMA);
+    if (version === 0) db.exec(SCHEMA + DRAFT_SCHEMA);
     else if (version !== 3)
       throw new InputError("The standalone state database uses an unsupported version.");
   });

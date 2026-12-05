@@ -11,6 +11,7 @@ import {
   readPersistedActivityLog,
 } from "../../../tests/support/activity-log-proof.js";
 import { composeJira } from "./jira-provider.js";
+import { runJiraMaintenance } from "./jira-maintenance.js";
 import type { ConnectorApplication } from "./application.js";
 import { openConnectorState, type ConnectorState } from "./state.js";
 import { jiraConfig } from "./config.js";
@@ -174,7 +175,7 @@ it("reuses Jira reads and template admission, and preserves a lost create across
     });
     expect(
       await write.execute(args(SYNTHETIC_TITLE, "standalone-write-0002"), context()),
-    ).toMatchObject({ data: { outcome: "pending" } });
+    ).toMatchObject({ data: { outcome: "not-dispatched", reason: "earlier-effect-unsettled" } });
     expect(remote.posts()).toBe(1);
     state.log.flush?.();
     const raw = readPersistedActivityLog(stateDir);
@@ -379,12 +380,15 @@ it.each([true, false])(
   "blocks equivalent creates after a lost response (explicit links first: %s)",
   async (explicitFirst) => {
     const remote = fakeJira();
-    await jiraWriteFixture(remote, async (compose) => {
+    await jiraWriteFixture(remote, async (compose, state) => {
       const app = await compose();
       const original = explicitFirst ? { links: [] } : {};
       const equivalent = explicitFirst ? {} : { links: [] };
       const key = "standalone-equivalent-first";
       expect(await createWithKey(app, key, original)).toMatchObject({ outcome: "unknown" });
+      const observed = state.db
+        .prepare("SELECT action_digest AS digest FROM chat_tool_mutations")
+        .get();
       expect(await createWithKey(app, key, equivalent)).toMatchObject({
         outcome: "not-dispatched",
         reason: "conflict",
@@ -393,8 +397,9 @@ it.each([true, false])(
       expect(
         await createWithKey(restarted, "standalone-equivalent-next", equivalent),
       ).toMatchObject({
-        outcome: "pending",
-        reason: "unavailable",
+        outcome: "not-dispatched",
+        reason: "earlier-effect-unsettled",
+        actionDigest: observed?.digest,
       });
       expect(await createWithKey(restarted, key, original)).toMatchObject({
         outcome: "unknown",
@@ -458,28 +463,95 @@ it("preserves uncertainty if the actor or the journal cannot be read after a los
   });
 });
 
-it("preserves v2 outcomes and fences uncertain Jira creates when no native digest exists", async () => {
+it("refuses unpublished v2 state and preserves its journal evidence", async () => {
   const remote = fakeJira();
   await jiraWriteFixture(remote, async (compose, state, directory) => {
     const key = "standalone-legacy-write";
     expect(await createWithKey(await compose(), key)).toMatchObject({ outcome: "unknown" });
-    state.db.exec(`
-      DROP INDEX chat_tool_mutations_jira_effect;
-      ALTER TABLE chat_tool_mutations DROP COLUMN jira_effect_digest;
-      PRAGMA user_version=2
-    `);
-    const upgraded = openConnectorState(directory);
+    state.db.exec("PRAGMA user_version=2");
     try {
-      const app = await compose(upgraded);
-      expect(await createWithKey(app, key)).toMatchObject({ outcome: "unknown", replayed: true });
-      expect(await createWithKey(app, "standalone-legacy-next", { links: [] })).toMatchObject({
-        outcome: "pending",
-        reason: "unavailable",
+      expect(() => openConnectorState(directory)).toThrow(/unsupported version/u);
+      expect(state.db.prepare("SELECT outcome FROM chat_tool_mutations").get()).toEqual({
+        outcome: "unknown",
       });
-      expect(remote.posts()).toBe(1);
     } finally {
-      upgraded.close();
+      state.db.exec("PRAGMA user_version=3");
     }
+    expect(remote.posts()).toBe(1);
+  });
+});
+
+it("releases one uncertain Jira effect only after interactive verification is durably recorded", async () => {
+  const remote = fakeJira();
+  await jiraWriteFixture(remote, async (compose, _state, directory) => {
+    const app = await compose();
+    const key = "standalone-manual-original";
+    expect(await createWithKey(app, key)).toMatchObject({ outcome: "unknown" });
+    const refusal = await createWithKey(app, "standalone-manual-blocked", { links: [] });
+    expect(refusal).toMatchObject({
+      outcome: "not-dispatched",
+      reason: "earlier-effect-unsettled",
+    });
+    const { actionDigest } = refusal;
+    if (typeof actionDigest !== "string") throw new Error("Missing earlier action digest");
+    const configPath = join(directory, "recovery.json");
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        url: "https://127.0.0.1",
+        stateDirectory: directory,
+        credential: { kind: "environment", name: "SYN_UNUSED_FOR_RECOVERY" },
+      }),
+      { mode: 0o600 },
+    );
+    const args = ["--config", configPath];
+    const confirm = vi.fn<(digest: string) => Promise<boolean>>().mockResolvedValue(false);
+    const report = vi.fn();
+    const verify = (interactive = true): Promise<number> =>
+      runJiraMaintenance(args, actionDigest, { interactive, confirm, report });
+    expect(await verify(false)).toBe(1);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(await verify()).toBe(1);
+    confirm.mockResolvedValue(true);
+    vi.stubEnv("KEIKO_LOG_LEVEL", "warn");
+    try {
+      expect(await verify()).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(await createWithKey(app, "standalone-still-blocked")).toMatchObject({
+      reason: "earlier-effect-unsettled",
+    });
+    expect(remote.posts()).toBe(1);
+    expect(await verify()).toBe(0);
+    expect(await verify()).toBe(1);
+    expect(confirm).toHaveBeenLastCalledWith(actionDigest);
+    expect(remote.posts()).toBe(1);
+    const restarted = await compose();
+    expect(await createWithKey(restarted, key)).toMatchObject({
+      outcome: "unknown",
+      replayed: true,
+    });
+    expect(
+      await createWithKey(restarted, "standalone-new-after-release", { links: [] }),
+    ).toMatchObject({
+      outcome: "unknown",
+    });
+    expect(remote.posts()).toBe(2);
+    const record = persistedActivityLogLines(
+      readPersistedActivityLog(directory),
+      "connector.standalone.lifecycle",
+    ).find(
+      (line) => line.includes('"phase":"reconciliation"') && line.includes('"outcome":"ready"'),
+    );
+    if (record === undefined) throw new Error("Missing durable verification evidence");
+    expect(expectActivityLogProof("connector.standalone.lifecycle.line", record)).toMatchObject({
+      connector: "jira",
+      phase: "reconciliation",
+      actionDigest,
+      outcome: "ready",
+    });
+    expect(record).not.toContain(SYNTHETIC_TITLE);
   });
 });
 

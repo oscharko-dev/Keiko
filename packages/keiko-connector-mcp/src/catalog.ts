@@ -12,6 +12,7 @@ import {
 } from "@oscharko-dev/keiko-mcp";
 import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import { operationNameKey } from "@oscharko-dev/keiko-connectors";
+import { EarlierJiraEffect } from "./jira-effects.js";
 
 export interface StandaloneInvocation extends ConnectorMcpInvocation {
   readonly writeKey?: string;
@@ -137,7 +138,20 @@ function dispatch(
     return Promise.resolve(refused("The operation is no longer authorized."));
   const writeKey = args.writeKey;
   const scoped = typeof writeKey === "string" ? { ...context, writeKey } : context;
-  return executeConnectorMcpOperation(entry, value as CatalogJsonObject, scoped);
+  return executeConnectorMcpOperation(entry, value as CatalogJsonObject, scoped).catch(
+    (error: unknown) => {
+      if (!(error instanceof EarlierJiraEffect)) throw error;
+      return {
+        isError: true,
+        data: {
+          outcome: "not-dispatched",
+          reason: "earlier-effect-unsettled",
+          actionDigest: error.actionDigest,
+          guidance: "Verify the earlier Jira effect before attempting this operation again.",
+        },
+      };
+    },
+  );
 }
 
 function execTool(name: string, effect: Effect, operations: Operations, keyed = false): Tool {

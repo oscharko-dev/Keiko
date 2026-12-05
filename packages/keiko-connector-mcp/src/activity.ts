@@ -1,6 +1,7 @@
 import {
   appendDurableServerLogBatch,
   resolveServerLogThreshold,
+  type ServerLogEvent,
   type ServerLogSink,
 } from "@oscharko-dev/keiko-activity-log";
 import type { RecordConnectorMutation } from "@oscharko-dev/keiko-connector-runtime/journal";
@@ -19,6 +20,7 @@ const PHASES = [
   "credential-floor",
   "operation",
   "mutation",
+  "reconciliation",
   "template",
 ] as const;
 type Phase = (typeof PHASES)[number];
@@ -61,6 +63,8 @@ interface JournalEvidence {
   readonly journalOutcome: (typeof JOURNAL_OUTCOMES)[number];
   readonly actionDigest: string;
 }
+type StandaloneEvidence =
+  JournalEvidence | { readonly actionDigest: string } | { readonly targetFailure: TargetFailure };
 const STANDALONE = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -112,22 +116,30 @@ const STANDALONE = defineActivityLogOperation({
   releaseImpact: "minor",
 });
 
+function standaloneEvent(
+  connector: Connector,
+  correlationId: string,
+  phase: Phase,
+  outcome: Outcome,
+  evidence?: StandaloneEvidence,
+): ServerLogEvent {
+  return activityLogEvent(
+    STANDALONE,
+    { correlationId, ...LIFECYCLE_LOGGING[outcome] },
+    { connector, phase, outcome, ...evidence, completeness: "complete", loss: "none" },
+  );
+}
+
 export function recordStandalone(
   log: ServerLogSink,
   connector: Connector,
   correlationId: string,
   phase: Phase,
   outcome: Outcome,
-  evidence?: JournalEvidence | { readonly targetFailure: TargetFailure },
+  evidence?: StandaloneEvidence,
 ): void {
   try {
-    log.write(
-      activityLogEvent(
-        STANDALONE,
-        { correlationId, ...LIFECYCLE_LOGGING[outcome] },
-        { connector, phase, outcome, ...evidence, completeness: "complete", loss: "none" },
-      ),
-    );
+    log.write(standaloneEvent(connector, correlationId, phase, outcome, evidence));
   } catch {
     recordActivityLogLoss("port-sink-failed");
     if (
@@ -153,9 +165,9 @@ export function journalEvidence(log: ServerLogSink): RecordConnectorMutation {
   };
 }
 
-export function durableJournalEvidence(directory: string): RecordConnectorMutation {
+function durableLog(directory: string): ServerLogSink {
   const level = resolveServerLogThreshold(process.env);
-  return journalEvidence({
+  return {
     write: (event): void => {
       const receipt = appendDurableServerLogBatch(directory, {
         level,
@@ -164,5 +176,19 @@ export function durableJournalEvidence(directory: string): RecordConnectorMutati
       if (receipt.status !== "appended" || receipt.appendedCount !== 1)
         throw new Error("The standalone journal evidence could not be persisted.");
     },
-  });
+  };
+}
+
+export function durableJournalEvidence(directory: string): RecordConnectorMutation {
+  return journalEvidence(durableLog(directory));
+}
+
+export function durableJiraResolution(
+  directory: string,
+  correlationId: string,
+  actionDigest: string,
+): void {
+  durableLog(directory).write(
+    standaloneEvent("jira", correlationId, "reconciliation", "ready", { actionDigest }),
+  );
 }
