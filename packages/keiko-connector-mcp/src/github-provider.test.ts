@@ -137,10 +137,13 @@ function fixtureRemote(onRead?: ObserveRead): {
   };
 }
 
-function call(confirm: ConnectorMcpInvocation["confirm"]): ConnectorMcpInvocation {
+function call(
+  confirm: ConnectorMcpInvocation["confirm"],
+  invocationId = "test-invocation",
+): ConnectorMcpInvocation {
   return {
     signal: new AbortController().signal,
-    invocationId: "test-invocation",
+    invocationId,
     correlationId: "test-correlation",
     beforeEffect: () => true,
     confirm,
@@ -619,18 +622,29 @@ it("keeps a GitHub review with a lost response uncertain across a SQLite restart
     if (typeof digest !== "string" || typeof draftId !== "string")
       throw new Error("The shared review workflow did not produce the staged draft");
     const request = { draftId, digest, event: "COMMENT" };
-    const publish = (application: ConnectorApplication): Promise<CatalogJsonObject> =>
-      operation(application, "keiko.github.submit.review", request, call(confirm), "write");
+    const publish = (
+      application: ConnectorApplication,
+      context: ConnectorMcpInvocation,
+    ): Promise<CatalogJsonObject> =>
+      operation(application, "keiko.github.submit.review", request, context, "write");
+    const unexpectedConfirmation = vi.fn<ConnectorMcpInvocation["confirm"]>(() =>
+      Promise.reject(new Error("The uncertain review must not ask for a second confirmation")),
+    );
 
     f.fixtureRemote.loseNextWriteResponse();
-    expect(await publish(app)).toMatchObject({ outcome: "refused", reason: "outcome-unknown" });
+    expect(await publish(app, call(confirm, "first-invocation"))).toMatchObject({
+      outcome: "refused",
+      reason: "outcome-unknown",
+    });
     f.restart();
-    expect(await publish(await f.compose())).toMatchObject({
+    const retry = call(unexpectedConfirmation, "second-invocation");
+    expect(await publish(await f.compose(), retry)).toMatchObject({
       outcome: "refused",
       reason: "outcome-unknown",
       matchingEffectObserved: true,
     });
     expect(confirm).toHaveBeenCalledOnce();
+    expect(unexpectedConfirmation).not.toHaveBeenCalled();
     expect(f.fixtureRemote.deliveries).toHaveLength(1);
   } finally {
     f.close();

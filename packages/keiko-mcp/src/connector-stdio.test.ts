@@ -685,3 +685,197 @@ it.each([modern, ...legacy])(
     }
   },
 );
+
+it("refuses oversized arguments before the provider runs", async () => {
+  const f = fixture();
+  try {
+    await negotiate(f, modern);
+    const result = await f.request(
+      "tools/call",
+      { name: "fixture_read", arguments: { key: "x".repeat(200) } },
+      modern,
+    );
+    expect(result).toMatchObject({ result: { isError: true } });
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.log.write.mock.calls[0]?.[0]).toMatchObject({
+      extra: { phase: "failed", reason: "invalid-arguments", dispatched: false },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it("refuses a provider tool whose name is outside the portable character set", () => {
+  expect(() =>
+    serveConnectorStdio({
+      server: { name: "fixture", version: "1" },
+      instructions: "Only operate on the configured instance.",
+      writesEnabled: false,
+      provider: {
+        id: "fixture",
+        tools: () => [
+          {
+            name: "fixture read",
+            risk: "read",
+            descriptor,
+            execute: (): ReturnType<ToolHandler> => Promise.resolve({ data: {} }),
+          },
+        ],
+      },
+      log: { write: vi.fn() },
+      onProtocolError: vi.fn(),
+      streams: { input: new PassThrough(), output: new PassThrough() },
+    }),
+  ).toThrow();
+});
+
+it("refuses a confirmation reply that carries fields beyond the approval", async () => {
+  const effect = vi.fn();
+  const f = fixture(true, confirmedWrite(effect));
+  try {
+    await negotiate(f, modern);
+    const first = await f.request("tools/call", WRITE, modern, CONFIRM_CAPABILITY);
+    const resume = {
+      ...WRITE,
+      requestState: echoedState(first),
+      inputResponses: { confirm: { action: "accept", content: { approve: true, scope: "all" } } },
+    };
+    expect(await f.request("tools/call", resume, modern, CONFIRM_CAPABILITY)).toMatchObject({
+      result: { isError: true },
+    });
+    expect(effect).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
+});
+
+it("refuses confirmation replies that arrive without the signed request state", async () => {
+  const effect = vi.fn();
+  const f = fixture(true, confirmedWrite(effect));
+  try {
+    await negotiate(f, modern);
+    const unsolicited = { ...WRITE, inputResponses: { confirm: ACCEPT } };
+    expect(await f.request("tools/call", unsolicited, modern, CONFIRM_CAPABILITY)).toMatchObject({
+      result: { isError: true },
+    });
+    expect(effect).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
+});
+
+it("consumes an accepted confirmation exactly once and keeps it current afterwards", async () => {
+  const observed = vi.fn();
+  const handler: ToolHandler = async (args, context) => {
+    const confirmation = await context.confirm({ digest: "fixture", message: "Confirm SYN-1." });
+    if (confirmation.decision !== "accepted") return { isError: true, data: { key: "none" } };
+    observed(confirmation.consume(), confirmation.consume(), confirmation.current());
+    return { data: { key: typeof args.key === "string" ? args.key : "" } };
+  };
+  const f = fixture(true, handler);
+  try {
+    await negotiate(f, modern);
+    const first = await f.request("tools/call", WRITE, modern, CONFIRM_CAPABILITY);
+    const resume = {
+      ...WRITE,
+      requestState: echoedState(first),
+      inputResponses: { confirm: ACCEPT },
+    };
+    expect(await f.request("tools/call", resume, modern, CONFIRM_CAPABILITY)).toMatchObject({
+      result: { isError: false },
+    });
+    expect(observed).toHaveBeenCalledExactlyOnceWith(true, false, true);
+  } finally {
+    await f.close();
+  }
+});
+
+it("refuses a call admitted after shutdown started without running the provider", async () => {
+  const started = deferred();
+  const held = deferred();
+  const f = fixture(true, async (): ReturnType<ToolHandler> => {
+    started.resolve();
+    await held.promise;
+    return { data: { key: "SYN-1" } };
+  });
+  try {
+    await negotiate(f, modern);
+    f.send("tools/call", WRITE, modern);
+    await started.promise;
+    f.send("tools/call", { name: "fixture_read", arguments: { key: "SYN-2" } }, modern);
+    const closing = f.close();
+    await vi.waitFor(() => {
+      expect(f.log.write.mock.calls.map(([event]) => (event as { extra?: object }).extra)).toEqual(
+        expect.arrayContaining([expect.objectContaining({ phase: "failed", reason: "aborted" })]),
+      );
+    });
+    expect(f.execute).not.toHaveBeenCalled();
+    held.resolve();
+    await closing;
+  } finally {
+    held.resolve();
+    await f.close();
+  }
+});
+
+it("classifies a template refresh stopped by shutdown as aborted", async () => {
+  const entered = deferred();
+  const reported = deferred();
+  const report = vi.fn<TemplateReporter>();
+  const load: ConnectorTemplates = (_signal, shutdown) => {
+    entered.resolve();
+    return new Promise((_resolve, reject) => {
+      shutdown?.addEventListener(
+        "abort",
+        () => {
+          reject(new Error("Synthetic shutdown"));
+        },
+        { once: true },
+      );
+    });
+  };
+  const f = fixture(false, undefined, undefined, load, undefined, (id, failure, error) => {
+    report(id, failure, error);
+    reported.resolve();
+  });
+  try {
+    await negotiate(f, modern);
+    f.send("prompts/list", {}, modern);
+    await entered.promise;
+    const closing = f.close();
+    await reported.promise;
+    expect(report).toHaveBeenCalledWith(
+      expect.stringMatching(/^[a-f0-9]{64}$/u),
+      "aborted",
+      expect.anything(),
+    );
+    await closing;
+  } finally {
+    await f.close();
+  }
+});
+
+it("bounds pending confirmations and releases them once they expire", async () => {
+  const effect = vi.fn();
+  const f = fixture(true, confirmedWrite(effect));
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    await negotiate(f, modern);
+    for (let index = 0; index < 256; index += 1)
+      expect(await f.request("tools/call", WRITE, modern, CONFIRM_CAPABILITY)).toMatchObject({
+        result: { resultType: "input_required" },
+      });
+    expect(await f.request("tools/call", WRITE, modern, CONFIRM_CAPABILITY)).toMatchObject({
+      result: { isError: true },
+    });
+    clock.mockReturnValue(now + 600_001);
+    expect(await f.request("tools/call", WRITE, modern, CONFIRM_CAPABILITY)).toMatchObject({
+      result: { resultType: "input_required" },
+    });
+    expect(effect).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+    await f.close();
+  }
+});
