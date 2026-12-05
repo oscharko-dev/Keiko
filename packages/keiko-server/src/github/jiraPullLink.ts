@@ -56,6 +56,14 @@ function remoteValue(
   };
 }
 
+function multipleLinkTargets(target: NonNullable<Intent["target"]>): boolean {
+  return (
+    target.links !== undefined ||
+    (target.numbers?.length ?? 0) > 0 ||
+    (target.others?.length ?? 0) > 0
+  );
+}
+
 /** Destinations are composed solely from the current Pod endpoints, allowed repository and
  * the selector in the person's message. Neither native content nor the model supplies a URL. */
 export function planJiraPullLink(input: Intent): Plan {
@@ -65,7 +73,7 @@ export function planJiraPullLink(input: Intent): Plan {
   if (issueKey === undefined) return undefined;
   const target = input.target;
   if (!target && !/\b(?:pull request|PR|GitHub)\b/iu.test(input.text)) return undefined;
-  if (keys.size !== 1 || !target || target.links !== undefined) return { kind: "ambiguous" };
+  if (keys.size !== 1 || !target || multipleLinkTargets(target)) return { kind: "ambiguous" };
   const repo = resolveGitHubRepository(input.scope, target.repository);
   if (!repo) return { kind: "outside-scope" };
   const issueUrl = jiraBrowseUrl(input.jiraBase, issueKey);

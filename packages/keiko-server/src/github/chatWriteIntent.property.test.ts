@@ -1,0 +1,126 @@
+import { expect, it } from "vitest";
+import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
+import {
+  createGitHubRepositoryScope,
+  type GitHubEverydayWriteInput,
+} from "@oscharko-dev/keiko-connectors/github-provider";
+import {
+  checkProperty,
+  LINEAR_RATIO_MAX,
+  measureScaling,
+  propertySettings,
+  scalingRatio,
+} from "../../../../tests/support/property-testing.js";
+import { requestedMerge } from "./chatEverydayWrites.js";
+import { writeTargetFor } from "./chatTurn.js";
+import type { ResolvedGitHubPod } from "./podRuntime.js";
+
+const repositories = [
+  { id: 1, owner: "team", name: "first" },
+  { id: 2, owner: "other", name: "second" },
+] as const;
+const endpoints = githubConnectionEndpoints("https://github.com");
+if (!endpoints) throw new Error("Missing fixture endpoints");
+const binding = { endpoints, scope: createGitHubRepositoryScope(repositories, 1, 1), accountId: 7 };
+const pod = {
+  binding,
+  pod: { repositories, defaultRepositoryId: 1 },
+} as unknown as ResolvedGitHubPod;
+function merge(
+  number: number,
+  strategy: string,
+  repository: GitHubEverydayWriteInput["repository"],
+): GitHubEverydayWriteInput {
+  return {
+    operation: "github.merge-pull-request",
+    arguments: { number, strategy },
+    binding,
+    repository,
+    argumentsDigest: "f".repeat(64),
+  };
+}
+function permitted(text: string, input: GitHubEverydayWriteInput): boolean {
+  return requestedMerge(text, input) && writeTargetFor(text, pod)(input);
+}
+it("binds every explicit English and German merge request to its repository, number and strategy", async () => {
+  const name = "affirmative bilingual merge commands bind one exact operation";
+  let positives = 0,
+    negatives = 0;
+  await checkProperty({
+    name,
+    generate: (r) => ({
+      number: r.integer(1, 1_000_000),
+      strategy: r.pick(["squash", "rebase", "merge-commit"]),
+      de: r.chance(0.5),
+      swap: r.chance(0.5),
+      upper: r.chance(0.5),
+      polite: r.chance(0.5),
+      punctuation: r.pick(["", ".", "!", "?"]),
+    }),
+    property: ({ number, strategy, de, swap, upper, polite, punctuation }) => {
+      const subject = `PR #${String(number)}`;
+      const where = "in team/first";
+      const how = `${de ? "mit" : "using"} ${strategy}`;
+      const options = swap ? `${how} ${where}` : `${where} ${how}`;
+      const prefix = polite ? (de ? "Bitte " : "Please ") : "";
+      const raw = de
+        ? `${prefix}führe ${subject} ${options} zusammen${punctuation}`
+        : `${prefix}merge ${subject} ${options}${punctuation}`;
+      const text = upper ? raw.toUpperCase() : raw;
+      expect(permitted(text, merge(number, strategy, repositories[0]))).toBe(true);
+      positives++;
+      for (const wrong of [
+        merge(number + 1, strategy, repositories[0]),
+        merge(number, strategy, repositories[1]),
+        merge(number, strategy === "squash" ? "rebase" : "squash", repositories[0]),
+      ]) {
+        expect(permitted(text, wrong)).toBe(false);
+        negatives++;
+      }
+    },
+  });
+  const runs = propertySettings({ name }).runs;
+  expect(positives).toBe(runs);
+  expect(negatives).toBe(3 * runs);
+});
+it("refuses an ambiguous same-number mutation whichever allowed repository the model selects", async () => {
+  const name = "ambiguous repository-number pairs never authorize one write";
+  let refused = 0;
+  await checkProperty({
+    name,
+    generate: (r) => ({
+      number: r.integer(1, 1_000_000),
+      flip: r.chance(0.5),
+      prefix: r.pick(["Update", "Aktualisiere"]),
+    }),
+    property: ({ number, flip, prefix }) => {
+      const a = `PR #${String(number)} in team/first`,
+        b = `PR #${String(number)} in other/second`;
+      const target = writeTargetFor(`${prefix} ${flip ? b : a} and ${flip ? a : b}`, pod);
+      for (const repository of repositories) {
+        expect(target(merge(number, "squash", repository))).toBe(false);
+        refused++;
+      }
+    },
+  });
+  expect(refused).toBe(2 * propertySettings({ name }).runs);
+});
+it.each([
+  [
+    "merge intent",
+    (text: string): boolean => requestedMerge(text, merge(7, "squash", repositories[0])),
+  ],
+  [
+    "write targets",
+    (text: string): boolean => writeTargetFor(text, pod)(merge(7, "squash", repositories[0])),
+  ],
+] as const)("scales linearly when scanning %s", (_label, run) => {
+  const scaling = measureScaling({
+    size: 512,
+    maximumSize: 65_536,
+    build: (size) => `Merge PR #7 ${"in team/first ".repeat(size)}using squash`,
+    run,
+  });
+  expect(scaling.measurable).toBe(true);
+  expect(scalingRatio(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
+});

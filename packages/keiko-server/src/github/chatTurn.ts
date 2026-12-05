@@ -303,11 +303,15 @@ function writeRepositories(
   return targets;
 }
 
+function singleWriteTarget(targets: ReadonlySet<string>, slug: string): boolean {
+  return targets.size === 1 && targets.has(slug);
+}
+
 /**
  * A numbered write can only address a repository the person paired with that number. This covers
  * both GitHub issue/PR links and ordinary text such as "PR 7 in team/service".
  */
-function writeTargetFor(
+export function writeTargetFor(
   content: string,
   pod: ResolvedGitHubPod,
 ): (input: GitHubEverydayWriteInput) => boolean {
@@ -328,7 +332,7 @@ function writeTargetFor(
       ...paired.repositories,
       ...links.filter((link) => link.number === number).map(({ repository }) => repository),
     ]);
-    if (targets.size > 0) return targets.has(slug);
+    if (targets.size > 0) return singleWriteTarget(targets, slug);
     if (mentioned.size > 0) return mentioned.has(slug);
     return named.size === 0 || input.repository.id === pod.pod.defaultRepositoryId;
   };

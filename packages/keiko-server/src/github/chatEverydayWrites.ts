@@ -55,33 +55,39 @@ function refusal(
 const POLITE = /^(?:(?:please|bitte|can you|could you|would you|kannst du|würdest du)\s+){1,2}/iu;
 const PULL_NOUN = /^(?:(?:the|den|diesen)\s+)?(?:pull[ -]?request|pr)\s*/iu;
 
-const MERGE_SUFFIXES = new Set(["", "bitte", "please", "zusammen"]);
+const MERGE_LOCATION = /^(?:in|im|on|of|von|aus)\s+([\w.-]+\/[\w.-]+)(?:\s+|$)/u;
+const MERGE_METHOD =
+  /^(?:using|with|via|mit|as|als) (?:a |einem )?(squash|rebase|merge(?:[ -]commit)?)(?:[ -]merge)?(?:\s+|$)/u;
 
+function normalizedMergeMethod(method: string | undefined): string | undefined {
+  return method?.startsWith("merge") === true ? "merge-commit" : method;
+}
+
+/** A command can name its repository and strategy in either order. Consume each qualifier once. */
 function mergeSuffix(text: string, input: GitHubEverydayWriteInput): boolean {
-  const repository = /^(?:in|im|on|of|von|aus)\s+([\w.-]+\/[\w.-]+)(?:\s+|$)/iu.exec(text);
-  if (
-    repository !== null &&
-    repository[1]?.toLowerCase() !==
-      `${input.repository.owner}/${input.repository.name}`.toLowerCase()
-  )
-    return false;
-  const suffix = text
-    .slice(repository?.[0].length ?? 0)
+  let suffix = text
     .trim()
-    .toLowerCase();
-  if (MERGE_SUFFIXES.has(suffix)) return true;
-  const strategy =
-    /^(?:using|with|via|mit|as|als) (?:a |einem )?(squash|rebase|merge(?:[ -]commit)?)(?:[ -]merge)?$/u.exec(
-      suffix,
-    )?.[1];
-  return (
-    strategy !== undefined &&
-    (strategy.startsWith("merge") ? "merge-commit" : strategy) === input.arguments.strategy
-  );
+    .toLowerCase()
+    .replace(/(?:^|\s+)(?:zusammen|bitte|please)$/u, "");
+  const slug = `${input.repository.owner}/${input.repository.name}`.toLowerCase();
+  const location = MERGE_LOCATION.exec(suffix);
+  if (location !== null) {
+    if (location[1] !== slug) return false;
+    suffix = suffix.slice(location[0].length);
+  }
+  const method = MERGE_METHOD.exec(suffix);
+  if (method !== null) {
+    if (normalizedMergeMethod(method[1]) !== input.arguments.strategy) return false;
+    suffix = suffix.slice(method[0].length);
+  }
+  if (suffix === "") return true;
+  if (location !== null || method === null) return false;
+  const last = MERGE_LOCATION.exec(suffix);
+  return last?.[1] === slug && last[0] === suffix;
 }
 
 /** A merge starts with an affirmative human command and its exact numbered PR, in this turn. */
-function requestedMerge(text: string, input: GitHubEverydayWriteInput): boolean {
+export function requestedMerge(text: string, input: GitHubEverydayWriteInput): boolean {
   const command = text
     .trim()
     .replace(POLITE, "")

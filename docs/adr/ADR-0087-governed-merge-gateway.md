@@ -51,7 +51,9 @@ neutral readiness and strategy contracts. Chat identifies the repository through
 uses the existing connector publication confirmation in every autonomy mode. Chat recognizes
 affirmative merge commands in English and German. A person using another language can request
 the merge in either supported language. Each request identifies one numbered pull request, and
-any explicitly named repository or strategy must match the proposed change. The confirmation shows
+any explicitly named repository or strategy must match the proposed change. The Chat rules for
+repository location phrases and reciprocal Jira–pull request links also recognize English and
+German. The confirmation shows
 the target PR, head and base revisions, base branch and strategy. After approval, the provider
 rechecks the approved head, applicable reviews, app-bound checks, branch rules and required
 conversation resolution. Immediately before dispatch it reads the open PR again and requires the
