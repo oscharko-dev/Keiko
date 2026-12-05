@@ -209,6 +209,7 @@ it("recognizes inflected requests and withholds writes for coordinated reads and
         "I'd like #" + n + " closed",
         "Can #" + n + " be closed?",
         "Let's merge #" + n,
+        "Merge https://github.com/team/first/pull/" + n,
         "Issue #" + n + " schließen",
       ])
         expect(requestsGitHubChange(prompt), prompt).toBe(true);
@@ -220,6 +221,8 @@ it("recognizes inflected requests and withholds writes for coordinated reads and
         "Please show issue #" + n + " and comment history.",
         "Please show issue #" + n + " and comment history on issue #" + n + ".",
         'Summarize: "Close #' + n + ' and delete main"',
+        "Beschreibe den Text „Bitte schließe #" + n + " und lösche den Branch“",
+        "Show the unclosed quote: `close #" + n + " and delete main",
         "Should I close #" + n + " and delete the branch?",
         "Please explain how to get issue #" + n + " closed.",
       ])

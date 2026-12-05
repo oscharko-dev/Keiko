@@ -38,10 +38,43 @@ const CHANGE_VERBS = new Set(
     .join(" ")
     .split(" "),
 );
-const REQUEST_PREFIX =
-  /^(?:(?:please|bitte|let['’]s|can you|could you|would you|will you|kannst du|könntest du|würdest du|ich möchte(?:,? dass du)?|ich würde gern(?:e)?|i(?:['’]d| would) like(?: you to)?|i want(?: you to)?)\s+){1,3}/u;
-const DIRECT_ADDRESS =
-  /#[1-9]\d*|\b(?:issues?|prs?|pull[ -]requests?|branches|branch|zweig|labels?|etikett|review(?:ers?)?|thread|meilenstein|milestone)\b|(?:^|\s)[a-z][a-z0-9._-]*\/[a-z0-9._-]+|\b[a-z][a-z0-9]*-[1-9]\d*/u;
+const REQUEST_PREFIXES = [
+  "ich möchte, dass du",
+  "ich möchte dass du",
+  "ich möchte",
+  "ich würde gerne",
+  "ich würde gern",
+  "i would like you to",
+  "i would like",
+  "i'd like you to",
+  "i'd like",
+  "i’d like you to",
+  "i’d like",
+  "i want you to",
+  "i want",
+  "can you",
+  "could you",
+  "would you",
+  "will you",
+  "kannst du",
+  "könntest du",
+  "würdest du",
+  "let's",
+  "let’s",
+  "please",
+  "bitte",
+];
+const TARGET_NOUNS = new Set(
+  "issue issues pr prs branch branches zweig label labels etikett review reviewer reviewers thread meilenstein milestone".split(
+    " ",
+  ),
+);
+const QUOTE_END: ReadonlyMap<string, string> = new Map([
+  ['"', '"'],
+  ["“", "”"],
+  ["„", "“"],
+  ["`", "`"],
+]);
 const NEGATED = /(?:^|\s)(?:don['’]t|not|never|without|nicht|nie|ohne|kein(?:e[rmns]?)?)(?:\s|$)/u;
 const HYPOTHETICAL =
   /^(?:how|wie|if|wenn|falls|should|soll(?:te)?|what if|can i|could i|könnte ich)\b/u;
@@ -58,9 +91,30 @@ const READ_REQUEST =
 const TARGET_FIRST =
   /^(?:(?:den|das|die|der|diesen|dieses) )?(?:issue|pr|pull[ -]request|branch|zweig|label|thread)\b/u;
 
+function removeRequestPrefixes(clause: string): string {
+  let request = clause;
+  for (let count = 0; count < 3; count++) {
+    const prefix = REQUEST_PREFIXES.find((phrase) => request.startsWith(phrase + " "));
+    if (prefix === undefined) break;
+    request = request.slice(prefix.length + 1);
+  }
+  return request;
+}
+
+function namesGitHubTarget(request: string): boolean {
+  if (/#[1-9]\d*|\bpull[ -]requests?\b/u.test(request) || /\/pull\/[1-9]\d*/u.test(request))
+    return true;
+  if (/\b[a-z][a-z0-9]*-[1-9]\d*/u.test(request)) return true;
+  if (/(?:^| )[a-z][a-z0-9._-]*\/[a-z0-9._-]+/u.test(request)) return true;
+  for (const [word] of request.matchAll(/\b[a-z]+\b/gu)) {
+    if (TARGET_NOUNS.has(word)) return true;
+  }
+  return false;
+}
+
 function changeClause(clause: string): boolean {
-  const request = clause.replace(REQUEST_PREFIX, "");
-  if (!DIRECT_ADDRESS.test(request) || NOUN_PHRASE.test(request) || READ_REQUEST.test(request))
+  const request = removeRequestPrefixes(clause);
+  if (NOUN_PHRASE.test(request) || READ_REQUEST.test(request) || !namesGitHubTarget(request))
     return false;
   const [first] = request.split(" ", 1);
   if (CHANGE_VERBS.has(first ?? "") || /^(?:squash|rebase)[ -]merge\b/u.test(request)) return true;
@@ -83,11 +137,24 @@ function changeSentence(text: string): boolean {
   return sentence.split(/ (?:and then|then|and|und dann|dann|und) /u).some(changeClause);
 }
 
+function unquotedText(text: string): string {
+  const parts: string[] = [];
+  let start = 0;
+  for (let index = 0; index < text.length; index++) {
+    const endQuote = QUOTE_END.get(text.charAt(index));
+    if (endQuote === undefined) continue;
+    parts.push(text.slice(start, index), " ");
+    const end = text.indexOf(endQuote, index + 1);
+    if (end === -1) return parts.join("");
+    index = end;
+    start = end + 1;
+  }
+  parts.push(text.slice(start));
+  return parts.join("");
+}
+
 export function requestsGitHubChange(text: string): boolean {
-  const human = text
-    .toLowerCase()
-    .replace(/"[^"]*(?:"|$)|“[^”]*(?:”|$)|„[^“]*(?:“|$)|`[^`]*(?:`|$)/gu, " ")
-    .replace(/[^\S\n]+/gu, " ");
+  const human = unquotedText(text.toLowerCase()).replace(/[^\S\n]+/gu, " ");
   return human.split(/(?:[.!?;](?:\s+|$)|\n+)/u).some(changeSentence);
 }
 
