@@ -3,7 +3,6 @@ import type {
   ManagedMcpInvocationContext,
   ManagedMcpTool,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
-import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { createGitHubReadProvider } from "./provider.js";
 import { createGitHubChatProvider } from "./chatCatalog.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
@@ -62,7 +61,8 @@ describe("GitHub Release 2 catalog dispatch", () => {
         arguments: { title: args.title },
         binding,
         repository,
-        argumentsDigest: sha256Hex(canonicalise(args)),
+        // Fixed wire vector: changing any approved argument changes its digest.
+        argumentsDigest: "6c4b8174538020d2143ca14fbe71dd26c0cc00cb98a1f9b6c8053c4280cf9447",
       },
       context,
     );
